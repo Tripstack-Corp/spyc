@@ -445,6 +445,22 @@ mod tests {
         assert!(decoded(&url).contains("message: a long message"));
     }
 
+    /// A terminal's own variables are the user's to set, and appear twice in
+    /// the link (its `env` field and its log): each is cut short, so no
+    /// terminal pushes the link past GitHub's limit, where `issue_url` would
+    /// shorten the message for ever.
+    #[test]
+    #[ignore = "red until G8a (#1448), fix/crash-link-bounded-1448"]
+    fn a_terminals_variables_are_cut_short() {
+        let mut s = snapshot();
+        s.term = Some("t".repeat(3000));
+        s.term_program = Some("p".repeat(3000));
+        s.term_program_version = Some("v".repeat(3000));
+        let env = s.environment();
+        assert!(env.len() < 400, "{} bytes", env.len());
+        assert!(env.contains("pppp") && env.contains("TERM=tttt"), "{env}");
+    }
+
     #[test]
     fn words_that_name_files_are_told_from_words_that_dont() {
         for path in [
