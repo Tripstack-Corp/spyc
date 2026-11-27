@@ -28,7 +28,6 @@ fn silent_jar(dir: &std::path::Path) -> std::path::PathBuf {
 /// isn't reported as nothing started: spyc ended the jar, with whatever it
 /// had started, and the tab says the jar was lost.
 #[test]
-#[ignore = "red until #1444 (C11): fix/jar-unwelcomed-1444"]
 fn a_jar_that_never_welcomes_spyc_is_said_lost_not_unstarted() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

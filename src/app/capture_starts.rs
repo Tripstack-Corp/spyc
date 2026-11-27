@@ -117,6 +117,9 @@ impl App {
                 let held = jar::held(socket.as_deref());
                 let lost = if held.is_some() {
                     jar::Lost::Held
+                } else if e.downcast_ref::<jar::Unwelcomed>().is_some() {
+                    // Ended unwelcomed, perhaps with its program (C11).
+                    jar::Lost::Gone
                 } else {
                     jar::Lost::Unstarted
                 };
