@@ -34,6 +34,11 @@ pub const UPGRADE_AT_MOST: Duration = FIRST_VALIDATION
     .saturating_add(OUTPUT_GRACE)
     .saturating_add(PARKED_AT_MOST);
 
+/// The most input a jar holds for its program unread: past it the jar
+/// refuses more ("the program isn't reading its input"). A client sends no
+/// more at once than fits, since nothing tells it what the program has read.
+pub const INBOX_CAP: usize = crate::proto::MAX_FRAME;
+
 /// The least a client's computed wait may be: a socket takes a zero timeout
 /// as none, which waits for ever.
 pub const SHORTEST_WAIT: Duration = Duration::from_millis(1);
