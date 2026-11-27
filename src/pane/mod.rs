@@ -734,6 +734,20 @@ struct WorkerOpts {
     snapshots: Option<jar::Snapshotter>,
 }
 
+/// `replies`, unless they answer a jarred pane's replayed tail, whose
+/// queries were answered before the takeover (R15a, C7).
+fn passed(opts: &WorkerOpts, replies: Vec<u8>) -> Vec<u8> {
+    if opts
+        .snapshots
+        .as_ref()
+        .is_none_or(jar::Snapshotter::replies_pass)
+    {
+        replies
+    } else {
+        Vec::new()
+    }
+}
+
 fn parser_worker(
     guard: RxReturn,
     stop: Arc<AtomicBool>,
@@ -829,6 +843,7 @@ fn parser_worker(
                     parser.clear_poison();
                     (false, Vec::new())
                 });
+                let replies = passed(&opts, replies);
                 // Sent with the lock released, and even while output is held:
                 // a child may wait on the reply before it closes its update.
                 if let (false, Some(writer)) = (replies.is_empty(), &opts.replies)
