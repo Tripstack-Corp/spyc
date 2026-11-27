@@ -543,6 +543,206 @@ fn end_through(mut client: Client, socket: &Path, until: Instant) -> anyhow::Res
 mod tests {
     use super::*;
 
+    /// A jar that closes a restart's connection unanswered as it ends (its
+    /// program's exit collected, its socket and lock not yet gone) is waited
+    /// for on its lock, not taken for one that refused the restart (#1454).
+    #[test]
+    #[ignore = "red until #1454 and fix/end-held-ending-jar-1454"]
+    fn a_jar_ending_as_its_restart_connects_is_waited_for() {
+        use std::os::unix::net::UnixListener;
+        let dir = super::super::test_dir::TestDir::new("eh");
+        let place = Place {
+            binary: "/nonexistent".into(),
+            dirs: vec![
+                dir.path().join("spyc"),
+                dir.path().join("spyc").join("jars"),
+            ],
+            tokens: dir.path().join("tokens"),
+            hold: super::super::place::HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        place.prepare().unwrap();
+        let socket = place.socket("0123456789abcdef");
+        tokens::save(&place, &socket, b"0123456789abcdef0123").unwrap();
+        // The jar's lock, held as a running jar holds it.
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(spyc_jar::lock::path(&socket))
+            .unwrap();
+        // Held as the jar holds it. A look from this same process sees a
+        // `flock` on macOS; on Linux it sees no lock this process takes, so
+        // there the test shows only that a jar whose lock is free is gone.
+        #[cfg(target_os = "linux")]
+        rustix::fs::fcntl_lock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
+        #[cfg(not(target_os = "linux"))]
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let jar = std::thread::spawn(move || {
+            // The restart's connection is closed unanswered, then the jar is
+            // gone: its listener, then its lock.
+            let (conn, _) = listener.accept().unwrap();
+            drop(conn);
+            drop(listener);
+            drop(lock);
+        });
+        let ended = end_held(&place, &socket, None);
+        // A restart that never connected leaves the jar waiting to accept:
+        // this connection lets it go on.
+        let _ = std::os::unix::net::UnixStream::connect(&socket);
+        jar.join().unwrap();
+        assert!(ended.is_ok(), "{ended:?}");
+    }
+
+    /// A jar at `socket` with no lock file, so a look finds it running for
+    /// as long as it listens. `answer` replies to each `hello` by its role
+    /// (`None` for a look that sends nothing), and says whether the jar has
+    /// now gone: its socket removed, its listener closed. Stopped by the flag
+    /// it returns and a connection.
+    fn listening_jar(
+        socket: &Path,
+        mut answer: impl FnMut(Option<Role>, &mut std::os::unix::net::UnixStream) -> bool
+        + Send
+        + 'static,
+    ) -> (
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let stopping = std::sync::Arc::clone(&stop);
+        let at = socket.to_path_buf();
+        let thread = std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                if stopping.load(SeqCst) {
+                    break;
+                }
+                let Ok(mut conn) = conn else { continue };
+                let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
+                let role = match spyc_jar::proto::read_msg(&mut conn) {
+                    Ok(Some(Msg::Hello { role, .. })) => Some(role),
+                    _ => None,
+                };
+                if answer(role, &mut conn) {
+                    let _ = std::fs::remove_file(&at);
+                    break;
+                }
+            }
+        });
+        (stop, thread)
+    }
+
+    /// A place for a tab's jar in `dir`, with this spyc's token for its socket.
+    fn place_with_token(dir: &Path) -> (Place, std::path::PathBuf) {
+        let place = Place {
+            binary: "/nonexistent".into(),
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
+            hold: super::super::place::HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        place.prepare().unwrap();
+        let socket = place.socket("0123456789abcdef");
+        tokens::save(&place, &socket, b"0123456789abcdef0123").unwrap();
+        (place, socket)
+    }
+
+    /// A restart its jar refuses for good (the token isn't the jar's) fails
+    /// at once with the jar's reason: only a connection closed unanswered,
+    /// as by a jar ending, is asked again (#1454).
+    #[test]
+    fn a_restart_its_jar_refuses_fails_at_once_with_the_jars_reason() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let dir = super::super::test_dir::TestDir::new("rf");
+        let (place, socket) = place_with_token(dir.path());
+        let refusals = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&refusals);
+        let (stop, jar) = listening_jar(&socket, move |role, conn| {
+            if role.is_none() {
+                return false;
+            }
+            let refused = Msg::Refused {
+                reason: reason::WRONG_TOKEN,
+                why: "not this jar's token".into(),
+            };
+            let _ = spyc_jar::proto::write_msg(conn, &refused);
+            counted.fetch_add(1, SeqCst);
+            false
+        });
+        let ended = end_held(&place, &socket, None);
+        stop.store(true, SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&socket);
+        jar.join().unwrap();
+        let e = ended.expect_err("a restart its jar refused started nothing");
+        assert!(format!("{e:#}").contains("not this jar's token"), "{e:#}");
+        assert_eq!(
+            refusals.load(SeqCst),
+            1,
+            "asked again after a refusal: {e:#}"
+        );
+    }
+
+    /// A start whose last jar says its program has ended waits for that jar
+    /// to go, on the jar's word, however long past the 2 s a jar usually
+    /// takes; it isn't refused as one whose program still runs (#1454).
+    #[test]
+    #[ignore = "red until #1454 and fix/end-held-ending-jar-1454"]
+    fn a_start_waits_for_a_last_jar_that_says_its_program_has_ended() {
+        let dir = super::super::test_dir::TestDir::new("sw");
+        let (place, socket) = place_with_token(dir.path());
+        let mut described: Option<Instant> = None;
+        let (stop, jar) = listening_jar(&socket, move |role, conn| {
+            // Gone once it has said so and outlasted the usual wait.
+            if described.is_some_and(|at| at.elapsed() > super::super::ENDING_WAIT * 5 / 4) {
+                return true;
+            }
+            if role != Some(Role::Lookup) {
+                return false;
+            }
+            let welcome = Msg::Welcome {
+                version: spyc_jar::proto::VERSION,
+                child_pid: 0,
+                head: 0,
+                base: 0,
+                rows: 24,
+                cols: 80,
+            };
+            if spyc_jar::proto::write_msg(conn, &welcome).is_ok()
+                && matches!(spyc_jar::proto::read_msg(conn), Ok(Some(Msg::Describe)))
+            {
+                let fields = vec![("exit".to_string(), "0".to_string())];
+                let _ = spyc_jar::proto::write_msg(conn, &Msg::Description { fields });
+                described.get_or_insert_with(Instant::now);
+            }
+            false
+        });
+        let spec = super::super::Spec {
+            place,
+            name: "0123456789abcdef".into(),
+            adopt: None,
+            retake: false,
+            exit_linger: None,
+            watch: None,
+        };
+        let started =
+            super::super::spawn(&spec, "true", &["true".into()], dir.path(), (24, 80), &[]);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&socket);
+        jar.join().unwrap();
+        // Its last jar gone, the start goes on to the jar this place names,
+        // which doesn't exist.
+        let Err(e) = started else {
+            panic!("a jar started at /nonexistent");
+        };
+        assert!(
+            e.downcast_ref::<super::super::NoUsableJar>().is_some(),
+            "refused while its last jar ended: {e:#}"
+        );
+    }
+
     /// A jar the spyc this session came from still holds is waited for, however
     /// long it holds it: that spyc lets go once this one runs, or the jar drops
     /// it at the jar's deadline. No time concludes it holds the jar for good.
