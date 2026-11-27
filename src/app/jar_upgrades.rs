@@ -3,7 +3,7 @@
 //! (R33: same PID, program and connections). Once startup has settled and the
 //! jar store has this build's entry, the loop looks at one tab at a time, on a
 //! worker: a jar on this build already is left alone, any other is asked to
-//! upgrade, then asked again what it runs, which must be this build.
+//! upgrade, and its `upgraded` answer must name this build.
 //!
 //! Never a jar mid-turn (its tab working, waiting on the user or on its
 //! background work), one still starting, or one another spyc owns (only a tab
@@ -223,7 +223,7 @@ impl App {
 }
 
 /// On the worker: what the jar at `socket` runs; when not `build`, its
-/// upgrade to `entry`, confirmed by what it runs after.
+/// upgrade to `entry`, confirmed by the build its `upgraded` frame names.
 fn look(
     signals: &Signals,
     socket: &std::path::Path,
@@ -239,14 +239,18 @@ fn look(
     if runs(socket).as_deref() == Some(build) {
         return Looked::Current;
     }
+    // C9: the jar's `upgraded` frame names the build it resumed as, the
+    // same name its description gives: no second, clocked look.
     match signals.upgrade(entry, UPGRADE_WAIT) {
-        UpgradeAnswer::Upgraded(_) => match runs(socket) {
-            Some(now) if now == build => Looked::Upgraded(now),
-            now => Looked::Short(UpgradeAnswer::Refused(format!(
-                "it resumed as {}, not {build}",
-                now.unwrap_or_else(|| "nothing it would name".into())
-            ))),
-        },
+        UpgradeAnswer::Upgraded(now) if now == build => Looked::Upgraded(now),
+        UpgradeAnswer::Upgraded(now) => Looked::Short(UpgradeAnswer::Refused(format!(
+            "it resumed as {}, not {build}",
+            if now.is_empty() {
+                "nothing it would name"
+            } else {
+                &now
+            }
+        ))),
         other => Looked::Short(other),
     }
 }
@@ -296,7 +300,6 @@ mod tests {
     /// it resumed as) is an upgrade, however slow the jar is to describe
     /// itself after: the fake jar never answers a lookup.
     #[test]
-    #[ignore = "red until #1444 (C9): fix/upgrade-confirm-1444"]
     fn an_upgrade_the_jar_confirms_is_one_however_slow_its_description() {
         use spyc_jar::proto::Msg;
         let (mut jar, host) = crate::pane::jar::fake::host_in_fake_jar(std::process::id());
