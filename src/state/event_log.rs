@@ -463,6 +463,60 @@ mod tests {
         }
     }
 
+    /// #1395: two spycs append to one session's log at a handover. A trim
+    /// past [`CAP`] that rewrites the file by rename loses a line the other
+    /// appends meanwhile, to the file the rename replaced. Read while they
+    /// write, the file never holds a writer's later line without each line it
+    /// wrote before it, back to the first the file still holds.
+    #[test]
+    #[ignore = "red until #1395 and fix/event-log-trim-1395"]
+    fn a_trim_loses_no_line_another_writer_appends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("events");
+        let path = dir.join("SESSION.log");
+        let lines = usize::try_from(6 * CAP / 1024).unwrap();
+        let writers: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|who| {
+                let (dir, path) = (dir.clone(), path.clone());
+                std::thread::spawn(move || {
+                    for n in 0..lines {
+                        let line = format!("{who} {n:08} {}", "x".repeat(1000));
+                        append(&dir, &path, &[line]).unwrap();
+                    }
+                })
+            })
+            .collect();
+        // A writer's numbers in `text`, its whole lines only.
+        let numbers = |text: &str, who: &str| -> Vec<usize> {
+            let whole = text.rfind('\n').map_or("", |end| &text[..end]);
+            whole
+                .lines()
+                .filter_map(|l| l.strip_prefix(&format!("{who} ")))
+                .filter_map(|l| l.split(' ').next()?.parse().ok())
+                .collect()
+        };
+        let mut gaps = Vec::new();
+        let mut reads = 0;
+        while gaps.is_empty() && writers.iter().any(|w| !w.is_finished()) {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            reads += 1;
+            for who in ["a", "b"] {
+                let seen = numbers(&text, who);
+                if let (Some(first), Some(last)) = (seen.first(), seen.last())
+                    && seen != (*first..=*last).collect::<Vec<_>>()
+                {
+                    gaps.push(format!("{who}: a line between {first} and {last} lost"));
+                }
+            }
+        }
+        for w in writers {
+            w.join().unwrap();
+        }
+        assert!(reads > 0, "the file was never read while they wrote");
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
+
     #[test]
     fn a_file_past_the_cap_keeps_its_newer_half_from_a_line_start() {
         let dir = tempfile::tempdir().unwrap();
