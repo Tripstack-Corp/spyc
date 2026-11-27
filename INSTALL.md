@@ -11,7 +11,9 @@ macOS ships as a universal binary; Linux binaries are static (musl), so they
 run on any distro regardless of its glibc.
 
 **Windows is supported through WSL**, not natively — run spyc inside a
-WSL2 distro and it behaves like any other Linux install. Native Windows
+WSL2 distro and it behaves like any other Linux install, except that Windows can
+end a detached session when its last terminal closes
+([Detaching and attaching](docs/features/projects.md#detaching-and-attaching)). Native Windows
 is a stated non-goal (see [ROADMAP.md](ROADMAP.md)); `portable-pty`
 technically works there, but the terminal and pty failure modes aren't
 a cost the project is paying.
