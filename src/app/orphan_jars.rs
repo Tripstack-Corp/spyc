@@ -98,10 +98,11 @@ impl App {
     /// What the look found, less the jars this spyc holds; offered. Whether
     /// any landed.
     pub(crate) fn apply_orphan_jars(&mut self) -> bool {
+        let said = self.apply_orphan_discards();
         let landed = self.runtime.orphan_results.drain();
         let landed: Vec<Orphan> = landed.into_iter().flatten().collect();
         if landed.is_empty() {
-            return false;
+            return said;
         }
         let held = self.held_jar_sockets();
         self.runtime.orphan_jars.found = landed
@@ -233,16 +234,52 @@ impl App {
         }
         self.state.mode = Mode::Normal;
         let found = std::mem::take(&mut self.runtime.orphan_jars.found);
-        let n = found.len();
-        let place = self.runtime.jar_place.clone();
-        std::thread::spawn(move || {
-            for orphan in found {
-                let _ = crate::pane::jar::orphans::discard(place.clone(), &orphan.socket);
-            }
-        });
         self.state
-            .flash_info(format!("jars: ending {n} no spyc owned"));
-        Vec::new()
+            .flash_info(format!("jars: ending {} no spyc owned", found.len()));
+        // C13: ending them is the executor's.
+        vec![Effect::DiscardOrphanJars {
+            sockets: found.into_iter().map(|o| o.socket).collect(),
+        }]
+    }
+
+    /// End the jars no spyc owns at `sockets`, and their programs, on a
+    /// worker, as the executor runs it; each that couldn't be ended is said
+    /// when the worker lands (C11), never dropped.
+    pub(super) fn discard_orphans(&self, sockets: Vec<PathBuf>) {
+        let place = self.runtime.jar_place.clone();
+        let results = self
+            .runtime
+            .orphan_discards
+            .sender_waking(self.loop_waker(Wake::PaneStart));
+        spawn_worker(
+            results,
+            move || {
+                sockets
+                    .iter()
+                    .filter_map(|socket| {
+                        crate::pane::jar::orphans::discard(place.clone(), socket)
+                            .err()
+                            .map(|e| failed_discard(socket, &e))
+                    })
+                    .collect()
+            },
+            |panic| vec![format!("the discard stopped: {panic}")],
+        );
+    }
+
+    /// Say each discard that failed, once its worker lands. Whether any.
+    pub(crate) fn apply_orphan_discards(&mut self) -> bool {
+        let landed = self.runtime.orphan_discards.drain();
+        let failed: Vec<String> = landed.into_iter().flatten().collect();
+        if failed.is_empty() {
+            return false;
+        }
+        self.state.flash_error(format!(
+            "jars: {} not ended as asked: {}",
+            failed.len(),
+            failed.join("; ")
+        ));
+        true
     }
 
     /// Take back each of `found`: a pane as a tab in the open project it was
@@ -293,6 +330,19 @@ fn described(o: &Orphan) -> String {
         (_, true) => name.clone(),
         (_, false) => format!("{name} (in {})", o.project),
     }
+}
+
+/// What a failed discard of the jar at `socket` says (C11): its cause, and
+/// what the jar's socket shows now, the only evidence of whether it still
+/// runs; a connect that failed or a wait that ran out shows neither.
+fn failed_discard(socket: &Path, e: &anyhow::Error) -> String {
+    use crate::pane::jar::place::{SocketState, socket_state};
+    let now = match socket_state(socket) {
+        SocketState::Live => "it still runs",
+        SocketState::Stale | SocketState::Missing => "its jar has gone",
+        SocketState::Unknown => "can't tell whether it still runs",
+    };
+    format!("{e:#}; {now}")
 }
 
 /// A tab to restore around an orphan's jar, as a saved session would have it.
