@@ -531,6 +531,7 @@ mod jar_captures;
 mod jar_input;
 mod jar_orphans;
 mod jar_signals;
+mod jar_silence;
 mod jar_start;
 mod jump_default;
 mod kitty_keys;
