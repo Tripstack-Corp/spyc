@@ -164,7 +164,6 @@ mod checks {
     /// asks; the count is read before the time, and a pause between asks makes
     /// the Nth come at least (N - 1) pauses in, however loaded the machine.
     #[test]
-    #[ignore = "red until #1399: fix/retake-pace-1399"]
     fn a_retake_asks_a_jar_naming_no_owner_pid_at_a_bounded_pace() {
         const PAUSE: Duration = Duration::from_millis(100);
         const ASKS: usize = 6;
