@@ -45,12 +45,8 @@ pub fn push() -> io::Result<()> {
     emit(&wrap("\x1b[22;0t", in_tmux()))
 }
 
-/// xterm CSI 23;0t — pop the previously-pushed title.
-pub fn pop() -> io::Result<()> {
-    emit(&pop_sequence())
-}
-
-/// The bytes [`pop`] writes, without writing them.
+/// xterm CSI 23;0t — pop the previously-pushed title, as bytes for
+/// `terminal::terminal_restore_seq` to write with every other restore.
 ///
 /// The signal teardown bakes this into its precomputed restore string: a
 /// handler can't call `in_tmux` (an env read is not async-signal-safe), so the
