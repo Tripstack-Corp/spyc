@@ -571,8 +571,9 @@ reopens the second commander there.
   the mode set as `resume_tui` sends it, and a full repaint
   (`terminal::continued`). Continued in the background, spyc waits for the
   `fg`, which continues it again.
-- Pane subprocesses run under their own slave PTY (allocated via
-  `portable_pty`). The pane is a VT-emulated rectangle inside
+- Pane subprocesses run under their own slave PTY, which spyc opens and
+  starts the program on itself (`src/pane/native_pty.rs`), behind
+  `portable_pty`'s traits. The pane is a VT-emulated rectangle inside
   spyc's TUI; the child has a real tty, ours is unaffected.
 - **Child input never waits for the child on the UI thread.** `PtyHost`
   queues keys, wheel commands and complete pastes to its private input worker.
@@ -1016,7 +1017,11 @@ writer, and the jar never started. A file spyc opens is close-on-exec from
 the first, and ends where its bytes do. The bytes the jar reads are the same.
 Every child whose input or output a reader waits on the end of gets a file
 the same way (`claude mcp`, a store jar's `build-info`); `no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold`
-guards it and names the exceptions.
+guards it and names the exceptions. A pane's own PTY is the same race with a
+terminal: a child that held its slave would keep the pane from seeing its
+program end. So spyc opens `/dev/ptmx` and the slave itself, close-on-exec
+from the call that opens each (`src/pane/native_pty.rs`), where portable-pty's
+`openpty` marked them a moment later.
 
 ## A jar's threads never wait on a peer under a lock
 
@@ -1472,13 +1477,9 @@ setting alike: nothing decides what a build does by its version
   other through it. spyc starts a jar itself with `posix_spawn` and
   `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS (`spyc_jar::spawn`), which hands
   it nothing else of spyc's; on Linux, with std's `Command`, its sockets
-  close-on-exec from the first. Known gaps: an upgrade's first validation
+  close-on-exec from the first. Known gap: an upgrade's first validation
   runs its validator while the acceptor runs, and the validator, gone once
-  it answers, can hold a connection taken in that moment until then. And on
-  Linux portable-pty's `openpty` marks a PTY close-on-exec only after
-  making it (`pty_host::spawn_native`), so a jar spyc starts in that
-  moment can inherit a jarless tab's PTY; it goes with the jarless path
-  (#1612).
+  it answers, can hold a connection taken in that moment until then.
   `a_program_never_starts_while_its_jar_takes_a_connection` holds it.
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->
 - **A jar's wake takes its waiters' lock** (review finding B9). Each of a
@@ -1674,7 +1675,7 @@ the tty. Before, anything writing stderr drew straight over the frame: a
 library's warning, a helper spawned with an inherited stderr, and macOS's
 libmalloc, which prints `MallocStackLogging: can't turn off malloc stack
 logging because it was not enabled.` from inside `fork()` in a pane's child,
-before portable-pty's `pre_exec` has pointed the child's stdio at its pty. No
+before the start's `pre_exec` (`native_pty`) runs in the child. No
 spyc code runs early enough in the child to catch that one; the parent's fd 2,
 which the child inherits, is the only place it can be caught.
 
