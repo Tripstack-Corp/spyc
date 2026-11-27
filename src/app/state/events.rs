@@ -149,7 +149,9 @@ impl EventLog {
     /// Note an event from `origin`. The same text from the same place noted
     /// again straight after is one event.
     pub fn note(&mut self, kind: EventKind, text: &str, origin: &Origin) {
-        let text = text.trim().replace('\n', " \u{23ce} ").replace('\t', " ");
+        let text = crate::state::event_log::visible(
+            &text.trim().replace('\n', " \u{23ce} ").replace('\t', " "),
+        );
         let place = origin.place();
         let last = self.pending.last().or_else(|| self.kept.back());
         if text.is_empty()
@@ -256,7 +258,6 @@ mod tests {
     /// character in it, from a file's name say, is kept as something seen,
     /// never as something the terminal acts on.
     #[test]
-    #[ignore = "red until G8j (#1448), fix/event-controls-1448"]
     fn a_noted_event_holds_no_control_character() {
         let mut log = EventLog::default();
         log.note(
