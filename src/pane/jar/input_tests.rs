@@ -119,6 +119,59 @@ mod checks {
         host.shutdown(END);
     }
 
+    /// C4: what spyc holds for a jar that has stopped reading its socket is
+    /// bounded: past the input queue's bound a write is refused "input was
+    /// not sent", as a tab without a jar refuses one, and stays refused while
+    /// the jar is stopped, rather than spyc's queue growing without end. The
+    /// jar is stopped with `SIGSTOP` and continued before the test ends, well
+    /// inside its connection's `WRITE_STALL`. A hundred refusals in a row end
+    /// the writing; more than four input queues taken fails the test.
+    #[test]
+    #[ignore = "red until #1429: fix/jar-input-refused-1429"]
+    fn input_for_a_stopped_jar_is_held_in_spyc_no_further_than_the_queues_bound() {
+        use rustix::process::{Pid, Signal, kill_process};
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        let mut host = spawn_in(&place, "printf ready; exec sleep 600", dir.path()).unwrap();
+        read_until(&host, "ready");
+        let socket = host.jar_socket().expect("a jarred tab").to_path_buf();
+        let fields = spyc_jar::client::describe(&socket).expect("the jar describes itself");
+        let jar = fields
+            .iter()
+            .find(|(k, _)| k == "pid")
+            .and_then(|(_, v)| v.parse().ok())
+            .and_then(Pid::from_raw)
+            .expect("the jar names its pid");
+        kill_process(jar, Signal::STOP).unwrap();
+        let chunk = vec![b'x'; 1 << 20];
+        let bound = 4 * crate::pane::pty_host::MAX_INPUT_BYTES;
+        let (mut taken, mut refused_in_a_row) = (0, 0);
+        let outcome = loop {
+            if refused_in_a_row >= 100 {
+                break Ok(());
+            }
+            if taken > bound {
+                break Err(format!(
+                    "{taken} bytes taken for a jar that reads nothing, past {bound}"
+                ));
+            }
+            match host.write_all(&chunk) {
+                Ok(()) => {
+                    taken += chunk.len();
+                    refused_in_a_row = 0;
+                }
+                Err(e) if format!("{e:#}").contains("input was not sent") => {
+                    refused_in_a_row += 1;
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => break Err(format!("the write failed otherwise: {e:#}")),
+            }
+        };
+        kill_process(jar, Signal::CONT).unwrap();
+        host.shutdown(END);
+        outcome.unwrap();
+    }
+
     /// The control: the same pipe and the same key, with no jar.
     #[test]
     fn a_pipe_over_the_frame_limit_leaves_a_tabs_input_working_without_a_jar() {
