@@ -190,6 +190,59 @@ fn a_key_before_the_offer_is_drawn_doesnt_answer_it() {
     });
 }
 
+/// `^d` and `^r` at the offer are no answer (#1421): a pop-up's letters
+/// answer only with no modifier held, so the detach key met on this pop-up
+/// neither asks to end the programs nor takes them back, and a chorded `Y`
+/// at the question whether to end them ends nothing.
+#[test]
+#[ignore = "red until #1421 and fix/orphan-keys-1421"]
+fn a_chorded_letter_answers_no_pop_up_about_jars_no_spyc_owns() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        look(&mut app);
+        assert!(offering(&app), "spyc offers the jar back");
+        let chord = |app: &mut App, c: char, modifiers: KeyModifiers| {
+            drawn(app);
+            app.runtime
+                .inputs_read
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            app.runtime.inputs_handled += 1;
+            app.handle_key(KeyEvent::new(KeyCode::Char(c), modifiers))
+                .unwrap();
+        };
+        let mut said = Vec::new();
+        for (c, modifiers) in [
+            ('d', KeyModifiers::CONTROL),
+            ('d', KeyModifiers::ALT),
+            ('r', KeyModifiers::CONTROL),
+        ] {
+            chord(&mut app, c, modifiers);
+            if !offering(&app) {
+                said.push(format!("{modifiers:?}+{c} answered the offer"));
+                app.state.mode = Mode::Normal;
+                app.offer_orphan_jars();
+            }
+        }
+        if !said.is_empty() {
+            let _ = crate::pane::jar::orphans::discard(app.runtime.jar_place.clone(), &socket);
+            if app.runtime.project_mut().pane_tabs.is_some() {
+                land(&mut app);
+                end(&mut app);
+            }
+            panic!("{said:?}");
+        }
+        drawn(&mut app);
+        typed(&mut app, 'd');
+        assert!(asking_to_end(&app), "premise: `d` asks");
+        chord(&mut app, 'Y', KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        let ran = running(program);
+        let _ = crate::pane::jar::orphans::discard(app.runtime.jar_place.clone(), &socket);
+        assert!(ran, "a chorded `Y` ended the program no spyc owned");
+    });
+}
+
 /// A jar this spyc holds is never offered.
 #[test]
 fn a_jar_this_spyc_holds_is_not_offered() {
