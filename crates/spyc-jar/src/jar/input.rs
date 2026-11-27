@@ -15,7 +15,9 @@ use std::io::Write;
 use std::sync::PoisonError;
 
 use super::{Shared, Who, Woke, wait_for};
-use crate::proto;
+// The most the inbox holds when more input arrives: past it the program
+// isn't reading, and the owner hears so.
+use crate::limits::INBOX_CAP;
 
 /// Bytes on their way to the PTY, and the connection that sent them.
 #[derive(Default)]
@@ -26,10 +28,6 @@ pub struct Inbox {
     /// raced it doesn't take bytes queued since.
     dropped: u64,
 }
-
-/// The most the inbox holds when more input arrives: past it the program
-/// isn't reading, and the owner hears so.
-const INBOX_CAP: usize = proto::MAX_FRAME;
 
 /// The most written to the PTY at once.
 const CHUNK: usize = 4096;

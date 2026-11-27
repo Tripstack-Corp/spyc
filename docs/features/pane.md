@@ -278,7 +278,9 @@ Multiple tabs, each running an independent pty:
   for confirmation of its size (`y`/`Y` sends, other keys cancel). A confirmed
   one is refused while other input is still queued for the pane; otherwise it
   goes as one paste, and the pane takes no other input until it's written. An
-  ordinary paste over 8 MiB is refused.
+  ordinary paste over 8 MiB is refused. A tab whose program runs in a jar
+  takes at most 16 MiB at once, what its jar holds unread: a larger pipe is
+  refused and none of it sent.
 - **^a p / ^a [** prev tab
 - **^a n / ^a ]** next tab
 - **^a ^a** jump to the last-active tab (screen/tmux "last window")
