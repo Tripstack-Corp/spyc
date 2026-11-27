@@ -526,6 +526,7 @@ mod disk_tree;
 mod esc_guard;
 mod focused_column;
 mod handover;
+mod handover_reads;
 mod history_editor;
 mod jar_captures;
 mod jar_orphans;
