@@ -287,3 +287,38 @@ fn a_jarred_tab_gets_the_projects_variables() {
         land(&mut app);
     });
 }
+
+/// No value reaches the session's event log on disk: not a plain
+/// `:setenv`'s, not a `-p` one's, and not an assignment's that opens a tab's
+/// command, whether the tab starts or restarts. The log keeps what happened,
+/// so the names are there.
+#[test]
+#[ignore = "red until G3 (#1434), fix/setenv-log-1434"]
+fn no_value_reaches_the_event_log() {
+    with_dir(|app, dir| {
+        app.state.session_name = Some("setenv-log".into());
+        app.start_event_log();
+        app.dispatch_command("setenv SPYC_SETENV_LOG_PLAIN=hush-plain");
+        app.dispatch_command("setenv -p SPYC_SETENV_LOG_SAVED=hush-saved");
+        assert!(
+            app.open_pane_tab_in("SPYC_SETENV_LOG_TAB=hush-tab cat", dir),
+            "{:?}",
+            app.flash_text()
+        );
+        app.restart_tab_now(0);
+        app.close_event_log();
+
+        let log = dir.join("state/events/setenv-log.log");
+        let text =
+            std::fs::read_to_string(&log).unwrap_or_else(|e| panic!("{}: {e:#}", log.display()));
+        for said in [
+            "setenv SPYC_SETENV_LOG_PLAIN",
+            "setenv SPYC_SETENV_LOG_SAVED",
+            "tab started: SPYC_SETENV_LOG_TAB=",
+            "restarted SPYC_SETENV_LOG_TAB=",
+        ] {
+            assert!(text.contains(said), "the log lost {said:?}:\n{text}");
+        }
+        assert!(!text.contains("hush"), "a value reached the log:\n{text}");
+    });
+}
