@@ -119,6 +119,7 @@ mod checks {
                     name: "0123456789abcdef".into(),
                     adopt: None,
                     retake: false,
+                    replay_from: None,
                     exit_linger: None,
                     watch: None,
                 }),
