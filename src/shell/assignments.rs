@@ -108,7 +108,7 @@ fn word_end(s: &str, start: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{split_assignments, without_values};
+    use super::{program_word, split_assignments, without_values};
 
     #[test]
     fn leading_assignments_split_from_the_program() {
@@ -135,6 +135,18 @@ mod tests {
         ] {
             assert_eq!(split_assignments(cmd), ("", cmd.trim()), "{cmd}");
         }
+    }
+
+    /// Only a space or a tab ends a shell word: a no-break space, which
+    /// macOS's Option-Space types, is part of one, as the shell reads it.
+    #[test]
+    #[ignore = "red until G8t (#1448), fix/assignment-blanks-1448"]
+    fn a_no_break_space_is_part_of_a_word() {
+        assert_eq!(
+            split_assignments("FOO=a\u{a0}b claude"),
+            ("FOO=a\u{a0}b", "claude")
+        );
+        assert_eq!(program_word("\u{a0}claude x"), Some("\u{a0}claude"));
     }
 
     #[test]
