@@ -243,7 +243,8 @@ impl PtyHost {
         let mut argv = vec![shell];
         argv.extend(shell_args);
         // SPYC-TRAP(jar-or-nothing): a program asked for in a jar runs in one
-        // or not at all; only a tab with jars off runs on a PTY of spyc's.
+        // or not at all; only an overlay, or a tab or capture with jars off, runs
+        // on a PTY of spyc's.
         let (jar, spawned) = match &spec.jar {
             Some(jar) => jar_parts(super::jar::spawn(
                 jar,

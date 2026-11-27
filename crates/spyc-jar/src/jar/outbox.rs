@@ -4,7 +4,8 @@
 //! Only a connection's writer writes to its socket, so no other thread waits
 //! on a client that has stopped reading, and no frame is ever written into
 //! the middle of another. A lookup has no writer: its one thread asks one
-//! thing and writes the answer itself.
+//! thing and writes the answer itself. An upgrade's flush writes too, its
+//! writers parked.
 
 use std::collections::VecDeque;
 use std::sync::PoisonError;

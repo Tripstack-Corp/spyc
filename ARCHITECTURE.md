@@ -351,15 +351,16 @@ whole session down. This bit us through ratatui 0.30's `Terminal::clear()`
 replacement — `Terminal::resize()` to the current size has the same
 clear-and-full-repaint effect but takes the no-cursor-read branch. Any
 detection that *does* need a probe (the graphics-protocol query feeding
-`detect_image_picker`) runs **once at startup, before the input reader
-spawns**, so nothing races it. Fixed 1.58.8.
+`detect_image_picker`) runs **at startup, before the input reader spawns,
+and on each attach, with the reader parked**, so nothing races it. Fixed 1.58.8.
 
 <!-- SPYC-TRAP: probe-reader-ends-with-probe -->
 **No reader outlives its probe.** The image probe
 (`src/terminal/image_probe.rs`) reads the terminal's replies on the calling
 thread, a byte at a time, and stops at the reply to DA1 (`ESC[c`), which it
 sends last: a terminal answers in order, so nothing it will answer comes after
-that. A timer ends it only for a terminal that answers nothing. It replaced
+that. A 2 s timer (`BACKSTOP`) ends it for a terminal that answers nothing or
+answers late, and a reply that comes after goes to the input reader. It replaced
 `ratatui-image`'s `Picker::from_query_stdio`, which reads on a thread of its
 own and gives up on a timer, leaving that thread blocked on stdin. In the jar
 spike's stage 2b, a spyc started with no terminal attached lost the first keys
@@ -390,7 +391,7 @@ installs a `ViewState.image_view: Option<ImageView>` overlay or opens
 the PNG in the OS viewer. Two modes: `Open` (`o`, temp PNG +
 `open::that_detached` — any local terminal) and `View` (`i`, a
 terminal-sized `Protocol` for a full-screen in-spyc overlay — graphics
-terminals only; the `Picker` is detected once at startup and `None`
+terminals only; the `Picker` is detected at startup and on attach; `None`
 disables the in-terminal path). The overlay is modal with its own
 verbs (save / copy-image / copy-source / light-dark / base64); image
 copy uses `arboard` (spyc's text clipboard stays shell-based).
@@ -402,8 +403,8 @@ Graphics gotchas, each of which cost real debugging time:
   the image probe detects it as Kitty — but only iTerm2's
   *native* OSC 1337 actually paints. `detect_image_picker` forces the
   Iterm2 protocol when `TERM_PROGRAM`/`LC_TERMINAL` says iTerm. Detect
-  once at startup, before the input reader spawns (the cursor-read SSH
-  rule).
+  at startup, before the input reader spawns, and on attach with it parked
+  (the cursor-read SSH rule).
 - **DEC 2026 synchronized update swallows inline-image escapes** —
   iTerm2 drops OSC 1337 emitted inside `\x1b[?2026h…l`. The per-frame
   sync wrap (above) is therefore skipped while `image_view.is_some()`.
@@ -812,9 +813,11 @@ the jar what it runs first, and confirms after an upgrade that it runs this
 build. A busy refusal (no safe point in time) is asked again after 10 s, 30 s
 and 90 s, then left for the next start; a rejected or failed upgrade stops
 upgrades for the session, since the next would meet the same binary. spyc
-waits for an answer past `spyc_jar::limits::UPGRADE_AT_MOST`, the jar's
-longest path to one (`UPGRADE_WAIT`, asserted when it compiles): a requester
-that gives up sooner reports a failed upgrade that then succeeds. The
+waits for an answer past `spyc_jar::limits::UPGRADE_AT_MOST`, the sum of the
+jar's deadlines on the way to one, by 10 s for the steps that have none (the
+binary's copy, the `exec`, the new image's resume): `UPGRADE_WAIT`, asserted
+when it compiles. A requester that gives up sooner reports a failed upgrade
+that then succeeds. The
 connection's own threads keep pinging and taking output while it waits.
 
 ## A jar holds a lock for its life, across every upgrade
@@ -896,7 +899,8 @@ for 10 s, so typing into a tab while its jar upgraded cut the connection and
 lost the lease, though the jar was only busy. A number raised past 15 s would
 go stale the first time an upgrade step grew, so the rule is checked instead.
 `src/pane/jar/mod.rs` asserts at compile time that every wait whose end takes
-a jar for gone (`WRITE_STALL`, `ADOPT_WAIT`) outlasts `PARKED_AT_MOST`, and
+a jar for gone (`ADOPT_WAIT`, `END_HELD_WAIT`, `LINK_WAIT`, `TAKEOVER_WAIT`,
+`WRITE_STALL`) outlasts `PARKED_AT_MOST`, and
 that spyc pings inside the jar's `OWNER_DEADLINE`.
 `every_wait_on_a_jar_outlasts_it_or_says_why_not` makes every time constant in
 `src/pane/jar` one of those or name why it may be shorter: a restart's wait for
@@ -931,7 +935,7 @@ backstop; the parked one has 5 s, its binary's first run already paid. Only
 what the binary did rejects it (reason 6); running out of time makes the
 upgrade busy (reason 5), so a loaded machine defers an upgrade and never
 fails a good binary. The `swap`, `fake` and validator tests in
-`tests/jar_process.rs` and the timer tests in
+`tests/jar_process/upgrade.rs` and the timer tests in
 `tests/jar_process/timers.rs` each fail with their part undone.
 
 It validates twice. First on a blob taken while nothing is parked, so a new
@@ -967,8 +971,10 @@ crossed why, with reason 7, and answers `Ping` and `Describe` on them and
 on new lookups. It ends with the program, or ends the program (`SIGHUP`,
 then `SIGKILL`) once no connection that crossed is left, since nothing can
 attach to it. `SPYC_JAR_RESUME_FAULT` makes a debug build's resume fail at
-each step, and the tests in `tests/jar_process/contain.rs` fail with any
-part of this undone.
+each step after its descriptors arrive, and the tests in
+`tests/jar_process/contain.rs` fail with any part of this undone but
+`Describe` on a connection that crossed. A resume that fails before its
+descriptors arrive exits, and the program goes with it.
 
 ## A program's detach waits for its last words
 
@@ -998,8 +1004,9 @@ rather than run open. The rest of the start follows the token there
 (`spyc_jar::cli::Start`): the socket, the program, its directory, size and
 hold. Not on the command line, which `ps` shows for the jar's whole life: a
 tab's command can carry a prompt, and spyc's wrapper around it names files
-gone once spyc is. What `ps` shows is `spyc-jar`, the program's name (the
-jar's `argv[0]`, which an upgrade keeps) and `--wire`.
+gone once spyc is. What `ps` shows is `spyc-jar` and the program's name, or
+a session jar's name (the jar's `argv[0]`, which an upgrade keeps), then
+`--wire`, or after an upgrade `resume-handover` and the replaced image's path.
 
 The standard input is a file, never a pipe (`crate::child_io`): nameless and
 `0600` from the moment it is made, written whole before the jar starts.
@@ -1018,7 +1025,10 @@ guards it and names the exceptions.
 A jar outlives every spyc, so no client may be able to stop it: not one that
 has stopped reading, nor a program that has. Only a connection's writer
 thread writes to its socket, with a write timeout, and anything else to be
-sent waits in the connection's outbox. A socket is shut down through the
+sent waits in the connection's outbox. Three writes are bounded otherwise: a
+lookup's answer and a refusal, under the write timeout the jar sets as it
+accepts, and an upgrade's flush, its writers parked, under `FLUSH_DEADLINE`.
+A socket is shut down through the
 connection's one handle, with no lock. The program's input goes to the PTY
 from a thread of its own, polling, so a program that reads nothing holds up
 nobody. The review that found this (finding 4) wedged the spike's jar three
@@ -1179,8 +1189,8 @@ in without a point.
 With `[pane] jars` on, a pane tab's program runs in a `spyc-jar`
 (`src/pane/jar/`), whose socket stands in for the PTY master and the child:
 `PtyHost` drives it through `portable-pty`'s traits, as it drives a local
-program. Only pane tabs: overlays, tasks and captures run on a PTY of spyc's
-own. Jars are on by default, and `[pane] jars = false` is spyc without them:
+program. So do a task's and a `!` capture's; an overlay runs on a PTY of
+spyc's own. Jars are on by default, and `[pane] jars = false` is spyc without them:
 every program on a PTY of spyc's, ending with it. Every build reads the
 setting alike: nothing decides what a build does by its version
 (`src/version_guard.rs`).
@@ -1193,8 +1203,9 @@ setting alike: nothing decides what a build does by its version
   like any other and died with spyc, and kept two ways of hosting a pane
   alive. `jar::spawn` returns a jar or an error, and
   `with_jars_on_no_path_launches_the_program_outside_its_jar` holds
-  `PtyHost::spawn` to one launch on a PTY of spyc's own: a tab with no jar
-  asked for.
+  `PtyHost::spawn` to one launch on a PTY of spyc's own, a start with no jar
+  asked for, and `no_start_with_a_record_reaches_a_pty_around_its_jar` holds
+  `src/app` to those starts: an overlay, and a tab or capture with jars off.
 - **No usable jar is the user's call** (the owner's decision of 2026-11-16,
   `src/app/jarless.rs`). A `spyc-jar` missing from beside spyc, one that
   can't run, one of another build, or one that doesn't speak spyc's wire
@@ -1337,8 +1348,9 @@ setting alike: nothing decides what a build does by its version
 
 <!-- SPYC-TRAP: jar-off-the-loop -->
 Starting a tab's jar, or taking a restored tab's back, waits on the jar: the
-store's check of this session's first jar (up to 10 s), a new binary's first
-run, the 30 s a jar holds its program, an upgrade it's parked in (up to 15 s).
+store's check of this session's first jar (up to 60 s a `build-info` run, and
+it may run two), a new binary's first run, the 30 s a jar holds its program,
+an upgrade it's parked in (up to 15 s).
 None of that may freeze the loop (finding 5), so `app::pane_starts` opens the
 tab at once on a stand-in pane that says it's starting, launches the real pane
 on a worker, and puts it in the stand-in's place when it lands. Only that
@@ -1413,9 +1425,9 @@ A pane counts the bytes it parses; its jar numbers the bytes it logged. The two
 part at a gap, where the jar dropped bytes the pane never saw, and at the one
 `CAN` the pane is handed after a gap, which ends whatever escape sequence the
 gap cut and which the jar never sent. A snapshot stored at the pane's count
-after a gap sits below the jar's offset by the gap's size, and the next
-replay from it applies bytes the snapshot already holds: an inline agent's
-output twice in the scrollback (finding 8). `pane::jar::offsets` maps each
+after a gap sits below the jar's offset by the gap's size less one (the
+`CAN`), and the next replay from it applies bytes the snapshot already holds:
+an inline agent's output twice in the scrollback (finding 8). `pane::jar::offsets` maps each
 count to the jar's offset of the last byte it reflects.
 
 ## spyc's stderr follows the screen
@@ -1571,8 +1583,9 @@ return; once no process is left in the owner's group, the flags are popped.
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
 `settle_key_event_types` adds repeats and releases to that entry
-(`CSI = 3 ; 1 u`) only while the pane keys go to holds a program that pushed
-flag 2, so the host sends spyc no releases otherwise. A release reaching the
+(`CSI = 3 ; 1 u`) only while the active tab or an open top overlay holds a
+program that pushed flag 2, whatever has focus, so the host sends spyc no
+releases otherwise. A release reaching the
 loop skips `handle_key` and the redraw: `handle_key_release` sends it where its
 press would have gone (the pane in front, never spyc's own prefix, `^z`, a
 stopped tab or the last key of a chord that focused the pane) as its own
@@ -2235,7 +2248,7 @@ section:
 The **slug is the join key**, deliberately not the heading text — so the
 section can be reworded without dangling the references. A guard test
 (`app::mod_tests::guard_tests::traps_resolve_against_architecture_anchors`,
-in `make check`) pins both ends: every `SPYC-TRAP(<slug>)` in `src/`
+in `make check`) pins both ends: every `SPYC-TRAP(<slug>)` in `src/` and `crates/spyc-jar/src`
 resolves to a marker here, and every marker has a code referrer. This is
 a sparse discoverability signal for agents and humans — **not** a
 comment-style change; ordinary "why" comments stay inline. See AGENTS.md

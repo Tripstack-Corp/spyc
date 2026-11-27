@@ -528,9 +528,10 @@ pub fn run() -> Result<()> {
     app.set_stderr_log(stderr_log);
     app.queue_startup_commands(cli.cmd);
     // Detect the terminal's graphics protocol (Kitty/iTerm2/Sixel/halfblocks +
-    // font cell size) for inline diagram rendering — ONCE, here, before the
-    // input reader spawns, because the probe reads the terminal's replies from
-    // stdin (the #444 no-live-cursor-read rule). Best-effort.
+    // font cell size) for inline diagram rendering, here before the input
+    // reader spawns, because the probe reads the terminal's replies from stdin
+    // (the #444 no-live-cursor-read rule); `terminal::reattach` probes again on
+    // each attach, the reader parked. Best-effort.
     if probe {
         app.set_picker(detect_image_picker());
     }
