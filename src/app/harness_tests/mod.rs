@@ -526,6 +526,7 @@ mod disk_tree;
 mod esc_guard;
 mod focused_column;
 mod handover;
+mod handover_reads;
 mod history_editor;
 mod jar_captures;
 // macOS only: Linux makes each descriptor close-on-exec as it makes it.

@@ -1,0 +1,201 @@
+//! H6 (#1449): a handover gives the session to the spyc installed now, which
+//! may be one that can't read it. `^d`, `:upgrade` and `:detach project` ask
+//! the installed spyc which sessions it reads (`spyc --session-versions`)
+//! before anything is saved or let go, `spyc/release` is asked with the
+//! versions the asking spyc reads, and a spyc that meets a session it can't
+//! read says so where it would have offered its jars.
+
+use super::jar_start::{
+    built_jar, eventually, jar_app, jar_says, live_tab, script, short_dir, tabs,
+};
+use super::*;
+use crate::app::detach::BinaryStamp;
+use std::path::Path;
+use std::time::Duration;
+
+/// A stand-in for a spyc installed at `dir/spyc`, newer than this one, that
+/// reads sessions of versions 1 and 2 only.
+fn installed_reading_1_and_2(dir: &Path) -> std::path::PathBuf {
+    script(
+        dir,
+        "spyc",
+        "case \"$1\" in\n  --version) echo 'spyc 999.0.0 (0000000)' ;;\n  --session-versions) echo '1 2' ;;\nesac\n",
+    )
+}
+
+fn terminal() -> crate::Tui {
+    ratatui::Terminal::with_options(
+        ratatui::backend::CrosstermBackend::new(std::io::stdout()),
+        ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 100, 32)),
+        },
+    )
+    .unwrap()
+}
+
+fn foreground() -> crate::app::ForegroundExec {
+    crate::app::ForegroundExec {
+        park: std::sync::Arc::default(),
+        acked: std::sync::Arc::default(),
+        reader_done: std::sync::Arc::default(),
+        reader: std::thread::current(),
+    }
+}
+
+/// Run the loop's settling and landing until `done` holds of the flash,
+/// through `crate::patience`: the flash then.
+fn settled_until(app: &mut App, done: impl Fn(&str) -> bool) -> String {
+    let (mut terminal, fg) = (terminal(), foreground());
+    let mut ctx = RunCtx::for_test();
+    let mut patience = crate::patience::Patience::new("the refusal's flash");
+    loop {
+        app.settle_detach(&mut terminal);
+        app.drain_landed_work(&mut ctx, &mut terminal, &fg);
+        let flash = app.flash_text().unwrap_or_default().to_owned();
+        if done(&flash) {
+            return flash;
+        }
+        patience.tick(|| format!("flashed {flash:?}"));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The one refusal every way in says: what the installed spyc reads, and
+/// what to do.
+fn names_the_versions(flash: &str) -> bool {
+    flash.contains("version 1, 2") && flash.contains("install")
+}
+
+/// `:upgrade` to an installed spyc that can't read the session is refused
+/// before the session is saved for it, saying what it reads.
+#[test]
+#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
+fn an_upgrade_into_a_spyc_that_cant_read_the_session_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let installed = installed_reading_1_and_2(tmp.path());
+        crate::paths::with_installed_spyc(&installed, || {
+            let then = tmp.path().join("then");
+            std::fs::write(&then, "the spyc this one started from").unwrap();
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.started_from = BinaryStamp::of(&then);
+            crate::app::detach::cmd_upgrade(&mut app, "");
+            let flash = settled_until(&mut app, |f| f.contains("detach") || names_the_versions(f));
+            assert!(
+                names_the_versions(&flash),
+                "the upgrade went on toward a spyc that can't read the session: {flash}"
+            );
+        });
+    });
+}
+
+/// `^d` with an installed spyc that can't read the session is refused
+/// before anything is saved or let go.
+#[test]
+#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
+fn a_detach_into_a_spyc_that_cant_read_the_session_is_refused() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let installed = installed_reading_1_and_2(dir.path());
+        // Were the session's jar started, it would fail at once: no jar runs.
+        let failing = script(dir.path(), "failing-jar", "exit 1\n");
+        crate::paths::with_installed_spyc(&installed, || {
+            let mut app = jar_app(dir.path(), failing, crate::pane::jar::place::HOLD);
+            app.state.session_name = Some("ANISE".into());
+            app.detach();
+            let flash = settled_until(&mut app, |f| f.contains("can't detach"));
+            assert!(!app.runtime.released, "the session was let go");
+            assert!(
+                names_the_versions(&flash),
+                "^d went on toward a spyc that can't read the session: {flash}"
+            );
+        });
+    });
+}
+
+/// `:detach project` into a session whose spyc, the one installed, can't
+/// read it is refused while the project is still here.
+#[test]
+#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
+fn a_project_detached_into_a_spyc_that_cant_read_it_stays() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let installed = installed_reading_1_and_2(dir.path());
+        let failing = script(dir.path(), "failing-jar", "exit 1\n");
+        let (x_home, y_home) = (dir.path().join("xproj"), dir.path().join("yproj"));
+        std::fs::create_dir_all(&x_home).unwrap();
+        std::fs::create_dir_all(&y_home).unwrap();
+        crate::paths::with_installed_spyc(&installed, || {
+            let mut app = jar_app(&x_home, failing, crate::pane::jar::place::HOLD);
+            let x = app.state.active;
+            app.ready_test_project(x, &x_home);
+            app.add_test_project(&y_home);
+            app.make_active(x);
+            app.detach_project("");
+            let flash = settled_until(&mut app, |f| {
+                f.contains("didn't start") || names_the_versions(f)
+            });
+            assert!(
+                app.state.has_project(x),
+                "the project was let go toward a spyc that can't read it: {flash}"
+            );
+            assert!(names_the_versions(&flash), "{flash}");
+        });
+    });
+}
+
+/// A spyc's tab left by a crash: its jar and program run on, the jar told
+/// what it holds.
+fn left_by_a_crash(dir: &Path) {
+    let mut first = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    live_tab(&mut first, dir);
+    let socket = tabs(&mut first)
+        .active()
+        .jar_socket()
+        .unwrap()
+        .to_path_buf();
+    let home = first.state.active_project().anchor().display().to_string();
+    first.settle_jar_info();
+    eventually("the jar knows its tab", || {
+        jar_says(&socket, "project_home").as_deref() == Some(home.as_str())
+    });
+    let crashed = first.runtime.project_mut().pane_tabs.take().unwrap();
+    crashed.active().host.sever_jar();
+    std::mem::forget(crashed);
+    std::mem::forget(first);
+}
+
+/// Jars no spyc owns, offered back beside a saved session this spyc can't
+/// read: the offer names that session, which a newer spyc restores, before
+/// anyone discards what it holds.
+#[test]
+#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
+fn the_jar_offer_names_a_session_this_spyc_cant_read() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        left_by_a_crash(dir.path());
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let later = serde_json::json!({"version": 99, "id": 42, "name": "ANISE", "epoch_secs": 1});
+        std::fs::write(sessions.join("42.json"), later.to_string()).unwrap();
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.settle_orphan_jars(), "the look starts");
+        let mut patience = crate::patience::Patience::new("the look to land");
+        while !app.runtime.orphan_results.wait(Duration::from_millis(50)) {
+            patience.tick(|| "no look has landed".to_string());
+        }
+        app.apply_orphan_jars();
+        let Mode::Prompting(offer) = &app.state.mode else {
+            panic!("no offer: {:?}", app.flash_text());
+        };
+        assert!(
+            offer.prefix.contains("ANISE") && offer.prefix.contains("can't read"),
+            "{}",
+            offer.prefix
+        );
+        if let Some(tabs) = app.runtime.project_mut().pane_tabs.as_mut() {
+            tabs.active_mut()
+                .shutdown_reporting(Duration::from_millis(500), || {});
+        }
+    });
+}

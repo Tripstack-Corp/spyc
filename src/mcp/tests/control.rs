@@ -201,6 +201,32 @@ fn an_upgrade_agreed_to_an_older_install_reaches_the_loop_as_such() {
     assert_eq!(reply["result"]["upgrading"], json!(true), "{reply}");
 }
 
+/// `spyc/release` asked by a spyc that reads none of the session versions
+/// this one saves is refused before the loop hears of it, saying so (H6).
+#[test]
+#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
+fn a_release_to_a_spyc_that_cant_read_the_session_is_refused() {
+    for (params, says) in [
+        (json!({"token": "tok", "reads": [1, 2]}), "version 1, 2"),
+        (json!({"token": "tok"}), "can't say"),
+    ] {
+        let (_dir, socket) = jar_with_token(b"tok");
+        let named = json!({ "socket": socket }).to_string();
+        let msg = json!({"jsonrpc":"2.0", "id":1, "method":"spyc/release", "params": params});
+        let reply = answer_to(&msg, move |said| McpResponse::Ok {
+            message: if said.starts_with("Authorize") {
+                named.clone()
+            } else if said == "Release" {
+                r#"{"session": 7}"#.into()
+            } else {
+                "{}".into()
+            },
+        });
+        let why = reply["error"]["message"].as_str().unwrap_or("");
+        assert!(why.contains(says), "{reply}");
+    }
+}
+
 /// A session jar of the test's own, at `<tmp>/spyc/sessions/T.sock` as spyc
 /// lays them out, that welcomes a connection whose token is `token` and
 /// refuses any other, as a jar does.
