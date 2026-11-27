@@ -363,6 +363,54 @@ fn a_terminal_slow_to_read_keeps_its_session() {
     assert!(term.running(), "the client ended: {}", term.shown());
 }
 
+/// A paste holding `^\` (`0x1c`) reaches the program whole, its end marker
+/// included, and the client stays attached; `^\` read alone still detaches
+/// (#1433). A bracketed paste cut at the byte would leave the program in paste
+/// mode with half of it.
+#[test]
+#[ignore = "red until #1433 and fix/attach-paste-1433"]
+fn a_paste_holding_the_detach_byte_reaches_the_program_whole() {
+    let out = tempfile::Builder::new()
+        .prefix("jp")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let got = out.path().join("got");
+    let jar = Jar::start_running(
+        &[],
+        &format!(
+            "stty -echo; read l; echo got=$l; stty raw; exec cat > '{}'",
+            got.display()
+        ),
+    );
+    let mut term = Attached::start(&jar);
+    let paste: &[u8] = b"\x1b[200~paste-a\x1cpaste-b\x1b[201~";
+    term.type_keys(paste);
+    let read = || std::fs::read(&got).unwrap_or_default();
+    let has = |bytes: &[u8], needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    let until = Instant::now() + WAIT;
+    while !has(&read(), b"paste-b\x1b[201~") && term.running() {
+        assert!(Instant::now() < until, "the paste's end never arrived");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        term.running(),
+        "a paste holding the byte detached the client: {}",
+        term.shown()
+    );
+    assert!(
+        has(&read(), paste),
+        "the program got {:?}",
+        String::from_utf8_lossy(&read())
+    );
+    term.type_keys(b"\x1c");
+    let until = Instant::now() + WAIT;
+    while term.running() {
+        assert!(Instant::now() < until, "`^\\` alone never detached");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    term.wait_shown("[detached]");
+}
+
 /// A client stopped past the jar's deadline, as a computer's sleep can stop
 /// it, is dropped by the jar. Once it runs again it attaches again by
 /// itself, and what is typed then reaches the program; what was typed while
