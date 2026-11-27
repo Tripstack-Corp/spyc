@@ -146,6 +146,7 @@ mod checks {
             name: "dddd".into(),
             adopt: Some(socket.clone()),
             retake: true,
+            replay_from: None,
             exit_linger: None,
             watch: None,
         };
@@ -180,6 +181,7 @@ mod checks {
                 name: "ffff".into(),
                 adopt: Some(socket.clone()),
                 retake: true,
+                replay_from: None,
                 exit_linger: None,
                 watch: Some(watch),
             };
