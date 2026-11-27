@@ -538,7 +538,8 @@ pub fn run() -> Result<()> {
     // reader spawns, because the probe reads the terminal's replies from stdin
     // (the #444 no-live-cursor-read rule), and before `App::new`: the probe
     // drops what comes before its replies, and keys typed while the app is
-    // built (a slow `-r` restore) are the input reader's. Best-effort.
+    // built (a slow `-r` restore) are the input reader's. `terminal::reattach`
+    // probes again on each attach, the reader parked. Best-effort.
     let picker = probe.then(detect_image_picker);
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
     spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::AppNew);

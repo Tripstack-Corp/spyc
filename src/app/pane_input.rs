@@ -126,8 +126,8 @@ impl App {
         self.view.keys_spyc_took.push(code);
     }
 
-    /// Whether the pane keys go to holds a program that asked for key repeats
-    /// and releases.
+    /// Whether the active tab or an open top overlay holds a program that
+    /// asked for key repeats and releases, whatever has focus.
     pub(super) fn key_releases_wanted(&self) -> bool {
         let project = self.runtime.project();
         let tab = project
