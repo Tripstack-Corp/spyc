@@ -578,6 +578,10 @@ fn next_batch(
             st = shared.lock();
             continue;
         }
+        if super::writers_held() {
+            st = shared.cv.wait(st).unwrap_or_else(PoisonError::into_inner);
+            continue;
+        }
         let queued = conn.take_outbox();
         let pos = *conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
         let mut batch = None;
