@@ -33,6 +33,49 @@ const BEFORE_JARS: u32 = 2;
 /// recorded. Linux derives it from the boot time, which a clock step moves.
 const START_SLACK_SECS: u64 = 2;
 
+/// Whether a spyc that saved `started` as its start time still runs, given
+/// what can be read of its pid's start now; `session_runs` asks its session's
+/// jar when the start can't be read.
+fn running_by(
+    start: crate::proc_group::Start,
+    started: u64,
+    session_runs: impl FnOnce() -> bool,
+) -> bool {
+    use crate::proc_group::Start;
+    match start {
+        Start::Gone => false,
+        Start::At(now) => now.abs_diff(started) <= START_SLACK_SECS,
+        Start::Unreadable => session_runs(),
+    }
+}
+
+/// Whether the session jar session `name` goes by (its address or the name
+/// it was given) holds its lock with `pid` as its program: evidence a spyc
+/// runs that needs no start time. A spyc in no session jar has none.
+fn session_jar_runs(name: &str, pid: u32) -> bool {
+    use crate::pane::jar::{place, session};
+    if name.is_empty() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(place::this_users_sessions()) else {
+        return false;
+    };
+    let pid = pid.to_string();
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|socket| socket.extension().is_some_and(|x| x == "sock"))
+        .filter(|socket| {
+            socket.file_stem().is_some_and(|stem| stem == name)
+                || session::shown_name(socket).as_deref() == Some(name)
+        })
+        .any(|socket| {
+            spyc_jar::lock::state(&socket) == spyc_jar::lock::LockState::Held
+                && place::describe(&socket)
+                    .is_ok_and(|fields| fields.iter().any(|(k, v)| k == "program_pid" && *v == pid))
+        })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: u32,
@@ -147,13 +190,18 @@ impl Manifest {
     /// alone isn't proof: a crashed spyc's pid goes to the next process that
     /// asks, so the start time has to match too. This spyc's own file isn't
     /// another's.
+    ///
+    /// A start time that can't be read (#1352) is no time at all: the session
+    /// jar this file's session goes by decides then, running only while it
+    /// holds its lock with that pid as its program.
     pub fn running(&self) -> bool {
         let (Some(pid), Some(started)) = (self.pid, self.process_started) else {
             return false;
         };
         pid != std::process::id()
-            && crate::proc_group::started_epoch_secs(pid)
-                .is_some_and(|now| now.abs_diff(started) <= START_SLACK_SECS)
+            && running_by(crate::proc_group::start_of(pid), started, || {
+                session_jar_runs(&self.name, pid)
+            })
     }
 
     fn from_v1(v1: ManifestV1) -> Self {
@@ -663,6 +711,57 @@ mod tests {
         m.pid = Some(std::process::id());
         m.process_started = crate::proc_group::own_start_secs();
         assert!(!m.running(), "this spyc's own file");
+    }
+
+    /// #1352: an unreadable start time is decided by the session's jar, and a
+    /// readable one by the slack, whatever the jar says.
+    #[test]
+    fn an_unreadable_start_time_asks_the_session_jar() {
+        use crate::proc_group::Start;
+        let never = || -> bool { panic!("a readable start time asked the session jar") };
+        assert!(!running_by(Start::Gone, 1_000, never));
+        assert!(running_by(Start::At(1_001), 1_000, never));
+        assert!(!running_by(
+            Start::At(1_000 + START_SLACK_SECS + 1),
+            1_000,
+            never
+        ));
+        assert!(
+            running_by(Start::Unreadable, 1, || true),
+            "the session's jar runs it"
+        );
+        assert!(
+            !running_by(Start::Unreadable, 1, || false),
+            "no session jar runs it"
+        );
+    }
+
+    /// #1352: a start time that can't be read is unknown, never a time. macOS
+    /// reads launchd's (pid 1) as 0, so a file saying "pid 1, started at 1"
+    /// was judged running by the 2 s slack; launchd is no spyc.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_pid_whose_start_time_cant_be_read_is_not_judged_running_by_it() {
+        use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let launchd = Pid::from_u32(1);
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[launchd]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        assert_eq!(
+            sys.process(launchd).map(sysinfo_crate::Process::start_time),
+            Some(0),
+            "premise: sysinfo can't read launchd's start time, and says 0"
+        );
+        let mut m = parse_manifest(v1()).unwrap();
+        m.pid = Some(1);
+        m.process_started = Some(1);
+        assert!(
+            !m.running(),
+            "an unreadable start time (0) was compared as a time: launchd taken for a running spyc"
+        );
     }
 
     /// H1: every manifest spyc writes is this version, which 2.4.0 skips:
