@@ -51,6 +51,8 @@ mod take;
 mod tokens;
 
 #[cfg(test)]
+mod build_info_tests;
+#[cfg(test)]
 mod exit_tests;
 #[cfg(test)]
 pub mod fake;
