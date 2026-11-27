@@ -59,6 +59,8 @@ pub mod fake;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod input_tests;
+#[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
 mod start_tests;

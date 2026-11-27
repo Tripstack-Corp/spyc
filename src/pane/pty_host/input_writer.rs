@@ -368,6 +368,47 @@ mod tests {
         ));
     }
 
+    /// C5: one batch the writer fails on ends nothing: the next reaches it.
+    #[test]
+    #[ignore = "red until #1430: fix/jar-pipe-frame-1430"]
+    fn one_failed_batch_leaves_the_input_worker_running() {
+        struct FailsOnce(bool, mpsc::Sender<Vec<u8>>);
+        impl Write for FailsOnce {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if std::mem::replace(&mut self.0, false) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "refused"));
+                }
+                let _ = self.1.send(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (tx, written) = mpsc::channel();
+        let mut input = InputWriter::new(Box::new(FailsOnce(true, tx))).unwrap();
+        input.enqueue(b"refused").unwrap();
+        let wait = Duration::from_secs(10);
+        let deadline = Instant::now() + wait;
+        // The first batch may still be in flight: the second is queued once
+        // there is room, and must not find the worker gone.
+        loop {
+            match input.enqueue(b"after") {
+                Ok(()) => break,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("the input worker ended on one failed batch: {e}"),
+            }
+        }
+        assert_eq!(
+            written
+                .recv_timeout(wait)
+                .expect("the next batch was written"),
+            b"after"
+        );
+    }
+
     /// R15: a jarred pane's answers to its program's queries reach their own
     /// writer, its keystrokes the input's, each in order.
     #[test]
