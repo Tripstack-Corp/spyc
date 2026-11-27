@@ -46,7 +46,9 @@ pub fn members(pgid: u32) -> Vec<Member> {
                     .iter()
                     .map(|arg| arg.to_string_lossy().into_owned())
                     .collect(),
-                started_epoch_secs: process.start_time(),
+                // Unreadable sorts as the oldest; a member's start orders and
+                // ages, and never tells one process from another.
+                started_epoch_secs: start_secs(process).unwrap_or(0),
             })
         })
         .collect()
@@ -101,8 +103,29 @@ fn read_process(sys: &mut sysinfo_crate::System, pid: u32) -> Option<(Vec<String
     None
 }
 
-/// When `pid` started, in seconds since the epoch; `None` when it can't be read.
+/// When `pid` started, in seconds since the epoch; `None` when no process
+/// has it or its start time can't be read.
 pub fn started_epoch_secs(pid: u32) -> Option<u64> {
+    match start_of(pid) {
+        Start::At(secs) => Some(secs),
+        Start::Gone | Start::Unreadable => None,
+    }
+}
+
+/// What can be read of when a process started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// No process has the pid.
+    Gone,
+    /// A process has it, but its start time can't be read (#1352): macOS
+    /// reads none for a process this user may not inspect, as launchd's.
+    Unreadable,
+    /// It started then, in seconds since the epoch.
+    At(u64),
+}
+
+/// When process `pid` started, as far as it can be read.
+pub fn start_of(pid: u32) -> Start {
     use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
     let pid = Pid::from_u32(pid);
     let mut sys = System::new();
@@ -111,7 +134,16 @@ pub fn started_epoch_secs(pid: u32) -> Option<u64> {
         true,
         ProcessRefreshKind::nothing(),
     );
-    sys.process(pid).map(sysinfo_crate::Process::start_time)
+    match sys.process(pid) {
+        None => Start::Gone,
+        Some(process) => start_secs(process).map_or(Start::Unreadable, Start::At),
+    }
+}
+
+/// `process`'s start time, `None` when it can't be read: `sysinfo` says 0
+/// then, which is no time a process started. The one place spyc reads it.
+fn start_secs(process: &sysinfo_crate::Process) -> Option<u64> {
+    Some(process.start_time()).filter(|secs| *secs != 0)
 }
 
 /// When this process started, read once.
@@ -182,6 +214,39 @@ mod tests {
         let pid = child.id();
         child.wait().expect("reap");
         assert_eq!(started_epoch_secs(pid), None);
+    }
+
+    /// #1352: `sysinfo`'s start time is read in one place, which takes its 0
+    /// for unreadable: no other production line of spyc's (its crates
+    /// included) calls `start_time`. Fails closed: it must find that one.
+    #[test]
+    fn a_start_time_is_read_only_where_its_0_is_unknown() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut sites = Vec::new();
+        for path in crate::guard_support::repo_files(root, &["rs"]) {
+            let test_file = path.split('/').any(|part| {
+                let stem = part.strip_suffix(".rs").unwrap_or(part);
+                stem == "tests" || stem.ends_with("_tests")
+            });
+            if !(path.starts_with("src/") || path.starts_with("crates/")) || test_file {
+                continue;
+            }
+            let text = std::fs::read_to_string(root.join(&path)).expect("read a source file");
+            for line in crate::guard_support::production_half(&text).lines() {
+                let code = line.split("//").next().unwrap_or("");
+                if code.contains("start_time") {
+                    sites.push((path.clone(), line.trim().to_string()));
+                }
+            }
+        }
+        assert_eq!(
+            sites,
+            [(
+                "src/proc_group.rs".to_string(),
+                "Some(process.start_time()).filter(|secs| *secs != 0)".to_string()
+            )],
+            "a start time read outside `start_secs` takes sysinfo's 0, meaning unreadable, for a time"
+        );
     }
 
     /// A process started in a group of its own is that group's member, named
