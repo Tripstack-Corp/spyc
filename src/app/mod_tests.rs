@@ -107,6 +107,52 @@ mod guard_tests {
         );
     }
 
+    /// Only the loop's drain (`App::drain_pane_output`, `streaming.rs`) calls
+    /// `Pane::drain_output`: it takes a program's status reports only from
+    /// output it hasn't seen, so any other caller that saw the output first
+    /// would leave a report unread (G4, #1435). Every other look calls
+    /// `Pane::catch_up`.
+    #[test]
+    #[ignore = "red until G4 (#1435), fix/program-events-drain-1435"]
+    fn only_the_loop_drains_a_panes_output() {
+        let needle = format!(".{}(", "drain_output");
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (mut loops, mut offenders) = (0usize, Vec::new());
+        scan_rs(&src, &mut |path, text| {
+            // A `tests.rs` is a test module whole.
+            if path.file_name().is_some_and(|n| n == "tests.rs") {
+                return;
+            }
+            let prod = crate::guard_support::production_half(text);
+            let rel = path
+                .strip_prefix(&src)
+                .unwrap_or(path)
+                .display()
+                .to_string();
+            for (i, line) in prod.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                if !code.contains(&needle) {
+                    continue;
+                }
+                if rel == "app/streaming.rs" {
+                    loops += 1;
+                } else {
+                    offenders.push(format!("{rel}:{}", i + 1));
+                }
+            }
+        });
+        assert!(
+            loops >= 3,
+            "found {loops} of the loop's drains in streaming.rs"
+        );
+        assert!(
+            offenders.is_empty(),
+            "these drains use up the loop's look at a pane's output; call \
+             `catch_up` instead:\n  {}",
+            offenders.join("\n  ")
+        );
+    }
+
     /// A project's `left` / `right` name a SPECIFIC column. Everywhere else a
     /// column is reached by handle — `cur()` / `cur_mut()` for the one the user
     /// is working in, `col(side)` / `get_col(side)` for a named one,
