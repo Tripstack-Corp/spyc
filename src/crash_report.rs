@@ -137,12 +137,12 @@ impl Snapshot {
     /// template's "Terminal + OS".
     fn environment(&self) -> String {
         let mut terminal = match (&self.term_program, &self.term_program_version) {
-            (Some(p), Some(v)) => format!("{p} {v}"),
-            (Some(p), None) => p.clone(),
+            (Some(p), Some(v)) => format!("{} {}", cut(p), cut(v)),
+            (Some(p), None) => cut(p),
             (None, _) => "an unnamed terminal".to_string(),
         };
         if let Some(term) = &self.term {
-            let _ = write!(terminal, " (TERM={term})");
+            let _ = write!(terminal, " (TERM={})", cut(term));
         }
         if let Some((cols, rows)) = self.size {
             let _ = write!(terminal, ", {cols}x{rows}");
@@ -204,8 +204,11 @@ impl Snapshot {
                 return url;
             }
             if actions.is_empty() {
-                message.truncate(message.len() / 2);
-                message.push('…');
+                // A message that can't get shorter: the link goes as it is
+                // rather than the hook spinning.
+                if !halved(&mut message) {
+                    return url;
+                }
             } else {
                 actions = &actions[1..];
             }
@@ -223,6 +226,31 @@ impl Snapshot {
             field(log),
         )
     }
+}
+
+/// Cut `message` to its first half and a `…`: whether that made it shorter,
+/// which it can't once it is two characters or fewer.
+fn halved(message: &mut Vec<char>) -> bool {
+    if message.len() <= 2 {
+        return false;
+    }
+    message.truncate(message.len() / 2);
+    message.push('…');
+    true
+}
+
+/// The longest a terminal's variable runs in a report: the user sets them,
+/// and the link carries them twice.
+const VAR_MAX: usize = 64;
+
+/// `value` cut to [`VAR_MAX`] characters, `…` marking a cut.
+fn cut(value: &str) -> String {
+    if value.chars().count() <= VAR_MAX {
+        return value.to_string();
+    }
+    let mut short: String = value.chars().take(VAR_MAX).collect();
+    short.push('…');
+    short
 }
 
 /// `text` with each of `private` and each path- or file-shaped word put as
@@ -435,6 +463,30 @@ mod tests {
         );
     }
 
+    /// Halving a message always shortens it, until it can't.
+    #[test]
+    fn halving_a_message_ends() {
+        for len in 0..40 {
+            let mut message: Vec<char> = "x".repeat(len).chars().collect();
+            let mut rounds = 0;
+            while halved(&mut message) {
+                rounds += 1;
+                assert!(rounds <= len, "halving {len} characters never ended");
+            }
+            assert!(message.len() <= 2, "{len}: {message:?}");
+        }
+    }
+
+    /// However long a terminal's variables, the link is made, and fits.
+    #[test]
+    fn the_link_is_made_whatever_the_terminal_says() {
+        let mut s = snapshot();
+        s.term_program = Some("p".repeat(20_000));
+        s.message = "a long message ".repeat(2000);
+        let url = s.issue_url(&[]);
+        assert!(url.len() <= URL_MAX, "{}", url.len());
+    }
+
     #[test]
     fn the_link_stays_under_githubs_limit() {
         let mut s = snapshot();
@@ -450,7 +502,6 @@ mod tests {
     /// terminal pushes the link past GitHub's limit, where `issue_url` would
     /// shorten the message for ever.
     #[test]
-    #[ignore = "red until G8a (#1448), fix/crash-link-bounded-1448"]
     fn a_terminals_variables_are_cut_short() {
         let mut s = snapshot();
         s.term = Some("t".repeat(3000));
