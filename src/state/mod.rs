@@ -142,6 +142,12 @@ pub fn open_state_file_truncate(name: &str) -> Option<std::fs::File> {
     open_state_file(name, rustix::fs::OFlags::TRUNC)
 }
 
+/// A state file made new: `None` when one is there already.
+#[cfg(unix)]
+pub fn open_state_file_new(name: &str) -> Option<std::fs::File> {
+    open_state_file(name, rustix::fs::OFlags::EXCL)
+}
+
 /// Non-unix fallback (spyc targets Linux/macOS; this keeps the crate
 /// buildable elsewhere without the mode/O_NOFOLLOW hardening).
 #[cfg(not(unix))]
@@ -165,6 +171,17 @@ pub fn open_state_file_append(name: &str) -> Option<std::fs::File> {
 #[cfg(not(unix))]
 pub fn open_state_file_truncate(name: &str) -> Option<std::fs::File> {
     open_state_file(name, true)
+}
+
+#[cfg(not(unix))]
+pub fn open_state_file_new(name: &str) -> Option<std::fs::File> {
+    let dir = state_root()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(dir.join(name))
+        .ok()
 }
 
 /// Cap on bytes read from an agent transcript for `^a v` scrollback.
