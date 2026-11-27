@@ -12,11 +12,21 @@ use serde::{Deserialize, Serialize};
 /// What a claim is for. `Merging` is the state another agent's
 /// `wait_for_scope_clear` blocks on; `Editing` is informational (visible on
 /// `list_scopes` / the orchestration screen, doesn't block anyone).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ScopeIntent {
     Editing,
     Merging,
+}
+
+/// Hand-written so an intent a later spyc saved that this one doesn't know
+/// reads as `Editing`, the kind that blocks no one's merge, instead of losing
+/// the whole session it is saved in (H3). A non-string still fails: that's a
+/// corrupt file, not a later spyc.
+impl<'de> Deserialize<'de> for ScopeIntent {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Self::parse(&String::deserialize(d)?).unwrap_or(Self::Editing))
+    }
 }
 
 impl ScopeIntent {
