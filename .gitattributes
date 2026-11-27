@@ -6,7 +6,7 @@
 # and keeps the higher semver for a version-only conflict — anything else still
 # surfaces as a real conflict.
 Cargo.toml merge=spyc-semver
-# Cargo.lock keeps "our" side on conflict; the next `cargo build` / `cargo update
-# -p spyc` regenerates the spyc version entry deterministically (no network).
-# This never produces a spurious lock conflict — the proven rebase recipe.
-Cargo.lock merge=ours
+# Cargo.lock has no driver of its own and merges as text: two branches' lock
+# changes both stay, or git stops with a conflict. A keep-ours driver drops one
+# side's entries without one (#1363). CONTRIBUTING.md, "Git traps", says how to
+# settle a lock conflict.
