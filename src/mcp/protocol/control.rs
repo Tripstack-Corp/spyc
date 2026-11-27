@@ -63,6 +63,32 @@ fn authorized(tx: &Sender<McpRequest>, method: &str, params: &Value) -> Result<(
     }
 }
 
+/// Why `spyc/release` is refused to the spyc that asks with `params`, which
+/// would take this session and restore it (H6): one that doesn't read this
+/// version, or doesn't say what it reads, is older than this session.
+fn release_refusal(params: &Value) -> Option<String> {
+    use crate::state::sessions::MANIFEST_VERSION;
+    let Some(reads) = params["reads"].as_array() else {
+        return Some(
+            "the asking spyc can't say which sessions it reads, so it is older than this \
+             session; upgrade it to at least this spyc's version, then `:attach project` again"
+                .into(),
+        );
+    };
+    if reads
+        .iter()
+        .any(|v| v.as_u64() == Some(u64::from(MANIFEST_VERSION)))
+    {
+        return None;
+    }
+    let reads: Vec<String> = reads.iter().map(ToString::to_string).collect();
+    Some(format!(
+        "the asking spyc reads sessions of version {}, not this one's {MANIFEST_VERSION}; \
+         upgrade it to at least this spyc's version, then `:attach project` again",
+        reads.join(", ")
+    ))
+}
+
 /// `spyc/shutdown`, `spyc/release` or `spyc/upgrade`, answered on `w`:
 /// refused, with why, unless authorized; an upgrade is answered
 /// `{"upgrading": true}` once the loop has checked what it needs, else why
@@ -78,6 +104,11 @@ pub(super) fn request(
         return send_error(w, id.clone(), -32000, "spyc didn't answer");
     };
     if let Err(why) = authorized(tx, method, params) {
+        return send_error(w, id.clone(), -32000, &why);
+    }
+    if method == RELEASE_METHOD
+        && let Some(why) = release_refusal(params)
+    {
         return send_error(w, id.clone(), -32000, &why);
     }
     let asked = match method {

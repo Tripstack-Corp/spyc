@@ -12,9 +12,13 @@ use serde::{Deserialize, Serialize};
 
 mod manifest;
 pub use manifest::{
-    ClosedProject, Held, MANIFEST_VERSION, Manifest, SavedProject, SavedTask, label_of,
+    ClosedProject, Held, MANIFEST_VERSION, Manifest, READS, SavedProject, SavedTask, label_of,
     parse_manifest, project_list_label,
 };
+mod unreadable;
+pub use unreadable::unreadable;
+#[cfg(test)]
+use unreadable::{Unreadable, unreadable_in};
 
 const MAX_SESSIONS: usize = 20;
 

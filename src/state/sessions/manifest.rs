@@ -53,6 +53,13 @@ const fn running_on(
     )
 }
 
+/// Every manifest version this build reads. A hidden `spyc --session-versions`
+/// prints them, for a handover's giver to ask of the spyc installed before it
+/// gives it the session, and `:attach project` sends them with
+/// `spyc/release` (H6, #1449): a spyc never gives a session to one that
+/// can't read it.
+pub const READS: [u32; 3] = [1, BEFORE_JARS, MANIFEST_VERSION];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: u32,
@@ -621,6 +628,26 @@ mod tests {
             agent_hud: None,
             env: BTreeMap::new(),
         }
+    }
+
+    /// Every version `READS` lists, which `spyc --session-versions` tells a
+    /// handover's giver, is one `parse_manifest` reads (H6).
+    #[test]
+    fn every_version_this_build_says_it_reads_it_reads() {
+        assert!(READS.contains(&MANIFEST_VERSION));
+        for version in READS {
+            let file = if version == 1 {
+                v1()
+            } else {
+                let mut file = serde_json::to_value(parse_manifest(v1()).unwrap()).unwrap();
+                file["version"] = json!(version);
+                file
+            };
+            assert!(parse_manifest(file).is_some(), "version {version}");
+        }
+        let mut later = serde_json::to_value(parse_manifest(v1()).unwrap()).unwrap();
+        later["version"] = json!(MANIFEST_VERSION + 1);
+        assert!(parse_manifest(later).is_none());
     }
 
     /// A version 1 session reads as one project, losing nothing it saved.

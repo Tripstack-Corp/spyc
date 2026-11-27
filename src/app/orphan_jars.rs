@@ -143,8 +143,17 @@ impl App {
             return false;
         }
         let names: Vec<String> = found.iter().map(described).collect();
+        // H6: a session this spyc can't read may be what these jars belong
+        // to, which a newer spyc restores whole.
+        let mut later = String::new();
+        for u in crate::state::sessions::unreadable() {
+            let mut said = u.said();
+            said.get_mut(..1).map(str::make_ascii_uppercase);
+            later.push_str(&said);
+            later.push_str(". ");
+        }
         let text = format!(
-            "{} jar(s) no spyc owns, their programs still running: {}. Restore them \
+            "{later}{} jar(s) no spyc owns, their programs still running: {}. Restore them \
              here, or discard them, ending their programs?",
             found.len(),
             names.join(", ")

@@ -290,6 +290,11 @@ older and asks `[y/N]`. When
 that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
 says why and attaches to it as it is.
 
+`^d`, `:upgrade` and `:detach project` give the session to the spyc installed, so each first
+makes sure that spyc can read it. One that can't, a spyc older than the one that saved the
+session, is refused before anything moves, and spyc says what to install. `:attach project`
+is refused the same way when the asking spyc can't read the session it would take.
+
 `:detach project` takes one project out of spyc and leaves it running as a session of its
 own, under a new name that spyc shows: the project in view, or `:detach project NAME` for
 another open one. Its tabs keep running, its agents keep spyc's tools and their scope claims,

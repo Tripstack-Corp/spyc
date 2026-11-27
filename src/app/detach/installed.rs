@@ -4,8 +4,15 @@
 //! worker, once per file, never on the loop. An install older than this
 //! spyc, or one whose version can't be learned, is moved to only once the
 //! user says `y` here, or has said so to `spyc attach`. One that doesn't say
-//! within the bound is neither: that `:upgrade` is refused saying so, and
-//! nothing is kept of it, so the next one asks again.
+//! its version within the bound is neither: that `:upgrade` is refused saying
+//! so, and nothing is kept of it, so the next one asks again.
+//!
+//! The same worker asks it which session versions it reads (`spyc
+//! --session-versions`, a hidden flag, H6 #1449): `^d`, `:upgrade` and
+//! `:detach project` give the session to the spyc installed only once it has
+//! said it reads this one's `MANIFEST_VERSION`, before anything is saved for
+//! it or let go. One that didn't answer in time is asked again on the next
+//! try, never taken for one that can't read the session.
 
 use std::time::Duration;
 
@@ -13,22 +20,53 @@ use super::BinaryStamp;
 use crate::app::landing::{Landing, spawn_worker};
 use crate::app::{App, Mode, Prompt, PromptKind, Wake};
 use crate::build_order::{self, Unanswered};
+use crate::state::sessions::MANIFEST_VERSION;
 
 /// A file's version as its run said it, or why it said none.
 type Said = Result<String, Unanswered>;
 
-/// What this spyc knows of the installed spyc's version.
+/// What a run of the installed spyc said of itself.
+#[derive(Debug, Clone)]
+struct Learned {
+    version: Said,
+    /// The session versions it reads.
+    reads: Result<Vec<u32>, Unanswered>,
+}
+
+/// What waits on the installed spyc's answer, to go on once it lands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) enum Then {
+    Upgrade,
+    Detach,
+    DetachProject(String),
+    DetachTab(String),
+}
+
+/// Whether the spyc installed takes this session.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::app) enum Taker {
+    /// It is being asked; what asked goes on once it answers.
+    Learning,
+    Takes,
+    /// It can't, or couldn't be asked: why, and what to do.
+    Refuses(String),
+}
+
+/// What this spyc knows of the installed spyc.
 #[derive(Default)]
 pub(in crate::app) struct InstalledVersion {
     /// Each worker's answer.
-    landed: Landing<(BinaryStamp, Said)>,
-    /// The newest answer, and the file it is for: never a late one.
-    known: Option<(BinaryStamp, Said)>,
-    /// A late answer, for the `:upgrade` that waited on it to say so; held
-    /// only while that runs, in the pass that landed it.
-    late: Option<(BinaryStamp, Said)>,
+    landed: Landing<(BinaryStamp, Learned)>,
+    /// The newest answer, and the file it is for: never one whose version
+    /// was late.
+    known: Option<(BinaryStamp, Learned)>,
+    /// An answer whose version was late, for the one action that waited on
+    /// it to say so; never kept past it.
+    late: Option<(BinaryStamp, Learned)>,
     /// The file a worker is asking now.
     asking: Option<BinaryStamp>,
+    /// What waits on that answer.
+    then: Vec<Then>,
     /// The user agreed to move to an older install, or one of no known
     /// version: the next `:upgrade` goes ahead without asking.
     pub(super) agreed: bool,
@@ -37,8 +75,6 @@ pub(in crate::app) struct InstalledVersion {
 /// How the install stands to this spyc, for `:upgrade`.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Standing {
-    /// Its version is being learned; `:upgrade` goes on once it lands.
-    Learning,
     /// Newer, or the same version: as an install always was.
     NotOlder,
     /// Older, at this version.
@@ -47,6 +83,17 @@ pub(super) enum Standing {
     Untold(String),
     /// It didn't say within the bound: what it would have said is unknown.
     Late(Duration),
+}
+
+/// What the spyc installed means for `:upgrade`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ForUpgrade {
+    /// It is being asked; `:upgrade` goes on once it answers.
+    Learning,
+    /// It can't take the session: why, and what to do.
+    Refuses(String),
+    /// It takes the session; how its version stands to this spyc's.
+    Stands(Standing),
 }
 
 /// How a file that said `said` stands to this spyc.
@@ -59,19 +106,79 @@ fn standing(said: &Said) -> Standing {
     }
 }
 
+/// The session versions `said` lists, one number to a word.
+fn session_versions(said: &str) -> Result<Vec<u32>, Unanswered> {
+    let reads: Vec<u32> = said
+        .split_whitespace()
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .unwrap_or_default();
+    if reads.is_empty() {
+        Err(Unanswered::Failed(format!(
+            "it names no session versions: {:?}",
+            said.trim()
+        )))
+    } else {
+        Ok(reads)
+    }
+}
+
+/// Run the spyc at `path` for what it says of itself. Blocks: a worker's.
+fn learn(path: &std::path::Path) -> Learned {
+    Learned {
+        version: build_order::version_of_binary(path, build_order::VERSION_WAIT),
+        reads: build_order::ask_binary(path, "--session-versions", build_order::VERSION_WAIT)
+            .and_then(|said| session_versions(&said)),
+    }
+}
+
+/// Why the spyc installed at `at`, which `reads`, can't be given this
+/// session, saying what to do (`again`: the command to try once it can);
+/// `None` when it can.
+fn refusal(
+    at: &std::path::Path,
+    reads: &Result<Vec<u32>, Unanswered>,
+    again: &str,
+) -> Option<String> {
+    let at = at.display();
+    match reads {
+        Ok(reads) if reads.contains(&MANIFEST_VERSION) => None,
+        Ok(reads) => {
+            let reads: Vec<String> = reads.iter().map(ToString::to_string).collect();
+            Some(format!(
+                "the spyc installed at {at} reads sessions of version {}, not this one's \
+                 {MANIFEST_VERSION}, so it would come up without them; install a spyc at \
+                 least as new as this one, then {again}",
+                reads.join(", ")
+            ))
+        }
+        Err(Unanswered::Late(_)) => Some(format!(
+            "the spyc installed at {at} didn't say in time which sessions it reads; {again} \
+             to ask it again"
+        )),
+        Err(Unanswered::Failed(why)) => Some(format!(
+            "the spyc installed at {at} can't say which sessions it reads ({why}), so it is \
+             older than this session; install a spyc at least as new as this one, then {again}"
+        )),
+    }
+}
+
 impl App {
-    /// How the install `now` stands to this spyc: known, or learned on a
-    /// worker, whose landing asks for `:upgrade` again.
-    pub(super) fn install_standing(&mut self, now: &BinaryStamp) -> Standing {
-        if let Some((stamp, said)) = &self.runtime.installed.known
+    /// What the spyc installed as `now` said, or a worker started to ask it,
+    /// `then` to go on once it answers.
+    fn learned(&mut self, now: &BinaryStamp, then: Then) -> Option<Learned> {
+        if let Some((stamp, learned)) = &self.runtime.installed.known
             && stamp == now
         {
-            return standing(said);
+            return Some(learned.clone());
         }
-        if let Some((stamp, said)) = self.runtime.installed.late.take()
+        if let Some((stamp, learned)) = self.runtime.installed.late.take()
             && &stamp == now
         {
-            return standing(&said);
+            return Some(learned);
+        }
+        if !self.runtime.installed.then.contains(&then) {
+            self.runtime.installed.then.push(then);
         }
         if self.runtime.installed.asking.as_ref() != Some(now) {
             self.runtime.installed.asking = Some(now.clone());
@@ -84,39 +191,91 @@ impl App {
             let stopped = now.clone();
             spawn_worker(
                 sender,
-                move || {
-                    let said = build_order::version_of_binary(&path, build_order::VERSION_WAIT);
-                    (stamp, said)
+                move || (stamp, learn(&path)),
+                move |why| {
+                    let learned = Learned {
+                        version: Err(Unanswered::Failed(why.clone())),
+                        reads: Err(Unanswered::Failed(why)),
+                    };
+                    (stopped, learned)
                 },
-                move |why| (stopped, Err(Unanswered::Failed(why))),
             );
         }
-        Standing::Learning
+        None
     }
 
-    /// The installed versions learned, and the `:upgrade` that waited on
-    /// them run now. Whether there is anything to draw.
+    /// Test-only: as if the spyc installed had said it is this build and
+    /// reads its sessions, for a test whose installed spyc is the test
+    /// binary, which can't say.
+    #[cfg(test)]
+    pub(in crate::app) fn installed_reads_this(&mut self) {
+        let now = BinaryStamp::installed().expect("the test binary is there");
+        let learned = Learned {
+            version: Ok(build_order::this_version().to_owned()),
+            reads: Ok(crate::state::sessions::READS.to_vec()),
+        };
+        self.runtime.installed.known = Some((now, learned));
+    }
+
+    /// What the install `now` means for `:upgrade`: known, or learned on a
+    /// worker, whose landing asks for `:upgrade` again. One answer serves
+    /// both questions, so a late one is said once.
+    pub(super) fn installed_for_upgrade(&mut self, now: &BinaryStamp) -> ForUpgrade {
+        let Some(learned) = self.learned(now, Then::Upgrade) else {
+            return ForUpgrade::Learning;
+        };
+        refusal(now.path(), &learned.reads, "`:upgrade` again").map_or_else(
+            || ForUpgrade::Stands(standing(&learned.version)),
+            ForUpgrade::Refuses,
+        )
+    }
+
+    /// Whether the spyc installed as `now` takes this session, `then` going
+    /// on once it has said: `again` is what the user tries once it can.
+    pub(in crate::app) fn installed_takes_the_session(
+        &mut self,
+        now: &BinaryStamp,
+        then: Then,
+        again: &str,
+    ) -> Taker {
+        match self.learned(now, then) {
+            None => Taker::Learning,
+            Some(learned) => {
+                refusal(now.path(), &learned.reads, again).map_or(Taker::Takes, Taker::Refuses)
+            }
+        }
+    }
+
+    /// What the installed spyc said, and what waited on it, which goes on
+    /// now. Whether there is anything to draw.
     pub(crate) fn apply_installed_versions(&mut self) -> bool {
         let ours = &mut self.runtime.installed;
-        let mut waited = false;
-        for (stamp, said) in ours.landed.drain() {
+        let mut answered = false;
+        for (stamp, learned) in ours.landed.drain() {
             if ours.asking.as_ref() == Some(&stamp) {
                 ours.asking = None;
-                waited = true;
+                answered = true;
             }
-            if matches!(said, Err(Unanswered::Late(_))) {
-                ours.late = Some((stamp, said));
+            if matches!(learned.version, Err(Unanswered::Late(_))) {
+                ours.late = Some((stamp, learned));
             } else {
-                ours.known = Some((stamp, said));
+                ours.known = Some((stamp, learned));
             }
         }
-        if waited {
-            self.upgrade();
+        if !answered {
+            return false;
         }
-        // A late answer serves only the `:upgrade` that waited on it, run
-        // just above; one that stopped before asking leaves nothing behind.
+        for then in std::mem::take(&mut self.runtime.installed.then) {
+            match then {
+                Then::Upgrade => self.upgrade(),
+                Then::Detach => self.runtime.handover_asked = true,
+                Then::DetachProject(named) => self.detach_project(&named),
+                Then::DetachTab(n) => self.detach_tab(&n),
+            }
+        }
+        // A late answer serves only what waited on it, run just above.
         self.runtime.installed.late = None;
-        waited
+        true
     }
 
     /// Ask before `:upgrade` moves to an install at `at` that isn't newer:
@@ -132,7 +291,7 @@ impl App {
                 "the spyc installed at {} says no version ({why})",
                 at.display()
             ),
-            Standing::Learning | Standing::NotOlder | Standing::Late(_) => return,
+            Standing::NotOlder | Standing::Late(_) => return,
         };
         self.state.mode = Mode::Prompting(Prompt::simple(
             PromptKind::UpgradeToOlder,
@@ -183,5 +342,29 @@ mod tests {
         );
         let wait = std::time::Duration::from_secs(30);
         assert_eq!(standing(&Err(Unanswered::Late(wait))), Standing::Late(wait));
+    }
+
+    /// The installed spyc takes a session only once it has said it reads
+    /// this one's version; one late to say is asked again, never taken for
+    /// one that can't read it.
+    #[test]
+    fn a_session_goes_only_to_a_spyc_that_says_it_reads_it() {
+        let at = std::path::Path::new("/bin/spyc");
+        let this = session_versions(&format!("1 2 {MANIFEST_VERSION}\n"));
+        assert_eq!(refusal(at, &this, "^d again"), None);
+        let older = session_versions("1 2\n");
+        assert!(
+            refusal(at, &older, "^d again").is_some_and(|why| why.contains("version 1, 2")
+                && why.contains("install")
+                && why.ends_with("^d again"))
+        );
+        let unsaid = session_versions("error: unexpected argument\n");
+        assert!(refusal(at, &unsaid, "^d again").is_some_and(|why| why.contains("can't say")));
+        let late = Err(Unanswered::Late(std::time::Duration::from_secs(30)));
+        let why = refusal(at, &late, "^d again").unwrap();
+        assert!(
+            why.contains("didn't say in time") && !why.contains("install a"),
+            "{why}"
+        );
     }
 }

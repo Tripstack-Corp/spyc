@@ -87,6 +87,10 @@ impl App {
                 .flash_error(format!("can't detach {label}: {what}"));
             return;
         }
+        let then = super::detach::installed::Then::DetachProject(named.to_owned());
+        if !self.installed_takes_this(&label, then, "`:detach project` again") {
+            return;
+        }
         let name = match unused_session_name(self.runtime.sessions_dir.as_deref()) {
             Ok(name) => name,
             Err(e) => {
@@ -247,6 +251,35 @@ impl App {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         }
         handover_fault::reached(Point::MoveResaved);
+    }
+
+    /// Whether the spyc installed, which a moved session's jar runs, reads
+    /// this session (H6): asked before anything is saved or let go, `then`
+    /// going on once it has said; flashed, for `label`, when it can't.
+    fn installed_takes_this(
+        &mut self,
+        label: &str,
+        then: super::detach::installed::Then,
+        again: &str,
+    ) -> bool {
+        use super::detach::installed::Taker;
+        let Some(at) = super::detach::BinaryStamp::installed() else {
+            return true;
+        };
+        match self.installed_takes_the_session(&at, then, again) {
+            Taker::Takes => true,
+            Taker::Learning => {
+                self.state.note_event(&format!(
+                    "detach {label}: asking the spyc installed which sessions it reads"
+                ));
+                false
+            }
+            Taker::Refuses(why) => {
+                self.state
+                    .flash_error(format!("can't detach {label}: {why}"));
+                false
+            }
+        }
     }
 
     /// Start session `name`'s own jar, its spyc running at once in `cwd`, on a

@@ -21,6 +21,7 @@ fn a_handover_whose_jar_fails_to_start_leaves_each_tab_linked() {
             .as_mut()
             .expect("jar_app gives the app a place")
             .binary = failing;
+        app.installed_reads_this();
         app.prepare_handover();
         let mut patience = crate::patience::Patience::new("the session jar's start to land");
         while !app

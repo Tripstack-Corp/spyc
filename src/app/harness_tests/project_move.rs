@@ -99,6 +99,7 @@ fn a_project_that_cant_be_saved_stays_where_it_is() {
     with_two(|app, [x, _], _, state| {
         claim(app, 1, "x-owner".into(), "src/x.rs");
         std::fs::write(state.join("sessions"), "in the way").unwrap();
+        app.installed_reads_this();
         app.detach_project("");
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(flash.contains("wasn't saved, so it stays"), "{flash}");
@@ -117,6 +118,7 @@ fn a_project_that_cant_be_saved_stays_where_it_is() {
 fn a_detach_names_its_session_for_the_sessions_directory_spyc_runs_with() {
     with_two(|app, [x, _], _, state| {
         app.runtime.sessions_dir = Some(PathBuf::from("/tmp").join("d".repeat(120)));
+        app.installed_reads_this();
         app.detach_project("");
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(flash.contains("too long a session name"), "{flash}");

@@ -26,6 +26,10 @@ impl App {
                 info.claim_owner.clone(),
             )
         };
+        let then = crate::app::detach::installed::Then::DetachTab(n.to_owned());
+        if !self.installed_takes_this(&label, then, "`:detach tab` again") {
+            return;
+        }
         let name = match unused_session_name(self.runtime.sessions_dir.as_deref()) {
             Ok(name) => name,
             Err(e) => {

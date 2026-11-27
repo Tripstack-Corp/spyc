@@ -204,7 +204,6 @@ fn an_upgrade_agreed_to_an_older_install_reaches_the_loop_as_such() {
 /// `spyc/release` asked by a spyc that reads none of the session versions
 /// this one saves is refused before the loop hears of it, saying so (H6).
 #[test]
-#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
 fn a_release_to_a_spyc_that_cant_read_the_session_is_refused() {
     for (params, says) in [
         (json!({"token": "tok", "reads": [1, 2]}), "version 1, 2"),

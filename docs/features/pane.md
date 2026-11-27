@@ -370,7 +370,10 @@ tabs and tasks, still running, `d` asks whether to end them, which only
 before it drew the pop-up don't answer it, and no word typed by accident
 ends a program: that takes a lowercase `d`, then a capital `Y`. A letter
 typed with `Ctrl` or `Alt` held answers no pop-up of this kind, so `^d`
-here does nothing.
+here does nothing. When a saved session this spyc can't read is there too (one a newer spyc
+saved), the pop-up names it first: the jars may be that session's, which a spyc at least as new
+restores whole with `spyc -r`. A spyc that starts in a session's own jar and finds that session
+saved in such a form says so.
 
 A tab's program never runs twice. A tab whose jar still runs is taken back for as long as that
 jar runs: a jar that's busy or stopped is waited for, and the tab's screen says so. A `!` capture
