@@ -35,6 +35,12 @@ const VERSION_NAMES: &[&str] = &[
 /// in (`""` before the file's first), its text, and why it may.
 const READERS: &[(&str, &str, &str, &str)] = &[
     (
+        "src/build_order.rs",
+        "this_version",
+        r#"env!("CARGO_PKG_VERSION")"#,
+        "orders this build against another (H4); an rc and its release order alike",
+    ),
+    (
         "src/lib.rs",
         "VERSION",
         r#"pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("SPYC_GIT_SHA"), ")");"#,

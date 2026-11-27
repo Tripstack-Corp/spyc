@@ -20,6 +20,7 @@ mod app;
 /// which link the crate as a library — can drive a real archive all the way
 /// through index → listing → materialize.
 pub mod archive;
+pub mod build_order;
 mod child_io;
 mod clipboard;
 mod config;

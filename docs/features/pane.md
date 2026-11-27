@@ -410,7 +410,8 @@ know is left out of the session the next time it saves.
 A spyc started after you install a new one moves each tab's jar to the new build in place: the
 same program, still running. It takes one tab at a time, each between an agent's turns, and the
 tab's output pauses for a few seconds while its jar switches over. A jar that can't switch says
-why, and the rest stay on the build they run.
+why, and the rest stay on the build they run. A jar on a newer version than the spyc that starts
+(after you install an older one) is never moved to that spyc's build: it stays on its own.
 
 `spyc --jars` lists your jars: each tab's label, whether it's a pane, a task or a `!` capture, its
 agent and project, its program's pid, its jar's pid, the build its jar runs, and whether a spyc

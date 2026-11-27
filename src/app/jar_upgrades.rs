@@ -54,6 +54,8 @@ pub(super) enum Looked {
     Current,
     /// Its jar runs this build now.
     Upgraded(String),
+    /// Its jar runs a newer build, at this version, which it is left on (H4).
+    Newer(String),
     /// Its jar's answer, or none, short of that.
     Short(UpgradeAnswer),
 }
@@ -208,6 +210,14 @@ impl App {
                 ups.settled.insert(id);
                 false
             }
+            Looked::Newer(version) => {
+                ups.busy.remove(&id);
+                ups.settled.insert(id);
+                self.state.note_event(&format!(
+                    "jar upgrade: {label}'s jar runs a newer spyc-jar ({version}); left on it"
+                ));
+                false
+            }
             Looked::Upgraded(build) => {
                 ups.busy.remove(&id);
                 ups.settled.insert(id);
@@ -245,19 +255,29 @@ impl App {
 }
 
 /// On the worker: what the jar at `socket` runs; when not `build`, its
-/// upgrade to `entry`, confirmed by the build its `upgraded` frame names.
+/// upgrade to `entry`, confirmed by the build its `upgraded` frame names. A
+/// jar on a newer version than this spyc's, its `jar` field says, is never
+/// moved to this older build (H4); one of the same version and another build
+/// is.
 fn look(
     signals: &Signals,
     socket: &std::path::Path,
     entry: &std::path::Path,
     build: &str,
 ) -> Looked {
-    let runs = |socket: &std::path::Path| {
+    let said = |socket: &std::path::Path, key: &str| {
         crate::pane::jar::place::describe(socket)
             .ok()
-            .and_then(|fields| fields.into_iter().find(|(k, _)| k == "build"))
+            .and_then(|fields| fields.into_iter().find(|(k, _)| k == key))
             .map(|(_, v)| v)
     };
+    let runs = |socket: &std::path::Path| said(socket, "build");
+    if let Some(jar) = said(socket, "jar")
+        && crate::build_order::newer_than_this(&jar)
+    {
+        let version = crate::build_order::version_in(&jar).map_or(jar, |v| v.to_string());
+        return Looked::Newer(version);
+    }
     if runs(socket).as_deref() == Some(build) {
         return Looked::Current;
     }
@@ -324,7 +344,6 @@ mod tests {
     /// A jar on a newer build than this spyc's is never moved to this one's
     /// older build: it isn't asked, and what was looked at says so.
     #[test]
-    #[ignore = "red until H4 (#1439), fix/older-build-1439"]
     fn a_jar_on_a_newer_build_is_never_upgraded_to_this_older_one() {
         use spyc_jar::proto::Msg;
         const MARK: &[u8] = b"spyc-test-mark";
@@ -356,6 +375,7 @@ mod tests {
         match looked.recv_timeout(crate::pane::jar::fake::WAIT) {
             Ok(looked) => {
                 assert!(!matches!(looked, Looked::Upgraded(_)), "{looked:?}");
+                assert_eq!(looked, Looked::Newer("999.0.0".into()));
                 host.write_all(MARK).unwrap();
                 assert_eq!(
                     jar.next(),

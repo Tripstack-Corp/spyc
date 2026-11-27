@@ -488,6 +488,7 @@ mod guard_tests {
             "harness_tests",
             "git_view_session",
             "project_move",
+            "detach",
         ];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

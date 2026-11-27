@@ -131,6 +131,8 @@ pub(super) struct Runtime {
     pub(super) upgrade_pending: bool,
     /// The binary spyc started from, to tell a new install (`:upgrade`).
     pub(super) started_from: Option<super::detach::BinaryStamp>,
+    /// What the spyc installed now says its version is (`:upgrade`, H4).
+    pub(super) installed: super::detach::installed::InstalledVersion,
     /// The same sender, for a wake made before `run()` installed it: a
     /// startup tab's pane, and its jar's start, wake the loop once it runs.
     pub(super) loop_wake: std::sync::Arc<std::sync::OnceLock<std::sync::mpsc::Sender<Message>>>,
@@ -452,6 +454,7 @@ impl Runtime {
             handover: None,
             upgrade_pending: false,
             started_from: None,
+            installed: super::detach::installed::InstalledVersion::default(),
             loop_wake: std::sync::Arc::default(),
             next_sink_id: 0,
             autosave_last_saved_fp: None,

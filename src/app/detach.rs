@@ -26,6 +26,9 @@
 //! restarted in that jar read it. A name another running session goes by, or
 //! has for its address, is refused, so `spyc attach NAME` means one.
 
+/// What version the spyc installed is, for `:upgrade` (H4).
+pub(super) mod installed;
+
 use anyhow::Context;
 
 use super::App;
@@ -100,6 +103,11 @@ impl BinaryStamp {
         crate::paths::installed_spyc()
             .ok()
             .and_then(|p| Self::of(&p))
+    }
+
+    /// Where the file is.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
     }
 
     /// Whether `now` is another file than this one: a new install.
@@ -299,6 +307,20 @@ impl App {
                 .flash_error(format!("upgrade: no newer spyc is installed{at}"));
             return;
         }
+        // H4: another file needn't be a newer spyc. One older than this, or
+        // of no version it will say, is moved to only once the user agrees.
+        if let Some(at) = &now
+            && !std::mem::take(&mut self.runtime.installed.agreed)
+        {
+            match self.install_standing(at) {
+                installed::Standing::NotOlder => {}
+                installed::Standing::Learning => return,
+                standing => {
+                    self.ask_upgrade_to(at.path(), &standing);
+                    return;
+                }
+            }
+        }
         if let Some(at) = &now {
             self.state.note_event(&format!(
                 "upgrading to the spyc installed at {}",
@@ -334,7 +356,7 @@ impl App {
     /// `spyc/upgrade`, from `spyc attach`: answered before anything starts
     /// (H7), `{"upgrading": true}` with the upgrade under way, or why it
     /// won't be, which `spyc attach` says and attaches at once.
-    pub(super) fn accept_upgrade(&mut self) -> crate::mcp_cmd::McpResponse {
+    pub(super) fn accept_upgrade(&mut self, older: bool) -> crate::mcp_cmd::McpResponse {
         use crate::mcp_cmd::McpResponse;
         if let Some(why) = self.upgrade_refusal() {
             let said = format!("upgrade: {why}");
@@ -343,6 +365,8 @@ impl App {
             self.state.flash_error(said.clone());
             return McpResponse::Error { message: said };
         }
+        // The user agreed, at `spyc attach`, to an install older than this.
+        self.runtime.installed.agreed = older;
         self.runtime.upgrade_pending = true;
         McpResponse::Ok {
             message: serde_json::json!({ "upgrading": true }).to_string(),
@@ -672,7 +696,13 @@ impl App {
                 refused,
             } => self.authorize_control(&method, token.as_deref(), refused.as_deref()),
             _ => McpResponse::Ok {
-                message: serde_json::json!({ "behind": self.newer_install().0 }).to_string(),
+                // The version lets `spyc attach`, the spyc installed, tell an
+                // older install from a newer one (H4).
+                message: serde_json::json!({
+                    "behind": self.newer_install().0,
+                    "version": crate::build_order::this_version(),
+                })
+                .to_string(),
             },
         }
     }

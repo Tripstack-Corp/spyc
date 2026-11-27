@@ -279,8 +279,12 @@ to detach; spyc says which one doesn't.
 or a package update), and says so when there's none. In a session that runs in its own jar,
 spyc restarts in place: your terminal stays attached, your tabs come back with their programs
 untouched, and what `spyc -r` doesn't keep starts afresh. In a plain spyc, `:upgrade` is a
-`^d` whose jar runs the new spyc. `spyc attach` notices a session whose spyc is older than
-the one installed where it runs from, and asks whether to upgrade it before you attach. When
+`^d` whose jar runs the new spyc. An install of an older version than the spyc running, a
+rollback say, isn't an upgrade: `:upgrade` says the install is older and asks first, `n` by
+default, and asks the same of an install whose version it can't learn. `spyc attach` notices a
+session whose spyc was started before the one installed where it runs from, and asks whether to
+upgrade it before you attach; when the session's spyc is the newer, it says the install is
+older and asks `[y/N]`. When
 that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
 says why and attaches to it as it is.
 

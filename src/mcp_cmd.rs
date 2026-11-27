@@ -193,6 +193,9 @@ pub enum McpCommand {
     /// needs is there and it is under way, else an error naming what's
     /// missing.
     Upgrade,
+    /// [`Self::Upgrade`], the user having agreed, at `spyc attach`, to an
+    /// install older than that spyc (H4): it doesn't ask again.
+    UpgradeToOlder,
     /// `spyc shutdown` asked this spyc to save its session and quit, ending
     /// its tabs (`spyc/shutdown`). Fire-and-forget.
     Shutdown,

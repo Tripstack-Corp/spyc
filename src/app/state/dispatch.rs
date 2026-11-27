@@ -361,6 +361,7 @@ impl AppState {
             | PromptKind::CloseProject(_)
             | PromptKind::PipeConfirm { .. }
             | PromptKind::RestartPane
+            | PromptKind::UpgradeToOlder
             | PromptKind::LuaRunaway
             | PromptKind::JarlessFallback
             | PromptKind::OrphanJars

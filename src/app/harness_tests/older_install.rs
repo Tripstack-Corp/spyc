@@ -59,7 +59,6 @@ fn asking(app: &App) -> Option<&str> {
 /// `:upgrade` with an older spyc installed goes nowhere before it asks, and
 /// asks saying the install is older, `n` by default.
 #[test]
-#[ignore = "red until H4 (#1439), fix/older-build-1439"]
 fn an_upgrade_to_an_older_install_asks_first() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
@@ -105,7 +104,6 @@ fn an_upgrade_to_an_older_install_asks_first() {
 /// `spyc/behind` names the session's version, so `spyc attach`, which is
 /// the spyc installed, can tell an older install from a newer one.
 #[test]
-#[ignore = "red until H4 (#1439), fix/older-build-1439"]
 fn spyc_behind_names_the_sessions_version() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {

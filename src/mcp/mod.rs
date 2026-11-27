@@ -118,14 +118,19 @@ pub fn root_marker_path_in(state_dir: &Path, pid: u32) -> PathBuf {
 /// Ask the spyc with `pid` to `:upgrade`: `spyc attach` from a newer
 /// install, once the user said yes, with the session's `token`. `Ok` once
 /// it has said it is upgrading; an error says why it won't, or that it
-/// predates the question (H7).
-pub fn ask_upgrade(pid: u32, token: &[u8]) -> anyhow::Result<()> {
+/// predates the question (H7). `older`: the user agreed to an install older
+/// than that spyc (H4).
+pub fn ask_upgrade(pid: u32, token: &[u8], older: bool) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
+    let mut params = control_params(token);
+    if older {
+        params["older"] = serde_json::Value::Bool(true);
+    }
     let reply = request_within(
         &sock,
         protocol::UPGRADE_METHOD,
-        &control_params(token),
+        &params,
         UPGRADE_ANSWER_WAIT,
     )?;
     if reply["error"]["code"] == -32601 {
@@ -166,12 +171,24 @@ pub fn ask_shutdown(pid: i32, token: &[u8]) -> anyhow::Result<()> {
 const SHUTDOWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether the spyc of `pid` finds a newer spyc installed where it runs from,
-/// as `:upgrade` would. `None` when it can't say: a spyc that predates the
+/// as `:upgrade` would, and its version. `None` when it can't say: a spyc that predates the
 /// question, or none that answers.
-pub fn ask_behind(pid: u32) -> Option<bool> {
+pub fn ask_behind(pid: u32) -> Option<Behind> {
     let sock = socket_path_for(pid)?;
-    request(&sock, protocol::BEHIND_METHOD, &serde_json::Value::Null).ok()?["result"]["behind"]
-        .as_bool()
+    let reply = request(&sock, protocol::BEHIND_METHOD, &serde_json::Value::Null).ok()?;
+    Some(Behind {
+        behind: reply["result"]["behind"].as_bool()?,
+        version: reply["result"]["version"].as_str().map(str::to_owned),
+    })
+}
+
+/// A session's spyc's answer to `spyc/behind`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Behind {
+    /// Another file is installed where it runs from.
+    pub behind: bool,
+    /// Its version; none from a spyc before it said (H4).
+    pub version: Option<String>,
 }
 
 /// How long `:attach project` waits for the other spyc to let its session go:

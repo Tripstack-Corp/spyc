@@ -123,6 +123,7 @@ impl App {
             | self.apply_jar_upgrades()
             | self.apply_moved_starts()
             | self.apply_handover_starts()
+            | self.apply_installed_versions()
             | self.apply_attach_releases()
             | self.apply_earlier_events()
         {

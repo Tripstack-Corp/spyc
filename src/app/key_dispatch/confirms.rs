@@ -47,6 +47,7 @@ impl App {
             PromptKind::QuitConfirm => Self::handle_quit_confirm_key,
             PromptKind::CloseProject(_) => Self::handle_close_project_confirm_key,
             PromptKind::RestartPane => Self::handle_restart_pane_confirm_key,
+            PromptKind::UpgradeToOlder => Self::handle_upgrade_to_older_key,
             PromptKind::ArchiveWriteConfirm { .. } => Self::handle_archive_write_confirm_key,
             PromptKind::ArchiveMountConfirm { .. } => Self::handle_archive_mount_confirm_key,
             PromptKind::LuaRunaway => Self::handle_lua_runaway_confirm_key,
