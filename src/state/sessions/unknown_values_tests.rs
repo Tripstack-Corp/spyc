@@ -194,7 +194,6 @@ fn reachable_enums() -> (BTreeSet<String>, BTreeSet<String>) {
 }
 
 #[test]
-#[ignore = "red until H3 (#1438), fix/manifest-unknown-values-1438"]
 fn every_enum_a_manifest_reaches_reads_an_unknown_value() {
     let (enums, structs) = reachable_enums();
     for expected in ["Manifest", "SavedProject", "SavedTab", "ScopeClaim"] {

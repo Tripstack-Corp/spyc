@@ -117,13 +117,34 @@ pub struct SavedProject {
     pub tabs: Vec<SavedTab>,
     #[serde(default)]
     pub active_tab: usize,
-    /// What `:agent hud` chose. `None` leaves the config file's preference.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What `:agent hud` chose. `None` leaves the config file's preference,
+    /// as does a mode a later spyc saved that this one doesn't know.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_hud_or_none"
+    )]
     pub agent_hud: Option<AgentHudMode>,
     /// What `:setenv -p` saved here, as plain text; a plain `:setenv` never
     /// reaches the file.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+}
+
+/// A saved `:agent hud` choice, or none for a mode this build doesn't know
+/// (H3): one value a later spyc added must not lose the whole session, and
+/// the project then follows the config file's mode. A non-string still
+/// fails: that's a corrupt file, not a later spyc.
+fn known_hud_or_none<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<AgentHudMode>, D::Error> {
+    use serde::de::IntoDeserializer;
+    let Some(name) = Option::<String>::deserialize(d)? else {
+        return Ok(None);
+    };
+    let name: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
+        name.as_str().into_deserializer();
+    Ok(AgentHudMode::deserialize(name).ok())
 }
 
 impl SavedProject {
@@ -411,7 +432,7 @@ struct ManifestV1 {
     vsplit: Option<SavedVsplit>,
     #[serde(default)]
     scope_claims: Vec<ScopeClaim>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_hud_or_none")]
     agent_hud: Option<AgentHudMode>,
 }
 

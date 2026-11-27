@@ -366,7 +366,10 @@ one, then fails without ending the agent's connection.
 
 A session saved by this version isn't one spyc 2.4.0 or older restores: going back to 2.4.0
 never starts a program a second time beside the jar that still runs it. `spyc -r` in this
-version still restores a session an older one saved.
+version still restores a session an older one saved. A session a later 3.0 release saved restores
+here too: a HUD mode this version doesn't know leaves the project on the config file's mode, a
+scope claim of a kind it doesn't know comes back as an `editing` claim, and what else it doesn't
+know is left out of the session the next time it saves.
 
 A spyc started after you install a new one moves each tab's jar to the new build in place: the
 same program, still running. It takes one tab at a time, each between an agent's turns, and the
