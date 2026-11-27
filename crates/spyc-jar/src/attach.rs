@@ -59,10 +59,14 @@ const RECONNECT_RETRY: Duration = Duration::from_millis(50);
 /// `^\`, as dtach uses.
 const DETACH: u8 = 0x1c;
 
-/// Leave the alternate screen; end mouse reporting, alternate scroll and
-/// bracketed paste; pop the kitty keyboard flags; show the cursor; reset SGR.
-const RESET: &[u8] =
-    b"\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[<10u\x1b[?25h\x1b[0m";
+/// End a synchronized update; pop the one kitty keyboard entry spyc pushes,
+/// on the alternate screen, before leaving it (each screen keeps its own
+/// stack, and a pop after leaving, or more than one, takes the shell's); end
+/// mouse reporting, alternate scroll and bracketed paste; show the mouse pointer;
+/// pop the window title spyc pushed; show the cursor; reset SGR. spyc's own
+/// restore (`terminal_restore_seq`) undoes the same modes, and a test there
+/// compares the two with every mode spyc sets.
+const RESET: &[u8] = b"\x1b[?2026l\x1b[<1u\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[>0p\x1b[23;0t\x1b[?25h\x1b[0m";
 
 /// Attach this terminal to the jar at `socket` until detach or exit.
 pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {

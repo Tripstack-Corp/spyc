@@ -218,15 +218,18 @@ static RESTORE_SEQ: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// takes an internal lock — not usable from a handler.
 static ORIGINAL_TERMIOS: std::sync::OnceLock<libc::termios> = std::sync::OnceLock::new();
 
-/// The escape sequence that undoes [`setup_terminal`].
+/// The escape sequence that undoes every mode spyc sets: what quit, a panic,
+/// a signal and `^d` in spyc's own jar each write, so none can lack one. It
+/// ends the synchronized update a frame may have left open.
 ///
-/// Extracted from `restore_terminal`'s `execute!` for the same reason
-/// [`mouse_mode_seq`] was: `restore_terminal` takes `&mut Tui`, which no test
-/// can construct, so the byte-level contract had no test. Order mirrors
-/// `restore_terminal` exactly.
+/// A function so a test can read the bytes: `restore_terminal` takes `&mut
+/// Tui`, which no test can construct.
 fn terminal_restore_seq() -> String {
     use crossterm::Command as _;
     let mut s = String::new();
+    // First: a spyc ended mid-frame leaves the terminal holding output until
+    // its own timeout.
+    let _ = crossterm::terminal::EndSynchronizedUpdate.write_ansi(&mut s);
     let _ = PopKeyboardEnhancementFlags.write_ansi(&mut s);
     let _ = LeaveAlternateScreen.write_ansi(&mut s);
     let _ = DisableBracketedPaste.write_ansi(&mut s);
@@ -568,17 +571,12 @@ pub fn restore_terminal(terminal: &mut Tui) -> Result<()> {
     // the pop is a no-op). Terminals that *do* support it leave
     // the flag set if we don't pop, which would affect any other
     // TUI started in the same shell session.
-    let _ = execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags);
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableBracketedPaste,
-        DisableAlternateScroll,
-        DisableWheelReporting,
-        ShowMousePointer
-    )?;
+    use std::io::Write as _;
+    let out = terminal.backend_mut();
+    out.write_all(terminal_restore_seq().as_bytes())?;
+    out.flush()?;
     MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
-    let _ = term_title::pop();
+    KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     terminal.show_cursor()?;
     Ok(())
 }
@@ -605,23 +603,14 @@ pub fn restore_on_panic() {
     // the kitty keyboard-enhancement flag still pushed or alternate-scroll
     // still on. Both of those silently corrupt the next TUI / scroll-wheel
     // behaviour in the *same shell session*, long after the panic.
+    use std::io::Write as _;
     let _ = disable_raw_mode();
-    let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
-    let _ = execute!(
-        io::stdout(),
-        LeaveAlternateScreen,
-        DisableBracketedPaste,
-        DisableAlternateScroll,
-        // Unconditional: cheap, harmless when capture was never on, and a
-        // leaked `?1000h` silently breaks click-drag selection in the user's
-        // shell for the rest of the session.
-        DisableWheelReporting,
-        ShowMousePointer,
-        crossterm::cursor::Show,
-    );
-    // The flag follows the terminal, as `restore_terminal`'s does.
+    let mut out = io::stdout();
+    let _ = out.write_all(terminal_restore_seq().as_bytes());
+    let _ = out.flush();
+    // The flags follow the terminal, as `restore_terminal`'s do.
     MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
-    let _ = term_title::pop();
+    KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
 }
 
 /// Switch the terminal between 1007 alternate-scroll (wheel as arrow keys, native
@@ -1047,7 +1036,6 @@ mod mouse_reporting_tests {
     /// spyc sets, and each pops the one kitty keyboard entry spyc pushes, no
     /// more: a pop of ten takes the shell's entries with it.
     #[test]
-    #[ignore = "red until #1445 (D8) and fix/restore-modes-1445"]
     fn every_restore_undoes_every_mode_spyc_sets() {
         let sets = modes_spyc_sets();
         let pops = regex::Regex::new(r"\x1b\[<(\d*)u").unwrap();
@@ -1089,7 +1077,6 @@ mod mouse_reporting_tests {
     /// Every path that gives the terminal back writes the one restore string
     /// (D8): quit, a panic, a signal and `^d` in spyc's own jar.
     #[test]
-    #[ignore = "red until #1445 (D8) and fix/restore-modes-1445"]
     fn every_restore_path_writes_the_one_restore_string() {
         let production = crate::guard_support::production_half(include_str!("terminal.rs"));
         let mut wrong = Vec::new();
