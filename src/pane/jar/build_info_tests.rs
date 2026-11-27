@@ -13,7 +13,6 @@ mod checks {
     /// the reason names the bound and says the copy may be slow, not broken.
     /// The source here answers at once; its copy in the store never does.
     #[test]
-    #[ignore = "red until #1444 (C11): fix/build-info-truth-1444"]
     fn a_store_copy_slow_to_answer_is_said_slow_not_broken() {
         use std::os::unix::fs::PermissionsExt;
         let dir = TestDir::new("jbi");
