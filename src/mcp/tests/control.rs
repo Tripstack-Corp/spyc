@@ -180,6 +180,27 @@ fn an_upgrade_request_the_loop_accepts_is_answered_upgrading() {
     assert_eq!(reply["result"]["upgrading"], json!(true), "{reply}");
 }
 
+/// One asked with `"older": true`, the user having agreed at `spyc attach`
+/// to an install older than the session's spyc (H4), reaches the loop as
+/// such, so it doesn't ask again.
+#[test]
+fn an_upgrade_agreed_to_an_older_install_reaches_the_loop_as_such() {
+    let (_dir, socket) = jar_with_token(b"tok");
+    let named = json!({ "socket": socket }).to_string();
+    let msg = json!({"jsonrpc":"2.0", "id":1, "method":"spyc/upgrade",
+                     "params":{"token":"tok", "older": true}});
+    let reply = answer_to(&msg, move |said| McpResponse::Ok {
+        message: if said.starts_with("Authorize") {
+            named.clone()
+        } else if said == "UpgradeToOlder" {
+            r#"{"upgrading": true}"#.into()
+        } else {
+            "{}".into()
+        },
+    });
+    assert_eq!(reply["result"]["upgrading"], json!(true), "{reply}");
+}
+
 /// A session jar of the test's own, at `<tmp>/spyc/sessions/T.sock` as spyc
 /// lays them out, that welcomes a connection whose token is `token` and
 /// refuses any other, as a jar does.

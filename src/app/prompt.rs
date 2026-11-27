@@ -163,6 +163,9 @@ pub enum PromptKind {
     /// [`Self::ClosePane`]: `y`/`Y` restarts, anything else keeps the tab. An
     /// exited tab has nothing to lose and restarts without asking.
     RestartPane,
+    /// `:upgrade` to an install older than this spyc, or of no version it
+    /// will say (H4): `n` by default.
+    UpgradeToOlder,
     /// A mount big enough to ask about first — a `.tar.gz` that has to be
     /// extracted, or an archive whose expansion ratio looks like a bomb. `y`/`Y`
     /// / Enter re-issues the mount as confirmed; anything else abandons it.

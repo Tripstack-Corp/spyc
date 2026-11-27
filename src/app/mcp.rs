@@ -312,7 +312,8 @@ impl App {
             }
             McpCommand::ClearPicks => self.mcp_clear_picks(),
             c @ (McpCommand::Behind | McpCommand::Authorize { .. }) => self.answer_attach(c),
-            McpCommand::Upgrade => self.accept_upgrade(),
+            McpCommand::Upgrade => self.accept_upgrade(false),
+            McpCommand::UpgradeToOlder => self.accept_upgrade(true),
             McpCommand::Release => self.release_session(),
             McpCommand::CreateWorktree { .. }
             | McpCommand::RemoveWorktree { .. }

@@ -131,6 +131,8 @@ pub(super) struct Runtime {
     pub(super) upgrade_pending: bool,
     /// The binary spyc started from, to tell a new install (`:upgrade`).
     pub(super) started_from: Option<super::detach::BinaryStamp>,
+    /// What the spyc installed now says its version is (`:upgrade`, H4).
+    pub(super) installed: super::detach::installed::InstalledVersion,
     /// The same sender, for a wake made before `run()` installed it: a
     /// startup tab's pane, and its jar's start, wake the loop once it runs.
     pub(super) loop_wake: std::sync::Arc<std::sync::OnceLock<std::sync::mpsc::Sender<Message>>>,
@@ -404,6 +406,16 @@ pub(super) struct Runtime {
         Option<crate::agent::tail::watch::Subscription<super::state::StderrSnapshot>>,
 }
 
+/// The SSH agent of the terminal spyc starts in. Not a unit test's: its tabs
+/// would link into this user's own runtime directory.
+fn terminal_ssh_agent() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        None
+    } else {
+        crate::pane::ssh_agent::from_env().and_then(Result::ok)
+    }
+}
+
 impl Runtime {
     /// Build a fresh `Runtime` around `active`'s (empty) `ProjectRuntime`.
     /// `git_result_rx` / `git_worker_tx` / `mcp_cmd_rx` are the one real
@@ -428,13 +440,7 @@ impl Runtime {
             attaches_seen: 0,
             continues: std::sync::Arc::default(),
             continues_seen: 0,
-            // Not a unit test's: its tabs would link into this user's own
-            // runtime directory.
-            ssh_agent: if cfg!(test) {
-                None
-            } else {
-                crate::pane::ssh_agent::from_env().and_then(Result::ok)
-            },
+            ssh_agent: terminal_ssh_agent(),
             terminal_noted: false,
             detach_pending: false,
             inputs_read: std::sync::Arc::default(),
@@ -445,6 +451,7 @@ impl Runtime {
             handover: None,
             upgrade_pending: false,
             started_from: None,
+            installed: super::detach::installed::InstalledVersion::default(),
             loop_wake: std::sync::Arc::default(),
             next_sink_id: 0,
             autosave_last_saved_fp: None,

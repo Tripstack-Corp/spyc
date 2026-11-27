@@ -83,19 +83,17 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         .with_context(|| format!("no token kept for {}", chosen.name))?;
     follow_this_agent(&chosen.address);
     take_over(&chosen)?;
-    if let Some((program, at)) = behind(&chosen.socket)
+    if let Some((program, at, theirs)) = behind(&chosen.socket)
+        && let (question, older) = upgrade_question(&chosen.name, &at, theirs.as_deref())
         && agrees(
-            &format!(
-                "spyc: {} runs a spyc older than the one installed at {}. Upgrade it? [Y/n] ",
-                chosen.name,
-                at.display()
-            ),
+            &question,
+            !older,
             &mut std::io::stdin().lock(),
             &mut std::io::stderr(),
         )?
     {
         // A refusal is said, and the terminal attaches to the session as it is.
-        if let Err(e) = upgrade_first(&chosen.name, program, &token) {
+        if let Err(e) = upgrade_first(&chosen.name, program, &token, older) {
             eprintln!(
                 "spyc: {} isn't upgrading: {e:#}; attaching as it is",
                 chosen.name
@@ -184,10 +182,35 @@ fn follow_this_agent(address: &str) {
     }
 }
 
-/// The pid of the session's spyc and the path it runs from, when the file there
-/// was replaced after it started: an install it hasn't taken. Only for one
-/// that runs from where this spyc does.
-fn behind(socket: &Path) -> Option<(u32, PathBuf)> {
+/// What `spyc attach` asks before it has the session `name`, whose spyc says
+/// it is `theirs`, move to this spyc, installed at `at`, and whether that
+/// spyc is the newer: then the question says so, and asks `n` by default
+/// (H4). This spyc is the one installed: `behind` looks only at a session
+/// that runs from where this one does.
+fn upgrade_question(name: &str, at: &Path, theirs: Option<&str>) -> (String, bool) {
+    match theirs {
+        Some(theirs) if crate::build_order::newer_than_this(theirs) => (
+            format!(
+                "spyc: {name} runs spyc {theirs}; the one installed at {} is older ({}). Switch to it? [y/N] ",
+                at.display(),
+                crate::build_order::this_version()
+            ),
+            true,
+        ),
+        _ => (
+            format!(
+                "spyc: {name} runs a spyc older than the one installed at {}. Upgrade it? [Y/n] ",
+                at.display()
+            ),
+            false,
+        ),
+    }
+}
+
+/// The pid of the session's spyc, the path it runs from and its version, when
+/// the file there was replaced after it started: an install it hasn't taken.
+/// Only for one that runs from where this spyc does.
+fn behind(socket: &Path) -> Option<(u32, PathBuf, Option<String>)> {
     let fields = super::place::describe(socket).ok()?;
     let field = |key: &str| {
         fields
@@ -202,8 +225,8 @@ fn behind(socket: &Path) -> Option<(u32, PathBuf)> {
     }
     // The spyc knows what it runs: an upgrade in place keeps its pid, and so
     // the start time below.
-    if let Some(behind) = crate::mcp::ask_behind(pid) {
-        return behind.then_some((pid, here));
+    if let Some(said) = crate::mcp::ask_behind(pid) {
+        return said.behind.then_some((pid, here, said.version));
     }
     // A spyc that predates the question: its start time is the best there is.
     let started = crate::proc_group::started_epoch_secs(pid)?;
@@ -215,7 +238,7 @@ fn behind(socket: &Path) -> Option<(u32, PathBuf)> {
         let meta = std::fs::metadata(&here).ok()?;
         u64::try_from(meta.mtime().max(meta.ctime())).ok()?
     };
-    replaced_since(started, installed).then_some((pid, here))
+    replaced_since(started, installed).then_some((pid, here, None))
 }
 
 /// Whether a session jar's `program`, its command line joined by spaces,
@@ -244,7 +267,7 @@ const fn replaced_since(started: u64, installed: u64) -> bool {
 /// socket newer than the one there now, taking a connection, is the new spyc.
 /// The wait for it decides nothing: when it runs out, the terminal attaches,
 /// saying the upgrade was accepted and the new spyc hasn't shown yet.
-fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
+fn upgrade_first(name: &str, pid: u32, token: &[u8], older: bool) -> anyhow::Result<()> {
     let socket =
         crate::mcp::socket_path_for(pid).context("no state directory for spyc's socket")?;
     let made = |path: &Path| {
@@ -254,7 +277,7 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
             .map(|m| (m.ino(), m.ctime(), m.ctime_nsec()))
     };
     let before = made(&socket);
-    crate::mcp::ask_upgrade(pid, token)?;
+    crate::mcp::ask_upgrade(pid, token, older)?;
     let until = Instant::now() + UPGRADE_WAIT;
     loop {
         let now = made(&socket);
@@ -274,10 +297,12 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
     }
 }
 
-/// Ask `question` on `output` and read the answer from `input`: yes unless
-/// it starts with `n`.
+/// Ask `question` on `output` and read the answer from `input`. With
+/// `yes_by_default` (`[Y/n]`), yes unless it starts with `n`; else
+/// (`[y/N]`), no unless it starts with `y`.
 fn agrees(
     question: &str,
+    yes_by_default: bool,
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> anyhow::Result<bool> {
@@ -285,7 +310,12 @@ fn agrees(
     output.flush()?;
     let mut line = String::new();
     input.read_line(&mut line)?;
-    Ok(!line.trim_start().to_ascii_lowercase().starts_with('n'))
+    let answer = line.trim_start().to_ascii_lowercase();
+    Ok(if yes_by_default {
+        !answer.starts_with('n')
+    } else {
+        answer.starts_with('y')
+    })
 }
 
 /// This user's sessions whose own jars run, by name: none from a sessions
@@ -628,7 +658,7 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32000, "message": "it won't upgrade: no newer spyc is installed" }),
             );
-            let heard = upgrade_first("CUMIN_TEST", pid, b"tok");
+            let heard = upgrade_first("CUMIN_TEST", pid, b"tok", false);
             let heard = heard.map_err(|e| format!("{e:#}"));
             assert!(
                 heard
@@ -651,7 +681,8 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32601, "message": "Method not found: spyc/upgrade" }),
             );
-            let heard = upgrade_first("CUMIN_TEST", pid, b"tok").map_err(|e| format!("{e:#}"));
+            let heard =
+                upgrade_first("CUMIN_TEST", pid, b"tok", false).map_err(|e| format!("{e:#}"));
             assert!(
                 heard.as_ref().is_err_and(|why| why.contains("predates")),
                 "an old spyc's silence taken for an upgrade: {heard:?}"
@@ -808,12 +839,50 @@ mod tests {
 
     #[test]
     fn anything_but_no_agrees() {
-        let says = |answer: &str| agrees("?", &mut answer.as_bytes(), &mut Vec::new()).unwrap();
+        let says =
+            |answer: &str| agrees("?", true, &mut answer.as_bytes(), &mut Vec::new()).unwrap();
         assert!(says("\n"));
         assert!(says("y\n"));
         assert!(says("Yes\n"));
         assert!(!says("n\n"));
         assert!(!says("No\n"));
+    }
+
+    /// Asked `[y/N]`, only a yes agrees.
+    #[test]
+    fn only_yes_agrees_where_no_is_the_default() {
+        let says =
+            |answer: &str| agrees("?", false, &mut answer.as_bytes(), &mut Vec::new()).unwrap();
+        assert!(!says("\n"));
+        assert!(!says("n\n"));
+        assert!(!says("x\n"));
+        assert!(says("y\n"));
+        assert!(says("Yes\n"));
+    }
+
+    /// A session on a newer spyc than this one, the spyc installed, is asked
+    /// about by its versions, `n` by default; any other, as it always was.
+    #[test]
+    fn an_older_install_is_called_older_and_asked_n_by_default() {
+        let at = Path::new("/bin/spyc");
+        let (question, older) = upgrade_question("ANISE", at, Some("999.0.0 (abc1234)"));
+        assert!(older);
+        assert!(
+            question.contains("999.0.0")
+                && question.contains("is older")
+                && question.contains(crate::build_order::this_version())
+                && question.ends_with("[y/N] "),
+            "{question}"
+        );
+        for theirs in [
+            Some("0.0.1"),
+            Some(crate::build_order::this_version()),
+            None,
+        ] {
+            let (question, older) = upgrade_question("ANISE", at, theirs);
+            assert!(!older, "{theirs:?}");
+            assert!(question.ends_with("Upgrade it? [Y/n] "), "{question}");
+        }
     }
 
     #[test]

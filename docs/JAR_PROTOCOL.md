@@ -788,9 +788,11 @@ Each direction has one rule:
   from 1 to its own unless a release says it stopped.
 - **An older spyc, a newer jar** (a downgrade). The jar welcomes the older
   version if it still speaks it, and otherwise refuses with reason 3; spyc
-  then marks the tab detached and starts nothing. A jar can't be upgraded back
-  down: the older binary's validator refuses the newer blob (reason 6), and
-  the jar runs on.
+  then marks the tab detached and starts nothing. Across blob versions a jar
+  can't be upgraded back down: the older binary's validator refuses the newer
+  blob (reason 6), and the jar runs on. Within one blob version nothing in
+  the jar refuses an older binary, so spyc never asks: a jar whose `jar`
+  field names a newer version than spyc's own is left on its build.
 - **Across an upgrade,** every connection keeps the version it was welcomed
   at: the new image speaks each the version it was welcomed with.
 

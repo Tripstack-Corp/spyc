@@ -82,6 +82,9 @@ pub(super) fn request(
     }
     let asked = match method {
         RELEASE_METHOD => Some((McpCommand::Release, RELEASE_WAIT)),
+        UPGRADE_METHOD if params["older"] == true => {
+            Some((McpCommand::UpgradeToOlder, UPGRADE_ANSWER_WAIT))
+        }
         UPGRADE_METHOD => Some((McpCommand::Upgrade, UPGRADE_ANSWER_WAIT)),
         _ => None,
     };

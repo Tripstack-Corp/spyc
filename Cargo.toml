@@ -122,6 +122,10 @@ diffy = "0.5"
 # includes, comments and the default goal.
 makefile-lossless = "0.4.8"
 serde = { version = "1", features = ["derive"] }
+# Orders two spyc builds by their versions (src/build_order.rs): an older
+# install is never taken for an upgrade (H4). Already in the tree through
+# cargo's own crates; one small crate, no dependencies of its own.
+semver = "1"
 # `preserve_order`: spyc edits files users keep (agent settings, MCP configs),
 # and rewriting one must not reorder its keys.
 serde_json = { version = "1", features = ["preserve_order"] }
