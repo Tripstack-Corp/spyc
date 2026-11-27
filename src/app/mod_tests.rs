@@ -114,7 +114,6 @@ mod guard_tests {
     /// `:setenv` names the variable without its value. The scan reads each
     /// call whole, across rustfmt's line breaks.
     #[test]
-    #[ignore = "red until G3 (#1434), fix/setenv-log-1434"]
     fn no_command_or_setenv_value_is_noted_raw() {
         const CALLS: &[&str] = &[
             "flash_info(",

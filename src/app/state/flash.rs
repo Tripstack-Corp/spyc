@@ -58,11 +58,13 @@ impl AppState {
         self.events.note(EventKind::Info, text, &origin);
     }
 
-    /// Note a tab started fresh in the session's log; one restored is noted
-    /// as it's taken back or started, so not here.
+    /// Note a tab started fresh in the session's log, its command's
+    /// assignments without their values; one restored is noted as it's taken
+    /// back or started, so not here.
     pub fn note_tab_started(&mut self, command: &str, restored: bool) {
         if !restored {
-            self.note_event(&format!("tab started: {command}"));
+            let shown = crate::shell::assignments::without_values(command);
+            self.note_event(&format!("tab started: {shown}"));
         }
     }
 

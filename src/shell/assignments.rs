@@ -11,6 +11,29 @@ pub fn split_assignments(command: &str) -> (&str, &str) {
     (command[..start].trim(), command[start..].trim())
 }
 
+/// `command` with each leading assignment's value elided, `FOO=… claude`,
+/// for text that is kept: a token passed to a program this way stays out of
+/// it. A command with no assignments comes back as it is.
+pub fn without_values(command: &str) -> String {
+    let (assignments, rest) = split_assignments(command);
+    if assignments.is_empty() {
+        return command.to_string();
+    }
+    let mut words = Vec::new();
+    let mut at = 0;
+    while at < assignments.len() {
+        let end = word_end(assignments, at).unwrap_or(assignments.len());
+        if let Some((name, _)) = assignments[at..end].split_once('=') {
+            words.push(format!("{name}=…"));
+        }
+        at = assignments.len() - assignments[end..].trim_start().len();
+    }
+    if !rest.is_empty() {
+        words.push(rest.to_string());
+    }
+    words.join(" ")
+}
+
 /// The word naming the program `command` runs, past any leading assignments.
 pub fn program_word(command: &str) -> Option<&str> {
     command[program_start(command)..].split_whitespace().next()
@@ -85,7 +108,7 @@ fn word_end(s: &str, start: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::split_assignments;
+    use super::{split_assignments, without_values};
 
     #[test]
     fn leading_assignments_split_from_the_program() {
@@ -111,6 +134,18 @@ mod tests {
             "",
         ] {
             assert_eq!(split_assignments(cmd), ("", cmd.trim()), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn without_values_keeps_the_names_and_the_program() {
+        assert_eq!(
+            without_values("A=tok   B='x y' C=\"p q\" D=$(echo a b) claude --x"),
+            "A=… B=… C=… D=… claude --x"
+        );
+        assert_eq!(without_values("FOO=1"), "FOO=…");
+        for cmd in ["claude --x", "FOO='open claude", "env FOO=1 claude"] {
+            assert_eq!(without_values(cmd), cmd);
         }
     }
 
