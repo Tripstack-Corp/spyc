@@ -367,10 +367,10 @@ impl App {
         };
         let active = tabs.active_mut();
         for _ in 0..3 {
-            active.drain_output();
+            active.catch_up();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        active.drain_output();
+        active.catch_up();
         let lines = active.with_screen_mut(crate::ui::scrollback::lines_from_scrollback);
         let mut out = String::new();
         for line in &lines {
