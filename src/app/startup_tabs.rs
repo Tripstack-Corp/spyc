@@ -554,6 +554,28 @@ mod app_tests {
             assert_eq!(opened(&app), [] as [String; 0]);
         });
     }
+
+    /// A restore says what it did with the startup tabs it declares: none
+    /// opened, in the session's event log, so a check of a restore can wait
+    /// for it rather than look once (#1452).
+    #[test]
+    #[ignore = "red until #1452 and fix/restore-startup-tabs-1452"]
+    fn a_restore_notes_that_it_opens_none_of_its_startup_tabs() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.active_project_mut().config.pane.tabs = tabs(&["cat", "cat"]);
+            app.start_startup_tabs(true);
+            let mut noted: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
+            noted.extend(app.state.events.take_pending().into_iter().map(|e| e.text));
+            assert!(
+                noted
+                    .iter()
+                    .any(|t| t.starts_with("startup tabs: none of 2 opened")),
+                "{noted:?}"
+            );
+        });
+    }
 }
 
 #[cfg(test)]
