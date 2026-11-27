@@ -795,7 +795,8 @@ impl App {
             .map(|entry| entry.info.id.clone())
             .map(|id| self.tab_origin(&id));
         self.noting_from(origin, |app| {
-            app.state.flash_info(restart.note(&cmd));
+            let shown = crate::shell::assignments::without_values(&cmd);
+            app.state.flash_info(restart.note(&shown));
         });
     }
 
