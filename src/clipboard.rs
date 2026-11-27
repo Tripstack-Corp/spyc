@@ -716,6 +716,9 @@ fn spawn_and_pipe(prog: &str, args: &[&str], text: &str) -> io::Result<()> {
 }
 
 #[cfg(test)]
+mod held_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
