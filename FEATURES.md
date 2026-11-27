@@ -201,7 +201,7 @@ Full reference: [`CONFIGURATION.md`](CONFIGURATION.md).
 - **:setenv [-p] NAME=VALUE** set a variable for this project's programs
   ([environment variables](docs/features/shell.md#environment-variables))
 - **:dump-scrollback** write the active pane's scrollback snapshot
-  (one line per row) to `/tmp/spyc-scrollback.txt` — diagnostic for
+  (one line per row) to `spyc-scrollback.txt` in the state directory — diagnostic for
   the `^a v` capture path when visible content seems to go missing
 
 ## Building

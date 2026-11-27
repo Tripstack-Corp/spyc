@@ -742,7 +742,6 @@ impl Action {
         }
     }
 
-    /// The git diffs' arm of [`Self::describe`], which is at its length pin.
     /// One of the `g` diffs: `gd`, `gD`, `gu`, `gm`, `gM`.
     pub const fn is_git_diff(&self) -> bool {
         matches!(
@@ -755,6 +754,7 @@ impl Action {
         )
     }
 
+    /// The git diffs' arm of [`Self::describe`], which is at its length pin.
     const fn describe_git_diff(&self) -> &'static str {
         match self {
             Self::GitDiffCached => "git diff --cached (staged)",
