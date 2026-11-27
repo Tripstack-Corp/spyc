@@ -346,22 +346,6 @@ const KEPT: &[Kept] = &[
     ),
     kept(
         "src/pane/jar/tests.rs",
-        "replies_wait_until_the_replayed_tail_is_parsed",
-        Shape::SleepThenAssert,
-        "std::thread::sleep(Duration::from_millis(600));",
-        1,
-        "either side of the reply gate's own 500 ms clock (review C7): the clock is what is tested",
-    ),
-    kept(
-        "src/pane/jar/tests.rs",
-        "replies_wait_until_the_replayed_tail_is_parsed",
-        Shape::SleepThenAssert,
-        "std::thread::sleep(Duration::from_millis(600));",
-        2,
-        "either side of the reply gate's own 500 ms clock (review C7): the clock is what is tested",
-    ),
-    kept(
-        "src/pane/jar/tests.rs",
         "a_restored_tab_whose_jar_wont_take_it_is_detached_and_starts_nothing",
         Shape::SleepThenAssert,
         "std::thread::sleep(Duration::from_millis(300));",
