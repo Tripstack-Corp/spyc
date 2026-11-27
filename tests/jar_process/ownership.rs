@@ -153,14 +153,20 @@ fn a_jar_sits_idle_in_every_idle_state() {
 /// the frame is whole, the next upgrade goes through.
 #[test]
 fn an_owner_paused_mid_frame_makes_an_upgrade_busy() {
-    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    // The owner's lease outlasts the upgrade's first validation however
+    // slow a loaded machine makes it: only the frame holds the jar.
+    let mut jar = Jar::start(&["--deadline-ms", "60000"], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
-    let frame = proto::encode(&Msg::Input {
-        bytes: b"whole-at-last\n".to_vec(),
-    });
-    let (first, rest) = frame.split_at(frame.len() / 2);
-    owner.send_raw(first).expect("the frame's first half");
+    // All but the last byte of a frame larger than any socket's buffer: the
+    // write returns only once the jar's reader has taken most of it, so the
+    // reader is inside the frame before the upgrade is asked. Its kind is
+    // one version 1 doesn't know and skips once it is whole.
+    let paused = unknown_frame(4 << 20);
+    let (most, last) = paused.split_at(paused.len() - 1);
+    owner
+        .send_raw(most)
+        .expect("all but the paused frame's last byte");
     let mut reader = jar.connect(Role::Reader);
     let next = next_binary(jar.dir.path());
     let ask = |reader: &mut spyc_jar::client::Client| {
@@ -182,7 +188,12 @@ fn an_owner_paused_mid_frame_makes_an_upgrade_busy() {
         ),
         "an owner mid-frame makes the upgrade busy, its reader short of a safe point: {answer:?}"
     );
-    owner.send_raw(rest).expect("the rest of the frame");
+    owner.send_raw(last).expect("the paused frame's last byte");
+    owner
+        .send(&Msg::Input {
+            bytes: b"whole-at-last\n".to_vec(),
+        })
+        .expect("input after the frame");
     let seen = read_until(&mut owner, true, |s| s.contains("whole-at-last"));
     assert!(seen.contains("whole-at-last"), "the owner's lease held");
     let answer = ask(&mut reader);
@@ -190,4 +201,15 @@ fn an_owner_paused_mid_frame_makes_an_upgrade_busy() {
         matches!(answer, Msg::Upgraded { .. }),
         "with the frame whole, the upgrade goes through: {answer:?}"
     );
+}
+
+/// A frame of a kind version 1 doesn't know, not marked critical, with a
+/// payload of `len` bytes: a jar reads it whole and skips it.
+fn unknown_frame(len: usize) -> Vec<u8> {
+    const UNKNOWN_KIND: u8 = 250;
+    let body = u32::try_from(len + 2).expect("a frame's length fits its header");
+    let mut frame = body.to_be_bytes().to_vec();
+    frame.extend([UNKNOWN_KIND, 0]);
+    frame.resize(frame.len() + len, b'x');
+    frame
 }
