@@ -28,7 +28,6 @@ mod checks {
     /// debug build's `SPYC_JAR_PANIC` asks) says, on its screen, where the
     /// jar's record of it is.
     #[test]
-    #[ignore = "red until #1427: fix/jar-record-spyc-1427"]
     fn a_tab_whose_jar_failed_names_its_record() {
         let dir = TestDir::new("jrc");
         let place = Place {
