@@ -67,10 +67,12 @@ fn typed(app: &mut App, c: char) {
     taken(app, c);
 }
 
-/// `c`, read by the input reader earlier, taken by the loop now.
+/// `c`, read by the input reader earlier, taken by the loop now, and what
+/// it asks for run as the loop's executor runs it.
 fn taken(app: &mut App, c: char) {
     app.runtime.inputs_handled += 1;
-    app.handle_key(key(c)).unwrap();
+    let fx = app.handle_key(key(c)).unwrap();
+    run(app, fx);
 }
 
 fn running(pid: i32) -> bool {
@@ -125,6 +127,90 @@ fn a_discarded_jar_no_spyc_owns_ends_with_its_program() {
         eventually("the jar and its program ended", || {
             !running(program) && !socket.exists()
         });
+    });
+}
+
+/// Run `fx` as the loop's executor does.
+fn run(app: &mut App, fx: Vec<Effect>) {
+    use ratatui::backend::CrosstermBackend;
+    use ratatui::layout::Rect;
+    use ratatui::{Terminal, TerminalOptions, Viewport};
+    let mut terminal = Terminal::with_options(
+        CrosstermBackend::new(std::io::stdout()),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 100, 32)),
+        },
+    )
+    .unwrap();
+    let fg = crate::app::ForegroundExec {
+        park: std::sync::Arc::default(),
+        acked: std::sync::Arc::default(),
+        reader_done: std::sync::Arc::default(),
+        reader: std::thread::current(),
+    };
+    app.run_effects(fx, &mut terminal, &fg);
+}
+
+/// C13: the answer that ends jars no spyc owns is work for the executor, an
+/// effect, never OS work in the key handler.
+#[test]
+fn ending_jars_no_spyc_owns_is_an_effect() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        look(&mut app);
+        drawn(&mut app);
+        typed(&mut app, 'd');
+        drawn(&mut app);
+        app.runtime
+            .inputs_read
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        app.runtime.inputs_handled += 1;
+        let fx = app.handle_key(key('Y')).unwrap();
+        assert!(
+            matches!(fx.as_slice(), [Effect::DiscardOrphanJars { sockets }] if sockets == std::slice::from_ref(&socket)),
+            "the handler ended the jars itself"
+        );
+        assert!(running(program), "nothing ended before the executor ran");
+        run(&mut app, fx);
+        eventually("the jar and its program ended", || {
+            !running(program) && !socket.exists()
+        });
+    });
+}
+
+/// C11: a discard that fails says why: here the jar's token has gone, so
+/// this spyc can't end it, and the jar runs on.
+#[test]
+fn a_discard_that_fails_says_why() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        look(&mut app);
+        let tokens = dir.path().join("tokens");
+        std::fs::remove_file(tokens.join(socket.file_stem().unwrap())).unwrap();
+        drawn(&mut app);
+        typed(&mut app, 'd');
+        drawn(&mut app);
+        app.runtime
+            .inputs_read
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        app.runtime.inputs_handled += 1;
+        let fx = app.handle_key(key('Y')).unwrap();
+        run(&mut app, fx);
+        eventually("the discard's failure is said", || {
+            app.apply_orphan_jars();
+            app.flash_text().is_some_and(|f| f.contains("no token"))
+        });
+        assert!(running(program), "premise: the jar's program runs on");
+        let _ = crate::pane::jar::orphans::discard(app.runtime.jar_place.clone(), &socket);
+        rustix::process::kill_process_group(
+            rustix::process::Pid::from_raw(program).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .ok();
     });
 }
 
