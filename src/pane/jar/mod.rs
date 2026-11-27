@@ -409,6 +409,18 @@ impl Signals {
         self.0.signal(signal)
     }
 
+    /// Whether the jar has answered nothing for a while after a ping (C3).
+    pub fn silent(&self) -> bool {
+        self.0.silent.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Whether [`Self::silent`] changed since last asked.
+    pub fn take_silence_change(&self) -> bool {
+        self.0
+            .silence_changed
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+
     /// What the jar refused of this connection since last asked (C4).
     pub fn take_notes(&self) -> Vec<String> {
         std::mem::take(&mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
@@ -753,6 +765,8 @@ fn connect(
         upgrade_answered: Condvar::new(),
         notes: Mutex::new(Vec::new()),
         notice: Mutex::new(None),
+        silent: std::sync::atomic::AtomicBool::new(false),
+        silence_changed: std::sync::atomic::AtomicBool::new(false),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

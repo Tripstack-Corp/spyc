@@ -11,7 +11,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -49,6 +49,11 @@ pub(super) struct Link {
     pub notes: Mutex<Vec<String>>,
     /// Wakes whoever says the notes, once a pane is around the link.
     pub notice: Mutex<Option<crate::pane::PaneWake>>,
+    /// The jar has answered nothing for [`ANSWER_DUE`] after a ping (C3):
+    /// its tab says so until its next frame. The connection stands.
+    pub silent: AtomicBool,
+    /// `silent` changed since the tab last looked.
+    pub silence_changed: AtomicBool,
 }
 
 impl Link {
@@ -159,6 +164,20 @@ impl Link {
             notes.push(note);
         }
         drop(notes);
+        self.wake();
+    }
+
+    /// Whether the jar is answering, as its tab says (C3); a change wakes
+    /// the tab.
+    fn set_silent(&self, silent: bool) {
+        if self.silent.swap(silent, Ordering::AcqRel) != silent {
+            self.silence_changed.store(true, Ordering::Release);
+            self.wake();
+        }
+    }
+
+    /// Wake whoever says what this link has to say, if anyone yet.
+    fn wake(&self) {
         let notice = self
             .notice
             .lock()
@@ -193,9 +212,11 @@ const INPUT_REFUSED: &str = "the program isn't reading its input";
 /// which may begin inside one.
 pub(super) const RESYNC: u8 = 0x18;
 
-/// A link's reader's wait with no repaint due: it wakes on a frame, and the
-/// connection's own deadline ends it.
-const NO_REPAINT_DUE: Duration = Duration::from_secs(3600);
+/// How long after its own ping a jar that has sent nothing is shown as not
+/// answering (C3): three of an idle owner's pings. It decides only that
+/// label, which says no more than that: the connection stays, and the jar's
+/// next frame clears it.
+const ANSWER_DUE: Duration = super::PING_EVERY.saturating_mul(3);
 
 /// How long [`JarChild::wait`] waits for the exit of a program it was told
 /// to kill: a jar that never reports one can't hold spyc's shutdown.
@@ -210,12 +231,40 @@ pub(super) fn read_frames(
     repaint_hold: Duration,
 ) {
     let mut repaint = Repaint::new(repaint_hold);
+    // When the jar last sent a frame, and when this reader's own ping went
+    // out unanswered since (C3).
+    let mut heard = Instant::now();
+    let mut asked: Option<Instant> = None;
+    let mut pings = 0u64;
     loop {
-        if repaint.ran_out(Instant::now()) {
+        let now = Instant::now();
+        if repaint.ran_out(now) {
             link.resize_pty_back();
         }
-        let wait = repaint.left(Instant::now()).unwrap_or(NO_REPAINT_DUE);
-        match rx.recv(wait) {
+        if asked.is_none() && now.duration_since(heard) >= super::PING_EVERY {
+            pings += 1;
+            let _ = link.out.send(&Msg::Ping { n: pings });
+            asked = Some(now);
+        }
+        if asked.is_some_and(|at| now.duration_since(at) >= ANSWER_DUE) {
+            link.set_silent(true);
+        }
+        let due = match asked {
+            None => heard + super::PING_EVERY,
+            Some(at) if now < at + ANSWER_DUE => at + ANSWER_DUE,
+            Some(_) => now + ANSWER_DUE,
+        };
+        let until_due = due.saturating_duration_since(now);
+        let wait = repaint
+            .left(now)
+            .map_or(until_due, |left| left.min(until_due));
+        let got = rx.recv(wait);
+        if matches!(got, Ok(Some(_))) {
+            heard = Instant::now();
+            asked = None;
+            link.set_silent(false);
+        }
+        match got {
             Ok(Some(Msg::Output { offset, bytes: b })) => {
                 let end = offset + b.len() as u64;
                 let jumped = link

@@ -2092,8 +2092,9 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
             "how often `spyc shutdown` looks for the session's spyc to end, not a wait",
         ),
         (
-            "NO_REPAINT_DUE",
-            "a link's reader's idle wait: it wakes on a frame, and the connection's deadline ends it",
+            "ANSWER_DUE",
+            "how long a jar is silent after a ping before its tab says so: it decides that label, \
+             which says only that, never the connection, and the jar's next frame clears it",
         ),
         (
             "ENDING_POLL",

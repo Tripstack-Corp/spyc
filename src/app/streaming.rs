@@ -387,6 +387,10 @@ impl App {
             let active_idx = tabs.active_index();
             for (i, entry) in tabs.tabs_mut().iter_mut().enumerate() {
                 refused.extend(entry.pane.take_jar_notes());
+                if entry.pane.take_answering_change() && project == in_view {
+                    needs_draw = true;
+                    draw_reason = 1;
+                }
                 // Clear the wake edge BEFORE the gen load (clear-before-read).
                 // SOLE clear site — see the fn doc.
                 entry.pane.clear_wake();

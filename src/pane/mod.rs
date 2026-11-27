@@ -354,6 +354,17 @@ impl Pane {
         !self.starting && self.host.detached()
     }
 
+    /// Whether the program's jar has answered nothing for a while (C3): its
+    /// tab reads `[not answering]` until the jar's next frame.
+    pub fn not_answering(&self) -> bool {
+        self.host.jar_silent()
+    }
+
+    /// Whether [`Self::not_answering`] changed since last asked.
+    pub fn take_answering_change(&self) -> bool {
+        self.host.take_jar_silence_change()
+    }
+
     /// What the program's jar refused of what this tab sent, since last asked
     /// (C4): each a sentence for the user.
     pub fn take_jar_notes(&self) -> Vec<String> {
