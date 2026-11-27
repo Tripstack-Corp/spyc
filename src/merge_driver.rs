@@ -276,6 +276,44 @@ mod tests {
         assert!(!merged.contains("<<<<<<<"));
     }
 
+    /// A fresh repository, whose `.gitattributes` names no driver of spyc's.
+    fn fresh_repo(attributes: Option<&str>) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ok = crate::git::test_support::git_command(tmp.path())
+            .args(["init", "-q"])
+            .status()
+            .expect("git init")
+            .success();
+        assert!(ok, "git init failed");
+        if let Some(text) = attributes {
+            fs::write(tmp.path().join(".gitattributes"), text).expect("write .gitattributes");
+        }
+        tmp
+    }
+
+    /// The owner's decision on #1363: a launch writes no merge driver into the
+    /// git config of a repository that doesn't ask for spyc's.
+    #[test]
+    #[ignore = "red until #1363 and fix/no-merge-driver-installs-1363"]
+    fn a_launch_writes_no_merge_driver_into_a_fresh_repository() {
+        let repo = fresh_repo(None);
+        let _ = ensure_installed(repo.path());
+        let cfg = fs::read_to_string(repo.path().join(".git").join("config")).expect("read config");
+        assert!(!cfg.contains("[merge"), "{cfg}");
+    }
+
+    /// A repository whose `.gitattributes` names `spyc-semver` gets that
+    /// driver, and no `ours` driver beside it (#1363).
+    #[test]
+    #[ignore = "red until #1363 and fix/no-merge-driver-installs-1363"]
+    fn a_repository_that_names_spyc_semver_gets_that_driver_alone() {
+        let repo = fresh_repo(Some("Cargo.toml merge=spyc-semver\n"));
+        assert!(ensure_installed(repo.path()).expect("install"));
+        let cfg = fs::read_to_string(repo.path().join(".git").join("config")).expect("read config");
+        assert!(cfg.contains("[merge \"spyc-semver\"]"), "{cfg}");
+        assert!(!cfg.contains("[merge \"ours\"]"), "{cfg}");
+    }
+
     /// `ensure_installed` discovers the repo, writes both driver sections, and
     /// is idempotent. Uses a real `git init` fixture (test code may spawn git;
     /// the no-subprocess guard scans only the production portion of the file).
