@@ -72,6 +72,8 @@ mod store_tests;
 pub mod test_dir;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wait_guard_tests;
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
