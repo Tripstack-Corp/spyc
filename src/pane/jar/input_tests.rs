@@ -1,0 +1,122 @@
+//! What a jarred tab's input survives, as a tab without a jar survives it:
+//! a confirmed file pipe larger than one of the jar's frames (the 3.0
+//! review, C5).
+
+// A module of its own, which the jar's source scans read as a test's.
+#[cfg(test)]
+mod checks {
+    use std::time::{Duration, Instant};
+
+    use spyc_jar::proto;
+
+    use super::super::tests::{END, built_jar, place_in, read_until, short_dir, spawn_in};
+    use crate::pane::pty_host::PtyHost;
+
+    /// What the tests' program reads: lines, until one that is `end`.
+    const PROGRAM: &str = "stty -echo; printf ready; exec grep --line-buffered -x end";
+
+    /// A pipe of lines, more than one of the jar's frames holds.
+    fn over_a_frame() -> Vec<u8> {
+        let line = [vec![b'a'; 99], vec![b'\n']].concat();
+        let payload = line.repeat(170_000);
+        assert!(
+            payload.len() > proto::MAX_FRAME,
+            "premise: over the frame limit"
+        );
+        payload
+    }
+
+    /// Type `end` until the program has read it. What the pipe left unread
+    /// may still fill the room ahead of the program (the input queue, or the
+    /// jar's inbox, which refuses more while full), so a key typed into it
+    /// is typed again, as a user would; a write that fails otherwise fails
+    /// the test.
+    fn end_reaches(host: &mut PtyHost) -> String {
+        use crate::pane::pty_host::PtyEvent;
+        let until = Instant::now() + Duration::from_secs(60);
+        let mut seen = Vec::new();
+        loop {
+            match host.write_all(b"end\n") {
+                Ok(()) => {}
+                Err(e) if e.to_string().contains("queue full") => {}
+                Err(e) => panic!("input after a large pipe is still accepted: {e:#}"),
+            }
+            let rx = host.event_rx.as_ref().expect("the host's output");
+            while let Ok(PtyEvent::Bytes(b)) = rx.recv_timeout(Duration::from_millis(200)) {
+                seen.extend(b);
+            }
+            let text = String::from_utf8_lossy(&seen);
+            if text.contains("end") {
+                return text.into_owned();
+            }
+            assert!(
+                Instant::now() < until,
+                "`end` never reached the program: {:?}",
+                String::from_utf8_lossy(&seen)
+            );
+        }
+    }
+
+    /// C5: a confirmed pipe over the jar's frame limit (16 MiB) into a jarred
+    /// tab leaves its input working, as it does without a jar: whatever
+    /// becomes of the pipe, what is typed after it reaches the program.
+    #[test]
+    #[ignore = "red until #1430: fix/jar-pipe-frame-1430"]
+    fn a_pipe_over_the_frame_limit_leaves_a_jarred_tabs_input_working() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        let mut host = spawn_in(&place, PROGRAM, dir.path()).unwrap();
+        read_until(&host, "ready");
+        let _ = host.write_confirmed_pipe(over_a_frame());
+        end_reaches(&mut host);
+        host.shutdown(END);
+    }
+
+    /// C5, as the owner decided: a jar's inbox holds one frame's worth (16
+    /// MiB), and no version 1 frame says what the program has read, so a
+    /// larger pipe can't reach a jarred program whole. None of it is sent:
+    /// the pipe is refused naming the limit, and the program reads nothing of
+    /// it.
+    #[test]
+    #[ignore = "red until #1430: fix/jar-pipe-frame-1430"]
+    fn a_pipe_over_the_jars_inbox_is_refused_whole_naming_its_limit() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        let mut host = spawn_in(&place, "stty -echo; printf ready; exec cat", dir.path()).unwrap();
+        read_until(&host, "ready");
+        let refused = host
+            .write_confirmed_pipe(over_a_frame())
+            .expect_err("a pipe over the jar's inbox was taken");
+        let limit = format!("{} MiB", proto::MAX_FRAME >> 20);
+        assert!(format!("{refused:#}").contains(&limit), "{refused:#}");
+        let read = end_reaches(&mut host);
+        assert!(!read.contains("aaaa"), "the program read some of the pipe");
+        host.shutdown(END);
+    }
+
+    /// The control: the same pipe and the same key, with no jar.
+    #[test]
+    fn a_pipe_over_the_frame_limit_leaves_a_tabs_input_working_without_a_jar() {
+        let dir = short_dir();
+        let mut host = PtyHost::spawn(crate::pane::pty_host::PtySpec {
+            project_env: &[],
+            command: PROGRAM,
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: None,
+            record: None,
+        })
+        .unwrap();
+        read_until(&host, "ready");
+        host.write_confirmed_pipe(over_a_frame()).unwrap();
+        end_reaches(&mut host);
+        host.shutdown(END);
+    }
+}
