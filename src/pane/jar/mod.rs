@@ -409,6 +409,17 @@ impl Signals {
         self.0.signal(signal)
     }
 
+    /// What the jar refused of this connection since last asked (C4).
+    pub fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Have `wake` called whenever the jar refuses something, so its note
+    /// is said without waiting for other news of the tab.
+    pub fn notify(&self, wake: crate::pane::PaneWake) {
+        *self.0.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    }
+
     /// End the connection now, as a crash would, signalling nothing: what is
     /// still queued is never written, and the jar sees it close at once.
     pub fn sever(&self) {
@@ -740,6 +751,8 @@ fn connect(
         told: Mutex::new(Vec::new()),
         upgrade: Mutex::new(None),
         upgrade_answered: Condvar::new(),
+        notes: Mutex::new(Vec::new()),
+        notice: Mutex::new(None),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

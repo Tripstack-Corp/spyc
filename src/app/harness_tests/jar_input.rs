@@ -20,7 +20,6 @@ const UNREAD: &str = "the program isn't reading its input";
 /// again, as a user would): the jar refuses some, and the tab says so in a
 /// full queue's words, with the jar's reason.
 #[test]
-#[ignore = "red until #1429: fix/jar-input-refused-1429"]
 fn input_a_jarred_program_never_reads_is_said_not_sent() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

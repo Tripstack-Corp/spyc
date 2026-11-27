@@ -31,7 +31,7 @@ use super::PaneWake;
 mod input_writer;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
-pub use input_writer::ReplyWriter;
+pub use input_writer::{NOT_SENT, ReplyWriter};
 
 /// How long [`PtyHost::reap_exit`] polls for a cleanly-exiting child after
 /// EOF before it concludes the child is the EOF-but-alive case and SIGKILLs
@@ -301,6 +301,15 @@ impl PtyHost {
     /// loop; `None` without one.
     pub fn jar_signals(&self) -> Option<super::jar::Signals> {
         self.jar.clone()
+    }
+
+    /// What the program's jar refused of this connection since last asked,
+    /// for the user to hear (C4); nothing without a jar.
+    pub fn take_jar_notes(&self) -> Vec<String> {
+        self.jar
+            .as_ref()
+            .map(super::jar::Signals::take_notes)
+            .unwrap_or_default()
     }
 
     /// Tell the program's jar what it holds (R18); nothing without one.

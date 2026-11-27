@@ -127,7 +127,6 @@ mod checks {
     /// inside its connection's `WRITE_STALL`. A hundred refusals in a row end
     /// the writing; more than four input queues taken fails the test.
     #[test]
-    #[ignore = "red until #1429: fix/jar-input-refused-1429"]
     fn input_for_a_stopped_jar_is_held_in_spyc_no_further_than_the_queues_bound() {
         use rustix::process::{Pid, Signal, kill_process};
         let dir = short_dir();

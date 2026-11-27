@@ -582,7 +582,10 @@ reopens the second commander there.
   above that limit asks for explicit confirmation of the payload size. A
   confirmed large pipe requires an empty queue and moves its existing allocation
   to the worker as one exclusive batch, preserving its bracketed-paste envelope.
-  No other input is accepted until that batch finishes. Acceptance means queued,
+  No other input is accepted until that batch finishes. A jarred tab's writer
+  sends input to the jar as frames of at most 1 MiB, and waits while its
+  connection holds more than 8 MiB unwritten, so the bound covers the link to
+  the jar; input the jar refuses is flashed in the same words. Acceptance means queued,
   not consumed by the child; prompt tracking and attention settlement commit
   only after acceptance. A rejected batch sends no prefix. The worker preserves
   FIFO order and owns both the OS writer and its destructor (which may write

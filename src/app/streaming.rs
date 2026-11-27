@@ -381,9 +381,12 @@ impl App {
         // `&mut` settle step, so reading the clock here is fine (render is
         // the pure half). The Working↔Idle derive is `settle_agent_activity`.
         let now = std::time::Instant::now();
+        // What a jar refused of what its tab sent: said, never dropped (C4).
+        let mut refused = Vec::new();
         for (project, tabs) in self.runtime.every_tab_set_mut() {
             let active_idx = tabs.active_index();
             for (i, entry) in tabs.tabs_mut().iter_mut().enumerate() {
+                refused.extend(entry.pane.take_jar_notes());
                 // Clear the wake edge BEFORE the gen load (clear-before-read).
                 // SOLE clear site — see the fn doc.
                 entry.pane.clear_wake();
@@ -456,6 +459,11 @@ impl App {
                 self.view.activity.peaks_live.echo_us =
                     self.view.activity.peaks_live.echo_us.max(us);
             }
+        }
+        if let Some(note) = refused.pop() {
+            self.state.flash_error(note);
+            needs_draw = true;
+            draw_reason = 1;
         }
         // Mark exited tabs AFTER drain so the Closed event has been processed
         // and `is_closed()` returns true; the "[exited N]" label appears
