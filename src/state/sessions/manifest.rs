@@ -665,6 +665,35 @@ mod tests {
         assert!(!m.running(), "this spyc's own file");
     }
 
+    /// #1352: a start time that can't be read is unknown, never a time. macOS
+    /// reads launchd's (pid 1) as 0, so a file saying "pid 1, started at 1"
+    /// was judged running by the 2 s slack; launchd is no spyc.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "red until #1352: fix/manifest-unreadable-start-1352"]
+    fn a_pid_whose_start_time_cant_be_read_is_not_judged_running_by_it() {
+        use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let launchd = Pid::from_u32(1);
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[launchd]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        assert_eq!(
+            sys.process(launchd).map(sysinfo_crate::Process::start_time),
+            Some(0),
+            "premise: sysinfo can't read launchd's start time, and says 0"
+        );
+        let mut m = parse_manifest(v1()).unwrap();
+        m.pid = Some(1);
+        m.process_started = Some(1);
+        assert!(
+            !m.running(),
+            "an unreadable start time (0) was compared as a time: launchd taken for a running spyc"
+        );
+    }
+
     /// H1: every manifest spyc writes is this version, which 2.4.0 skips:
     /// each `Manifest` built in `src` (and each `Self` in its own `impl`)
     /// sets `version` to [`MANIFEST_VERSION`], and nothing sets it to
