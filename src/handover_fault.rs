@@ -340,6 +340,183 @@ mod tests {
         }
     }
 
+    /// #1423: the guard knows a write or a release by what it reaches, not by
+    /// how it is spelled. A write through `std::fs::write`, through a
+    /// session helper no list names (`write_name`), through a helper in
+    /// another file that ends a jar (`orphans::discard`), through a plain,
+    /// nested, renamed or glob import of a function, a type or a module, a
+    /// re-export, or a release passed as a value (the refuter's three rounds),
+    /// each put in a handover with no point after it, is found.
+    #[test]
+    #[ignore = "red until #1423 and fix/fault-guard-reach-1423"]
+    fn the_guard_finds_a_write_by_what_it_reaches() {
+        let detach = crate::guard_support::production_half(include_str!("app/detach.rs"));
+        let anchor = "        self.clean_all_staging();\n";
+        assert!(detach.contains(anchor), "release_jars has its anchor");
+        let mut missed = Vec::new();
+        for (head, lines) in [
+            ("", vec!["let _ = std::fs::write(\"x\", b\"x\");"]),
+            (
+                "",
+                vec![
+                    "let _ = crate::pane::jar::session::write_name(std::path::Path::new(\"x\"), \"x\");",
+                ],
+            ),
+            (
+                "",
+                vec![
+                    "let _ = crate::pane::jar::orphans::discard(None, std::path::Path::new(\"x\"));",
+                ],
+            ),
+            (
+                "use crate::state::sessions::save_session_durably as keep_it;\n",
+                vec!["let _ = keep_it(&manifest);"],
+            ),
+            (
+                "",
+                vec![
+                    "self.runtime.background_tasks.tasks.iter().map(|t| &t.host).for_each(crate::pane::pty_host::PtyHost::sever_jar);",
+                ],
+            ),
+            (
+                "use crate::pane::pty_host::PtyHost as Host;\n",
+                vec![
+                    "self.runtime.background_tasks.tasks.iter().map(|t| &t.host).for_each(Host::sever_jar);",
+                ],
+            ),
+            (
+                "use crate::pane::jar::tokens as jar_tokens;\n",
+                vec!["let _ = jar_tokens::save(place, &socket, &token);"],
+            ),
+            (
+                "use crate::pane::jar::tokens::*;\n",
+                vec!["let _ = save(place, &socket, &token);"],
+            ),
+            (
+                "use crate::pane::jar::session::start;\n",
+                vec!["let _ = start(&place, &name, &token);"],
+            ),
+            (
+                "use crate::pane::jar::{session::{start}, place};\n",
+                vec!["let _ = start(&place, &name, &token);"],
+            ),
+            (
+                "use crate::pane::jar::{session::{start as begin}, place};\n",
+                vec!["let _ = begin(&place, &name, &token);"],
+            ),
+            (
+                "",
+                vec![
+                    "let f = crate::pane::jar::session::start;",
+                    "let _ = f(&place, &name, &token);",
+                ],
+            ),
+            (
+                "",
+                vec!["let _ = crate::pane::jar::start_session(&place, &name, &token);"],
+            ),
+            (
+                "",
+                vec![
+                    "let late = self.build_manifest();",
+                    "let _ = std::thread::Builder::new().spawn(move || { let _ = late.save(); });",
+                ],
+            ),
+            (
+                "",
+                vec![
+                    "let late = self.build_manifest();",
+                    "std::thread::scope(|s| { s.spawn(|| { let _ = late.save(); }); });",
+                ],
+            ),
+            (
+                "fn in_background(work: impl FnOnce() + Send + 'static) {\n    std::thread::spawn(work);\n}\n",
+                vec![
+                    "let late = self.build_manifest();",
+                    "in_background(move || { let _ = late.save(); });",
+                ],
+            ),
+            (
+                "fn stash_session(json: &str) {\n    if let Some(dir) = crate::state::sessions::sessions_dir() {\n        let _ = std::fs::write(dir.join(\"stash.tmp\"), json);\n    }\n}\n",
+                vec!["stash_session(\"{}\");"],
+            ),
+        ] {
+            let body = lines
+                .iter()
+                .fold(String::new(), |body, &l| body + "        " + l + "\n");
+            let mutated = format!(
+                "{head}{}",
+                detach.replacen(anchor, &format!("{body}{anchor}"), 1)
+            );
+            let (found, _) = unmarked("src/app/detach.rs", &mutated);
+            let heads: Vec<&str> = head
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            if !found
+                .iter()
+                .any(|f| lines.iter().chain(&heads).any(|l| f.contains(l)))
+            {
+                missed.push(format!("{head}{}", lines.join(" ")));
+            }
+        }
+        assert!(missed.is_empty(), "the guard missed: {missed:#?}");
+    }
+
+    /// The refuter's plant for rounds 4 and 9: a method that saves the
+    /// session, by a name other functions have (`Marks::save`, …).
+    const MANIFEST_SAVE: &str = "impl crate::state::sessions::Manifest {\n    \
+        pub fn save(&self) -> std::io::Result<()> {\n        \
+        crate::state::sessions::save_session_durably(self)\n    }\n}\n";
+
+    /// #1423, refuter S's round 4: a method call that saves the session, by
+    /// a name functions that write nothing also have, is a write.
+    #[test]
+    #[ignore = "red until #1423 and fix/fault-guard-reach-1423"]
+    fn a_method_call_that_writes_is_a_write_whatever_shares_its_name() {
+        let detach = crate::guard_support::production_half(include_str!("app/detach.rs"));
+        let anchor = "        self.clean_all_staging();\n";
+        assert!(detach.contains(anchor), "release_jars has its anchor");
+        let write = "let _ = manifest.save();";
+        let mutated = format!(
+            "{MANIFEST_SAVE}{}",
+            detach.replacen(anchor, &format!("        {write}\n{anchor}"), 1)
+        );
+        let (found, _) = unmarked("src/app/detach.rs", &mutated);
+        assert!(
+            found
+                .iter()
+                .any(|f| f.ends_with(write) && !f.contains("can't tell")),
+            "the method's write wasn't read as one: {found:#?}"
+        );
+    }
+
+    /// #1423, refuter S's round 9: work handed to a starter through a
+    /// function pointer the guard can't follow, as a closure whose method
+    /// call writes the session, is read as a write of the step that names it.
+    #[test]
+    #[ignore = "red until #1423 and fix/fault-guard-reach-1423"]
+    fn a_closure_handed_through_a_stored_starter_is_the_steps_own_write() {
+        let moved = crate::guard_support::production_half(include_str!("app/project_move.rs"));
+        let anchor = "        handover_fault::reached(Point::MoveResaved);\n    }\n";
+        assert!(moved.contains(anchor), "let_project_go has its anchor");
+        let write = "go(Box::new(move || { let _ = late.save(); }));";
+        let probe = format!(
+            "        handover_fault::reached(Point::MoveResaved);\n        \
+             let late = self.build_manifest();\n        \
+             if let Some(go) = super::util::START.get() {{\n            {write}\n        }}\n    }}\n"
+        );
+        let mutated = format!("{MANIFEST_SAVE}{}", moved.replacen(anchor, &probe, 1));
+        let (found, _) = unmarked("src/app/project_move.rs", &mutated);
+        assert!(
+            found
+                .iter()
+                .any(|f| f.ends_with(write) && !f.contains("can't tell")),
+            "the handed closure's write wasn't read as the step's: {found:#?}"
+        );
+    }
+
     #[test]
     fn the_variable_names_a_point_and_which_time() {
         assert_eq!(

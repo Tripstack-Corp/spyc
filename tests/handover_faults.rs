@@ -1185,6 +1185,78 @@ fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) ->
     serde_json::from_slice(&reply).unwrap()
 }
 
+/// #1423 (the refuter's fourth round): the run-time check. A write in a
+/// handover with no fault point after it, however it is spelled, ends a
+/// debug build's spyc there and says which write and where.
+/// `SPYC_HANDOVER_FAULT=probe.unmarked-write` has `release_jars` save the
+/// session once more, with no point after it.
+#[test]
+#[ignore = "red until #1423 and fix/fault-guard-reach-1423"]
+fn a_write_with_no_point_after_it_ends_the_handover_and_says_so() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let (mut a, jars) = plain(
+        &world,
+        spyc,
+        ("ha", "alpha"),
+        Runs::Tabs,
+        Some("probe.unmarked-write"),
+    );
+    let _before = running(&world, &[(a.pid(), jars)]);
+    let pid = a.pid();
+    a.type_keys(b"\x04");
+    let status = a.exit();
+    assert!(
+        !status.success(),
+        "the handover went on past a write with no point after it; {}",
+        a.tail()
+    );
+    let said = || {
+        let log = std::fs::read_to_string(world.state().join(format!("spyc/stderr/{pid}.log")))
+            .unwrap_or_default();
+        format!("{}{log}", a.text())
+    };
+    eventually(
+        "spyc says which write had no point after it",
+        || said().contains("with no fault point after it"),
+        || a.tail(),
+    );
+}
+
+/// #1423 (the refuter's fifth round): a write on a worker a handover starts,
+/// with no fault point after it, is found as one on the handover's own
+/// thread is. `SPYC_HANDOVER_FAULT=probe.worker-write` has `:detach tab`'s
+/// session-jar worker save a session once more after its point.
+#[test]
+#[ignore = "red until #1423 and fix/fault-guard-reach-1423"]
+fn a_write_on_a_handovers_worker_with_no_point_after_it_is_found() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let (a, jars) = plain(
+        &world,
+        spyc,
+        ("ha", "alpha"),
+        Runs::Tabs,
+        Some("probe.worker-write"),
+    );
+    let _before = running(&world, &[(a.pid(), jars)]);
+    let pid = a.pid();
+    a.type_keys(b":detach tab 1\r");
+    let said = || {
+        std::fs::read_to_string(world.state().join(format!("spyc/stderr/{pid}.log")))
+            .unwrap_or_default()
+    };
+    eventually(
+        "spyc says the worker's write had no point after it",
+        || said().contains("with no fault point after it"),
+        || format!("its log: {:?}; {}", said(), a.tail()),
+    );
+}
+
 /// One test per row of the table, each named for its case.
 macro_rules! cases {
     ($($(#[$attr:meta])* $name:ident: $handover:ident, $point:literal, $back:ident, $runs:ident;)*) => {
