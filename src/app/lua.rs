@@ -244,7 +244,10 @@ impl App {
     /// A run started in a project the user has since left
     /// (`runtime.lua_origin`) has its error named for that project, and its
     /// requests are dropped and said so: they would act on the view in front
-    /// of the user. Its registrations still install.
+    /// of the user. Its registrations still install. So are the requests of
+    /// a run that lands while `^d`'s session jar starts, as keys are then
+    /// (`App::input_held_for_handover`): the spyc there restores the session
+    /// as saved.
     pub(super) fn handle_lua_done(&mut self) -> (bool, Vec<Effect>) {
         let Some(worker) = self.runtime.lua.as_ref() else {
             return (false, Vec::new());
@@ -274,6 +277,7 @@ impl App {
         self.runtime.lua_events.startup_pending = false;
         let origin = self.runtime.lua_origin;
         let here = origin == self.state.active;
+        let held = self.runtime.handover_starting;
         let mut effects = Vec::new();
         let mut applied_a_request = false;
         let mut dropped = false;
@@ -287,7 +291,7 @@ impl App {
             for Registration { kind, fn_id } in outcome.registrations {
                 self.apply_lua_registration(kind, fn_id);
             }
-            if !here {
+            if !here || held {
                 dropped |= !outcome.requests.is_empty();
                 continue;
             }
@@ -296,7 +300,12 @@ impl App {
                 effects.extend(self.apply_lua_request(req));
             }
         }
-        if dropped {
+        if dropped && held {
+            self.state.flash_info(format!(
+                "lua: what the script asked for was dropped; {}",
+                super::detach::MID_HANDOVER
+            ));
+        } else if dropped {
             self.drop_landing(
                 origin,
                 "lua: what the script asked for was dropped; run it again there",
