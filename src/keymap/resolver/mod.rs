@@ -844,7 +844,7 @@ impl Resolver {
 
             // Quit. Lowercase `q` is reserved for future macro recording
             // (see MacroRecordReserved); only `Q` quits via this binding.
-            // `^D` and `:q` also quit.
+            // `ZZ` and `:q` also quit.
             KeyCode::Char('Q') => {
                 self.reset();
                 ResolverOutcome::Action(Action::Quit)

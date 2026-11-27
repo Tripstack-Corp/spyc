@@ -388,20 +388,16 @@ elsewhere and pick it back up.
 | `:attach` | List what is detached (whole spycs, projects and tabs) and pick one to attach. |
 | `:attach project NAME`, `:attach tab NAME` | Attach a detached session's projects, or its tabs into the project in view, so this spyc owns them. |
 | `spyc attach [name]`, from a shell | Reattach a terminal to a detached spyc. |
-| `^D`, `Q`, `ZZ`, `:q` | **Quit.** End this spyc's jars, and spyc with them. Asks first while an agent or task is running, as quitting does today. Jars owned by another spyc are untouched. |
+| `Q`, `ZZ`, `:q` | **Quit.** End this spyc's jars, and spyc with them. Asks first while an agent or task is running, as quitting does today. Jars owned by another spyc are untouched. |
 
-`^d` quits today, alongside `Q`, `ZZ` and `:q`; detaching takes it over, and
-the other three stay a full quit. **`^d` detaches only when something is
-running that's worth keeping:** an agent, a tab or a task. With nothing
-running it quits exactly as it does today, so a file-commander user who
-presses `^d` from habit never leaves a spyc running out of sight.
+`^d` quit before 3.0, alongside `Q`, `ZZ` and `:q`; detaching took it over,
+and the other three stay a full quit. `^d` detaches whatever runs, nothing
+included.
 
-**`^D` needs the kitty keyboard protocol.** `^d` and `^D` are the same byte
-(`0x04`) unless the terminal reports Shift with a control key, as Ghostty,
-Kitty and WezTerm do through the kitty keyboard protocol (the same limit as
-`Shift-Esc` for the `Esc` guard). Elsewhere `^D` arrives as `^d` and detaches.
-The fallback is the harmless one, and `Q`, `ZZ` and `:q` quit on every
-terminal.
+**`^D` detaches too.** `^d` and `^D` are the same byte (`0x04`) unless the
+terminal reports Shift with a control key, as Ghostty, Kitty and WezTerm do
+through the kitty keyboard protocol, so neither can mean quit. `Q`, `ZZ` and
+`:q` quit on every terminal.
 
 **A detached project or tab still has an owner.** With decision B nothing is
 left ownerless except by a crash, so detaching a project or a tab hands its
