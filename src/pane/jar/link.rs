@@ -326,6 +326,12 @@ pub(super) fn read_frames(
                     SocketState::Stale | SocketState::Missing => Lost::Gone,
                 };
                 crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());
+                if lost == Lost::Gone
+                    && let Some(note) = record_note(socket)
+                {
+                    let _ = bytes.send(vec![RESYNC]);
+                    let _ = bytes.send(super::as_screen(&note).into_bytes());
+                }
                 link.set_exit(ExitStatus::with_signal(lost.label()));
                 break;
             }
@@ -335,6 +341,20 @@ pub(super) fn read_frames(
     // one still mustn't leave a `wait` hanging.
     link.set_exit(ExitStatus::with_signal(Lost::Gone.label()));
     link.answer_upgrade(super::UpgradeAnswer::Lost);
+}
+
+/// What a tab whose jar is gone says of the record the jar left (#1427):
+/// where it is and its last line. `None` when the jar left none, as one
+/// that ended well doesn't.
+fn record_note(socket: &std::path::Path) -> Option<String> {
+    let record = spyc_jar::record::path(socket);
+    let text = std::fs::read_to_string(&record).ok()?;
+    let last = text.lines().last().unwrap_or_default();
+    super::place::record_shown(socket);
+    Some(format!(
+        "\n[spyc: this tab's jar failed; its record is {}: {last}]\n",
+        record.display()
+    ))
 }
 
 /// Why a pane has no program to drive and no exit from one.
