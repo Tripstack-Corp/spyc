@@ -43,6 +43,8 @@ pub(super) struct JarUpgrades {
     busy: HashMap<String, (usize, Instant)>,
     /// Why upgrades stopped this session.
     stopped: Option<String>,
+    /// The store's fallback to the `spyc-jar` beside spyc has been said.
+    store_said: bool,
 }
 
 /// What one tab's look came to.
@@ -95,6 +97,9 @@ impl App {
     /// when only busy jars are left.
     pub(super) fn settle_jar_upgrades(&mut self, now: Instant, ctx: &mut RunCtx) {
         ctx.scheduler.disarm(Deadline::JarUpgradeRetry);
+        if self.say_store_fallback(crate::pane::jar::store::ready().as_ref()) {
+            ctx.draw.mark(3);
+        }
         let ups = &self.runtime.jar_upgrades;
         if ups.stopped.is_some() || ups.in_flight.is_some() || !self.startup_settled_for_jars() {
             return;
@@ -125,6 +130,23 @@ impl App {
                 )
             },
         );
+    }
+
+    /// Say, once a session, that jars start from the `spyc-jar` beside spyc
+    /// because the store's copy couldn't be used, and why (C11): the user
+    /// hears it, not only `:stderr`. Whether it said it now.
+    fn say_store_fallback(&mut self, binary: Option<&Binary>) -> bool {
+        let Some(Binary::Beside(at, why)) = binary else {
+            return false;
+        };
+        if std::mem::replace(&mut self.runtime.jar_upgrades.store_said, true) {
+            return false;
+        }
+        self.state.flash_info(format!(
+            "jars start from {} this session: the store's copy couldn't be used ({why})",
+            at.display()
+        ));
+        true
     }
 
     /// The next tab to look at, with what the worker needs; arms the busy
@@ -328,6 +350,27 @@ mod tests {
         let looked = looking.join().expect("the look ends");
         assert_eq!(looked, Looked::Upgraded(build));
         drop(host);
+    }
+
+    /// C11: the store's fallback to the `spyc-jar` beside spyc is said to
+    /// the user, once, with its reason.
+    #[test]
+    fn the_stores_fallback_is_said_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        let beside = Binary::Beside(
+            PathBuf::from("/opt/spyc/spyc-jar"),
+            "/x build-info didn't answer within 60 s; it may be slow to start under load, not broken"
+                .into(),
+        );
+        assert!(!app.say_store_fallback(None));
+        assert!(app.say_store_fallback(Some(&beside)));
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            said.contains("/opt/spyc/spyc-jar") && said.contains("may be slow"),
+            "{said}"
+        );
+        assert!(!app.say_store_fallback(Some(&beside)), "said once");
     }
 
     #[test]
