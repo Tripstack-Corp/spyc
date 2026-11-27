@@ -40,7 +40,6 @@ def ignored_tests(files):
 
 
 class IgnoredTestsNamesEveryRedTest(unittest.TestCase):
-    @unittest.skip("red until #1369 and fix/ignored-tests-python-1369")
     def test_a_red_python_test_is_counted_and_named_beside_a_red_rust_test(self):
         out = ignored_tests(
             {
@@ -56,7 +55,6 @@ class IgnoredTestsNamesEveryRedTest(unittest.TestCase):
         self.assertIn("  - red until #1 and fix/one\n", out)
         self.assertIn("  - red until #2 and fix/two\n", out)
 
-    @unittest.skip("red until #1369 and fix/ignored-tests-python-1369")
     def test_a_skip_that_is_not_red_is_counted_and_not_named(self):
         out = ignored_tests(
             {
