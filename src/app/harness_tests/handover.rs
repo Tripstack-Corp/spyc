@@ -42,7 +42,6 @@ fn a_handover_whose_jar_fails_to_start_leaves_each_tab_linked() {
 /// saved, so a filter set, a directory changed or a tab opened then would be
 /// lost, and a tab let go at the handover missing from the session.
 #[test]
-#[ignore = "red until #1395 and fix/handover-lua-1395"]
 fn a_lua_request_landing_while_the_sessions_jar_starts_is_dropped() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {

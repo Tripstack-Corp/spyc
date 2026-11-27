@@ -1143,7 +1143,7 @@ save that fails stops the move with nothing let go.
 they let a jar go: the session is saved as no running spyc's, synced to disk
 and with each tab's last status report, and for `^d` the session's own jar is
 started, on a worker so the loop runs on while a slow `spyc-jar` starts
-(`jar-off-the-loop`). Meanwhile keys are dropped, nothing saves the session as
+(`jar-off-the-loop`). Meanwhile keys and what a Lua script asks for are dropped, nothing saves the session as
 this spyc's again (the autosave, an `:attach` landing), and a quit, `spyc
 shutdown`, MCP `release` and each MCP call that changes what the session keeps
 (`McpCommand::changes_the_session`) are refused: the spyc in the jar restores
