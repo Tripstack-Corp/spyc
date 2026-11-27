@@ -98,6 +98,13 @@
 # new_tab_cwd = "project_home"
 # claude_transcript_scrollback = false
 # agy_transcript_scrollback = true
+# Run each pane tab's program in a spyc-jar, which holds its terminal and
+# outlives spyc. Read from your own config files only, not a repo's. A tab opened while it's
+# on keeps its jar until it closes, and if spyc dies, `spyc -r` takes the
+# running program back. false is spyc without jars: every program ends with
+# spyc. With no usable spyc-jar, spyc says to check its installation and
+# offers to run tabs without jars for that session.
+# jars = true
 # preview_pasted_images = true
 # Native strip for Codex and Claude Code tabs, off by default. Your own config
 # files only, not a repo's; no agent setting is changed. Runtime control: :agent hud off|compact|full;
@@ -107,13 +114,6 @@
 # time (3:40pm, Thu 9am); "countdown" is the time left (2h05m), and redraws
 # the strip each time it ticks over.
 # agent_hud_resets = "clock"
-# Run each pane tab's program in a spyc-jar, which holds its terminal and
-# outlives spyc. Read from your own config files only, not a repo's. A tab opened while it's
-# on keeps its jar until it closes, and if spyc dies, `spyc -r` takes the
-# running program back. false is spyc without jars: every program ends with
-# spyc. With no usable spyc-jar, spyc says to check its installation and
-# offers to run tabs without jars for that session.
-# jars = true
 #   Keep a copy of each image you paste into an agent pane, so `^a g` can show
 #   it before you send. An agent reads the system clipboard itself on its paste
 #   key (the terminal can't carry image bytes), so spyc reads the same clipboard
@@ -163,11 +163,11 @@
 # to. `w` reveals each expanded tab with a `→` marker; with `w` off the
 # tab is plain indentation. Minimum 1 (a 0 is clamped — a zero-width
 # tab would vanish).
-# `scrollback_line_numbers` (default true): open the `^a v` scrollback
+# `scrollback_line_numbers` (default false): open the `^a v` scrollback
 # with line numbers. `l` still toggles them once it's open.
 [pager]
 # tab_width = 4
-# scrollback_line_numbers = true
+# scrollback_line_numbers = false
 
 # ── mouse ─────────────────────────────────────────────────────────────
 # `capture` (default true): ask the terminal for real mouse reporting
