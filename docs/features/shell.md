@@ -176,8 +176,9 @@ answered. Repeatable, run in order, the `:` optional
 ## `cd` to where you quit
 
 **`spyc --cwd-file <path>`** writes the directory you were browsing to
-`<path>` when you quit (`Q`, `^D`, `ZZ` or `:q`), so a shell function can `cd`
-there once spyc exits. Without the flag, `$SPYC_CWD_FILE` names the file; the
+`<path>` when you quit (`Q`, `ZZ` or `:q`), so a shell function can `cd`
+there once spyc exits. A detach (`^d` or `^D`) writes nothing, since spyc hasn't
+quit: your shell gets its prompt back in the directory it was in. Without the flag, `$SPYC_CWD_FILE` names the file; the
 flag wins when both are set, and a relative path is taken from the directory
 spyc started in.
 
@@ -277,7 +278,7 @@ a background task, with what it printed meanwhile; `:fg` shows it.
   interrupt, move to a pane tab, next and previous task, save, close),
   each with the key that does the same. See
   [Mouse](mouse.md#right-click-the-menu-of-whats-under-it).
-- The quit confirmation (`Q`/`^D`) counts backgrounded running tasks
+- The quit confirmation (`Q`) counts backgrounded running tasks
   alongside pane-tab processes.
 
 ## Environment variables
