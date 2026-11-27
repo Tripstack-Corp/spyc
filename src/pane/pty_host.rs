@@ -742,9 +742,9 @@ impl Drop for PtyHost {
 }
 
 /// `kill(-pid, sig)` — send a signal to the process group leadered by
-/// `pid`. The start calls `setsid` (`native_pty`), so child PID == group
-/// leader; sending to `-pid` reaches grandchildren too. Errors are
-/// swallowed (matches the old `libc::kill` call which dropped the
+/// `pid`. The start calls `setsid` (`native_pty`'s `pty_child`), so child
+/// PID == group leader; sending to `-pid` reaches grandchildren too. Errors
+/// are swallowed (matches the old `libc::kill` call which dropped the
 /// return value); failure modes are "already-gone" and we don't care.
 #[cfg(unix)]
 /// `bytes` in MiB, for a message.
@@ -754,9 +754,7 @@ fn mb(bytes: usize) -> f64 {
 }
 
 fn kill_group(pid: u32, sig: rustix::process::Signal) {
-    if let Some(rpid) = rustix::process::Pid::from_raw(pid as i32) {
-        let _ = rustix::process::kill_process_group(rpid, sig);
-    }
+    let _ = kill_group_checked(pid, sig);
 }
 
 /// [`kill_group`], its failure returned: a user's `:pause` or `^C` says
@@ -767,8 +765,14 @@ fn kill_group_checked(pid: u32, sig: rustix::process::Signal) -> anyhow::Result<
         .ok()
         .and_then(rustix::process::Pid::from_raw)
         .ok_or_else(|| anyhow::anyhow!("no process group {pid}"))?;
-    rustix::process::kill_process_group(rpid, sig)
-        .map_err(|e| anyhow::anyhow!("signal process group {pid}: {e}"))
+    match rustix::process::kill_process_group(rpid, sig) {
+        // SPYC-TRAP(pty-child-before-setsid): a program just started may not
+        // have reached `pty_child`'s `setsid` yet, and has no group of its
+        // own: it is the one process there is, so it takes the signal itself.
+        Err(rustix::io::Errno::SRCH) => rustix::process::kill_process(rpid, sig),
+        sent => sent,
+    }
+    .map_err(|e| anyhow::anyhow!("signal process group {pid}: {e}"))
 }
 
 /// The OS signal a jar delivers for `signal`, for a program spyc runs itself.
@@ -860,17 +864,19 @@ fn spawn_native(
 }
 
 /// Finish libnotify's one-time setup in this thread before
-/// [`spawn_native`] forks (#1610).
+/// [`spawn_native`] starts a program (#1610). `native_pty`'s start is a
+/// `posix_spawn`, which runs no fork handler; this is kept for a start that
+/// forks.
 ///
-/// The start forks, since its `pre_exec` needs a fork. In the child,
+/// In a fork's child,
 /// macOS's fork handler `_notify_fork_child` takes libnotify's globals
 /// through an `os_once` gate. If the fork lands while another thread is in
 /// that gate's first pass, the child finds the gate held by a thread it
 /// doesn't have, aborts ("os_once_t is corrupt", "crashed on child side of
 /// fork pre-exec") and dies of `SIGKILL` before it runs anything.
 /// `notify_is_valid_token` passes the same gate here and waits out a first
-/// pass in progress, so the fork copies it finished. It goes with the
-/// jarless path that forks (#1612).
+/// pass in progress, so the fork copies it finished. It went with the
+/// jarless path that forked (#1612).
 #[cfg(target_os = "macos")]
 fn settle_libnotify_before_fork() {
     unsafe extern "C" {
@@ -1121,6 +1127,20 @@ mod tests {
         // confirming last_size is unchanged).
         host.resize(30, 100).unwrap();
         assert_eq!(host.last_size, (30, 100));
+    }
+
+    /// A program signalled before it has a process group of its own (just
+    /// started, short of `pty_child`'s `setsid`) still takes the signal.
+    #[test]
+    fn a_signal_reaches_a_program_with_no_group_of_its_own_yet() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("600")
+            .spawn()
+            .expect("start sleep");
+        super::kill_group_checked(child.id(), rustix::process::Signal::KILL)
+            .expect("the signal goes to the program itself");
+        let status = child.wait().expect("reap sleep");
+        assert!(!status.success(), "the program was killed: {status}");
     }
 
     #[test]
