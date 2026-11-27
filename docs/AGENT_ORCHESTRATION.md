@@ -139,7 +139,9 @@ configuration: **claude** (`~/.claude/settings.json`), **codex**
 (`$CODEX_HOME/hooks.json`), **agy** (`~/.gemini/config/hooks.json` —
 working/done, plus blocked for `ask_question`, with `Stop` remapping `done` to
 `waiting` or `idle`; agy has no tool-approval event, so that half of `blocked`
-comes from spyc reading the approval prompt off the pane).
+comes from spyc reading the approval prompt off the pane). A hook runs the spyc
+installed, which may be later than the one that owns the tab: a state that spyc
+doesn't know counts as `working`, so the dot still moves.
 
 Codex also reports `idle` through its `Interrupt` hook when the main turn is
 cancelled, and agy's `Stop` hook remaps `done` to `idle` when its payload
