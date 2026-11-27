@@ -10,11 +10,15 @@ use syn::visit::Visit;
 use spyc_jar::cli::WIRE_NOT_SERVED;
 use spyc_jar::upgrade::HOLDER_BUSY;
 
-/// What a file's `use` items call `std::process` and its `exit`.
+/// What a file's `use` items call `std::process` and its `exit`, and the
+/// jar's `end` module and its `end`; and the functions the file defines.
 #[derive(Default)]
 struct Names {
     process: HashSet<String>,
     exit: HashSet<String>,
+    end: HashSet<String>,
+    end_module: HashSet<String>,
+    defined: HashSet<String>,
 }
 
 impl Names {
@@ -36,6 +40,9 @@ impl Names {
                 if prefix.last().is_some_and(|l| l == "process") {
                     self.exit.insert("exit".into());
                 }
+                if prefix.last().is_some_and(|l| l == "end") {
+                    self.end.insert("end".into());
+                }
             }
         }
     }
@@ -48,12 +55,29 @@ impl Names {
         if ident == "exit" && last == Some("process") {
             self.exit.insert(called.to_string());
         }
+        if ident == "end" && last == Some("end") {
+            self.end.insert(called.to_string());
+        } else if ident == "end" {
+            self.end_module.insert(called.to_string());
+        } else if ident == "self" && last == Some("end") {
+            let called = called.to_string();
+            self.end_module.insert(if called == "self" {
+                "end".into()
+            } else {
+                called
+            });
+        }
     }
 }
 
 impl<'ast> Visit<'ast> for Names {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         self.uses(&mut Vec::new(), &item.tree);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        self.defined.insert(item.sig.ident.to_string());
+        syn::visit::visit_item_fn(self, item);
     }
 }
 
@@ -81,10 +105,29 @@ impl Scan {
         }
     }
 
-    /// A call of `jar::end::end(socket, code)`, which exits with `code`.
-    fn is_end(path: &syn::Path) -> bool {
+    /// A call of `jar::end::end(socket, code)`, which exits with `code`:
+    /// by its path, by a name a `use` gives it, or through a name a `use`
+    /// gives its module.
+    fn is_end(&self, path: &syn::Path) -> bool {
         let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-        names.ends_with(&["end".to_string(), "end".to_string()])
+        match names.as_slice() {
+            [one] => self.names.end.contains(one),
+            [.., module, last] => {
+                last == "end" && (module == "end" || self.names.end_module.contains(module))
+            }
+            [] => false,
+        }
+    }
+
+    /// A call named `end` that is neither the jar's `end` as far as the
+    /// guard can tell nor a function of the file's own: one it can't place.
+    fn is_unplaced_end(&self, path: &syn::Path) -> bool {
+        let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        match names.as_slice() {
+            [one] => one == "end" && !self.names.defined.contains(one),
+            [.., last] => last == "end",
+            [] => false,
+        }
     }
 
     /// Whether `arg` is `end`'s own `code`, handed on to `exit`.
@@ -138,8 +181,13 @@ impl<'ast> Visit<'ast> for Scan {
                 } else {
                     self.status(call.args.first(), site);
                 }
-            } else if Self::is_end(&p.path) {
+            } else if self.is_end(&p.path) {
                 self.status(call.args.iter().nth(1), site);
+            } else if self.is_unplaced_end(&p.path) {
+                self.exits.push((
+                    Err("a call named `end` the guard can't place: call `…end::end`".into()),
+                    site,
+                ));
             }
         }
         syn::visit::visit_expr_call(self, call);
@@ -152,6 +200,11 @@ fn scan(file: &str, text: &str) -> Scan {
     let parsed = syn::parse_file(text).unwrap_or_else(|e| panic!("parsing {file}: {e}"));
     let mut names = Names::default();
     names.visit_file(&parsed);
+    // The jar's own `end`, where it is defined: a bare call there is the
+    // jar's end, not a function of the file's own.
+    if file.ends_with("spyc-jar/src/jar/end.rs") {
+        names.end.insert("end".into());
+    }
     let mut scan = Scan {
         file: file.to_string(),
         names,
@@ -181,8 +234,10 @@ fn scan(file: &str, text: &str) -> Scan {
 /// glob of `std::process`, gives it. Its status must be a literal,
 /// `HOLDER_BUSY` or `WIRE_NOT_SERVED`; an exit whose status it can't read
 /// fails it. `jar::end::end(socket, code)`, which exits with `code`, is read
-/// at each of its calls, and its own `exit(code)` is the one exit whose
-/// status may be a variable.
+/// at each of its calls, by its path, by a name a `use` gives it or through a
+/// name a `use` gives its module, and its own `exit(code)` is the one exit
+/// whose status may be a variable. A call named `end` it can place neither as
+/// the jar's nor as a function of the file's own fails it.
 ///
 /// It can't see an exit inside a macro's tokens, `std::process::abort`, or a
 /// `main` that returns an `ExitCode`; another helper that takes the status
@@ -256,7 +311,6 @@ fn the_holders_busy_status_is_no_other_exit_of_the_jar() {
 /// `jar::end::end` is read at each call, however a `use` names it; a
 /// function of the same name that isn't the jar's end is not (#1378).
 #[test]
-#[ignore = "red until #1378 and fix/exit-guard-alias-1378"]
 fn an_end_named_by_a_use_is_read_at_its_call() {
     for src in [
         "use super::end::end as finish; fn f(s: &Path) { finish(s, 71); }",
