@@ -26,6 +26,8 @@ pub mod status;
 pub mod worktree;
 
 #[cfg(test)]
+mod passwd_tests;
+#[cfg(test)]
 pub mod test_support;
 
 /// Render an error with every `source()` behind it, so a wrapper whose Display
