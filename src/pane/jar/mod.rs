@@ -63,6 +63,8 @@ mod input_tests;
 #[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
+mod record_tests;
+#[cfg(test)]
 mod reply_tests;
 #[cfg(test)]
 mod start_tests;
