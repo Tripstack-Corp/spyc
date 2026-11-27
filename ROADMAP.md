@@ -26,7 +26,7 @@ durability after 3.0, at which point the target user's stack simply no longer
 contains tmux. That is the full extent of the tmux claim: we don't replace it
 for anyone else; we remove the reason our user runs it.
 
-## Where we are (v2.1.1)
+## Where we are (v2.4.0)
 
 The structural foundation has been **done** for a while: the full MVU/Elm
 migration (Model/Runtime/ViewState split, effects-as-data, single message
@@ -264,7 +264,7 @@ assessed separately.
 ## The 3.0 horizon: Slow Cooker (durable sessions)
 
 The goal is that spyc stops needing tmux underneath it. Detach, close the
-laptop, let the agents keep working; `spyc -a` restores the client and
+laptop, let the agents keep working; `spyc attach` restores the client and
 everything is where you left it.
 
 The shape is a jar per pane. Each pane's program runs in its own `spyc-jar`,
@@ -278,7 +278,7 @@ stays one MVU process; the jar holds a PTY, not the Model. Explicitly not a
 general-purpose multiplexer, no cross-machine protocols (remote rides SSH),
 and no binary state-replication ambitions — that is Superlogical's fight and
 zellij's category, and neither is ours. The protocol is private to spyc and
-froze at version 1 on 2026-11-12
+froze at version 1 on 2026-11-24, after reopening on 2026-11-12 and 2026-11-15
 ([`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md), proved by
 [`docs/drafts/PANE_JAR_SPIKE.md`](docs/drafts/PANE_JAR_SPIKE.md),
 [#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)).
@@ -777,7 +777,8 @@ so we don't re-litigate them. Full history in CHANGELOG.md.
   jar upgrading itself). The jar is spyc's own crate and binary, shipped with
   it, with a private protocol and no standalone tool. Version 1 froze on this
   date after a six-stage spike measured it on macOS and Linux
-  (`docs/JAR_PROTOCOL.md`, `docs/drafts/PANE_JAR_SPIKE.md`). The
+  (`docs/JAR_PROTOCOL.md`, `docs/drafts/PANE_JAR_SPIKE.md`), reopened on
+  2026-11-15 for the upgrade step, and froze again on 2026-11-24. The
   competitive review's "resilient autosave, not a daemon" is superseded with
   it: the objection was a daemon fighting the single-process MVU core, and a
   jar leaves that core whole.
@@ -808,8 +809,10 @@ so we don't re-litigate them. Full history in CHANGELOG.md.
 | `docs/archive/CLICKABLE_MENUS_PLAN.md` | Archived — the proposal to make the which-key popup clickable (#478). Absorbed into `UX_2_0_PLAN.md` as its slices 1–2, and archived in its slice 0 when that plan was approved (#881). |
 | `docs/archive/AUTO_APPROVAL_PLAN.md` | Archived, not built — [#57](https://github.com/Tripstack-Corp/spyc/issues/57) closed as not planned once Claude Code shipped its own auto mode. |
 | `docs/drafts/PATH_HANDOFF_PLAN.md` | Split — Option A shipped for 2.2 ([#9](https://github.com/Tripstack-Corp/spyc/issues/9)); the rest stays exploration ([#59](https://github.com/Tripstack-Corp/spyc/issues/59)). |
-| [`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md) | Draft — the `spyc-jar` requirements and its protocol, version 1, frozen 2026-11-12 ([#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)): use cases, a verdict per requirement, the wire format with byte fixtures, sharing, fuzzing, and the owner's decisions. |
+| [`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md) | The `spyc-jar` requirements and its protocol, version 1, frozen 2026-11-24 ([#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)): use cases, a verdict per requirement, the wire format with byte fixtures, sharing, fuzzing, and the owner's decisions. |
 | [`docs/drafts/PANE_JAR_SPIKE.md`](docs/drafts/PANE_JAR_SPIKE.md) | Draft — the staged spike that proved the jar, stages 0b to 6, and the freeze. |
+| [`docs/drafts/JAR_PRODUCTION_PLAN.md`](docs/drafts/JAR_PRODUCTION_PLAN.md) | The plan that took the jar to production, approved 2026-11-12 and revised 2026-11-15 for the upgrade step, with the owner's decisions. |
+| [`docs/drafts/JAR_UPGRADE_BRIEF.md`](docs/drafts/JAR_UPGRADE_BRIEF.md) | The brief for the jar's upgrade step, built before version 1 froze again on 2026-11-24. |
 | `docs/archive/multi-question-bug-investigation.md` | Archived — the investigation record for an agent pane going deaf to input, an open bug tracked as [#1107](https://github.com/Tripstack-Corp/spyc/issues/1107). |
 | `docs/archive/LAUNCH_PLAN_2_0.md` | Archived — the 2.0 distribution/launch plan, every gate closed, plus what never shipped. |
 | `docs/archive/PANE_STARTUP_TABS_PLAN.md` | Archived design: startup pane tabs, shipped on `main` for 2.2 (#482, closing [#58](https://github.com/Tripstack-Corp/spyc/issues/58)). Its deferred half, true multi-split, stays deferred. |
