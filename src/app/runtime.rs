@@ -380,8 +380,8 @@ pub(super) struct Runtime {
     pub(super) preview_results: Landing<preview_ops::PreviewOutcome>,
     pub(super) preview_reloading: bool,
     /// Terminal graphics-protocol capability (Kitty/iTerm2/Sixel/halfblocks +
-    /// font cell size), detected ONCE at startup in `setup_terminal` before the
-    /// input reader spawns (the `from_query_stdio` reads stdin — the #444 rule).
+    /// font cell size), detected at startup before the input reader spawns,
+    /// and on each attach with it parked: the probe reads stdin (the #444 rule).
     /// `None` ⇒ detection failed / no graphics; the mermaid `View` mode then
     /// reports "no image protocol". Cloned into the render worker by `run_effects`.
     pub(super) picker: Option<ratatui_image::picker::Picker>,

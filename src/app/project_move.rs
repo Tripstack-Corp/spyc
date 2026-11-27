@@ -807,6 +807,8 @@ impl App {
                 message: format!("{what}, so it stays"),
             };
         }
+        // SPYC-TRAP(move-saved-before-release): saved, synced, before any jar
+        // is let go; `release_jars` takes the `SavedReleased` this returns.
         let saved = match self.save_released(Point::ReleaseSaved) {
             Ok(saved) => saved,
             Err(e) => {

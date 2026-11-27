@@ -28,7 +28,8 @@ pub const PARKED_AT_MOST: Duration = PARK_DEADLINE
     .saturating_add(HOLDER_ANSWER)
     .saturating_add(BLOB_WAIT);
 
-/// The longest a jar takes to answer an upgrade with `upgraded` or `refused`.
+/// The sum of the deadlines a jar keeps before it answers an upgrade with
+/// `upgraded` or `refused`; copying the binary, the `exec` and the resume have none.
 ///
 /// The first validation of the new binary and its output, while the program
 /// is still served, then the parked path. A requester that waits less reports
