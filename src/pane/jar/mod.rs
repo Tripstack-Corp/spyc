@@ -63,6 +63,8 @@ mod reply_tests;
 #[cfg(test)]
 mod start_tests;
 #[cfg(test)]
+mod store_tests;
+#[cfg(test)]
 pub mod test_dir;
 #[cfg(test)]
 mod tests;
