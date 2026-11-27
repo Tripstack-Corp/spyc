@@ -26,7 +26,6 @@ mod checks {
     /// ending on macOS closes them, leaves its tab `[jar lost]`, not
     /// `[detached]`.
     #[test]
-    #[ignore = "red until #1366 and fix/jar-ending-label-1366"]
     fn a_jar_whose_connection_closes_before_its_lock_is_lost() {
         let dir = test_dir::TestDir::new("je");
         let socket = dir.path().join("j.sock");

@@ -2066,7 +2066,7 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
         "TAKEOVER_WAIT",
         "WRITE_STALL",
     ];
-    const SHORTER: [(&str, &str); 26] = [
+    const SHORTER: [(&str, &str); 28] = [
         (
             "LET_GO_POLL",
             "how often a retake asks a jar whether it let a connection go, not a wait",
@@ -2150,6 +2150,15 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
              its program alone, and quitting doesn't hang",
         ),
         ("REPLY_GRACE", "the engine's parser, not a wait on a jar"),
+        (
+            "ENDING",
+            "how long a lock held as a connection ends is read again; running out \
+             answers `Live`, what nobody can tell otherwise, never gone",
+        ),
+        (
+            "ENDING_LOOK",
+            "one look at a jar that may be ending: no answer concludes nothing",
+        ),
         (
             "REPAINT_HOLD",
             "how long a repaint holds a size a row off, not a wait on a jar",
