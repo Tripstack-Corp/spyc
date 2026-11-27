@@ -345,8 +345,8 @@ higher semver on rebase, so a merge-train rebase only stops on a *real*
 conflict. The driver is installed into the repo's git config the first
 time you launch spyc in the repo (idempotent); to set it up without
 launching, the `.gitattributes` driver name is `spyc-semver`. After a
-driver-assisted rebase, run `cargo build` once so `Cargo.lock` (which
-uses `merge=ours`) picks up the resolved version.
+driver-assisted rebase, run `cargo build` once so `Cargo.lock` picks up
+the resolved version.
 
 Note the driver parses plain `MAJOR.MINOR.PATCH` only. A conflict against
 a `-CURRENT` line is declined and surfaces as a real conflict — correct,
@@ -354,6 +354,12 @@ because a version-line conflict on CURRENT means something unexpected
 happened and wants a human.
 
 ## Git traps
+
+**A conflict in `Cargo.lock` is settled by cargo, not by hand.** The lock merges as text (no `merge=ours`: that kept one side's lock whole and dropped the other's entries without a conflict, #1363). When two branches' lock changes overlap, start from `main`'s lock and redo the branch's own change on it with cargo, so neither side's is lost:
+
+1. Take `main`'s side. In a rebase onto `main`, `--ours` is `main` and `--theirs` the branch's commit: `git checkout --ours Cargo.lock`. When merging `main` into the branch, it's the other way round: `git checkout --theirs Cargo.lock`.
+2. Redo the branch's own lock change: `cargo update -p <crate>` for a bump the branch made, or `cargo metadata --offline --format-version 1 >/dev/null` after its `Cargo.toml` edits, which adds what the merged manifests need and keeps every version `main` pins.
+3. Check it: `git diff main -- Cargo.lock` shows the branch's own change and nothing else, and `cargo build --locked` passes. Then `git add Cargo.lock` and continue.
 
 **Never `git reset FETCH_HEAD`.** A bare `git fetch` writes *every* fetched branch into `FETCH_HEAD`; `reset` consumes only the **first line**, which is alphabetical — and every line is marked `not-for-merge`, which `reset` ignores. In this repo's worktree-per-PR layout that means a session on `feat/x` resets to whatever `ci/…` or `docs/…` branch someone else pushed. Name the ref instead — `git fetch origin <branch> && git reset origin/<branch>` — or use `gh pr update-branch <N>`, which is server-side and races nothing local. (`FETCH_HEAD` is per-worktree, so the file is yours; the *content* is whatever your last bare fetch pulled.)
 

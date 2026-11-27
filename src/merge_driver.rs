@@ -13,11 +13,11 @@
 //! anything else is left intact so it surfaces to the human — the driver never
 //! auto-resolves real code.
 //!
-//! `Cargo.lock merge=ours` rides git's built-in `true` driver instead (keep our
-//! side on conflict): diffy is more conservative than git's merge and would
-//! turn cleanly-mergeable lock churn into spurious conflicts, whereas a kept
-//! lock is regenerated deterministically by the next `cargo` invocation. Both
-//! driver configs are installed by [`ensure_installed`].
+//! [`ensure_installed`] puts this driver in the repository's git config, with an
+//! `ours` driver (git's `true`: keep our side) beside it. spyc's own
+//! `.gitattributes` no longer names `ours`: `Cargo.lock` merges as text,
+//! since a lock kept whole drops the other side's entries without a conflict
+//! (#1363).
 
 use std::fs;
 use std::path::Path;

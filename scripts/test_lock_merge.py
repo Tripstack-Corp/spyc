@@ -77,7 +77,6 @@ class LockChangesSurviveAMerge(unittest.TestCase):
         self.assertIn('version = "1.1.0"', lock, "the first branch's change was dropped")
         self.assertIn('version = "2.0.0"', lock, "the second branch's change was dropped")
 
-    @unittest.skip("red until #1363 and fix/lock-merge-ours-1363")
     def test_a_merge_keeps_both_lock_changes_or_stops(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -85,7 +84,6 @@ class LockChangesSurviveAMerge(unittest.TestCase):
             git(repo, "switch", "-q", "first")
             self.check(repo, git(repo, "merge", "-q", "--no-edit", "second", check=False))
 
-    @unittest.skip("red until #1363 and fix/lock-merge-ours-1363")
     def test_a_rebase_keeps_both_lock_changes_or_stops(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
