@@ -413,12 +413,11 @@ impl AppState {
             return;
         }
         self.active_project_mut().env.set(name, value, save);
+        // The name alone: a flash is written to the session's event log.
         self.flash_info(if save {
-            format!(
-                "setenv {name}={value}: saved with the project as plain text, so keep secrets out"
-            )
+            format!("setenv {name}: saved with the project as plain text, so keep secrets out")
         } else {
-            format!("setenv {name}={value}")
+            format!("setenv {name}")
         });
     }
 }
