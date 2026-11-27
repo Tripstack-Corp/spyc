@@ -303,6 +303,18 @@ impl PtyHost {
         self.jar.clone()
     }
 
+    /// The jar and the offset this host had read it to, when the jar ended
+    /// this spyc's lease while its program runs on (decision G, C6): what a
+    /// capture or task takes it back from. `None` for an exit, or no jar.
+    pub fn lapsed_lease(&mut self) -> Option<(std::path::PathBuf, u64)> {
+        let jar = self.jar.as_ref()?;
+        let status = self.child.try_wait().ok().flatten()?;
+        if status.signal() != Some(super::jar::Lost::Held.label()) {
+            return None;
+        }
+        Some((self.jar_socket.clone()?, jar.reached()))
+    }
+
     /// Tell the program's jar what it holds (R18); nothing without one.
     pub fn tell_jar(&self, info: &[(&str, &str)]) {
         if let Some(jar) = &self.jar {

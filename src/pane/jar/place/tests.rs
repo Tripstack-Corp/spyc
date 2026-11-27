@@ -82,6 +82,7 @@ fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
             name: "trust-test".into(),
             adopt: None,
             retake: false,
+            replay_from: None,
             exit_linger: None,
             watch: None,
         }),
@@ -154,6 +155,7 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
         name: "trust-test".into(),
         adopt: Some(socket.clone()),
         retake: true,
+        replay_from: None,
         exit_linger: None,
         watch: None,
     };

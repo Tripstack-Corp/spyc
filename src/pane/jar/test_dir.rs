@@ -134,6 +134,7 @@ mod tests {
                 name: "left-behind".into(),
                 adopt: None,
                 retake: false,
+                replay_from: None,
                 exit_linger: None,
                 watch: None,
             }),
