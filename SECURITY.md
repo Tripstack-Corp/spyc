@@ -179,9 +179,11 @@ standard input, never in its arguments or environment, where any process
 of yours could read it, and keeps it in `jar-tokens/` under spyc's state
 directory (`$XDG_STATE_HOME/spyc`, else `~/.local/state/spyc`), so a spyc
 started after a crash can take its tabs back. spyc makes that directory
-`0700` and each file `0600` when it creates them; a directory or file that
-already exists keeps the mode it has, so check it if you restored the state
-directory from a backup.
+`0700`, and writes a token only into it while it is yours alone: one open
+to others, as a restore from a backup can leave it, or a link, is refused,
+and no tab starts in a jar (each says why) until you `chmod 700` it. Each
+token is written whole into a new `0600` file that replaces whatever was
+at its path.
 
 - Without the token, a connection may only ask a jar to describe itself
   (its pids, its program, its working directory, its tab's label) or check

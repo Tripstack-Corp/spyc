@@ -3,7 +3,7 @@
 //! a spyc after a crash can take its jars back. Never in an argument or the
 //! environment, where any process of the user's can read it.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -34,23 +34,21 @@ fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
     Some(dir.join(socket.file_stem()?))
 }
 
+/// Keep `token` for the jar at `socket`: only in a `jar-tokens/` that is
+/// this user's alone, as a new `0600` file put in place whole, so neither a
+/// directory left open (by hand, or a restore from a backup) nor a file or
+/// link already at that path decides who can read it.
 pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let path = path(place, socket).context("a socket without a name")?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&place.tokens)
         .with_context(|| format!("create {}", place.tokens.display()))?;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)
-        .with_context(|| format!("write {}", path.display()))?;
-    f.write_all(token)?;
-    Ok(())
+    super::place::private_dir(&place.tokens)?;
+    crate::fs::write_atomic_with_permissions(&path, token, std::fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("write {}", path.display()))
 }
 
 /// The token saved for the jar at `socket`.
@@ -103,7 +101,6 @@ mod tests {
     /// A `jar-tokens/` others can read, made by hand or put back from a
     /// backup, is refused: no token is written into it.
     #[test]
-    #[ignore = "red until E8 (#1446), fix/token-dir-private-1446"]
     fn no_token_is_written_into_a_directory_open_to_others() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
@@ -122,7 +119,6 @@ mod tests {
     /// A token file left open to others keeps none of its mode: the token
     /// replaces it, `0600`.
     #[test]
-    #[ignore = "red until E8 (#1446), fix/token-dir-private-1446"]
     fn a_token_replaces_an_open_file_owner_only() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
@@ -141,7 +137,6 @@ mod tests {
     /// A link at a token's path, hard or symbolic, carries the token to no
     /// other file: the token replaces the link.
     #[test]
-    #[ignore = "red until E8 (#1446), fix/token-dir-private-1446"]
     fn a_token_is_never_written_through_a_link() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
