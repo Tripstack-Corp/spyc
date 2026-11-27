@@ -33,6 +33,7 @@ mod kitty;
 mod launch;
 pub mod launch_env;
 mod native_pty;
+pub use native_pty::{PTY_CHILD, pty_child};
 pub mod pty_host;
 
 /// The engine `Pane` runs.

@@ -174,7 +174,6 @@ fn a_child_started_while_a_pty_opens_gets_none_of_it() {
 /// `rg -n 'pre_exec' src crates`, production halves only. Fails closed: the
 /// scan must read the code.
 #[test]
-#[ignore = "red until #1334 (fix/pty-status-pipe-1334)"]
 fn no_start_makes_a_status_pipe_another_spawn_can_hold() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut dirs = vec![root.join("src"), root.join("crates")];

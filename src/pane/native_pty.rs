@@ -1,16 +1,27 @@
 //! A pane's PTY of spyc's own (#1334). Its master and slave are close-on-exec
 //! from the call that opens each, so a child that another thread starts while
 //! a pane opens can't get either, and keep the program's terminal open after
-//! the program ends. portable-pty's `openpty` marks them close-on-exec only
+//! the program ends. portable-pty's `openpty` marked them close-on-exec only
 //! after opening them, and spawns only on a slave it opened itself, so spyc
 //! opens the PTY and starts the program here. portable-pty's `MasterPty` and
 //! `Child` stay the interface the rest of the pane uses.
 //!
-//! The start does what portable-pty's did: the program leads a session of its
-//! own with the PTY as its controlling terminal, and starts with default
-//! signal handlers, an empty signal mask and no descriptor of spyc's past its
-//! standard streams. `SHELL` and `HOME`, when spyc's environment lacks them,
-//! come from the password database through `getpwuid_r` (#1325).
+//! The program starts through spyc's own binary, as `spyc --pty-child …`
+//! ([`pty_child`]), which leads a session of its own, takes the PTY as its
+//! controlling terminal and `exec`s the program, as the jar's `pty-child`
+//! does. So std starts it with `posix_spawn` and no `pre_exec`: a
+//! `pre_exec` makes std fork, and on macOS std then waits on a status pipe it
+//! marks close-on-exec only after making it, which a child another thread
+//! starts in that moment can hold, holding the start with it. The `exec`s
+//! reset the handlers spyc installs to their defaults. What spyc ignores
+//! (`SIGTTOU`) stays ignored, and the program inherits the spawning thread's
+//! signal mask, which spyc never blocks. Descriptors spyc opened are
+//! close-on-exec, as std opens them. A descriptor a library left without it
+//! reaches the program, where portable-pty closed every one past the
+//! standard streams.
+//!
+//! `SHELL` and `HOME`, when spyc's environment lacks them, come from the
+//! password database through `getpwuid_r` (#1325).
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -185,8 +196,12 @@ pub(super) fn spawn(
             .unwrap_or_else(|| PathBuf::from("/"))
     };
     let resolved = resolve(OsStr::new(program), &dir, var("PATH").as_deref())?;
-    let mut cmd = std::process::Command::new(resolved);
-    cmd.arg0(program).args(&argv[1..]).current_dir(&dir);
+    let mut cmd = std::process::Command::new(helper()?);
+    cmd.arg(PTY_CHILD)
+        .arg(resolved)
+        .arg(program)
+        .args(&argv[1..])
+        .current_dir(&dir);
     if var("SHELL").is_none() {
         let shell = user()
             .map(|u| u.shell().to_path_buf())
@@ -198,11 +213,6 @@ pub(super) fn spawn(
     cmd.stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
         .stderr(slave.try_clone()?);
-    // SAFETY: `child_side` runs in the child between fork and exec, so it
-    // makes only async-signal-safe calls (`signal`, `sigprocmask`, `setsid`,
-    // `ioctl`, `getrlimit`, `fcntl`): none allocates or takes a lock another
-    // thread of spyc's may have held at the fork.
-    unsafe { cmd.pre_exec(child_side) };
     cmd.spawn().with_context(|| format!("start {program}"))
 }
 
@@ -239,43 +249,48 @@ fn resolve(exe: &OsStr, dir: &Path, path: Option<&OsStr>) -> anyhow::Result<Path
         .with_context(|| format!("{} isn't on PATH", named.display()))
 }
 
-/// The program's side of the start, between fork and exec: default handlers
-/// for the signals spyc handles, an empty mask, a session of its own with the
-/// PTY (its standard input by now) as its controlling terminal, and every
-/// other descriptor closed at the exec. Async-signal-safe calls only.
-fn child_side() -> io::Result<()> {
-    for signal in [
-        libc::SIGCHLD,
-        libc::SIGHUP,
-        libc::SIGINT,
-        libc::SIGQUIT,
-        libc::SIGTERM,
-        libc::SIGALRM,
-    ] {
-        // SAFETY: setting a signal's default action touches no memory of
-        // this process's.
-        unsafe { libc::signal(signal, libc::SIG_DFL) };
+/// spyc's first argument when it runs as [`pty_child`].
+pub const PTY_CHILD: &str = "--pty-child";
+
+/// `spyc --pty-child PROGRAM ARGV0 [ARGS…]`, with the PTY's slave on standard
+/// input, output and error: a session of its own, the PTY as its controlling
+/// terminal, then `PROGRAM` in this process's place, as `ARGV0`.
+pub fn pty_child(args: &[OsString]) -> anyhow::Result<()> {
+    let [program, arg0, rest @ ..] = args else {
+        bail!("{PTY_CHILD}: no program");
+    };
+    rustix::process::setsid().context("setsid")?;
+    rustix::process::ioctl_tiocsctty(rustix::stdio::stdin()).context("TIOCSCTTY")?;
+    let err = std::process::Command::new(program)
+        .arg0(arg0)
+        .args(rest)
+        .exec();
+    Err(anyhow::anyhow!("{}: {err}", Path::new(program).display()))
+}
+
+/// The binary [`spawn`] starts the program through: this spyc's own. On
+/// Linux `/proc/self/exe`, which reaches it even once an install has
+/// replaced or removed its file.
+#[cfg(not(test))]
+fn helper() -> anyhow::Result<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return Ok(PathBuf::from("/proc/self/exe"));
     }
-    // SAFETY: an empty set, zeroed then emptied, is a valid `sigset_t`.
-    unsafe {
-        let mut empty: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&raw mut empty);
-        libc::sigprocmask(libc::SIG_SETMASK, &raw const empty, std::ptr::null_mut());
-    }
-    rustix::process::setsid()?;
-    // std has put the slave on descriptor 0 before this runs.
-    rustix::process::ioctl_tiocsctty(rustix::stdio::stdin())?;
-    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile)
-        .current
-        .unwrap_or(u64::MAX)
-        .min(1 << 16);
-    let limit = libc::c_int::try_from(limit).unwrap_or(libc::c_int::MAX);
-    for fd in 3..limit {
-        // SAFETY: `fcntl` on a descriptor that isn't open fails with
-        // `EBADF` and changes nothing.
-        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
-    Ok(())
+    std::env::current_exe().context("spyc's own binary")
+}
+
+/// Under test, the running binary is the test harness, which has no
+/// `--pty-child`: the spyc binary built beside it, as the jar's tests find
+/// `spyc-jar`.
+#[cfg(test)]
+fn helper() -> anyhow::Result<PathBuf> {
+    std::env::current_exe()
+        .context("the test binary")?
+        .ancestors()
+        .skip(1)
+        .map(|d| d.join("spyc"))
+        .find(|p| p.is_file())
+        .context("a built spyc beside the test binary: `cargo test --all-targets` builds it")
 }
 
 #[cfg(test)]

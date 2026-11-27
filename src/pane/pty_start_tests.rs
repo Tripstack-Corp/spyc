@@ -129,23 +129,24 @@ fn names_a_pty_spawn(src: &str) -> bool {
         || src.matches(".spawn_command(").count() > src.matches("self.spawn_command(").count()
 }
 
-/// #1325's sites, all of them: no production code builds portable-pty's
-/// `CommandBuilder` or calls its `spawn_command`, which look a missing
-/// `SHELL` or `HOME` up with `getpwuid`. A pane's PTY starts in
-/// `native_pty`, which reads the password database with `getpwuid_r`.
-/// Found by `rg -n 'CommandBuilder|\.spawn_command\(' src`, production
-/// halves only. Fails closed: the scan must read the code.
+/// #1325's sites, all of them: no production code calls `getpwuid` or
+/// `getpwnam`, whose buffer every caller shares, nor builds portable-pty's
+/// `CommandBuilder` or calls its `spawn_command`, which call `getpwuid` for a
+/// missing `SHELL` or `HOME`. A pane's PTY starts in `native_pty`, which
+/// reads the password database with `getpwuid_r`. Found by
+/// `rg -n 'getpwuid\(|getpwnam\(|CommandBuilder|\.spawn_command\(' src crates`,
+/// production halves only. Fails closed: the scan must read the code.
 #[test]
 fn no_pty_start_looks_the_user_up_with_getpwuid() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut dirs = vec![root.join("src")];
+    let mut dirs = vec![root.join("src"), root.join("crates")];
     let (mut scanned, mut found) = (0, Vec::new());
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             if path.is_dir() {
-                if !matches!(name.as_str(), "tests" | "harness_tests") {
+                if !matches!(name.as_str(), "tests" | "harness_tests" | "target" | "fuzz") {
                     dirs.push(path);
                 }
                 continue;
@@ -158,7 +159,7 @@ fn no_pty_start_looks_the_user_up_with_getpwuid() {
             }
             scanned += 1;
             let src = code(&std::fs::read_to_string(&path).unwrap());
-            if names_a_pty_spawn(&src) {
+            if names_a_pty_spawn(&src) || src.contains("getpwuid(") || src.contains("getpwnam(") {
                 found.push(path.strip_prefix(root).unwrap().display().to_string());
             }
         }
@@ -169,7 +170,7 @@ fn no_pty_start_looks_the_user_up_with_getpwuid() {
     );
     assert!(
         found.is_empty(),
-        "portable-pty's command, which calls getpwuid, in production: {found:?}"
+        "a user lookup through a buffer every caller shares, in production: {found:?}"
     );
     let native = code(&std::fs::read_to_string(root.join("src/pane/native_pty.rs")).unwrap());
     assert!(
