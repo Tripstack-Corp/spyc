@@ -728,8 +728,8 @@ fn a_jar_is_named_for_the_program_its_tab_runs() {
 }
 
 /// Finding 7, for a start: a tab whose jar still runs (its spyc crashed)
-/// doesn't open, so its program never runs twice; a restart, whose last jar
-/// ends a moment after its program, gets a new one.
+/// doesn't open, so its program never runs twice; a restart, which sees its
+/// last jar go before it starts, gets a new one.
 #[test]
 fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     let dir = short_dir();
@@ -745,9 +745,14 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     first.write_all(b"still\n").unwrap();
     read_until(&first, "still");
 
-    // As a tab's restart does (`Pane::try_kill`): the kill, then at once the
-    // new start, while the last jar is still ending.
+    // As a tab's restart does: the kill over the tab's own connection
+    // (`Pane::try_kill`), then `end_held`, which waits for the jar to go on
+    // its lock (the worker's `Taking::Start` with the jar it replaces), then
+    // the new start. Started at once instead, a jar slow to end under load
+    // was taken for a running one (#1454).
     first.child.kill().unwrap();
+    end_held(&place, &place.socket("0123456789abcdef"), None)
+        .expect("the restart sees its last jar go");
     let mut restarted = spawn_in(&place, "exec cat", dir.path()).unwrap();
     assert!(restarted.jarred(), "a restart gets a jar");
     restarted.shutdown(END);

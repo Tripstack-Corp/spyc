@@ -437,8 +437,9 @@ impl Signals {
     }
 }
 
-/// How long a tab's last jar has to end once its program has: the jar goes
-/// once its owner acknowledges the exit, within its own 200 ms tick.
+/// How long a start waits for a tab's last jar to end before taking it to
+/// run, unless the jar says its program has ended: the jar goes once its
+/// owner acknowledges the exit, within its own 200 ms tick.
 const ENDING_WAIT: Duration = Duration::from_secs(2);
 
 /// How often a restart looks for its tab's last jar to have ended.
@@ -446,16 +447,34 @@ const ENDING_POLL: Duration = Duration::from_millis(20);
 /// How long each try to reach a jar that is starting takes, within its hold.
 const ANSWER_TRY: Duration = Duration::from_millis(50);
 
-/// The state of the jar at `socket`, once it has ended or `wait` has passed.
-fn ended_within(socket: &Path, wait: Duration) -> SocketState {
-    let until = Instant::now() + wait;
+/// The state of the jar at `socket` once it has ended, or once a start
+/// stops waiting for it: after [`ENDING_WAIT`], or, for a jar that says its
+/// program has ended and so is ending, after [`END_HELD_WAIT`], as long as a
+/// restart waits for one. With it, whether the jar answered at all.
+fn ended_on_evidence(socket: &Path) -> (SocketState, bool) {
+    let began = Instant::now();
+    let (mut ending, mut answered) = (false, false);
     loop {
         let state = socket_state(socket);
-        if state != SocketState::Live || Instant::now() >= until {
-            return state;
+        let bound = if ending { END_HELD_WAIT } else { ENDING_WAIT };
+        let left = bound.saturating_sub(began.elapsed());
+        if state != SocketState::Live || left.is_zero() {
+            return (state, answered);
+        }
+        if !ending && let Some(exit) = described_exit(socket, left) {
+            (ending, answered) = (exit, true);
         }
         std::thread::sleep(ENDING_POLL);
     }
+}
+
+/// Whether the jar at `socket` says, within `wait`, that its program has
+/// ended; `None` when it doesn't answer.
+fn described_exit(socket: &Path, wait: Duration) -> Option<bool> {
+    place::trusted(socket).ok()?;
+    spyc_jar::client::describe_within(socket, wait)
+        .ok()
+        .map(|fields| fields.iter().any(|(k, _)| k == "exit"))
 }
 
 /// How long a running jar has to welcome this spyc and list its snapshots:
@@ -515,21 +534,22 @@ pub fn spawn(
         anyhow::bail!("this tab's jar has gone, and its program with it");
     }
     let socket = place.socket(&spec.name);
-    match ended_within(&socket, ENDING_WAIT) {
-        SocketState::Live => anyhow::bail!(
+    match ended_on_evidence(&socket) {
+        (SocketState::Live, true) => anyhow::bail!(
             "this tab's jar still runs at {}; its program wasn't started twice",
             socket.display()
         ),
-        SocketState::Unknown => anyhow::bail!(
+        // A jar that never answered may be busy or gone: nothing says which.
+        (SocketState::Live, false) | (SocketState::Unknown, _) => anyhow::bail!(
             "can't tell whether this tab's last jar still runs at {}; its program wasn't started twice",
             socket.display()
         ),
-        SocketState::Stale => {
+        (SocketState::Stale, _) => {
             std::fs::remove_file(&socket)
                 .with_context(|| format!("remove {}", socket.display()))?;
             tokens::forget(place, &socket);
         }
-        SocketState::Missing => {}
+        (SocketState::Missing, _) => {}
     }
     if let Some(entry) = place.binary.parent()
         && spyc_jar::store::store_of(&place.binary).is_some()

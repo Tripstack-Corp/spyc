@@ -490,6 +490,17 @@ pub fn end_held(place: &Place, socket: &Path, watch: Option<&Watch>) -> anyhow::
                     Some(Holder::Other(pid)) => return Err(OwnedElsewhere(pid).into()),
                     _ => std::thread::sleep(LET_GO_POLL),
                 },
+                // A jar that closed the connection unanswered, or whose socket
+                // went as it was looked at, may be ending, its program's exit
+                // collected, and one whose lock is free has gone: its lock says
+                // which, at the top, while time is left. A refusal, or a socket
+                // the ownership check refuses, is final.
+                None if held(Some(socket)).is_none()
+                    || ((closed_unanswered(&e) || socket.symlink_metadata().is_err())
+                        && Instant::now() < until) =>
+                {
+                    std::thread::sleep(LET_GO_POLL);
+                }
                 _ => {
                     return Err(e.context(format!(
                         "end the program in the jar at {}; nothing was started",
@@ -499,6 +510,27 @@ pub fn end_held(place: &Place, socket: &Path, watch: Option<&Watch>) -> anyhow::
             },
         }
     }
+}
+
+/// Whether `e` is a connection the jar closed without answering, as a jar
+/// does once it is ending.
+fn closed_unanswered(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind;
+    e.chain().any(|cause| {
+        let kind = cause
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind)
+            .or_else(
+                || match cause.downcast_ref::<spyc_jar::proto::ReadError>() {
+                    Some(spyc_jar::proto::ReadError::Io(e)) => Some(e.kind()),
+                    _ => None,
+                },
+            );
+        matches!(
+            kind,
+            Some(ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe)
+        )
+    })
 }
 
 /// End the program of the jar `client` owns, and see the jar go, by
@@ -547,7 +579,6 @@ mod tests {
     /// program's exit collected, its socket and lock not yet gone) is waited
     /// for on its lock, not taken for one that refused the restart (#1454).
     #[test]
-    #[ignore = "red until #1454 and fix/end-held-ending-jar-1454"]
     fn a_jar_ending_as_its_restart_connects_is_waited_for() {
         use std::os::unix::net::UnixListener;
         let dir = super::super::test_dir::TestDir::new("eh");
@@ -689,7 +720,6 @@ mod tests {
     /// to go, on the jar's word, however long past the 2 s a jar usually
     /// takes; it isn't refused as one whose program still runs (#1454).
     #[test]
-    #[ignore = "red until #1454 and fix/end-held-ending-jar-1454"]
     fn a_start_waits_for_a_last_jar_that_says_its_program_has_ended() {
         let dir = super::super::test_dir::TestDir::new("sw");
         let (place, socket) = place_with_token(dir.path());
@@ -741,6 +771,32 @@ mod tests {
             e.downcast_ref::<super::super::NoUsableJar>().is_some(),
             "refused while its last jar ended: {e:#}"
         );
+    }
+
+    /// A start whose last jar is still there and never answers can't tell
+    /// whether its program still runs, and says so; it doesn't start it (#1454).
+    #[test]
+    fn a_start_whose_last_jar_never_answers_says_it_cant_tell() {
+        let dir = super::super::test_dir::TestDir::new("sn");
+        let (place, socket) = place_with_token(dir.path());
+        let (stop, jar) = listening_jar(&socket, |_, _| false);
+        let spec = super::super::Spec {
+            place,
+            name: "0123456789abcdef".into(),
+            adopt: None,
+            retake: false,
+            exit_linger: None,
+            watch: None,
+        };
+        let started =
+            super::super::spawn(&spec, "true", &["true".into()], dir.path(), (24, 80), &[]);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&socket);
+        jar.join().unwrap();
+        let Err(e) = started else {
+            panic!("started beside a jar that may still run");
+        };
+        assert!(format!("{e:#}").contains("can't tell whether"), "{e:#}");
     }
 
     /// A jar the spyc this session came from still holds is waited for, however
