@@ -128,10 +128,31 @@ pub fn canonical_mount_path(path: &std::path::Path) -> PathBuf {
     out
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's stand-in for the spyc installed, on this thread only.
+    static INSTALLED_OVERRIDE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only: run `body` with [`installed_spyc`] naming `path`, unwound when
+/// `body` returns or panics.
+#[cfg(test)]
+pub fn with_installed_spyc<R>(path: &std::path::Path, body: impl FnOnce() -> R) -> R {
+    INSTALLED_OVERRIDE.with(|c| *c.borrow_mut() = Some(path.to_path_buf()));
+    let _guard =
+        std::mem::DropGuard::new((), |()| INSTALLED_OVERRIDE.with(|c| *c.borrow_mut() = None));
+    body()
+}
+
 /// Where spyc runs from: the path the next install writes. Linux names a
 /// replaced binary `<path> (deleted)`.
 pub fn installed_spyc() -> anyhow::Result<PathBuf> {
     use anyhow::Context as _;
+    #[cfg(test)]
+    if let Some(path) = INSTALLED_OVERRIDE.with(|c| c.borrow().clone()) {
+        return Ok(path);
+    }
     let exe = std::env::current_exe().context("where spyc runs from")?;
     Ok(exe
         .to_str()
