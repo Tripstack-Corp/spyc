@@ -416,7 +416,6 @@ fn ctrl_backslash_kills_a_job_that_ignores_hangup() {
 /// jar takes it back as a background task. Ending this spyc doesn't end the
 /// capture's program, which a host still linked would signal on its way out.
 #[test]
-#[ignore = "red until #1424 and fix/capture-handover-1424"]
 fn a_capture_runs_on_in_its_jar_across_a_handover() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

@@ -19,10 +19,11 @@
 //!   saved as no running spyc's), `session.token-saved` (the session jar's
 //!   token written, the jar not yet started), `detach.jar-started` (the
 //!   session's jar runs, its spyc waiting for this one's jars),
-//!   `detach.released` (a jar let go, once per tab and task), and
+//!   `detach.released` (a jar let go, once per tab, task and `!` capture), and
 //!   `detach.kept` (the session saved again as this spyc's when its jar
 //!   didn't start).
-//! - `:upgrade` in spyc's own jar: `upgrade.saved`, `upgrade.released`.
+//! - `:upgrade` in spyc's own jar: `upgrade.saved`, `upgrade.released` (once
+//!   per tab, task and capture).
 //! - `:detach project`: `move.saved` (the new session on disk),
 //!   `move.released` (once per tab), `move.resaved` (this session saved
 //!   without the project), `session.token-saved`, `move.jar-started`.

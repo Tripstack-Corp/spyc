@@ -1216,7 +1216,6 @@ cases! {
     upgrade_first_released: Upgrade, "upgrade.released:1", Restore, Tabs;
     upgrade_last_released: Upgrade, "upgrade.released:2", Restore, Tabs;
     upgrade_task_released: Upgrade, "upgrade.released:3", Restore, Task;
-    #[ignore = "red until #1424 and fix/capture-handover-1424"]
     upgrade_capture_released: Upgrade, "upgrade.released:3", Restore, Capture;
     move_saved: DetachProject, "move.saved", Restore, Tabs;
     move_first_released: DetachProject, "move.released:1", Restore, Tabs;
