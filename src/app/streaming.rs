@@ -157,10 +157,9 @@ impl App {
                 task.status = status_val;
                 task.finished_at = Some(std::time::Instant::now());
                 let secs = task.started.elapsed().as_secs();
-                let cmd_display = task.cmd_display.clone();
-                self.state.flash_info(format!(
-                    "task #{id}: {cmd_display} — {status_text} ({secs}s)"
-                ));
+                let shown = crate::shell::assignments::without_values(&task.cmd_display);
+                self.state
+                    .flash_info(format!("task #{id}: {shown} — {status_text} ({secs}s)"));
             }
         }
     }
