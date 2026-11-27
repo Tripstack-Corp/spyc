@@ -66,9 +66,10 @@ impl InputWriter {
                         Some(r) if batch.reply => r,
                         _ => &mut writer,
                     };
+                    // One batch the writer refuses ends nothing (C5): the next
+                    // is written, or fails on its own.
                     if let Err(error) = out.write_all(&batch.bytes).and_then(|()| out.flush()) {
                         crate::spyc_debug!("pty input write failed: {error}");
-                        return;
                     }
                 }
             })?;
@@ -370,7 +371,6 @@ mod tests {
 
     /// C5: one batch the writer fails on ends nothing: the next reaches it.
     #[test]
-    #[ignore = "red until #1430: fix/jar-pipe-frame-1430"]
     fn one_failed_batch_leaves_the_input_worker_running() {
         struct FailsOnce(bool, mpsc::Sender<Vec<u8>>);
         impl Write for FailsOnce {
