@@ -1164,6 +1164,21 @@ save failed came back empty beside jars no spyc owned. `release_jars` takes a
 `SavedReleased`, which only a successful `save_released` makes, so letting
 the jars go before that save doesn't compile.
 
+Three edges of that window are decisions, not defects (#1395). The session's
+jar counts as started once it has bound its socket, not once the spyc in it
+runs: a spyc there that dies at once still gets every jar let go, and each
+comes back through the next spyc's offer of jars no spyc owns, its program
+untouched. Waiting for that spyc's word would need a reply the session jar
+doesn't carry. A `report_status` that lands while the jar starts reaches this
+spyc after the save the jar's spyc restores, so that spyc shows the status
+saved at `^d` until the agent reports again; refusing the report would lose
+it as surely. And the spyc in the jar keeps the pid of the spyc it took the
+session from (`--handed-over-by`, `TOOK_OVER_FROM` in `pane::jar::take`) for
+its whole life: a jar whose owner has that pid is waited for, on the jar's
+word, rather than named as another spyc's. Once that spyc has gone, this
+matters only if its pid comes back as another spyc's that owns a jar, and
+then the tab waits instead of saying who owns it.
+
 Both orders are checked by crashing spyc, not by reading the code: a debug
 build ends itself with `SIGKILL` at a named point after each write and each
 jar let go in these handovers when `SPYC_HANDOVER_FAULT` names it
