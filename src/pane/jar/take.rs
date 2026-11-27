@@ -233,11 +233,19 @@ pub(super) fn back(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Resu
             said = line;
         }
     };
+    // When the jar was last asked: every arm that asks it again does so no
+    // sooner than a `LET_GO_POLL` after (#1399), so a jar that keeps naming
+    // no owner, or one it gives no pid for, is never asked in a tight loop.
+    let mut asked: Option<Instant> = None;
     loop {
+        if let Some(at) = asked {
+            std::thread::sleep(LET_GO_POLL.saturating_sub(at.elapsed()));
+        }
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),
             "the tab closed while its jar was taken back"
         );
+        asked = Some(Instant::now());
         match socket_state(socket) {
             SocketState::Stale | SocketState::Missing => return Ok(None),
             SocketState::Unknown => {
