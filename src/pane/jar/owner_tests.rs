@@ -44,6 +44,13 @@ mod checks {
 
     impl UnnamedOwnerJar {
         fn at(socket: &Path) -> Self {
+            Self::saying(socket, "connected", false)
+        }
+
+        /// A jar that describes its owner as `owner` with no pid, and refuses
+        /// every owner's hello as taken when `always_taken`, the first only
+        /// otherwise.
+        fn saying(socket: &Path, owner: &'static str, always_taken: bool) -> Self {
             use std::sync::atomic::Ordering::SeqCst;
             let listener = UnixListener::bind(socket).unwrap();
             let hellos = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -62,7 +69,7 @@ mod checks {
                         continue;
                     };
                     let reply = if role == Role::Owner {
-                        if counted.fetch_add(1, SeqCst) == 0 {
+                        if counted.fetch_add(1, SeqCst) == 0 || always_taken {
                             Msg::Refused {
                                 reason: proto::reason::OWNER_PRESENT,
                                 why: "the jar already has an owner".into(),
@@ -89,7 +96,7 @@ mod checks {
                         }
                         Msg::Description {
                             fields: vec![
-                                ("owner".into(), "connected".into()),
+                                ("owner".into(), owner.into()),
                                 ("owner_pid".into(), String::new()),
                             ],
                         }
@@ -149,6 +156,62 @@ mod checks {
             2,
             "the retake took an owner the jar can't name for another spyc's, and stopped asking"
         );
+    }
+
+    /// #1399: a retake whose jar refuses it as taken while naming no owner, or
+    /// an owner with no pid, asks again at most once a `LET_GO_POLL` (100 ms),
+    /// never in a tight loop for as long as the tab is open. The jar counts the
+    /// asks; the count is read before the time, and a pause between asks makes
+    /// the Nth come at least (N - 1) pauses in, however loaded the machine.
+    #[test]
+    #[ignore = "red until #1399: fix/retake-pace-1399"]
+    fn a_retake_asks_a_jar_naming_no_owner_pid_at_a_bounded_pace() {
+        const PAUSE: Duration = Duration::from_millis(100);
+        const ASKS: usize = 6;
+        for owner in ["connected", "none"] {
+            let dir = TestDir::new("jo");
+            let place = place_in(dir.path());
+            place.prepare().unwrap();
+            let socket = place.socket("ffff");
+            super::super::tokens::save(&place, &socket, b"t").unwrap();
+            let jar = UnnamedOwnerJar::saying(&socket, owner, true);
+            let (stand_in, watch) = super::super::starting_watched("", None, (24, 80));
+            let spec = super::super::Spec {
+                place,
+                name: "ffff".into(),
+                adopt: Some(socket.clone()),
+                retake: true,
+                exit_linger: None,
+                watch: Some(watch),
+            };
+            let started = std::time::Instant::now();
+            let retake = {
+                let socket = socket.clone();
+                std::thread::spawn(move || {
+                    let _ = super::super::take::back(&spec, &socket, (24, 80));
+                })
+            };
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            let (asked, took) = loop {
+                let asked = jar.owner_hellos();
+                let took = started.elapsed();
+                if asked >= ASKS {
+                    break (asked, took);
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "owner {owner}: the retake asked only {asked} times"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            drop(stand_in);
+            retake.join().expect("the retake ends with its tab");
+            let most = took.as_nanos() / PAUSE.as_nanos() + 1;
+            assert!(
+                asked as u128 <= most,
+                "owner {owner}: asked {asked} times in {took:?}, more than once a {PAUSE:?}"
+            );
+        }
     }
 
     /// `^a R` asks the jar who owns it: an owner the jar can't name is no other
