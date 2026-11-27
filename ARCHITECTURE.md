@@ -1017,6 +1017,16 @@ program end. So spyc opens `/dev/ptmx` and the slave itself, close-on-exec
 from the call that opens each (`src/pane/native_pty.rs`), where portable-pty's
 `openpty` marked them a moment later.
 
+<!-- SPYC-TRAP: pty-child-before-setsid -->
+The program starts through spyc's own binary (`spyc --pty-child`), which takes
+a session of its own and the PTY, then `exec`s it, so std can start it with
+`posix_spawn`. A `pre_exec` would make std fork and wait on a status pipe that
+macOS marks close-on-exec only after making it, the same race again. The cost
+is that `spawn` returns before the program has its group: a signal sent to the
+group at once finds none, and `kill_group` falls back to the process itself,
+the only one there is then. Without that fallback, a tab closed as it starts
+loses its `SIGKILL` and its close waits forever.
+
 ## A jar's threads never wait on a peer under a lock
 
 <!-- SPYC-TRAP: jar-one-writer -->

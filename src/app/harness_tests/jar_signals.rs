@@ -434,8 +434,14 @@ fn no_number_is_signalled_outside_the_listed_sites() {
         ),
         (
             "src/pane/pty_host.rs",
-            "let _ = rustix::process::kill_process_group(rpid, sig);",
+            "let _ = kill_group_checked(pid, sig);",
             "the helper itself",
+        ),
+        (
+            "src/pane/pty_host.rs",
+            "Err(rustix::io::Errno::SRCH) => rustix::process::kill_process(rpid, sig),",
+            "the same child of spyc's, signalled before its `pty_child` gives it a group: \
+             unreaped, so the pid is still its own",
         ),
         (
             "src/pane/pty_host.rs",
@@ -444,7 +450,7 @@ fn no_number_is_signalled_outside_the_listed_sites() {
         ),
         (
             "src/pane/pty_host.rs",
-            "rustix::process::kill_process_group(rpid, sig)",
+            "match rustix::process::kill_process_group(rpid, sig) {",
             "the helper itself",
         ),
         (

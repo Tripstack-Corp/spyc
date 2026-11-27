@@ -427,6 +427,11 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
 }
 
 pub fn run() -> Result<()> {
+    // A pane's program on its way to its PTY: nothing else of spyc runs.
+    let mut args = std::env::args_os();
+    if args.nth(1).as_deref() == Some(OsStr::new(pane::PTY_CHILD)) {
+        return pane::pty_child(&args.collect::<Vec<_>>());
+    }
     install_panic_hook();
 
     let cli = Cli::parse();

@@ -761,15 +761,13 @@ impl Drop for PtyHost {
 }
 
 /// `kill(-pid, sig)` — send a signal to the process group leadered by
-/// `pid`. The start calls `setsid` (`native_pty`), so child PID == group
-/// leader; sending to `-pid` reaches grandchildren too. Errors are
-/// swallowed (matches the old `libc::kill` call which dropped the
+/// `pid`. The start calls `setsid` (`native_pty`'s `pty_child`), so child
+/// PID == group leader; sending to `-pid` reaches grandchildren too. Errors
+/// are swallowed (matches the old `libc::kill` call which dropped the
 /// return value); failure modes are "already-gone" and we don't care.
 #[cfg(unix)]
 fn kill_group(pid: u32, sig: rustix::process::Signal) {
-    if let Some(rpid) = rustix::process::Pid::from_raw(pid as i32) {
-        let _ = rustix::process::kill_process_group(rpid, sig);
-    }
+    let _ = kill_group_checked(pid, sig);
 }
 
 /// [`kill_group`], its failure returned: a user's `:pause` or `^C` says
@@ -780,8 +778,14 @@ fn kill_group_checked(pid: u32, sig: rustix::process::Signal) -> anyhow::Result<
         .ok()
         .and_then(rustix::process::Pid::from_raw)
         .ok_or_else(|| anyhow::anyhow!("no process group {pid}"))?;
-    rustix::process::kill_process_group(rpid, sig)
-        .map_err(|e| anyhow::anyhow!("signal process group {pid}: {e}"))
+    match rustix::process::kill_process_group(rpid, sig) {
+        // SPYC-TRAP(pty-child-before-setsid): a program just started may not
+        // have reached `pty_child`'s `setsid` yet, and has no group of its
+        // own: it is the one process there is, so it takes the signal itself.
+        Err(rustix::io::Errno::SRCH) => rustix::process::kill_process(rpid, sig),
+        sent => sent,
+    }
+    .map_err(|e| anyhow::anyhow!("signal process group {pid}: {e}"))
 }
 
 /// The OS signal a jar delivers for `signal`, for a program spyc runs itself.
@@ -1102,6 +1106,20 @@ mod tests {
         // confirming last_size is unchanged).
         host.resize(30, 100).unwrap();
         assert_eq!(host.last_size, (30, 100));
+    }
+
+    /// A program signalled before it has a process group of its own (just
+    /// started, short of `pty_child`'s `setsid`) still takes the signal.
+    #[test]
+    fn a_signal_reaches_a_program_with_no_group_of_its_own_yet() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("600")
+            .spawn()
+            .expect("start sleep");
+        super::kill_group_checked(child.id(), rustix::process::Signal::KILL)
+            .expect("the signal goes to the program itself");
+        let status = child.wait().expect("reap sleep");
+        assert!(!status.success(), "the program was killed: {status}");
     }
 
     #[test]
