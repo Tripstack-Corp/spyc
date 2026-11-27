@@ -477,6 +477,24 @@ mod tests {
         }
     }
 
+    /// What spyc prints after a crash tells the link, which names none of the
+    /// user's files, from the report file, which keeps the panic's message
+    /// as it was and so may name them (the test above holds the file to it).
+    #[test]
+    #[ignore = "red until G7 (#1448), fix/crash-message-1448"]
+    fn the_crash_message_tells_the_link_from_the_file() {
+        let printed = crate::guard_support::production_half(include_str!("crash_report.rs"));
+        let claim = format!("It names none of your {}", "files");
+        assert!(
+            !printed.contains(&claim),
+            "the message says the report names none of the user's files"
+        );
+        assert!(
+            printed.contains("The link names none of your files"),
+            "the message doesn't say what the link leaves out"
+        );
+    }
+
     /// However long a terminal's variables, the link is made, and fits.
     #[test]
     fn the_link_is_made_whatever_the_terminal_says() {
