@@ -42,7 +42,6 @@ const PROGRAM: &str = "printf 'be''fore\\n'; read go; printf 'af''ter\\n'; read 
 
 /// C6: a capture whose jar ended spyc's lease is taken back, still running.
 #[test]
-#[ignore = "red until #1431: fix/jar-lapse-1431"]
 fn a_capture_whose_jar_ended_its_lease_is_taken_back() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -79,7 +78,6 @@ fn a_capture_whose_jar_ended_its_lease_is_taken_back() {
 /// C6: a background task whose jar ended spyc's lease is taken back, still
 /// running.
 #[test]
-#[ignore = "red until #1431: fix/jar-lapse-1431"]
 fn a_task_whose_jar_ended_its_lease_is_taken_back() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
