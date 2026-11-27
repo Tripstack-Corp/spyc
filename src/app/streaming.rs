@@ -176,6 +176,9 @@ impl App {
         // MVU Phase 5 PR8: the reaped exit, dispatched to `apply_exit_event`
         // after the `&mut self.runtime.pending_capture` borrow below ends.
         let mut exit = None;
+        // A jar that ended this spyc's lease, with where the capture had read
+        // it to: taken back, never reported as an exit (C6).
+        let mut lapsed = None;
         if let Some(capture) = &mut self.runtime.pending_capture {
             // MVU Phase 3c: clear-before-read (paired with the reader CAS).
             capture.host.clear_wake_pending();
@@ -212,7 +215,10 @@ impl App {
             }
             redraw |= got_data;
             if drain.newly_closed {
-                capture.finished = true;
+                match capture.host.lapsed_lease() {
+                    Some(lapse) => lapsed = Some(lapse),
+                    None => capture.finished = true,
+                }
             }
             // Update elapsed timer in the title while running; redraw only
             // when the displayed seconds string actually changes.
@@ -258,6 +264,16 @@ impl App {
                 exit = Some(capture.host.reap_exit());
             }
         }
+        if let Some((socket, reached)) = lapsed
+            && let Some(mut capture) = self.runtime.pending_capture.take()
+        {
+            match self.retake_lapsed_host(&mut capture.host, &socket, reached) {
+                Some(id) => capture.jar_start = Some(id),
+                None => capture.finished = true,
+            }
+            self.runtime.pending_capture = Some(capture);
+            redraw = true;
+        }
         if let Some(status) = exit {
             self.apply_exit_event(ExitEvent::CaptureExit { status });
             redraw = true; // the exit frame (✓/✗ title + [EOF]) must draw
@@ -276,6 +292,9 @@ impl App {
         // MVU Phase 5 PR8: reaped exits, dispatched to `apply_exit_event`
         // after the `&mut self.runtime.background_tasks.tasks` loop borrow ends.
         let mut exited: Vec<(u32, ExitOutcome)> = Vec::new();
+        // Tasks whose jar ended this spyc's lease: taken back, never
+        // reported as an exit (C6).
+        let mut lapsed = Vec::new();
         let mut divider_appeared = false;
         for task in &mut self.runtime.background_tasks.tasks {
             if !matches!(task.status, TaskStatus::Running) {
@@ -304,8 +323,22 @@ impl App {
                 // The task stays `Running` until then — still within this same
                 // pre-recv scan, before the drain returns — so the subsequent
                 // `refresh_task_viewer` observes the finalized status.
-                exited.push((task.id, task.host.reap_exit()));
+                match task.host.lapsed_lease() {
+                    Some(lapse) => lapsed.push((task.id, lapse)),
+                    None => exited.push((task.id, task.host.reap_exit())),
+                }
             }
+        }
+        for (id, (socket, reached)) in lapsed {
+            let mut tasks = std::mem::take(&mut self.runtime.background_tasks.tasks);
+            if let Some(task) = tasks.iter_mut().find(|t| t.id == id) {
+                task.jar_start = self.retake_lapsed_host(&mut task.host, &socket, reached);
+                if task.jar_start.is_none() {
+                    exited.push((id, task.host.reap_exit()));
+                }
+            }
+            self.runtime.background_tasks.tasks = tasks;
+            divider_appeared = true;
         }
         let finished_any = !exited.is_empty();
         for (id, status) in exited {
