@@ -87,19 +87,18 @@ impl Link {
     }
 }
 
-/// How long after a replayed tail is handed over its queries may still be in
-/// the parser.
-const REPLY_GRACE: Duration = Duration::from_millis(500);
-
 /// R15a: a replayed tail makes the engine see the program's old queries
 /// again, and the program must never get a second answer to a question it
-/// asked before the crash. Its replies are dropped until the tail has been handed over, and a grace for
-/// the parser after that.
+/// asked before the crash. The parser asks the gate with the jar offset it
+/// has parsed to when it has answers to send (C7): an answer to bytes up to
+/// the jar's head at the takeover is the replay's, and dropped; the first to
+/// bytes past it opens the gate for good. No clock: the parser's own count
+/// decides.
 pub(super) struct ReplayGate {
     /// The jar's head when this spyc took over: the bytes before it are
-    /// replay. `None`: nothing to replay, open from the start.
+    /// replay. `None`: nothing to replay.
     live_from: Option<u64>,
-    caught_up: Mutex<Option<std::time::Instant>>,
+    open: AtomicBool,
 }
 
 impl ReplayGate {
@@ -107,35 +106,30 @@ impl ReplayGate {
     pub(super) const fn open() -> Self {
         Self {
             live_from: None,
-            caught_up: Mutex::new(None),
+            open: AtomicBool::new(true),
         }
     }
 
-    /// A gate closed until the bytes before `head` are handed over.
+    /// A gate closed to answers to the bytes before `head`.
     pub(super) const fn until(head: u64) -> Self {
         Self {
             live_from: Some(head),
-            caught_up: Mutex::new(None),
+            open: AtomicBool::new(false),
         }
     }
 
-    pub(super) fn handed_over(&self, end: u64) {
-        let mut at = self
-            .caught_up
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if at.is_none() && self.live_from.is_some_and(|head| end >= head) {
-            *at = Some(std::time::Instant::now());
+    /// Whether answers the parser made having parsed the jar's bytes up to
+    /// `parsed_to` go to the program: those past the replay do, and every
+    /// answer after them.
+    pub(super) fn passes(&self, parsed_to: u64) -> bool {
+        if self.open.load(Ordering::Acquire) {
+            return true;
         }
-    }
-
-    pub(super) fn is_open(&self) -> bool {
-        self.live_from.is_none()
-            || self
-                .caught_up
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_some_and(|t| t.elapsed() >= REPLY_GRACE)
+        let live = self.live_from.is_none_or(|head| parsed_to > head);
+        if live {
+            self.open.store(true, Ordering::Release);
+        }
+        live
     }
 }
 
@@ -283,7 +277,6 @@ pub(super) fn read_frames(
                 if bytes.send(b).is_err() {
                     break;
                 }
-                link.gate.handed_over(end);
                 let _ = link.out.send(&Msg::Ack { offset: end });
             }
             Ok(Some(Msg::Exited { code, signaled })) => {
@@ -426,12 +419,11 @@ impl Write for JarWriter {
 pub(super) struct JarReplies(pub Arc<Link>);
 
 impl Write for JarReplies {
+    /// The parser has already asked the gate (`Snapshotter::replies_pass`).
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.0.gate.is_open() {
-            self.0.out.send(&Msg::Reply {
-                bytes: buf.to_vec(),
-            })?;
-        }
+        self.0.out.send(&Msg::Reply {
+            bytes: buf.to_vec(),
+        })?;
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {

@@ -1152,20 +1152,18 @@ fn an_adoption_starts_from_the_newest_snapshot_this_build_can_use() {
     assert_eq!(pick(&[], 200), None);
 }
 
-/// R15a: while a replayed tail is in the parser, its queries go unanswered;
-/// a grace after it's handed over, answers flow again.
+/// R15a: answers to a replayed tail's queries go nowhere, decided by how far
+/// the parser has read (C7): bytes up to the jar's head at the takeover are
+/// replay; the first answer past it opens the gate for good. Nothing to
+/// replay, it is open from the start.
 #[test]
 fn replies_wait_until_the_replayed_tail_is_parsed() {
     let gate = link::ReplayGate::until(100);
-    assert!(!gate.is_open());
-    gate.handed_over(50);
-    std::thread::sleep(Duration::from_millis(600));
-    assert!(!gate.is_open(), "half the tail");
-    gate.handed_over(100);
-    assert!(!gate.is_open(), "the parser may still hold its queries");
-    std::thread::sleep(Duration::from_millis(600));
-    assert!(gate.is_open());
-    assert!(link::ReplayGate::open().is_open(), "nothing to replay");
+    assert!(!gate.passes(50), "half the tail");
+    assert!(!gate.passes(100), "the whole tail, and nothing after it");
+    assert!(gate.passes(101), "a byte past the tail");
+    assert!(gate.passes(100), "open for good once past it");
+    assert!(link::ReplayGate::open().passes(0), "nothing to replay");
 }
 
 const TAB: &str = "fedcba9876543210";
@@ -2072,7 +2070,7 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
         "TAKEOVER_WAIT",
         "WRITE_STALL",
     ];
-    const SHORTER: [(&str, &str); 27] = [
+    const SHORTER: [(&str, &str); 26] = [
         (
             "ROOM_POLL",
             "how often a jarred tab's input looks for room on its connection, not a wait: \
@@ -2161,7 +2159,6 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
             "shutdown's wait for an exit report: running out leaves the jar to end \
              its program alone, and quitting doesn't hang",
         ),
-        ("REPLY_GRACE", "the engine's parser, not a wait on a jar"),
         (
             "REPAINT_HOLD",
             "how long a repaint holds a size a row off, not a wait on a jar",

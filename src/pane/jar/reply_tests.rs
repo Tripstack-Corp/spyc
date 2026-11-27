@@ -46,7 +46,6 @@ mod checks {
     /// parser answers in order, so the first answer the program gets must
     /// be the live query's.
     #[test]
-    #[ignore = "red until #1432: fix/jar-reply-gate-1432"]
     fn a_replayed_query_still_in_the_parser_is_not_answered_again() {
         let head = DEVICE.len() as u64;
         let (mut jar, host) = host_in_fake_jar_gated(std::process::id(), ReplayGate::until(head));
@@ -74,7 +73,6 @@ mod checks {
     /// C7: after an adoption with nothing to replay (the jar's head at the
     /// snapshot's offset), a query the program asks at once is answered.
     #[test]
-    #[ignore = "red until #1432: fix/jar-reply-gate-1432"]
     fn a_query_asked_at_once_with_nothing_to_replay_is_answered() {
         let (mut jar, host) = host_in_fake_jar_gated(std::process::id(), ReplayGate::until(0));
         let _pane = pane_around(host);

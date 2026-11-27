@@ -92,6 +92,19 @@ impl Snapshotter {
         }
     }
 
+    /// Whether the terminal's answers to what was parsed so far go to the
+    /// program: none to a replayed tail's queries (R15a, C7), decided by the
+    /// jar offset the parser has reached.
+    pub fn replies_pass(&self) -> bool {
+        let link = &self.sink.0;
+        let parsed_to = link
+            .offsets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .at(self.parsed);
+        link.gate.passes(parsed_to)
+    }
+
     /// `n` more bytes were parsed.
     pub fn parsed(&mut self, n: usize) {
         self.parsed += n as u64;

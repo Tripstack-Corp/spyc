@@ -829,6 +829,17 @@ fn parser_worker(
                     parser.clear_poison();
                     (false, Vec::new())
                 });
+                // A jarred pane's answers to a replayed tail's queries were
+                // given before the takeover (R15a, C7).
+                let replies = if opts
+                    .snapshots
+                    .as_ref()
+                    .is_none_or(jar::Snapshotter::replies_pass)
+                {
+                    replies
+                } else {
+                    Vec::new()
+                };
                 // Sent with the lock released, and even while output is held:
                 // a child may wait on the reply before it closes its update.
                 if let (false, Some(writer)) = (replies.is_empty(), &opts.replies)
