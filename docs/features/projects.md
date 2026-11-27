@@ -314,6 +314,24 @@ can bring it back, its programs started afresh. `^D` detaches too: most
 terminals send it as `^d`. A session renamed with `:name` while it runs in its own jar
 keeps the name it started as too: `spyc attach` finds it by either.
 
+A detached session outlives the terminal it started in, but on some systems not your login:
+
+- **Linux with systemd.** When systemd-logind's `KillUserProcesses` is on (set in
+  `/etc/systemd/logind.conf`; systemd's own default is `yes`, and distributions differ),
+  logging out ends every process you started in that login, the session and its agents among
+  them. To keep spyc past a logout, start it under your user's service manager rather than the
+  login, `systemd-run --user --scope spyc`, and turn on lingering, `loginctl enable-linger`,
+  so that manager keeps running once you have logged out.
+  `loginctl show-user "$USER" --property=Linger` says whether lingering is on.
+- **WSL.** Windows stops a WSL distribution that has sat idle for `instanceIdleTimeout`
+  (15 s by default), and on Windows 11 its virtual machine after `vmIdleTimeout` (60 s), so
+  closing the last terminal on it can end the session and its agents. Keep a WSL terminal open
+  while you are away, or set `instanceIdleTimeout = -1` under `[general]` in
+  `%UserProfile%\.wslconfig`.
+
+After either, `spyc -r` brings the session back from its last save, its programs started
+afresh.
+
 ### Attaching over SSH
 
 `ssh -t host spyc attach` reaches a session from another machine: `-t` gives the
