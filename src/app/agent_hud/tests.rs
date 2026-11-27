@@ -630,7 +630,7 @@ fn agent_hud_typing_and_paste_reach_the_child_unchanged() {
         for mode in [AgentHudMode::Off, AgentHudMode::Compact, AgentHudMode::Full] {
             let got = tmp.path().join(mode.as_str());
             let script = tmp.path().join(format!("{}.sh", mode.as_str()));
-            std::fs::write(&script,format!("stty -echo -icanon -icrnl -inlcr -igncr min 1 time 0\nprintf 'ready'\ndd bs=1 count=7 of={} 2>/dev/null\nexec sleep 30\n",got.display())).unwrap();
+            std::fs::write(&script,format!("stty -echo -icanon -icrnl -inlcr -igncr min 1 time 0\nprintf 'ready'\ndd bs=1 count=7 of={} 2>/dev/null\nexec tail -f /dev/null\n",got.display())).unwrap();
             let command = format!("/bin/sh {}", script.display());
             let mut app = fixture(tmp.path(), tmp.path());
             app.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry(
@@ -681,7 +681,7 @@ fn agent_hud_mouse_rows_never_reach_child_and_geometry_changes_wait_for_owned_dr
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let script = tmp.path().join("mouse.sh");
-        std::fs::write(&script, "stty -echo -icanon min 1 time 0\nprintf '\\033[?1002h\\033[?1006h\\033[Hdrag this text'\nexec sleep 30\n").unwrap();
+        std::fs::write(&script, "stty -echo -icanon min 1 time 0\nprintf '\\033[?1002h\\033[?1006h\\033[Hdrag this text'\nexec tail -f /dev/null\n").unwrap();
         let mut app = fixture(tmp.path(), tmp.path());
         let child = entry(
             &mut app,
