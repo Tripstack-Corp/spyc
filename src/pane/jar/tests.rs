@@ -37,7 +37,7 @@ pub(super) fn place_in(dir: &Path, binary: PathBuf) -> Place {
 
 /// A jar that speaks the protocol and does nothing else: it welcomes one
 /// owner, then hands the test each frame it receives, and a way to send.
-struct FakeJar {
+pub(super) struct FakeJar {
     frames: mpsc::Receiver<Msg>,
     to_owner: UnixStream,
     /// Listening, so the jar counts as running.
@@ -48,7 +48,7 @@ struct FakeJar {
 
 impl FakeJar {
     /// The next frame that isn't a ping.
-    fn next(&self) -> Msg {
+    pub(super) fn next(&self) -> Msg {
         let until = Instant::now() + WAIT;
         loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -60,7 +60,7 @@ impl FakeJar {
         }
     }
 
-    fn send(&mut self, msg: &Msg) {
+    pub(super) fn send(&mut self, msg: &Msg) {
         proto::write_msg(&mut self.to_owner, msg).unwrap();
     }
 
@@ -81,6 +81,12 @@ impl FakeJar {
 
 /// A host whose program runs in a fake jar that names `pid` as its program.
 fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
+    host_in_fake_jar_gated(pid, ReplayGate::open())
+}
+
+/// [`host_in_fake_jar`], its terminal's replies held back by `gate` as an
+/// adoption's are.
+pub(super) fn host_in_fake_jar_gated(pid: u32, gate: ReplayGate) -> (FakeJar, PtyHost) {
     let dir = short_dir();
     let socket = dir.path().join("fake.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -120,7 +126,7 @@ fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
         pid: child_pid,
         replay: 0,
         offsets: offsets::Offsets::new(0),
-        gate: ReplayGate::open(),
+        gate,
     };
     let jarred = connect(client, fresh, &socket, (24, 80), Duration::from_secs(2)).unwrap();
     let host = PtyHost::around_jar(jarred, (24, 80)).unwrap();
