@@ -281,6 +281,100 @@ fn look(
 mod tests {
     use super::*;
 
+    /// A stand-in at `socket` that describes itself, to every lookup, as a
+    /// jar on `version`'s build. It names no pid, so nothing sweeps one.
+    fn describing(socket: &std::path::Path, version: &str) -> std::os::unix::net::UnixListener {
+        use spyc_jar::proto::{self, Msg};
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        let accepting = listener.try_clone().unwrap();
+        let fields = vec![
+            ("jar".to_owned(), format!("{version} /stand-in/spyc-jar")),
+            ("build".to_owned(), format!("{version}-feedface")),
+        ];
+        std::thread::spawn(move || {
+            for conn in accepting.incoming() {
+                let Ok(mut conn) = conn else { return };
+                let Ok(Some(Msg::Hello { .. })) = proto::read_msg(&mut conn) else {
+                    continue;
+                };
+                let welcome = Msg::Welcome {
+                    version: proto::VERSION,
+                    child_pid: 0,
+                    head: 0,
+                    base: 0,
+                    rows: 24,
+                    cols: 80,
+                };
+                if proto::write_msg(&mut conn, &welcome).is_err() {
+                    continue;
+                }
+                if matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Describe))) {
+                    let _ = proto::write_msg(
+                        &mut conn,
+                        &Msg::Description {
+                            fields: fields.clone(),
+                        },
+                    );
+                }
+            }
+        });
+        listener
+    }
+
+    /// A jar on a newer build than this spyc's is never moved to this one's
+    /// older build: it isn't asked, and what was looked at says so.
+    #[test]
+    #[ignore = "red until H4 (#1439), fix/older-build-1439"]
+    fn a_jar_on_a_newer_build_is_never_upgraded_to_this_older_one() {
+        use spyc_jar::proto::Msg;
+        const MARK: &[u8] = b"spyc-test-mark";
+        let (jar, mut host) = crate::pane::jar::fake::host_in_fake_jar(std::process::id());
+        let dir = crate::pane::jar::test_dir::TestDir::new("ju");
+        // A directory of jars as `place::trusted` wants it: private, in a
+        // private directory.
+        let private = |d: &std::path::Path| {
+            std::fs::set_permissions(d, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                .unwrap();
+        };
+        private(dir.path());
+        let jars = dir.path().join("jars");
+        std::fs::create_dir(&jars).unwrap();
+        private(&jars);
+        let socket = jars.join("newer.sock");
+        let _newer = describing(&socket, "999.0.0");
+        let described = crate::pane::jar::place::describe(&socket).map_err(|e| format!("{e:#}"));
+        assert!(
+            described.is_ok(),
+            "premise: the stand-in describes itself: {described:?}"
+        );
+        let signals = host.jar_signals().expect("a jarred host");
+        let (tx, looked) = std::sync::mpsc::channel();
+        let entry = dir.path().join("this-build/spyc-jar");
+        std::thread::spawn(move || {
+            let _ = tx.send(look(&signals, &socket, &entry, "this-build"));
+        });
+        match looked.recv_timeout(crate::pane::jar::fake::WAIT) {
+            Ok(looked) => {
+                assert!(!matches!(looked, Looked::Upgraded(_)), "{looked:?}");
+                host.write_all(MARK).unwrap();
+                assert_eq!(
+                    jar.next(),
+                    Msg::Input {
+                        bytes: MARK.to_vec()
+                    },
+                    "the jar was asked something before the mark"
+                );
+            }
+            Err(
+                std::sync::mpsc::RecvTimeoutError::Timeout
+                | std::sync::mpsc::RecvTimeoutError::Disconnected,
+            ) => panic!(
+                "the newer jar was asked to move to this older build: {:?}",
+                jar.next()
+            ),
+        }
+    }
+
     fn tab(id: &str) -> Candidate<'_> {
         Candidate {
             id,

@@ -545,6 +545,7 @@ mod list_double_click;
 mod manifest_v2;
 mod mcp;
 mod never_twice;
+mod older_install;
 mod pager_click_away;
 mod pager_tail;
 mod pane;
