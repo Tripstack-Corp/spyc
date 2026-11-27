@@ -388,7 +388,10 @@ why, and the rest stay on the build they run.
 
 `spyc --jars` lists your jars: each tab's label, whether it's a pane, a task or a `!` capture, its
 agent and project, its program's pid, its jar's pid, the build its jar runs, and whether a spyc
-owns it, with that spyc's pid.
+owns it, with that spyc's pid. A jar that failed keeps a record of why beside its socket
+(`<socket>.log`): `spyc --jars` names it, a tab whose jar failed says where it is, and `:stderr`
+gives the jar's exit. A gone jar's record stays until spyc has shown it to you once, in one
+of those places; spyc's next sweep of gone jars then takes it.
 
 spyc trusts a jar only in a directory that is yours alone, closed to everyone else. Where
 another user made the directory first or can write in it, as can happen on Linux with neither
