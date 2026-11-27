@@ -902,7 +902,8 @@ go stale the first time an upgrade step grew, so the rule is checked instead.
 a jar for gone (`WRITE_STALL`, `ADOPT_WAIT`) outlasts `PARKED_AT_MOST`, and
 that spyc pings inside the jar's `OWNER_DEADLINE`.
 `every_wait_on_a_jar_outlasts_it_or_says_why_not` makes every time constant in
-`src/pane/jar` one of those or name why it may be shorter: a restart's wait for
+`src/pane/jar`, the app's jar modules and the jar client spyc calls, each by its
+file and name, one of those or name why it may be shorter: a restart's wait for
 the last jar to end and shutdown's wait for an exit report end in nothing that
 can't be undone, and quitting must not hang on a jar. The jar's own timers
 are held to the same account:
