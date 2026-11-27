@@ -2066,7 +2066,12 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
         "TAKEOVER_WAIT",
         "WRITE_STALL",
     ];
-    const SHORTER: [(&str, &str); 26] = [
+    const SHORTER: [(&str, &str); 27] = [
+        (
+            "ROOM_POLL",
+            "how often a jarred tab's input looks for room on its connection, not a wait: \
+             the wait ends when the connection does",
+        ),
         (
             "LET_GO_POLL",
             "how often a retake asks a jar whether it let a connection go, not a wait",

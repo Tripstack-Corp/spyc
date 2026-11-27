@@ -44,6 +44,11 @@ pub(super) struct Link {
     /// The jar's answer to the upgrade this connection asked for (S3).
     pub upgrade: Mutex<Option<super::UpgradeAnswer>>,
     pub upgrade_answered: Condvar,
+    /// What the jar refused of this connection's requests, for the user to
+    /// hear (C4): input it couldn't take, said as a full input queue is.
+    pub notes: Mutex<Vec<String>>,
+    /// Wakes whoever says the notes, once a pane is around the link.
+    pub notice: Mutex<Option<crate::pane::PaneWake>>,
 }
 
 impl Link {
@@ -141,6 +146,29 @@ impl Link {
         self.upgrade_answered.notify_all();
     }
 
+    /// Keep what the jar refused, `why`, as a note for the user, and wake
+    /// whoever says it. A refusal of input says what a full input queue says.
+    fn refused(&self, why: String) {
+        let note = if why == INPUT_REFUSED {
+            format!("{}: {why}", crate::pane::pty_host::NOT_SENT)
+        } else {
+            format!("its jar refused a request: {why}")
+        };
+        let mut notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        if notes.last() != Some(&note) {
+            notes.push(note);
+        }
+        drop(notes);
+        let notice = self
+            .notice
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(wake) = notice {
+            wake();
+        }
+    }
+
     fn set_exit(&self, status: ExitStatus) {
         self.exit
             .lock()
@@ -155,6 +183,10 @@ impl Link {
         })
     }
 }
+
+/// What a version 1 jar says, with `reason::INVALID`, of input past its
+/// inbox: the program isn't reading it, and the input wasn't taken.
+const INPUT_REFUSED: &str = "the program isn't reading its input";
 
 /// Cancel (`CAN`): the byte that returns a VT parser to its ground state from
 /// inside any sequence, handed to the pane before the first byte after a gap,
@@ -219,8 +251,10 @@ pub(super) fn read_frames(
                 link.answer_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
             Ok(Some(Msg::Refused { reason, why })) => {
-                if let Some(answer) = super::UpgradeAnswer::refused(reason, why) {
-                    link.answer_upgrade(answer);
+                // A refusal no waiter answers is still said, never dropped (C4).
+                match super::UpgradeAnswer::refused(reason, why.clone()) {
+                    Some(answer) => link.answer_upgrade(answer),
+                    None => link.refused(why),
                 }
             }
             Ok(_) => {}
@@ -299,9 +333,35 @@ const _: () = assert!(INPUT_CHUNK < spyc_jar::proto::MAX_FRAME / 2);
 /// Input, as `Input` frames of at most [`INPUT_CHUNK`] bytes each.
 struct JarWriter(Arc<Link>);
 
+impl JarWriter {
+    /// Wait while the connection holds more unwritten than a tab's input
+    /// queue may (C4): the input worker's batch stays in flight meanwhile,
+    /// so its bound counts what waits here, as a PTY's blocked write does.
+    /// Over once the connection ends.
+    fn room(&self) -> io::Result<()> {
+        while self.0.out.queued() > crate::pane::pty_host::MAX_INPUT_BYTES {
+            if self
+                .0
+                .exit
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
+            {
+                return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+            }
+            std::thread::sleep(ROOM_POLL);
+        }
+        Ok(())
+    }
+}
+
+/// How often a jarred tab's input looks for room on its connection.
+const ROOM_POLL: Duration = Duration::from_millis(10);
+
 impl Write for JarWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         for chunk in buf.chunks(INPUT_CHUNK) {
+            self.room()?;
             self.0.out.send(&Msg::Input {
                 bytes: chunk.to_vec(),
             })?;
