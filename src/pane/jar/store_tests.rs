@@ -1,0 +1,83 @@
+//! The jar store's sweep and the entries running spycs start their jars
+//! from (the 3.0 review, C10): a long-lived spyc of another build keeps its
+//! entry however long it goes untouched, since it holds it.
+
+// A module of its own, which the jar's source scans read as a test's.
+#[cfg(test)]
+mod checks {
+    use std::path::{Path, PathBuf};
+
+    use super::super::place::{HOLD, Place};
+    use super::super::store;
+    use super::super::test_dir::TestDir;
+
+    /// The directory a sweep reads live jars from, made as spyc makes it.
+    fn sockets(dir: &Path) -> PathBuf {
+        let place = Place {
+            binary: PathBuf::from("/nonexistent"),
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
+            hold: HOLD,
+            repaint_hold: std::time::Duration::from_secs(2),
+        };
+        place.prepare().unwrap();
+        place.sockets().to_path_buf()
+    }
+
+    /// An entry of the store at `root`, with a binary in it.
+    fn entry(root: &Path, name: &str) -> PathBuf {
+        let d = root.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("spyc-jar"), b"x").unwrap();
+        d
+    }
+
+    /// Make `dir` look untouched for two days.
+    fn age(dir: &Path) {
+        use rustix::fs::{AtFlags, CWD, Timespec, Timestamps};
+        let then = Timespec {
+            tv_sec: i64::try_from(crate::sysinfo::epoch_secs()).unwrap() - 2 * 86_400,
+            tv_nsec: 0,
+        };
+        rustix::fs::utimensat(
+            CWD,
+            dir,
+            &Timestamps {
+                last_access: then,
+                last_modification: then,
+            },
+            AtFlags::empty(),
+        )
+        .unwrap();
+    }
+
+    /// C10: a spyc of another build that has run past the sweep's age with no
+    /// live jar holds its entry (a shared lock on the entry's `held` file,
+    /// for its life), and another spyc's sweep leaves it, so that spyc's
+    /// next jar starts. An old entry nobody holds still goes.
+    #[test]
+    #[ignore = "red until #1444 (C10): fix/store-held-1444"]
+    fn an_entry_a_running_spyc_holds_survives_another_spycs_sweep() {
+        let dir = TestDir::new("jst");
+        let root = dir.path().join("jar-bin");
+        let sockets = sockets(dir.path());
+        let ours = entry(&root, "2.5.0-aaaaaaaaaaaa");
+        let theirs = entry(&root, "2.5.0-bbbbbbbbbbbb");
+        let nobodys = entry(&root, "2.5.0-cccccccccccc");
+        let held = std::fs::File::create(theirs.join("held")).unwrap();
+        rustix::fs::flock(&held, rustix::fs::FlockOperation::LockShared).unwrap();
+        age(&theirs);
+        age(&nobodys);
+        let removed = store::sweep(&root, &sockets, &ours.join("spyc-jar"), store::UNTOUCHED);
+        assert!(
+            theirs.join("spyc-jar").exists(),
+            "the entry a running spyc holds was swept"
+        );
+        assert_eq!(
+            removed,
+            [nobodys],
+            "premise: the sweep removes an old entry nobody holds"
+        );
+        drop(held);
+    }
+}
