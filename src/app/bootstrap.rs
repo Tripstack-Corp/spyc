@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::fs::Listing;
 use crate::keymap::{Resolver, UserKeymap};
 use crate::spyc_debug;
-use crate::state::{Cursor, Harpoon, History, IgnoreMasks, Inventory, Marks, Picks};
+use crate::state::{Cursor, Harpoon, History, Inventory, Marks, Picks};
 use crate::ui::theme::Theme;
 
 use super::{App, FlashMessage, Mode, Runtime, View, ViewState, state, user_host_string};
@@ -128,11 +128,7 @@ impl App {
         let left = state::Commander {
             listing,
             picks: Picks::new(),
-            masks: {
-                let mut m = IgnoreMasks::default();
-                m.apply_config(&config.ignore_masks);
-                m
-            },
+            masks: state::Commander::masks_for(&config),
             temp_filter: None,
             sort_order: crate::fs::listing::SortMode::Name,
             sort_reversed: false,
@@ -159,6 +155,7 @@ impl App {
                 .map_or_default(|h| h.ancestor_set().clone()),
             harpoon,
             pending_ghosts: std::collections::HashSet::new(),
+            restored_cursor: None,
         };
         let mut project = state::Project::new(
             project_home,
