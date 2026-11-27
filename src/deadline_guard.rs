@@ -112,6 +112,7 @@ const PINS: &[(&str, usize)] = &[
     ("src/clipboard.rs", 5),
     ("src/mcp/tests/slow_replies.rs", 2),
     ("src/pane/engine_ghostty/jar_snapshot.rs", 2),
+    ("src/pane/jar/owner_tests.rs", 2),
     ("src/pane/jar/repaint.rs", 2),
     ("src/pane/jar/take.rs", 1),
     ("src/pane/jar/test_dir.rs", 2),
