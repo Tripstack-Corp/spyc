@@ -77,7 +77,6 @@ fn text_of(replies: &[Value], id: u64) -> Option<&str> {
 /// the proxy waits by that, so the answer reaches the agent and the
 /// connection lives on.
 #[test]
-#[ignore = "red until H5 (#1440), fix/proxy-budget-1440"]
 fn a_later_servers_longer_tool_is_waited_out_on_its_word() {
     let own = crate::mcp::deadline::proxy_wait(&call(1, "later_tool"), IO_TIMEOUT);
     let takes = own + Duration::from_secs(1);
@@ -117,7 +116,6 @@ fn a_later_servers_longer_tool_is_waited_out_on_its_word() {
 /// A later spyc sends a notification nobody asked for before its reply. The
 /// agent gets it, and every reply still goes to its own call.
 #[test]
-#[ignore = "red until H5 (#1440), fix/proxy-budget-1440"]
 fn a_server_notification_reaches_the_agent_and_the_replies_keep_step() {
     let changed = json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"});
     let sent = changed.clone();
@@ -139,5 +137,22 @@ fn a_server_notification_reaches_the_agent_and_the_replies_keep_step() {
         text_of(&replies, 2),
         Some("two"),
         "call 2 got another call's reply: {replies:#?}"
+    );
+}
+
+/// This server states, in `initialize`'s result, the budgets it answers
+/// within, so a proxy of an earlier build waits by them.
+#[test]
+fn this_server_states_its_own_budgets() {
+    let input = make_request(1, "initialize", json!({}));
+    let mut reader = Cursor::new(input.into_bytes());
+    let msg = read_lsp_message(&mut reader).unwrap();
+    let mut output = Vec::new();
+    dispatch(&mut output, &msg, Path::new("/tmp"), None).unwrap();
+    let reply = parse_response(&output);
+    assert_eq!(
+        crate::mcp::deadline::Budgets::stated_in(&reply),
+        Some(crate::mcp::deadline::Budgets::this_build()),
+        "{reply:#?}"
     );
 }

@@ -1891,11 +1891,31 @@ come from one place, `src/mcp/deadline.rs`. The server answers within
 The proxy waits that budget plus a margin, and never less than
 `PROXY_IO_TIMEOUT` (20 s).
 
+A proxy outlives the spyc it started with: an agent in a jar runs on through
+`:upgrade` and `^d`, and its proxy then serves it against later builds. So
+the server states its budgets in `initialize`'s result, under `_meta`'s
+`spyc/replyBudgets` (`deadline::Budgets`: `defaultMs`, `tools` by name, and
+`waits`, the tools whose budget is a wait the call asks for), and the proxy
+waits past the longer of that and its own table. It reads that statement again
+from the `initialize` it replays when it follows its jar. It reads a reply by
+its request's `id`: what the server sends unasked meanwhile (a notification,
+or a request of its own) goes to the agent, and a reply to another request is
+dropped.
+
+What a later server owes a proxy of 3.0.0 or later, for as long as one runs:
+
+- it states every budget in `spyc/replyBudgets`, in this shape; fields may be
+  added, never renamed or retyped;
+- it answers every call within the budget it stated;
+- it never waits on the agent's answer to a request of its own before it
+  replies to a call, since the proxy forwards one call at a time.
+
 While the proxy waited a flat 20 s, nothing reported the gap. A real scope
 wait, or a slow worktree removal, simply cut the agent off, which defeated the
 one tool meant for queueing merges. A budget set anywhere but `reply_budget`
 brings the gap back. `the_proxy_outwaits_every_tools_reply_budget` checks
-every tool in the list.
+every tool in the list, and `src/mcp/tests/later_server.rs` runs the proxy
+against a stand-in for a later server.
 
 ## The agents' MCP entry names no instance
 

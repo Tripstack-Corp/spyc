@@ -561,7 +561,10 @@ fn handle_initialize(
                 "name": SERVER_NAME,
                 "version": SERVER_VERSION
             },
-            "instructions": SERVER_INSTRUCTIONS
+            "instructions": SERVER_INSTRUCTIONS,
+            "_meta": {
+                super::deadline::BUDGETS_META: super::deadline::Budgets::this_build()
+            }
         }),
     )
 }
