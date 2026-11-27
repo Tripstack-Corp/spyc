@@ -1,0 +1,107 @@
+{
+  "version": 3,
+  "id": 1764200000000,
+  "epoch_secs": 1764200000,
+  "saved_at": "2026-11-27 12:00:00",
+  "name": "SAFFRON_PAPRIKA",
+  "pid": 4242,
+  "process_started": 1764199000,
+  "active_project": "0192f0e4-7c3a-7b2e-9a51-5d6e7f809a1b",
+  "projects": [
+    {
+      "id": "0192f0e4-7c3a-7b2e-9a51-5d6e7f809a1b",
+      "home": "/w/proj",
+      "label": "proj",
+      "start_dir": "/w/proj",
+      "left_cwd": "/w/proj/src",
+      "vsplit": {
+        "width_pct": 40,
+        "full_height": true,
+        "focus_right": false,
+        "preview_path": "/w/proj/README.md",
+        "right_cwd": "/w/proj/docs",
+        "right_column": {
+          "cursor": "guide.md",
+          "picks": [
+            "/w/proj/docs/a.md"
+          ],
+          "filter": "md"
+        }
+      },
+      "left_column": {
+        "cursor": "main.rs",
+        "picks": [
+          "/w/proj/src/lib.rs",
+          "/w/proj/src/main.rs"
+        ],
+        "filter": "rs"
+      },
+      "pane_height_pct": 45,
+      "pane_focused": true,
+      "tabs": [
+        {
+          "command": "claude",
+          "label": "claude",
+          "cwd": "/w/proj",
+          "agent_kind": "claude",
+          "agent_session_id": "0192f0e4-0000-7000-8000-000000000001",
+          "agent_session_name": "the fixture's conversation",
+          "codex_home": "/home/u/.codex",
+          "codex_home_unresolved": true,
+          "claude_home": "/home/u/.claude",
+          "claim_owner": "owner-1",
+          "pane_id": "0192f0e4-0000-7000-8000-0000000000aa",
+          "agent_hint": "claude",
+          "unopened": true,
+          "jar_socket": "/run/user/1000/spyc/jars/0192f0e4-0000-7000-8000-0000000000aa.sock",
+          "live": {
+            "status": "blocked",
+            "note": "waiting on CI",
+            "blocked_on": "Bash",
+            "left_ms": 60000
+          }
+        }
+      ],
+      "active_tab": 0,
+      "agent_hud": "full",
+      "env": {
+        "RUST_LOG": "debug"
+      }
+    }
+  ],
+  "scope_claims": [
+    {
+      "id": 7,
+      "owner": "owner-1",
+      "owner_label": "claude",
+      "paths": [
+        "src/**"
+      ],
+      "intent": "merging",
+      "pr": "#1",
+      "note": "a merge",
+      "claimed_at_secs": 1764199500
+    }
+  ],
+  "closed_projects": [
+    {
+      "closed_secs": 1764199800,
+      "project": {
+        "id": "0192f0e4-7c3a-7b2e-9a51-5d6e7f809a2c",
+        "label": "old",
+        "start_dir": "/w/old",
+        "pane_height_pct": 30,
+        "pane_focused": false,
+        "tabs": [],
+        "active_tab": 0
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "title": "make test",
+      "cmd_display": "make test",
+      "jar_socket": "/run/user/1000/spyc/jars/0192f0e4-0000-7000-8000-0000000000bb.sock"
+    }
+  ]
+}
