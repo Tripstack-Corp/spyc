@@ -56,10 +56,45 @@ impl App {
     /// while a worker takes back the jar at `socket`, which starts nothing
     /// afresh.
     pub(super) fn retake_task_host(&mut self, socket: &Path) -> anyhow::Result<(PtyHost, u64)> {
+        self.retake_host_from(socket, None)
+    }
+
+    /// [`Self::retake_task_host`], the replay starting at `from` when given.
+    fn retake_host_from(
+        &mut self,
+        socket: &Path,
+        from: Option<u64>,
+    ) -> anyhow::Result<(PtyHost, u64)> {
         let socket = socket.to_path_buf();
         let place = self.runtime.jar_place.clone();
         let record = Some(socket.clone());
-        self.start_on_worker(record, move || retake_jar(socket, place))
+        self.start_on_worker(record, move || retake_jar(socket, place, from))
+    }
+
+    /// Take back the jar `host` drove, which ended this spyc's lease with its
+    /// program running (C6): `host`'s connection is closed first (P1), a
+    /// stand-in takes its place while a worker takes the jar back from the
+    /// offset `host` had read it to, and the start's id is returned for the
+    /// capture or task to wait on. `None` when no worker could start, and
+    /// `host` is left as it was.
+    pub(super) fn retake_lapsed_host(
+        &mut self,
+        host: &mut PtyHost,
+        socket: &Path,
+        reached: u64,
+    ) -> Option<u64> {
+        host.sever_jar();
+        match self.retake_host_from(socket, Some(reached)) {
+            Ok((stand_in, id)) => {
+                end(std::mem::replace(host, stand_in));
+                Some(id)
+            }
+            Err(e) => {
+                self.state
+                    .flash_error(format!("take back {}: {e:#}", socket.display()));
+                None
+            }
+        }
     }
 
     /// A stand-in host, and the id of the start `start` makes on a worker.
@@ -185,7 +220,11 @@ fn start_in_jar(
 
 /// Take back the jar at `socket` in `place` (this user's when `None`):
 /// never a program started afresh.
-fn retake_jar(socket: std::path::PathBuf, place: Option<jar::Place>) -> anyhow::Result<PtyHost> {
+fn retake_jar(
+    socket: std::path::PathBuf,
+    place: Option<jar::Place>,
+    from: Option<u64>,
+) -> anyhow::Result<PtyHost> {
     // SPYC-TRAP(jar-off-the-loop): only on this worker.
     let name = uuid::Uuid::now_v7().to_string();
     // Taken back whatever `[pane] jars` says of new ones.
@@ -193,7 +232,9 @@ fn retake_jar(socket: std::path::PathBuf, place: Option<jar::Place>) -> anyhow::
         Some(place) => place,
         None => jar::Place::for_this_user()?,
     };
-    let spec = jar::spec_for(Some(place), &name, None)?.retaking(socket);
+    let spec = jar::spec_for(Some(place), &name, None)?
+        .retaking(socket)
+        .replaying_from(from);
     spawn_capture("", Path::new("/"), Some(spec), &[])
 }
 

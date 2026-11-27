@@ -197,6 +197,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         name: tab.to_string(),
         adopt: None,
         retake: false,
+        replay_from: None,
         exit_linger: None,
         watch: None,
     };
@@ -219,6 +220,10 @@ pub struct Spec {
     /// A live tab's whose jar ended its lease: its jar is taken back, or the
     /// tab ends, its program never started afresh.
     pub retake: bool,
+    /// A lapsed capture's or task's (C6): the jar offset its host had read
+    /// to, from which the replay starts rather than at the jar's oldest
+    /// byte, so what it already shows isn't shown twice.
+    pub replay_from: Option<u64>,
     /// How long the jar keeps its program's output and exit for an owner
     /// that isn't there (`spyc_jar::cli::Start::exit_linger`).
     pub exit_linger: Option<Duration>,
@@ -241,6 +246,14 @@ impl Spec {
     pub fn retaking(mut self, socket: PathBuf) -> Self {
         self.adopt = Some(socket);
         self.retake = true;
+        self
+    }
+
+    /// This spec for a lapsed capture or task whose host had read its jar's
+    /// output up to `offset` (C6).
+    #[must_use]
+    pub const fn replaying_from(mut self, offset: Option<u64>) -> Self {
+        self.replay_from = offset;
         self
     }
 
@@ -434,6 +447,13 @@ impl Signals {
     /// is said without waiting for other news of the tab.
     pub fn notify(&self, wake: crate::pane::PaneWake) {
         *self.0.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    /// The jar offset just past the last byte this connection handed over.
+    pub fn reached(&self) -> u64 {
+        self.0
+            .offsets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reached()
     }
 
     /// End the connection now, as a crash would, signalling nothing: what is

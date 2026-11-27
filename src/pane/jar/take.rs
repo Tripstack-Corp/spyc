@@ -191,7 +191,7 @@ enum Try {
     Silent(String),
 }
 
-fn try_once(place: &Place, socket: &Path, size: (u16, u16)) -> Try {
+fn try_once(place: &Place, socket: &Path, size: (u16, u16), from: Option<u64>) -> Try {
     // A socket file gone a moment (its jar binds it again) is a silence; a
     // directory or a socket the ownership check refuses is evidence.
     if let Err(e) = super::place::trusted_now(socket) {
@@ -210,7 +210,7 @@ fn try_once(place: &Place, socket: &Path, size: (u16, u16)) -> Try {
             };
         }
     };
-    match take(client, welcome, place, socket, size) {
+    match take(client, welcome, place, socket, size, from) {
         Ok(jarred) => Try::Taken(jarred),
         Err(e) => Try::Silent(format!("{e:#}")),
     }
@@ -253,7 +253,7 @@ pub(super) fn back(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Resu
             }
             SocketState::Live => {}
         }
-        match try_once(&spec.place, socket, size) {
+        match try_once(&spec.place, socket, size, spec.replay_from) {
             Try::Taken(jarred) => return Ok(Some(jarred)),
             Try::NoToken => return Ok(Some(link::detached(socket, &no_token(socket), size))),
             Try::Untrusted(why) => {
@@ -399,13 +399,15 @@ pub fn owned_elsewhere_now(socket: &Path, wait: Duration) -> Option<OtherSpyc> {
 }
 
 /// A jar that welcomed this spyc as its owner, taken: its snapshot chosen
-/// and its replay asked for.
+/// and its replay asked for, or, for a lapsed capture or task (C6), its
+/// replay asked for from `replay_from`, where its host had read to.
 fn take(
     mut client: Client,
     welcome: Msg,
     place: &Place,
     socket: &Path,
     (rows, cols): (u16, u16),
+    replay_from: Option<u64>,
 ) -> anyhow::Result<Jarred> {
     let Msg::Welcome {
         child_pid,
@@ -431,11 +433,17 @@ fn take(
     let snapshot = choose(&fetched, head, |blob| {
         snapshots::unstamp(blob).is_some_and(crate::pane::engine_ghostty::snapshot_decodes)
     })
-    .cloned();
-    // What the pane holds reaches the snapshot's offset; the jar holds bytes
-    // from `base`. Past a gap the first byte handed over follows a cut.
-    let from = snapshot.as_ref().map_or(base, |s| s.offset);
-    let offsets = if snapshot.is_none() && base > 0 {
+    .cloned()
+    .filter(|_| replay_from.is_none());
+    // What the pane holds reaches the snapshot's offset, or for a lapsed
+    // host where it had read to; the jar holds bytes from `base`. Past a
+    // gap the first byte handed over follows a cut.
+    let from = replay_from.unwrap_or_else(|| snapshot.as_ref().map_or(base, |s| s.offset));
+    let cut = match replay_from {
+        Some(at) => at < base,
+        None => snapshot.is_none() && base > 0,
+    };
+    let offsets = if cut {
         offsets::Offsets::after_cut(base)
     } else {
         offsets::Offsets::new(from)
