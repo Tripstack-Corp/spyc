@@ -565,8 +565,19 @@ impl PtyHost {
         Ok(())
     }
 
-    /// Queue an explicitly confirmed large file pipe without copying it.
+    /// Queue an explicitly confirmed large file pipe without copying it. A
+    /// jarred program takes no more at once than its jar's inbox holds,
+    /// since nothing says what it has read: a larger pipe is refused whole,
+    /// none of it sent (C5).
     pub(crate) fn write_confirmed_pipe(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
+        let most = spyc_jar::limits::INBOX_CAP;
+        anyhow::ensure!(
+            self.jar.is_none() || bytes.len() <= most,
+            "a tab whose program runs in a jar takes at most {} MiB at once, and this is {:.1} \
+             MiB: nothing was sent",
+            most >> 20,
+            mb(bytes.len())
+        );
         self.input.enqueue_confirmed_pipe(bytes)?;
         Ok(())
     }
@@ -766,6 +777,12 @@ impl Drop for PtyHost {
 /// swallowed (matches the old `libc::kill` call which dropped the
 /// return value); failure modes are "already-gone" and we don't care.
 #[cfg(unix)]
+/// `bytes` in MiB, for a message.
+#[allow(clippy::cast_precision_loss)]
+fn mb(bytes: usize) -> f64 {
+    bytes as f64 / f64::from(1u32 << 20)
+}
+
 fn kill_group(pid: u32, sig: rustix::process::Signal) {
     if let Some(rpid) = rustix::process::Pid::from_raw(pid as i32) {
         let _ = rustix::process::kill_process_group(rpid, sig);

@@ -61,7 +61,6 @@ mod checks {
     /// tab leaves its input working, as it does without a jar: whatever
     /// becomes of the pipe, what is typed after it reaches the program.
     #[test]
-    #[ignore = "red until #1430: fix/jar-pipe-frame-1430"]
     fn a_pipe_over_the_frame_limit_leaves_a_jarred_tabs_input_working() {
         let dir = short_dir();
         let place = place_in(dir.path(), built_jar());
@@ -78,7 +77,6 @@ mod checks {
     /// the pipe is refused naming the limit, and the program reads nothing of
     /// it.
     #[test]
-    #[ignore = "red until #1430: fix/jar-pipe-frame-1430"]
     fn a_pipe_over_the_jars_inbox_is_refused_whole_naming_its_limit() {
         let dir = short_dir();
         let place = place_in(dir.path(), built_jar());
@@ -91,6 +89,50 @@ mod checks {
         assert!(format!("{refused:#}").contains(&limit), "{refused:#}");
         let read = end_reaches(&mut host);
         assert!(!read.contains("aaaa"), "the program read some of the pipe");
+        host.shutdown(END);
+    }
+
+    /// A confirmed pipe as large as the jar's inbox holds, more than one
+    /// frame can carry with its header, reaches a jarred program whole, in
+    /// order: it goes as several frames.
+    #[test]
+    fn a_pipe_within_the_jars_inbox_reaches_a_jarred_program_whole() {
+        let line = [vec![b'a'; 99], vec![b'\n']].concat();
+        let mut payload = line.repeat(spyc_jar::limits::INBOX_CAP / line.len());
+        payload.resize(spyc_jar::limits::INBOX_CAP, b'a');
+        // A terminal in canonical mode hands a reader no partial line.
+        *payload.last_mut().expect("a payload") = b'\n';
+        assert!(
+            payload.len() == spyc_jar::limits::INBOX_CAP && payload.len() >= proto::MAX_FRAME,
+            "premise: a pipe the jar's inbox holds and one frame can't"
+        );
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        let program = format!(
+            "stty -echo; printf ready; head -c {} >/dev/null && printf whole; exec cat",
+            payload.len()
+        );
+        let mut host = spawn_in(&place, &program, dir.path()).unwrap();
+        read_until(&host, "ready");
+        host.write_confirmed_pipe(payload)
+            .expect("the pipe is taken");
+        // The program reads 16 MiB through its terminal first, which a loaded
+        // machine takes its time over: waited for as a state.
+        let rx = host.event_rx.as_ref().expect("the host's output");
+        let until = Instant::now() + Duration::from_secs(120);
+        let mut seen = Vec::new();
+        while !String::from_utf8_lossy(&seen).contains("whole") {
+            assert!(
+                Instant::now() < until,
+                "the program never read the pipe whole"
+            );
+            if let Ok(crate::pane::pty_host::PtyEvent::Bytes(b)) =
+                rx.recv_timeout(Duration::from_millis(200))
+            {
+                seen.extend(b);
+            }
+        }
+        end_reaches(&mut host);
         host.shutdown(END);
     }
 
