@@ -536,7 +536,10 @@ fn with_no_usable_jar_a_tab_runs_without_one_once_the_user_says_so() {
         assert!(offering(&app), "spyc offers to run tabs without jars");
         assert!(!ran.exists(), "nothing ran before the user said so");
 
-        app.handle_key(key('y')).unwrap();
+        let fx = app.handle_key(key('y')).unwrap();
+        // What the answer asks for, run as the loop's executor runs it.
+        assert!(matches!(fx.as_slice(), [Effect::RunTabsWithoutJars]));
+        app.run_tabs_without_jars();
         assert!(!offering(&app));
         assert!(!tabs(&mut app).active().starting(), "started without a jar");
         assert!(tabs(&mut app).active().jar_socket().is_none(), "no jar");
