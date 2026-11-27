@@ -91,19 +91,37 @@ pub fn read_lines(path: &Path) -> Vec<String> {
 }
 
 /// Append `lines` to `path`, made owner-only, then keep its newer half
-/// once it has grown past [`CAP`].
+/// once it has grown past [`CAP`]. Both hold the file's lock: at a handover
+/// two spycs append to one session's log, and the trim rewrites the file by
+/// rename, so a line the other appended while the trim read it would go to
+/// the file the rename replaced. A writer that gets the lock on a file a trim
+/// has since replaced opens the new one and locks that.
 pub fn append(dir: &Path, path: &Path, lines: &[String]) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
+    // Bounded: a peer stopped while it holds the lock (a spyc paused mid-
+    // trim) can't hold up this writer, which spyc joins as it ends. Past
+    // the wait it appends unlocked, as before the lock.
+    let until = std::time::Instant::now() + LOCK_WAIT;
+    let mut file = loop {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)?;
+        if !lock_within(&file, until) {
+            break file;
+        }
+        let held = file.metadata()?;
+        let named = std::fs::symlink_metadata(path)?;
+        if (held.dev(), held.ino()) == (named.dev(), named.ino()) {
+            break file;
+        }
+    };
     let mut text = lines.join("\n");
     text.push('\n');
     file.write_all(text.as_bytes())?;
@@ -111,6 +129,28 @@ pub fn append(dir: &Path, path: &Path, lines: &[String]) -> std::io::Result<()> 
         keep_newer_half(path)?;
     }
     Ok(())
+}
+
+/// How long an append waits for the log's lock: far past the longest a peer
+/// holds it, one append and a trim of [`CAP`] bytes.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How often an append asks for a lock a peer holds.
+const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// Take `file`'s lock, waiting for a peer to let it go until `until`;
+/// whether it was taken.
+fn lock_within(file: &std::fs::File, until: std::time::Instant) -> bool {
+    use rustix::fs::{FlockOperation, flock};
+    loop {
+        match flock(file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return true,
+            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < until => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            Err(_) => return false,
+        }
+    }
 }
 
 /// Rewrite `path` as its last half, from a line's start.
@@ -469,7 +509,6 @@ mod tests {
     /// write, the file never holds a writer's later line without each line it
     /// wrote before it, back to the first the file still holds.
     #[test]
-    #[ignore = "red until #1395 and fix/event-log-trim-1395"]
     fn a_trim_loses_no_line_another_writer_appends() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("events");
