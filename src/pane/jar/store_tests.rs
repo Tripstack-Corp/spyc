@@ -56,7 +56,6 @@ mod checks {
     /// for its life), and another spyc's sweep leaves it, so that spyc's
     /// next jar starts. An old entry nobody holds still goes.
     #[test]
-    #[ignore = "red until #1444 (C10): fix/store-held-1444"]
     fn an_entry_a_running_spyc_holds_survives_another_spycs_sweep() {
         let dir = TestDir::new("jst");
         let root = dir.path().join("jar-bin");
@@ -64,7 +63,7 @@ mod checks {
         let ours = entry(&root, "2.5.0-aaaaaaaaaaaa");
         let theirs = entry(&root, "2.5.0-bbbbbbbbbbbb");
         let nobodys = entry(&root, "2.5.0-cccccccccccc");
-        let held = std::fs::File::create(theirs.join("held")).unwrap();
+        let held = std::fs::File::create(theirs.join(store::HELD_FILE)).unwrap();
         rustix::fs::flock(&held, rustix::fs::FlockOperation::LockShared).unwrap();
         age(&theirs);
         age(&nobodys);
@@ -79,5 +78,24 @@ mod checks {
             "premise: the sweep removes an old entry nobody holds"
         );
         drop(held);
+    }
+
+    /// What a spyc does with the entry it starts jars from (`store::start`):
+    /// held, it survives another's sweep past the sweep's age; let go, it
+    /// doesn't.
+    #[test]
+    fn the_entry_this_spyc_holds_is_left_by_another_spycs_sweep_until_let_go() {
+        let dir = TestDir::new("jst");
+        let root = dir.path().join("jar-bin");
+        let sockets = sockets(dir.path());
+        let other = entry(&root, "2.5.0-aaaaaaaaaaaa");
+        let this = entry(&root, "2.5.0-dddddddddddd");
+        let holding = store::hold(&this).expect("the entry is held");
+        age(&this);
+        let sweep = || store::sweep(&root, &sockets, &other.join("spyc-jar"), store::UNTOUCHED);
+        assert!(sweep().is_empty(), "a held entry was swept");
+        drop(holding);
+        age(&this);
+        assert_eq!(sweep(), [this], "an entry let go and old goes");
     }
 }
