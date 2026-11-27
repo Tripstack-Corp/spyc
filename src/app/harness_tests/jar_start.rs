@@ -240,7 +240,7 @@ fn a_tab_whose_jar_never_answers_fails_having_run_nothing_and_starts_again() {
             dir.path(),
             "silent-until",
             &format!(
-                "if [ -e '{answers}' ]; then exec '{jar}' \"$@\"; fi\nexec sleep 600\n",
+                "if [ -e '{answers}' ]; then exec '{jar}' \"$@\"; fi\nexec tail -f /dev/null\n",
                 answers = answers.display(),
                 jar = built_jar().display(),
             ),

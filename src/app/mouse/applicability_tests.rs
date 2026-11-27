@@ -217,13 +217,13 @@ fn an_entrys_menu_in_a_repo_offers_harpoon() {
 
 // ── a tab: `^a F` with no conversation ──
 
-/// A program called `name` in `base/bin` that does nothing for half a
-/// minute, so a tab running it is taken for that agent.
+/// A program called `name` in `base/bin` that does nothing until its tab
+/// closes, so a tab running it is taken for that agent.
 fn fake_agent(base: &Path, name: &str) -> String {
     let bin = base.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let exe = bin.join(name);
-    std::fs::write(&exe, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::write(&exe, "#!/bin/sh\nexec tail -f /dev/null\n").unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     exe.display().to_string()
 }

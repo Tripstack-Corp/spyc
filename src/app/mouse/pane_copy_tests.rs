@@ -432,7 +432,7 @@ fn changing_tabs_cancels_the_old_panes_drag() {
             LAST_COL,
             KeyModifiers::CONTROL,
         ));
-        app.open_pane_tab("/bin/sh -c 'exec sleep 30'");
+        app.open_pane_tab("/bin/sh -c 'exec tail -f /dev/null'");
         render(&mut app);
         let release = app.handle_mouse(event(
             pane,

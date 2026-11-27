@@ -17,7 +17,7 @@ fn recording_wrapper(dir: &std::path::Path) -> (String, std::path::PathBuf, std:
     let args = dir.join("args.txt");
     let pane = dir.join("pane.txt");
     let cmd = format!(
-        "env sh -c 'printf %s \"$# $*\" > {}; printf %s \"$SPYC_PANE_ID\" > {pane}.tmp; mv {pane}.tmp {pane}; exec sleep 60' wrap",
+        "env sh -c 'printf %s \"$# $*\" > {}; printf %s \"$SPYC_PANE_ID\" > {pane}.tmp; mv {pane}.tmp {pane}; exec tail -f /dev/null' wrap",
         args.display(),
         pane = pane.display()
     );
@@ -59,7 +59,7 @@ fn a_wrapper_tab_is_its_agents_and_runs_as_written() {
         assert_eq!(tab.command, cmd);
 
         // A claude wrapper too: claude's own flag-stripping would take the `-c`.
-        let claude = "env sh -c 'exec sleep 60' claude-wrap";
+        let claude = "env sh -c 'exec tail -f /dev/null' claude-wrap";
         assert!(app.open_pane_tab_as(claude, &dir, Some(AgentKind::Claude)));
 
         app.save_session();
@@ -86,7 +86,7 @@ fn a_wrapper_tab_is_not_forked() {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let mut app = App::test_app(dir.clone());
         assert!(app.open_pane_tab_as(
-            "env sh -c 'exec sleep 60' claude-wrap",
+            "env sh -c 'exec tail -f /dev/null' claude-wrap",
             &dir,
             Some(AgentKind::Claude)
         ));
@@ -126,7 +126,7 @@ fn a_wrapper_tab_keeps_its_hint_and_command_through_a_respawn() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let cmd = "env sh -c 'exec sleep 60' claude-wrap";
+        let cmd = "env sh -c 'exec tail -f /dev/null' claude-wrap";
         let mut app = App::test_app(dir.clone());
         assert!(app.open_pane_tab_as(cmd, &dir, Some(AgentKind::Claude)));
 
