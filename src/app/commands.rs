@@ -421,9 +421,9 @@ pub(super) fn cmd_mouse(app: &mut App, args: &str) -> Vec<Effect> {
 }
 
 /// `:dump-scrollback` — diagnostic for the ^a-v snapshot path. Drains the active
-/// pane and writes the snapshot (one line per row) to /tmp/spyc-scrollback.txt;
-/// useful when content visible on the live pane seems to go missing in the pager
-/// — `cat /tmp/spyc-scrollback.txt | tail` shows whether the bytes reach our
+/// pane and writes the snapshot (one line per row) to `spyc-scrollback.txt` in
+/// the state directory; useful when content visible on the live pane seems to
+/// go missing in the pager — the file's tail shows whether the bytes reach our
 /// terminal engine at snapshot time.
 pub(super) fn cmd_dump_scrollback(app: &mut App, _args: &str) -> Vec<Effect> {
     app.dump_scrollback_snapshot();
