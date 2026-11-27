@@ -356,9 +356,9 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/pane/jar/mod.rs",
-        "spawn",
-        true,
-        "a tab's jar: its token and socket are written on the caller's thread, where the check sees them; its threads carry the program's bytes into the pane, no file",
+        "reap",
+        false,
+        "reaps a tab's jar while spyc runs and says on `:stderr` one that ended other than well: it writes no file",
     ),
     (
         "src/pane/jar/mod.rs",
@@ -916,6 +916,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "sweep_dir",
         "removes ended jars' sockets and locks, never inside a step of a handover (`jar::sweep_once` \
          waits for a jar outside one; `place::sweep` asserts it in debug builds)",
+    ),
+    (
+        "src/pane/jar/place.rs",
+        "record_shown",
+        "marks a failed jar's record shown: it writes no session, token or socket",
+    ),
+    (
+        "src/pane/jar/place.rs",
+        "forget_record",
+        "removes a gone jar's record once shown, and a trim's leftover: no session, token or socket",
     ),
     (
         "src/pane/jar/store.rs",

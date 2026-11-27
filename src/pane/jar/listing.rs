@@ -1,6 +1,7 @@
 //! `spyc --jars`: this user's jars, each as it describes itself (R31) and by
-//! what it holds (R18), and the sockets whose jars are gone. It only reads:
-//! nothing is started, ended or removed.
+//! what it holds (R18), the sockets whose jars are gone, and the records
+//! failed jars left (#1427). Nothing is started, ended or removed; a record
+//! it names is marked shown, which lets a later sweep take it.
 
 use std::path::Path;
 
@@ -32,6 +33,9 @@ pub fn print() {
     for socket in sockets {
         println!("  {}", line(&socket, now));
     }
+    for socket in super::place::lone_records(&dir) {
+        println!("  {}", line(&socket, now));
+    }
 }
 
 /// One jar's line, `now` in seconds since the epoch.
@@ -39,8 +43,18 @@ fn line(socket: &Path, now: u64) -> String {
     let id = socket
         .file_stem()
         .map_or_default(|s| s.to_string_lossy().into_owned());
-    if socket_state(socket) == SocketState::Stale {
-        return format!("{id}  stale: its jar is gone");
+    let record = spyc_jar::record::path(socket);
+    if matches!(
+        socket_state(socket),
+        SocketState::Stale | SocketState::Missing
+    ) {
+        // #1427: a jar that failed left why beside its socket.
+        return if record.exists() {
+            super::place::record_shown(socket);
+            format!("{id}  its jar is gone; its record: {}", record.display())
+        } else {
+            format!("{id}  stale: its jar is gone")
+        };
     }
     let fields = match super::place::describe(socket) {
         Ok(fields) => fields,
@@ -82,7 +96,13 @@ fn line(socket: &Path, now: u64) -> String {
         get("owner"),
         get("linger"),
         get("log")
-    )
+    ) + &match get("record") {
+        "" => String::new(),
+        record => {
+            super::place::record_shown(socket);
+            format!("  record {record}")
+        }
+    }
 }
 
 #[cfg(test)]
@@ -114,7 +134,6 @@ mod tests {
     /// `spyc --jars` names it on that jar's line, gone as the jar is, and
     /// once its socket file has gone too.
     #[test]
-    #[ignore = "red until #1427: fix/jar-record-spyc-1427"]
     fn a_gone_jars_line_names_its_record() {
         let dir = super::super::test_dir::TestDir::new("jls");
         let socket = dir.path().join("0123456789abcdef.sock");
@@ -139,7 +158,6 @@ mod tests {
     /// A crash's leftover `.log.new` (the jar's trim, half done) goes with
     /// the socket. A record whose socket has gone is kept the same way.
     #[test]
-    #[ignore = "red until #1427: fix/jar-record-spyc-1427"]
     fn a_gone_jars_record_stays_until_shown_then_goes() {
         let dir = super::super::test_dir::TestDir::new("jlr");
         let place = place_in(dir.path());
