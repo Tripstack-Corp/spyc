@@ -33,6 +33,18 @@ const BEFORE_JARS: u32 = 2;
 /// recorded. Linux derives it from the boot time, which a clock step moves.
 const START_SLACK_SECS: u64 = 2;
 
+/// Whether a spyc that saved `started` as its start time still runs, given
+/// what can be read of its pid's start now. One that can't be read isn't
+/// this user's spyc (#1352): this user can read the start of any process of
+/// theirs, and a spyc writes only this user's manifests.
+const fn running_by(start: crate::proc_group::Start, started: u64) -> bool {
+    use crate::proc_group::Start;
+    match start {
+        Start::Gone | Start::Unreadable => false,
+        Start::At(now) => now.abs_diff(started) <= START_SLACK_SECS,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: u32,
@@ -141,9 +153,7 @@ pub fn another_spyc_runs(pid: Option<u32>, started: Option<u64>) -> bool {
     let (Some(pid), Some(started)) = (pid, started) else {
         return false;
     };
-    pid != std::process::id()
-        && crate::proc_group::started_epoch_secs(pid)
-            .is_some_and(|now| now.abs_diff(started) <= START_SLACK_SECS)
+    pid != std::process::id() && running_by(crate::proc_group::start_of(pid), started)
 }
 
 impl Manifest {
@@ -159,6 +169,9 @@ impl Manifest {
     /// alone isn't proof: a crashed spyc's pid goes to the next process that
     /// asks, so the start time has to match too. This spyc's own file isn't
     /// another's.
+    ///
+    /// A start time that can't be read (#1352) is no time at all, and no
+    /// spyc of this user's.
     pub fn running(&self) -> bool {
         another_spyc_runs(self.pid, self.process_started)
     }
@@ -672,12 +685,22 @@ mod tests {
         assert!(!m.running(), "this spyc's own file");
     }
 
+    /// #1352: an unreadable start time is no running spyc, and a readable
+    /// one is decided by the slack.
+    #[test]
+    fn an_unreadable_start_time_is_no_running_spyc() {
+        use crate::proc_group::Start;
+        assert!(!running_by(Start::Gone, 1_000));
+        assert!(running_by(Start::At(1_001), 1_000));
+        assert!(!running_by(Start::At(1_000 + START_SLACK_SECS + 1), 1_000));
+        assert!(!running_by(Start::Unreadable, 1));
+    }
+
     /// #1352: a start time that can't be read is unknown, never a time. macOS
     /// reads launchd's (pid 1) as 0, so a file saying "pid 1, started at 1"
     /// was judged running by the 2 s slack; launchd is no spyc.
     #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "red until #1352: fix/manifest-unreadable-start-1352"]
     fn a_pid_whose_start_time_cant_be_read_is_not_judged_running_by_it() {
         use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
         let launchd = Pid::from_u32(1);
