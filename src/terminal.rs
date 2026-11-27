@@ -951,6 +951,174 @@ mod mouse_reporting_tests {
         }
     }
 
+    /// The fixed reset the attach client writes (`crates/spyc-jar/src/attach.rs`
+    /// `RESET`), read from its source: spyc's test can't name a private
+    /// constant of the jar's crate.
+    fn attach_client_reset() -> String {
+        let src = include_str!("../crates/spyc-jar/src/attach.rs");
+        let literal = src
+            .split_once("const RESET: &[u8] =")
+            .expect("attach.rs has RESET")
+            .1
+            .split_once("b\"")
+            .expect("RESET is a byte string")
+            .1
+            .split_once('"')
+            .expect("RESET ends")
+            .0;
+        literal.replace("\\x1b", "\x1b")
+    }
+
+    /// Every mode spyc sets on its terminal, each as the bytes that set it:
+    /// the commands this file's production half names (a new one fails until
+    /// it is placed here), the reconciles' strings, the title push, a hidden
+    /// cursor, and the synchronized update every frame opens (`app::run`).
+    fn modes_spyc_sets() -> Vec<String> {
+        let production = crate::guard_support::production_half(include_str!("terminal.rs"));
+        let named =
+            regex::Regex::new(r"\b(Enter\w+|Enable\w+|Hide\w+|Push\w+|Begin\w+)\b").unwrap();
+        let mut sets = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for line in production.lines() {
+            let code = line.split("//").next().unwrap_or_default();
+            if code.contains("struct ")
+                || code.contains(" for ")
+                || code.trim_start().starts_with("use ")
+            {
+                continue;
+            }
+            for m in named.find_iter(code) {
+                seen.insert(m.as_str().to_string());
+            }
+        }
+        assert!(
+            !seen.is_empty(),
+            "no mode found: the scan reads the wrong text"
+        );
+        for name in &seen {
+            let s = match name.as_str() {
+                "EnterAlternateScreen" => ansi(&super::EnterAlternateScreen),
+                "EnableBracketedPaste" => ansi(&super::EnableBracketedPaste),
+                "EnableAlternateScroll" => ansi(&super::EnableAlternateScroll),
+                "EnableWheelReporting" => ansi(&EnableWheelReporting),
+                "HideMousePointer" => ansi(&super::HideMousePointer),
+                "PushKeyboardEnhancementFlags" => ansi(&super::PushKeyboardEnhancementFlags(
+                    super::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
+                )),
+                other => panic!("{other} sets a mode this test doesn't know: place it here"),
+            };
+            sets.push(s);
+        }
+        sets.push(super::mouse_mode_seq(true));
+        sets.push(super::mouse_mode_seq(false));
+        sets.push(super::key_event_types_seq(true));
+        sets.push("\x1b[22;0t".into());
+        sets.push(ansi(&crossterm::cursor::Hide));
+        sets.push(ansi(&crossterm::terminal::BeginSynchronizedUpdate));
+        assert!(
+            include_str!("app/run.rs").contains("BeginSynchronizedUpdate"),
+            "premise: each frame opens a synchronized update"
+        );
+        sets
+    }
+
+    /// What undoes the escape `set`, one per mode it sets.
+    fn undoes(set: &str) -> Vec<String> {
+        let private = regex::Regex::new(r"\x1b\[\?(\d+)([hl])").unwrap();
+        let mut undo: Vec<String> = private
+            .captures_iter(set)
+            .filter(|c| &c[2] == "h" || &c[1] == "25")
+            .map(|c| {
+                let back = if &c[2] == "h" { "l" } else { "h" };
+                format!("\x1b[?{}{back}", &c[1])
+            })
+            .collect();
+        if set.contains("\x1b[>1p") {
+            undo.push("\x1b[>0p".into());
+        }
+        if set.contains("22;0t") {
+            undo.push("23;0t".into());
+        }
+        undo
+    }
+
+    /// D8 of the 3.0 review (#1445): spyc's restore string and the attach
+    /// client's fixed reset each end a synchronized update and undo every mode
+    /// spyc sets, and each pops the one kitty keyboard entry spyc pushes, no
+    /// more: a pop of ten takes the shell's entries with it.
+    #[test]
+    #[ignore = "red until #1445 (D8) and fix/restore-modes-1445"]
+    fn every_restore_undoes_every_mode_spyc_sets() {
+        let sets = modes_spyc_sets();
+        let pops = regex::Regex::new(r"\x1b\[<(\d*)u").unwrap();
+        let mut missing = Vec::new();
+        for (what, restore) in [
+            ("spyc's restore", super::terminal_restore_seq()),
+            ("the attach client's reset", attach_client_reset()),
+        ] {
+            for set in &sets {
+                for undo in undoes(set) {
+                    if !restore.contains(&undo) {
+                        missing.push(format!("{what} lacks {undo:?} (undoing {set:?})"));
+                    }
+                }
+            }
+            let popped: Vec<String> = pops
+                .captures_iter(&restore)
+                .map(|c| c[1].to_string())
+                .collect();
+            // Each screen keeps its own kitty keyboard stack, and spyc pushes
+            // on the alternate one: popped after leaving it, the pop takes the
+            // shell's entry on the main screen and leaves spyc's.
+            if let (Some(pop), Some(leave)) = (pops.find(&restore), restore.find("\x1b[?1049l"))
+                && pop.start() > leave
+            {
+                missing.push(format!(
+                    "{what} pops the kitty entry after leaving the alternate screen"
+                ));
+            }
+            if popped != ["1"] && popped != [""] {
+                missing.push(format!(
+                    "{what} pops kitty entries {popped:?}, not the one spyc pushes"
+                ));
+            }
+        }
+        assert!(missing.is_empty(), "{missing:#?}");
+    }
+
+    /// Every path that gives the terminal back writes the one restore string
+    /// (D8): quit, a panic, a signal and `^d` in spyc's own jar.
+    #[test]
+    #[ignore = "red until #1445 (D8) and fix/restore-modes-1445"]
+    fn every_restore_path_writes_the_one_restore_string() {
+        let production = crate::guard_support::production_half(include_str!("terminal.rs"));
+        let mut wrong = Vec::new();
+        for f in [
+            "pub fn restore_terminal(",
+            "pub fn restore_on_panic(",
+            "pub fn detach_reset(",
+            "fn stash_restore(",
+        ] {
+            let body = production
+                .split_once(f)
+                .unwrap_or_else(|| panic!("{f} exists"))
+                .1
+                // `\u{7d}` is a closing brace, written so: one in the text
+                // would end this module early for `production_half`, which
+                // counts braces.
+                .split_once("\n\u{7d}\n")
+                .expect("its body ends")
+                .0;
+            if !body.contains("terminal_restore_seq()") {
+                wrong.push(f);
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "these restore by a list of their own: {wrong:?}"
+        );
+    }
+
     /// The restore must not *enable* anything. `restore_terminal` deliberately
     /// omits `EnableAlternateScroll` (unlike `mouse_mode_seq(false)`, which is
     /// re-arming a live session) — spyc is exiting, so leaving 1007 on would
