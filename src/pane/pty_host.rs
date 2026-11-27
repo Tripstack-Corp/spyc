@@ -20,10 +20,10 @@
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, MasterPty, PtySize, SlavePty, native_pty_system};
 use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
@@ -853,20 +853,36 @@ fn spawn_native(
         pixel_width: 0,
         pixel_height: 0,
     })?;
-    let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
-    cmd.cwd(spec.cwd);
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
     // Start the writer before spawning the child, so a failed worker spawn
     // cannot strand a running child. No child input exists at this point.
     let reader = pair.master.try_clone_reader()?;
     let input = InputWriter::new(pair.master.take_writer()?)?;
-    let child = pair.slave.spawn_command(cmd)?;
+    let child = spawn_on(&*pair.slave, spec.cwd, argv, env)?;
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
     drop(pair.slave);
     Ok((pair.master, reader, input, child))
+}
+
+/// Spawn `argv` on `slave`, one start at a time. portable-pty looks a
+/// missing `SHELL` or `HOME` up with `getpwuid` as it builds the command
+/// and again as it spawns it, and musl's `getpwuid` shares one buffer
+/// between its callers: starts on several threads at once crashed spyc
+/// (#1325).
+fn spawn_on(
+    slave: &dyn SlavePty,
+    cwd: &Path,
+    argv: &[String],
+    env: &[(String, String)],
+) -> anyhow::Result<Box<dyn portable_pty::Child + Send + Sync>> {
+    static PASSWD: Mutex<()> = Mutex::new(());
+    let _one = PASSWD.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
+    cmd.cwd(cwd);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    slave.spawn_command(cmd)
 }
 
 /// Reader thread: pump bytes from the pty master into the channel
