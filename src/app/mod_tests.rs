@@ -107,6 +107,74 @@ mod guard_tests {
         );
     }
 
+    /// What a flash or a noted event says is written to the session's event
+    /// log on disk (`app::events`), which outlives the session, so a value the
+    /// user meant to keep in memory must not be in it (G3, #1434): a tab's
+    /// command goes through `crate::shell::assignments::without_values`, and
+    /// `:setenv` names the variable without its value. The scan reads each
+    /// call whole, across rustfmt's line breaks.
+    #[test]
+    #[ignore = "red until G3 (#1434), fix/setenv-log-1434"]
+    fn no_command_or_setenv_value_is_noted_raw() {
+        const CALLS: &[&str] = &[
+            "flash_info(",
+            "flash_error(",
+            "note_event(",
+            "note_error(",
+            ".note(EventKind::",
+        ];
+        // Split so this guard's own source can't match its needles.
+        let needles = [
+            format!("{}{}", "{c", "md"),
+            format!("{}{}", "{com", "mand"),
+            format!("{}{}", "={val", "ue"),
+        ];
+        // `{cmd}` here is a `:` command's own name, never a shell command.
+        const ALLOW: &[(&str, &str)] = &[("commands.rs", "expected task id")];
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (mut calls, mut offenders) = (0usize, Vec::new());
+        scan_rs(&src, &mut |path, text| {
+            let prod = crate::guard_support::production_half(text);
+            let lines: Vec<&str> = prod.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                if !CALLS.iter().any(|c| line.contains(c)) || line.contains("fn ") {
+                    continue;
+                }
+                calls += 1;
+                let mut depth = 0i32;
+                let mut span = String::new();
+                for next in &lines[i..] {
+                    span.push_str(next);
+                    depth += next.chars().filter(|c| *c == '(').count() as i32;
+                    depth -= next.chars().filter(|c| *c == ')').count() as i32;
+                    if depth <= 0 {
+                        break;
+                    }
+                }
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
+                if needles.iter().any(|n| span.contains(n.as_str()))
+                    && !ALLOW.iter().any(|(f, s)| name == *f && span.contains(s))
+                {
+                    offenders.push(format!(
+                        "{}:{}",
+                        path.strip_prefix(&src).unwrap_or(path).display(),
+                        i + 1
+                    ));
+                }
+            }
+        });
+        assert!(
+            calls > 100,
+            "found only {calls} flash and note calls to check"
+        );
+        assert!(
+            offenders.is_empty(),
+            "these flashes or notes write a command or a `:setenv` value to the \
+             event log; elide it (`without_values`, or name the variable alone):\n  {}",
+            offenders.join("\n  ")
+        );
+    }
+
     /// A project's `left` / `right` name a SPECIFIC column. Everywhere else a
     /// column is reached by handle — `cur()` / `cur_mut()` for the one the user
     /// is working in, `col(side)` / `get_col(side)` for a named one,
