@@ -735,6 +735,27 @@ mod tests {
         assert!(then.replaced_by(&BinaryStamp::of(&path).unwrap()));
     }
 
+    /// #1424: a `!` capture running outside a jar would end with spyc, as a
+    /// tab would: `^d` is refused while one runs.
+    #[test]
+    #[ignore = "red until #1424 and fix/capture-handover-1424"]
+    fn detach_is_refused_while_a_capture_runs_outside_a_jar() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let mut app = App::test_app(dir);
+            app.state.session_name = Some("ANISE".into());
+            app.start_capture("exec cat", "cat", "cat");
+            let capture = app.runtime.pending_capture.as_ref().expect("a capture");
+            assert!(!capture.host.jarred(), "premise: no jar");
+            app.detach();
+            let asked = app.runtime.handover_asked;
+            let flash = app.flash_text().unwrap_or_default();
+            assert!(!asked, "a handover was asked with a capture outside a jar");
+            assert!(flash.contains("outside a jar"), "{flash}");
+        });
+    }
+
     #[test]
     fn detach_is_refused_while_a_tab_runs_outside_a_jar() {
         let tmp = tempfile::tempdir().unwrap();
