@@ -68,7 +68,6 @@ fn names_the_versions(flash: &str) -> bool {
 /// `:upgrade` to an installed spyc that can't read the session is refused
 /// before the session is saved for it, saying what it reads.
 #[test]
-#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
 fn an_upgrade_into_a_spyc_that_cant_read_the_session_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
@@ -91,7 +90,6 @@ fn an_upgrade_into_a_spyc_that_cant_read_the_session_is_refused() {
 /// `^d` with an installed spyc that can't read the session is refused
 /// before anything is saved or let go.
 #[test]
-#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
 fn a_detach_into_a_spyc_that_cant_read_the_session_is_refused() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -115,7 +113,6 @@ fn a_detach_into_a_spyc_that_cant_read_the_session_is_refused() {
 /// `:detach project` into a session whose spyc, the one installed, can't
 /// read it is refused while the project is still here.
 #[test]
-#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
 fn a_project_detached_into_a_spyc_that_cant_read_it_stays() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -168,7 +165,6 @@ fn left_by_a_crash(dir: &Path) {
 /// read: the offer names that session, which a newer spyc restores, before
 /// anyone discards what it holds.
 #[test]
-#[ignore = "red until H6 (#1449), fix/handover-reads-1449"]
 fn the_jar_offer_names_a_session_this_spyc_cant_read() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

@@ -22,6 +22,7 @@ fn a_handover_whose_jar_fails_to_start_leaves_each_tab_linked() {
             .as_mut()
             .expect("jar_app gives the app a place")
             .binary = failing;
+        app.installed_reads_this();
         app.prepare_handover();
         assert!(
             app.runtime.handover_starts.wait(WAIT + WAIT),

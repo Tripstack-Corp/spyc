@@ -84,6 +84,10 @@ impl App {
                 .flash_error(format!("can't detach {label}: {what}"));
             return;
         }
+        let then = super::detach::installed::Then::DetachProject(named.to_owned());
+        if !self.installed_takes_this(&label, then, "`:detach project` again") {
+            return;
+        }
         let name = match unused_session_name() {
             Ok(name) => name,
             Err(e) => {
@@ -245,6 +249,35 @@ impl App {
         handover_fault::reached(Point::MoveResaved);
     }
 
+    /// Whether the spyc installed, which a moved session's jar runs, reads
+    /// this session (H6): asked before anything is saved or let go, `then`
+    /// going on once it has said; flashed, for `label`, when it can't.
+    fn installed_takes_this(
+        &mut self,
+        label: &str,
+        then: super::detach::installed::Then,
+        again: &str,
+    ) -> bool {
+        use super::detach::installed::Taker;
+        let Some(at) = super::detach::BinaryStamp::installed() else {
+            return true;
+        };
+        match self.installed_takes_the_session(&at, then, again) {
+            Taker::Takes => true,
+            Taker::Learning => {
+                self.state.note_event(&format!(
+                    "detach {label}: asking the spyc installed which sessions it reads"
+                ));
+                false
+            }
+            Taker::Refuses(why) => {
+                self.state
+                    .flash_error(format!("can't detach {label}: {why}"));
+                false
+            }
+        }
+    }
+
     /// Start session `name`'s own jar, its spyc running at once in `cwd`, on a
     /// worker: it waits for the jar's socket.
     fn start_moved_session(&mut self, label: String, name: String, cwd: PathBuf) {
@@ -330,6 +363,10 @@ impl App {
                 info.claim_owner.clone(),
             )
         };
+        let then = super::detach::installed::Then::DetachTab(n.to_owned());
+        if !self.installed_takes_this(&label, then, "`:detach tab` again") {
+            return;
+        }
         let name = match unused_session_name() {
             Ok(name) => name,
             Err(e) => {

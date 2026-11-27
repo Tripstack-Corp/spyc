@@ -11,9 +11,15 @@ use crate::mcp_cmd::{McpCommand, McpResponse};
 fn installed(dir: &std::path::Path, version: &str) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join("spyc");
+    // It reads this build's sessions (H6): only its version is older.
+    let reads = crate::state::sessions::READS
+        .map(|v| v.to_string())
+        .join(" ");
     std::fs::write(
         &path,
-        format!("#!/bin/sh\necho 'spyc {version} (0000000)'\n"),
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n  --session-versions) echo '{reads}' ;;\n  *) echo 'spyc {version} (0000000)' ;;\nesac\n"
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -128,13 +134,17 @@ fn a_late_version_is_asked_again_never_taken_for_an_older_one() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let d = tmp.path().display().to_string();
+        // It reads this build's sessions (H6): only its version is late.
+        let reads = crate::state::sessions::READS
+            .map(|v| v.to_string())
+            .join(" ");
         let path = tmp.path().join("spyc");
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::write(
                 &path,
                 format!(
-                    "#!/bin/sh\necho x >> '{d}/asked'\nif [ \"$(wc -l < '{d}/asked')\" -le 1 ]; then exec sleep 45; fi\necho 'spyc 999.0.0 (0000000)'\n"
+                    "#!/bin/sh\nif [ \"$1\" = --session-versions ]; then echo '{reads}'; exit; fi\necho x >> '{d}/asked'\nif [ \"$(wc -l < '{d}/asked')\" -le 1 ]; then exec sleep 45; fi\necho 'spyc 999.0.0 (0000000)'\n"
                 ),
             )
             .unwrap();

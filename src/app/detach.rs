@@ -167,6 +167,23 @@ impl App {
                 .flash_info(format!("detach: {name}'s jar is starting"));
             return;
         }
+        // H6: the spyc installed restores the session, so it must read it:
+        // asked before anything is saved or let go.
+        if let Some(at) = BinaryStamp::installed() {
+            match self.installed_takes_the_session(&at, installed::Then::Detach, "^d again") {
+                installed::Taker::Learning => {
+                    self.state
+                        .note_event("detach: asking the spyc installed which sessions it reads");
+                    return;
+                }
+                installed::Taker::Refuses(why) => {
+                    return self
+                        .state
+                        .flash_error(refused_detach(&anyhow::anyhow!("{why}")));
+                }
+                installed::Taker::Takes => {}
+            }
+        }
         let ready = crate::paths::installed_spyc().and_then(|exe| {
             let cwd = std::env::current_dir().context("spyc's directory")?;
             Ok((exe, cwd))
@@ -304,15 +321,19 @@ impl App {
                 .flash_error(format!("upgrade: no newer spyc is installed{at}"));
             return;
         }
-        // H4: another file needn't be a newer spyc. One older than this, or
-        // of no version it will say, is moved to only once the user agrees.
-        if let Some(at) = &now
-            && !std::mem::take(&mut self.runtime.installed.agreed)
-        {
-            match self.install_standing(at) {
-                installed::Standing::NotOlder => {}
-                installed::Standing::Learning => return,
-                installed::Standing::Late(wait) => {
+        if let Some(at) = &now {
+            // H6: never to a spyc that can't read the session, asked before
+            // anything is saved for it. H4: another file needn't be a newer
+            // spyc; one older than this, or of no version it will say, is
+            // moved to only once the user agrees.
+            match self.installed_for_upgrade(at) {
+                installed::ForUpgrade::Learning => return,
+                installed::ForUpgrade::Refuses(why) => {
+                    self.runtime.installed.agreed = false;
+                    self.state.flash_error(format!("upgrade: {why}"));
+                    return;
+                }
+                installed::ForUpgrade::Stands(installed::Standing::Late(wait)) => {
                     self.state.flash_error(format!(
                         "upgrade: the spyc installed at {} didn't say its version in time ({} s); \
                          `:upgrade` again to ask it again",
@@ -321,9 +342,12 @@ impl App {
                     ));
                     return;
                 }
-                standing => {
-                    self.ask_upgrade_to(at.path(), &standing);
-                    return;
+                installed::ForUpgrade::Stands(installed::Standing::NotOlder) => {}
+                installed::ForUpgrade::Stands(standing) => {
+                    if !std::mem::take(&mut self.runtime.installed.agreed) {
+                        self.ask_upgrade_to(at.path(), &standing);
+                        return;
+                    }
                 }
             }
         }
@@ -648,6 +672,14 @@ impl App {
             .filter(|m| (m.name == name || m.name == address) && !m.running())
             .max_by_key(|m| m.epoch_secs)
         else {
+            // H6: one saved in a form this spyc can't read is said, rather
+            // than this spyc coming up empty without a word.
+            if let Some(later) = crate::state::sessions::unreadable()
+                .into_iter()
+                .find(|u| u.name == name || u.name == address)
+            {
+                self.state.flash_error(later.said());
+            }
             return;
         };
         let effects = self.restore_session(&manifest);

@@ -2,6 +2,32 @@
 //! Split out of `sessions.rs` verbatim during the 800-LoC decomposition.
 
 use super::*;
+
+/// A session a later spyc saved, which this build can't read, is found by
+/// its name and version; one this build reads isn't (H6).
+#[test]
+fn a_session_this_spyc_cant_read_is_found_by_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let later = serde_json::json!({"version": 99, "id": 1, "name": "ANISE", "epoch_secs": 1});
+    std::fs::write(dir.path().join("1.json"), later.to_string()).unwrap();
+    let ours = serde_json::json!({"version": MANIFEST_VERSION, "id": 2, "name": "CUMIN",
+                                  "epoch_secs": 2, "projects": []});
+    std::fs::write(dir.path().join("2.json"), ours.to_string()).unwrap();
+    std::fs::write(dir.path().join("3.json"), "not json").unwrap();
+    let found = unreadable_in(dir.path());
+    assert_eq!(
+        found,
+        [Unreadable {
+            name: "ANISE".into(),
+            version: Some(99)
+        }]
+    );
+    let said = found[0].said();
+    assert!(
+        said.contains("ANISE") && said.contains("can't read") && said.contains("version 99"),
+        "{said}"
+    );
+}
 use tempfile::tempdir;
 
 fn now_secs() -> u64 {

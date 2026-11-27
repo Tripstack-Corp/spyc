@@ -201,10 +201,13 @@ const RELEASE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(
 pub fn ask_release(pid: u32, token: &[u8]) -> anyhow::Result<u64> {
     use anyhow::Context as _;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
+    // H6: the giver refuses a spyc that can't read the session it saves.
+    let mut params = control_params(token);
+    params["reads"] = serde_json::json!(crate::state::sessions::READS);
     let reply = request_within(
         &sock,
         protocol::RELEASE_METHOD,
-        &control_params(token),
+        &params,
         RELEASE_ANSWER_WAIT,
     )?;
     if reply["error"]["code"] == -32601 {

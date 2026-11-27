@@ -99,6 +99,7 @@ fn a_project_that_cant_be_saved_stays_where_it_is() {
     with_two(|app, [x, _], _, state| {
         claim(app, 1, "x-owner".into(), "src/x.rs");
         std::fs::write(state.join("sessions"), "in the way").unwrap();
+        app.installed_reads_this();
         app.detach_project("");
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(flash.contains("wasn't saved, so it stays"), "{flash}");

@@ -168,6 +168,11 @@ struct Cli {
     #[arg(long, hide = true, value_name = "PID")]
     handed_over_by: Option<u32>,
 
+    /// Print the session (manifest) versions this build reads and exit: what
+    /// a handover's giver asks of the spyc installed. Not for direct use.
+    #[arg(long, hide = true)]
+    session_versions: bool,
+
     /// Print a fully-commented default `.spycrc.toml` to stdout and exit.
     /// Pipe to a file to bootstrap your config:
     ///   spyc --print-config > ~/.spycrc.toml
@@ -305,6 +310,11 @@ fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
     }
     if cli.print_config {
         print!("{}", config::DEFAULT_TEMPLATE);
+        return Some(Ok(()));
+    }
+    if cli.session_versions {
+        let reads = state::sessions::READS.map(|v| v.to_string());
+        println!("{}", reads.join(" "));
         return Some(Ok(()));
     }
     if cli.install_skill {
