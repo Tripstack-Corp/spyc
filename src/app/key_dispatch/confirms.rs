@@ -544,4 +544,27 @@ mod tests {
             assert_eq!(crate::state::wiring_consent::answer(AgentKind::Codex), None);
         });
     }
+
+    /// A letter with `Ctrl` or `Alt` held is no letter at a single-key
+    /// confirm (#1421): `^y` records no consent, as any key but `y` and `n`.
+    #[test]
+    #[ignore = "red until #1421 and fix/orphan-keys-1421"]
+    fn a_chorded_y_answers_no_confirm() {
+        use crate::state::sessions::AgentKind;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+                let mut app = App::test_app(tmp.path().to_path_buf());
+                seed_hook_consent(&mut app);
+                let _ = app
+                    .handle_key(KeyEvent::new(KeyCode::Char('y'), modifiers))
+                    .unwrap();
+                assert_eq!(
+                    crate::state::wiring_consent::answer(AgentKind::Claude),
+                    None,
+                    "{modifiers:?}+y recorded consent"
+                );
+            }
+        });
+    }
 }
