@@ -106,7 +106,7 @@ pub enum ProgramState {
     Idle,
     Working,
     Done,
-    /// Waiting on the user, for the reason in [`ProgramStatus::kind`].
+    /// Waiting on the user, for the reason in [`ProgramStatus::blocked_on`].
     Blocked,
     Error,
     /// Remove the record with this id and every record beneath it.
@@ -143,7 +143,8 @@ pub struct ProgramStatus {
     /// nests one record under another (`build/test` under `build`).
     pub id: String,
     pub state: ProgramState,
-    /// Set only for [`ProgramState::Blocked`], and only when the program said.
+    /// What the report's kind names, whenever the program gave one, whatever
+    /// its state.
     pub blocked_on: Option<BlockedOn>,
     /// A stable name a machine can match, such as `cargo` or `claude-code`.
     pub app: String,

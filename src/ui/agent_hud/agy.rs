@@ -2,10 +2,10 @@
 //!
 //! Context is a token count (`input + cache_read`), joined by `agy`'s own
 //! window share when `spyc --statusline` has reported one. Active-model quota
-//! windows (`5h`, `7d`, and Google AI Pro's Argon weekly bucket when active or
-//! half-spent) follow immediately so they survive narrow splits, ahead of
-//! prompt-cache hit rate, output tokens, effective throughput (`t/s`) and
-//! compactions.
+//! windows (`5h` and `7d`; an Argon model's `7d` is Google AI Pro's Argon
+//! weekly bucket, shown on others as `argon` once half-spent) follow
+//! immediately so they survive narrow splits, ahead of prompt-cache hit rate,
+//! output tokens, effective throughput (`t/s`) and compactions.
 
 use ratatui::text::Span;
 

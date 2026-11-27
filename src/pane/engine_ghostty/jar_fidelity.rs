@@ -146,9 +146,9 @@ fn cases() -> Vec<(&'static str, String, String)> {
 }
 
 /// R17c: the binary form comes back exact in every case, and the portable form
-/// in all but the two it is known to lose, neither of which spyc reads: kitty
-/// keyboard flags below the top of their stack (spyc never encodes keys with
-/// them) and DECSCA protection.
+/// in all but the two it is known to lose: kitty keyboard flags below the top
+/// of their stack, which spyc encodes keys with once the program pops the top,
+/// and DECSCA protection, which spyc doesn't read.
 #[test]
 fn both_snapshot_forms_bring_back_what_the_program_left() {
     let mut lossy = Vec::new();

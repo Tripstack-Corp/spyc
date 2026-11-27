@@ -13,7 +13,7 @@ use serde_json::Value;
 pub const MAX_QUOTAS: usize = 8;
 /// At most this many subagents are kept from one statusline report.
 pub const MAX_SUBAGENTS: usize = 16;
-/// No quota window lasts a year; a reset further out is ignored.
+/// No quota window lasts a year; a `reset_in_seconds` further out is ignored.
 const MAX_RESET_SECS: f64 = (366 * 86_400) as f64;
 const MAX_COUNT: u32 = 10_000;
 const FIVE_HOURS: i64 = 5 * 3_600;

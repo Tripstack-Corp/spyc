@@ -356,7 +356,7 @@ fn source_lines(e: &TabEntry, now: Instant) -> Vec<String> {
 impl App {
     /// `:dump-scrollback` diagnostic. Runs the same drain +
     /// snapshot path as `^a-v`, then writes the captured lines as
-    /// plain text to `/tmp/spyc-scrollback.txt`. Tail the file to
+    /// plain text to `spyc-scrollback.txt` in the state directory. Tail it to
     /// confirm whether content visible on the live pane (HUD
     /// overlays, etc.) is actually reaching our terminal engine at
     /// snapshot time.
@@ -379,10 +379,8 @@ impl App {
             }
             out.push('\n');
         }
-        // Owner-only (0600) in the state dir, not the old world-readable,
-        // symlink-followable `/tmp/spyc-scrollback.txt` (pane scrollback can
-        // contain anything the agent printed). Truncate so each dump is a
-        // fresh snapshot.
+        // Owner-only (0600) in the state dir: pane scrollback can contain
+        // anything the agent printed. Truncated, so each dump is fresh.
         let name = "spyc-scrollback.txt";
         let display = crate::state::state_file_path(name)
             .map_or_else(|| name.to_string(), |p| p.display().to_string());

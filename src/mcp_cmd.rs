@@ -278,8 +278,9 @@ impl McpCommand {
         )
     }
 
-    /// A command that only records something: a connection's start or end, a
-    /// tool call's tally, a statusline report, an older spyc's word.
+    /// A command that records something (a connection's start or end, a tool
+    /// call's tally, a statusline report, an older spyc's word), or
+    /// `spyc shutdown`'s ask to save and quit.
     pub const fn is_notice(&self) -> bool {
         matches!(
             self,
