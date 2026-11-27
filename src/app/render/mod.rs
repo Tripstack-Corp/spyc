@@ -328,8 +328,9 @@ impl App {
     /// paths (the overlay path leaves it set); the snap is the LowerPane,
     /// not-in-help, pending-only case. Uses `drain_all` only — never
     /// `clear_wake`, which stays owned by the pre-recv loop scan (the
-    /// lost-wakeup CAS hazard); `drain_output`/`drain_all` are generation-gated
-    /// so the second drain per frame is a no-op when nothing changed.
+    /// lost-wakeup CAS hazard). `drain_all` and the overlays' `catch_up` keep
+    /// a generation of their own, so the loop's `drain_output` still sees
+    /// output a frame saw first and takes the program's reports in it.
     fn prepare_panes(&mut self, layout: &FrameLayout) {
         if self.view.pane_selection_snapshot.is_some()
             && (!crate::mouse_capture_is_on() || self.pane_drag_screen(layout.pane).is_none())
@@ -348,7 +349,7 @@ impl App {
             let h = layout.top_unit.height;
             let w = layout.top_unit.width;
             let _ = overlay.resize(h, w);
-            overlay.drain_output();
+            overlay.catch_up();
             overlay.is_closed()
         } else {
             false
@@ -385,7 +386,7 @@ impl App {
                 if let Some(rect) = layout.right {
                     let _ = overlay.resize(rect.height, rect.width);
                 }
-                overlay.drain_output();
+                overlay.catch_up();
                 overlay.is_closed()
             } else {
                 false

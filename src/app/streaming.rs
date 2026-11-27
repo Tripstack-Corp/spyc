@@ -369,7 +369,7 @@ impl App {
     ///
     /// CAS-CRITICAL: `clear_wake()` is the SOLE clear site and stays
     /// immediately before `drain_output()` (clear-before-read) — it must NOT
-    /// move into `drain_output`, which render's `drain_all` also calls every
+    /// move into `drain_output` or `catch_up`, which render's `drain_all` calls every
     /// frame and would re-clear the edge mid-stream, defeating the worker's
     /// 0→1 wake-coalescing CAS.
     pub(crate) fn drain_pane_output(&mut self) -> (bool, u8) {

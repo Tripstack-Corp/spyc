@@ -113,7 +113,6 @@ mod guard_tests {
     /// would leave a report unread (G4, #1435). Every other look calls
     /// `Pane::catch_up`.
     #[test]
-    #[ignore = "red until G4 (#1435), fix/program-events-drain-1435"]
     fn only_the_loop_drains_a_panes_output() {
         let needle = format!(".{}(", "drain_output");
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

@@ -262,7 +262,7 @@ impl App {
     fn scroll_snapshot(&mut self) -> Option<ScrollSnapshot> {
         let has_terminal_capture = {
             let pane = self.runtime.project_mut().pane_tabs.as_mut()?.active_mut();
-            pane.drain_output();
+            pane.catch_up();
             pane.with_screen_mut(crate::ui::scrollback::scrollback_len) > 0
         };
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
@@ -501,7 +501,7 @@ impl App {
         let profile = tabs.active_info().agent();
         let spec = profile.transcript();
         let active = tabs.active_mut();
-        active.drain_output();
+        active.catch_up();
         // Empty scrollback ⇒ a fresh/short process. There's nothing above the
         // visible screen to scroll to, so DON'T enter scroll mode — mounting a
         // one-screen pager just traps the user in a view they have to Esc out of

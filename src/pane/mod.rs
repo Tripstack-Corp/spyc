@@ -92,10 +92,13 @@ pub struct Pane {
     /// this to `last_seen_gen` to detect new output without locking
     /// the parser.
     parser_gen: Arc<AtomicU64>,
-    /// Most recent `parser_gen` value the main thread has observed.
+    /// Most recent `parser_gen` value the loop's drain has observed.
     /// Diffed against `parser_gen` in `drain_output()` to decide
     /// whether a redraw is needed.
     last_seen_gen: u64,
+    /// Most recent `parser_gen` value [`Pane::catch_up`] has observed: every
+    /// other look at the output keeps its own, so none uses up the loop's.
+    caught_up_gen: u64,
     /// MVU Phase 3b: lost-wakeup-safe edge flag. The worker CASes it
     /// `false → true` after bumping `parser_gen` and fires the wake only on
     /// the 0→1 transition (so a byte storm collapses to one channel
@@ -184,6 +187,7 @@ impl Pane {
             parser,
             parser_gen,
             last_seen_gen: 0,
+            caught_up_gen: 0,
             wake_pending,
             worker: ParserWorker {
                 stop,
@@ -219,19 +223,45 @@ impl Pane {
         self.host
     }
 
-    /// Check whether the parser worker has processed new bytes since
-    /// the last call. Replaces the old "drain bytes into parser"
-    /// path: bytes are now consumed continuously on the worker
-    /// thread; this just samples the generation counter.
+    /// The loop's drain (`App::drain_pane_output`): whether the parser
+    /// worker has processed new bytes since its last call. Bytes are consumed
+    /// continuously on the worker thread; this samples the generation
+    /// counter. The loop takes what the program reported in that output
+    /// (`take_program_events`) only when this says there is some, so nothing
+    /// else may call it: everyone else calls [`Self::catch_up`].
     ///
     /// Also syncs the closed-state mirror from the atomic the reader
     /// thread sets on EOF — without this the main thread can't see
     /// the close transition since `PtyHost::drain` (which used to
     /// observe `PtyEvent::Closed`) no longer runs for `Pane`.
     pub fn drain_output(&mut self) -> bool {
-        // Sync close state. `host.closed` is the main-thread mirror
-        // used by callers (and by `shutdown` to short-circuit). The
-        // atomic is set by the reader thread on EOF.
+        let gen_now = self.sync_output();
+        if gen_now == self.last_seen_gen {
+            return false;
+        }
+        self.last_seen_gen = gen_now;
+        self.saw_output();
+        true
+    }
+
+    /// [`Self::drain_output`] for every look but the loop's (a frame, the
+    /// scrollback, a dump): whether output arrived since the last such look,
+    /// on a generation of its own, so the loop's drain still sees it.
+    pub fn catch_up(&mut self) -> bool {
+        let gen_now = self.sync_output();
+        if gen_now == self.caught_up_gen {
+            return false;
+        }
+        self.caught_up_gen = gen_now;
+        self.saw_output();
+        true
+    }
+
+    /// Sync the closed-state mirror, and the parser's generation now.
+    fn sync_output(&mut self) -> u64 {
+        // `host.closed` is the main-thread mirror used by callers (and by
+        // `shutdown` to short-circuit). The atomic is set by the reader
+        // thread on EOF.
         if !self.host.closed && self.host.closed_atomic.load(Ordering::Acquire) {
             self.host.closed = true;
             // Non-blocking harvest — same as `PtyHost::drain`.
@@ -239,15 +269,12 @@ impl Pane {
                 self.host.exit_status = Some(status);
             }
         }
-        let gen_now = self.parser_gen.load(Ordering::Acquire);
-        if gen_now == self.last_seen_gen {
-            false
-        } else {
-            self.last_seen_gen = gen_now;
-            self.output_dirty = true;
-            self.note_kitty_owner();
-            true
-        }
+        self.parser_gen.load(Ordering::Acquire)
+    }
+
+    fn saw_output(&mut self) {
+        self.output_dirty = true;
+        self.note_kitty_owner();
     }
 
     /// True once the subprocess has exited (reader thread saw EOF).

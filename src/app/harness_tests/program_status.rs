@@ -101,7 +101,6 @@ fn a_shell_tab_shows_a_reported_error_and_pings() {
 /// prints again. The script reports, prints a marker and goes quiet; only the
 /// frame's drain runs until the marker is on screen, then the loop's once.
 #[test]
-#[ignore = "red until G4 (#1435), fix/program-events-drain-1435"]
 fn a_report_seen_first_by_the_frames_drain_still_lands() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
