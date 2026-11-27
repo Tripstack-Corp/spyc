@@ -167,11 +167,12 @@ impl ReplyWriter {
     }
 }
 
+/// What a tab says of input it couldn't send: its queue full, or its jar's
+/// inbox (C4).
+pub const NOT_SENT: &str = "child input queue full; input was not sent";
+
 fn queue_full() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::WouldBlock,
-        "child input queue full; input was not sent",
-    )
+    io::Error::new(io::ErrorKind::WouldBlock, NOT_SENT)
 }
 
 #[cfg(test)]

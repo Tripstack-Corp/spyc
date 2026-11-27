@@ -152,6 +152,9 @@ impl Pane {
         let event_rx = host
             .take_event_rx()
             .expect("PtyHost::take_event_rx returned None — already taken");
+        if let Some(jar) = host.jar_signals() {
+            jar.notify(Arc::clone(&wake));
+        }
         let opts = WorkerOpts {
             debug_dump: host.debug_dump,
             sync_timeout: SYNC_TIMEOUT,
@@ -349,6 +352,12 @@ impl Pane {
     /// Whether the tab's jar runs on for another spyc, and nothing runs here.
     pub const fn detached(&self) -> bool {
         !self.starting && self.host.detached()
+    }
+
+    /// What the program's jar refused of what this tab sent, since last asked
+    /// (C4): each a sentence for the user.
+    pub fn take_jar_notes(&self) -> Vec<String> {
+        self.host.take_jar_notes()
     }
 
     /// Whether the program's jar ended this spyc's lease while it ran (decision
