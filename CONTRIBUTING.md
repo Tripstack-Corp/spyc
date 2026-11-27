@@ -343,10 +343,11 @@ spyc still ships the git merge driver (`src/merge_driver.rs`) that
 resolves it, for release branches where patch bumps resume: it keeps the
 higher semver on rebase, so a merge-train rebase only stops on a *real*
 conflict. The driver is installed into the repo's git config the first
-time you launch spyc in the repo (idempotent); to set it up without
-launching, the `.gitattributes` driver name is `spyc-semver`. After a
-driver-assisted rebase, run `cargo build` once so `Cargo.lock` picks up
-the resolved version.
+time you launch spyc in a repo whose `.gitattributes` names it, as spyc's
+own does (idempotent); spyc writes no merge driver into any other repo. To
+set it up without launching, the `.gitattributes` driver name is
+`spyc-semver`. After a driver-assisted rebase, run `cargo build` once so
+`Cargo.lock` picks up the resolved version.
 
 Note the driver parses plain `MAJOR.MINOR.PATCH` only. A conflict against
 a `-CURRENT` line is declined and surfaces as a real conflict — correct,
