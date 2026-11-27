@@ -162,3 +162,56 @@ fn a_child_started_while_a_pty_opens_gets_none_of_it() {
         "a child started during the PTY start got its terminal: {said}"
     );
 }
+
+/// #1334, at the start's own pipe: no production code gives a `Command` a
+/// `pre_exec`. One makes std fork, and on macOS std then makes a pipe for the
+/// exec's status with `pipe`, marking it close-on-exec a moment later, and
+/// waits for its end: a child another thread of spyc starts in that moment
+/// keeps the pipe, and the start waits as long as that child lives.
+/// Without one, std starts the program with `posix_spawn`, which makes no
+/// such pipe. No allocation falls between `pipe` and the mark, so the probe
+/// above can't reach that moment; this reads the code instead. Found by
+/// `rg -n 'pre_exec' src crates`, production halves only. Fails closed: the
+/// scan must read the code.
+#[test]
+#[ignore = "red until #1334 (fix/pty-status-pipe-1334)"]
+fn no_start_makes_a_status_pipe_another_spawn_can_hold() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut dirs = vec![root.join("src"), root.join("crates")];
+    let (mut scanned, mut found) = (0, Vec::new());
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !matches!(name.as_str(), "tests" | "harness_tests" | "target" | "fuzz") {
+                    dirs.push(path);
+                }
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs")
+                || name.ends_with("tests.rs")
+                || name == "test_support.rs"
+            {
+                continue;
+            }
+            scanned += 1;
+            let src =
+                crate::guard_support::production_half(&std::fs::read_to_string(&path).unwrap());
+            if src
+                .lines()
+                .any(|l| !l.trim_start().starts_with("//") && l.contains("pre_exec"))
+            {
+                found.push(path.strip_prefix(root).unwrap().display().to_string());
+            }
+        }
+    }
+    assert!(
+        scanned > 100,
+        "premise: the scan reads the code ({scanned} files)"
+    );
+    assert!(
+        found.is_empty(),
+        "a start that forks, with a status pipe another spawn can hold: {found:?}"
+    );
+}
