@@ -817,6 +817,7 @@ mod tests {
                 name: "session".into(),
                 adopt: None,
                 retake: false,
+                replay_from: None,
                 exit_linger: None,
                 watch: None,
             }),
