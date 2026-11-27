@@ -362,6 +362,10 @@ where another spyc owns the jar (asked at that moment, naming its pid), where th
 token for it, and where nothing can tell whether it runs. With `[pane] jars = false`, `spyc -r`
 leaves a tab whose jar still runs `[detached]` rather than start it a second time.
 
+A live tab whose jar answers nothing for a few seconds (stopped, or starved) reads
+`[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab
+is live again with nothing typed.
+
 An agent in a jarred tab keeps spyc's tools when its spyc goes: after `spyc -r` takes the tab
 back, its next tool call reaches the new spyc, and a call made while no spyc has it waits for
 one, then fails without ending the agent's connection.

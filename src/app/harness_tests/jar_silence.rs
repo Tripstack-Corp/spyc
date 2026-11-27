@@ -45,7 +45,6 @@ fn bar_says(app: &mut App, want: bool, wait: Duration) {
 /// minutes idle on macOS, 10 on Linux), and its jar continued, the tab is
 /// live again with no key typed: its program's output shows.
 #[test]
-#[ignore = "red until #1428: fix/jar-silence-1428"]
 fn a_stopped_jars_tab_reads_not_answering_and_live_again_once_it_answers() {
     use rustix::process::{Pid, Signal, kill_process};
     let dir = short_dir();

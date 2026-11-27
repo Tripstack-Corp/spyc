@@ -303,6 +303,19 @@ impl PtyHost {
         self.jar.clone()
     }
 
+    /// Whether the program's jar has answered nothing for a while after a
+    /// ping (C3): the tab says so. Never without a jar.
+    pub fn jar_silent(&self) -> bool {
+        self.jar.as_ref().is_some_and(super::jar::Signals::silent)
+    }
+
+    /// Whether [`Self::jar_silent`] changed since last asked.
+    pub fn take_jar_silence_change(&self) -> bool {
+        self.jar
+            .as_ref()
+            .is_some_and(super::jar::Signals::take_silence_change)
+    }
+
     /// What the program's jar refused of this connection since last asked,
     /// for the user to hear (C4); nothing without a jar.
     pub fn take_jar_notes(&self) -> Vec<String> {
