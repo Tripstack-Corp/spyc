@@ -14,9 +14,12 @@
 //! `spyc_jar::store::MARKER`, which is how a jar knows it runs from a store.
 //!
 //! Then a sweep, which nothing waits on: an entry goes only when no live jar
-//! reports it as its `build`, it isn't this spyc's, and it has gone a day
-//! untouched; when any live jar won't describe itself (one mid-upgrade, say),
-//! nothing goes.
+//! reports it as its `build`, it isn't this spyc's, no running spyc holds it,
+//! and it has gone a day untouched; when any live jar won't describe itself
+//! (one mid-upgrade, say), nothing goes. A spyc holds the entry it starts
+//! jars from for its life, a shared lock on the entry's `held` file (C10), so
+//! a long-lived session's spyc of another build keeps its entry with no jar
+//! running and however long since it was touched.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -60,6 +63,36 @@ pub const OURS: Build<'static> = Build {
     commit: env!("SPYC_GIT_SHA"),
     built: env!("SPYC_BUILD_TIME"),
 };
+
+/// The file in an entry a running spyc holds a shared lock on, for its life:
+/// a sweep leaves an entry whose `held` it can't lock alone.
+pub const HELD_FILE: &str = "held";
+
+/// The entry this spyc holds, kept open for its life.
+static HOLDING: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
+
+/// Hold the entry directory `dir` for this spyc's life: a shared lock on its
+/// [`HELD_FILE`], released only when the process ends. `None` when the file
+/// can't be made or locked, and the entry is protected by its age alone.
+pub(super) fn hold(dir: &Path) -> Option<std::fs::File> {
+    let file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(dir.join(HELD_FILE))
+        .ok()?;
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockShared).ok()?;
+    Some(file)
+}
+
+/// Whether a running spyc holds the entry directory `dir`: its
+/// [`HELD_FILE`] can't be locked alone. One with no such file is held by
+/// nobody. The lock, when taken, is let go on return.
+fn held_by_a_spyc(dir: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(dir.join(HELD_FILE)) else {
+        return false;
+    };
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err()
+}
 
 /// How long an entry may go untouched before a sweep may take it.
 pub const UNTOUCHED: Duration = Duration::from_hours(24);
@@ -269,9 +302,9 @@ pub fn touch(dir: &Path) {
 }
 
 /// Remove the entries of the store at `root` that no live jar in `sockets`
-/// reports, that aren't `ours`, and that have gone `untouched` long; touch
-/// the ones a live jar reports. Nothing goes when a live jar won't say what
-/// it runs. Returns the entries removed.
+/// reports, that aren't `ours`, that no running spyc holds, and that have
+/// gone `untouched` long; touch the ones a live jar reports. Nothing goes
+/// when a live jar won't say what it runs. Returns the entries removed.
 pub fn sweep(root: &Path, sockets: &Path, ours: &Path, untouched: Duration) -> Vec<PathBuf> {
     let Some(reported) = reported_builds(sockets) else {
         return Vec::new();
@@ -295,7 +328,11 @@ pub fn sweep(root: &Path, sockets: &Path, ours: &Path, untouched: Duration) -> V
             .symlink_metadata()
             .and_then(|m| m.modified())
             .is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= untouched));
-        if old && ours.parent() != Some(dir.as_path()) && std::fs::remove_dir_all(&dir).is_ok() {
+        if old
+            && ours.parent() != Some(dir.as_path())
+            && !held_by_a_spyc(&dir)
+            && std::fs::remove_dir_all(&dir).is_ok()
+        {
             removed.push(dir);
         }
     }
@@ -347,6 +384,9 @@ pub fn start(root: PathBuf, source: PathBuf, sockets: PathBuf) {
                 Binary::Entry(e) => e.clone(),
                 _ => PathBuf::new(),
             };
+            if let Some(dir) = ours.parent().filter(|d| !d.as_os_str().is_empty()) {
+                let _ = HOLDING.set(hold(dir));
+            }
             *READY.lock().unwrap_or_else(PoisonError::into_inner) = Some(binary);
             READY_CV.notify_all();
             let removed = sweep(&root, &sockets, &ours, UNTOUCHED);
