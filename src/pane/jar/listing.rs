@@ -84,3 +84,89 @@ fn line(socket: &Path, now: u64) -> String {
         get("log")
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A place in `dir`, laid out as spyc lays one out.
+    fn place_in(dir: &Path) -> super::super::Place {
+        let place = super::super::Place {
+            binary: dir.join("spyc-jar"),
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
+            hold: super::super::place::HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        place.prepare().unwrap();
+        place
+    }
+
+    /// A socket at `path` whose jar is gone, its file and lock left.
+    fn stale_socket(path: &Path) {
+        drop(std::os::unix::net::UnixListener::bind(path).unwrap());
+        std::fs::write(spyc_jar::lock::path(path), b"").unwrap();
+        assert_eq!(socket_state(path), SocketState::Stale, "premise");
+    }
+
+    /// #1427: a jar that failed leaves its record beside its socket, and
+    /// `spyc --jars` names it on that jar's line, gone as the jar is, and
+    /// once its socket file has gone too.
+    #[test]
+    #[ignore = "red until #1427: fix/jar-record-spyc-1427"]
+    fn a_gone_jars_line_names_its_record() {
+        let dir = super::super::test_dir::TestDir::new("jls");
+        let socket = dir.path().join("0123456789abcdef.sock");
+        stale_socket(&socket);
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "1 spyc-jar x pid 9: ended 101\n").unwrap();
+        let said = line(&socket, 0);
+        assert!(
+            said.contains(&record.display().to_string()),
+            "a gone jar's line: {said}"
+        );
+        std::fs::remove_file(&socket).unwrap();
+        let said = line(&socket, 0);
+        assert!(
+            said.contains(&record.display().to_string()),
+            "a jar whose socket has gone: {said}"
+        );
+    }
+
+    /// #1427: a gone jar's record stays through spyc's sweeps until spyc has
+    /// shown it once (here by `spyc --jars`); the next sweep then takes it.
+    /// A crash's leftover `.log.new` (the jar's trim, half done) goes with
+    /// the socket. A record whose socket has gone is kept the same way.
+    #[test]
+    #[ignore = "red until #1427: fix/jar-record-spyc-1427"]
+    fn a_gone_jars_record_stays_until_shown_then_goes() {
+        let dir = super::super::test_dir::TestDir::new("jlr");
+        let place = place_in(dir.path());
+        let gone = place.socket("aaaaaaaaaaaaaaaa");
+        stale_socket(&gone);
+        let record = spyc_jar::record::path(&gone);
+        std::fs::write(&record, "x\n").unwrap();
+        let mut leftover = record.clone().into_os_string();
+        leftover.push(".new");
+        std::fs::write(&leftover, "x\n").unwrap();
+        let alone_socket = place.socket("bbbbbbbbbbbbbbbb");
+        let alone = spyc_jar::record::path(&alone_socket);
+        std::fs::write(&alone, "x\n").unwrap();
+
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(!gone.exists(), "premise: the gone jar's socket is swept");
+        assert!(
+            !Path::new(&leftover).exists(),
+            "a crash's leftover `.log.new` was left"
+        );
+        assert!(record.exists(), "a record nobody was shown was swept");
+        assert!(alone.exists(), "a lone record nobody was shown was swept");
+
+        let _ = line(&gone, 0);
+        let _ = line(&alone_socket, 0);
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(!record.exists(), "a record spyc has shown was left");
+        assert!(!alone.exists(), "a lone record spyc has shown was left");
+    }
+}
