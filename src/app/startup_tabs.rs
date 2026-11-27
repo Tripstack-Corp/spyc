@@ -200,6 +200,22 @@ impl App {
             .map(|p| tab_consent::consent_for(&p.source, &p.tabs));
         let user = self.state.active_project().config.pane.tabs.clone();
         match plan(resume, !user.is_empty(), consent) {
+            // A restore rebuilds its own tabs, and says so for those a launch
+            // would have opened or asked about.
+            Plan::Nothing if resume => {
+                let declared = match plan(false, !user.is_empty(), consent) {
+                    Plan::SeedUser => user.len(),
+                    Plan::SeedProject | Plan::AskProject => {
+                        project.as_ref().map_or(0, |p| p.tabs.len())
+                    }
+                    Plan::Nothing => 0,
+                };
+                if declared > 0 {
+                    self.state.note_event(&format!(
+                        "startup tabs: none of {declared} opened, a session is being restored"
+                    ));
+                }
+            }
             Plan::Nothing => {}
             Plan::SeedUser => self.seed_startup_tabs(&user, None),
             Plan::SeedProject => {
@@ -559,7 +575,6 @@ mod app_tests {
     /// opened, in the session's event log, so a check of a restore can wait
     /// for it rather than look once (#1452).
     #[test]
-    #[ignore = "red until #1452 and fix/restore-startup-tabs-1452"]
     fn a_restore_notes_that_it_opens_none_of_its_startup_tabs() {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
