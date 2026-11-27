@@ -166,6 +166,22 @@ mod tests {
         std::fs::read_to_string(path).map_or(0, |t| t.lines().count())
     }
 
+    /// C13: the answer that runs tabs without jars is work for the executor,
+    /// an effect: the handler probes no jar and starts no tab.
+    #[test]
+    #[ignore = "red until #1444 (C13): fix/jar-answers-1444"]
+    fn running_tabs_without_jars_is_an_effect() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = App::test_app(dir.path().to_path_buf());
+            let socket = dir.path().join("unknown.sock");
+            app.tab_has_no_usable_jar(app.state.active, "gone".into(), Some(socket), "none here");
+            let fx = app
+                .handle_jarless_fallback_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+            assert!(!fx.is_empty(), "the handler started the tabs itself");
+        });
+    }
+
     /// Finding 7: a restored tab whose jar may still run (here one nothing
     /// can tell about) isn't started again without a jar, even once the user
     /// chose that: its program would run twice.
