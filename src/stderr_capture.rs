@@ -218,6 +218,58 @@ mod tests {
         }
     }
 
+    /// Set in the copy of the test binary [`an_upgrade_in_place_keeps_the_earlier_images_log`]
+    /// runs: the directory its log goes in, and whether it is the image after
+    /// the `exec`.
+    const UPGRADE_CHILD: &str = "SPYC_STDERR_UPGRADE_CHILD";
+    const UPGRADED: &str = "SPYC_STDERR_UPGRADED";
+
+    /// `:upgrade` in place `exec`s the new spyc in the same process, so with
+    /// the same pid: the new image's log must not wipe what the old one wrote
+    /// there, a crash's last words among it.
+    #[test]
+    #[ignore = "red until G8f (#1448), fix/stderr-log-upgrade-1448"]
+    fn an_upgrade_in_place_keeps_the_earlier_images_log() {
+        use std::os::unix::process::CommandExt;
+        let me = "stderr_capture::tests::an_upgrade_in_place_keeps_the_earlier_images_log";
+        let args = [
+            "--exact",
+            me,
+            "--nocapture",
+            "--test-threads=1",
+            "--include-ignored",
+        ];
+        if let Some(dir) = std::env::var_os(UPGRADE_CHILD) {
+            start_in(Path::new(&dir)).unwrap();
+            if std::env::var_os(UPGRADED).is_some() {
+                eprintln!("the new image");
+                release();
+                return;
+            }
+            eprintln!("the old image");
+            let err = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(args)
+                .env(UPGRADED, "1")
+                .exec();
+            panic!("exec: {err}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(args)
+            .env(UPGRADE_CHILD, dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "the child failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let logs: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(logs.len(), 1, "one log for the one process");
+        let log = std::fs::read_to_string(logs[0].as_ref().unwrap().path()).unwrap();
+        assert_eq!(log, "the old image\nthe new image\n");
+    }
+
     #[test]
     fn an_empty_log_is_deleted_and_a_written_one_kept() {
         let dir = tempfile::tempdir().unwrap();
