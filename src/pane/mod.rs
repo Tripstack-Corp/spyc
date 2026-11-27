@@ -959,6 +959,8 @@ fn preview_bytes(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
+mod inherit_tests;
+#[cfg(test)]
 mod pty_start_tests;
 #[cfg(test)]
 mod tests;
