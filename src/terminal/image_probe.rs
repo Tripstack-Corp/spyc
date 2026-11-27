@@ -3,7 +3,7 @@
 //!
 //! It sends its queries with DA1 (`CSI c`) last. A terminal answers in order,
 //! so the DA1 reply ends the probe holding every answer it will get, and
-//! [`BACKSTOP`] ends it only for a terminal that answers nothing. It reads a
+//! [`BACKSTOP`] ends it for a terminal that answers nothing or late. It reads a
 //! byte at a time, so a key typed after the DA1 reply stays for spyc's input
 //! reader, and it reads only while it runs. `ratatui-image`'s own probe reads
 //! on a thread that outlives its timer, which took a later terminal's first
