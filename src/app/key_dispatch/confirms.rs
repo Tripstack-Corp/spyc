@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::graveyard_ops::GraveyardOp;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
@@ -21,7 +21,11 @@ impl App {
             return None;
         };
         let answer = Self::confirm_answer(&prompt.kind)?;
-        Some(answer(self, key))
+        // The hook consent hands any key but its letters on to what has
+        // focus (#326), so it gets the key as typed and reads its letters
+        // through `unchorded` itself.
+        let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
+        Some(answer(self, if passes_on { key } else { unchorded(key) }))
     }
 
     /// Whether `kind` is a single-key confirm, whose drawn `y` and `n` a
@@ -320,7 +324,7 @@ impl App {
         else {
             return Vec::new();
         };
-        match key.code {
+        match unchorded(key).code {
             KeyCode::Char('y' | 'Y') => self.answer_wiring(agent, true),
             KeyCode::Char('n' | 'N') => self.answer_wiring(agent, false),
             _ => {
@@ -461,10 +465,24 @@ impl App {
     }
 }
 
+/// `key` as a single-key confirm reads it: a letter with `Ctrl`, `Alt` or
+/// another modifier but `Shift` held is no letter (#1421), so `^d`, the
+/// detach key, or `^y` answers as any key but the pop-up's letters does. A
+/// confirm that passes such a key on passes it as typed.
+fn unchorded(key: KeyEvent) -> KeyEvent {
+    let chorded = key.modifiers.difference(KeyModifiers::SHIFT) != KeyModifiers::NONE;
+    if chorded && matches!(key.code, KeyCode::Char(_)) {
+        return KeyEvent {
+            code: KeyCode::Null,
+            ..key
+        };
+    }
+    key
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::KeyModifiers;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -548,7 +566,6 @@ mod tests {
     /// A letter with `Ctrl` or `Alt` held is no letter at a single-key
     /// confirm (#1421): `^y` records no consent, as any key but `y` and `n`.
     #[test]
-    #[ignore = "red until #1421 and fix/orphan-keys-1421"]
     fn a_chorded_y_answers_no_confirm() {
         use crate::state::sessions::AgentKind;
         let tmp = tempfile::tempdir().unwrap();
@@ -565,6 +582,30 @@ mod tests {
                     "{modifiers:?}+y recorded consent"
                 );
             }
+        });
+    }
+    /// The refuter's finding on #1421: a chorded key at the hook consent
+    /// defers it and reaches what has focus as typed (#326): `^D` there does
+    /// what `^D` does without it.
+    #[test]
+    fn a_chorded_key_at_hook_consent_is_passed_on_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let _ = app.handle_key(ctrl_d).unwrap();
+            let alone = app.flash_text().unwrap_or_default();
+            assert!(!alone.is_empty(), "premise: ^D says something");
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            seed_hook_consent(&mut app);
+            let _ = app.handle_key(ctrl_d).unwrap();
+            assert!(matches!(app.state.mode, Mode::Normal), "premise: deferred");
+            assert_eq!(
+                app.flash_text().unwrap_or_default(),
+                alone,
+                "the deferred ^D was passed on as another key"
+            );
         });
     }
 }
