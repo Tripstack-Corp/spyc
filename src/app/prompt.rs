@@ -190,7 +190,8 @@ pub enum PromptKind {
     JarlessFallback,
     /// Jars no spyc owns were found at the start (`app::orphan_jars`): `r`
     /// restores them, a lowercase `d` asks [`Self::OrphanJarsDiscard`], `Esc` leaves
-    /// them running; any other key re-raises it.
+    /// them running; any other key re-raises it. A letter with `Ctrl` or
+    /// `Alt` held is no answer, here as at every single-key confirm.
     OrphanJars,
     /// `d` at [`Self::OrphanJars`]: end their programs? Only `Y`, shift-y,
     /// does, which no word typed by accident gives; any other key goes back to

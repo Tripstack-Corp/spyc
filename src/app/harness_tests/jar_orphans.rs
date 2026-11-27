@@ -195,7 +195,6 @@ fn a_key_before_the_offer_is_drawn_doesnt_answer_it() {
 /// neither asks to end the programs nor takes them back, and a chorded `Y`
 /// at the question whether to end them ends nothing.
 #[test]
-#[ignore = "red until #1421 and fix/orphan-keys-1421"]
 fn a_chorded_letter_answers_no_pop_up_about_jars_no_spyc_owns() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
