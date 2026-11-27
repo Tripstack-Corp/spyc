@@ -519,7 +519,8 @@ fn not_started(
             size,
         );
     }
-    let lost = if retake {
+    // A jar spyc ended unwelcomed may have started the program (C11).
+    let lost = if retake || e.downcast_ref::<jar::Unwelcomed>().is_some() {
         jar::Lost::Gone
     } else {
         jar::Lost::Unstarted

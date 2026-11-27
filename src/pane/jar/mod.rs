@@ -716,6 +716,25 @@ fn jar_name(command: &str, shell: &str) -> String {
     }
 }
 
+/// A new jar that didn't welcome spyc within its hold (C11): spyc ends it,
+/// and with it any program it had started, so its tab reads `[jar lost]`,
+/// never that nothing was started.
+#[derive(Debug)]
+pub struct Unwelcomed(pub Duration);
+
+impl std::fmt::Display for Unwelcomed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the tab's jar didn't welcome spyc within {} s, so spyc ended it, and any program it \
+             had started",
+            self.0.as_secs()
+        )
+    }
+}
+
+impl std::error::Error for Unwelcomed {}
+
 /// The new jar's welcome, or why there is none: it ended first, or didn't
 /// answer within `wait`, the time it holds its program.
 fn answer(
@@ -743,6 +762,12 @@ fn answer(
                     return Err(e.context(format!("start a jar at {}", socket.display())));
                 }
                 if Instant::now() >= until {
+                    // A jar that holds its socket may have taken a hello and
+                    // started its program (C11); one that never did started
+                    // nothing.
+                    if socket_state(socket) == SocketState::Live {
+                        return Err(e.context(Unwelcomed(wait)));
+                    }
                     return Err(e.context(format!(
                         "the tab's jar didn't answer within {} s",
                         wait.as_secs()
