@@ -67,10 +67,12 @@ fn typed(app: &mut App, c: char) {
     taken(app, c);
 }
 
-/// `c`, read by the input reader earlier, taken by the loop now.
+/// `c`, read by the input reader earlier, taken by the loop now, and what
+/// it asks for run as the loop's executor runs it.
 fn taken(app: &mut App, c: char) {
     app.runtime.inputs_handled += 1;
-    app.handle_key(key(c)).unwrap();
+    let fx = app.handle_key(key(c)).unwrap();
+    run(app, fx);
 }
 
 fn running(pid: i32) -> bool {
@@ -152,7 +154,6 @@ fn run(app: &mut App, fx: Vec<Effect>) {
 /// C13: the answer that ends jars no spyc owns is work for the executor, an
 /// effect, never OS work in the key handler.
 #[test]
-#[ignore = "red until #1444 (C13): fix/jar-answers-1444"]
 fn ending_jars_no_spyc_owns_is_an_effect() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -167,7 +168,10 @@ fn ending_jars_no_spyc_owns_is_an_effect() {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         app.runtime.inputs_handled += 1;
         let fx = app.handle_key(key('Y')).unwrap();
-        assert!(!fx.is_empty(), "the handler ended the jars itself");
+        assert!(
+            matches!(fx.as_slice(), [Effect::DiscardOrphanJars { sockets }] if sockets == std::slice::from_ref(&socket)),
+            "the handler ended the jars itself"
+        );
         assert!(running(program), "nothing ended before the executor ran");
         run(&mut app, fx);
         eventually("the jar and its program ended", || {
@@ -179,7 +183,6 @@ fn ending_jars_no_spyc_owns_is_an_effect() {
 /// C11: a discard that fails says why: here the jar's token has gone, so
 /// this spyc can't end it, and the jar runs on.
 #[test]
-#[ignore = "red until #1444 (C11): fix/jar-answers-1444"]
 fn a_discard_that_fails_says_why() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

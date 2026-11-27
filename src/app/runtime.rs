@@ -314,6 +314,8 @@ pub(super) struct Runtime {
     pub(super) orphan_jars: super::orphan_jars::OrphanJars,
     /// Where that look's finds land.
     pub(super) orphan_results: Landing<Vec<crate::pane::jar::orphans::Orphan>>,
+    /// Why each jar a discard of jars no spyc owns couldn't end didn't.
+    pub(super) orphan_discards: Landing<Vec<String>>,
     /// This session's upgrades of its jars (`app::jar_upgrades`).
     pub(super) jar_upgrades: super::jar_upgrades::JarUpgrades,
     /// What each look at a tab's jar came to: the tab's id and label too.
@@ -489,6 +491,7 @@ impl Runtime {
             capture_start_seq: 0,
             orphan_jars: super::orphan_jars::OrphanJars::default(),
             orphan_results: Landing::default(),
+            orphan_discards: Landing::default(),
             jar_upgrades: super::jar_upgrades::JarUpgrades::default(),
             jar_upgrade_results: Landing::default(),
             moved_starts: Landing::default(),
