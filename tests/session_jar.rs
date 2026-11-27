@@ -773,6 +773,12 @@ fn each_terminal_that_attaches_to_spycs_own_jar_is_set_up_probed_and_drawn_on() 
         );
     }
     first.close();
+    // Spyc says the terminal has gone once it knows: what it drew until then
+    // went to that terminal, and the offset below is after all of it.
+    let log = dirs.state.join(format!("spyc/events/{NAME}.log"));
+    eventually("spyc notes the first terminal gone", || {
+        std::fs::read_to_string(&log).is_ok_and(|l| l.contains("terminal detached"))
+    });
 
     // With no terminal attached, spyc has something new to show and draws
     // none of it: what it printed meanwhile is sent to the next terminal,
