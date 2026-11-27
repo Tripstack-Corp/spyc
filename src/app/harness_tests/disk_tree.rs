@@ -55,6 +55,30 @@ fn shown(app: &App) -> (String, String) {
     (pager.title.clone(), text)
 }
 
+/// Whether `line` is the tree's row for the entry `name` (`a/`, `top.txt`),
+/// closed (`a/ ▸`) or not: the name on the row's branches. The tree's own
+/// row names its whole path, which holds whatever the temporary directory is
+/// called, so a name is matched only where a branch leads to it.
+fn is_entry(line: &str, name: &str) -> bool {
+    line.ends_with(&format!("─ {name}")) || line.ends_with(&format!("─ {name} ▸"))
+}
+
+/// Where the row for `name` is in `text`, if the tree shows it.
+fn entry_at(text: &str, name: &str) -> Option<usize> {
+    text.lines().position(|line| is_entry(line, name))
+}
+
+/// Whether the tree shows `name`, as a closed directory when `closed`.
+fn shows(text: &str, name: &str, closed: bool) -> bool {
+    text.lines().any(|line| {
+        if closed {
+            line.ends_with(&format!("─ {name} ▸"))
+        } else {
+            is_entry(line, name)
+        }
+    })
+}
+
 fn fixture(root: &Path) {
     std::fs::create_dir_all(root.join("a/b/c")).unwrap();
     std::fs::write(root.join("a/b/c/deep.bin"), vec![1u8; 64 * 1024]).unwrap();
@@ -86,11 +110,17 @@ fn l_on_a_directory_shows_its_tree_and_z_keys_open_and_close_it() {
     );
     assert!(title.contains("3 files"), "{title}");
     assert!(title.contains("depth 2"), "{title}");
-    assert!(text.contains("a/") && text.contains("b/ ▸"), "{text}");
-    // Names on the tree's branches: the root's temporary path can hold "b/" or "c/".
-    assert!(!text.contains("─ c/"), "depth 2 leaves b closed:\n{text}");
     assert!(
-        text.find("a/") < text.find("top.txt"),
+        shows(&text, "a/", false) && shows(&text, "b/", true),
+        "{text}"
+    );
+    assert!(
+        !shows(&text, "c/", false),
+        "depth 2 leaves b closed:\n{text}"
+    );
+    let (a, top) = (entry_at(&text, "a/"), entry_at(&text, "top.txt"));
+    assert!(
+        a.is_some() && top.is_some() && a < top,
         "largest first:\n{text}"
     );
 
@@ -98,18 +128,18 @@ fn l_on_a_directory_shows_its_tree_and_z_keys_open_and_close_it() {
     let (title, text) = shown(&app);
     assert!(title.contains("depth 3"), "{title}");
     assert!(
-        text.contains("─ c/") && !text.contains("deep.bin"),
+        shows(&text, "c/", false) && !shows(&text, "deep.bin", false),
         "{text}"
     );
 
     press(&mut app, "zR");
     let (title, text) = shown(&app);
     assert!(title.contains("every level"), "{title}");
-    assert!(text.contains("deep.bin"), "{text}");
+    assert!(shows(&text, "deep.bin", false), "{text}");
 
     // A level closing over the row at the top of the view leaves its
     // directory there.
-    let deep = text.lines().position(|l| l.contains("deep.bin")).unwrap();
+    let deep = entry_at(&text, "deep.bin").unwrap();
     let pager = app.view.project_mut().pager.as_mut().unwrap();
     pager.last_viewport_h.set(2);
     pager.scroll = deep;
@@ -117,25 +147,31 @@ fn l_on_a_directory_shows_its_tree_and_z_keys_open_and_close_it() {
     let (_, text) = shown(&app);
     let pager = app.view.project().pager.as_ref().unwrap();
     assert!(
-        text.lines().nth(pager.scroll).unwrap().contains("─ c/"),
+        is_entry(text.lines().nth(pager.scroll).unwrap(), "c/"),
         "c takes deep.bin's place at the top:\n{text}"
     );
 
     press(&mut app, "zM");
     let (_, text) = shown(&app);
-    assert!(text.contains("a/ ▸") && !text.contains("─ b/"), "{text}");
+    assert!(
+        shows(&text, "a/", true) && !shows(&text, "b/", false),
+        "{text}"
+    );
 
     // `za` opens the directory at the top of a view too short to hold it all.
-    let line = text.lines().position(|l| l.contains("a/ ▸")).unwrap();
+    let line = entry_at(&text, "a/").unwrap();
     let pager = app.view.project_mut().pager.as_mut().unwrap();
     pager.last_viewport_h.set(2);
     pager.scroll = line;
     press(&mut app, "za");
     let (_, text) = shown(&app);
-    assert!(text.contains("b/ ▸") && text.contains("near.txt"), "{text}");
+    assert!(
+        shows(&text, "b/", true) && shows(&text, "near.txt", false),
+        "{text}"
+    );
     let pager = app.view.project().pager.as_ref().unwrap();
     assert!(
-        text.lines().nth(pager.scroll).unwrap().contains("a/"),
+        is_entry(text.lines().nth(pager.scroll).unwrap(), "a/"),
         "a stays at the top of the view"
     );
 }
