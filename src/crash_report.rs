@@ -494,6 +494,48 @@ mod tests {
         );
     }
 
+    /// A second panic within the same second, a `Drop` panicking as the
+    /// first unwinds, writes a report of its own: it never overwrites one
+    /// already there. Reports are planted under every name the next few
+    /// seconds would give this process, and each keeps what it held.
+    #[test]
+    #[ignore = "red until G8e (#1448), fix/crash-report-kept-1448"]
+    fn a_report_never_overwrites_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let dir = tmp.path().join("crash");
+            std::fs::create_dir_all(&dir).unwrap();
+            let now = jiff::Timestamp::now();
+            let planted: Vec<_> = (0..3)
+                .map(|s| {
+                    let stamp = (now + jiff::SignedDuration::from_secs(s))
+                        .to_zoned(jiff::tz::TimeZone::UTC)
+                        .strftime("%Y%m%dT%H%M%SZ")
+                        .to_string();
+                    let path = dir.join(format!("{stamp}-{}.txt", std::process::id()));
+                    std::fs::write(&path, "the first report").unwrap();
+                    path
+                })
+                .collect();
+            let written = write_report(&snapshot()).expect("a report");
+            for path in &planted {
+                assert_eq!(
+                    std::fs::read_to_string(path).unwrap(),
+                    "the first report",
+                    "{} was overwritten",
+                    path.display()
+                );
+            }
+            assert!(
+                std::fs::read_to_string(&written)
+                    .unwrap()
+                    .contains("spyc crash report"),
+                "{}",
+                written.display()
+            );
+        });
+    }
+
     /// However long a terminal's variables, the link is made, and fits.
     #[test]
     fn the_link_is_made_whatever_the_terminal_says() {
