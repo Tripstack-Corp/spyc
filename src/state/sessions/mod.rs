@@ -323,25 +323,64 @@ fn prune_old(dir: &std::path::Path, just_saved: &std::path::Path) {
             (e.path(), saved)
         })
         .collect();
-    for path in prune_victims(files, just_saved, MAX_SESSIONS) {
+    for path in prune_sparing(files, just_saved, MAX_SESSIONS, saved_by_a_running_spyc) {
         let _ = std::fs::remove_file(path);
     }
 }
 
+/// [`prune_sparing`], sparing none.
+#[cfg(test)]
+fn prune_victims(
+    files: Vec<(PathBuf, std::time::SystemTime)>,
+    keep: &std::path::Path,
+    max: usize,
+) -> Vec<PathBuf> {
+    prune_sparing(files, keep, max, |_| false)
+}
+
 /// The session files to delete to get back down to `max`: the least recently
-/// written, and never `keep`, the file the current save just wrote.
+/// written, never `keep`, the file the current save just wrote, and none
+/// `spared` says so of: a session whose spyc runs keeps its file however long
+/// it has sat idle (H8 of the 3.0 review). The directory holds more than
+/// `max` only while more than that many are spared. `spared` is asked only
+/// of a file that would go.
 ///
 /// SPYC-TRAP(session-prune-by-last-save): rank by write time, never by name.
-fn prune_victims(
+fn prune_sparing(
     mut files: Vec<(PathBuf, std::time::SystemTime)>,
     keep: &std::path::Path,
     max: usize,
+    spared: impl Fn(&std::path::Path) -> bool,
 ) -> Vec<PathBuf> {
     let excess = files.len().saturating_sub(max);
     files.retain(|(path, _)| path != keep);
     files.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    files.truncate(excess);
-    files.into_iter().map(|(path, _)| path).collect()
+    files
+        .into_iter()
+        .map(|(path, _)| path)
+        .filter(|path| !spared(path))
+        .take(excess)
+        .collect()
+}
+
+/// Whether the session file at `path` was saved by a spyc that still runs.
+/// Its `pid` and `process_started` are read on their own, so a file in a
+/// form this build can't read whole is spared too while its spyc runs.
+fn saved_by_a_running_spyc(path: &std::path::Path) -> bool {
+    let Some(json) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    else {
+        return false;
+    };
+    let pid = json
+        .get("pid")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|p| u32::try_from(p).ok());
+    let started = json
+        .get("process_started")
+        .and_then(serde_json::Value::as_u64);
+    manifest::another_spyc_runs(pid, started)
 }
 
 /// Claude session info returned by `find_claude_sessions`.

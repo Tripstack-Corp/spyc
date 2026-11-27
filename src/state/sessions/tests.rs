@@ -658,7 +658,6 @@ fn pruning_keeps_the_session_just_saved_and_drops_the_least_recently_saved() {
 /// recently written file, and twenty newer saves by other spycs leave it;
 /// once its spyc has gone, it is the restore point `spyc -r` finds.
 #[test]
-#[ignore = "red until #1441 and fix/session-prune-1441"]
 fn a_running_sessions_file_outlives_any_number_of_newer_saves() {
     let tmp = tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {

@@ -134,6 +134,18 @@ impl SavedProject {
     }
 }
 
+/// Whether the spyc that saved a session as `pid`, started at `started`, is
+/// still running and isn't this one: [`Manifest::running`], and the prune's
+/// test of a file it may not be able to read whole.
+pub fn another_spyc_runs(pid: Option<u32>, started: Option<u64>) -> bool {
+    let (Some(pid), Some(started)) = (pid, started) else {
+        return false;
+    };
+    pid != std::process::id()
+        && crate::proc_group::started_epoch_secs(pid)
+            .is_some_and(|now| now.abs_diff(started) <= START_SLACK_SECS)
+}
+
 impl Manifest {
     /// The project to restore: the one the user was in, else the first.
     pub fn active(&self) -> Option<&SavedProject> {
@@ -148,12 +160,7 @@ impl Manifest {
     /// asks, so the start time has to match too. This spyc's own file isn't
     /// another's.
     pub fn running(&self) -> bool {
-        let (Some(pid), Some(started)) = (self.pid, self.process_started) else {
-            return false;
-        };
-        pid != std::process::id()
-            && crate::proc_group::started_epoch_secs(pid)
-                .is_some_and(|now| now.abs_diff(started) <= START_SLACK_SECS)
+        another_spyc_runs(self.pid, self.process_started)
     }
 
     fn from_v1(v1: ManifestV1) -> Self {

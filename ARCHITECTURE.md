@@ -2328,9 +2328,18 @@ filename therefore says nothing about recency: a session restored every day has
 the lowest name in the directory while being the one saved most recently.
 Ranking the prune by name deleted that file in the same call that wrote it,
 whenever the directory already held `MAX_SESSIONS` newer-named files. Nothing
-reported it, and the quit summary still said "session saved". `prune_victims`
+reported it, and the quit summary still said "session saved". `prune_sparing`
 ranks by file write time instead, and never selects the file the current save
 just wrote, whatever its timestamp says.
+
+Nor does it select a file whose spyc still runs (`another_spyc_runs`, on the
+file's `pid` and `process_started` read on their own, so a form this build
+can't read whole is spared too). The autosave writes only on a change, so a
+detached session left idle is the least recently written file, and any
+other spyc's save deleted it while its spyc ran: `:attach tab` then said the
+session hadn't saved yet, a crash left `spyc -r` nothing to restore, and
+`Held::by_running` couldn't see its conversations. While more than
+`MAX_SESSIONS` spycs run, the directory holds one file for each.
 
 The quit save skips a session with nothing to restore — no tabs, split or scope
 claims — unless a file already exists under its id. Each file holds one of the
