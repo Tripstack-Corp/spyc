@@ -81,8 +81,8 @@ mod musl {
     /// The evidence, not the protection: a pass is probabilistic. Without the
     /// fix, about 7 copies in 10 crash, so all 6 surviving is about 1 in 1,400,
     /// and a green run proves nothing about a broken tree. The guard
-    /// [`super::every_pty_command_is_built_and_spawned_one_at_a_time`] is what
-    /// holds the fix in place.
+    /// [`super::no_pty_start_looks_the_user_up_with_getpwuid`] is what holds
+    /// the fix in place.
     #[test]
     fn ptys_started_from_several_threads_without_a_shell_in_the_environment() {
         for round in 1..=ROUNDS {
@@ -129,24 +129,17 @@ fn names_a_pty_spawn(src: &str) -> bool {
         || src.matches(".spawn_command(").count() > src.matches("self.spawn_command(").count()
 }
 
-/// The body of the item that opens at the line holding `head`, up to the
-/// closing brace at the start of a line.
-fn item<'a>(src: &'a str, head: &str) -> Option<&'a str> {
-    let start = src.find(head)?;
-    let end = src[start..].find("\n}\n")?;
-    Some(&src[start..start + end])
-}
-
-/// #1325's sites, all of them: portable-pty's `CommandBuilder` is built, and
-/// `spawn_command` called, only inside `pty_host::spawn_on`, after it takes
-/// its lock. Found by `rg -n 'CommandBuilder|\.spawn_command\(' src`, production
-/// halves only. Fails closed: the scan must read the code and find the
-/// function and its lock.
+/// #1325's sites, all of them: no production code builds portable-pty's
+/// `CommandBuilder` or calls its `spawn_command`, which look a missing
+/// `SHELL` or `HOME` up with `getpwuid`. A pane's PTY starts in
+/// `native_pty`, which reads the password database with `getpwuid_r`.
+/// Found by `rg -n 'CommandBuilder|\.spawn_command\(' src`, production
+/// halves only. Fails closed: the scan must read the code.
 #[test]
-fn every_pty_command_is_built_and_spawned_one_at_a_time() {
+fn no_pty_start_looks_the_user_up_with_getpwuid() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut dirs = vec![root.join("src")];
-    let (mut scanned, mut elsewhere) = (0, Vec::new());
+    let (mut scanned, mut found) = (0, Vec::new());
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
@@ -164,12 +157,9 @@ fn every_pty_command_is_built_and_spawned_one_at_a_time() {
                 continue;
             }
             scanned += 1;
-            if path.ends_with("src/pane/pty_host.rs") {
-                continue;
-            }
             let src = code(&std::fs::read_to_string(&path).unwrap());
             if names_a_pty_spawn(&src) {
-                elsewhere.push(path.strip_prefix(root).unwrap().display().to_string());
+                found.push(path.strip_prefix(root).unwrap().display().to_string());
             }
         }
     }
@@ -178,30 +168,12 @@ fn every_pty_command_is_built_and_spawned_one_at_a_time() {
         "premise: the scan reads the code ({scanned} files)"
     );
     assert!(
-        elsewhere.is_empty(),
-        "a PTY command built or spawned outside pty_host::spawn_on: {elsewhere:?}"
+        found.is_empty(),
+        "portable-pty's command, which calls getpwuid, in production: {found:?}"
     );
-    let host = code(&std::fs::read_to_string(root.join("src/pane/pty_host.rs")).unwrap());
-    let spawn_on = item(&host, "fn spawn_on(").expect("premise: pty_host::spawn_on is there");
-    let lock = spawn_on
-        .find("PASSWD.lock()")
-        .expect("spawn_on takes its lock");
-    let first = ["CommandBuilder::", ".spawn_command("]
-        .iter()
-        .filter_map(|s| spawn_on.find(s))
-        .min()
-        .expect("premise: spawn_on builds and spawns the command");
+    let native = code(&std::fs::read_to_string(root.join("src/pane/native_pty.rs")).unwrap());
     assert!(
-        lock < first,
-        "spawn_on takes its lock before it builds: {spawn_on}"
-    );
-    let outside = host.replacen(spawn_on, "", 1);
-    let named: Vec<&str> = outside
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("use ") && names_a_pty_spawn(l))
-        .collect();
-    assert!(
-        named.is_empty(),
-        "pty_host builds or spawns a command outside spawn_on: {named:?}"
+        native.contains("uzers::get_user_by_uid"),
+        "premise: native_pty reads the password database through uzers (getpwuid_r)"
     );
 }

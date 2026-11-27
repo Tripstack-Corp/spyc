@@ -139,7 +139,6 @@ fn children_started_at_each_allocation_of_a_pty_start() {
 /// #1334: a child started at any moment of a pane's PTY start, by another
 /// thread in spyc, gets no descriptor of that PTY.
 #[test]
-#[ignore = "red until #1334 (fix/pty-cloexec-1334)"]
 fn a_child_started_while_a_pty_opens_gets_none_of_it() {
     let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
         .args([

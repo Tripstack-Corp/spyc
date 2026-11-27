@@ -20,10 +20,10 @@
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use portable_pty::{CommandBuilder, MasterPty, PtySize, SlavePty, native_pty_system};
+use portable_pty::{MasterPty, PtySize};
 use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
@@ -503,7 +503,7 @@ impl PtyHost {
     /// no-op SIGINT handler means only `kill -9` recovers). So bound it:
     /// poll briefly for the common just-exited race, then SIGKILL the
     /// process group and reap — mirroring [`Self::shutdown`]'s escalation.
-    /// The kill targets the pgid portable_pty `setsid`'d at spawn, so it
+    /// The kill targets the pgid the start `setsid`'d (`native_pty`), so it
     /// reaches an `exec`'d server (same PID) too.
     pub fn reap_exit(&mut self) -> ExitOutcome {
         if let Some(status) = self.exit_status.take() {
@@ -673,7 +673,7 @@ impl PtyHost {
     /// to `grace` for voluntary exit, then SIGKILL the group and
     /// reap. Mirrors `Pane::shutdown` from before the refactor —
     /// the negative-pid signal reaches grandchildren too
-    /// (portable_pty calls `setsid`, so child PID == process-group
+    /// (the start calls `setsid`, so child PID == process-group
     /// leader on Unix).
     pub fn shutdown(&mut self, grace: std::time::Duration) {
         self.shutdown_reporting(grace, || {});
@@ -761,7 +761,7 @@ impl Drop for PtyHost {
 }
 
 /// `kill(-pid, sig)` — send a signal to the process group leadered by
-/// `pid`. portable-pty calls `setsid` on spawn, so child PID == group
+/// `pid`. The start calls `setsid` (`native_pty`), so child PID == group
 /// leader; sending to `-pid` reaches grandchildren too. Errors are
 /// swallowed (matches the old `libc::kill` call which dropped the
 /// return value); failure modes are "already-gone" and we don't care.
@@ -847,7 +847,7 @@ fn spawn_native(
     argv: &[String],
     env: &[(String, String)],
 ) -> anyhow::Result<Spawned> {
-    let pair = native_pty_system().openpty(PtySize {
+    let (master, slave) = super::native_pty::open(PtySize {
         rows: spec.rows,
         cols: spec.cols,
         pixel_width: 0,
@@ -855,34 +855,13 @@ fn spawn_native(
     })?;
     // Start the writer before spawning the child, so a failed worker spawn
     // cannot strand a running child. No child input exists at this point.
-    let reader = pair.master.try_clone_reader()?;
-    let input = InputWriter::new(pair.master.take_writer()?)?;
-    let child = spawn_on(&*pair.slave, spec.cwd, argv, env)?;
+    let reader = master.try_clone_reader()?;
+    let input = InputWriter::new(master.take_writer()?)?;
+    let child = super::native_pty::spawn(&slave, spec.cwd, argv, env)?;
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
-    drop(pair.slave);
-    Ok((pair.master, reader, input, child))
-}
-
-/// Spawn `argv` on `slave`, one start at a time. portable-pty looks a
-/// missing `SHELL` or `HOME` up with `getpwuid` as it builds the command
-/// and again as it spawns it, and musl's `getpwuid` shares one buffer
-/// between its callers: starts on several threads at once crashed spyc
-/// (#1325).
-fn spawn_on(
-    slave: &dyn SlavePty,
-    cwd: &Path,
-    argv: &[String],
-    env: &[(String, String)],
-) -> anyhow::Result<Box<dyn portable_pty::Child + Send + Sync>> {
-    static PASSWD: Mutex<()> = Mutex::new(());
-    let _one = PASSWD.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
-    cmd.cwd(cwd);
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    slave.spawn_command(cmd)
+    drop(slave);
+    Ok((Box::new(master), reader, input, Box::new(child)))
 }
 
 /// Reader thread: pump bytes from the pty master into the channel

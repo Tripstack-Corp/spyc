@@ -32,6 +32,7 @@ pub mod jar;
 mod kitty;
 mod launch;
 pub mod launch_env;
+mod native_pty;
 pub mod pty_host;
 
 /// The engine `Pane` runs.

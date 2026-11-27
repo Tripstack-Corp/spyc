@@ -381,19 +381,12 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 8] = [
+        const EXCEPTIONS: [(&str, usize, &str); 7] = [
             (
                 "src/clipboard.rs",
                 3,
                 "the clipboard helpers' three pipes (paste's stdout and stderr, copy's \
                  stdin): filed as #1323",
-            ),
-            (
-                "src/pane/pty_host.rs",
-                1,
-                "the pane's PTY: portable-pty opens it and marks it close-on-exec after, \
-                 the same race, so a child another thread spawns then can keep the \
-                 program's terminal open after it ends: filed as #1334",
             ),
             (
                 "src/agent/tail/native.rs",
@@ -411,7 +404,11 @@ mod checks {
                 "crates/spyc-jar/src/upgrade.rs",
                 2,
                 "the jar's handover, slice C's: the blob's pipe, its helper and its one \
-                 call (made, then marked close-on-exec: the same race, filed as #1334)",
+                 call. Made, then marked close-on-exec, but no other thread of the jar \
+                 starts a process then: an upgrade runs only once the program has \
+                 started, the program starts once, and the upgrade's own thread starts \
+                 the rest (#1334; the jar's spawns are pinned by \
+                 `the_jar_starts_processes_only_where_an_upgrade_expects`)",
             ),
             (
                 "crates/spyc-jar/src/validation.rs",
@@ -473,6 +470,56 @@ mod checks {
         assert_eq!(
             found, allowed,
             "a pipe a reader waits on the end of, beside spawns on other threads: use a file"
+        );
+    }
+
+    /// Where the jar starts a process, file by file: the program (`pty.rs`:
+    /// its start, and `pty-child`'s `exec`), the validator (`validation.rs`),
+    /// and the upgrade's holder and `exec` (`upgrade.rs`). The upgrade's blob
+    /// pipe is made, then marked close-on-exec, on the upgrade's own thread,
+    /// and is safe only while no other thread of the jar starts a process
+    /// then: the program starts once, before any upgrade may run, and the
+    /// validator and holder start on the upgrade's thread (#1334). A new
+    /// place the jar starts a process fails here, to be read against that.
+    /// Found by `rg -n 'Command::new' crates/spyc-jar/src`, production halves
+    /// only. Fails closed: it must find the jar's code and each site.
+    #[test]
+    fn the_jar_starts_processes_only_where_an_upgrade_expects() {
+        const SITES: [(&str, usize); 3] = [("pty.rs", 2), ("upgrade.rs", 2), ("validation.rs", 1)];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+        let mut dirs = vec![root.clone()];
+        let (mut scanned, mut found) = (0, std::collections::BTreeMap::new());
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|x| x != "rs") {
+                    continue;
+                }
+                scanned += 1;
+                let src =
+                    crate::guard_support::production_half(&std::fs::read_to_string(&path).unwrap());
+                let n = src.matches("Command::new(").count();
+                if n > 0 {
+                    let rel = path.strip_prefix(&root).unwrap().display().to_string();
+                    found.insert(rel, n);
+                }
+            }
+        }
+        assert!(
+            scanned > 10,
+            "premise: the scan reads the jar ({scanned} files)"
+        );
+        let expected: std::collections::BTreeMap<String, usize> = SITES
+            .iter()
+            .map(|(file, n)| ((*file).to_string(), *n))
+            .collect();
+        assert_eq!(
+            found, expected,
+            "the jar starts a process somewhere new: is the upgrade's pipe still safe?"
         );
     }
 
