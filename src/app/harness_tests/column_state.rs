@@ -194,3 +194,106 @@ fn a_project_restored_out_of_view_gets_its_column_back() {
         assert_eq!(filter.as_deref(), Some("*.txt"));
     });
 }
+
+/// `dir` as a repository with `tree`'s files committed, and `right/w.txt`
+/// committed too.
+fn repository(dir: &std::path::Path) -> std::path::PathBuf {
+    let right = tree(dir);
+    std::fs::write(right.join("w.txt"), "w").unwrap();
+    crate::git::test_support::run_git(dir, &["init"]);
+    crate::git::test_support::run_git(dir, &["add", "."]);
+    crate::git::test_support::run_git(dir, &["commit", "-m", "c1"]);
+    right
+}
+
+/// Column `side`'s git walk, landed as the off-thread worker lands one.
+fn land_walk(app: &mut App, side: Side) {
+    use crate::app::state::GitWorkerResult;
+    let root = app
+        .state
+        .col(side)
+        .git_cache
+        .current_repo_root
+        .clone()
+        .expect("the column is in the repository");
+    let (entries, index_mtime, head_mtime) = crate::git::status::repo_status_stable(&root);
+    let generation = app.state.col(side).git_cache.git_generation;
+    let project = app.state.active;
+    app.apply_git_worker_result(GitWorkerResult {
+        generation,
+        repo_root: root,
+        project,
+        side,
+        entries,
+        index_mtime,
+        head_mtime,
+    });
+}
+
+/// G6 of the 3.0 review (#1436): column `b` under `=git` lists nothing until
+/// its first git walk lands off the loop, so its saved file can't be found at
+/// the restore; once the walk lands, the cursor is on it, not on the first
+/// changed file.
+#[test]
+#[ignore = "red until #1436 and fix/restored-cursor-1436"]
+fn a_restored_cursor_finds_its_file_once_the_git_walk_lands() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        std::fs::create_dir(&dir).unwrap();
+        let right = repository(&dir);
+        for name in ["x.txt", "y.txt"] {
+            std::fs::write(right.join(name), "changed").unwrap();
+        }
+        let mut before = App::test_app(dir.clone());
+        before.open_second_commander_at(&right);
+        before.state.col_mut(Side::Right).temp_filter = Some("git".into());
+        before.state.rebuild_rows_for(Side::Right);
+        cursor_on(&mut before, Side::Right, "y.txt");
+        let saved = before.build_manifest();
+
+        let mut app = App::test_app(dir);
+        app.wire_git_worker();
+        let _effects = app.restore_session(&saved);
+        assert!(
+            app.state.col(Side::Right).rows.is_empty(),
+            "premise: under `=git`, column b lists nothing before its walk"
+        );
+        land_walk(&mut app, Side::Right);
+        assert_eq!(under_cursor(&app, Side::Right), "y.txt");
+    });
+}
+
+/// G6 (#1436): a rebuild that lists a row above the restored cursor's file,
+/// as a git walk landing with a deleted file's row does, leaves the cursor on
+/// its file.
+#[test]
+#[ignore = "red until #1436 and fix/restored-cursor-1436"]
+fn a_rebuild_never_moves_a_restored_cursor_off_its_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        std::fs::create_dir(&dir).unwrap();
+        let right = repository(&dir);
+        std::fs::remove_file(right.join("w.txt")).unwrap();
+        let mut before = App::test_app(dir.clone());
+        before.open_second_commander_at(&right);
+        cursor_on(&mut before, Side::Right, "y.txt");
+        let saved = before.build_manifest();
+
+        let mut app = App::test_app(dir);
+        app.wire_git_worker();
+        let _effects = app.restore_session(&saved);
+        assert_eq!(
+            under_cursor(&app, Side::Right),
+            "y.txt",
+            "premise: the restore put the cursor on its file"
+        );
+        land_walk(&mut app, Side::Right);
+        assert!(
+            app.state.col(Side::Right).rows.iter().any(|r| r.deleted),
+            "premise: the walk listed the deleted file's row"
+        );
+        assert_eq!(under_cursor(&app, Side::Right), "y.txt");
+    });
+}
