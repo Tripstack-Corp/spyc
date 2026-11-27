@@ -2,7 +2,167 @@
 //! A2): the guard that keeps the holder's busy status apart from every
 //! other exit of `spyc-jar`.
 
+use std::collections::HashSet;
 use std::path::Path;
+
+use syn::visit::Visit;
+
+use spyc_jar::cli::WIRE_NOT_SERVED;
+use spyc_jar::upgrade::HOLDER_BUSY;
+
+/// What a file's `use` items call `std::process` and its `exit`.
+#[derive(Default)]
+struct Names {
+    process: HashSet<String>,
+    exit: HashSet<String>,
+}
+
+impl Names {
+    fn uses(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree) {
+        match tree {
+            syn::UseTree::Path(p) => {
+                prefix.push(p.ident.to_string());
+                self.uses(prefix, &p.tree);
+                prefix.pop();
+            }
+            syn::UseTree::Name(n) => self.name(prefix, &n.ident, &n.ident),
+            syn::UseTree::Rename(r) => self.name(prefix, &r.ident, &r.rename),
+            syn::UseTree::Group(g) => {
+                for t in &g.items {
+                    self.uses(prefix, t);
+                }
+            }
+            syn::UseTree::Glob(_) => {
+                if prefix.last().is_some_and(|l| l == "process") {
+                    self.exit.insert("exit".into());
+                }
+            }
+        }
+    }
+
+    fn name(&mut self, prefix: &[String], ident: &syn::Ident, called: &syn::Ident) {
+        let last = prefix.last().map(String::as_str);
+        if ident == "process" || (ident == "self" && last == Some("process")) {
+            self.process.insert(called.to_string());
+        }
+        if ident == "exit" && last == Some("process") {
+            self.exit.insert(called.to_string());
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Names {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.uses(&mut Vec::new(), &item.tree);
+    }
+}
+
+struct Scan {
+    file: String,
+    names: Names,
+    /// The function the visit is in.
+    function: Option<String>,
+    /// Each exit's status, or what it was given instead, and where.
+    exits: Vec<(Result<i32, String>, String)>,
+    holder: Vec<String>,
+    /// Where `jar::end::end` hands its `code` to `exit`.
+    helper: Vec<String>,
+}
+
+impl Scan {
+    fn is_exit(&self, path: &syn::Path) -> bool {
+        let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        match names.as_slice() {
+            [one] => self.names.exit.contains(one),
+            [.., module, last] => {
+                last == "exit" && (module == "process" || self.names.process.contains(module))
+            }
+            [] => false,
+        }
+    }
+
+    /// A call of `jar::end::end(socket, code)`, which exits with `code`.
+    fn is_end(path: &syn::Path) -> bool {
+        let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        names.ends_with(&["end".to_string(), "end".to_string()])
+    }
+
+    /// Whether `arg` is `end`'s own `code`, handed on to `exit`.
+    fn is_ends_code(&self, arg: Option<&syn::Expr>) -> bool {
+        self.file.ends_with("jar/end.rs")
+            && self.function.as_deref() == Some("end")
+            && matches!(arg, Some(syn::Expr::Path(a)) if a.path.is_ident("code"))
+    }
+
+    fn status(&mut self, arg: Option<&syn::Expr>, site: String) {
+        let status = match arg {
+            Some(syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Int(i),
+                ..
+            })) => i.base10_parse::<i32>().map_err(|e| e.to_string()),
+            Some(syn::Expr::Path(a)) => {
+                let last = a.path.segments.last().map(|s| s.ident.to_string());
+                match last.as_deref() {
+                    Some("HOLDER_BUSY") => {
+                        self.holder.push(site);
+                        return;
+                    }
+                    Some("WIRE_NOT_SERVED") => Ok(WIRE_NOT_SERVED),
+                    _ => Err(format!("a status named {}", last.unwrap_or_default())),
+                }
+            }
+            _ => Err("a status that is neither a literal nor a name".into()),
+        };
+        self.exits.push((status, site));
+    }
+}
+
+impl<'ast> Visit<'ast> for Scan {
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        let outer = self.function.replace(item.sig.ident.to_string());
+        syn::visit::visit_item_fn(self, item);
+        self.function = outer;
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(p) = &*call.func {
+            let line = p
+                .path
+                .segments
+                .first()
+                .map_or(0, |s| s.ident.span().start().line);
+            let site = format!("{}:{line}", self.file);
+            if self.is_exit(&p.path) {
+                if self.is_ends_code(call.args.first()) {
+                    self.helper.push(site);
+                } else {
+                    self.status(call.args.first(), site);
+                }
+            } else if Self::is_end(&p.path) {
+                self.status(call.args.iter().nth(1), site);
+            }
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+}
+
+/// `text`, the production half of `file`, as the guard reads it: each exit
+/// and each call of `jar::end::end`, with its status.
+fn scan(file: &str, text: &str) -> Scan {
+    let parsed = syn::parse_file(text).unwrap_or_else(|e| panic!("parsing {file}: {e}"));
+    let mut names = Names::default();
+    names.visit_file(&parsed);
+    let mut scan = Scan {
+        file: file.to_string(),
+        names,
+        function: None,
+        exits: Vec::new(),
+        holder: Vec::new(),
+        helper: Vec::new(),
+    };
+    scan.visit_file(&parsed);
+    scan
+}
 
 /// Each exit status the jar's binary gives means one thing (review finding
 /// A2): a jar reads a holder that exits [`spyc_jar::upgrade::HOLDER_BUSY`]
@@ -29,148 +189,6 @@ use std::path::Path;
 /// as an argument fails it.
 #[test]
 fn the_holders_busy_status_is_no_other_exit_of_the_jar() {
-    use std::collections::HashSet;
-    use syn::visit::Visit;
-
-    use spyc_jar::cli::WIRE_NOT_SERVED;
-    use spyc_jar::upgrade::HOLDER_BUSY;
-
-    /// What a file's `use` items call `std::process` and its `exit`.
-    #[derive(Default)]
-    struct Names {
-        process: HashSet<String>,
-        exit: HashSet<String>,
-    }
-
-    impl Names {
-        fn uses(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree) {
-            match tree {
-                syn::UseTree::Path(p) => {
-                    prefix.push(p.ident.to_string());
-                    self.uses(prefix, &p.tree);
-                    prefix.pop();
-                }
-                syn::UseTree::Name(n) => self.name(prefix, &n.ident, &n.ident),
-                syn::UseTree::Rename(r) => self.name(prefix, &r.ident, &r.rename),
-                syn::UseTree::Group(g) => {
-                    for t in &g.items {
-                        self.uses(prefix, t);
-                    }
-                }
-                syn::UseTree::Glob(_) => {
-                    if prefix.last().is_some_and(|l| l == "process") {
-                        self.exit.insert("exit".into());
-                    }
-                }
-            }
-        }
-
-        fn name(&mut self, prefix: &[String], ident: &syn::Ident, called: &syn::Ident) {
-            let last = prefix.last().map(String::as_str);
-            if ident == "process" || (ident == "self" && last == Some("process")) {
-                self.process.insert(called.to_string());
-            }
-            if ident == "exit" && last == Some("process") {
-                self.exit.insert(called.to_string());
-            }
-        }
-    }
-
-    impl<'ast> Visit<'ast> for Names {
-        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-            self.uses(&mut Vec::new(), &item.tree);
-        }
-    }
-
-    struct Scan {
-        file: String,
-        names: Names,
-        /// The function the visit is in.
-        function: Option<String>,
-        /// Each exit's status, or what it was given instead, and where.
-        exits: Vec<(Result<i32, String>, String)>,
-        holder: Vec<String>,
-        /// Where `jar::end::end` hands its `code` to `exit`.
-        helper: Vec<String>,
-    }
-
-    impl Scan {
-        fn is_exit(&self, path: &syn::Path) -> bool {
-            let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-            match names.as_slice() {
-                [one] => self.names.exit.contains(one),
-                [.., module, last] => {
-                    last == "exit" && (module == "process" || self.names.process.contains(module))
-                }
-                [] => false,
-            }
-        }
-
-        /// A call of `jar::end::end(socket, code)`, which exits with `code`.
-        fn is_end(path: &syn::Path) -> bool {
-            let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-            names.ends_with(&["end".to_string(), "end".to_string()])
-        }
-
-        /// Whether `arg` is `end`'s own `code`, handed on to `exit`.
-        fn is_ends_code(&self, arg: Option<&syn::Expr>) -> bool {
-            self.file.ends_with("jar/end.rs")
-                && self.function.as_deref() == Some("end")
-                && matches!(arg, Some(syn::Expr::Path(a)) if a.path.is_ident("code"))
-        }
-
-        fn status(&mut self, arg: Option<&syn::Expr>, site: String) {
-            let status = match arg {
-                Some(syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Int(i),
-                    ..
-                })) => i.base10_parse::<i32>().map_err(|e| e.to_string()),
-                Some(syn::Expr::Path(a)) => {
-                    let last = a.path.segments.last().map(|s| s.ident.to_string());
-                    match last.as_deref() {
-                        Some("HOLDER_BUSY") => {
-                            self.holder.push(site);
-                            return;
-                        }
-                        Some("WIRE_NOT_SERVED") => Ok(WIRE_NOT_SERVED),
-                        _ => Err(format!("a status named {}", last.unwrap_or_default())),
-                    }
-                }
-                _ => Err("a status that is neither a literal nor a name".into()),
-            };
-            self.exits.push((status, site));
-        }
-    }
-
-    impl<'ast> Visit<'ast> for Scan {
-        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-            let outer = self.function.replace(item.sig.ident.to_string());
-            syn::visit::visit_item_fn(self, item);
-            self.function = outer;
-        }
-
-        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-            if let syn::Expr::Path(p) = &*call.func {
-                let line = p
-                    .path
-                    .segments
-                    .first()
-                    .map_or(0, |s| s.ident.span().start().line);
-                let site = format!("{}:{line}", self.file);
-                if self.is_exit(&p.path) {
-                    if self.is_ends_code(call.args.first()) {
-                        self.helper.push(site);
-                    } else {
-                        self.status(call.args.first(), site);
-                    }
-                } else if Self::is_end(&p.path) {
-                    self.status(call.args.iter().nth(1), site);
-                }
-            }
-            syn::visit::visit_expr_call(self, call);
-        }
-    }
-
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = vec![root.join("src/bin/spyc-jar.rs")];
     let mut dirs = vec![root.join("crates/spyc-jar/src")];
@@ -194,19 +212,7 @@ fn the_holders_busy_status_is_no_other_exit_of_the_jar() {
     let mut unread = Vec::new();
     for path in &files {
         let text = crate::guard_support::production_half(&std::fs::read_to_string(path).unwrap());
-        let file =
-            syn::parse_file(&text).unwrap_or_else(|e| panic!("parsing {}: {e}", path.display()));
-        let mut names = Names::default();
-        names.visit_file(&file);
-        let mut scan = Scan {
-            file: path.display().to_string(),
-            names,
-            function: None,
-            exits: Vec::new(),
-            holder: Vec::new(),
-            helper: Vec::new(),
-        };
-        scan.visit_file(&file);
+        let scan = scan(&path.display().to_string(), &text);
         holder_sites.extend(scan.holder);
         helper_sites.extend(scan.helper);
         for (status, site) in scan.exits {
@@ -245,4 +251,50 @@ fn the_holders_busy_status_is_no_other_exit_of_the_jar() {
         same.is_empty(),
         "the holder's busy status {HOLDER_BUSY} is also given by: {same:?}"
     );
+}
+
+/// `jar::end::end` is read at each call, however a `use` names it; a
+/// function of the same name that isn't the jar's end is not (#1378).
+#[test]
+#[ignore = "red until #1378 and fix/exit-guard-alias-1378"]
+fn an_end_named_by_a_use_is_read_at_its_call() {
+    for src in [
+        "use super::end::end as finish; fn f(s: &Path) { finish(s, 71); }",
+        "use super::end::end; fn f(s: &Path) { end(s, 71); }",
+        "use crate::jar::end::{end}; fn f(s: &Path) { end(s, 71); }",
+        "use super::end::{self as gone, end as finish}; fn f(s: &Path) { finish(s, 71); }",
+        "use super::end::*; fn f(s: &Path) { end(s, 71); }",
+        "use super::end as gone; fn f(s: &Path) { gone::end(s, 71); }",
+        "use super::end::{self as gone}; fn f(s: &Path) { gone::end(s, 71); }",
+        "use super::end; fn f(s: &Path) { end::end(s, 71); }",
+    ] {
+        let read = scan("crates/spyc-jar/src/jar/x.rs", src);
+        let statuses: Vec<_> = read.exits.iter().map(|(s, _)| s.clone()).collect();
+        assert_eq!(statuses, vec![Ok(71)], "{src}");
+    }
+    let read = scan(
+        "crates/spyc-jar/src/held.rs",
+        "fn end(h: &H) {} fn f(h: &H) { end(h); }",
+    );
+    assert!(read.exits.is_empty(), "a function of its own called end");
+    // In the jar's own end.rs, its `end` is the jar's end.
+    let read = scan(
+        "crates/spyc-jar/src/jar/end.rs",
+        "pub fn end(s: &Path, code: i32) {} fn f(s: &Path) { end(s, 71); }",
+    );
+    let statuses: Vec<_> = read.exits.iter().map(|(s, _)| s.clone()).collect();
+    assert_eq!(statuses, vec![Ok(71)], "a bare end in the jar's end.rs");
+    // A call named `end` the guard can't place fails it, rather than pass
+    // unread.
+    for src in [
+        "fn f(s: &Path) { end(s, 71); }",
+        "use other::thing as gone; fn f(s: &Path) { gone::end(s, 71); }",
+    ] {
+        let read = scan("crates/spyc-jar/src/jar/x.rs", src);
+        assert!(
+            read.exits.iter().any(|(s, _)| s.is_err()),
+            "{src}: {:?}",
+            read.exits
+        );
+    }
 }
