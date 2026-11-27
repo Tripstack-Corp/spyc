@@ -61,6 +61,11 @@ impl Offsets {
         jumped
     }
 
+    /// The jar offset just past the last byte handed over.
+    pub fn reached(&mut self) -> u64 {
+        self.at(self.handed)
+    }
+
     /// The jar offset just past the last of the first `parsed` bytes handed
     /// over. `parsed` only grows, so the runs before it are dropped.
     pub fn at(&mut self, parsed: u64) -> u64 {
