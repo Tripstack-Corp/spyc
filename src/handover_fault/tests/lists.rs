@@ -211,12 +211,6 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "reads a pane's output for `J`",
     ),
     (
-        "src/app/orphan_jars.rs",
-        "handle_orphan_jars_discard_key",
-        true,
-        "ends jars no spyc owns and forgets their tokens, at the user's word on the orphan offer, which no handover step opens",
-    ),
-    (
         "src/app/pager_stream.rs",
         "spawn_pager_stream",
         false,

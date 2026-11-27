@@ -119,6 +119,7 @@ impl App {
         if self.apply_pane_starts()
             | self.apply_capture_starts()
             | self.apply_orphan_jars()
+            | self.apply_orphan_discards()
             | self.apply_jar_upgrades()
             | self.apply_moved_starts()
             | self.apply_handover_starts()
