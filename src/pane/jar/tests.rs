@@ -12,10 +12,10 @@ const WAIT: Duration = Duration::from_secs(5);
 /// A test's program is ended in order before the test does: a dropped
 /// pane's kill may not reach its jar before the test process exits, and a
 /// pane's jar waits for an owner for ever.
-const END: Duration = Duration::from_millis(500);
+pub(super) const END: Duration = Duration::from_millis(500);
 
 /// A directory under `/tmp` whose jars end with it.
-fn short_dir() -> test_dir::TestDir {
+pub(super) fn short_dir() -> test_dir::TestDir {
     test_dir::TestDir::new("jt")
 }
 
@@ -25,7 +25,7 @@ fn token_of(place: &Place, socket: &Path) -> PathBuf {
 }
 
 /// A place in `dir`, starting `binary`.
-fn place_in(dir: &Path, binary: PathBuf) -> Place {
+pub(super) fn place_in(dir: &Path, binary: PathBuf) -> Place {
     Place {
         binary,
         dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
@@ -155,7 +155,7 @@ fn read_bytes(host: &PtyHost, n: usize) -> Vec<u8> {
 }
 
 /// What the host hands its consumer, until it holds `needle`.
-fn read_until(host: &PtyHost, needle: &str) -> String {
+pub(super) fn read_until(host: &PtyHost, needle: &str) -> String {
     let rx = host.event_rx.as_ref().unwrap();
     let mut got = Vec::new();
     while !String::from_utf8_lossy(&got).contains(needle) {
@@ -608,7 +608,7 @@ fn a_binary_snapshot_carries_the_build_that_made_it() {
 
 /// The `spyc-jar` this build made: in the profile's directory, which holds
 /// the test binary at some depth.
-fn built_jar() -> PathBuf {
+pub(super) fn built_jar() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     warmed(
         exe.ancestors()
@@ -625,7 +625,7 @@ fn built_jar() -> PathBuf {
 }
 
 /// A tab's program on a PTY of the real jar's, as `PtyHost` spawns it.
-fn spawn_in(place: &Place, command: &str, cwd: &Path) -> anyhow::Result<PtyHost> {
+pub(super) fn spawn_in(place: &Place, command: &str, cwd: &Path) -> anyhow::Result<PtyHost> {
     spawn_named(place, "0123456789abcdef", command, cwd)
 }
 
