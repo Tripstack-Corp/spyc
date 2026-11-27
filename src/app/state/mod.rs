@@ -909,6 +909,7 @@ impl AppState {
             harpoon: None,
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
+            restored_cursor: None,
         };
         let pane = PaneLayout {
             pane_height_pct: 30,
