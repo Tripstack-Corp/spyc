@@ -8,19 +8,28 @@
 /// assignment word, a newline), is all rest: `("", command)`.
 pub fn split_assignments(command: &str) -> (&str, &str) {
     let start = program_start(command);
-    (command[..start].trim(), command[start..].trim())
+    (
+        command[..start].trim_matches(BLANKS),
+        command[start..].trim_matches(BLANKS),
+    )
 }
+
+/// What ends a shell word: a space or a tab. Other whitespace, a no-break
+/// space among it, is part of the word, as the shell reads it.
+const BLANKS: [char; 2] = [' ', '\t'];
 
 /// The word naming the program `command` runs, past any leading assignments.
 pub fn program_word(command: &str) -> Option<&str> {
-    command[program_start(command)..].split_whitespace().next()
+    command[program_start(command)..]
+        .split(BLANKS)
+        .find(|word| !word.is_empty())
 }
 
 /// Where `command`'s program word begins: past leading blanks and
 /// assignments, or past leading blanks alone when [`split_assignments`]
 /// would leave the command whole.
 pub fn program_start(command: &str) -> usize {
-    let past_blanks = |at: usize| command.len() - command[at..].trim_start().len();
+    let past_blanks = |at: usize| command.len() - command[at..].trim_start_matches(BLANKS).len();
     let first = past_blanks(0);
     let mut at = first;
     while at < command.len() {
@@ -76,7 +85,7 @@ fn word_end(s: &str, start: usize) -> Option<usize> {
             '(' | '{' if depth > 0 => depth += 1,
             ')' | '}' if depth > 0 => depth -= 1,
             '\n' | ';' | '&' | '|' | '<' | '>' | '(' | ')' if depth == 0 => return None,
-            c if c.is_whitespace() && depth == 0 => return Some(start + i),
+            c if BLANKS.contains(&c) && depth == 0 => return Some(start + i),
             _ => {}
         }
     }
@@ -117,7 +126,6 @@ mod tests {
     /// Only a space or a tab ends a shell word: a no-break space, which
     /// macOS's Option-Space types, is part of one, as the shell reads it.
     #[test]
-    #[ignore = "red until G8t (#1448), fix/assignment-blanks-1448"]
     fn a_no_break_space_is_part_of_a_word() {
         assert_eq!(
             split_assignments("FOO=a\u{a0}b claude"),
