@@ -409,3 +409,55 @@ fn ctrl_backslash_kills_a_job_that_ignores_hangup() {
         });
     });
 }
+
+/// #1424 (the owner's word: a capture's jar goes with the session's other
+/// jars): a `!` capture running in its jar when `^d` hands the session over
+/// is let go with the tabs' and tasks' jars, so the spyc in the session's
+/// jar takes it back as a background task. Ending this spyc doesn't end the
+/// capture's program, which a host still linked would signal on its way out.
+#[test]
+#[ignore = "red until #1424 and fix/capture-handover-1424"]
+fn a_capture_runs_on_in_its_jar_across_a_handover() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let started = dir.path().join("capture.pid");
+        app.start_capture(
+            &format!("echo $$ > '{}'; exec cat", started.display()),
+            "cap",
+            "cap",
+        );
+        land(&mut app);
+        let socket = app
+            .runtime
+            .pending_capture
+            .as_ref()
+            .and_then(|c| c.host.jar_socket())
+            .expect("the capture runs in a jar")
+            .to_path_buf();
+        let mut program = None;
+        eventually("the capture's program starts", || {
+            program = std::fs::read_to_string(&started)
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok());
+            program.is_some()
+        });
+        let program = program.unwrap();
+        app.state.session_name = Some("ANISE".into());
+        let saved = app
+            .save_released(crate::handover_fault::Point::DetachSaved)
+            .expect("the session saved");
+        app.runtime.released = true;
+        app.release_jars(saved, crate::handover_fault::Point::DetachReleased);
+        let place = app.runtime.jar_place.clone();
+        // This spyc ends, as `hand_over` returns and its process exits.
+        drop(app);
+        eventually("the capture's jar has no owner", || {
+            jar_says(&socket, "owner").is_some_and(|o| !o.starts_with("connected"))
+        });
+        let ran = rustix::process::Pid::from_raw(program)
+            .is_some_and(|p| rustix::process::test_kill_process(p).is_ok());
+        let _ = crate::pane::jar::orphans::discard(place, &socket);
+        assert!(ran, "the handover ended the capture's program");
+    });
+}

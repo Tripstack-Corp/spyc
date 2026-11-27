@@ -795,6 +795,10 @@ enum Runs {
     Tabs,
     /// A background task as well, in a jar of its own.
     Task,
+    /// A `!` capture as well, in a jar of its own, run in the foreground of
+    /// the session's spyc, which the upgrade is then asked of over MCP: its
+    /// keys go to the capture (#1424).
+    Capture,
 }
 
 /// A row of the table: crash `handover` at `point` (`SPYC_HANDOVER_FAULT`'s
@@ -991,7 +995,43 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         || terminal.text().contains("alpha-files.txt"),
         || terminal.text(),
     );
-    terminal.type_keys(b":upgrade\r");
+    let before = if case.runs == Runs::Capture {
+        let started = world.starts().len();
+        terminal.type_keys(
+            format!(
+                "!echo $$ $(pwd -P) >> {}; exec cat\r",
+                world.starts_file().display()
+            )
+            .as_bytes(),
+        );
+        eventually(
+            "the capture's program starts",
+            || world.starts().len() > started,
+            || terminal.text(),
+        );
+        let before = running(world, &[(own, jars.len() + 1)]);
+        let name = socket
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .expect("the session's name")
+            .to_string();
+        let token = std::fs::read_to_string(world.state().join("spyc/jar-tokens").join(&name))
+            .expect("the session's token");
+        let reply = ask_spyc(
+            world,
+            own,
+            "spyc/upgrade",
+            serde_json::json!({ "token": token.trim() }),
+        );
+        assert!(
+            reply.get("error").is_none(),
+            "the upgrade was refused: {reply}"
+        );
+        before
+    } else {
+        terminal.type_keys(b":upgrade\r");
+        before
+    };
     eventually(
         &format!("the session's spyc dies at {}", case.point),
         || !alive(own),
@@ -1108,6 +1148,43 @@ fn crash_attach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     }
 }
 
+/// Ask spyc `pid` `method` with `params` on its MCP socket, as `spyc attach`
+/// asks: its reply.
+fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) -> serde_json::Value {
+    use std::io::BufRead;
+    let sock = world.state().join(format!("spyc/mcp-{pid}.sock"));
+    let mut stream = None;
+    eventually(
+        "spyc's MCP socket accepts",
+        || {
+            stream = std::os::unix::net::UnixStream::connect(&sock).ok();
+            stream.is_some()
+        },
+        String::new,
+    );
+    let mut stream = stream.expect("connected");
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })
+        .to_string();
+    write!(stream, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut reader = std::io::BufReader::new(stream);
+    let mut len = 0;
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let line = line.trim();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(n) = line.strip_prefix("Content-Length:") {
+            len = n.trim().parse().unwrap();
+        }
+    }
+    let mut reply = vec![0; len];
+    reader.read_exact(&mut reply).unwrap();
+    serde_json::from_slice(&reply).unwrap()
+}
+
 /// One test per row of the table, each named for its case.
 macro_rules! cases {
     ($($(#[$attr:meta])* $name:ident: $handover:ident, $point:literal, $back:ident, $runs:ident;)*) => {
@@ -1139,6 +1216,8 @@ cases! {
     upgrade_first_released: Upgrade, "upgrade.released:1", Restore, Tabs;
     upgrade_last_released: Upgrade, "upgrade.released:2", Restore, Tabs;
     upgrade_task_released: Upgrade, "upgrade.released:3", Restore, Task;
+    #[ignore = "red until #1424 and fix/capture-handover-1424"]
+    upgrade_capture_released: Upgrade, "upgrade.released:3", Restore, Capture;
     move_saved: DetachProject, "move.saved", Restore, Tabs;
     move_first_released: DetachProject, "move.released:1", Restore, Tabs;
     move_last_released: DetachProject, "move.released:2", Restore, Tabs;
