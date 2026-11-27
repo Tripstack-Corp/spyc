@@ -514,4 +514,36 @@ mod checks {
             assert_eq!(pipe_makers(src, Path::new("t.rs")), n, "{src}");
         }
     }
+
+    /// `jar::pair` makes a socketpair at each call, so each call counts,
+    /// however it is named (#1378), as well as the `UnixStream::pair` inside it:
+    /// from inside the jar's own modules too, and through an alias of its
+    /// module. A call of a `pair` the guard can't place counts as one.
+    #[test]
+    #[ignore = "red until #1378 and fix/pipe-guard-pair-calls-1378"]
+    fn every_call_of_the_jars_socketpair_is_counted() {
+        for (src, n) in [
+            ("fn f() { let _ = crate::jar::pair(); }", 1),
+            ("fn f() { let _ = super::super::jar::pair(); }", 1),
+            ("use crate::jar::pair; fn f() { let _ = pair(); }", 1),
+            (
+                "use crate::jar::pair as socketpair; fn f() { let _ = socketpair(); }",
+                1,
+            ),
+            ("use crate::jar::{self}; fn f() { let _ = jar::pair(); }", 1),
+            ("fn f() { drop(vec![crate::jar::pair()]); }", 1),
+            ("fn f() { let _ = super::pair(); }", 1),
+            ("fn f() { let _ = accept::pair(); }", 1),
+            ("fn f() { let _ = pair(); }", 1),
+            ("use super::accept::pair; fn f() { let _ = pair(); }", 1),
+            ("use super::accept::pair as sp; fn f() { let _ = sp(); }", 1),
+            ("use crate::jar as j; fn f() { let _ = j::pair(); }", 1),
+            ("fn f() { drop(vec![pair(), j::pair()]); }", 2),
+            ("fn f() { let _ = other::pair(); }", 1),
+            ("fn f() { let _ = p.pair(); }", 0),
+        ] {
+            let path = Path::new("crates/spyc-jar/src/jar/conn.rs");
+            assert_eq!(pipe_makers(src, path), n, "{src}");
+        }
+    }
 }
