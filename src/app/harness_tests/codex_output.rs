@@ -26,7 +26,7 @@ fn replay(app: &mut App, root: &std::path::Path, label: &str) {
     app.state.rebuild_rows();
     let wake = app.make_pane_wake();
     let pane = crate::pane::Pane::spawn(
-        "/bin/sh -c 'cat screen.txt; sleep 30'",
+        "/bin/sh -c 'cat screen.txt; exec tail -f /dev/null'",
         24,
         100,
         root,
@@ -247,7 +247,7 @@ fn replay_agy(app: &mut App, root: &std::path::Path) {
     app.state.rebuild_rows();
     let wake = app.make_pane_wake();
     let pane = crate::pane::Pane::spawn(
-        "/bin/sh -c 'cat screen.txt; sleep 30'",
+        "/bin/sh -c 'cat screen.txt; exec tail -f /dev/null'",
         24,
         100,
         root,
@@ -353,7 +353,7 @@ fn agy_jump_suggests_the_printed_path() {
         }
         let wake = app.make_pane_wake();
         let pane = crate::pane::Pane::spawn(
-            "/bin/sh -c 'cat screen.txt; sleep 30'",
+            "/bin/sh -c 'cat screen.txt; exec tail -f /dev/null'",
             24,
             100,
             &root,

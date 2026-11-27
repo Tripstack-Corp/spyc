@@ -8,9 +8,9 @@ use super::*;
 use crate::app::harness_tests::process_cwd::wait_until_in;
 use crate::config::NewTabCwd;
 
-/// A tab's command: it outlives `wait_until_in`'s bound, so a failure reads
-/// the directory the child is in rather than its exit.
-const TAB: &str = "sleep 60";
+/// A tab's command: it lives until its tab closes, so a failure reads the
+/// directory the child is in rather than its exit.
+const TAB: &str = "tail -f /dev/null";
 
 fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
     app.handle_key(KeyEvent::new(code, KeyModifiers::empty()))

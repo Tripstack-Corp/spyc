@@ -53,8 +53,8 @@ fn spyc_with_two_tabs(dir: &Path) -> App {
         std::fs::write(&file, name).unwrap();
         app.state.inventory.yank(&file).unwrap();
     }
-    assert!(app.open_pane_tab_in("sleep 30", dir));
-    assert!(app.open_pane_tab_in("sleep 30", dir));
+    assert!(app.open_pane_tab_in("tail -f /dev/null", dir));
+    assert!(app.open_pane_tab_in("tail -f /dev/null", dir));
     assert_eq!(active_tab(&app), 1);
     app
 }

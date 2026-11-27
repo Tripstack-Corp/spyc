@@ -51,7 +51,7 @@ fn a_suspended_tab_moved_to_a_task_is_a_paused_task() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        let mut app = app_with_tab(tmp.path(), "sleep 30");
+        let mut app = app_with_tab(tmp.path(), "tail -f /dev/null");
         let fx = key(&mut app, KeyCode::Char('z'), KeyModifiers::CONTROL);
         assert!(
             fx.iter()
@@ -107,7 +107,7 @@ fn a_running_tab_moved_to_a_task_is_a_running_task() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        let mut app = app_with_tab(tmp.path(), "sleep 30");
+        let mut app = app_with_tab(tmp.path(), "tail -f /dev/null");
         app.set_pane_focus(false);
 
         colon(&mut app, "pane-to-task");

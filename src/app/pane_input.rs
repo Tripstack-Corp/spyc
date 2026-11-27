@@ -318,7 +318,7 @@ mod tests {
         crate::state::with_state_root(tmp.path(), || {
             let mut app = crate::app::App::test_app(tmp.path().to_path_buf());
             assert!(app.open_pane_tab_in(
-                "/bin/sh -c 'stty raw -echo; printf NON_READING_READY; exec sleep 30'",
+                "/bin/sh -c 'stty raw -echo; printf NON_READING_READY; exec tail -f /dev/null'",
                 tmp.path()
             ));
             let deadline = Instant::now() + Duration::from_secs(10);

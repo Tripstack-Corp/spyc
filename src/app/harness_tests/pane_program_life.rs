@@ -1,0 +1,142 @@
+//! Guard: a test's pane program lives until its tab closes, never a fixed
+//! number of seconds. Under load a test outlives a program that sleeps half
+//! a minute: the program ends mid-test, and the tab it was driving ends with
+//! it (#1365: a held drag let go, "the strip waits for the release" failing
+//! at load 133). A program that needs to run gets `exec tail -f /dev/null`.
+//!
+//! What it checks, being a line scan: every `sleep` followed by a number in
+//! any file under `src/app` but this one. It can't tell a tab's command from
+//! other text, so every other such line is named in [`MEANT`], by file and
+//! text, with why; an entry that matches no line fails, and so does a scan
+//! that reads too few files to be reading the right place.
+
+/// The lines with a `sleep N` that aren't a tab's program that ought to
+/// live on: a file (its path's last components), text on the line, and why.
+const MEANT: &[(&str, &str, &str)] = &[
+    (
+        "harness_tests/jar_start.rs",
+        "fi\\nexec sleep 1\\n",
+        "a stand-in jar that ends a second in, never having answered (#1652)",
+    ),
+    (
+        "harness_tests/jar_start.rs",
+        "sleep 0.05; done",
+        "the pace of a stand-in jar's wait for the test's go",
+    ),
+    (
+        "harness_tests/jar_silence.rs",
+        "do sleep 1;",
+        "the pace of a loop that never ends",
+    ),
+    (
+        "harness_tests/shell_agents.rs",
+        "printf .; sleep 1; done",
+        "the pace of a fake agent's loop, which runs until `^C`",
+    ),
+    (
+        "harness_tests/shell_agents.rs",
+        "sleep 1 && {}",
+        "an agent started a second late, on purpose",
+    ),
+    (
+        "app/shell_agents.rs",
+        "\"sleep 1\"",
+        "a row of a process table, never run",
+    ),
+    (
+        "app/streaming.rs",
+        "sleep 0.2; exit 3",
+        "a capture that fails on purpose",
+    ),
+    (
+        "app/clipboard.rs",
+        "sleep 10",
+        "a clipboard helper serving its selection a while, as `xclip` does",
+    ),
+    (
+        "harness_tests/agent_approval.rs",
+        "sleep 30",
+        "an agent's screen, as text",
+    ),
+    (
+        "harness_tests/agent_approval.rs",
+        "sleep 8",
+        "an agent's screen, as text",
+    ),
+    (
+        "harness_tests/agy_live.rs",
+        "sleep 8",
+        "a prompt to a live agent",
+    ),
+    (
+        "harness_tests/agy_live.rs",
+        "sleep 40",
+        "a prompt to a live agent",
+    ),
+    (
+        "harness_tests/archive/shell.rs",
+        "sleep 30",
+        "a command refused inside an archive, never run",
+    ),
+    (
+        "mouse/make_menu_tests.rs",
+        "@sleep 5",
+        "a Makefile's recipe, never run",
+    ),
+];
+
+#[test]
+fn no_test_pane_program_lives_a_fixed_time() {
+    let this = std::path::Path::new(file!());
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
+    let mut matched = [false; MEANT.len()];
+    let (mut dirs, mut scanned, mut found) = (vec![root], 0, Vec::new());
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs") || path.ends_with(this) {
+                continue;
+            }
+            scanned += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                let timed = line.match_indices("sleep ").any(|(at, _)| {
+                    line[at + "sleep ".len()..].starts_with(|c: char| c.is_ascii_digit())
+                });
+                if !timed {
+                    continue;
+                }
+                let meant = MEANT
+                    .iter()
+                    .position(|(file, text, _)| path.ends_with(file) && line.contains(text));
+                match meant {
+                    Some(at) => matched[at] = true,
+                    None => found.push(format!("{}:{}", path.display(), i + 1)),
+                }
+            }
+        }
+    }
+    assert!(
+        scanned > 100,
+        "only {scanned} files read under src/app: the guard reads the wrong place"
+    );
+    let stale: Vec<_> = MEANT
+        .iter()
+        .zip(matched)
+        .filter(|(_, m)| !m)
+        .map(|(entry, _)| entry)
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "entries of MEANT that match no line: {stale:?}"
+    );
+    assert!(
+        found.is_empty(),
+        "a test's program that ends after a fixed time; give one that must run \
+         `exec tail -f /dev/null`, or name the line in MEANT with why: {found:?}"
+    );
+}
