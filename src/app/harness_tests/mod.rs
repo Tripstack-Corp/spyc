@@ -528,6 +528,7 @@ mod focused_column;
 mod handover;
 mod history_editor;
 mod jar_captures;
+mod jar_lapse;
 mod jar_orphans;
 mod jar_signals;
 mod jar_start;
