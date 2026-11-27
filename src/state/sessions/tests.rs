@@ -654,6 +654,54 @@ fn pruning_keeps_the_session_just_saved_and_drops_the_least_recently_saved() {
     });
 }
 
+/// H8 of the 3.0 review (#1441): a running session left idle is the least
+/// recently written file, and twenty newer saves by other spycs leave it;
+/// once its spyc has gone, it is the restore point `spyc -r` finds.
+#[test]
+#[ignore = "red until #1441 and fix/session-prune-1441"]
+fn a_running_sessions_file_outlives_any_number_of_newer_saves() {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("sessions");
+        let base = 1_700_000_000_u64;
+        // The running session's spyc, standing in: a process of its own.
+        let mut spyc = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .unwrap();
+        let pid = spyc.id();
+        let started = crate::proc_group::started_epoch_secs(pid).expect("its start time");
+        let mut running = tabless_session(1, base);
+        running.pid = Some(pid);
+        running.process_started = Some(started);
+        save_session(&running).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("1.json"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(base))
+            .unwrap();
+        let premise = load_manifests().iter().any(|m| m.id == 1 && m.running());
+        for id in 2..=MAX_SESSIONS as u64 + 1 {
+            save_session(&tabless_session(id, base + id)).unwrap();
+        }
+        let kept = dir.join("1.json").is_file();
+        let _ = spyc.kill();
+        let _ = spyc.wait();
+        assert!(premise, "premise: the session's spyc runs");
+        assert!(kept, "another spyc's save deleted a running session's file");
+        let restorable = load_manifests()
+            .into_iter()
+            .find(|m| m.id == 1)
+            .is_some_and(|m| !m.running());
+        assert!(restorable, "its spyc gone, the session is no restore point");
+        assert!(
+            std::fs::read_dir(&dir).unwrap().count() <= MAX_SESSIONS,
+            "the directory grew past its bound"
+        );
+    });
+}
+
 /// The file a save just wrote survives even when its timestamp is the oldest,
 /// as after the clock steps back.
 #[test]
