@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
 mod control;
+mod report;
 
 use super::deadline::{READ_TOOL_TIMEOUT, reply_budget, scope_wait_ms};
 use super::framing::{send_error, send_result, send_tool_error, send_tool_result};
@@ -284,47 +285,6 @@ fn create_worktree_command(args: &Value, caller: &Caller) -> Result<McpCommand, 
         open: args["open"].as_bool().unwrap_or(false),
         pane_id: caller.pane_id.clone(),
         cwd: caller.cwd.clone(),
-    })
-}
-
-/// `report_status`'s arguments. A status hook adds the agent's `session_id`,
-/// the Claude home it ran in and its event's metadata; a direct agent call
-/// carries none of them.
-fn report_status_command(
-    args: &Value,
-    caller: &Caller,
-    tx: &std::sync::mpsc::Sender<McpRequest>,
-) -> Result<McpCommand, String> {
-    let status = args["status"].as_str().unwrap_or("").to_string();
-    if crate::pane::AgentActivity::reportable(&status).is_none()
-        && !matches!(
-            status.as_str(),
-            crate::agent::codex_recovery::QUESTION_START
-                | crate::agent::codex_recovery::QUESTION_END
-        )
-    {
-        return Err("status must be one of: working, blocked, idle, done, waiting".into());
-    }
-    let (pane_id, pane) = call_target("report_status", args, caller, tx)?;
-    // The hook-only fields, which a connection bound to a tab never carries:
-    // the status hook reports over a one-shot that never initializes.
-    let hook = if caller.pane_id.is_some() {
-        &Value::Null
-    } else {
-        args
-    };
-    Ok(McpCommand::ReportStatus {
-        pane_id,
-        pane,
-        status,
-        ttl_ms: args["ttl_ms"].as_u64(),
-        note: args["note"].as_str().and_then(crate::mcp_cmd::report_note),
-        session_id: hook["session_id"].as_str().map(String::from),
-        claude_home: hook["claude_home"]
-            .as_str()
-            .and_then(|dir| crate::agent::claude_home::from_config_dir(dir.as_ref())),
-        claude_credential: serde_json::from_value(hook["claude_credential"].clone()).ok(),
-        hook_event: crate::agent::status_hook::StatusHookEvent::from_value(&hook["hook_event"]),
     })
 }
 
@@ -862,7 +822,7 @@ fn handle_tools_call(
                 return send_tool_error(w, id, "writable actions not available in stdio mode");
             };
             let command = match name {
-                "report_status" => match report_status_command(args, caller, tx) {
+                "report_status" => match report::report_status_command(args, caller, tx) {
                     Ok(cmd) => cmd,
                     Err(message) => return send_tool_error(w, id, &message),
                 },

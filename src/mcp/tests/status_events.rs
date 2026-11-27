@@ -392,7 +392,6 @@ fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
 /// (H11), with the keys every `--report-status` sends: it counts as `working`, the nearest known one, so the tab's dot
 /// still moves; a refusal would be lost, since the hook discards its error.
 #[test]
-#[ignore = "red until H11 (#1449), fix/unknown-hook-state-1449"]
 fn a_hooks_unknown_state_counts_as_working() {
     let (sender, receiver) = mpsc::channel::<McpRequest>();
     let (seen_sender, seen) = mpsc::channel();
