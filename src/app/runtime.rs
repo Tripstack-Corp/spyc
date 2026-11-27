@@ -314,6 +314,8 @@ pub(super) struct Runtime {
     pub(super) orphan_jars: super::orphan_jars::OrphanJars,
     /// Where that look's finds land.
     pub(super) orphan_results: Landing<Vec<crate::pane::jar::orphans::Orphan>>,
+    /// Why each jar a discard of jars no spyc owns couldn't end didn't.
+    pub(super) orphan_discards: Landing<Vec<String>>,
     /// This session's upgrades of its jars (`app::jar_upgrades`).
     pub(super) jar_upgrades: super::jar_upgrades::JarUpgrades,
     /// What each look at a tab's jar came to: the tab's id and label too.
@@ -404,6 +406,17 @@ pub(super) struct Runtime {
         Option<crate::agent::tail::watch::Subscription<super::state::StderrSnapshot>>,
 }
 
+/// The SSH agent this spyc's tabs reach through it, from its environment.
+/// Not a unit test's: its tabs would link into this user's own runtime
+/// directory.
+fn ssh_agent_here() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        None
+    } else {
+        crate::pane::ssh_agent::from_env().and_then(Result::ok)
+    }
+}
+
 impl Runtime {
     /// Build a fresh `Runtime` around `active`'s (empty) `ProjectRuntime`.
     /// `git_result_rx` / `git_worker_tx` / `mcp_cmd_rx` are the one real
@@ -428,13 +441,7 @@ impl Runtime {
             attaches_seen: 0,
             continues: std::sync::Arc::default(),
             continues_seen: 0,
-            // Not a unit test's: its tabs would link into this user's own
-            // runtime directory.
-            ssh_agent: if cfg!(test) {
-                None
-            } else {
-                crate::pane::ssh_agent::from_env().and_then(Result::ok)
-            },
+            ssh_agent: ssh_agent_here(),
             terminal_noted: false,
             detach_pending: false,
             inputs_read: std::sync::Arc::default(),
@@ -489,6 +496,7 @@ impl Runtime {
             capture_start_seq: 0,
             orphan_jars: super::orphan_jars::OrphanJars::default(),
             orphan_results: Landing::default(),
+            orphan_discards: Landing::default(),
             jar_upgrades: super::jar_upgrades::JarUpgrades::default(),
             jar_upgrade_results: Landing::default(),
             moved_starts: Landing::default(),
