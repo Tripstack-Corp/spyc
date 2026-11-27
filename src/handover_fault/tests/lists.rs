@@ -1050,6 +1050,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "opens one of spyc's own state files by name; no session or token is one",
     ),
     (
+        "src/state/mod.rs",
+        "open_state_file_new",
+        "makes one of spyc's own state files new (a crash report); no session or token is one",
+    ),
+    (
         "src/state/pager_positions.rs",
         "save",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
