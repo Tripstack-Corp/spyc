@@ -5,6 +5,7 @@ use crate::app::View;
 use crate::state::sessions::{SavedColumn, SavedTab};
 use std::hash::{Hash, Hasher};
 
+use super::commander::RestoredCursor;
 use super::{AppState, Side};
 
 impl AppState {
@@ -45,15 +46,39 @@ impl AppState {
             }
         }
         col.temp_filter.clone_from(&saved.filter);
-        self.rebuild_rows_for(side);
         let col = self.col_mut(side);
-        if let Some(index) = saved.cursor.as_deref().and_then(|name| {
-            col.rows
-                .iter()
-                .position(|row| row.path.file_name().is_some_and(|n| n == name))
+        col.restored_cursor = saved.cursor.clone().map(|name| RestoredCursor {
+            dir: col.listing.dir.clone(),
+            name,
+            at: col.cursor.index,
+        });
+        self.rebuild_rows_for(side);
+    }
+
+    /// After a rebuild of column `side`: the cursor back on the file a restore
+    /// put it on, while that file is listed (G6 of the 3.0 review). A rebuild
+    /// keeps the cursor's row number, so rows listed above it, or a column
+    /// that lists nothing until its git walk lands (`=git`), would leave it on
+    /// another file, and the next `dd` act on that one. It lets go once the
+    /// user moves the cursor or the column its directory, and once the
+    /// column's first git walk has landed (`App::apply_git_worker_result`).
+    pub(super) fn keep_restored_cursor(&mut self, side: Side, was_at: usize) {
+        let col = self.col_mut(side);
+        let Some(restored) = col.restored_cursor.as_mut() else {
+            return;
+        };
+        if restored.at != was_at || restored.dir != col.listing.dir {
+            col.restored_cursor = None;
+            return;
+        }
+        if let Some(index) = col.rows.iter().position(|row| {
+            row.path
+                .file_name()
+                .is_some_and(|n| n == restored.name.as_str())
         }) {
             col.cursor.index = index;
         }
+        restored.at = col.cursor.index;
     }
 
     /// What of column `side` a save keeps that the autosave watches for: its

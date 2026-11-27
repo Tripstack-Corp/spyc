@@ -235,7 +235,6 @@ fn land_walk(app: &mut App, side: Side) {
 /// the restore; once the walk lands, the cursor is on it, not on the first
 /// changed file.
 #[test]
-#[ignore = "red until #1436 and fix/restored-cursor-1436"]
 fn a_restored_cursor_finds_its_file_once_the_git_walk_lands() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
@@ -268,7 +267,6 @@ fn a_restored_cursor_finds_its_file_once_the_git_walk_lands() {
 /// as a git walk landing with a deleted file's row does, leaves the cursor on
 /// its file.
 #[test]
-#[ignore = "red until #1436 and fix/restored-cursor-1436"]
 fn a_rebuild_never_moves_a_restored_cursor_off_its_file() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
