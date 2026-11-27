@@ -532,6 +532,7 @@ mod jar_input;
 mod jar_lapse;
 mod jar_orphans;
 mod jar_signals;
+mod jar_silence;
 mod jar_start;
 mod jar_unwelcomed;
 mod jump_default;
