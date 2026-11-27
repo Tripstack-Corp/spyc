@@ -11,9 +11,11 @@
 //!   `NotFound` error naming the installable helpers when none succeed.
 //! - Other platforms → `Unsupported`.
 //!
-//! Both are bounded by `HELPER_REAP_BUDGET`, because `xclip`/`xsel`
-//! legitimately outlive a successful copy — that is how they serve the X11
-//! selection.
+//! A copy is done once its helper has exited or has read its whole payload,
+//! because `xclip`/`xsel` legitimately outlive a successful copy — that is
+//! how they serve the X11 selection. A paste is bounded by
+//! `PASTE_READ_BUDGET`. Each helper's input and output are files, never pipes
+//! (#1323).
 //!
 //! Two other tiers live here and are NOT this cascade:
 //!
@@ -25,7 +27,7 @@
 //!   ring. So this module does have external crate dependencies, unlike the
 //!   fork-exec-only version it started as.
 
-use std::io::{self, Read, Write};
+use std::io::{self, Seek, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -95,10 +97,8 @@ pub fn with_paste_override<R>(text: &str, body: impl FnOnce() -> R) -> R {
 }
 
 #[cfg(test)]
-/// Test-only override for [`HELPER_REAP_BUDGET`]. Production's budget is
-/// deliberately far too short to wait out a `/bin/sh` stub's fork+exec, which is
-/// right for a yank and useless for a test that has to observe the helper's exit
-/// status or the file it wrote.
+/// Test-only override for [`HELPER_REAP_BUDGET`], so a test can see a helper
+/// that never reads given up on quickly.
 ///
 /// Process-global for the same reason [`CLIPBOARD_OVERRIDE`] is — the budget is
 /// consumed on the worker thread that runs the write.
@@ -232,53 +232,36 @@ fn paste_impl() -> io::Result<String> {
     ))
 }
 
-/// How long a clipboard READ waits for its helper before killing it.
-///
-/// Generous where [`HELPER_REAP_BUDGET`] is stingy, because the two are paid in
-/// different places: the write budget is spent on the event-loop thread, so a
-/// whole second there would be its own bug, while the read runs on a worker
-/// (`App::spawn_clipboard_read`) and the only cost of waiting is how late the
-/// failure is reported. What this bounds is the *leak* — `xclip -o` blocks until
-/// the selection owner transfers, and a wedged owner would otherwise pin a
-/// thread and a child process for the rest of the session, one pair per middle
-/// click.
+/// How long a clipboard READ waits for its helper before killing it. The read
+/// runs on a worker (`App::spawn_clipboard_read`), and the only cost of
+/// waiting is how late the failure is reported. What this bounds is the
+/// *leak* — `xclip -o` blocks until the selection owner transfers, and a
+/// wedged owner would otherwise pin a thread and a child process for the rest
+/// of the session, one pair per middle click.
 const PASTE_READ_BUDGET: Duration = Duration::from_secs(5);
-
-/// Read `pipe` to EOF on its own thread.
-///
-/// Both of the child's pipes must be drained *concurrently*: reading one to the
-/// end while the other fills deadlocks, and a full pipe also stops the helper
-/// exiting — which would read as a timeout on a perfectly healthy helper.
-fn drain_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> std::sync::mpsc::Receiver<Vec<u8>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut p) = pipe {
-            let _ = p.read_to_end(&mut buf);
-        }
-        let _ = tx.send(buf);
-    });
-    rx
-}
 
 /// Run `prog args` and return its stdout as a lossy `String`. A non-zero exit is
 /// an error carrying the helper's stderr, so a broken `$DISPLAY` reads as itself
 /// rather than as an empty paste.
 ///
+/// The helper writes to files, never pipes (#1323, `crate::child_io`): a
+/// pipe's reader sees its end only once every copy of its writer is closed,
+/// and a process the helper starts, or a child another thread of spyc's
+/// starts as Rust on macOS makes the pipe, keeps one. The helper's exit says
+/// it has written everything, and a file ends where its bytes do.
+///
 /// Bounded by [`PASTE_READ_BUDGET`]: a helper that never answers is killed and
-/// reported as `TimedOut` rather than waited out. `Command::output()` cannot do
-/// this — it blocks until the child exits — so the wait is a `try_wait` poll
-/// against a deadline, the same shape [`spawn_and_pipe`] uses for the write.
+/// reported as `TimedOut` rather than waited out.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
+    let (mut out, out_theirs) = crate::child_io::output()?;
+    let (mut err, err_theirs) = crate::child_io::output()?;
     let mut child = Command::new(prog)
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(out_theirs)
+        .stderr(err_theirs)
         .spawn()?;
-    let stdout = drain_pipe(child.stdout.take());
-    let stderr = drain_pipe(child.stderr.take());
 
     let budget = PASTE_READ_BUDGET;
     let deadline = Instant::now() + budget;
@@ -287,8 +270,8 @@ fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
             break status;
         }
         if Instant::now() >= deadline {
-            // Kill and reap: the point of the budget is that neither the child
-            // nor its reader threads outlive the read that started them.
+            // Kill and reap: the point of the budget is that the child
+            // doesn't outlive the read that started it.
             let _ = child.kill();
             let _ = child.wait();
             return Err(io::Error::new(
@@ -299,13 +282,11 @@ fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
         std::thread::sleep(HELPER_REAP_POLL_INTERVAL);
     };
 
-    // The child is gone, so both pipes are at EOF and these land immediately —
-    // bounded anyway, because a grandchild that inherited a pipe holds it open.
-    let out = stdout.recv_timeout(budget).unwrap_or_default();
     if status.success() {
+        let out = crate::child_io::written(&mut out, u64::MAX)?;
         return Ok(String::from_utf8_lossy_owned(out));
     }
-    let err = stderr.recv_timeout(budget).unwrap_or_default();
+    let err = crate::child_io::written(&mut err, u64::MAX)?;
     let msg = String::from_utf8_lossy(&err).trim().to_string();
     Err(io::Error::other(if msg.is_empty() {
         format!("{prog} failed")
@@ -564,155 +545,81 @@ fn copy_impl(_text: &str) -> io::Result<()> {
     ))
 }
 
-/// How long spawn_and_pipe will block waiting for a helper to exit before
-/// treating "still running" as success and detaching a reaper thread.
-/// xclip/xsel legitimately persist after a successful copy to keep serving
-/// the X11 selection until another app claims it — that is NOT a hang, and
-/// `Child::wait()` would block the caller (the event-loop thread, since
-/// Effect::CopyToClipboard runs inline in run_effects) for as long as the
-/// selection goes unclaimed, sometimes indefinitely. A genuine launch
-/// failure (bad $DISPLAY, missing libX11) exits within this window.
-///
-/// Deliberately short, because this budget is paid on the event-loop thread
-/// **every** time an X11 helper persists — i.e. on every single yank under
-/// `xclip`/`xsel`, which is the common case on that platform, not an edge one.
-/// A whole-second stall there would be a worse bug than the one this bounding
-/// exists to fix.
-///
-/// The cost of being short: a helper that launches, then fails *slower* than
-/// this, is reported as success (the user sees "yanked" and gets nothing on
-/// the clipboard). Accepted, because the fast-failure case this does catch —
-/// `xclip` with a bad `$DISPLAY` exits in single-digit ms — is the one that
-/// actually happens, and a broken clipboard announces itself at the next
-/// paste.
-///
-/// It bounds the **write** as well as the wait. It didn't: `write_all` ran
-/// before the loop, so a helper that never drained stdin blocked the caller
-/// past any budget — see `spawn_and_pipe`. What remains is that the budget is
-/// still spent on the calling thread; moving the whole write off-thread
-/// (AGENTS.md's `graveyard_ops` template, as the paste side now does) is what
-/// would remove that too.
-const HELPER_REAP_BUDGET: Duration = Duration::from_millis(150);
+/// How long a copy waits on a helper that neither reads its payload nor
+/// exits, before ending it. Counted from the helper's start and again from
+/// each read it makes, so a slow helper with a large payload is never ended
+/// while it reads. The copy runs on a worker (`App::spawn_clipboard_write`),
+/// so the wait holds up nothing but a failure's flash.
+const HELPER_REAP_BUDGET: Duration = Duration::from_secs(5);
 
-/// Poll granularity for the bounded wait below — small enough that the
-/// common case (helper exits almost immediately) doesn't add perceptible
-/// latency to a yank.
+/// How often a copy looks at its helper again.
 const HELPER_REAP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// Collect the payload-writing thread's result. `None` means the child had no
-/// stdin to write to, which is not a failure.
+/// Start `prog args` with `text` as its standard input, and say whether it
+/// took it: done once the helper has exited, or has read the whole payload
+/// and runs on, as `xclip` and `xsel` do to serve the X11 selection.
 ///
-/// A panic in the writer is reported as an error rather than resumed: the caller
-/// is the yank path, and taking spyc down over a clipboard helper would be a
-/// worse outcome than saying the yank failed.
-fn join_write(writer: Option<std::thread::JoinHandle<io::Result<()>>>) -> io::Result<()> {
-    match writer {
-        None => Ok(()),
-        Some(w) => w
-            .join()
-            .unwrap_or_else(|_| Err(io::Error::other("clipboard writer panicked"))),
-    }
-}
-
+/// The payload is a file, never a pipe (#1323, `crate::child_io`): a pipe's
+/// reader sees its end only once every copy of its writer is closed, and a
+/// child another thread of spyc's starts as Rust on macOS makes the pipe keeps
+/// one, so the helper never sees the end of its input. A file ends where its
+/// bytes do, and spyc's copy of it shares the helper's offset, which says how
+/// far the helper has read.
 fn spawn_and_pipe(prog: &str, args: &[&str], text: &str) -> io::Result<()> {
+    let payload = crate::child_io::input(text.as_bytes())?;
+    let mut read = payload.try_clone()?;
+    let len = u64::try_from(text.len()).map_err(io::Error::other)?;
     // Null out stdout/stderr: spyc runs in raw-mode alternate-screen, so
     // anything a helper prints (xclip usage text, a wl-copy warning) would
-    // scribble over the TUI. We surface failures via the exit status below,
-    // so we don't need the helper's own stderr.
+    // scribble over the TUI. Failures surface through the exit status.
     let mut child = Command::new(prog)
         .args(args)
-        .stdin(Stdio::piped())
+        .stdin(payload)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    // Write the payload on its own thread, and drop stdin with it so the helper
-    // sees EOF.
-    //
-    // Not inline: `write_all` to a pipe blocks until the reader drains it, so a
-    // helper that never reads and never exits blocks the caller **forever** —
-    // and this runs from `run_effects`, i.e. on the event loop. The deadline
-    // below has to bound the write as well as the wait, which it can only do if
-    // the write is somewhere it can be abandoned. (Below the pipe buffer the
-    // write completes into the kernel regardless of whether the helper ever
-    // reads; that is genuinely written, and the same as it ever was.)
-    //
-    // The result is collected rather than `?`-returned for the original reason:
-    // a bare `?` here would drop the child handle unreaped, leaking a zombie.
-    let writer = child.stdin.take().map(|mut stdin| {
-        let bytes = text.as_bytes().to_vec();
-        std::thread::spawn(move || stdin.write_all(&bytes))
-    });
-
-    // Poll with `try_wait()` rather than block on `wait()` — see
-    // HELPER_REAP_BUDGET. A genuine launch failure exits promptly; a helper
-    // still serving the selection past the budget is not our problem to wait
-    // out.
-    let deadline = Instant::now() + reap_budget();
-    let mut exited = None;
-    while Instant::now() < deadline {
+    let mut taken = 0;
+    let mut deadline = Instant::now() + reap_budget();
+    loop {
         if let Some(status) = child.try_wait()? {
-            exited = Some(status);
-            break;
+            // A non-zero exit means the helper launched and then failed (no
+            // compositor, no display, dbus unreachable), and `Other` stops
+            // the Linux cascade, which falls through only on `NotFound`.
+            if !status.success() {
+                return Err(io::Error::other(format!(
+                    "{prog} exited unsuccessfully: {status}"
+                )));
+            }
+            // Exit status alone: how much the helper read matters only while
+            // it runs.
+            return Ok(());
+        }
+        let at = read.stream_position()?;
+        if at >= len {
+            // It has the text and runs on, serving the selection: detach a
+            // reaper so it leaves no zombie whenever it exits.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            return Ok(());
+        }
+        if at > taken {
+            taken = at;
+            deadline = Instant::now() + reap_budget();
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "{prog} read none of the clipboard payload for {:?}",
+                    reap_budget()
+                ),
+            ));
         }
         std::thread::sleep(HELPER_REAP_POLL_INTERVAL);
     }
-
-    let Some(status) = exited else {
-        // Still running past the budget. Two different situations, told apart by
-        // whether the payload actually went in.
-        match writer {
-            // Never took a byte of it. `xclip` persisting to serve the selection
-            // looks identical from the outside *except* for this: it reads first.
-            // So the text is nowhere, and saying "yanked" would be a lie. Killing
-            // the child is also what releases the writer — its pipe loses its
-            // reader, and the blocked `write_all` fails.
-            Some(w) if !w.is_finished() => {
-                let _ = child.kill();
-                let _ = child.wait();
-                drop(w);
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "{prog} did not read the clipboard payload within {:?}",
-                        reap_budget()
-                    ),
-                ));
-            }
-            // Took the text and is simply still running — the X11 helpers keep
-            // serving the selection for as long as they own it. Success; detach a
-            // reaper so it's still cleaned up (no zombie) whenever it exits.
-            // Nobody is waiting on that outcome, so no Message/feedback either.
-            other => {
-                join_write(other)?;
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                return Ok(());
-            }
-        }
-    };
-    // The child is gone, so the pipe has no reader and the writer can no longer
-    // block — joining it here is bounded.
-    let write_result = join_write(writer);
-
-    // A non-zero exit means xclip/wl-copy/xsel launched cleanly and then
-    // failed (no compositor, archived display, dbus unreachable…) — treat it
-    // as an error so the user sees the real reason instead of a phantom
-    // "yanked" flash, and so the Linux cascade doesn't get stuck on a
-    // present-but-broken helper. The exit status is the more informative
-    // signal, so it takes precedence over a stdin-write error (e.g. an EPIPE
-    // from a helper that bailed before reading). ErrorKind::Other is
-    // deliberate: callers only fall through on `NotFound`, so a non-zero exit
-    // stops the cascade and surfaces immediately.
-    if !status.success() {
-        return Err(io::Error::other(format!(
-            "{prog} exited unsuccessfully: {status}"
-        )));
-    }
-    // Helper succeeded but our write didn't complete → the clipboard wasn't
-    // set; report it rather than flash a false "yanked".
-    write_result?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -866,10 +773,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().expect("tempdir");
         let stub = tmp.path().join("stub-fail.sh");
-        // Drain stdin so spyc's `write_all` doesn't fail with EPIPE
-        // before the helper exits — we want to exercise the
-        // *exit-status* path, not the stdin-broken-pipe path.
-        fs::write(&stub, "#!/bin/sh\ncat > /dev/null\nexit 1\n").expect("write stub");
+        // Fails before it reads: a helper that has read everything and still
+        // runs is a success (xclip), so a failure after the last read could
+        // land either side of that.
+        fs::write(&stub, "#!/bin/sh\nexit 1\n").expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -939,27 +846,23 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn copy_reaps_child_and_errors_when_helper_ignores_large_stdin() {
+    fn copy_judges_a_helper_that_exits_by_its_exit_status_alone() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().expect("tempdir");
         let stub = tmp.path().join("stub-ignore.sh");
-        // Helper exits 0 WITHOUT reading stdin. A payload larger than the pipe
-        // buffer then overflows, and our `write_all` hits EPIPE once the reader
-        // is gone. The fix must still reap the child (no zombie), must not hang,
-        // and must surface the write failure rather than flash a false "yanked".
+        // Helper exits 0 WITHOUT reading stdin. Its exit status is the verdict:
+        // the copy returns at once, reaps the child (no zombie) and calls it a
+        // success, however little was read.
         fs::write(&stub, "#!/bin/sh\nexit 0\n").expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
 
-        let big = "x".repeat(512 * 1024); // >> any pipe buffer
-        // Await the shell fixture's exit before asserting EPIPE. The production
-        // budget can expire during fixture startup and correctly yield TimedOut.
-        let err = with_reap_budget(DETACH_TEST_BUDGET, || {
+        let big = "x".repeat(512 * 1024);
+        with_reap_budget(DETACH_TEST_BUDGET, || {
             retry_text_busy(|| with_clipboard_override(&stub, || copy(&big)))
         })
-        .expect_err("a helper that ignores a large stdin should surface a write error");
-        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe, "got {err:?}");
+        .expect("a helper that exits 0 succeeded, whatever it read");
     }
 
     /// All three precedence cases live in ONE test and run in a fixed order,
@@ -1059,7 +962,10 @@ mod tests {
     fn copy_via_user_command_propagates_non_zero_exit() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let stub = tmp.path().join("stub-user-fail.sh");
-        fs::write(&stub, "cat > /dev/null\nexit 1\n").expect("write stub");
+        // Fails before it reads: a helper that has read everything and still
+        // runs is a success (xclip), so a failure after the last read could
+        // land either side of that.
+        fs::write(&stub, "exit 1\n").expect("write stub");
 
         let err = with_reap_budget(TEST_REAP_BUDGET, || {
             copy_via_user_command(&user_command_via_sh(&stub), "ignored")

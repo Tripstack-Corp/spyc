@@ -381,13 +381,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 8] = [
-            (
-                "src/clipboard.rs",
-                3,
-                "the clipboard helpers' three pipes (paste's stdout and stderr, copy's \
-                 stdin): filed as #1323",
-            ),
+        const EXCEPTIONS: [(&str, usize, &str); 7] = [
             (
                 "src/pane/pty_host.rs",
                 1,

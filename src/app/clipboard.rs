@@ -419,13 +419,12 @@ impl super::App {
     /// not one more mechanism to also try: when set, it's the ONLY thing run —
     /// `via`/OSC-52 are skipped entirely rather than layered underneath.
     ///
-    /// **Anything that spawns a helper is dispatched, not awaited.** `xclip` and
-    /// `xsel` legitimately stay alive after a successful copy — that is how they
-    /// serve the X11 selection — so `try_wait` never answers and the reap poll
-    /// spends its entire budget. Awaiting that put 150 ms of fully blocked event
-    /// loop on *every single yank* on the platform where most non-macOS users
-    /// are. So the helper runs on a worker (`spawn_clipboard_write`) and this
-    /// returns as soon as the payload is on its way; a failure arrives later and
+    /// **Anything that spawns a helper is dispatched, not awaited.** A copy
+    /// waits until its helper has exited or read the whole payload, and
+    /// `xclip` and `xsel` stay alive after a successful copy to serve the X11
+    /// selection, so on the loop that wait would hold up every yank. So the
+    /// helper runs on a worker (`spawn_clipboard_write`) and this returns as
+    /// soon as the payload is on its way; a failure arrives later and
     /// `apply_clipboard_writes` flashes it, replacing the confirmation.
     ///
     /// OSC 52 stays inline — it is a write to spyc's own stdout, not a spawn.
@@ -733,7 +732,9 @@ mod copy_tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
             let stub = tmp.path().join("stub-fail.sh");
-            std::fs::write(&stub, "#!/bin/sh\ncat > /dev/null\nexit 3\n").expect("write stub");
+            // Fails before it reads: once a running helper has read everything,
+            // the copy is done, so a later failure could go unseen.
+            std::fs::write(&stub, "#!/bin/sh\nexit 3\n").expect("write stub");
             let mut perms = std::fs::metadata(&stub).unwrap().permissions();
             perms.set_mode(0o755);
             std::fs::set_permissions(&stub, perms).unwrap();
@@ -768,10 +769,10 @@ mod copy_tests {
     /// **A yank must not stall the loop while a helper persists.**
     ///
     /// `xclip`/`xsel` legitimately stay alive after a successful copy, so
-    /// `try_wait` never answers and the reap poll runs its whole budget — 150 ms
-    /// of fully blocked event loop on *every single yank*, which on Linux is the
-    /// common case rather than an edge one. `HELPER_REAP_BUDGET`'s own comment
-    /// says the fix is moving the write off-thread.
+    /// `try_wait` never answers, and a copy that waited on the loop for the
+    /// helper to read its payload would block it on *every single yank*, which on
+    /// Linux is the common case rather than an edge one. So the write runs on a
+    /// worker.
     ///
     /// Measured, not structural: what matters is that dispatching a yank returns
     /// promptly, wherever the waiting ends up living.

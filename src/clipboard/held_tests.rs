@@ -45,7 +45,6 @@ fn end(pid_file: &Path) {
 /// Paste's output: the helper prints the clipboard and exits, and a process
 /// it started holds its output open. The paste is what the helper printed.
 #[test]
-#[ignore = "red until #1323 (fix/clipboard-pipes-1323)"]
 fn a_paste_whose_output_another_process_holds_is_what_the_helper_printed() {
     let dir = tempfile::tempdir().unwrap();
     let pid = dir.path().join("pid");
@@ -61,7 +60,6 @@ fn a_paste_whose_output_another_process_holds_is_what_the_helper_printed() {
 /// Paste's error: the helper says why it failed and exits, and a process it
 /// started holds its error output open. The paste's error says why.
 #[test]
-#[ignore = "red until #1323 (fix/clipboard-pipes-1323)"]
 fn a_paste_whose_error_output_another_process_holds_says_why_it_failed() {
     let dir = tempfile::tempdir().unwrap();
     let pid = dir.path().join("pid");
@@ -163,7 +161,6 @@ fn a_copy_whose_descriptors_another_process_holds() {
 /// Copy's input: the helper reads the payload to its end and finishes, while
 /// another process holds a copy of every descriptor spyc opened for it.
 #[test]
-#[ignore = "red until #1323 (fix/clipboard-pipes-1323)"]
 fn a_copy_reaches_the_helper_whatever_else_holds_its_input() {
     let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
         .args([
@@ -188,7 +185,6 @@ fn a_copy_reaches_the_helper_whatever_else_holds_its_input() {
 /// long, is never ended for being slow: a copy is judged on what the helper
 /// does, not on a clock.
 #[test]
-#[ignore = "red until #1323 (fix/clipboard-pipes-1323)"]
 fn a_slow_helper_that_keeps_reading_is_not_given_up_on() {
     /// The longest a helper may go without reading, here.
     const STALL: Duration = Duration::from_millis(1500);
