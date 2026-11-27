@@ -253,6 +253,14 @@ also hold `hook_consent.json`, `hook_owners.json`, `mcp_owners.json` and
 **Before uninstalling spyc**, run `spyc --remove-agents`. The entries outlive
 spyc otherwise, and an agent then reports an MCP server that fails to start.
 
+Running jars outlive an uninstall too: a detached session and its tabs keep
+running, and so does a tab a crash left behind. Before you uninstall,
+`spyc --jars` lists them; `spyc shutdown` ends a session and its tabs, and
+jars no spyc owns are ended from the pop-up a starting spyc shows for them
+(`d`, then `Y`). spyc keeps a copy of each `spyc-jar` build it ran in
+`jar-bin/` under its state directory (`$XDG_STATE_HOME/spyc`, else
+`~/.local/state/spyc`), which stays until you remove it.
+
 ### Enterprise managed environments
 
 In enterprise environments, Claude Code supports two system-wide

@@ -57,6 +57,12 @@ with its own columns, tabs and agents: `Space n` opens one, `Space j` moves
 between them, and `Space !` takes you to the agent that needs you, whichever
 project it's in.
 
+Each tab's program runs in a [jar](docs/features/pane.md#tabs-in-jars) of its
+own, a small process that outlives spyc: after a crash, `spyc -r` takes every
+tab back still running. `^d` [detaches](docs/features/projects.md#detaching-and-attaching)
+the way `tmux` does: spyc and its agents keep working with no terminal, and
+`spyc attach` brings them back, in this terminal or another, over SSH too.
+
 Codex, Claude Code, and Antigravity tabs also have an optional [native session strip](docs/config/agent-hud.md#agent-hud--pane-agent_hud):
 `:agent hud compact` shows attention, identity, context and usage below the
 child; `full` adds operating mode and recent tools. It is off by default.
