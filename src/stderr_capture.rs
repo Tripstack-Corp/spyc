@@ -30,6 +30,8 @@ static REDIRECT: OnceLock<Redirect> = OnceLock::new();
 const KEEP: Duration = Duration::from_hours(168);
 
 /// Where the logs live: `<state_root>/stderr`, one `<pid>.log` per run.
+/// `:upgrade` in place keeps the pid, so the new image appends to the old
+/// one's log rather than emptying it.
 fn dir() -> Option<PathBuf> {
     crate::state::state_root().map(|root| root.join("stderr"))
 }
@@ -48,12 +50,7 @@ fn start_in(dir: &Path) -> io::Result<PathBuf> {
     let path = dir.join(format!("{}.log", std::process::id()));
     let log = rustix::fs::open(
         &path,
-        OFlags::CREATE
-            | OFlags::WRONLY
-            | OFlags::APPEND
-            | OFlags::TRUNC
-            | OFlags::NOFOLLOW
-            | OFlags::CLOEXEC,
+        OFlags::CREATE | OFlags::WRONLY | OFlags::APPEND | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::RUSR | Mode::WUSR,
     )?;
     let original = io::stderr().as_fd().try_clone_to_owned()?;
@@ -228,7 +225,6 @@ mod tests {
     /// the same pid: the new image's log must not wipe what the old one wrote
     /// there, a crash's last words among it.
     #[test]
-    #[ignore = "red until G8f (#1448), fix/stderr-log-upgrade-1448"]
     fn an_upgrade_in_place_keeps_the_earlier_images_log() {
         use std::os::unix::process::CommandExt;
         let me = "stderr_capture::tests::an_upgrade_in_place_keeps_the_earlier_images_log";

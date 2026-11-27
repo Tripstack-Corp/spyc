@@ -309,7 +309,8 @@ a helper program's complaint.
 - **`:stderr`** opens the log in the pager, newest last, and clears the `⚠`.
   New lines appear in it while it's open. Clicking the `⚠` opens it too.
 - The log is also a file, `~/.local/state/spyc/stderr/<pid>.log` (under
-  `$XDG_STATE_HOME/spyc` when that's set), named in the pager's title. On
+  `$XDG_STATE_HOME/spyc` when that's set), named in the pager's title.
+  `:upgrade` writes on in the same file, after what the earlier spyc wrote. On
   quit spyc prints its path if anything was written to it, and deletes it if
   not; old logs go after a week.
 - A program that takes the terminal over (`$EDITOR`, `$PAGER`, the `$`
