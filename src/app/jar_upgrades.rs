@@ -292,6 +292,41 @@ mod tests {
         assert_eq!(choose(&tabs, &ups, Instant::now()), (None, None));
     }
 
+    /// C9: an upgrade the jar confirms (its `upgraded` frame names the build
+    /// it resumed as) is an upgrade, however slow the jar is to describe
+    /// itself after: the fake jar never answers a lookup.
+    #[test]
+    #[ignore = "red until #1444 (C9): fix/upgrade-confirm-1444"]
+    fn an_upgrade_the_jar_confirms_is_one_however_slow_its_description() {
+        use spyc_jar::proto::Msg;
+        let (mut jar, host) = crate::pane::jar::fake::host_in_fake_jar(std::process::id());
+        let signals = host.jar_signals().expect("a jarred host");
+        let socket = host.jar_socket().expect("its socket").to_path_buf();
+        let build = "2.5.0-test-0123456789ab".to_string();
+        let looking = {
+            let build = build.clone();
+            std::thread::spawn(move || {
+                look(
+                    &signals,
+                    &socket,
+                    std::path::Path::new("/store/2.5.0-test-0123456789ab/spyc-jar"),
+                    &build,
+                )
+            })
+        };
+        loop {
+            if let Msg::Upgrade { .. } = jar.next() {
+                break;
+            }
+        }
+        jar.send(&Msg::Upgraded {
+            build: build.clone(),
+        });
+        let looked = looking.join().expect("the look ends");
+        assert_eq!(looked, Looked::Upgraded(build));
+        drop(host);
+    }
+
     #[test]
     fn a_busy_jar_waits_out_its_pause_and_says_when() {
         let now = Instant::now();
