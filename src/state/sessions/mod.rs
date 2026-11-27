@@ -914,6 +914,8 @@ pub fn format_relative_time(epoch_secs: u64) -> String {
 }
 
 #[cfg(test)]
+mod pins_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod unknown_values_tests;

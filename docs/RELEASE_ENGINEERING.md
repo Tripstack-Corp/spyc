@@ -188,6 +188,11 @@ tag RELEASEs directly off `main` until a second major needs `stable/`.
    release it can't fetch. 3.0.0's jar is the first. After tagging, check
    that the next CI run's "Released jars" step names the new tag, and run
    `make test-jar-compat` once on the Mac, since CI drives the Linux jar.
+   At 3.0.0 only: `src/state/sessions/fixtures/manifest-3.0.json`, a
+   manifest with every field set that every later build must read with the
+   same meaning, freezes with the tag. In the release PR, check that
+   `the_3_0_fixture_sets_every_field` passes and `SINCE_3_0` is empty; from
+   then on the file never changes.
 5. **Patch:** same two steps with `VERSION=N.M.(P+1)`. (Stage 2: cherry-pick
    onto `releng/N.M` first.)
 

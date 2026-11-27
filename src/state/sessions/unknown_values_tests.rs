@@ -90,8 +90,8 @@ fn probes() -> BTreeMap<&'static str, Probe> {
 
 /// What one item of the source is, for the walk.
 enum Kind {
-    /// The names its fields' types mention.
-    Struct(Vec<String>),
+    /// Its fields' names, and the names their types mention.
+    Struct(Vec<String>, Vec<String>),
     Enum,
 }
 
@@ -112,9 +112,14 @@ fn definitions() -> BTreeMap<String, Vec<Kind>> {
                 syn::Item::Struct(s) if !is_test_only(&s.attrs) => {
                     let mut names = Vec::new();
                     s.fields.iter().for_each(|f| names_in(&f.ty, &mut names));
+                    let fields = s
+                        .fields
+                        .iter()
+                        .filter_map(|f| f.ident.as_ref().map(ToString::to_string))
+                        .collect();
                     out.entry(s.ident.to_string())
                         .or_default()
-                        .push(Kind::Struct(names));
+                        .push(Kind::Struct(fields, names));
                 }
                 syn::Item::Enum(e) if !is_test_only(&e.attrs) => {
                     out.entry(e.ident.to_string()).or_default().push(Kind::Enum);
@@ -167,8 +172,15 @@ fn names_in(ty: &syn::Type, out: &mut Vec<String>) {
 
 /// The enums `Manifest` reaches through its fields, and the structs walked.
 fn reachable_enums() -> (BTreeSet<String>, BTreeSet<String>) {
+    let (enums, structs) = reachable();
+    (enums, structs.into_keys().collect())
+}
+
+/// The enums `Manifest` reaches through its fields, and each struct walked
+/// with its named fields.
+pub(super) fn reachable() -> (BTreeSet<String>, BTreeMap<String, Vec<String>>) {
     let defined = definitions();
-    let (mut enums, mut structs) = (BTreeSet::new(), BTreeSet::new());
+    let (mut enums, mut structs) = (BTreeSet::new(), BTreeMap::new());
     let mut next = vec!["Manifest".to_owned()];
     while let Some(name) = next.pop() {
         let Some(kinds) = defined.get(&name) else {
@@ -183,8 +195,9 @@ fn reachable_enums() -> (BTreeSet<String>, BTreeSet<String>) {
             Kind::Enum => {
                 enums.insert(name);
             }
-            Kind::Struct(names) => {
-                if structs.insert(name) {
+            Kind::Struct(fields, names) => {
+                if let std::collections::btree_map::Entry::Vacant(walked) = structs.entry(name) {
+                    walked.insert(fields.clone());
                     next.extend(names.iter().cloned());
                 }
             }
