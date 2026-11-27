@@ -172,6 +172,15 @@ get no SSH-agent link. Set
 `XDG_RUNTIME_DIR` or `TMPDIR` to a directory of your own, or have the
 other directory removed. On macOS `TMPDIR` is always yours.
 
+**A held lock.** A jar holds a lock on a file beside its socket
+(`<socket>.lock`) while it runs, and spyc takes a held lock as a jar still
+running. Any process of yours that takes that lock makes a jar that has
+gone look alive: spyc won't start that tab's program again, saying its
+program might still run, never clears the socket away, and a new jar
+refuses to start at that path. It harms nothing else and reads nothing, and
+a process running as you can do worse; end the process holding the lock
+(`lsof <socket>.lock` names it) and the tab starts again.
+
 ### The token, and what it doesn't cover
 
 Each jar has a random token, 32 bytes. spyc gives it to the jar on its
