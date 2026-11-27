@@ -209,6 +209,35 @@ that has a shell is such a process: it can read the file too. Where an
 agent runs in a sandbox, deny it spyc's runtime and state directories: that
 is the guard that holds.
 
+### What a jar tells anyone who asks
+
+Any process of yours that can reach a jar's socket can ask it to describe
+itself, with no token. The answer holds the jar's id, version, build and
+start time; the jar's pid and the program's (`pid`, `program_pid`); the
+program's command line, working directory and terminal size; whether an
+owner is connected and its pid (`owner_pid`); how much output it holds;
+and what spyc told it about the tab: whether it holds a tab, a task or a
+capture (`is`), the tab's command, label, agent, project and project home,
+the tab's pane id (`pane_id`), and the MCP socket of the spyc that owns it
+(`owner_mcp`). The tab's command is the line you gave it, `NAME=value`
+assignments included.
+
+Almost all of it is what `ps` and spyc's state and runtime directories
+already show any process of yours. The exception is `pane_id`: with it, a
+process can open an MCP connection that spyc takes as that tab, report its
+status, claim scopes in its name, and act on the tab's project. That is the
+forgery [the MCP section](#mcp-is-not-a-privilege-boundary-against-the-connected-agent)
+already allows, since a pane id is never proof of who is asking.
+
+spyc acts on what a jar says: `spyc attach` ends the client named by
+`owner_pid` before it takes a session over; `spyc attach` and
+`spyc shutdown` reach the session's spyc at `program_pid`'s MCP socket; an
+agent's MCP connection follows `owner_mcp` to the spyc that owns its tab;
+and the store keeps the `build` each running jar names. It believes a jar
+only through a socket in a directory that is yours alone (above), so a
+false answer can only come from a process running as you, which could do
+worse.
+
 ### Jar binaries and their upgrade
 
 Every jar starts from spyc's store of jar binaries, `jar-bin/` under the

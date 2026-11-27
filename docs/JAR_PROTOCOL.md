@@ -968,7 +968,9 @@ decision M),
 `cwd`, `size`, `overflow`, `linger`, `owner`,
 `owner_pid` (the owner's process, when there is one), `log`, `snapshots`, and
 `exit` once its program has ended, then every pair its owner set (spyc's `is`,
-`label`, `agent`, `project`, `project_home` and `owner_mcp`). Among them the
+`command`, `pane_id`, `label`, `agent`, `project`, `project_home` and
+`owner_mcp`). What each gives a process without the token, and what spyc does
+with it, is in `SECURITY.md`, "What a jar tells anyone who asks". Among them the
 jar sets `owner_left` as its owner leaves, before it closes the connection:
 `detached` when the program asked (`detach`), `silent` past the deadline
 (R21), else `closed`. An owner that connects clears it, so a client that sees
