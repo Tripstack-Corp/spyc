@@ -417,8 +417,92 @@ fn sweep_dir(place: &Place, dir: &Path, age: std::time::Duration) -> usize {
         .inspect(|p| {
             super::tokens::forget(place, p);
             let _ = std::fs::remove_file(spyc_jar::lock::path(p));
+            forget_record(p);
         })
         .count()
+        + sweep_lone_records(dir, &old_enough)
+}
+
+/// The mark a jar's record carries once spyc has shown it to the user
+/// (#1427): its path with `.shown` added. A record without it is kept.
+fn shown_mark(socket: &Path) -> PathBuf {
+    let mut p = spyc_jar::record::path(socket).into_os_string();
+    p.push(".shown");
+    p.into()
+}
+
+/// Mark the record of the jar at `socket` as shown to the user, on a tab's
+/// screen, on `:stderr` or by `spyc --jars`, so a sweep once its jar has
+/// gone may take it. Nothing without a record.
+pub fn record_shown(socket: &Path) {
+    if spyc_jar::record::path(socket).exists() {
+        let _ = std::fs::File::create(shown_mark(socket));
+    }
+}
+
+/// What a sweep takes of the record a gone jar at `socket` left (#1427):
+/// the half-written copy a trim stopped part way leaves (`.log.new`)
+/// always, and the record itself once it has been shown. Whether the
+/// record went.
+fn forget_record(socket: &Path) -> bool {
+    let record = spyc_jar::record::path(socket);
+    let mut leftover = record.clone().into_os_string();
+    leftover.push(".new");
+    let _ = std::fs::remove_file(leftover);
+    let mark = shown_mark(socket);
+    if !mark.exists() {
+        return false;
+    }
+    let went = std::fs::remove_file(&record).is_ok();
+    let _ = std::fs::remove_file(mark);
+    went
+}
+
+/// The socket a record file in `dir` named `name` belongs to: its record,
+/// a trim's leftover, or the mark of its showing.
+fn record_owner(dir: &Path, name: &str) -> Option<PathBuf> {
+    let socket = [".log.shown", ".log.new", ".log"]
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))?;
+    let socket = dir.join(socket);
+    socket
+        .extension()
+        .is_some_and(|x| x == "sock")
+        .then_some(socket)
+}
+
+/// What a sweep takes of the records in `dir` whose jar's socket has gone,
+/// once `old_enough` (see [`forget_record`]). How many records went.
+fn sweep_lone_records(dir: &Path, old_enough: &dyn Fn(&Path) -> bool) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let owners: std::collections::BTreeSet<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| old_enough(p))
+        .filter_map(|p| record_owner(dir, p.file_name()?.to_str()?))
+        .filter(|socket| socket.symlink_metadata().is_err())
+        .collect();
+    owners.iter().filter(|socket| forget_record(socket)).count()
+}
+
+/// Every jar's record in `dir` whose socket has gone, as its socket's path.
+pub(super) fn lone_records(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_string();
+            name.strip_suffix(".log")?;
+            record_owner(dir, &name)
+        })
+        .filter(|socket| socket.symlink_metadata().is_err())
+        .collect();
+    found.sort();
+    found
 }
 
 #[cfg(test)]

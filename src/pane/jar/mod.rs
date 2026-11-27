@@ -652,10 +652,7 @@ pub fn spawn(
             return Err(e);
         }
     };
-    // Reaped here while spyc runs; once spyc is gone, by whoever inherits it.
-    std::thread::spawn(move || {
-        let _ = jar.wait();
-    });
+    reap(jar, socket.clone());
     let Msg::Welcome {
         child_pid, base, ..
     } = welcome
@@ -669,6 +666,24 @@ pub fn spawn(
         gate: ReplayGate::open(),
     };
     connect(client, from, &socket, (rows, cols), place.repaint_hold)
+}
+
+/// Reap the jar at `socket` while spyc runs (once spyc is gone, whoever
+/// inherits it does), saying on `:stderr` a jar that ended other than well,
+/// with its record (#1427).
+fn reap(mut jar: std::process::Child, socket: PathBuf) {
+    std::thread::spawn(move || {
+        if let Ok(status) = jar.wait()
+            && !status.success()
+        {
+            eprintln!(
+                "spyc: the jar at {} ended: {status}; its record: {}",
+                socket.display(),
+                spyc_jar::record::path(&socket).display()
+            );
+            place::record_shown(&socket);
+        }
+    });
 }
 
 /// R17b and R12c: the snapshot an adoption starts from. The newest this
