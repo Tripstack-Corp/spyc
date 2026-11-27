@@ -2,7 +2,7 @@
 //!
 //! `spyc-jar attach SOCKET TOKEN_FILE` reaches a jar as a terminal or `ssh host
 //! spyc-jar attach …` would reach spyc's outer jar. It puts the terminal in raw mode, sends what is typed as input, writes
-//! output back, and on detach (`^\`) or the program's exit sends a fixed reset:
+//! output back, and on detach (`^\` read alone) or the program's exit sends a fixed reset:
 //! a relay that doesn't parse can't know which modes the program turned on.
 //! What was typed before it attached is dropped, as typed blind.
 //!
@@ -218,8 +218,9 @@ fn relay_output(
     Ok(())
 }
 
-/// Input to the program; `^\` detaches. Keys typed between connections
-/// were typed blind, and go nowhere.
+/// Input to the program; a read of `^\` alone detaches, and a read that holds
+/// it among other bytes, a paste, goes to the program whole. Keys typed
+/// between connections were typed blind, and go nowhere.
 fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
     let link = Arc::clone(link);
     crate::threads::start("attach-input", move || {
@@ -230,17 +231,14 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
                 Ok(0) | Err(_) => break "input closed",
                 Ok(n) => n,
             };
-            let detach = buf[..n].iter().position(|b| *b == DETACH);
-            let keys = &buf[..detach.unwrap_or(n)];
-            if !keys.is_empty()
-                && let Some(tx) = lock(&link).as_ref()
-            {
+            let keys = &buf[..n];
+            if keys == [DETACH] {
+                break "detached";
+            }
+            if let Some(tx) = lock(&link).as_ref() {
                 let _ = tx.send(&Msg::Input {
                     bytes: keys.to_vec(),
                 });
-            }
-            if detach.is_some() {
-                break "detached";
             }
         };
         let _ = ended.send(Ended::Leave(why));

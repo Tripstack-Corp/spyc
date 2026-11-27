@@ -368,7 +368,6 @@ fn a_terminal_slow_to_read_keeps_its_session() {
 /// (#1433). A bracketed paste cut at the byte would leave the program in paste
 /// mode with half of it.
 #[test]
-#[ignore = "red until #1433 and fix/attach-paste-1433"]
 fn a_paste_holding_the_detach_byte_reaches_the_program_whole() {
     let out = tempfile::Builder::new()
         .prefix("jp")

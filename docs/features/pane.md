@@ -394,6 +394,12 @@ attach` couldn't run for a while, as can happen when the computer briefly wakes 
 background, it attaches again by itself once it runs, and spyc redraws. Keys typed
 meanwhile are dropped. `^d`, `^\`, and the session ending still end it.
 
+`^\` ends `spyc attach` only when it arrives alone, as a key press does: a paste that holds
+the byte reaches the program whole. A terminal with the kitty keyboard protocol (Ghostty,
+kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere. On a terminal
+without it (Terminal.app, for one) `^\` in an attached session detaches; `F10` toggles the
+pane there.
+
 ## Quick Select — labelled overlay picker
 
 Borrowed from [WezTerm's Quick Select][wezterm-qs]. Press **`^a u`**
