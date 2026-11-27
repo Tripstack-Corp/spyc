@@ -387,3 +387,47 @@ fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
     let got = heard_until_now();
     assert!(got.is_empty(), "an old spyc's loop hears nothing: {got:?}");
 }
+
+/// A status hook of a later install reports a state this spyc doesn't know
+/// (H11), with the keys every `--report-status` sends: it counts as `working`, the nearest known one, so the tab's dot
+/// still moves; a refusal would be lost, since the hook discards its error.
+#[test]
+#[ignore = "red until H11 (#1449), fix/unknown-hook-state-1449"]
+fn a_hooks_unknown_state_counts_as_working() {
+    let (sender, receiver) = mpsc::channel::<McpRequest>();
+    let (seen_sender, seen) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        for request in receiver {
+            if let McpCommand::ReportStatus { status, .. } = &request.command {
+                seen_sender.send(status.clone()).unwrap();
+            }
+            let _ = request.reply.send(McpResponse::Ok {
+                message: "ok".into(),
+            });
+        }
+    });
+    let request = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call",
+    "params":{"name":"report_status", "arguments":{
+        "status":"a-state-from-a-later-spyc", "pane_id":"pane-1", "session_id": null,
+        "claude_home": null, "claude_credential": null, "hook_event": null
+    }}});
+    let mut output = Vec::new();
+    dispatch(
+        &mut output,
+        &request.to_string(),
+        Path::new("/tmp"),
+        Some(&sender),
+    )
+    .unwrap();
+    let reply = parse_response(&output);
+    assert!(
+        reply["error"].is_null() && reply["result"]["isError"] != json!(true),
+        "the report was refused: {reply}"
+    );
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(2)).ok().as_deref(),
+        Some("working")
+    );
+    drop(sender);
+    worker.join().unwrap();
+}
