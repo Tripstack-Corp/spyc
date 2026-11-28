@@ -59,7 +59,7 @@ use crate::proto::{Msg, Role};
 use crate::state::{Config, ConnState, Log, State};
 
 pub use accept::peer_is;
-pub(crate) use accept::{NO_SIGNAL, no_sigpipe, pair};
+pub(crate) use accept::{NO_SIGNAL, Room, no_sigpipe, pair};
 pub use conn::MIN_TOKEN;
 pub(crate) use input::Inbox;
 pub(crate) use outbox::Outbox;
@@ -525,6 +525,7 @@ impl Ready {
 /// Take new connections until the jar ends.
 pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
     let mut checked = Instant::now();
+    let mut room = Room::new();
     loop {
         if shared.upgrading() {
             shared.park(Who::Acceptor);
@@ -546,12 +547,17 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
         if !readable(&*listener, TICK) {
             continue;
         }
-        let accepted = listener.accept();
+        let accepted = room.accept(&listener);
         drop(listener);
-        let Ok((stream, _)) = accepted else {
+        let Some(accepted) = accepted else {
+            // No descriptor to take one with: the connection waits in the
+            // queue, and the listener stays readable, so wait a tick rather
+            // than spin.
             crate::pause::at("accept-full");
-            // Out of descriptors, the listener stays readable: wait a tick
-            // rather than spin.
+            thread::sleep(TICK);
+            continue;
+        };
+        let Ok((stream, _)) = accepted else {
             thread::sleep(TICK);
             continue;
         };

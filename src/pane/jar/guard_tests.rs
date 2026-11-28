@@ -74,3 +74,66 @@ fn every_signal_for_the_programs_group_reaches_its_first_instant() {
         "a signal for the program's group outside `signal_group` is lost in the program's first instant: {stray:#?}"
     );
 }
+
+/// Issue #1338, every site: the jar calls `accept` only through
+/// `Room::accept`, which gives up its reserve descriptor first; an accept at
+/// the descriptors' limit loses the connection it would have taken, on
+/// macOS. Found by `grep -rn "\.accept()" crates/spyc-jar/src`: the jar's
+/// acceptor and the held mode's. SPYC-TRAP `jar-accepts-with-room`.
+#[test]
+fn every_accept_in_the_jar_has_room_for_what_it_takes() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let (mut accepts, mut rooms) = (Vec::new(), 0);
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let file = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut function = String::new();
+            for line in crate::guard_support::production_half(&text).lines() {
+                let t = line.trim_start();
+                if t.starts_with("//") {
+                    continue;
+                }
+                if let Some((head, rest)) = t.split_once("fn ")
+                    && !head.contains('"')
+                    && !head.contains('.')
+                {
+                    function = rest
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                if t.contains(".accept()") {
+                    accepts.push((file.clone(), function.clone(), t.to_string()));
+                }
+                rooms += usize::from(t.contains("room.accept("));
+            }
+        }
+    }
+    assert!(
+        rooms >= 1 && !accepts.is_empty(),
+        "premise: the scan finds the jar's accepts ({rooms} through a room, {accepts:?})"
+    );
+    let bare: Vec<_> = accepts
+        .iter()
+        .filter(|(file, function, _)| !(file == "jar/accept.rs" && function == "accept"))
+        .collect();
+    assert!(
+        bare.is_empty(),
+        "an accept with no descriptor in reserve loses a connection at the limit on macOS: {bare:#?}"
+    );
+}

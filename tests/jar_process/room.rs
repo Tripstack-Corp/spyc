@@ -18,7 +18,6 @@ enum Heard {
 /// macOS's `accept` at its limit closes the connection it would have taken,
 /// so a jar that calls it then turns a token holder away with end-of-file.
 #[test]
-#[ignore = "red until #1338 (fix/jar-accept-room-1338)"]
 fn a_connection_the_jar_has_no_room_for_waits_its_turn() {
     let pause = Pause::prepared(&["accept-full"]);
     let jar = Jar::spawn(Some(40), &pause.env(), None, &[], &["/bin/cat"]);
