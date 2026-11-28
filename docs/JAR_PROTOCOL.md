@@ -728,7 +728,7 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     `SCM_RIGHTS` the write end of a pipe, the listener and every connection;
     then the blob's length (u64) and the blob. It answers `k` once it has
     both, writes the length and the blob into the pipe, and holds the sockets
-    until `SIGTERM`, or until its parent (the jar's process, the same across
+    until the new image kills it, or until its parent (the jar's process, the same across
     the `exec`) has gone, or for 10 minutes. The jar gives it 5 seconds to
     take the blob and answer, as one deadline, and a holder that runs out
     of it is ended with its process group and makes the upgrade busy
@@ -741,8 +741,8 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
     new image may `exec` back to if it can't resume. On standard input, one
     message of 12 bytes, `SPYCJARF` and the holder's pid (u32), carrying the
     pipe's read end, the listener, the PTY master, and every connection in the
-    blob's order. It reads the blob from the pipe, then sends the holder
-    `SIGTERM` and reaps it. A version-1 jar always passes `PREVIOUS`; an image
+    blob's order. It reads the blob from the pipe, giving up after 2 seconds without a byte,
+    then sends the holder `SIGKILL` and reaps it. A version-1 jar always passes `PREVIOUS`; an image
     that can't switch back ignores it.
 - **The handover blob, version 1,** which every later binary accepts. A blob
   with bytes after its end is refused, so the blob changes only by its
@@ -991,8 +991,8 @@ compiles:
 
 | Limit | Value | What it bounds |
 |---|---|---|
-| `PARKED_AT_MOST` | 15 s | The longest a jar reads nothing and answers nothing, parked for an upgrade: reaching the park (3 s), the flush (1 s), the parked validation (5 s, its output included), the second for that output again (a margin: the jar reads it inside the 5 s), and the holder's answer (5 s). It is their sum in `upgrade.rs`, so a longer step moves it. Frames queue meanwhile and are read after. The `exec` and the new image's resume come after the holder's answer and are not in it: the new image waits on the holder for those (review finding A6). |
-| `UPGRADE_AT_MOST` | 46 s | The longest a jar takes to answer an upgrade with `upgraded` or `refused`: the first validation of the new binary (30 s) and its output (1 s), while the program is still served, then `PARKED_AT_MOST`. A requester waits past it, or reports a failed upgrade that then succeeds; `spyc-jar upgrade` does. |
+| `PARKED_AT_MOST` | 17 s | The longest a jar reads nothing and answers nothing, parked for an upgrade: reaching the park (3 s), the flush (1 s), the parked validation (5 s, its output included), the second for that output again (a margin: the jar reads it inside the 5 s), the holder's answer (5 s), and the new image's wait for the blob (2 s without a byte). It is their sum in `upgrade.rs`, so a longer step moves it. Frames queue meanwhile and are read after. The `exec` itself is the system's and no clock of the jar's bounds it; after it, the new image ends the holder with `SIGKILL`, so a holder that ignores `SIGTERM` or has stopped can't hold it (review finding A6), and a blob that stops coming leaves the program held. |
+| `UPGRADE_AT_MOST` | 48 s | The longest a jar takes to answer an upgrade with `upgraded` or `refused`: the first validation of the new binary (30 s) and its output (1 s), while the program is still served, then `PARKED_AT_MOST`. A requester waits past it, or reports a failed upgrade that then succeeds; `spyc-jar upgrade` does. |
 | `OWNER_DEADLINE` | 10 s | How long a jar goes without hearing from its owner before it ends the owner's lease, unless `--deadline-ms` says otherwise. An owner pings more often. |
 | The start's hold | as the start says | How long a jar holds its program for a first owner (decision M). A starter waits as long for its answer. |
 

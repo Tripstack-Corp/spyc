@@ -69,7 +69,7 @@ const HEAD: usize = 8 + 4;
 /// The largest blob a holder or a new image takes.
 const MAX_BLOB: u64 = 1 << 30;
 /// The most a holder waits for the new image to end it. A holder ends on an
-/// event: the new image's `SIGTERM` once it has its descriptors, or the
+/// event: the new image's `SIGKILL` once it has its descriptors, or the
 /// jar's process going. Letting go any sooner loses every connection still
 /// in flight, so the clock is only a backstop for a new image that hangs.
 const HOLD_BACKSTOP: Duration = Duration::from_secs(600);
@@ -77,6 +77,11 @@ const HOLD_BACKSTOP: Duration = Duration::from_secs(600);
 const PARENT_CHECK: Duration = Duration::from_millis(100);
 /// How long a holder has to say it holds the sockets, with the jar parked.
 pub(crate) const HOLDER_ANSWER: Duration = Duration::from_secs(5);
+/// How long a new image waits for the blob's next bytes once it has its
+/// descriptors: a deadline on silence, not on the whole blob, which may be
+/// megabytes through a pipe. A holder that sends nothing for this long holds
+/// the new image no longer, which then holds the program (review finding A6).
+pub(crate) const BLOB_WAIT: Duration = Duration::from_secs(2);
 /// How often a jar whose holder went unanswered looks for its exit status.
 const HOLDER_POLL: Duration = Duration::from_millis(5);
 /// A holder's exit status when the machine can't give it what it needs now.
@@ -783,10 +788,44 @@ pub fn resume() -> anyhow::Result<()> {
     }
 }
 
-/// The blob, from the pipe the holder writes it into.
+/// The blob, from the pipe the holder writes it into, each read within
+/// [`BLOB_WAIT`] of the last that brought bytes.
 fn take_blob(pipe: Option<OwnedFd>) -> anyhow::Result<Vec<u8>> {
     fault(Fault::Blob)?;
-    read_blob(&mut std::fs::File::from(pipe.context("no blob pipe")?))
+    let pipe = std::fs::File::from(pipe.context("no blob pipe")?);
+    read_blob(&mut ReadBy {
+        pipe: &pipe,
+        until: Instant::now() + BLOB_WAIT,
+    })
+}
+
+/// Reads from a pipe that give up at `until`, which every read that brings
+/// bytes moves [`BLOB_WAIT`] on.
+struct ReadBy<'a> {
+    pipe: &'a std::fs::File,
+    until: Instant,
+}
+
+impl Read for ReadBy<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let left = self.until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("the holder sent nothing of the blob for {BLOB_WAIT:?}"),
+                ));
+            }
+            if crate::jar::ready(self.pipe, rustix::event::PollFlags::IN, left) {
+                let mut pipe = self.pipe;
+                let read = pipe.read(buf);
+                if matches!(read, Ok(n) if n > 0) {
+                    self.until = Instant::now() + BLOB_WAIT;
+                }
+                return read;
+            }
+        }
+    }
 }
 
 /// Take the descriptors waiting on standard input into `fds`, then read the
@@ -831,13 +870,18 @@ fn receive(fds: &mut Vec<OwnedFd>) -> anyhow::Result<u32> {
     Ok(u32::from_be_bytes(head[8..12].try_into().expect("4 bytes")))
 }
 
-/// End the holder and reap it.
+/// End the holder and reap it. It holds nothing the new image needs once the
+/// image has its descriptors, and `SIGKILL` ends one that ignores
+/// `SIGTERM` or has stopped, which the reaping would wait on for good
+/// (review finding A6).
+// SPYC-TRAP(jar-holder-killed): the holder is ended with `SIGKILL`; one a
+// gentler signal doesn't end holds the new image, and the program, for good.
 fn end_holder(pid: u32) {
     if let Some(pid) = i32::try_from(pid)
         .ok()
         .and_then(rustix::process::Pid::from_raw)
     {
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
         let _ = rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty());
     }
 }
