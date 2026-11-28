@@ -967,7 +967,10 @@ lowercase hex; decision L), `commit` (the git commit
 it was built from, when its binary knows it), `pid`, `program`, `program_pid`
 (`0` while a jar whose start has a hold waits for its first owner;
 decision M),
-`cwd`, `size`, `overflow`, `linger`, `owner`,
+`cwd`, `size`, `overflow`, `linger`, `record` (the path of the jar's log
+of how it failed, `<socket>.log`: why it ended, if not well, and a panic in
+any of its threads, which ends it with code 101; a jar that ends well
+removes it), `owner`,
 `owner_pid` (the owner's process, when there is one), `log`, `snapshots`, and
 `exit` once its program has ended, then every pair its owner set (spyc's `is`,
 `label`, `agent`, `project`, `project_home` and `owner_mcp`). Among them the

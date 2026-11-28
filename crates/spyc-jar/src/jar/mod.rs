@@ -554,6 +554,7 @@ impl Ready {
                 return Err(anyhow::Error::new(e).context(format!("start the jar's {name} thread")));
             }
         }
+        end::on_panic(shared.cfg.socket.clone());
         gate.settle(true);
         Ok(shared)
     }

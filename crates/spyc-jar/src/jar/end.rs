@@ -1,11 +1,14 @@
 //! How a jar ends: its socket goes, then its lock file, then the process,
 //! holding the jar's address throughout, which its socket check also takes.
+//! A jar that ends well takes its log with it; any other end is written
+//! there (`record`), a panic in any of its threads among them.
 //! In a debug build, `SPYC_JAR_END_GAP` holds an end between its socket
 //! going and its lock file going until the socket check that begins next has
 //! run, or waits for the address; a release build reads no environment for
 //! it and counts nothing.
 
-use std::path::Path;
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 #[cfg(debug_assertions)]
@@ -16,30 +19,76 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 /// removed them, holds it, and so does the jar's end.
 static ADDRESS: Mutex<()> = Mutex::new(());
 
+thread_local! {
+    /// Whether this thread holds the jar's address: a panic while it does
+    /// ends the jar without waiting for it.
+    static HOLDS_ADDRESS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The jar's address, held by a socket check until dropped.
+pub(super) struct Address {
+    _held: MutexGuard<'static, ()>,
+}
+
+impl Drop for Address {
+    fn drop(&mut self) {
+        HOLDS_ADDRESS.set(false);
+    }
+}
+
 /// The jar's address, for a socket check.
-pub(super) fn address() -> MutexGuard<'static, ()> {
-    match ADDRESS.try_lock() {
+pub(super) fn address() -> Address {
+    let held = match ADDRESS.try_lock() {
         Ok(held) => held,
         Err(TryLockError::Poisoned(held)) => held.into_inner(),
         Err(TryLockError::WouldBlock) => {
             held_at_address();
             ADDRESS.lock().unwrap_or_else(PoisonError::into_inner)
         }
-    }
+    };
+    HOLDS_ADDRESS.set(true);
+    Address { _held: held }
 }
 
 /// End the jar with `code`: the socket at `socket` goes, then its lock file,
-/// then the process.
+/// then the process. A jar that ends well (`code` 0) takes its log with it;
+/// any other end is written there, with `why`.
 // SPYC-TRAP(jar-end-holds-its-address): the address is held from the
 // socket's going to the process's end. A socket check between them would
 // bind the socket again, and the jar would leave a socket with no lock file
 // and nothing listening, which no spyc can tell from a running jar's.
-pub(super) fn end(socket: &Path, code: i32) -> ! {
-    let _address = ADDRESS.lock().unwrap_or_else(PoisonError::into_inner);
+pub(super) fn end(socket: &Path, code: i32, why: &str) -> ! {
+    if code == 0 {
+        crate::record::forget(socket);
+    } else {
+        crate::record::note(socket, &format!("ended with code {code}: {why}"));
+    }
+    let _address =
+        (!HOLDS_ADDRESS.get()).then(|| ADDRESS.lock().unwrap_or_else(PoisonError::into_inner));
     let _ = std::fs::remove_file(socket);
     gap();
     crate::lock::forget(socket);
     std::process::exit(code)
+}
+
+/// The exit status of a jar one of whose threads panicked.
+pub const PANICKED: i32 = 101;
+
+/// From now on, a panic in any of this jar's threads is written to its log
+/// and ends the jar with [`PANICKED`] (review finding B2): a thread that
+/// ended alone would leave it half-alive, its PTY undrained or its input
+/// unwritten, with nothing to say why.
+// SPYC-TRAP(jar-panic-ends-the-jar): a jar thread's panic ends the jar and
+// is written down; one that ends its thread alone leaves a jar half-alive.
+pub(super) fn on_panic(socket: PathBuf) {
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current().name().map_or_else(
+            || "an unnamed thread".to_string(),
+            |n| format!("thread {n}"),
+        );
+        crate::record::note(&socket, &format!("{thread} {info}"));
+        end(&socket, PANICKED, &format!("{thread} panicked"));
+    }));
 }
 
 /// The jar's socket checks begun and done, and those that found the

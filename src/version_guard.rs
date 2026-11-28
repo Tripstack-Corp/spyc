@@ -233,6 +233,12 @@ const READERS: &[(&str, &str, &str, &str)] = &[
         "a description's `jar`, printed",
     ),
     (
+        "crates/spyc-jar/src/record.rs",
+        "note",
+        "crate::PACKAGE_VERSION,",
+        "a jar's log names the build that wrote each line, printed",
+    ),
+    (
         "crates/spyc-jar/src/held.rs",
         "describe",
         r#"format!("{} {}", crate::PACKAGE_VERSION, image.display()),"#,
