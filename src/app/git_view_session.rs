@@ -491,6 +491,11 @@ impl App {
 /// highlighters, all of which take owned inputs.
 fn build_payload(kind: GitViewKind, progress: &BuildProgress) -> GitViewPayload {
     use crate::git::{blame, diff_model};
+    // A build reads the changes or the blame whole, with no stop of its own:
+    // a loader closed before that starts, or while it runs, costs no more.
+    if progress.cancelled() {
+        return GitViewPayload::Cancelled;
+    }
     match kind {
         GitViewKind::Diff {
             repo_root,
@@ -539,6 +544,7 @@ fn build_payload(kind: GitViewKind, progress: &BuildProgress) -> GitViewPayload 
             None => GitViewPayload::Error(format!("git show: bad revision {rev}")),
         },
         GitViewKind::Blame { repo_root, path } => match blame::blame(&repo_root, &path) {
+            Some(_) if progress.cancelled() => GitViewPayload::Cancelled,
             Some(model) => {
                 let hl = blame_render::highlight_blame(&model);
                 GitViewPayload::Built(GitViewContent::Blame(model, hl))
@@ -707,7 +713,6 @@ mod tests {
     /// Closing the loader stops a build that hasn't got to its files: a blame
     /// whose loader was closed builds nothing.
     #[test]
-    #[ignore = "red until G8s (#1448), fix/git-view-cancel-1448"]
     fn a_cancelled_blame_builds_nothing() {
         use crate::git::test_support::run_git;
         let tmp = tempfile::tempdir().unwrap();
