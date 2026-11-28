@@ -34,6 +34,26 @@ impl Pause {
         ]
     }
 
+    /// [`Pause::new`] for points the jar may reach with no descriptor to
+    /// spare: each gets an `.at` and a `.go` FIFO, which the jar opens as it
+    /// starts.
+    pub fn prepared(names: &[&str]) -> Self {
+        let dir = socket_dir();
+        for name in names {
+            for end in ["at", "go"] {
+                let made = Command::new("mkfifo")
+                    .arg(dir.path().join(format!("{name}.{end}")))
+                    .status()
+                    .expect("mkfifo");
+                assert!(made.success(), "mkfifo {name}.{end}");
+            }
+        }
+        Self {
+            dir,
+            names: PathBuf::from(names.join(",")),
+        }
+    }
+
     /// Wait until the jar is at `name`. It stays there until the returned
     /// end is dropped.
     pub fn reached(&self, name: &str) -> std::fs::File {
