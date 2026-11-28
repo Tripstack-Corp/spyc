@@ -75,6 +75,7 @@ pub(super) struct MovedStart {
 impl App {
     /// `:detach project [name]`: the project in view, or the open one named.
     pub(super) fn detach_project(&mut self, named: &str) {
+        let _step = crate::handover_fault::step();
         let Some(id) = self.project_to_move(named) else {
             return;
         };
@@ -220,6 +221,7 @@ impl App {
     /// each of its jars, close its agents' MCP connections as they next speak,
     /// and drop it, its claims gone with it, and save this session without it.
     fn let_project_go(&mut self, id: ProjectId, name: &str) {
+        let _step = crate::handover_fault::step();
         if id == self.state.active
             && let Some(to) = self.landing_after(id)
         {
@@ -248,6 +250,7 @@ impl App {
     /// Start session `name`'s own jar, its spyc running at once in `cwd`, on a
     /// worker: it waits for the jar's socket.
     fn start_moved_session(&mut self, label: String, name: String, cwd: PathBuf) {
+        let _step = crate::handover_fault::step();
         let exe = match crate::paths::installed_spyc() {
             Ok(exe) => exe,
             Err(e) => {
@@ -268,12 +271,20 @@ impl App {
         spawn_worker(
             results,
             move || {
+                let _step = crate::handover_fault::step();
                 let argv = vec![exe.display().to_string()];
                 let started = crate::pane::jar::session::start(place, &named, argv, &cwd, size)
                     .map(drop)
                     .map_err(|e| format!("{e:#}"));
                 if started.is_ok() {
                     handover_fault::reached(Point::MoveJarStarted);
+                }
+                if handover_fault::probe("worker-write") {
+                    // The run-time check's probe on a worker (#1423): a write
+                    // with no point after it, which must end this step.
+                    if let Some(saved) = crate::state::sessions::load_manifests().first() {
+                        let _ = crate::state::sessions::save_session_durably(saved);
+                    }
                 }
                 MovedStart {
                     label: for_work,
@@ -318,6 +329,7 @@ impl App {
     /// `:detach tab [N]`: tab N of the project in view, counted from 1 as
     /// `^a 1` counts, or the active one.
     pub(super) fn detach_tab(&mut self, n: &str) {
+        let _step = crate::handover_fault::step();
         let Some(index) = self.tab_to_move(n) else {
             return;
         };
@@ -428,6 +440,7 @@ impl App {
     /// speaks, and close the tab, its claims gone with it, the user left on
     /// the tab they were on; then save this session without it.
     fn let_tab_go(&mut self, index: usize, pane_id: String, owner: String, name: &str) {
+        let _step = crate::handover_fault::step();
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             return;
         };
@@ -687,6 +700,7 @@ impl App {
     /// back, with their claims and tasks; save this session, then remove that
     /// one's file, unless a project of it couldn't open.
     pub(super) fn take_session(&mut self, name: &str, manifest: &Manifest) {
+        let _step = crate::handover_fault::step();
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         // A tab that moved away from this spyc and comes back is answered here.
         let panes: Vec<String> = manifest
@@ -743,6 +757,7 @@ impl App {
     /// one's file. A tab that can't open stays saved, unopened, in this
     /// project, as a restore keeps one.
     pub(super) fn take_tabs(&mut self, name: &str, manifest: &Manifest) {
+        let _step = crate::handover_fault::step();
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         // A tab that moved away from this spyc and comes back is answered here.
         let panes: Vec<String> = manifest
@@ -801,6 +816,7 @@ impl App {
     /// without saving again or signalling a program. Refused while something
     /// would end with this spyc.
     pub(super) fn release_session(&mut self) -> crate::mcp_cmd::McpResponse {
+        let _step = crate::handover_fault::step();
         use crate::mcp_cmd::McpResponse;
         if let Some(what) = self.what_cant_be_released() {
             return McpResponse::Error {
