@@ -495,8 +495,8 @@ impl PtyHost {
         // Still alive past the grace — EOF did not mean exit. Force it so
         // the reap (and the main loop) can't block indefinitely.
         #[cfg(unix)]
-        if let Some(pid) = self.child.process_id() {
-            self.signal_group(pid, JarSignal::Kill);
+        if self.child.process_id().is_some() {
+            self.signal_group(JarSignal::Kill);
         } else {
             let _ = self.child.kill();
         }
@@ -573,27 +573,67 @@ impl PtyHost {
     /// when it runs in one, which knows whether that pid is still its
     /// program's.
     #[cfg(unix)]
-    fn signal_group(&self, pid: u32, signal: JarSignal) {
+    fn signal_group(&mut self, signal: JarSignal) {
         // SPYC-TRAP(jar-signals-through-the-jar): never `pid` for a jarred
         // program; after its exit the pid may be anyone's.
         if let Some(jar) = &self.jar {
             let _ = jar.send(signal);
             return;
         }
-        kill_group(pid, local_signal(signal));
+        let _ = self.kill_own_group(local_signal(signal));
+    }
+
+    /// `kill(-pid)` for the program spyc started, its own child. A program
+    /// just started may not have reached `pty_child`'s `setsid` yet and has
+    /// no group of its own, so it takes the signal itself, but only while
+    /// `try_wait` says spyc hasn't reaped it: a reaped pid may be anyone's
+    /// (refuter round 2, R2-1).
+    #[cfg(unix)]
+    fn kill_own_group(&mut self, sig: rustix::process::Signal) -> anyhow::Result<()> {
+        let pid = self
+            .child
+            .process_id()
+            .ok_or_else(|| anyhow::anyhow!("no process to signal"))?;
+        let rpid = i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .ok_or_else(|| anyhow::anyhow!("no process group {pid}"))?;
+        match rustix::process::kill_process_group(rpid, sig) {
+            // SPYC-TRAP(pty-child-before-setsid): unreaped, so the pid is
+            // still the program's.
+            Err(rustix::io::Errno::SRCH) if self.unreaped() => {
+                rustix::process::kill_process(rpid, sig)
+            }
+            sent => sent,
+        }
+        .map_err(|e| anyhow::anyhow!("signal process group {pid}: {e}"))
+    }
+
+    /// Whether the program is still spyc's unreaped child. A status
+    /// `try_wait` finds now is kept for the drain, which reads it there.
+    #[cfg(unix)]
+    fn unreaped(&mut self) -> bool {
+        if self.exit_status.is_some() {
+            return false;
+        }
+        match self.child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(status)) => {
+                self.exit_status = Some(status);
+                false
+            }
+            Err(_) => false,
+        }
     }
 
     /// Signal the program's process group, as `:pause`, `:resume` and a
     /// task's `^C` do: through its jar when it runs in one.
     #[cfg(unix)]
-    pub fn signal(&self, signal: JarSignal) -> anyhow::Result<()> {
+    pub fn signal(&mut self, signal: JarSignal) -> anyhow::Result<()> {
         if let Some(jar) = &self.jar {
             return Ok(jar.send(signal)?);
         }
-        let pid = self
-            .process_id()
-            .ok_or_else(|| anyhow::anyhow!("no process to signal"))?;
-        kill_group_checked(pid, local_signal(signal))
+        self.kill_own_group(local_signal(signal))
     }
 
     /// Signal the job in the PTY's foreground, as a capture's `^C` and `^\\`
@@ -603,15 +643,15 @@ impl PtyHost {
     /// program's (`spyc_jar`'s `life::deliver`). No number the jar reported is
     /// signalled.
     #[cfg(unix)]
-    pub fn signal_foreground(&self, signal: JarSignal) -> anyhow::Result<()> {
+    pub fn signal_foreground(&mut self, signal: JarSignal) -> anyhow::Result<()> {
         if let Some(jar) = &self.jar {
             return Ok(jar.send(signal)?);
         }
-        let pgrp = self
-            .foreground_pgrp()
-            .or_else(|| self.process_id())
-            .ok_or_else(|| anyhow::anyhow!("no process group to signal"))?;
-        kill_group_checked(pgrp, local_signal(signal))
+        // A `tcgetpgrp` number is a group or nothing: never a process.
+        match self.foreground_pgrp() {
+            Some(pgrp) => kill_group_checked(pgrp, local_signal(signal)),
+            None => self.kill_own_group(local_signal(signal)),
+        }
     }
 
     /// `^z`: stop the program's job with `SIGSTOP`, or continue it. Locally
@@ -676,16 +716,16 @@ impl PtyHost {
             }
             return;
         }
-        let Some(pid) = self.child.process_id() else {
+        if self.child.process_id().is_none() {
             // No PID. Best-effort: ask portable-pty to kill the
             // immediate child and move on.
             let _ = self.child.kill();
             self.closed = true;
             return;
-        };
+        }
 
         #[cfg(unix)]
-        self.signal_group(pid, JarSignal::Terminate);
+        self.signal_group(JarSignal::Terminate);
         let start = std::time::Instant::now();
         let deadline = start + grace;
         let mut on_linger = Some(on_linger);
@@ -710,7 +750,7 @@ impl PtyHost {
             }
         }
         #[cfg(unix)]
-        self.signal_group(pid, JarSignal::Kill);
+        self.signal_group(JarSignal::Kill);
         if let Ok(status) = self.child.wait() {
             self.exit_status = Some(status);
         }
@@ -730,9 +770,9 @@ impl Drop for PtyHost {
         if self.closed {
             return;
         }
-        if let Some(pid) = self.child.process_id() {
+        if self.child.process_id().is_some() {
             #[cfg(unix)]
-            self.signal_group(pid, JarSignal::Kill);
+            self.signal_group(JarSignal::Kill);
         } else {
             let _ = self.child.kill();
         }
@@ -741,38 +781,23 @@ impl Drop for PtyHost {
     }
 }
 
-/// `kill(-pid, sig)` — send a signal to the process group leadered by
-/// `pid`. The start calls `setsid` (`native_pty`'s `pty_child`), so child
-/// PID == group leader; sending to `-pid` reaches grandchildren too. Errors
-/// are swallowed (matches the old `libc::kill` call which dropped the
-/// return value); failure modes are "already-gone" and we don't care.
-#[cfg(unix)]
 /// `bytes` in MiB, for a message.
+#[cfg(unix)]
 #[allow(clippy::cast_precision_loss)]
 fn mb(bytes: usize) -> f64 {
     bytes as f64 / f64::from(1u32 << 20)
 }
 
-fn kill_group(pid: u32, sig: rustix::process::Signal) {
-    let _ = kill_group_checked(pid, sig);
-}
-
-/// [`kill_group`], its failure returned: a user's `:pause` or `^C` says
-/// when the signal didn't go.
+/// `kill(-pgrp, sig)`: the process group `pgrp` leads, and nothing else. A
+/// number with no group is an error, never signalled as a process.
 #[cfg(unix)]
-fn kill_group_checked(pid: u32, sig: rustix::process::Signal) -> anyhow::Result<()> {
-    let rpid = i32::try_from(pid)
+fn kill_group_checked(pgrp: u32, sig: rustix::process::Signal) -> anyhow::Result<()> {
+    let rpid = i32::try_from(pgrp)
         .ok()
         .and_then(rustix::process::Pid::from_raw)
-        .ok_or_else(|| anyhow::anyhow!("no process group {pid}"))?;
-    match rustix::process::kill_process_group(rpid, sig) {
-        // SPYC-TRAP(pty-child-before-setsid): a program just started may not
-        // have reached `pty_child`'s `setsid` yet, and has no group of its
-        // own: it is the one process there is, so it takes the signal itself.
-        Err(rustix::io::Errno::SRCH) => rustix::process::kill_process(rpid, sig),
-        sent => sent,
-    }
-    .map_err(|e| anyhow::anyhow!("signal process group {pid}: {e}"))
+        .ok_or_else(|| anyhow::anyhow!("no process group {pgrp}"))?;
+    rustix::process::kill_process_group(rpid, sig)
+        .map_err(|e| anyhow::anyhow!("signal process group {pgrp}: {e}"))
 }
 
 /// The OS signal a jar delivers for `signal`, for a program spyc runs itself.
@@ -1163,7 +1188,6 @@ mod tests {
     /// after the program was killed from outside must not continue it.
     #[cfg(unix)]
     #[test]
-    #[ignore = "red until R2-1 (fix/pty-reaped-pid-1334)"]
     fn a_reaped_programs_number_is_never_signalled() {
         let mut stranger = std::process::Command::new("/bin/sleep")
             .arg("600")
@@ -1201,16 +1225,43 @@ mod tests {
 
     /// A program signalled before it has a process group of its own (just
     /// started, short of `pty_child`'s `setsid`) still takes the signal.
+    #[cfg(unix)]
     #[test]
     fn a_signal_reaches_a_program_with_no_group_of_its_own_yet() {
-        let mut child = std::process::Command::new("/bin/sleep")
+        let mut host = PtyHost::spawn(PtySpec {
+            command: "exec cat",
+            ..echo_spec()
+        })
+        .expect("a PTY start");
+        let program = std::process::Command::new("/bin/sleep")
             .arg("600")
             .spawn()
             .expect("start sleep");
-        super::kill_group_checked(child.id(), rustix::process::Signal::KILL)
+        let own = std::mem::replace(&mut host.child, Box::new(program));
+        host.signal(JarSignal::Kill)
             .expect("the signal goes to the program itself");
-        let status = child.wait().expect("reap sleep");
-        assert!(!status.success(), "the program was killed: {status}");
+        let status = host.child.wait().expect("reap sleep");
+        host.child = own;
+        host.shutdown(std::time::Duration::from_millis(500));
+        assert!(!status.success(), "the program was killed: {status:?}");
+    }
+
+    /// A number with no group of its own is never signalled as a process:
+    /// `tcgetpgrp`'s, or any other that isn't spyc's unreaped child.
+    #[cfg(unix)]
+    #[test]
+    fn a_number_with_no_group_is_never_signalled_as_a_process() {
+        let mut stranger = std::process::Command::new("/bin/sleep")
+            .arg("600")
+            .spawn()
+            .expect("start the stranger");
+        let sent = super::kill_group_checked(stranger.id(), rustix::process::Signal::STOP);
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        assert!(
+            sent.is_err(),
+            "a number with no group was signalled: {sent:?}"
+        );
     }
 
     #[test]

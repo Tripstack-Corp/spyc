@@ -305,7 +305,7 @@ impl App {
     /// (default) or trap. Returns the human-readable result for the
     /// caller to flash in the right place (pager footer, status
     /// bar, etc.). `None` target = most-recent task.
-    pub fn interrupt_task(&self, target: Option<u32>) -> Result<String, String> {
+    pub fn interrupt_task(&mut self, target: Option<u32>) -> Result<String, String> {
         let id = target
             .or_else(|| self.runtime.background_tasks.most_recent())
             .ok_or_else(|| "no background tasks".to_string())?;
@@ -313,7 +313,7 @@ impl App {
             .runtime
             .background_tasks
             .tasks
-            .iter()
+            .iter_mut()
             .find(|t| t.id == id)
             .ok_or_else(|| format!("no task with id {id}"))?;
         if !matches!(task.status, TaskStatus::Running) {
@@ -604,7 +604,7 @@ impl App {
             self.state.flash_error("no background tasks");
             return;
         };
-        let Some(task) = self.runtime.background_tasks.take(id) else {
+        let Some(mut task) = self.runtime.background_tasks.take(id) else {
             self.state.flash_error(format!("no task #{id}"));
             return;
         };
