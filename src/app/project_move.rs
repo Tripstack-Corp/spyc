@@ -73,19 +73,32 @@ pub(super) struct MovedStart {
 }
 
 impl App {
-    /// `:detach project [name]`: the project in view, or the open one named.
+    /// `:detach project [name]`: the project in view, or the open one named,
+    /// resolved now: an answer that lands later moves that one.
     pub(super) fn detach_project(&mut self, named: &str) {
         let Some(id) = self.project_to_move(named) else {
             return;
         };
+        self.detach_project_id(id);
+    }
+
+    /// Detach project `id`, unless it is the only one open.
+    pub(super) fn detach_project_id(&mut self, id: ProjectId) {
         let label = self.state.label_of(id).unwrap_or_default();
+        if self.state.open_projects().nth(1).is_none() {
+            self.state.flash_error(
+                "detach project: it's the only project open, and ^d detaches all of spyc",
+            );
+            return;
+        }
         if let Some(what) = self.what_cant_move(id) {
             self.state
                 .flash_error(format!("can't detach {label}: {what}"));
             return;
         }
-        let then = super::detach::installed::Then::DetachProject(named.to_owned());
-        if !self.installed_takes_this(&label, then, "`:detach project` again") {
+        let then = super::detach::installed::Then::DetachProject(id);
+        let what = format!("detach project {label}");
+        if !self.installed_takes_this(&label, &what, then, "`:detach project` again") {
             return;
         }
         let name = match unused_session_name() {
@@ -249,35 +262,6 @@ impl App {
         handover_fault::reached(Point::MoveResaved);
     }
 
-    /// Whether the spyc installed, which a moved session's jar runs, reads
-    /// this session (H6): asked before anything is saved or let go, `then`
-    /// going on once it has said; flashed, for `label`, when it can't.
-    fn installed_takes_this(
-        &mut self,
-        label: &str,
-        then: super::detach::installed::Then,
-        again: &str,
-    ) -> bool {
-        use super::detach::installed::Taker;
-        let Some(at) = super::detach::BinaryStamp::installed() else {
-            return true;
-        };
-        match self.installed_takes_the_session(&at, then, again) {
-            Taker::Takes => true,
-            Taker::Learning => {
-                self.state.note_event(&format!(
-                    "detach {label}: asking the spyc installed which sessions it reads"
-                ));
-                false
-            }
-            Taker::Refuses(why) => {
-                self.state
-                    .flash_error(format!("can't detach {label}: {why}"));
-                false
-            }
-        }
-    }
-
     /// Start session `name`'s own jar, its spyc running at once in `cwd`, on a
     /// worker: it waits for the jar's socket.
     fn start_moved_session(&mut self, label: String, name: String, cwd: PathBuf) {
@@ -354,6 +338,36 @@ impl App {
         let Some(index) = self.tab_to_move(n) else {
             return;
         };
+        let pane_id = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .expect("tab_to_move found the tab")
+            .tabs()[index]
+            .info
+            .id
+            .clone();
+        self.detach_tab_pane(&pane_id);
+    }
+
+    /// Detach the tab `pane` of the project in view, the tab asked for: an
+    /// answer that lands later moves that one, wherever the user is.
+    pub(super) fn detach_tab_pane(&mut self, pane: &str) {
+        let index = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.tabs().iter().position(|e| e.info.id == pane));
+        let Some(index) = index else {
+            self.state
+                .flash_error("detach tab: the tab asked for has closed");
+            return;
+        };
+        if !self.tab_can_move(index) {
+            return;
+        }
         let (label, pane_id, owner) = {
             let tabs = self.runtime.project().pane_tabs.as_ref();
             let info = &tabs.expect("tab_to_move found the tab").tabs()[index].info;
@@ -363,8 +377,12 @@ impl App {
                 info.claim_owner.clone(),
             )
         };
-        let then = super::detach::installed::Then::DetachTab(n.to_owned());
-        if !self.installed_takes_this(&label, then, "`:detach tab` again") {
+        let then = super::detach::installed::Then::DetachTab {
+            project: self.state.active,
+            pane: pane_id.clone(),
+        };
+        let what = format!("detach tab {label}");
+        if !self.installed_takes_this(&label, &what, then, "`:detach tab` again") {
             return;
         }
         let name = match unused_session_name() {
@@ -422,6 +440,15 @@ impl App {
                 }
             }
         };
+        self.tab_can_move(index).then_some(index)
+    }
+
+    /// Whether tab `index` of the project in view can move; flashed when it
+    /// can't: still starting, ended, or outside a jar.
+    fn tab_can_move(&mut self, index: usize) -> bool {
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return false;
+        };
         let entry = &tabs.tabs()[index];
         let why = if entry.pane.starting() {
             "it's still starting"
@@ -430,12 +457,12 @@ impl App {
         } else if !entry.pane.host.jarred() {
             "it runs outside a jar and would end"
         } else {
-            return Some(index);
+            return true;
         };
         let label = entry.info.label.clone();
         self.state
             .flash_error(format!("can't detach tab {label}: {why}"));
-        None
+        false
     }
 
     /// The project in view as a session of its own named `name`, holding only

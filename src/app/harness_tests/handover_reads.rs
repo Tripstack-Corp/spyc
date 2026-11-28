@@ -303,7 +303,6 @@ fn installed_slow_to_say(dir: &Path) -> std::path::PathBuf {
 /// shows spyc is working, and when it answers the project asked about
 /// moves, though the user has stepped to another meanwhile.
 #[test]
-#[ignore = "red until refute V B3 (#1449), fix/handover-reads-1449"]
 fn a_deferred_detach_project_moves_the_project_asked_about() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -316,6 +315,13 @@ fn a_deferred_detach_project_moves_the_project_asked_about() {
                 "premise: still asking"
             );
             let shown = app.runtime.cooking.any();
+            // Noted this pass, stamped into the log on the loop's next.
+            let pending = app.state.events.take_pending();
+            let noted = pending.iter().any(|e| {
+                e.text
+                    .contains("detach project xproj: asking the installed spyc")
+            });
+            app.state.events.keep(pending);
             app.make_active(y);
             let flash = settle_for(&mut app, WAIT + WAIT, |app, _| {
                 !app.state.has_project(x) || !app.state.has_project(y)
@@ -329,6 +335,10 @@ fn a_deferred_detach_project_moves_the_project_asked_about() {
                 shown,
                 "nothing on screen said the detach waited on the installed spyc"
             );
+            assert!(
+                noted,
+                "`:events` never named what waits on the installed spyc"
+            );
         });
     });
 }
@@ -336,7 +346,6 @@ fn a_deferred_detach_project_moves_the_project_asked_about() {
 /// Refuter V, B3: `:detach tab` means the tab in view when it is asked;
 /// the user stepping to another tab meanwhile doesn't change which moves.
 #[test]
-#[ignore = "red until refute V B3 (#1449), fix/handover-reads-1449"]
 fn a_deferred_detach_tab_moves_the_tab_asked_about() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
