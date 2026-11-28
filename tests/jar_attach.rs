@@ -216,6 +216,7 @@ fn a_jar_says_why_its_owner_left() {
 /// writes to it unless paused, as a terminal that has stopped reading.
 struct Attached {
     client: Box<dyn portable_pty::Child + Send + Sync>,
+    master: Box<dyn portable_pty::MasterPty + Send>,
     keys: Box<dyn Write + Send>,
     seen: Arc<Mutex<Vec<u8>>>,
     paused: Arc<std::sync::atomic::AtomicBool>,
@@ -254,7 +255,6 @@ impl Attached {
             let (seen, paused) = (Arc::clone(&seen), Arc::clone(&paused));
             let mut reader = pair.master.try_clone_reader().unwrap();
             std::thread::spawn(move || {
-                let _master = pair.master;
                 let mut buf = [0u8; 16384];
                 loop {
                     while paused.load(std::sync::atomic::Ordering::SeqCst) {
@@ -269,6 +269,7 @@ impl Attached {
         }
         let mut attached = Self {
             client,
+            master: pair.master,
             keys,
             seen,
             paused,
@@ -280,6 +281,18 @@ impl Attached {
 
     fn pid(&self) -> u32 {
         self.client.process_id().unwrap()
+    }
+
+    /// Resize the client's terminal, as a window resized.
+    fn resize(&self, rows: u16, cols: u16) {
+        self.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
     }
 
     fn shown(&self) -> String {
@@ -509,4 +522,123 @@ fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
     }
     term.type_until_shown("back");
     assert!(term.running(), "the client ended: {}", term.shown());
+}
+
+/// Keys the client read while it was dropped, still to go out as it attaches
+/// again, were typed blind too, and never reach the new connection. A debug
+/// client holds the terminal's keys until the file `SPYC_ATTACH_HOLD_INPUT` names
+/// exists, made here once the jar has the new connection: the moment the race
+/// needs, every time (#1459).
+#[test]
+#[ignore = "red until #1459 and fix/attach-blind-keys-1459"]
+fn keys_read_as_the_client_attaches_again_never_reach_the_new_connection() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let jar = Jar::start_with(&["--deadline-ms", "3000"]);
+    let go = jar.dir.path().join("go");
+    std::fs::write(&go, "").unwrap();
+    let mut term = Attached::start_env(&jar, &[("SPYC_ATTACH_HOLD_INPUT", go.as_os_str())]);
+    std::fs::remove_file(&go).unwrap();
+    let pid = Pid::from_raw(i32::try_from(term.pid()).unwrap()).unwrap();
+    kill_process(pid, Signal::STOP).unwrap();
+    let until = Instant::now() + WAIT;
+    while jar.described("owner_left").as_deref() != Some("silent") {
+        assert!(
+            Instant::now() < until,
+            "the jar never dropped the stopped client"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    term.type_keys(b"blind\r");
+    kill_process(pid, Signal::CONT).unwrap();
+    let connected = |jar: &Jar| {
+        jar.described("owner")
+            .is_some_and(|o| o.starts_with("connected"))
+    };
+    while !connected(&jar) {
+        assert!(Instant::now() < until, "the client never attached again");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(&go, "").unwrap();
+    term.type_until_shown("back");
+    assert!(term.running(), "the client ended: {}", term.shown());
+    assert!(
+        !term.shown().contains("got=blind"),
+        "keys read before the client attached again reached the program: {}",
+        term.shown()
+    );
+}
+
+/// A client that attached again, with keys it had seen waiting dropped as
+/// typed blind, still relays: its input never blocks with the connection's
+/// lock held, so a resize goes out and a second drop attaches again with
+/// nothing typed (#1459, the refuter's second drop). The debug hold keeps the
+/// keys seen until the jar has the new connection and its new size, then says
+/// it has let them go.
+#[test]
+fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let jar = Jar::start_with(&["--deadline-ms", "3000"]);
+    let go = jar.dir.path().join("go");
+    let passed = jar.dir.path().join("go-passed");
+    std::fs::write(&go, "").unwrap();
+    let mut term = Attached::start_env(&jar, &[("SPYC_ATTACH_HOLD_INPUT", go.as_os_str())]);
+    std::fs::remove_file(&go).unwrap();
+    let pid = Pid::from_raw(i32::try_from(term.pid()).unwrap()).unwrap();
+    let connected = |jar: &Jar| {
+        jar.described("owner")
+            .is_some_and(|o| o.starts_with("connected"))
+    };
+    let dropped = |jar: &Jar| {
+        let until = Instant::now() + WAIT;
+        while connected(jar) || jar.described("owner_left").as_deref() != Some("silent") {
+            assert!(
+                Instant::now() < until,
+                "the jar never dropped the stopped client"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    kill_process(pid, Signal::STOP).unwrap();
+    dropped(&jar);
+    term.type_keys(b"blind\r");
+    kill_process(pid, Signal::CONT).unwrap();
+    // The new connection set up: it carries the window's new size.
+    term.resize(30, 90);
+    let until = Instant::now() + WAIT;
+    while jar.described("size").as_deref() != Some("30x90") {
+        assert!(
+            Instant::now() < until,
+            "the client never attached again with its new size: {:?}",
+            jar.described("size")
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_file(&passed);
+    std::fs::write(&go, "").unwrap();
+    while std::fs::symlink_metadata(&passed).is_err() {
+        assert!(Instant::now() < until, "the client never let its keys go");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Dropped again, nothing typed.
+    kill_process(pid, Signal::STOP).unwrap();
+    dropped(&jar);
+    kill_process(pid, Signal::CONT).unwrap();
+    let until = Instant::now() + WAIT;
+    while !connected(&jar) {
+        assert!(
+            Instant::now() < until,
+            "the client never attached again with nothing typed: {}",
+            term.shown()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    term.resize(20, 70);
+    while jar.described("size").as_deref() != Some("20x70") {
+        assert!(
+            Instant::now() < until,
+            "a resize never reached the jar: {:?}",
+            jar.described("size")
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
