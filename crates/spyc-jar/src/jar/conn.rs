@@ -372,6 +372,9 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
 /// jar has no owner now.
 pub(super) fn release(shared: &Shared, id: u64) {
     shared.conns().remove(&id);
+    if shared.lock().owner == Some(id) {
+        crate::pause::at("owner-released");
+    }
     let mut st = shared.lock();
     let was_owner = st.owner == Some(id);
     if was_owner {
