@@ -300,6 +300,12 @@ pub fn detached(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
     link::detached(socket, why, size)
 }
 
+/// What closing an open `jar-tokens/` said since the last take, to flash
+/// (`tokens::repair`).
+pub fn take_token_notes() -> Vec<String> {
+    tokens::take_notes()
+}
+
 /// Whether this spyc has the token of the jar at `socket`, kept in `place`
 /// (this user's when `None`): without it, it can neither take the jar back
 /// nor end its program.
