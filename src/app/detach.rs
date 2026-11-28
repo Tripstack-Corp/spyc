@@ -315,6 +315,15 @@ impl App {
             match self.install_standing(at) {
                 installed::Standing::NotOlder => {}
                 installed::Standing::Learning => return,
+                installed::Standing::Late(wait) => {
+                    self.state.flash_error(format!(
+                        "upgrade: the spyc installed at {} didn't say its version in time ({} s); \
+                         `:upgrade` again to ask it again",
+                        at.path().display(),
+                        wait.as_secs()
+                    ));
+                    return;
+                }
                 standing => {
                     self.ask_upgrade_to(at.path(), &standing);
                     return;

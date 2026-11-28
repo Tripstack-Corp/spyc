@@ -42,23 +42,43 @@ pub fn newer_than_this(other: &str) -> bool {
     order(this_version(), other) == Some(Ordering::Greater)
 }
 
-/// What the spyc at `path` says its version is (`--version`), waited for no
-/// longer than `wait`; why not, when it says none. Blocks: never on the loop.
-pub fn version_of_binary(path: &Path, wait: Duration) -> Result<String, String> {
+/// Why a spyc binary asked something gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unanswered {
+    /// It didn't answer within the wait: nothing is known of what it would
+    /// have said, so nothing is kept of it.
+    Late(Duration),
+    /// It ran and gave no answer, or didn't run, and why.
+    Failed(String),
+}
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Late(wait) => write!(f, "it didn't say within {} s", wait.as_secs()),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+/// What the spyc at `path` prints for `arg`, waited for no longer than
+/// `wait`. Blocks: never on the loop.
+pub fn ask_binary(path: &Path, arg: &str, wait: Duration) -> Result<String, Unanswered> {
     use std::io::{Read as _, Seek as _};
+    let failed = |what: &str, e: std::io::Error| Unanswered::Failed(format!("{what}: {e}"));
     // A file, not a pipe: a spawn on another thread may inherit a pipe's
     // write end, and a read of it would wait for that process too.
-    let mut out = tempfile::tempfile().map_err(|e| format!("no file for its answer: {e}"))?;
+    let mut out = tempfile::tempfile().map_err(|e| failed("no file for its answer", e))?;
     let to = out
         .try_clone()
-        .map_err(|e| format!("no file for its answer: {e}"))?;
+        .map_err(|e| failed("no file for its answer", e))?;
     let mut child = std::process::Command::new(path)
-        .arg("--version")
+        .arg(arg)
         .stdin(std::process::Stdio::null())
         .stdout(to)
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|e| format!("it didn't run: {e}"))?;
+        .map_err(|e| failed("it didn't run", e))?;
     let until = std::time::Instant::now() + wait;
     loop {
         match child.try_wait() {
@@ -70,17 +90,24 @@ pub fn version_of_binary(path: &Path, wait: Duration) -> Result<String, String> 
                 // Ours, started above and not reaped: its pid is still its own.
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("it didn't say within {} s", wait.as_secs()));
+                return Err(Unanswered::Late(wait));
             }
         }
     }
     let mut said = String::new();
     out.rewind()
         .and_then(|()| out.read_to_string(&mut said))
-        .map_err(|e| format!("its answer couldn't be read: {e}"))?;
+        .map_err(|e| failed("its answer couldn't be read", e))?;
+    Ok(said)
+}
+
+/// What the spyc at `path` says its version is (`--version`), waited for no
+/// longer than `wait`; why not, when it says none. Blocks: never on the loop.
+pub fn version_of_binary(path: &Path, wait: Duration) -> Result<String, Unanswered> {
+    let said = ask_binary(path, "--version", wait)?;
     version_in(&said)
         .map(|v| v.to_string())
-        .ok_or_else(|| format!("it named no version: {:?}", said.trim()))
+        .ok_or_else(|| Unanswered::Failed(format!("it named no version: {:?}", said.trim())))
 }
 
 #[cfg(test)]
@@ -123,7 +150,17 @@ mod tests {
             said(&script("old", "echo 'spyc 0.0.1 (0000000)'")),
             Ok("0.0.1".into())
         );
-        assert!(said(&script("mute", "echo spyc")).is_err_and(|e| e.contains("no version")));
-        assert!(said(&dir.path().join("missing")).is_err_and(|e| e.contains("didn't run")));
+        assert!(
+            said(&script("mute", "echo spyc")).is_err_and(|e| e.to_string().contains("no version"))
+        );
+        assert!(
+            said(&dir.path().join("missing")).is_err_and(|e| e.to_string().contains("didn't run"))
+        );
+        let slow = script("slow", "exec sleep 30");
+        assert_eq!(
+            version_of_binary(&slow, Duration::from_millis(200)),
+            Err(Unanswered::Late(Duration::from_millis(200))),
+            "a bound passed is late, not \"no version\""
+        );
     }
 }

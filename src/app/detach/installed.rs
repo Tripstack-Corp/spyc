@@ -3,23 +3,30 @@
 //! newer spyc. Its version is learned by running it (`--version`) on a
 //! worker, once per file, never on the loop. An install older than this
 //! spyc, or one whose version can't be learned, is moved to only once the
-//! user says `y` here, or has said so to `spyc attach`.
+//! user says `y` here, or has said so to `spyc attach`. One that doesn't say
+//! within the bound is neither: that `:upgrade` is refused saying so, and
+//! nothing is kept of it, so the next one asks again.
+
+use std::time::Duration;
 
 use super::BinaryStamp;
 use crate::app::landing::{Landing, spawn_worker};
 use crate::app::{App, Mode, Prompt, PromptKind, Wake};
-use crate::build_order;
+use crate::build_order::{self, Unanswered};
 
 /// A file's version as its run said it, or why it said none.
-type Said = Result<String, String>;
+type Said = Result<String, Unanswered>;
 
 /// What this spyc knows of the installed spyc's version.
 #[derive(Default)]
 pub(in crate::app) struct InstalledVersion {
     /// Each worker's answer.
     landed: Landing<(BinaryStamp, Said)>,
-    /// The newest answer, and the file it is for.
+    /// The newest answer, and the file it is for: never a late one.
     known: Option<(BinaryStamp, Said)>,
+    /// A late answer, for the one `:upgrade` that waited on it to say so;
+    /// never kept past it.
+    late: Option<(BinaryStamp, Said)>,
     /// The file a worker is asking now.
     asking: Option<BinaryStamp>,
     /// The user agreed to move to an older install, or one of no known
@@ -38,6 +45,8 @@ pub(super) enum Standing {
     Older(String),
     /// Its version can't be learned, and why.
     Untold(String),
+    /// It didn't say within the bound: what it would have said is unknown.
+    Late(Duration),
 }
 
 /// How a file that said `said` stands to this spyc.
@@ -45,7 +54,8 @@ fn standing(said: &Said) -> Standing {
     match said {
         Ok(version) if build_order::older_than_this(version) => Standing::Older(version.clone()),
         Ok(_) => Standing::NotOlder,
-        Err(why) => Standing::Untold(why.clone()),
+        Err(Unanswered::Late(wait)) => Standing::Late(*wait),
+        Err(Unanswered::Failed(why)) => Standing::Untold(why.clone()),
     }
 }
 
@@ -57,6 +67,11 @@ impl App {
             && stamp == now
         {
             return standing(said);
+        }
+        if let Some((stamp, said)) = self.runtime.installed.late.take()
+            && &stamp == now
+        {
+            return standing(&said);
         }
         if self.runtime.installed.asking.as_ref() != Some(now) {
             self.runtime.installed.asking = Some(now.clone());
@@ -73,7 +88,7 @@ impl App {
                     let said = build_order::version_of_binary(&path, build_order::VERSION_WAIT);
                     (stamp, said)
                 },
-                move |why| (stopped, Err(why)),
+                move |why| (stopped, Err(Unanswered::Failed(why))),
             );
         }
         Standing::Learning
@@ -89,7 +104,11 @@ impl App {
                 ours.asking = None;
                 waited = true;
             }
-            ours.known = Some((stamp, said));
+            if matches!(said, Err(Unanswered::Late(_))) {
+                ours.late = Some((stamp, said));
+            } else {
+                ours.known = Some((stamp, said));
+            }
         }
         if waited {
             self.runtime.upgrade_pending = true;
@@ -110,7 +129,7 @@ impl App {
                 "the spyc installed at {} says no version ({why})",
                 at.display()
             ),
-            Standing::Learning | Standing::NotOlder => return,
+            Standing::Learning | Standing::NotOlder | Standing::Late(_) => return,
         };
         self.state.mode = Mode::Prompting(Prompt::simple(
             PromptKind::UpgradeToOlder,
@@ -155,6 +174,11 @@ mod tests {
             Standing::NotOlder,
             "another build of this version is as an install always was"
         );
-        assert_eq!(standing(&Err("why".into())), Standing::Untold("why".into()));
+        assert_eq!(
+            standing(&Err(Unanswered::Failed("why".into()))),
+            Standing::Untold("why".into())
+        );
+        let wait = std::time::Duration::from_secs(30);
+        assert_eq!(standing(&Err(Unanswered::Late(wait))), Standing::Late(wait));
     }
 }

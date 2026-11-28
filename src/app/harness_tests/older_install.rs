@@ -125,7 +125,6 @@ fn spyc_behind_names_the_sessions_version() {
 /// is neither older nor of no version: that `:upgrade` is refused saying it
 /// was late, nothing is kept of it, and the next `:upgrade` asks it again.
 #[test]
-#[ignore = "red until refute V B2 (#1439), fix/older-build-1439"]
 fn a_late_version_is_asked_again_never_taken_for_an_older_one() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
