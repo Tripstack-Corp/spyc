@@ -704,6 +704,34 @@ mod tests {
         assert!(highlight_parallel(&model, &finished).is_some());
     }
 
+    /// Closing the loader stops a build that hasn't got to its files: a blame
+    /// whose loader was closed builds nothing.
+    #[test]
+    #[ignore = "red until G8s (#1448), fix/git-view-cancel-1448"]
+    fn a_cancelled_blame_builds_nothing() {
+        use crate::git::test_support::run_git;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        run_git(&root, &["init", "-q", "--initial-branch=main"]);
+        std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+        run_git(&root, &["add", "a.txt"]);
+        run_git(&root, &["commit", "-q", "-m", "a"]);
+        let blame = || GitViewKind::Blame {
+            repo_root: root.clone(),
+            path: "a.txt".into(),
+        };
+        assert!(matches!(
+            build_payload(blame(), &BuildProgress::default()),
+            GitViewPayload::Built(_)
+        ));
+        let progress = BuildProgress::default();
+        progress.cancel();
+        assert!(matches!(
+            build_payload(blame(), &progress),
+            GitViewPayload::Cancelled
+        ));
+    }
+
     #[test]
     fn split_too_narrow_below_threshold() {
         // Per-column width = (width - 3) / 2; threshold is 24.
