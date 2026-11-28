@@ -13,6 +13,12 @@
 //!   output to the terminal, at the first output (G8c).
 //! - `tui.input`: spyc's input reader, at the first key it reads (G8d).
 //!
+//! `SPYC_PAUSE_AT=<point>:<path>` makes the thread that reaches `<point>`
+//! wait there, the first time, until `<path>` (a FIFO the test made) is
+//! opened for writing and closed: a test acts while spyc stands at that
+//! point, and lets it go on when it is done, with no clock deciding either.
+//! - `app.new`: just before `App::new`, the terminal already taken (G8i).
+//!
 //! `app::mod_tests`' `every_panic_point_is_placed_and_tested` holds each point
 //! to one place in the code and a test that names it.
 
@@ -22,11 +28,17 @@ pub enum Point {
     AttachRelay,
     AttachOutput,
     TuiInput,
+    AppNew,
 }
 
 impl Point {
     /// Every point.
-    pub const ALL: [Self; 3] = [Self::AttachRelay, Self::AttachOutput, Self::TuiInput];
+    pub const ALL: [Self; 4] = [
+        Self::AttachRelay,
+        Self::AttachOutput,
+        Self::TuiInput,
+        Self::AppNew,
+    ];
 
     /// The name `SPYC_PANIC_AT` gives it.
     pub const fn name(self) -> &'static str {
@@ -34,6 +46,7 @@ impl Point {
             Self::AttachRelay => "attach.relay",
             Self::AttachOutput => "attach.output",
             Self::TuiInput => "tui.input",
+            Self::AppNew => "app.new",
         }
     }
 }
@@ -67,6 +80,35 @@ pub fn reached(point: Point) {
 #[inline]
 pub const fn reached(_: Point) {}
 
+/// The variable that names a point to wait at, and the FIFO that lets it go.
+pub const PAUSE_VAR: &str = "SPYC_PAUSE_AT";
+
+/// `point` is reached: in a debug build, wait here the first time when
+/// `SPYC_PAUSE_AT` names it, until its FIFO is written to and closed.
+#[cfg(debug_assertions)]
+pub fn paused(point: Point) {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let Ok(asked) = std::env::var(PAUSE_VAR) else {
+        return;
+    };
+    let Some((name, path)) = asked.split_once(':') else {
+        return;
+    };
+    if name != point.name() || DONE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    // Opening a FIFO to read waits for its writer; reading ends as it closes.
+    if let Ok(mut fifo) = std::fs::File::open(path) {
+        let _ = fifo.read_to_end(&mut Vec::new());
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[inline]
+pub const fn paused(_: Point) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,11 +118,12 @@ mod tests {
     #[test]
     fn a_point_does_nothing_unasked() {
         assert!(
-            std::env::var_os(VAR).is_none(),
-            "the test runs with it unset"
+            std::env::var_os(VAR).is_none() && std::env::var_os(PAUSE_VAR).is_none(),
+            "the test runs with them unset"
         );
         for point in Point::ALL {
             reached(point);
+            paused(point);
         }
     }
 
