@@ -107,6 +107,109 @@ mod guard_tests {
         );
     }
 
+    /// A trap named in prose outside `src/` and the jar's crate (a test's
+    /// doc, a script, the release workflow, the documents) names one
+    /// ARCHITECTURE.md keeps: `SPYC-TRAP \`slug\``, `(SPYC-TRAP slug)`,
+    /// `ARCHITECTURE.md, slug` and `the \`slug\` trap anchor` all count. The
+    /// code anchors are `traps_resolve_against_architecture_anchors`'s.
+    #[test]
+    fn traps_named_in_prose_resolve() {
+        let sigil = format!("{}{}", "SPYC-", "TRAP");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let arch = std::fs::read_to_string(root.join("ARCHITECTURE.md")).expect("ARCHITECTURE.md");
+        let store = slugs_between(&arch, &format!("<!-- {sigil}: "), " -->");
+        const SKIP: &[&str] = &[
+            "src/",
+            "crates/spyc-jar/src/",
+            "ARCHITECTURE.md",
+            "CHANGELOG.md",
+            "docs/archive/",
+            "docs/drafts/",
+            "docs/changelog/",
+        ];
+        const TEXT: &[&str] = &["md", "rs", "sh", "py", "yml", "yaml", "toml", "applescript"];
+        let slug_at = |text: &str| -> Option<String> {
+            let start = text.find(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())?;
+            let word: String = text[start..]
+                .chars()
+                .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+                .collect();
+            let before = text[..start].chars().last();
+            (word.contains('-')
+                && !word.ends_with('-')
+                && before != Some('#')
+                && before != Some('/'))
+            .then_some(word)
+        };
+        let (mut named, mut unknown) = (Vec::new(), Vec::new());
+        for path in crate::guard_support::tracked_files(root) {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+            let text_file = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| TEXT.contains(&e));
+            if !text_file || SKIP.iter().any(|s| rel.starts_with(s)) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut found = Vec::new();
+            for (at, _) in text.match_indices(&sigil) {
+                let after = &text[at + sigil.len()..];
+                // Up to the slug: backticks, a parenthesis, a comment's leader.
+                let gap = after
+                    .find(|c: char| !(c.is_whitespace() || "`(:#-/".contains(c)))
+                    .unwrap_or(after.len());
+                if gap <= 12 {
+                    found.extend(slug_at(&after[gap..]));
+                }
+            }
+            for (at, _) in text.match_indices("ARCHITECTURE.md") {
+                let after = &text[at + "ARCHITECTURE.md".len()..];
+                let lead: String = after
+                    .chars()
+                    .take_while(|c| ",( \n#`".contains(*c))
+                    .collect();
+                if lead.contains(',') || lead.contains('(') {
+                    found.extend(slug_at(&after[lead.len()..]));
+                }
+            }
+            for (at, _) in text.match_indices("trap anchor") {
+                let from = (at.saturating_sub(48)..at)
+                    .find(|i| text.is_char_boundary(*i))
+                    .unwrap_or(at);
+                let before = text[from..at].trim_end();
+                if let Some(inner) = before.strip_suffix('`')
+                    && let Some(open) = inner.rfind('`')
+                {
+                    found.extend(slug_at(&inner[open + 1..]));
+                }
+            }
+            for slug in found {
+                if store.contains(&slug) {
+                    named.push(slug);
+                } else {
+                    unknown.push(format!("{rel}: {slug}"));
+                }
+            }
+        }
+        assert!(
+            unknown.is_empty(),
+            "these name a trap ARCHITECTURE.md doesn't keep:\n  {}",
+            unknown.join("\n  ")
+        );
+        assert!(
+            named.len() >= 6,
+            "found only {} prose names of traps: {named:?}",
+            named.len()
+        );
+    }
+
     /// A project's `left` / `right` name a SPECIFIC column. Everywhere else a
     /// column is reached by handle — `cur()` / `cur_mut()` for the one the user
     /// is working in, `col(side)` / `get_col(side)` for a named one,
