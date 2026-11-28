@@ -141,6 +141,15 @@ fn remake(socket: &Path) -> anyhow::Result<()> {
 /// Let the lock's descriptor cross the `exec` that follows, or stop it from
 /// crossing one again when that `exec` failed. A descriptor that crossed an
 /// earlier `exec` and isn't named here crosses every one.
+///
+/// So after an upgrade the lock's descriptor isn't close-on-exec, and every
+/// validator and holder the new image starts inherits it (review finding A7).
+/// The new image leaves it so: it doesn't know the descriptor's number, and
+/// a descriptor can be made from a number only with `unsafe`, which the jar
+/// forbids. It costs a child one descriptor and nothing else: an `fcntl`
+/// lock is the jar process's and no child's, and a child closing its copy
+/// doesn't let go of it. The jar makes the file again only once it is gone,
+/// and then holds that descriptor here, close-on-exec.
 pub(crate) fn cross_exec(cross: bool) {
     use rustix::io::FdFlags;
     if let Some(file) = HELD.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
