@@ -11,8 +11,9 @@
 //! --session-versions`, a hidden flag, H6 #1449): `^d`, `:upgrade` and
 //! `:detach project` give the session to the spyc installed only once it has
 //! said it reads this one's `MANIFEST_VERSION`, before anything is saved for
-//! it or let go. One that didn't answer in time is asked again on the next
-//! try, never taken for one that can't read the session.
+//! it or let go. One that didn't answer within the bound is refused that
+//! once, saying so; nothing is kept of it, so the next try asks again, and
+//! the bound is never taken for an answer.
 
 use std::time::Duration;
 
@@ -31,6 +32,15 @@ struct Learned {
     version: Said,
     /// The session versions it reads.
     reads: Result<Vec<u32>, Unanswered>,
+}
+
+impl Learned {
+    /// Whether either answer was late: nothing is known of what it would
+    /// have said, so the answer serves only the action that waited on it.
+    const fn late(&self) -> bool {
+        matches!(self.version, Err(Unanswered::Late(_)))
+            || matches!(self.reads, Err(Unanswered::Late(_)))
+    }
 }
 
 /// What waits on the installed spyc's answer, to go on once it lands.
@@ -57,11 +67,10 @@ pub(in crate::app) enum Taker {
 pub(in crate::app) struct InstalledVersion {
     /// Each worker's answer.
     landed: Landing<(BinaryStamp, Learned)>,
-    /// The newest answer, and the file it is for: never one whose version
-    /// was late.
+    /// The newest answer, and the file it is for: never a late one.
     known: Option<(BinaryStamp, Learned)>,
-    /// An answer whose version was late, for the one action that waited on
-    /// it to say so; never kept past it.
+    /// A late answer, for the one action that waited on it to say so;
+    /// never kept past it.
     late: Option<(BinaryStamp, Learned)>,
     /// The file a worker is asking now.
     asking: Option<BinaryStamp>,
@@ -152,9 +161,10 @@ fn refusal(
                 reads.join(", ")
             ))
         }
-        Err(Unanswered::Late(_)) => Some(format!(
-            "the spyc installed at {at} didn't say in time which sessions it reads; {again} \
-             to ask it again"
+        Err(Unanswered::Late(wait)) => Some(format!(
+            "the spyc installed at {at} didn't say within {} s which sessions it reads; \
+             {again} to ask it again",
+            wait.as_secs()
         )),
         Err(Unanswered::Failed(why)) => Some(format!(
             "the spyc installed at {at} can't say which sessions it reads ({why}), so it is \
@@ -256,7 +266,7 @@ impl App {
                 ours.asking = None;
                 answered = true;
             }
-            if matches!(learned.version, Err(Unanswered::Late(_))) {
+            if learned.late() {
                 ours.late = Some((stamp, learned));
             } else {
                 ours.known = Some((stamp, learned));
@@ -363,7 +373,7 @@ mod tests {
         let late = Err(Unanswered::Late(std::time::Duration::from_secs(30)));
         let why = refusal(at, &late, "^d again").unwrap();
         assert!(
-            why.contains("didn't say in time") && !why.contains("install a"),
+            why.contains("didn't say within 30 s") && !why.contains("install a"),
             "{why}"
         );
     }

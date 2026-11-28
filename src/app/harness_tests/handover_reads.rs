@@ -242,7 +242,6 @@ fn the_jar_offer_names_a_session_this_spyc_cant_read() {
 /// and asked again on the next try: the bound never becomes a standing
 /// refusal.
 #[test]
-#[ignore = "red until refute V B1 (#1449), fix/handover-reads-1449"]
 fn a_late_answer_is_asked_again_on_the_next_try() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
