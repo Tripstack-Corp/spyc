@@ -201,8 +201,9 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 fn accept(held: &Arc<Held>, listener: &UnixListener) -> ! {
     // The old image left it non-blocking for its own acceptor.
     let _ = listener.set_nonblocking(false);
+    let mut room = crate::jar::Room::new();
     loop {
-        let Ok((sock, _)) = listener.accept() else {
+        let Some(Ok((sock, _))) = room.accept(listener) else {
             thread::sleep(ACCEPT_RETRY);
             continue;
         };

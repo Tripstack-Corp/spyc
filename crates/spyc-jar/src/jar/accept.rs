@@ -317,6 +317,40 @@ pub(super) fn same_token(want: &[u8], got: &[u8]) -> bool {
     want.len() == got.len() && want.iter().zip(got).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0
 }
 
+/// A descriptor kept in reserve, so the jar calls `accept` only with room
+/// for what it takes (issue #1338). At its descriptors' limit, macOS's
+/// `accept` takes the queued connection and closes it, turning a client
+/// away with end-of-file; Linux leaves it queued. With no room, the jar
+/// takes nothing, and the connection waits in the queue, on both, until a
+/// descriptor frees.
+// SPYC-TRAP(jar-accepts-with-room): every accept gives up the reserve first;
+// one made at the limit loses the connection it would have taken, on macOS.
+pub struct Room(Option<std::fs::File>);
+
+impl Room {
+    pub fn new() -> Self {
+        Self(spare())
+    }
+
+    /// Accept from `listener` with a descriptor free for it, or `None` when
+    /// none is: the connection stays queued.
+    pub fn accept(
+        &mut self,
+        listener: &std::os::unix::net::UnixListener,
+    ) -> Option<std::io::Result<(UnixStream, std::os::unix::net::SocketAddr)>> {
+        drop(self.0.take().or_else(spare)?);
+        let accepted = listener.accept();
+        self.0 = spare();
+        Some(accepted)
+    }
+}
+
+/// A descriptor to hold in reserve: `/dev/null`, close-on-exec as std
+/// opens everything.
+fn spare() -> Option<std::fs::File> {
+    std::fs::File::open("/dev/null").ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
