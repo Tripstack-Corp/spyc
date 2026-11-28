@@ -226,6 +226,57 @@ fn a_release_to_a_spyc_that_cant_read_the_session_is_refused() {
     }
 }
 
+/// `spyc attach` is the spyc installed, and says so with `spyc/upgrade`:
+/// what it is and which sessions it reads. A session's spyc it can't take,
+/// or one newer than it whose user didn't agree to the older one, says so
+/// in the answer, which `spyc attach` shows at once; it never answers
+/// "upgrading" for a refusal only its own screen would show.
+#[test]
+#[ignore = "red until refute V's spyc attach note (#1449), fix/handover-reads-1449"]
+fn an_upgrade_to_an_install_that_cant_take_the_session_is_answered_why() {
+    let reads_this = json!(crate::state::sessions::READS);
+    let this = crate::build_order::this_version();
+    for (installed, older, says) in [
+        (
+            json!({"version": this, "reads": [1, 2]}),
+            false,
+            Some("version 1, 2"),
+        ),
+        (
+            json!({"version": "0.0.1", "reads": reads_this}),
+            false,
+            Some("older"),
+        ),
+        (json!({"version": "0.0.1", "reads": reads_this}), true, None),
+        (json!({"version": this, "reads": reads_this}), false, None),
+    ] {
+        let (_dir, socket) = jar_with_token(b"tok");
+        let named = json!({ "socket": socket }).to_string();
+        let msg = json!({"jsonrpc":"2.0", "id":1, "method":"spyc/upgrade",
+                         "params":{"token":"tok", "older": older, "installed": installed}});
+        let reply = answer_to(&msg, move |said| McpResponse::Ok {
+            message: if said.starts_with("Authorize") {
+                named.clone()
+            } else if said.starts_with("Upgrade") {
+                r#"{"upgrading": true}"#.into()
+            } else {
+                "{}".into()
+            },
+        });
+        match says {
+            Some(says) => {
+                let why = reply["error"]["message"].as_str().unwrap_or("");
+                assert!(why.contains(says), "{installed} older={older}: {reply}");
+            }
+            None => assert_eq!(
+                reply["result"]["upgrading"],
+                json!(true),
+                "{installed} older={older}: {reply}"
+            ),
+        }
+    }
+}
+
 /// A session jar of the test's own, at `<tmp>/spyc/sessions/T.sock` as spyc
 /// lays them out, that welcomes a connection whose token is `token` and
 /// refuses any other, as a jar does.
