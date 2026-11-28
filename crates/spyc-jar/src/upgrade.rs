@@ -741,49 +741,27 @@ pub fn validate_stdin() -> anyhow::Result<()> {
 
 /// `spyc-jar resume-handover`: take over from the jar that just `exec`ed this
 /// binary, from the descriptors waiting on standard input.
+///
+/// Whatever fails after the `exec` holds what crossed (review finding A5):
+/// receiving the descriptors and the head included, the descriptors that
+/// did come are held, the PTY master among them.
 pub fn resume() -> anyhow::Result<()> {
-    use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
-    let sock = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
-    let mut head = [0u8; HEAD];
-    let mut space = vec![
-        std::mem::MaybeUninit::uninit();
-        rustix::cmsg_space!(ScmRights(handover::MAX_CONNS + 3))
-    ];
-    let mut control = RecvAncillaryBuffer::new(&mut space);
-    let got = rustix::net::recvmsg(
-        &sock,
-        &mut [std::io::IoSliceMut::new(&mut head)],
-        &mut control,
-        RecvFlags::empty(),
-    )
-    .context("receive the descriptors")?;
-    fault(Fault::Head)?;
-    let mut sock = sock;
-    if got.bytes < head.len() {
-        sock.read_exact(&mut head[got.bytes..])
-            .context("the handover's head")?;
-    }
-    if &head[..8] != FDS_TAG {
-        bail!("no handover on standard input");
-    }
-    let holder = u32::from_be_bytes(head[8..12].try_into().expect("4 bytes"));
     let mut fds: Vec<OwnedFd> = Vec::new();
-    for m in control.drain() {
-        if let RecvAncillaryMessage::ScmRights(r) = m {
-            fds.extend(r);
-        }
-    }
-    drop(sock);
+    let holder = receive(&mut fds);
     for fd in &fds {
         let _ = rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC);
     }
     let mut fds = fds.into_iter();
     let pipe = fds.next();
-    let blob = fault(Fault::Blob)
-        .and_then(|()| read_blob(&mut std::fs::File::from(pipe.context("no blob pipe")?)));
+    let blob = holder
+        .as_ref()
+        .map_err(|e| anyhow!("{e:#}"))
+        .and_then(|_| take_blob(pipe));
     // Every socket is ours now, and the blob if it came: the holder goes at
     // once, whether this image resumes or holds.
-    end_holder(holder);
+    if let Ok(holder) = holder {
+        end_holder(holder);
+    }
     let crossed = crate::held::Crossed {
         listener: fds.next().map(std::os::unix::net::UnixListener::from),
         master: fds.next(),
@@ -802,6 +780,54 @@ pub fn resume() -> anyhow::Result<()> {
         }
         Err(e) => crate::held::hold(crossed, &format!("{e:#}")),
     }
+}
+
+/// The blob, from the pipe the holder writes it into.
+fn take_blob(pipe: Option<OwnedFd>) -> anyhow::Result<Vec<u8>> {
+    fault(Fault::Blob)?;
+    read_blob(&mut std::fs::File::from(pipe.context("no blob pipe")?))
+}
+
+/// Take the descriptors waiting on standard input into `fds`, then read the
+/// handover's head: the holder's pid. Every descriptor that came is in `fds`
+/// whatever fails after it came. Standard input is read where it is, not
+/// through a copy, which a process with no descriptor to spare can't make.
+fn receive(fds: &mut Vec<OwnedFd>) -> anyhow::Result<u32> {
+    use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
+    let stdin = std::io::stdin();
+    let sock = stdin.as_fd();
+    let mut head = [0u8; HEAD];
+    let mut space = vec![
+        std::mem::MaybeUninit::uninit();
+        rustix::cmsg_space!(ScmRights(handover::MAX_CONNS + 3))
+    ];
+    let mut control = RecvAncillaryBuffer::new(&mut space);
+    let got = rustix::net::recvmsg(
+        sock,
+        &mut [std::io::IoSliceMut::new(&mut head)],
+        &mut control,
+        RecvFlags::empty(),
+    )
+    .context("receive the descriptors")?;
+    for m in control.drain() {
+        if let RecvAncillaryMessage::ScmRights(r) = m {
+            fds.extend(r);
+        }
+    }
+    fault(Fault::Head)?;
+    let mut have = got.bytes;
+    while have < HEAD {
+        match rustix::io::read(sock, &mut head[have..]) {
+            Ok(0) => bail!("the handover's head: the socket closed"),
+            Ok(n) => have += n,
+            Err(rustix::io::Errno::INTR) => {}
+            Err(e) => return Err(e).context("the handover's head"),
+        }
+    }
+    if &head[..8] != FDS_TAG {
+        bail!("no handover on standard input");
+    }
+    Ok(u32::from_be_bytes(head[8..12].try_into().expect("4 bytes")))
 }
 
 /// End the holder and reap it.
