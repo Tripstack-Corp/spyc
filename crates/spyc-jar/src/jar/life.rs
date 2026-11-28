@@ -54,6 +54,7 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
     // The window is checked before each read, so a live owner can be a
     // window plus one read behind: keep reads small.
     let mut buf = vec![0u8; PTY_READ];
+    let mut kitty = super::kitty::KittyKeys::default();
     loop {
         if shared.upgrading() {
             shared.park(Who::Pty);
@@ -115,6 +116,10 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
         let mut st = shared.lock();
         // R4: a job's start shows as output, or as an owner's question.
         read_foreground(shared, &mut st);
+        // Who turned the kitty keyboard flags on: the group in front as the
+        // jar read them (review G8h).
+        kitty.read(&buf[..n], st.fg);
+        kitty.note(&mut st.info);
         let at = st.log.head;
         st.log.push(Event::Out(at, buf[..n].to_vec()));
         if let Some(keep) = st.snapshots.iter().map(|s| s.offset).min() {

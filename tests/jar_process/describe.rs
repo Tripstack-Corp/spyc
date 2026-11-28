@@ -52,7 +52,6 @@ fn number_after(text: &[u8], tag: &str) -> Option<u32> {
 /// without popping them, and its shell takes the terminal back. (A shell
 /// that isn't interactive doesn't go on past a job that stops.)
 #[test]
-#[ignore = "red until G8h (fix/jar-kitty-owner-1448)"]
 fn a_jar_names_the_group_that_turned_on_the_kitty_keyboard_flags() {
     let script = r#"set -m
 sh -c 'printf "\033[>1u"; echo "PUSHED $$"; read line; exit 0'
