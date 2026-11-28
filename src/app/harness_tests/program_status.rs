@@ -137,3 +137,79 @@ fn a_report_seen_first_by_the_frames_drain_still_lands() {
         );
     });
 }
+
+/// A job a shell ran reports `working` and is stopped with `^C`: the shell
+/// is back in front, which ends what the job reported as a new prompt would,
+/// so the tab doesn't go on showing it working, and animating, for good.
+#[test]
+#[ignore = "red until G8k (#1448), fix/working-after-job-1448"]
+fn a_job_that_ends_takes_its_working_report_with_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let job = dir.join("job.sh");
+        std::fs::write(
+            &job,
+            "printf '\\033]7501;state=working:app=job\\033\\\\'\necho job-started\nexec cat\n",
+        )
+        .unwrap();
+        let mut app = App::test_app(dir.clone());
+        assert!(app.open_pane_tab_in("sh", &dir));
+        let front = |app: &App| {
+            let pane = &app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0].pane;
+            (pane.process_id(), pane.foreground_pgrp())
+        };
+        // The looks' clock runs ahead of the real one, 2 s a pass, so each pass
+        // finds a look scheduled since the last one due.
+        let clock = std::cell::Cell::new(now());
+        let settle = |app: &mut App| {
+            app.drain_pane_output();
+            clock.set(clock.get().max(now()) + Duration::from_secs(2));
+            app.settle_shell_agents(clock.get(), &mut RunCtx::for_test());
+            app.settle_agent_activity(now(), &mut RunCtx::for_test());
+        };
+        let wait = |app: &mut App, what: &str, done: &dyn Fn(&App) -> bool| {
+            let mut waiting = crate::patience::Patience::new(what);
+            while !done(app) {
+                waiting.tick(String::new);
+                std::thread::sleep(Duration::from_millis(20));
+                settle(app);
+            }
+        };
+        app.runtime
+            .project_mut()
+            .pane_tabs
+            .as_mut()
+            .unwrap()
+            .tabs_mut()[0]
+            .pane
+            .send_bytes(format!("sh {}\n", job.display()).as_bytes())
+            .unwrap();
+        wait(&mut app, "working with the job in front", &|app| {
+            let (shell, fg) = front(app);
+            activity(app) == AgentActivity::Working && shell.is_some() && fg != shell
+        });
+        app.runtime
+            .project_mut()
+            .pane_tabs
+            .as_mut()
+            .unwrap()
+            .tabs_mut()[0]
+            .pane
+            .send_bytes(b"\x03")
+            .unwrap();
+        wait(&mut app, "the shell back in front", &|app| {
+            let (shell, fg) = front(app);
+            shell.is_some() && fg == shell
+        });
+        // The shell's prompt after the ^C is output: one look sees it in front.
+        settle(&mut app);
+        let info = &app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0].info;
+        assert_ne!(
+            activity(&app),
+            AgentActivity::Working,
+            "a look due: {:?}",
+            info.fg_check_due
+        );
+    });
+}
