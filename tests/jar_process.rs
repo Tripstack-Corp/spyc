@@ -1920,6 +1920,9 @@ mod socket_dir;
 #[path = "jar_process/signals.rs"]
 mod signals;
 
+#[path = "jar_process/output.rs"]
+mod output;
+
 #[path = "jar_process/describe.rs"]
 mod describe;
 #[path = "jar_process/release.rs"]
