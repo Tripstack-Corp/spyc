@@ -144,3 +144,30 @@ fn a_jar_whose_lock_file_was_deleted_makes_and_holds_it_again() {
     std::fs::remove_file(lock_path(&jar.socket)).expect("delete the lock file");
     lock_becomes(&jar.socket, Lock::Held, "a jar whose lock file was deleted");
 }
+
+/// Review finding A10 (issue #1442): a jar making its lock file again, after
+/// a cleaner deleted it, never leaves an unlocked file at the lock's path,
+/// which a client reads as the jar gone. Paused once the file is back at its
+/// path (`lock-remade`), the lock reads held.
+#[test]
+#[ignore = "red until #1442 A10 (fix/jar-lock-remade-1442)"]
+fn a_lock_file_made_again_is_never_seen_unlocked() {
+    let pause = Pause::new(&["lock-remade"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
+    drop(jar.connect(Role::Lookup));
+    lock_becomes(&jar.socket, Lock::Held, "a running jar");
+    std::fs::remove_file(lock_path(&jar.socket)).expect("delete the lock file, as a cleaner would");
+    let at = pause.reached("lock-remade");
+    let seen = lock_of(&jar.socket);
+    drop(at);
+    assert_eq!(
+        seen,
+        Lock::Held,
+        "a client read the jar's lock file, made again, before the jar had locked it"
+    );
+    lock_becomes(
+        &jar.socket,
+        Lock::Held,
+        "the jar, after making its lock again",
+    );
+}

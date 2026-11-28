@@ -72,6 +72,12 @@ const READER_GRACE: Duration = Duration::from_secs(1);
 /// Take the lock of the jar about to bind `socket`, or fail when another
 /// jar holds it.
 pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
+    take_at(socket, false)
+}
+
+/// [`take`], at a debug build's pause point `lock-remade` once the file is
+/// there when `again`.
+fn take_at(socket: &Path, again: bool) -> anyhow::Result<()> {
     let at = path(socket);
     let file = OpenOptions::new()
         .read(true)
@@ -81,6 +87,9 @@ pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
         .mode(0o600)
         .open(&at)
         .with_context(|| format!("open {}", at.display()))?;
+    if again {
+        crate::pause::at("lock-remade");
+    }
     let until = Instant::now() + READER_GRACE;
     loop {
         match rustix::fs::fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive) {
@@ -102,7 +111,7 @@ pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
 /// `$TMPDIR` may delete it; the copy that was deleted is let go.
 pub(crate) fn keep(socket: &Path) {
     if path(socket).symlink_metadata().is_err() {
-        let _ = take(socket);
+        let _ = take_at(socket, true);
     }
 }
 
