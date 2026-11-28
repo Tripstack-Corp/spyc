@@ -31,3 +31,63 @@ fn a_describe_waiting_on_the_file_system_holds_up_nobody() {
         "the owner's ping went unanswered while a describe waited on the file system"
     );
 }
+
+/// The number printed after `tag`, once the line it is on has ended.
+fn number_after(text: &[u8], tag: &str) -> Option<u32> {
+    let text = String::from_utf8_lossy(text);
+    let rest = &text[text.find(tag)? + tag.len()..];
+    let end = rest.find(['\r', '\n'])?;
+    rest[..end].trim().parse().ok()
+}
+
+/// G8h (issue #1448): a spyc that takes a pane back from its jar (a
+/// restore, `:upgrade`, `:attach`) can't tell which process group turned
+/// the kitty keyboard flags in force on, and takes the group in front for
+/// it: a shell in front of a stopped program that left its flags on is then
+/// sent kitty-encoded keys it can't read; so is one in front of a program
+/// that ended without turning them off. The jar, which reads every byte the
+/// program prints, says which group it was (`kitty_owner` in its
+/// description). A job pushes the flags, waits until the test has seen it
+/// print (so the jar read the push while that job was in front), then ends
+/// without popping them, and its shell takes the terminal back. (A shell
+/// that isn't interactive doesn't go on past a job that stops.)
+#[test]
+#[ignore = "red until G8h (fix/jar-kitty-owner-1448)"]
+fn a_jar_names_the_group_that_turned_on_the_kitty_keyboard_flags() {
+    let script = r#"set -m
+sh -c 'printf "\033[>1u"; echo "PUSHED $$"; read line; exit 0'
+echo "BACK $$"
+exec sleep 1000"#;
+    let mut jar = Jar::start(&[], &sh(script));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_until(&mut owner, true, |s| {
+        number_after(&s.text, "PUSHED ").is_some()
+    });
+    let job = number_after(&seen.text, "PUSHED ").expect("the job's pid");
+    owner
+        .send(&Msg::Input {
+            bytes: b"\n".to_vec(),
+        })
+        .expect("let the job end");
+    let in_front = |s: &Seen| {
+        s.frames.iter().rev().find_map(|f| match f {
+            Msg::Foreground { pgid } => Some(*pgid),
+            _ => None,
+        })
+    };
+    let seen = read_until(&mut owner, true, |s| {
+        number_after(&s.text, "BACK ").is_some_and(|shell| in_front(s) == Some(shell))
+    });
+    let shell = number_after(&seen.text, "BACK ").expect("the shell's pid");
+    let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
+    let named = fields
+        .iter()
+        .find(|(k, _)| k == "kitty_owner")
+        .map(|(_, v)| v.clone());
+    assert_eq!(
+        named,
+        Some(job.to_string()),
+        "the job {job} turned the kitty flags on, and its shell {shell} is in front: {fields:?}"
+    );
+}
