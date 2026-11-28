@@ -1354,6 +1354,17 @@ setting alike: nothing decides what a build does by its version
   of `PARKED_AT_MOST`), after which the new image holds the program. A debug build's
   `SPYC_JAR_HOLDER_FAULT=stop` stops a holder for
   `a_new_image_resumes_past_a_stopped_holder`.
+<!-- SPYC-TRAP: jar-wake-takes-the-lock -->
+- **A jar's wake takes its waiters' lock** (review finding B9). Each of a
+  jar's waiting threads looks at what it waits for under a condition's lock
+  and then waits on it. A change made outside that lock (a `replay`'s
+  cursor, the end of the PTY, an upgrade beginning or failing) and notified
+  without it can fall between the look and the wait, and wake nobody until
+  the waiter's tick, or, for a wait with no tick, for good. So every notify
+  goes through `Shared::wake` and its kin, which take the lock first, or
+  are handed the guard of one already held; the feeder and the PTY pump look
+  at `upgrading` under the lock they wait on.
+  `every_wake_in_the_jar_takes_its_waiters_lock` keeps a bare notify out.
 - **Every jar starts from spyc's store of jar binaries** (decision L,
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied

@@ -182,15 +182,13 @@ fn a_new_image_holds_what_crossed_whatever_fails() {
 /// own lock: the start's gate (`Gate::settle`) and the held mode's
 /// `childless` (`held.rs`'s `reap`).
 #[test]
-#[ignore = "red until #1443 B9 (fix/jar-wakes-1443)"]
 fn every_wake_in_the_jar_takes_its_waiters_lock() {
-    const ALLOWED: [(&str, &str); 8] = [
+    const ALLOWED: [(&str, &str); 7] = [
         ("jar/mod.rs", "wake"),
         ("jar/mod.rs", "wake_held"),
         ("jar/mod.rs", "wake_parked"),
         ("jar/mod.rs", "wake_parked_held"),
         ("jar/mod.rs", "wake_inbox"),
-        ("jar/mod.rs", "wake_inbox_held"),
         ("jar/mod.rs", "settle"),
         ("held.rs", "reap"),
     ];

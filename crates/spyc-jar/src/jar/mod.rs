@@ -146,9 +146,9 @@ impl Shared {
         self.child_pid.load(Ordering::SeqCst)
     }
 
-    /// Start the program held for the first owner, under the state's lock.
-    /// Nothing to do once it has started.
-    pub(crate) fn start_program(&self) -> anyhow::Result<()> {
+    /// Start the program held for the first owner, under the state's lock,
+    /// `st`. Nothing to do once it has started.
+    pub(crate) fn start_program(&self, st: &MutexGuard<'_, State>) -> anyhow::Result<()> {
         let Some(slave) = self
             .pending
             .lock()
@@ -159,8 +159,45 @@ impl Shared {
         };
         let pid = crate::pty::start(&self.cfg, slave)?;
         self.child_pid.store(pid, Ordering::SeqCst);
-        self.cv.notify_all();
+        self.wake_held(st);
         Ok(())
+    }
+
+    // SPYC-TRAP(jar-wake-takes-the-lock): a waiter looks at what it waits for
+    // under the condition's lock, then waits; a change made outside that lock
+    // and notified without it can fall between the two and wake nobody.
+
+    /// Wake every thread waiting on [`Self::cv`], after a change it waits
+    /// for. Taking the state's lock first means a waiter that looked before
+    /// the change is waiting by now (review finding B9). Never called holding
+    /// the state's lock: [`Self::wake_held`] is for that.
+    pub(crate) fn wake(&self) {
+        drop(self.lock());
+        self.cv.notify_all();
+    }
+
+    /// [`Self::wake`] for a caller holding the state's lock, `_held`.
+    pub(crate) fn wake_held(&self, _held: &MutexGuard<'_, State>) {
+        self.cv.notify_all();
+    }
+
+    /// Wake every thread waiting on [`Self::park_cv`], as [`Self::wake`]
+    /// does on `cv`, taking the lock of what is parked first.
+    pub(crate) fn wake_parked(&self) {
+        drop(self.parked.lock().unwrap_or_else(PoisonError::into_inner));
+        self.park_cv.notify_all();
+    }
+
+    /// [`Self::wake_parked`] for a caller holding the lock of what is parked.
+    pub(crate) fn wake_parked_held(&self, _held: &MutexGuard<'_, HashSet<Who>>) {
+        self.park_cv.notify_all();
+    }
+
+    /// Wake the input's writer, waiting on [`Self::inbox_cv`], taking the
+    /// inbox's lock first.
+    pub(crate) fn wake_inbox(&self) {
+        drop(self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
+        self.inbox_cv.notify_all();
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
@@ -180,7 +217,7 @@ impl Shared {
     pub(crate) fn park(&self, who: Who) {
         let mut p = self.parked.lock().unwrap_or_else(PoisonError::into_inner);
         p.insert(who);
-        self.park_cv.notify_all();
+        self.wake_parked_held(&p);
         while self.upgrading.load(Ordering::SeqCst) {
             p = self.park_cv.wait(p).unwrap_or_else(PoisonError::into_inner);
         }

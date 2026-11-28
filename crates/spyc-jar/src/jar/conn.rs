@@ -109,7 +109,7 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             crate::threads::start("jar-writer", move || {
                 stream_log(&shared, id, &conn);
                 conn.writer_done.store(true, Ordering::SeqCst);
-                shared.park_cv.notify_all();
+                shared.wake_parked();
             })
         };
         // A connection the jar has no writer for (review finding B1) ends
@@ -183,7 +183,7 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
     }
     conn.close();
     release(shared, id);
-    shared.cv.notify_all();
+    shared.wake();
     if let Some(writer) = writer {
         let _ = writer.join();
     }
@@ -212,7 +212,9 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
                 send(&Msg::Gap { from: asked, to });
             }
             *conn.cursor.lock().unwrap_or_else(PoisonError::into_inner) = Some((seq, from));
-            shared.cv.notify_all();
+            // The writer looks at its cursor under the state's lock (review
+            // finding B9).
+            shared.wake();
         }
         Msg::Ping { n } => {
             send(&Msg::Pong { n });
@@ -313,14 +315,14 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
                 let at = st.log.head;
                 st.log.push(Event::Resized(at, rows, cols));
                 drop(st);
-                shared.cv.notify_all();
+                shared.wake();
             }
         }
         Msg::Ack { offset } => {
             let mut st = shared.lock();
             st.acked = st.acked.max(offset.min(st.log.head));
             drop(st);
-            shared.cv.notify_all();
+            shared.wake();
         }
         Msg::Signal { .. } if shared.lock().exit.is_some() => {
             send(&Msg::Refused {
@@ -356,8 +358,10 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
             st.log.trim(keep);
         }
         Msg::AckExit => {
-            shared.lock().exit_acked = true;
-            shared.cv.notify_all();
+            let mut st = shared.lock();
+            st.exit_acked = true;
+            drop(st);
+            shared.wake();
         }
         other => {
             send(&Msg::Refused {
@@ -389,13 +393,13 @@ pub(super) fn release(shared: &Shared, id: u64) {
         }
         queue_for_program(shared, &Msg::Detached);
     }
+    shared.wake_held(&st);
     drop(st);
     if was_owner {
         crate::pause::at("owner-released");
         shared.drop_input(id);
     }
-    shared.cv.notify_all();
-    shared.park_cv.notify_all();
+    shared.wake_parked();
 }
 
 /// How long a lookup may wait to ask its one question, or to take its answer.
