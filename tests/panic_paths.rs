@@ -1,6 +1,7 @@
 #![cfg(unix)]
-//! What a panic leaves behind where nothing but a bug could make one: each
-//! test runs spyc on a PTY of its own with `SPYC_PANIC_AT` naming a point
+//! What a panic leaves behind where nothing but a bug could make one, and
+//! what spyc does with keys typed while it starts: each test runs spyc on a
+//! PTY of its own with `SPYC_PANIC_AT` or `SPYC_PAUSE_AT` naming a point
 //! (`spyc_jar::panic_at`, a debug build's seam), every directory the test's.
 // Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
@@ -25,7 +26,7 @@ const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[0c", b"\x1b[?62;22c"),
 ];
 
-/// spyc on a PTY, its home and state in `root`, `SPYC_PANIC_AT=point`.
+/// spyc on a PTY, its home and state in `root`, and `vars` set.
 struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
@@ -34,6 +35,10 @@ struct Spyc {
 
 impl Spyc {
     fn start(root: &Path, point: &str) -> Self {
+        Self::start_with(root, &[("SPYC_PANIC_AT", point)])
+    }
+
+    fn start_with(root: &Path, vars: &[(&str, &str)]) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 30,
@@ -60,7 +65,9 @@ impl Spyc {
         cmd.env("PATH", "/usr/bin:/bin");
         cmd.env("SHELL", "/bin/sh");
         cmd.env("TERM", "xterm-256color");
-        cmd.env("SPYC_PANIC_AT", point);
+        for (k, v) in vars {
+            cmd.env(k, v);
+        }
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", profile);
         }
@@ -111,6 +118,11 @@ impl Spyc {
             let _ = self.keys.lock().unwrap().write_all(key);
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    /// Wait until it has drawn a frame.
+    fn wait_drawn(&self) {
+        self.wait_shown("\x1b[?2026l");
     }
 
     /// Wait until it has shown `needle`: what it printed on its way out
@@ -172,4 +184,35 @@ fn an_input_reader_panic_leaves_a_crash_report() {
         crash.display(),
         spyc.text()
     );
+}
+/// The seam's pause (`SPYC_PAUSE_AT`): spyc waits at `app.new` until its FIFO
+/// is written to and closed, then goes on.
+#[test]
+fn spyc_waits_at_a_pause_until_let_go() {
+    let (_dir, root) = scratch();
+    let fifo = fifo_in(&root);
+    let pause = format!("{APP_NEW}:{}", fifo.display());
+    let spyc = Spyc::start_with(&root, &[("SPYC_PAUSE_AT", &pause)]);
+    // Opening the FIFO to write waits for spyc to stand at the pause.
+    let gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+    // Standing there, it has drawn nothing.
+    assert!(!spyc.text().contains("\x1b[?2026l"), "{:?}", spyc.text());
+    drop(gate);
+    spyc.wait_drawn();
+}
+
+/// The point `App::new` waits at.
+const APP_NEW: &str = "app.new";
+
+/// A FIFO in `root`, to let a pause go.
+fn fifo_in(root: &Path) -> PathBuf {
+    let fifo = root.join("go");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fifo
 }
