@@ -421,7 +421,6 @@ fn a_client_stopped_past_the_deadline_attaches_again() {
 /// exists, made here once the jar has the new connection: the moment the race
 /// needs, every time (#1459).
 #[test]
-#[ignore = "red until #1459 and fix/attach-blind-keys-1459"]
 fn keys_read_as_the_client_attaches_again_never_reach_the_new_connection() {
     use rustix::process::{Pid, Signal, kill_process};
     let jar = Jar::start_with(&["--deadline-ms", "3000"]);
