@@ -107,6 +107,41 @@ mod guard_tests {
         );
     }
 
+    /// The loop never waits on a PTY child's exit (SPYC-TRAP
+    /// `jar-off-the-loop`): a jarred child's `wait` waits on its jar, up to
+    /// `EXIT_WAIT` (G8g, #1448). A child to reap goes to a thread.
+    #[test]
+    #[ignore = "red until G8g (#1448), fix/capture-kill-off-loop-1448"]
+    fn the_loop_never_waits_on_a_pty_childs_exit() {
+        let needle = format!(".child.{}(", "wait");
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
+        let (mut seen, mut offenders) = (0usize, Vec::new());
+        scan_rs(&src, &mut |path, text| {
+            seen += 1;
+            let prod = crate::guard_support::production_half(text);
+            let lines: Vec<&str> = prod.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                let on_a_thread = lines[i.saturating_sub(3)..i]
+                    .iter()
+                    .any(|l| l.contains("thread::spawn"));
+                if code.contains(&needle) && !on_a_thread {
+                    offenders.push(format!(
+                        "{}:{}",
+                        path.strip_prefix(&src).unwrap_or(path).display(),
+                        i + 1
+                    ));
+                }
+            }
+        });
+        assert!(seen > 100, "scanned only {seen} files");
+        assert!(
+            offenders.is_empty(),
+            "these wait on a PTY child on the loop; reap it on a thread:\n  {}",
+            offenders.join("\n  ")
+        );
+    }
+
     /// A project's `left` / `right` name a SPECIFIC column. Everywhere else a
     /// column is reached by handle — `cur()` / `cur_mut()` for the one the user
     /// is working in, `col(side)` / `get_col(side)` for a named one,
