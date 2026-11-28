@@ -1,0 +1,49 @@
+//! A debug build's pause points, as the jar tests drive them.
+
+use super::*;
+
+/// A debug build's pause points for one jar (`SPYC_JAR_PAUSE`): a FIFO for
+/// each, which the jar opens at that point and waits on until the test lets
+/// it go.
+pub struct Pause {
+    pub dir: tempfile::TempDir,
+    names: PathBuf,
+}
+
+impl Pause {
+    pub fn new(names: &[&str]) -> Self {
+        let dir = socket_dir();
+        for name in names {
+            let made = Command::new("mkfifo")
+                .arg(dir.path().join(name))
+                .status()
+                .expect("mkfifo");
+            assert!(made.success(), "mkfifo {name}");
+        }
+        Self {
+            dir,
+            names: PathBuf::from(names.join(",")),
+        }
+    }
+
+    /// What the jar's environment needs to pause.
+    pub fn env(&self) -> [(&str, &std::path::Path); 2] {
+        [
+            ("SPYC_JAR_PAUSE", self.names.as_path()),
+            ("SPYC_JAR_PAUSE_DIR", self.dir.path()),
+        ]
+    }
+
+    /// Wait until the jar is at `name`. It stays there until the returned
+    /// end is dropped.
+    pub fn reached(&self, name: &str) -> std::fs::File {
+        let fifo = self.dir.path().join(name);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+        });
+        rx.recv_timeout(WAIT)
+            .unwrap_or_else(|_| panic!("the jar never reached its pause at {name}"))
+            .expect("open the pause's FIFO")
+    }
+}
