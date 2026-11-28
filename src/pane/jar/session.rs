@@ -322,12 +322,15 @@ pub fn shown_name(socket: &Path) -> Option<String> {
 
 /// Record `name` as the one the session at `socket` goes by, renamed into
 /// place so no reader sees half of it.
+#[track_caller]
 pub fn write_name(socket: &Path, name: &str) -> anyhow::Result<()> {
     let file = name_file(socket);
     let part = socket.with_extension("name.part");
     std::fs::write(&part, format!("{name}\n"))
         .with_context(|| format!("write {}", part.display()))?;
-    std::fs::rename(&part, &file).with_context(|| format!("write {}", file.display()))
+    std::fs::rename(&part, &file).with_context(|| format!("write {}", file.display()))?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::Name);
+    Ok(())
 }
 
 /// The own jar's watcher's wait between frames: it wakes on one, and the jar
@@ -411,12 +414,19 @@ pub(super) fn start_in(
         .stderr(std::process::Stdio::null())
         .spawn()
         .with_context(|| format!("start {}", place.binary.display()))?;
+    // Its point is the caller's (`detach.jar-started`, `move.jar-started`),
+    // once this returns with the jar live.
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionJar);
     let until = Instant::now() + place.hold;
     while socket_state(&socket) != SocketState::Live {
         if Instant::now() >= until || jar.try_wait().is_ok_and(|exit| exit.is_some()) {
             let _ = jar.kill();
             let _ = jar.wait();
+            // The jar never came up: it, and its token, are for no spyc to
+            // read, and the handover stays where it is.
+            crate::handover_fault::kept();
             super::tokens::forget(place, &socket);
+            crate::handover_fault::kept();
             anyhow::bail!("{name}'s jar didn't start");
         }
         std::thread::sleep(START_POLL);

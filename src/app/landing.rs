@@ -125,14 +125,25 @@ impl super::App {
 /// what `stopped` makes of the panic's message. A flight the loop waits on then
 /// always lands, so a bug in one worker fails that one task, visibly, rather
 /// than leaving its feature busy for the rest of the session.
+#[track_caller]
 pub fn spawn_worker<T: Send + 'static>(
     sender: WakingSender<T>,
     work: impl FnOnce() -> T + Send + 'static,
     stopped: impl FnOnce(String) -> T + Send + 'static,
 ) {
+    // A worker a step of a handover starts runs in a step of its own, named
+    // for the line that started it, so the run-time check sees its writes
+    // (`handover_fault`).
+    let in_step = crate::handover_fault::in_step();
+    let caller = std::panic::Location::caller();
     std::thread::spawn(move || {
-        let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-            .unwrap_or_else(|payload| stopped(panic_message(payload.as_ref())));
+        // The step closes inside the catch, so a write it ends with no point
+        // after lands as the worker's failure, as any panic of its does.
+        let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _step = in_step.then(|| crate::handover_fault::step_at(caller));
+            work()
+        }))
+        .unwrap_or_else(|payload| stopped(panic_message(payload.as_ref())));
         let _ = sender.send(value);
     });
 }
@@ -229,6 +240,36 @@ mod tests {
                 Ok(Message::Wake(Wake::FileOp))
             ),
             "the loop was not woken"
+        );
+    }
+
+    /// #1423: a worker a step of a handover starts runs in a step of its own,
+    /// named for the line that started it: a write it makes with no fault
+    /// point after it fails there, and says where the work came from.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_worker_a_handover_step_starts_is_checked_in_a_step_of_its_own() {
+        use crate::handover_fault::{Wrote, step, wrote};
+        let mut landing = Landing::default();
+        let started = {
+            let _step = step();
+            let line = line!() + 1;
+            spawn_worker(
+                landing.sender(None, Wake::FileOp),
+                || -> String {
+                    wrote(Wrote::Session);
+                    "no check fired".into()
+                },
+                |message| message,
+            );
+            line
+        };
+        assert!(landing.wait(Duration::from_secs(5)), "nothing landed");
+        let said = landing.drain().join("");
+        assert!(said.contains("with no fault point after it"), "{said}");
+        assert!(
+            said.contains(&format!("src/app/landing.rs:{started}:")),
+            "the worker's step doesn't name the line that started it: {said}"
         );
     }
 

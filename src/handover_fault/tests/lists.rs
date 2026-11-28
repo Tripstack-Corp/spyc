@@ -1,0 +1,1097 @@
+//! The static guard's lists: the writes kept with no point after them, the
+//! probes, the modules that keep what a handover writes, the functions that
+//! change a file or start a thread and why no handover's step meets them, the
+//! code a listed starter is handed, and the names that are no write.
+
+/// A write or release with no point after it, kept by its file and line,
+/// and why.
+pub(super) const KEPT: &[(&str, &str, &str)] = &[
+    (
+        "src/pane/jar/session.rs",
+        "std::fs::remove_file(&socket)",
+        "a stale socket: the jar that bound it has ended, and it says where \
+         nothing runs",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "match std::fs::remove_file(name_file(&socket)) {",
+        "a stale name file beside that socket, gone with its jar",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        ".spawn()",
+        "the session's jar started: its point is its caller's \
+         (`detach.jar-started`, `move.jar-started`), once `start` returns \
+         with the jar live; until then `start_in` only waits for it",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "super::tokens::forget(place, &socket);",
+        "the session's jar didn't come up (it failed to spawn, exited, or wasn't \
+         live in time and was killed), so the handover stays where it is and \
+         the token goes with that jar",
+    ),
+];
+
+/// The run-time check's own probes, writes with no point after them on
+/// purpose, made only when `SPYC_HANDOVER_FAULT` asks in a debug build:
+/// the static check reads past them.
+pub(super) const PROBES: &[(&str, &str)] = &[
+    (
+        "src/app/detach.rs",
+        "let _ = crate::state::sessions::save_session_durably(&self.build_manifest());",
+    ),
+    (
+        "src/app/project_move.rs",
+        "let _ = crate::state::sessions::save_session_durably(saved);",
+    ),
+];
+
+/// The modules that keep what a handover writes: no file may import one
+/// whole.
+pub(super) const WATCHED: &[&str] = &[
+    "sessions", "manifest", "tokens", "session", "jar", "pty_host",
+];
+
+/// Names the guard reads as a call to a function that writes but which
+/// are none: a method on a value of another type, or a local value by a
+/// function's name. Each by its file, function and name, with what it is.
+pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
+    (
+        "src/agent/tail/watch.rs",
+        "run",
+        "update",
+        "`update` is the reading its source folded, not `App::update`",
+    ),
+    (
+        "src/agent/tail/watch.rs",
+        "run_set",
+        "update",
+        "`update` is the reading its source folded, not `App::update`",
+    ),
+    (
+        "src/agent/tail/watch.rs",
+        "publish",
+        "update",
+        "`update` is the value published, not `App::update`",
+    ),
+    (
+        "src/app/archive/edits.rs",
+        "stat_staged",
+        "update",
+        "`STAGED_STATS` is a test's `Cell` counter: `Cell::update`",
+    ),
+    (
+        "src/fs/disk_tree.rs",
+        "walk",
+        "run",
+        "the `ignore` crate's parallel walker: `WalkParallel::run`",
+    ),
+    (
+        "src/pane/jar/store.rs",
+        "copy_hashing",
+        "update",
+        "`hasher` is a SHA-256 hasher: `Digest::update`",
+    ),
+    (
+        "src/pane/mod.rs",
+        "parser_worker",
+        "publish",
+        "`publish` is its own closure that wakes the loop, not `tail::watch::publish`",
+    ),
+];
+
+/// Every function in `src/` that starts a thread itself, other than
+/// `spawn_worker`, with whether it reaches a marked write (`wrote`)
+/// through the functions it calls, which the guard checks, and what its
+/// thread writes, or why no handover's step meets it. A function listed
+/// here starts no thread a step must avoid; one that starts a thread and
+/// isn't, does, and so does each function that calls it.
+pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
+    (
+        "src/agent/tail/native.rs",
+        "start",
+        false,
+        "follows an agent's session file: it reads, and writes nothing",
+    ),
+    (
+        "src/agent/tail/watch.rs",
+        "start",
+        false,
+        "watches an agent's session file: it reads, and writes nothing",
+    ),
+    (
+        "src/agent/tail/watch.rs",
+        "start_set",
+        false,
+        "watches an agent's session files: it reads, and writes nothing",
+    ),
+    (
+        "src/app/agent_hud/collector.rs",
+        "start",
+        false,
+        "collects an agent's HUD metrics: it reads, and writes nothing",
+    ),
+    (
+        "src/app/archive.rs",
+        "spawn_archive_op_from",
+        false,
+        "an archive's mount or repack, on the user's files and the cache",
+    ),
+    (
+        "src/app/away_recap.rs",
+        "start_away_recap",
+        false,
+        "reads an agent's transcript for the away recap",
+    ),
+    (
+        "src/app/bootstrap.rs",
+        "new",
+        false,
+        "spyc's start, before any handover: the git worker",
+    ),
+    (
+        "src/app/capture_starts.rs",
+        "end",
+        false,
+        "ends a capture's program no tab or session keeps (one closed while its jar started)",
+    ),
+    (
+        "src/app/clipboard.rs",
+        "spawn_clipboard_write",
+        false,
+        "the system clipboard",
+    ),
+    (
+        "src/app/clipboard.rs",
+        "spawn_clipboard_read",
+        false,
+        "the system clipboard",
+    ),
+    (
+        "src/app/find_picker.rs",
+        "open_find_picker",
+        false,
+        "walks the tree for the find picker: it reads, and writes nothing",
+    ),
+    (
+        "src/app/git_view_session.rs",
+        "open_git_view",
+        false,
+        "reads git for a pager",
+    ),
+    (
+        "src/app/git_view_session.rs",
+        "highlight_parallel",
+        false,
+        "highlights a pager's lines, in memory",
+    ),
+    (
+        "src/app/graveyard_ops.rs",
+        "spawn_graveyard_op",
+        false,
+        "the graveyard's archive of the user's files",
+    ),
+    (
+        "src/app/image_ops.rs",
+        "spawn_image_work",
+        false,
+        "decodes an image for display",
+    ),
+    (
+        "src/app/inventory_ops.rs",
+        "spawn_inventory_op",
+        false,
+        "the inventory's copy of the user's files",
+    ),
+    (
+        "src/app/jump_default.rs",
+        "spawn_jump_default",
+        false,
+        "reads a pane's output for `J`",
+    ),
+    (
+        "src/app/orphan_jars.rs",
+        "handle_orphan_jars_discard_key",
+        true,
+        "ends jars no spyc owns and forgets their tokens, at the user's word on the orphan offer, which no handover step opens",
+    ),
+    (
+        "src/app/pager_stream.rs",
+        "spawn_pager_stream",
+        false,
+        "streams a pager's text: it reads, and writes nothing",
+    ),
+    (
+        "src/app/proc.rs",
+        "spawn_input_reader",
+        false,
+        "reads the terminal's input",
+    ),
+    (
+        "src/app/proc.rs",
+        "watch_continues",
+        false,
+        "hears SIGCONT for the terminal",
+    ),
+    (
+        "src/app/recently_closed.rs",
+        "spawn_closed_rows",
+        false,
+        "reads the closed projects' saved sessions: it reads, and writes nothing",
+    ),
+    (
+        "src/app/run.rs",
+        "run_setup",
+        false,
+        "spyc's start, before any handover: the loop's workers",
+    ),
+    (
+        "src/app/watch.rs",
+        "spawn_watch_worker",
+        false,
+        "watches the listed directories: it reads, and writes nothing",
+    ),
+    (
+        "src/app/wiring.rs",
+        "start_wiring",
+        false,
+        "writes an agent's own configuration, no session or token",
+    ),
+    (
+        "src/app/wiring.rs",
+        "wire_at_startup",
+        false,
+        "writes an agent's own configuration, no session or token",
+    ),
+    (
+        "src/app/worktree_ops.rs",
+        "spawn_worktree_job",
+        false,
+        "a git worktree's files",
+    ),
+    (
+        "src/app/worktree_picker.rs",
+        "read_rows",
+        false,
+        "reads the worktrees for the picker",
+    ),
+    (
+        "src/app/worktree_picker.rs",
+        "worktree_list",
+        false,
+        "reads the worktrees for the picker",
+    ),
+    (
+        "src/clipboard.rs",
+        "drain_pipe",
+        false,
+        "the clipboard helper's output",
+    ),
+    (
+        "src/clipboard.rs",
+        "spawn_and_pipe",
+        false,
+        "the clipboard helper's input",
+    ),
+    (
+        "src/fs/disk_tree.rs",
+        "scan",
+        false,
+        "walks the tree for sizes: it reads, and writes nothing",
+    ),
+    (
+        "src/fs/disk_tree.rs",
+        "walk",
+        false,
+        "walks the tree for sizes: it reads, and writes nothing",
+    ),
+    (
+        "src/fs/finder.rs",
+        "find_paths",
+        false,
+        "walks the tree to find paths: it reads, and writes nothing",
+    ),
+    (
+        "src/fs/finder.rs",
+        "walk",
+        false,
+        "walks the tree to find paths: it reads, and writes nothing",
+    ),
+    (
+        "src/fs/grep.rs",
+        "search_to_vec",
+        false,
+        "searches file contents: it reads, and writes nothing",
+    ),
+    (
+        "src/fs/grep.rs",
+        "search",
+        false,
+        "searches file contents: it reads, and writes nothing",
+    ),
+    (
+        "src/lua/worker.rs",
+        "spawn_with_ceiling",
+        false,
+        "runs Lua, whose requests the loop applies (and drops during a handover)",
+    ),
+    (
+        "src/mcp/protocol.rs",
+        "call_with_timeout",
+        false,
+        "an MCP call's answer, read",
+    ),
+    (
+        "src/mcp/server.rs",
+        "start_socket_server",
+        false,
+        "spyc's MCP socket, started before any handover",
+    ),
+    (
+        "src/mcp/statusline.rs",
+        "start",
+        false,
+        "a statusline's reports, read",
+    ),
+    (
+        "src/notifications.rs",
+        "send",
+        false,
+        "a desktop notification",
+    ),
+    (
+        "src/pane/jar/mod.rs",
+        "spawn",
+        true,
+        "a tab's jar: its token and socket are written on the caller's thread, where the check sees them; its threads carry the program's bytes into the pane, no file",
+    ),
+    (
+        "src/pane/jar/mod.rs",
+        "connect",
+        false,
+        "a tab's jar link: its thread reads the jar's frames and carries the program's bytes into the pane, and writes no file",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "watch",
+        false,
+        "watches spyc's own jar for a terminal: it reads, and writes nothing",
+    ),
+    (
+        "src/pane/jar/store.rs",
+        "start",
+        false,
+        "the store of spyc-jar binaries, started before any handover",
+    ),
+    (
+        "src/pane/mod.rs",
+        "adopt",
+        false,
+        "a taken-back tab's parser, in memory",
+    ),
+    (
+        "src/pane/mod.rs",
+        "shutdown_detached",
+        false,
+        "ends a closed tab's program through its jar; a jar a handover let go is severed first, so it ends nothing of the session's",
+    ),
+    (
+        "src/pane/pty_host.rs",
+        "running",
+        false,
+        "a program's reader: carries its output",
+    ),
+    (
+        "src/pane/pty_host/input_writer.rs",
+        "with_replies",
+        false,
+        "a program's input writer: carries its keys",
+    ),
+    (
+        "src/pane/tabs.rs",
+        "refresh_live_cwd",
+        false,
+        "reads a program's working directory",
+    ),
+    (
+        "src/state/event_log.rs",
+        "spawn",
+        false,
+        "the session's event log, which says where no program runs",
+    ),
+];
+
+/// Each parameter of a function in [`NOT_HANDOVER_THREADS`] that hands
+/// its thread code to run (a closure, a function pointer or a trait
+/// object), with the narrowest true claim of what that code does at
+/// today's call sites. A listed starter's flag says what its own text
+/// reaches; what it runs for a caller is this table's claim, read by a
+/// reviewer against the callers.
+pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
+    (
+        "src/agent/tail/watch.rs",
+        "start",
+        "source",
+        "an agent's transcript, rollout or account reader, or `:stderr`'s: \
+         `Refresh` reads its file and folds what changed",
+    ),
+    (
+        "src/agent/tail/watch.rs",
+        "start",
+        "wake",
+        "sends one wake to its subscriber: the loop, or the HUD collector's channel",
+    ),
+    (
+        "src/agent/tail/watch.rs",
+        "start_set",
+        "source",
+        "the subagents' reader: `Refresh` reads their files, `Watched` names \
+         the paths to watch",
+    ),
+    (
+        "src/agent/tail/watch.rs",
+        "start_set",
+        "wake",
+        "sends one wake to the HUD collector's channel",
+    ),
+    (
+        "src/app/clipboard.rs",
+        "spawn_clipboard_write",
+        "write",
+        "hands the yanked text to the clipboard helper or the user's \
+         `[clipboard] command`",
+    ),
+    (
+        "src/app/image_ops.rs",
+        "spawn_image_work",
+        "work",
+        "one image job of `run_effects`: reads and decodes an image, indexes a \
+         transcript's images, reads the clipboard's image, or renders a mermaid \
+         diagram to a scratch file (`viewer_scratch_path`)",
+    ),
+    (
+        "src/app/pager_stream.rs",
+        "spawn_pager_stream",
+        "produce",
+        "reads for a pager and sends it what it read: `:grep`, the disk tree, \
+         an agent's transcript or agy's thinking history",
+    ),
+    (
+        "src/app/pager_stream.rs",
+        "spawn_pager_stream",
+        "build",
+        "runs on the caller's thread, not the worker: builds the pager's stream \
+         over the worker's channel",
+    ),
+    (
+        "src/clipboard.rs",
+        "drain_pipe",
+        "pipe",
+        "a clipboard helper's stdout or stderr pipe: read to its end",
+    ),
+    (
+        "src/fs/disk_tree.rs",
+        "scan",
+        "tick",
+        "runs on the caller's thread, not the walker: tells the disk tree's \
+         pager the tree grew",
+    ),
+    (
+        "src/lua/worker.rs",
+        "spawn_with_ceiling",
+        "wake",
+        "sends one `Wake::Lua` to the loop per finished job",
+    ),
+    (
+        "src/mcp/protocol.rs",
+        "call_with_timeout",
+        "f",
+        "one MCP read tool's answer, on its connection's thread: \
+         `search_paths`, `search_content`, `list_worktrees`, `git_status`, \
+         `git_log` or `git_diff`",
+    ),
+    (
+        "src/pane/mod.rs",
+        "adopt",
+        "wake",
+        "a task's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
+    ),
+    (
+        "src/pane/pty_host.rs",
+        "running",
+        "(master, reader, input, child)",
+        "the program's pty or jar ends (`Spawned`): only `reader` goes to the \
+         thread, which reads the program's output from it",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "watch",
+        "wake",
+        "sends one `Wake::OwnJar` to the loop per attach or detach",
+    ),
+    (
+        "src/pane/pty_host/input_writer.rs",
+        "with_replies",
+        "writer",
+        "the pty's or the jar's input end: takes the program's keys",
+    ),
+    (
+        "src/pane/pty_host/input_writer.rs",
+        "with_replies",
+        "replies",
+        "the jar's reply end: takes the answers to the program's queries",
+    ),
+    (
+        "src/state/event_log.rs",
+        "spawn",
+        "earlier",
+        "sends a session's earlier event lines to the loop, waking it",
+    ),
+];
+
+/// Claims that say nothing of what the code does.
+pub(super) const VAGUE: &[&str] = &["work it is handed", "whatever", "anything", "any work"];
+
+/// The traits a type may carry and still run no code of a caller's.
+pub(super) const DATA_TRAITS: &[&str] = &[
+    "Send",
+    "Sync",
+    "Clone",
+    "Copy",
+    "Sized",
+    "Unpin",
+    "Debug",
+    "Display",
+    "Default",
+    "Eq",
+    "PartialEq",
+    "Hash",
+    "Ord",
+    "PartialOrd",
+];
+
+/// Every function in `src/` that changes a file and doesn't tell the
+/// run-time check, and why what it changes is no handover's: a session,
+/// a token, a session jar's socket and name, or a jar's connection.
+pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
+    (
+        "src/archive/write.rs",
+        "repack",
+        "an archive's repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/write.rs",
+        "verify",
+        "an archive's verification, in a throwaway directory",
+    ),
+    (
+        "src/fs/atomic.rs",
+        "write_atomic_inner",
+        "the write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/pane/launch_env.rs",
+        "prepare",
+        "a tab's launch record, in a private temporary directory",
+    ),
+    (
+        "src/state/graveyard.rs",
+        "cascade_entry_to_trash",
+        "a graveyard entry restored into a temporary directory and handed to the trash",
+    ),
+    (
+        "src/app/archive.rs",
+        "clean_all_staging",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive.rs",
+        "sweep_orphan_staging",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive.rs",
+        "set_aside",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/command.rs",
+        "discard_pending",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/edits.rs",
+        "start",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/screen.rs",
+        "screen_mount_paths",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/screen.rs",
+        "record_pending",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/writes.rs",
+        "restore_late_edits",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/writes.rs",
+        "move_file",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive_ops.rs",
+        "run_archive_op",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/cwd_file.rs",
+        "write_cwd_file",
+        "the --cwd-file the calling shell asked for",
+    ),
+    (
+        "src/app/effect/executor.rs",
+        "restore_pending_pager_return",
+        "a pager's output, saved where the user said",
+    ),
+    (
+        "src/app/effect/executor.rs",
+        "save_pager_output",
+        "a pager's output, saved where the user said",
+    ),
+    (
+        "src/app/image_ops.rs",
+        "viewer_scratch_path",
+        "a scratch or chosen file for viewing or saving what is shown",
+    ),
+    (
+        "src/app/mermaid_ops.rs",
+        "open_png",
+        "a scratch or chosen file for viewing or saving what is shown",
+    ),
+    (
+        "src/app/pager_handler/image.rs",
+        "open_image_externally",
+        "a scratch or chosen file for viewing or saving what is shown",
+    ),
+    (
+        "src/app/prompt.rs",
+        "dispatch_prompt",
+        "the file a prompt asks for (a new file or directory) in the user's tree",
+    ),
+    (
+        "src/app/tasks.rs",
+        "new_capture_spill",
+        "a capture's spill file, in its own temporary directory",
+    ),
+    (
+        "src/app/worktree_clean.rs",
+        "archive_dirty",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/archive/read/mod.rs",
+        "stream_mount",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/read/mod.rs",
+        "write_member",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/read/mod.rs",
+        "materialize",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/read/mod.rs",
+        "contained_dest",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/read/mod.rs",
+        "create_parent",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/read/mod.rs",
+        "symlink",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/read/mod.rs",
+        "apply_mode",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/write.rs",
+        "write_zip",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/write.rs",
+        "write_tar",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/config/project_file.rs",
+        "create",
+        "a project's .spycrc.toml",
+    ),
+    (
+        "src/config/project_file.rs",
+        "rename",
+        "a project's .spycrc.toml",
+    ),
+    (
+        "src/context.rs",
+        "write_context_file",
+        "an agent's context file, which says where no program runs",
+    ),
+    (
+        "src/context.rs",
+        "remove_context_file",
+        "an agent's context file, which says where no program runs",
+    ),
+    (
+        "src/context.rs",
+        "sweep_orphan_context_files",
+        "an agent's context file, which says where no program runs",
+    ),
+    ("src/crash_report.rs", "write_report", "a crash report"),
+    (
+        "src/fs/atomic.rs",
+        "write_atomic",
+        "the write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/fs/atomic.rs",
+        "write_atomic_with_permissions",
+        "the write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/fs/atomic.rs",
+        "write_durable",
+        "the write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/fs/atomic.rs",
+        "copy_atomic",
+        "the write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/fs/ops.rs",
+        "remove_tree",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "copy_tree_recursive",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "move_tree",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "chmod_add_bits",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fuzz.rs",
+        "archive_container",
+        "the fuzz facade's scratch files",
+    ),
+    (
+        "src/git/restore.rs",
+        "restore_to_worktree",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/git/worktree.rs",
+        "materialize_worktree_with",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/git/worktree.rs",
+        "resolve_or_create_branch",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/git/worktree.rs",
+        "write_admin_files",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/git/worktree.rs",
+        "remove_inner",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/git/worktree.rs",
+        "tear_down",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/git/worktree.rs",
+        "finish_removal",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/git/worktree.rs",
+        "lock",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/git/worktree.rs",
+        "unlock",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/mcp/mod.rs",
+        "start_status_trace",
+        "the status trace file a debug variable asks for",
+    ),
+    (
+        "src/mcp/mod.rs",
+        "stop_status_trace",
+        "the status trace file a debug variable asks for",
+    ),
+    (
+        "src/mcp/server.rs",
+        "discover_live_socket",
+        "the MCP socket and its root marker, which every spyc makes for itself",
+    ),
+    (
+        "src/mcp/server.rs",
+        "write_root_marker",
+        "the MCP socket and its root marker, which every spyc makes for itself",
+    ),
+    (
+        "src/mcp/server.rs",
+        "sweep_orphan_root_markers",
+        "the MCP socket and its root marker, which every spyc makes for itself",
+    ),
+    (
+        "src/mcp/server.rs",
+        "start_socket_server",
+        "the MCP socket and its root marker, which every spyc makes for itself",
+    ),
+    (
+        "src/mcp/server.rs",
+        "cleanup_socket",
+        "the MCP socket and its root marker, which every spyc makes for itself",
+    ),
+    (
+        "src/merge_driver.rs",
+        "run_merge_driver",
+        "git's merge driver: the merged file and the user's git config",
+    ),
+    (
+        "src/merge_driver.rs",
+        "ensure_installed",
+        "git's merge driver: the merged file and the user's git config",
+    ),
+    (
+        "src/pane/jar/place.rs",
+        "prepare_sessions",
+        "makes the sessions' socket directory, private: it writes no session, token or socket",
+    ),
+    (
+        "src/pane/jar/place.rs",
+        "prepare",
+        "makes the jars' directories, private: it writes no session, token or socket",
+    ),
+    (
+        "src/pane/jar/place.rs",
+        "sweep_dir",
+        "removes ended jars' sockets and locks, never inside a step of a handover (`jar::sweep_once` \
+         waits for a jar outside one; `place::sweep` asserts it in debug builds)",
+    ),
+    (
+        "src/pane/jar/store.rs",
+        "put",
+        "the store of spyc-jar binaries",
+    ),
+    (
+        "src/pane/jar/store.rs",
+        "sweep",
+        "the store of spyc-jar binaries",
+    ),
+    (
+        "src/pane/mod.rs",
+        "save_to_file",
+        "a scratch or chosen file for viewing or saving what is shown",
+    ),
+    (
+        "src/pane/ssh_agent.rs",
+        "prepare",
+        "the per-tab SSH agent links",
+    ),
+    (
+        "src/pane/ssh_agent.rs",
+        "point",
+        "the per-tab SSH agent links",
+    ),
+    ("src/skill/mod.rs", "install_in", "the agent skill's files"),
+    ("src/skill/mod.rs", "remove_all", "the agent skill's files"),
+    (
+        "src/state/event_log.rs",
+        "append",
+        "the session's event log, which says where no program runs",
+    ),
+    (
+        "src/state/event_log.rs",
+        "keep_newer_half",
+        "the session's event log, which says where no program runs",
+    ),
+    (
+        "src/state/event_log.rs",
+        "carry",
+        "the session's event log, which says where no program runs",
+    ),
+    (
+        "src/state/frecency.rs",
+        "save",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/graveyard.rs",
+        "write_entry_as",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/graveyard.rs",
+        "restore",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/graveyard.rs",
+        "delete_entry",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/harpoon.rs",
+        "save",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/health.rs",
+        "check_paired_dir",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/health.rs",
+        "check_sessions",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/history.rs",
+        "save",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/inventory.rs",
+        "yank_as",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/inventory.rs",
+        "put_item",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/inventory.rs",
+        "move_to_graveyard",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/learned.rs",
+        "save",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/marks.rs",
+        "save",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/mod.rs",
+        "open_state_file",
+        "opens one of spyc's own state files by name; no session or token is one",
+    ),
+    (
+        "src/state/pager_positions.rs",
+        "save",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/sessions/mod.rs",
+        "save_in",
+        "the body of a session save: save_session and save_session_durably tell once it returns",
+    ),
+    (
+        "src/state/sessions/mod.rs",
+        "prune_old",
+        "part of a save, which tells the check once it has written",
+    ),
+    (
+        "src/state/skill_prompt.rs",
+        "decline",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/skill_prompt.rs",
+        "clear",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/tab_consent.rs",
+        "save",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/wiring_consent.rs",
+        "set",
+        "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/stderr_capture.rs",
+        "start_in",
+        "the per-run standard-error log",
+    ),
+    (
+        "src/stderr_capture.rs",
+        "kept",
+        "the per-run standard-error log",
+    ),
+    (
+        "src/stderr_capture.rs",
+        "prune",
+        "the per-run standard-error log",
+    ),
+    (
+        "src/ui/pager/construct.rs",
+        "write_to_temp",
+        "a scratch or chosen file for viewing or saving what is shown",
+    ),
+    (
+        "src/wiring/file.rs",
+        "write",
+        "an agent's own configuration (its MCP entry and hooks)",
+    ),
+    (
+        "src/pane/jar/mod.rs",
+        "spawn",
+        "starts a tab's jar, which no handover does: it starts only the session's own (session::start_in, which tells)",
+    ),
+];
