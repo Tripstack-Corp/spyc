@@ -140,7 +140,6 @@ fn a_report_seen_first_by_the_frames_drain_still_lands() {
 /// is back in front, which ends what the job reported as a new prompt would,
 /// so the tab doesn't go on showing it working, and animating, for good.
 #[test]
-#[ignore = "red until G8k (#1448), fix/working-after-job-1448"]
 fn a_job_that_ends_takes_its_working_report_with_it() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
