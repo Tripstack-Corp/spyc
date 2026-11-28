@@ -21,7 +21,7 @@
 //! It replays from what the terminal last showed, so nothing printed
 //! meanwhile is lost, and spyc, told a terminal attached, repaints.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::fd::AsFd;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -143,7 +143,16 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<&'static str> {
     relay_size(&link)?;
     for n in 0.. {
         let tx = start(client, n, &written, &ended_tx)?;
-        *lock(&link) = Some(tx.clone());
+        {
+            let mut current = lock(&link);
+            // What waits in the terminal's input was typed while this client
+            // had no connection: dropped as typed blind, under the lock the
+            // input thread reads under, so none of it reaches this one.
+            if n > 0 {
+                let _ = termios::tcflush(std::io::stdin().as_fd(), termios::QueueSelector::IFlush);
+            }
+            *current = Some(tx.clone());
+        }
         let end = loop {
             match ended.recv() {
                 Ok(Ended::Lost(k)) if k != n => {}
@@ -226,29 +235,25 @@ fn relay_output(
 }
 
 /// Input to the program; `^\` detaches. Keys typed between connections
-/// were typed blind, and go nowhere.
+/// were typed blind, and go nowhere: each read is made and sent under the
+/// link's lock, which a reconnect holds while it drops what waits and sets the
+/// next connection, so keys read under one connection never go out on the
+/// next.
 fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
     let link = Arc::clone(link);
     crate::threads::start("attach-input", move || {
-        let mut stdin = std::io::stdin();
+        let stdin = std::io::stdin();
         let mut buf = [0u8; 4096];
         let why = loop {
-            let n = match stdin.read(&mut buf) {
-                Ok(0) | Err(_) => break "input closed",
-                Ok(n) => n,
-            };
-            held_input();
-            let detach = buf[..n].iter().position(|b| *b == DETACH);
-            let keys = &buf[..detach.unwrap_or(n)];
-            if !keys.is_empty()
-                && let Some(tx) = lock(&link).as_ref()
-            {
-                let _ = tx.send(&Msg::Input {
-                    bytes: keys.to_vec(),
-                });
+            // Waited for without the lock, which a reconnect needs. A
+            // reconnect may drop what this saw before the lock is taken, so
+            // the read under it asks again first.
+            if !input_waits(&stdin) {
+                break "input closed";
             }
-            if detach.is_some() {
-                break "detached";
+            held_input();
+            if let Some(why) = relay_once(&stdin, &mut buf, lock(&link).as_ref()) {
+                break why;
             }
         };
         let _ = ended.send(Ended::Leave(why));
@@ -298,6 +303,58 @@ fn held_input() {
 
 #[cfg(not(debug_assertions))]
 const fn held_input() {}
+
+/// Read the terminal's input once and send its keys over `tx`, the
+/// connection the read was made under; why input ends, when it does. With the
+/// link's lock held, so it never waits: nothing to read now, and it returns
+/// for the next wait without it.
+fn relay_once(stdin: &std::io::Stdin, buf: &mut [u8], tx: Option<&Outbox>) -> Option<&'static str> {
+    if !input_now(stdin) {
+        return None;
+    }
+    // From the descriptor itself: std's buffer would keep keys a poll of it
+    // can't see.
+    let n = match rustix::io::read(stdin, &mut *buf) {
+        Ok(0) => return Some("input closed"),
+        Ok(n) => n,
+        Err(rustix::io::Errno::INTR) => return None,
+        Err(_) => return Some("input closed"),
+    };
+    let detach = buf[..n].iter().position(|b| *b == DETACH);
+    let keys = &buf[..detach.unwrap_or(n)];
+    if !keys.is_empty()
+        && let Some(tx) = tx
+    {
+        let _ = tx.send(&Msg::Input {
+            bytes: keys.to_vec(),
+        });
+    }
+    detach.map(|_| "detached")
+}
+
+/// Whether the terminal has input, or has gone, now: a poll that doesn't wait.
+fn input_now(stdin: &std::io::Stdin) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut fds = [PollFd::new(stdin, PollFlags::IN)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut fds, Some(&now)).is_ok_and(|ready| ready > 0)
+}
+
+/// Wait until the terminal has input, or has gone; whether it may be read.
+fn input_waits(stdin: &std::io::Stdin) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
+    loop {
+        let mut fds = [PollFd::new(stdin, PollFlags::IN)];
+        match poll(&mut fds, None) {
+            Ok(_) => return true,
+            Err(rustix::io::Errno::INTR) => {}
+            Err(_) => return false,
+        }
+    }
+}
 
 /// Size changes, polled: a SIGWINCH handler would need `unsafe`.
 fn relay_size(link: &Link) -> anyhow::Result<()> {
