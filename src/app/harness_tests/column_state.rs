@@ -199,7 +199,6 @@ fn a_project_restored_out_of_view_gets_its_column_back() {
 /// to where it lands, written however the session file writes it: column
 /// `a` and column `b` decide alike (G8p).
 #[test]
-#[ignore = "red until G8p (#1448), fix/column-restore-paths-1448"]
 fn both_columns_know_their_place_however_its_path_is_written() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
