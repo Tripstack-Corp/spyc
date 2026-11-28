@@ -4,7 +4,13 @@
 use super::Shared;
 
 /// R31: what this jar is, for `spyc --jars` and a spyc looking for its jars.
+///
+/// What the file system says (the jar's own path and its build) is read
+/// before the state's lock, and once: a file system that hangs, a network
+/// home directory's, must not stop the jar under that lock (review finding
+/// B8).
 pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
+    let (jar, build) = from_the_file_system(shared);
     let st = shared.lock();
     let id = shared
         .cfg
@@ -15,22 +21,8 @@ pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
         ("id", id),
         ("instance", format!("{:016x}", shared.cfg.instance)),
         ("created", shared.cfg.created.to_string()),
-        ("jar", {
-            // About to ask the file system.
-            crate::pause::at("describe-reads");
-            format!(
-                "{} {}",
-                crate::PACKAGE_VERSION,
-                std::env::current_exe().map_or_else(|_| String::new(), |p| p.display().to_string())
-            )
-        }),
-        (
-            "build",
-            crate::store::build_of(
-                &crate::upgrade::own_image(),
-                &crate::upgrade::copies_dir(shared),
-            ),
-        ),
+        ("jar", jar),
+        ("build", build),
         ("commit", crate::cli::commit().to_string()),
         ("pid", std::process::id().to_string()),
         ("program", shared.cfg.argv.join(" ")),
@@ -102,6 +94,22 @@ pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
     let mut f: Vec<(String, String)> = f.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     f.extend(st.info.iter().cloned());
     f
+}
+
+/// The `jar` and `build` fields: this image's version and path, and its
+/// build. Fixed for the process, so read once.
+fn from_the_file_system(shared: &Shared) -> (String, String) {
+    static READ: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    READ.get_or_init(|| {
+        // About to ask the file system.
+        crate::pause::at("describe-reads");
+        let image = crate::upgrade::own_image();
+        (
+            format!("{} {}", crate::PACKAGE_VERSION, image.display()),
+            crate::store::build_of(&image, &crate::upgrade::copies_dir(shared)),
+        )
+    })
+    .clone()
 }
 
 /// How long the program runs on with no owner (R32a).

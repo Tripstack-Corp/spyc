@@ -8,7 +8,6 @@ use super::*;
 /// about to ask the file system (`describe-reads`); the owner's ping is
 /// answered meanwhile.
 #[test]
-#[ignore = "red until #1443 B8 (fix/jar-describe-unlocked-1443)"]
 fn a_describe_waiting_on_the_file_system_holds_up_nobody() {
     let pause = Pause::new(&["describe-reads"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);

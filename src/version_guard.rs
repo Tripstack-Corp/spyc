@@ -228,8 +228,8 @@ const READERS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "crates/spyc-jar/src/jar/describe.rs",
-        "describe",
-        "crate::PACKAGE_VERSION,",
+        "READ",
+        r#"format!("{} {}", crate::PACKAGE_VERSION, image.display()),"#,
         "a description's `jar`, printed",
     ),
     (
