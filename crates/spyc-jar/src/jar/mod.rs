@@ -660,12 +660,14 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
         }
         if checked.elapsed() >= every {
             checked = Instant::now();
+            crate::pause::at("socket-check");
             end::check_begins();
             let address = end::address();
             keep_socket(shared);
             crate::lock::keep(&shared.cfg.socket);
             drop(address);
             end::check_done();
+            crate::pause::at("socket-checked");
         }
         let listener = shared
             .listener
