@@ -89,6 +89,37 @@ fn release_refusal(params: &Value) -> Option<String> {
     ))
 }
 
+/// Why `spyc/upgrade` is refused, from what `spyc attach`, the spyc
+/// installed, says of itself in `params["installed"]`: one that doesn't read
+/// this session's version (H6), or older than this spyc when its user didn't
+/// agree (H4). Said in the answer, so `spyc attach` shows it at once. A
+/// `spyc attach` that says nothing of itself is left to the loop.
+fn upgrade_refusal(params: &Value) -> Option<String> {
+    use crate::state::sessions::MANIFEST_VERSION;
+    let installed = &params["installed"];
+    let reads = installed["reads"].as_array()?;
+    if !reads
+        .iter()
+        .any(|v| v.as_u64() == Some(u64::from(MANIFEST_VERSION)))
+    {
+        let reads: Vec<String> = reads.iter().map(ToString::to_string).collect();
+        return Some(format!(
+            "the spyc installed reads sessions of version {}, not this one's \
+             {MANIFEST_VERSION}, so it would come up without them; install a spyc at least as \
+             new as this session's, then `spyc attach` again",
+            reads.join(", ")
+        ));
+    }
+    let version = installed["version"].as_str()?;
+    (crate::build_order::older_than_this(version) && params["older"] != true).then(|| {
+        format!(
+            "the spyc installed ({version}) is older than this session's ({}); \
+             `spyc attach` moves to it only when you answer y to its question",
+            crate::build_order::this_version()
+        )
+    })
+}
+
 /// `spyc/shutdown`, `spyc/release` or `spyc/upgrade`, answered on `w`:
 /// refused, with why, unless authorized; an upgrade is answered
 /// `{"upgrading": true}` once the loop has checked what it needs, else why
@@ -108,6 +139,11 @@ pub(super) fn request(
     }
     if method == RELEASE_METHOD
         && let Some(why) = release_refusal(params)
+    {
+        return send_error(w, id.clone(), -32000, &why);
+    }
+    if method == UPGRADE_METHOD
+        && let Some(why) = upgrade_refusal(params)
     {
         return send_error(w, id.clone(), -32000, &why);
     }

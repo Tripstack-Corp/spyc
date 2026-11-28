@@ -232,7 +232,6 @@ fn a_release_to_a_spyc_that_cant_read_the_session_is_refused() {
 /// in the answer, which `spyc attach` shows at once; it never answers
 /// "upgrading" for a refusal only its own screen would show.
 #[test]
-#[ignore = "red until refute V's spyc attach note (#1449), fix/handover-reads-1449"]
 fn an_upgrade_to_an_install_that_cant_take_the_session_is_answered_why() {
     let reads_this = json!(crate::state::sessions::READS);
     let this = crate::build_order::this_version();
@@ -275,6 +274,22 @@ fn an_upgrade_to_an_install_that_cant_take_the_session_is_answered_why() {
             ),
         }
     }
+}
+
+/// What `spyc attach` sends with `spyc/upgrade` says what it is and which
+/// sessions it reads, which the session's spyc checks.
+#[test]
+fn spyc_attach_says_what_it_is_with_an_upgrade() {
+    let params = crate::mcp::upgrade_params_for_test(b"tok", true);
+    assert_eq!(params["older"], json!(true));
+    assert_eq!(
+        params["installed"]["version"],
+        json!(crate::build_order::this_version())
+    );
+    assert_eq!(
+        params["installed"]["reads"],
+        json!(crate::state::sessions::READS)
+    );
 }
 
 /// A session jar of the test's own, at `<tmp>/spyc/sessions/T.sock` as spyc
