@@ -28,7 +28,6 @@ fn cwd_of(pid: u32) -> PathBuf {
 /// open in a column when its tab started can be ejected while the jar runs;
 /// its program still starts where it was started.
 #[test]
-#[ignore = "red until #1443 B6 (fix/jar-program-start-1443)"]
 fn a_jar_holds_no_directory_and_its_program_starts_where_it_was_started() {
     let here = std::env::current_dir()
         .and_then(std::fs::canonicalize)
@@ -65,7 +64,6 @@ fn ignores_ttou(text: &str) -> bool {
 /// inherited `SIGQUIT` and the program's apart, whatever the jar does.
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "red until #1443 B6 (fix/jar-program-start-1443)"]
 fn a_jarred_program_ignores_what_a_plain_child_ignores() {
     let plain = Command::new("/bin/sh")
         .args(["-c", "grep SigIgn /proc/self/status"])
@@ -84,4 +82,25 @@ fn a_jarred_program_ignores_what_a_plain_child_ignores() {
         plain,
         "the program's SIGTTOU isn't a plain child's (ignored: left)"
     );
+}
+
+/// Review finding B6, as its refuter found it: a jar starts while the
+/// directory its starter works in has been deleted (a column showing a
+/// directory something then removed), since it needs no directory of its own.
+#[test]
+fn a_jar_starts_from_a_directory_since_deleted() {
+    let gone = tempfile::Builder::new()
+        .prefix("gone")
+        .tempdir_in("/tmp")
+        .expect("a directory to delete");
+    let mut jar = Jar::spawn(
+        Some(format!("cd {d} && rmdir {d}", d = gone.path().display())),
+        &[],
+        None,
+        &[],
+        &sh("echo started-in-$(pwd -P); exec sleep 100"),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("started-in-"));
 }
