@@ -247,6 +247,7 @@ fn try_run(
     shared.cv.notify_all();
     shared.inbox_cv.notify_all();
     wait_parked(shared).map_err(busy)?;
+    crate::pause::at("upgrade-parked");
     if shared.input_pending() {
         return Err(busy(anyhow!(
             "the program hasn't read the input it was sent"

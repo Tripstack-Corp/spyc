@@ -43,6 +43,11 @@ impl Jar {
 
     /// A jar with `flags` after `--wire 1`, running `script` in `/bin/sh`.
     fn start_running(flags: &[&str], script: &str) -> Self {
+        Self::start_env(flags, script, &[])
+    }
+
+    /// [`Self::start_running`], with `env` set for the jar.
+    fn start_env(flags: &[&str], script: &str, env: &[(&str, &std::ffi::OsStr)]) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::Builder::new()
             .prefix("jt")
@@ -51,6 +56,7 @@ impl Jar {
             .unwrap();
         let socket = dir.path().join("j.sock");
         let mut process = Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+            .envs(env.iter().copied())
             .args(["--wire", "1"])
             .args(flags)
             .stdin(Stdio::piped())
@@ -217,6 +223,11 @@ struct Attached {
 
 impl Attached {
     fn start(jar: &Jar) -> Self {
+        Self::start_env(jar, &[])
+    }
+
+    /// [`Self::start`], with `env` set for the client.
+    fn start_env(jar: &Jar, env: &[(&str, &std::ffi::OsStr)]) -> Self {
         let token_file = jar.dir.path().join("token");
         std::fs::write(&token_file, TOKEN).unwrap();
         let pair = native_pty_system()
@@ -232,6 +243,9 @@ impl Attached {
         cmd.args(["attach"]);
         cmd.arg(&jar.socket);
         cmd.arg(&token_file);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
         let client = pair.slave.spawn_command(cmd).unwrap();
         drop(pair.slave);
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -392,4 +406,108 @@ fn a_client_stopped_past_the_deadline_attaches_again() {
         "keys typed while the client was dropped reached the program: {}",
         term.shown()
     );
+}
+
+/// A debug build's pause points (`SPYC_JAR_PAUSE`), each a FIFO the process
+/// that reaches it waits on until the test lets it go.
+struct Pauses {
+    dir: tempfile::TempDir,
+}
+
+impl Pauses {
+    fn new(names: &[&str]) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::Builder::new()
+            .prefix("jp")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
+        for name in names {
+            let made = Command::new("mkfifo")
+                .arg(dir.path().join(name))
+                .status()
+                .unwrap();
+            assert!(made.success(), "mkfifo {name}");
+        }
+        Self { dir }
+    }
+
+    /// The environment that has a process stop at `name`.
+    fn env<'a>(&'a self, name: &'a str) -> [(&'a str, &'a std::ffi::OsStr); 2] {
+        [
+            ("SPYC_JAR_PAUSE", std::ffi::OsStr::new(name)),
+            ("SPYC_JAR_PAUSE_DIR", self.dir.path().as_os_str()),
+        ]
+    }
+
+    /// Wait until a process is at `name`; it stays there until the returned
+    /// end is dropped.
+    fn reached(&self, name: &str) -> std::fs::File {
+        let fifo = self.dir.path().join(name);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+        });
+        rx.recv_timeout(WAIT)
+            .unwrap_or_else(|_| panic!("nothing reached its pause at {name}"))
+            .unwrap()
+    }
+}
+
+/// Review finding B11 (issue #1443): a client the jar dropped for silence
+/// that comes back while its jar is parked for an upgrade attaches again
+/// once the park ends. A parked jar answers no lookup, so the client's first
+/// `describe` goes unanswered (its pause `describe-unanswered`); the jar is
+/// held parked (`upgrade-parked`) until then, and let go before the client
+/// asks again.
+#[test]
+#[ignore = "red until #1443 B11 (fix/jar-attach-park-1443)"]
+fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
+    use rustix::process::{Pid, Signal, kill_process};
+    use spyc_jar::client::Client;
+    use spyc_jar::proto::{Msg, Role};
+    let pauses = Pauses::new(&["upgrade-parked", "describe-unanswered"]);
+    let jar = Jar::start_env(
+        &["--deadline-ms", "3000"],
+        "while read l; do echo got=$l; done",
+        &pauses.env("upgrade-parked"),
+    );
+    let mut term = Attached::start_env(&jar, &pauses.env("describe-unanswered"));
+    let pid = Pid::from_raw(i32::try_from(term.pid()).unwrap()).unwrap();
+    kill_process(pid, Signal::STOP).unwrap();
+    let until = Instant::now() + WAIT;
+    while jar.described("owner_left").as_deref() != Some("silent") {
+        assert!(
+            Instant::now() < until,
+            "the jar never dropped the stopped client"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (reader, _) = Client::connect(&jar.socket, Role::Reader, WAIT, TOKEN).unwrap();
+    reader
+        .send(&Msg::Upgrade {
+            binary: env!("CARGO_BIN_EXE_spyc-jar").into(),
+        })
+        .unwrap();
+    let parked = pauses.reached("upgrade-parked");
+    kill_process(pid, Signal::CONT).unwrap();
+    let unanswered = pauses.reached("describe-unanswered");
+    drop(parked);
+    drop(unanswered);
+    let until = Instant::now() + WAIT;
+    while jar.described("owner_pid") != Some(term.pid().to_string()) {
+        assert!(
+            term.running(),
+            "the client gave up on its parked jar: {:?}",
+            term.shown()
+        );
+        assert!(
+            Instant::now() < until,
+            "the client never attached again: {:?}",
+            term.shown()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    term.type_until_shown("back");
+    assert!(term.running(), "the client ended: {}", term.shown());
 }

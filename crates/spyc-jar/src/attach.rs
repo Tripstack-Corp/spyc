@@ -279,7 +279,11 @@ fn reconnect(
     token: &[u8],
     ended: &mpsc::Receiver<Ended>,
 ) -> Result<Client, &'static str> {
-    let left = crate::client::describe(socket).ok().and_then(|fields| {
+    let described = crate::client::describe(socket);
+    if described.is_err() {
+        crate::pause::at("describe-unanswered");
+    }
+    let left = described.ok().and_then(|fields| {
         fields
             .into_iter()
             .find(|(k, _)| k == OWNER_LEFT)
