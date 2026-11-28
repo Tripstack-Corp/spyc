@@ -120,3 +120,70 @@ fn spyc_behind_names_the_sessions_version() {
         );
     });
 }
+
+/// An installed spyc slow to say its version (a first run on a loaded Mac)
+/// is neither older nor of no version: that `:upgrade` is refused saying it
+/// was late, nothing is kept of it, and the next `:upgrade` asks it again.
+#[test]
+#[ignore = "red until refute V B2 (#1439), fix/older-build-1439"]
+fn a_late_version_is_asked_again_never_taken_for_an_older_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let d = tmp.path().display().to_string();
+        let path = tmp.path().join("spyc");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\necho x >> '{d}/asked'\nif [ \"$(wc -l < '{d}/asked')\" -le 1 ]; then exec sleep 45; fi\necho 'spyc 999.0.0 (0000000)'\n"
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let asked = || {
+            std::fs::read_to_string(tmp.path().join("asked"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        crate::paths::with_installed_spyc(&path, || {
+            let mut app = app_started_before(tmp.path());
+            let (mut terminal, fg) = (terminal(), foreground());
+            let mut ctx = RunCtx::for_test();
+            let mut settle = |app: &mut App, what: &str, done: &dyn Fn(&App) -> bool| {
+                let mut patience = crate::patience::Patience::new(what);
+                while !done(app) {
+                    patience.tick(|| format!("flashed {:?}", app.flash_text()));
+                    app.settle_detach(&mut terminal);
+                    app.drain_landed_work(&mut ctx, &mut terminal, &fg);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            };
+            let said = |app: &App| app.flash_text().unwrap_or_default().to_owned();
+            crate::app::detach::cmd_upgrade(&mut app, "");
+            settle(&mut app, "the :upgrade to settle", &|app| {
+                asking(app).is_some() || !said(app).is_empty()
+            });
+            assert!(
+                asking(&app).is_none() && said(&app).contains("in time"),
+                "a late answer was taken for one: {:?}, flashed {:?}",
+                asking(&app),
+                said(&app)
+            );
+            assert_eq!(asked(), 1, "premise: asked once");
+            crate::app::detach::cmd_upgrade(&mut app, "");
+            settle(&mut app, "the :upgrade to settle", &|app| {
+                said(app).contains("detach")
+            });
+            assert_eq!(
+                asked(),
+                2,
+                "the next `:upgrade` never asked again: {}",
+                said(&app)
+            );
+            assert!(said(&app).contains("detach"), "{}", said(&app));
+        });
+    });
+}
