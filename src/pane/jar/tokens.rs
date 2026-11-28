@@ -98,22 +98,68 @@ mod tests {
             & 0o777
     }
 
-    /// A `jar-tokens/` others can read, made by hand or put back from a
-    /// backup, is refused: no token is written into it.
+    /// A `jar-tokens/` of this user's that others can read, made by hand or
+    /// put back from a backup, is closed again: `0700`, this user's tokens in
+    /// it kept, and the new token written.
     #[test]
-    fn no_token_is_written_into_a_directory_open_to_others() {
+    #[ignore = "red until E8 (#1446), fix/token-dir-private-1446"]
+    fn an_open_tokens_directory_is_closed_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let socket = place.sockets().join("a1.sock");
+        let earlier = place.sockets().join("a0.sock");
+        super::save(&place, &earlier, b"earlier").unwrap();
+        std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::save(&place, &socket, b"secret").unwrap();
+        assert_eq!(mode(&place.tokens), 0o700);
+        assert_eq!(
+            super::load(&place, &socket).as_deref(),
+            Some(&b"secret"[..])
+        );
+        assert_eq!(
+            super::load(&place, &earlier).as_deref(),
+            Some(&b"earlier"[..])
+        );
+    }
+
+    /// In a `jar-tokens/` found open to others, what isn't this user's token
+    /// file (a link, a directory) is removed, and what it pointed at is left.
+    #[test]
+    #[ignore = "red until E8 (#1446), fix/token-dir-private-1446"]
+    fn what_was_planted_in_an_open_tokens_directory_goes() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
         std::fs::create_dir(&place.tokens).unwrap();
-        std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let socket = place.sockets().join("a1.sock");
-        let err = super::save(&place, &socket, b"secret").unwrap_err();
-        assert!(format!("{err:#}").contains("open to others"), "{err:#}");
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::write(&elsewhere, "a token of someone's choosing").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, place.tokens.join("b1")).unwrap();
+        std::fs::create_dir(place.tokens.join("c1")).unwrap();
+        std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o757)).unwrap();
+        super::save(&place, &place.sockets().join("a1.sock"), b"secret").unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&place.tokens)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["a1"]);
         assert_eq!(
-            std::fs::read_dir(&place.tokens).unwrap().count(),
-            0,
-            "a token was written"
+            std::fs::read_to_string(&elsewhere).unwrap(),
+            "a token of someone's choosing"
         );
+    }
+
+    /// A token is read only from this user's own regular file: a link at a
+    /// token's path, put there before any repair, gives no token.
+    #[test]
+    #[ignore = "red until E8 (#1446), fix/token-dir-private-1446"]
+    fn a_link_at_a_tokens_path_gives_no_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        std::fs::create_dir(&place.tokens).unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::write(&elsewhere, "forged").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, place.tokens.join("a1")).unwrap();
+        assert_eq!(super::load(&place, &place.sockets().join("a1.sock")), None);
     }
 
     /// A token file left open to others keeps none of its mode: the token
