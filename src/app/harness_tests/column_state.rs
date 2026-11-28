@@ -300,7 +300,6 @@ fn a_rebuild_never_moves_a_restored_cursor_off_its_file() {
 /// to where it lands, written however the session file writes it: column
 /// `a` and column `b` decide alike (G8p).
 #[test]
-#[ignore = "red until G8p (#1448), fix/column-restore-paths-1448"]
 fn both_columns_know_their_place_however_its_path_is_written() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
