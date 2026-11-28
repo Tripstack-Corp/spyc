@@ -138,7 +138,12 @@ fn the_lock_is_held_through_every_upgrade() {
 /// it again and holds the new one.
 #[test]
 fn a_jar_whose_lock_file_was_deleted_makes_and_holds_it_again() {
-    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    // A debug build looks at its lock file this often, not once a minute.
+    let mut jar = Jar::start_env(
+        &[("SPYC_JAR_SOCKET_CHECK_MS", std::path::Path::new("100"))],
+        &[],
+        &["/bin/cat"],
+    );
     let _owner = jar.connect(Role::Owner);
     lock_becomes(&jar.socket, Lock::Held, "a running jar");
     std::fs::remove_file(lock_path(&jar.socket)).expect("delete the lock file");
@@ -152,7 +157,16 @@ fn a_jar_whose_lock_file_was_deleted_makes_and_holds_it_again() {
 #[test]
 fn a_lock_file_made_again_is_never_seen_unlocked() {
     let pause = Pause::new(&["lock-remade"]);
-    let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
+    let [paused, in_dir] = pause.env();
+    let mut jar = Jar::start_env(
+        &[
+            paused,
+            in_dir,
+            ("SPYC_JAR_SOCKET_CHECK_MS", std::path::Path::new("100")),
+        ],
+        &[],
+        &["/bin/cat"],
+    );
     drop(jar.connect(Role::Lookup));
     lock_becomes(&jar.socket, Lock::Held, "a running jar");
     std::fs::remove_file(lock_path(&jar.socket)).expect("delete the lock file, as a cleaner would");

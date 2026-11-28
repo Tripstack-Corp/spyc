@@ -144,7 +144,6 @@ fn timers(jar: &Jar) -> Vec<Wait> {
 /// on an event, the acceptor until its next look at its socket's path, a
 /// minute off.
 #[test]
-#[ignore = "red until #1425 (fix/jar-idle-wakeups-1425)"]
 fn an_idle_jar_with_no_owner_sets_no_timer() {
     let jar = Jar::start(&[], &sh("echo idle; exec sleep 100000"));
     let found = timers(&jar);
@@ -157,7 +156,6 @@ fn an_idle_jar_with_no_owner_sets_no_timer() {
 /// Issue #1425: an idle jar with an owner wakes only for its owner: the
 /// owner's reader waits until its owner's deadline, which a ping moves.
 #[test]
-#[ignore = "red until #1425 (fix/jar-idle-wakeups-1425)"]
 fn an_idle_jar_with_an_owner_waits_only_on_its_owners_deadline() {
     let mut jar = Jar::start(&[], &sh("echo idle; exec sleep 100000"));
     let owner = jar.connect(Role::Owner);

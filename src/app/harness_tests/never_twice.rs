@@ -511,9 +511,22 @@ fn restarting_with_jars_off_ends_the_program_in_its_jar_first() {
 #[test]
 fn a_restored_tab_whose_jar_lost_its_socket_file_is_not_started_again() {
     use rustix::process::{Pid, Signal, kill_process};
+    use std::os::unix::fs::PermissionsExt;
     let dir = short_dir();
+    // The jar binds its socket again at its next look at it, which a debug
+    // build takes this often rather than once a minute.
+    let checking = dir.path().join("checking-jar");
+    std::fs::write(
+        &checking,
+        format!(
+            "#!/bin/sh\nSPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
+            built_jar().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&checking, std::fs::Permissions::from_mode(0o755)).unwrap();
     crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
         let (first, socket) = marked_tab(&mut app, dir.path());
         let saved = saved_tab(&mut app, dir.path(), &socket);
         let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();

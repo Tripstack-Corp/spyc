@@ -11,14 +11,10 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, WaitOptions};
 
-use super::{PTY_READ, Shared, TICK, Who, readable};
+use super::{PTY_READ, Shared, Who, Woke, readable, wait_for};
 use crate::proto::JarSignal;
 use crate::state::{Event, State};
 
-/// How often the waiter looks for the program's pid, then its exit.
-const WAITER_POLL: Duration = Duration::from_millis(50);
-/// How often the reaper wakes with nothing changed.
-const REAPER_TICK: Duration = Duration::from_millis(200);
 /// How long a program has to end on `SIGHUP` before it gets `SIGKILL`.
 const END_GRACE: Duration = Duration::from_secs(2);
 /// How often the end looks for the program's exit.
@@ -73,9 +69,10 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
             shared.cfg.blocks_when_full() && unread + PTY_READ as u64 > shared.cfg.ring_cap as u64
         };
         if full {
-            // Looked at under the lock the upgrade's wake takes.
+            // Looked at under the lock the upgrade's wake takes; an ack, the
+            // owner's going and a park each wake it.
             if !shared.upgrading() {
-                let _ = shared.cv.wait_timeout(st, TICK);
+                drop(shared.cv.wait(st).unwrap_or_else(PoisonError::into_inner));
             }
             continue;
         }
@@ -89,7 +86,17 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
             break;
         }
         drop(st);
-        if !readable(&reader, TICK) {
+        // Until the program prints, a park, or the pump's own bell: the
+        // program's exit, or a detach waiting for its answer, each looked at
+        // above once the bell is quiet again.
+        let woke = wait_for(
+            &reader,
+            rustix::event::PollFlags::IN,
+            &[&shared.park_bell, &shared.pump_bell],
+            None,
+        );
+        if woke != Woke::Ready {
+            shared.pump_bell.hush();
             continue;
         }
         let n = match reader.read(&mut buf) {
@@ -106,6 +113,8 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
             Err(_) => break,
         };
         let mut st = shared.lock();
+        // R4: a job's start shows as output, or as an owner's question.
+        read_foreground(shared, &mut st);
         let at = st.log.head;
         st.log.push(Event::Out(at, buf[..n].to_vec()));
         if let Some(keep) = st.snapshots.iter().map(|s| s.offset).min() {
@@ -122,42 +131,67 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
     shared.wake_parked();
 }
 
-/// Record the program's exit, polled so the waiter can park for an upgrade.
+/// Record the program's exit, waiting for it with no timer (issue #1425).
+/// While it waits it holds nothing an upgrade carries, so it counts as
+/// parked; an exit that comes while an upgrade runs is left unreaped, for
+/// the new image, which keeps the pid and its children across the `exec`.
 pub(super) fn wait_child(shared: &Shared) {
-    // A program held for its first owner has no pid yet.
-    while shared.child_pid() == 0 {
-        thread::sleep(WAITER_POLL);
-    }
+    use rustix::process::{WaitId, WaitIdOptions};
+    // A program held for its first owner has no pid yet: its start wakes
+    // this.
+    drop(
+        shared
+            .cv
+            .wait_while(shared.lock(), |_| shared.child_pid() == 0)
+            .unwrap_or_else(PoisonError::into_inner),
+    );
     let pid = i32::try_from(shared.child_pid())
         .ok()
         .and_then(Pid::from_raw);
-    loop {
-        if shared.upgrading() {
-            shared.park(Who::Waiter);
-            continue;
-        }
-        let exit = match rustix::process::waitpid(pid, WaitOptions::NOHANG) {
-            Ok(None) => {
-                thread::sleep(WAITER_POLL);
-                continue;
-            }
-            Ok(Some((_, status))) => match (status.exit_status(), status.terminating_signal()) {
-                (Some(code), _) => (code, false),
-                // As the frozen `exited` fixture has it: the code is the
-                // signal's number.
-                (None, Some(signal)) => (signal, true),
-                _ => (-1, false),
-            },
-            Err(_) => (-1, false),
-        };
-        let mut st = shared.lock();
-        st.exit = Some(exit);
-        shared.waiter_done.store(true, Ordering::SeqCst);
-        shared.wake_held(&st);
-        drop(st);
+    let exit = loop {
+        shared.parked().insert(Who::Waiter);
         shared.wake_parked();
-        return;
-    }
+        if let Some(pid) = pid {
+            // Returns at the exit, leaving it to be reaped.
+            while matches!(
+                rustix::process::waitid(
+                    WaitId::Pid(pid),
+                    WaitIdOptions::EXITED | WaitIdOptions::NOWAIT
+                ),
+                Err(rustix::io::Errno::INTR)
+            ) {}
+        }
+        {
+            let mut parked = shared.parked();
+            while shared.upgrading() {
+                parked = shared
+                    .park_cv
+                    .wait(parked)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            parked.remove(&Who::Waiter);
+        }
+        match rustix::process::waitpid(pid, WaitOptions::NOHANG) {
+            Ok(None) => {}
+            Ok(Some((_, status))) => {
+                break match (status.exit_status(), status.terminating_signal()) {
+                    (Some(code), _) => (code, false),
+                    // As the frozen `exited` fixture has it: the code is the
+                    // signal's number.
+                    (None, Some(signal)) => (signal, true),
+                    _ => (-1, false),
+                };
+            }
+            Err(_) => break (-1, false),
+        }
+    };
+    let mut st = shared.lock();
+    st.exit = Some(exit);
+    shared.waiter_done.store(true, Ordering::SeqCst);
+    shared.wake_held(&st);
+    drop(st);
+    shared.wake_parked();
+    shared.pump_bell.ring();
 }
 
 /// End the jar once its program has ended and the exit was collected, or
@@ -171,16 +205,7 @@ pub(super) fn reap(shared: &Shared) {
     let mut exited_at: Option<Instant> = None;
     let mut st = shared.lock();
     loop {
-        // R4: the foreground process group, read here because only the
-        // master's holder can. A job starting needn't print anything.
-        let fg = rustix::termios::tcgetpgrp(&shared.master)
-            .ok()
-            .and_then(|p| u32::try_from(p.as_raw_nonzero().get()).ok())
-            .unwrap_or(0);
-        if fg != st.fg {
-            st.fg = fg;
-            shared.wake_held(&st);
-        }
+        read_foreground(shared, &mut st);
         // A program held for its first owner has nothing to end: its wait is
         // the start's hold, and ending it here would spin, the pid being 0.
         if st.exit.is_none()
@@ -202,11 +227,59 @@ pub(super) fn reap(shared: &Shared) {
                 super::end::end(&shared.cfg.socket, 0, "its program ended");
             }
         }
-        st = shared
-            .cv
-            .wait_timeout(st, REAPER_TICK)
-            .unwrap_or_else(PoisonError::into_inner)
-            .0;
+        // Until something changes, or the next linger runs out: no timer
+        // of its own (issue #1425).
+        st = match next_deadline(shared, &st, exited_at) {
+            Some(at) => {
+                shared
+                    .cv
+                    .wait_timeout(
+                        st,
+                        at.saturating_duration_since(Instant::now())
+                            .max(crate::limits::SHORTEST_WAIT),
+                    )
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            }
+            None => shared.cv.wait(st).unwrap_or_else(PoisonError::into_inner),
+        };
+    }
+}
+
+/// When the reaper next has something to end: the program's linger with no
+/// owner, or its exit's; `None` when no clock runs.
+fn next_deadline(shared: &Shared, st: &State, exited_at: Option<Instant>) -> Option<Instant> {
+    if shared.upgrading() {
+        return None;
+    }
+    if st.exit.is_none() {
+        let (linger, since) = (shared.cfg.linger?, st.ownerless_since?);
+        if shared.child_pid() == 0 {
+            return None;
+        }
+        let allowed = if st.had_owner {
+            linger
+        } else {
+            linger.max(FIRST_OWNER_GRACE)
+        };
+        return since.checked_add(allowed);
+    }
+    let since = st.ownerless_since?;
+    since
+        .max(exited_at.unwrap_or(since))
+        .checked_add(shared.cfg.linger_after_exit)
+}
+
+/// R4: the PTY's foreground process group, read here because only the
+/// master's holder can, and the writers woken when it changed.
+pub(super) fn read_foreground(shared: &Shared, st: &mut MutexGuard<'_, State>) {
+    let fg = rustix::termios::tcgetpgrp(&shared.master)
+        .ok()
+        .and_then(|p| u32::try_from(p.as_raw_nonzero().get()).ok())
+        .unwrap_or(0);
+    if fg != st.fg {
+        st.fg = fg;
+        shared.wake_held(st);
     }
 }
 

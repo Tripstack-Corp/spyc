@@ -11,12 +11,9 @@ use std::time::{Duration, Instant};
 use super::accept::queue_for_program;
 use super::describe::describe;
 use super::life::{deliver, deliver_to_leftovers};
-use super::{By, Conn, Shared, TICK, Who, readable};
+use super::{By, Conn, Shared, TICK, Who, Woke, wait_for};
 use crate::proto::{self, Msg, Role, reason};
 use crate::state::{Event, OWNER_LEFT, OwnerLeft, State};
-
-/// How often a connection's writer wakes with nothing to send.
-const WRITER_TICK: Duration = Duration::from_millis(500);
 
 /// The program asked to be detached: end the owner's connection once
 /// everything the program printed before asking has gone out on it, so its
@@ -35,6 +32,9 @@ pub(super) fn detach_owner(shared: &Arc<Shared>) -> std::io::Result<()> {
             drain.asked += 1;
             drain.asked
         };
+        // The pump answers between reads, or once its full window empties.
+        shared.pump_bell.ring();
+        shared.wake();
         let mut st = shared.lock();
         let Some(owner) = st.owner else {
             return;
@@ -50,11 +50,7 @@ pub(super) fn detach_owner(shared: &Arc<Shared>) -> std::io::Result<()> {
             if shared.pty_done.load(Ordering::SeqCst) {
                 break st.log.head;
             }
-            st = shared
-                .cv
-                .wait_timeout(st, TICK)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            st = shared.cv.wait(st).unwrap_or_else(PoisonError::into_inner);
         };
         drop(st);
         let Some(conn) = shared.conns().get(&owner).cloned() else {
@@ -130,16 +126,29 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             last_heard = Instant::now();
             continue;
         }
-        if !readable(&*conn.sock, TICK) {
-            if owner && last_heard.elapsed() >= shared.cfg.deadline {
-                owner_leaves(shared, id, OwnerLeft::Silent);
+        // Until the client sends, a park, or the client's deadline: an
+        // owner's lease, a lookup's one question. A reader has none.
+        let until = if owner {
+            Some(last_heard + shared.cfg.deadline)
+        } else if lookup {
+            Some(last_heard + lookup_deadline)
+        } else {
+            None
+        };
+        match wait_for(
+            &*conn.sock,
+            rustix::event::PollFlags::IN,
+            &[&shared.park_bell],
+            until,
+        ) {
+            Woke::Ready => {}
+            Woke::Bell => continue,
+            Woke::Deadline => {
+                if owner {
+                    owner_leaves(shared, id, OwnerLeft::Silent);
+                }
                 break;
             }
-            // A lookup asks one thing, at once.
-            if lookup && last_heard.elapsed() >= lookup_deadline {
-                break;
-            }
-            continue;
         }
         // Silence between frames is timed by `last_heard`; a frame that
         // has begun arrives whole by its deadline, which for the owner is its
@@ -165,6 +174,11 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             Err(_) => break,
         };
         last_heard = Instant::now();
+        // R4: a job started without printing shows at the owner's next word,
+        // a ping at most its interval away, rather than on a timer (#1425).
+        if owner {
+            super::life::read_foreground(shared, &mut shared.lock());
+        }
         let permitted = match conn.role {
             Role::Lookup => matches!(msg, Msg::Describe | Msg::Ping { .. }),
             Role::Program => matches!(msg, Msg::Describe | Msg::Ping { .. } | Msg::Detach),
@@ -542,11 +556,7 @@ fn next_batch(
         if !queued.is_empty() || batch.is_some() {
             return Some((queued, batch));
         }
-        st = shared
-            .cv
-            .wait_timeout(st, WRITER_TICK)
-            .unwrap_or_else(PoisonError::into_inner)
-            .0;
+        st = shared.cv.wait(st).unwrap_or_else(PoisonError::into_inner);
     }
 }
 
