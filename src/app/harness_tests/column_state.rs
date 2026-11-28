@@ -194,3 +194,27 @@ fn a_project_restored_out_of_view_gets_its_column_back() {
         assert_eq!(filter.as_deref(), Some("*.txt"));
     });
 }
+
+/// Each column takes back what it showed when the path it was saved at leads
+/// to where it lands, written however the session file writes it: column
+/// `a` and column `b` decide alike (G8p).
+#[test]
+#[ignore = "red until G8p (#1448), fix/column-restore-paths-1448"]
+fn both_columns_know_their_place_however_its_path_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let right = tree(&dir);
+        let mut saved = arranged(&dir, &right).build_manifest();
+        std::os::unix::fs::symlink(&dir, dir.join("here")).unwrap();
+        std::os::unix::fs::symlink(&right, dir.join("there")).unwrap();
+        saved.projects[0].left_cwd = Some(dir.join("here"));
+        let split = saved.projects[0].vsplit.as_mut().expect("column b is open");
+        split.right_cwd = Some(dir.join("there"));
+
+        let mut app = App::test_app(dir);
+        let _effects = app.restore_session(&saved);
+        assert_eq!(picked(&app, Side::Left), ["b.txt", "d.txt"], "column a");
+        assert_eq!(picked(&app, Side::Right), ["y.txt"], "column b");
+    });
+}
