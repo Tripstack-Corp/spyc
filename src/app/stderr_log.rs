@@ -84,11 +84,11 @@ struct Follow {
 }
 
 impl Follow {
-    fn new(path: PathBuf, cap: u64) -> Self {
+    fn new(path: PathBuf, cap: u64, from: u64) -> Self {
         Self {
             path,
             file: None,
-            offset: 0,
+            offset: from,
             cap,
             lines: Lines::default(),
             pruned: false,
@@ -184,7 +184,10 @@ impl App {
         let Some(path) = self.runtime.stderr_log.clone() else {
             return;
         };
-        let follow = Follow::new(path.clone(), FILE_CAP);
+        // From where this run began: lines before it are the earlier image's.
+        let from = crate::stderr_capture::begun_at(&path)
+            .unwrap_or_else(|| std::fs::metadata(&path).map_or(0, |m| m.len()));
+        let follow = Follow::new(path.clone(), FILE_CAP, from);
         self.runtime.stderr_follow = Some(Subscription::start(path, follow, move || {
             let _ = wake.send(Message::Wake(Wake::Stderr));
         }));
@@ -312,7 +315,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("1.log");
         std::fs::write(&path, "").unwrap();
-        let mut follow = Follow::new(path.clone(), 16);
+        let mut follow = Follow::new(path.clone(), 16, 0);
         append(&path, "one\n");
         assert_eq!(follow.refresh().lines.to_vec(), ["one"]);
         append(&path, "two\n");
@@ -383,7 +386,6 @@ mod tests {
     /// it (the earlier image's, after `:upgrade`): `⚠N` counts only what
     /// this run wrote, and `:stderr` shows only that.
     #[test]
-    #[ignore = "red until G8f (#1448), fix/stderr-log-upgrade-1448"]
     fn lines_from_before_this_run_are_not_this_runs() {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {

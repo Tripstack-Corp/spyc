@@ -22,6 +22,8 @@ struct Redirect {
     path: PathBuf,
     log: OwnedFd,
     original: OwnedFd,
+    /// The log's length when this run opened it.
+    begun: u64,
 }
 
 static REDIRECT: OnceLock<Redirect> = OnceLock::new();
@@ -38,21 +40,35 @@ fn dir() -> Option<PathBuf> {
 
 /// Point fd 2 at this run's log. Its path; `None` when there is no state
 /// directory or the log can't be opened, and stderr stays the terminal.
-pub fn start() -> Option<PathBuf> {
-    start_in(&dir()?).ok()
+/// `upgraded`: this image is the one `:upgrade` `exec`'d in place, which
+/// writes on after the earlier image's lines; any other start empties a log
+/// a run long gone left under the same pid.
+pub fn start(upgraded: bool) -> Option<PathBuf> {
+    start_in(&dir()?, upgraded).ok()
 }
 
-fn start_in(dir: &Path) -> io::Result<PathBuf> {
+fn start_in(dir: &Path, upgraded: bool) -> io::Result<PathBuf> {
     if let Some(redirect) = REDIRECT.get() {
         return Ok(redirect.path.clone());
     }
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.log", std::process::id()));
+    let fresh = if upgraded {
+        OFlags::empty()
+    } else {
+        OFlags::TRUNC
+    };
     let log = rustix::fs::open(
         &path,
-        OFlags::CREATE | OFlags::WRONLY | OFlags::APPEND | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        OFlags::CREATE
+            | OFlags::WRONLY
+            | OFlags::APPEND
+            | OFlags::NOFOLLOW
+            | OFlags::CLOEXEC
+            | fresh,
         Mode::RUSR | Mode::WUSR,
     )?;
+    let begun = rustix::fs::fstat(&log).map_or(0, |st| u64::try_from(st.st_size).unwrap_or(0));
     let original = io::stderr().as_fd().try_clone_to_owned()?;
     rustix::stdio::dup2_stderr(&log)?;
     Ok(REDIRECT
@@ -60,9 +76,20 @@ fn start_in(dir: &Path) -> io::Result<PathBuf> {
             path,
             log,
             original,
+            begun,
         })
         .path
         .clone())
+}
+
+/// Where in the log at `path` this run began: the earlier image's lines
+/// come before it after `:upgrade`. `None` for a file this run's stderr
+/// isn't pointed at.
+pub fn begun_at(path: &Path) -> Option<u64> {
+    REDIRECT
+        .get()
+        .filter(|redirect| redirect.path == path)
+        .map(|redirect| redirect.begun)
 }
 
 /// Hand fd 2 back to the stderr spyc started with, for a child taking the
@@ -167,7 +194,7 @@ mod tests {
     #[test]
     fn what_spyc_and_its_children_print_lands_in_the_log() {
         if let Some(dir) = std::env::var_os(CHILD) {
-            let path = start_in(Path::new(&dir)).unwrap();
+            let path = start_in(Path::new(&dir), false).unwrap();
             eprintln!("spyc, captured");
             std::process::Command::new("/bin/sh")
                 .args(["-c", "echo a child, captured >&2"])
@@ -236,7 +263,7 @@ mod tests {
             "--include-ignored",
         ];
         if let Some(dir) = std::env::var_os(UPGRADE_CHILD) {
-            start_in(Path::new(&dir)).unwrap();
+            start_in(Path::new(&dir), std::env::var_os(UPGRADED).is_some()).unwrap();
             if std::env::var_os(UPGRADED).is_some() {
                 eprintln!("the new image");
                 release();
@@ -274,7 +301,6 @@ mod tests {
     /// a week) starts the log anew: none of that run's lines read as this
     /// one's.
     #[test]
-    #[ignore = "red until G8f (#1448), fix/stderr-log-upgrade-1448"]
     fn a_fresh_start_never_writes_after_a_stale_log() {
         let me = "stderr_capture::tests::a_fresh_start_never_writes_after_a_stale_log";
         if let Some(dir) = std::env::var_os(STALE_CHILD) {
@@ -284,7 +310,7 @@ mod tests {
                 "a run long gone\n",
             )
             .unwrap();
-            start_in(dir).unwrap();
+            start_in(dir, false).unwrap();
             eprintln!("this run");
             release();
             return;
