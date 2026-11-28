@@ -46,6 +46,12 @@ pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
             .into(),
         ),
         ("linger", linger(shared)),
+        (
+            "record",
+            crate::record::path(&shared.cfg.socket)
+                .display()
+                .to_string(),
+        ),
         ("exit_linger", exit_linger(shared)),
         (
             "owner",

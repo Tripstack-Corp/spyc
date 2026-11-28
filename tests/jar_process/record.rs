@@ -7,7 +7,6 @@ use super::*;
 /// socket that its description names (`record`), private to its user. Here the
 /// program's input thread panics as it takes the owner's first input.
 #[test]
-#[ignore = "red until #1427 (fix/jar-failure-record-1427)"]
 fn a_jar_whose_thread_panics_ends_and_says_why() {
     let mut jar = Jar::start_env(
         &[("SPYC_JAR_PANIC", std::path::Path::new("jar-input"))],
@@ -56,7 +55,6 @@ fn a_jar_whose_thread_panics_ends_and_says_why() {
 /// Issue #1427: a jar that ends as it should, its program's exit collected,
 /// leaves no log behind: there is nothing to say.
 #[test]
-#[ignore = "red until #1427 (fix/jar-failure-record-1427)"]
 fn a_jar_that_ends_well_leaves_no_log() {
     let mut jar = Jar::start(&[], &sh("exit 0"));
     let log = PathBuf::from(described(&jar, "record"));

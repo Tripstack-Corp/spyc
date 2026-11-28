@@ -1376,6 +1376,18 @@ setting alike: nothing decides what a build does by its version
   `/`, keeping its starter's directory for the program alone, so a volume
   open in a column when a tab started can be ejected while its jar runs.
   `tests/jar_process/program_start.rs` covers both.
+<!-- SPYC-TRAP: jar-panic-ends-the-jar -->
+- **A jar whose thread panics ends, and says why** (issue #1427, review
+  finding B2). spyc starts a jar with its standard error on `/dev/null`,
+  and the jar outlives spyc, so a jar keeps its own record:
+  `<socket>.log`, `0600` in its private directory, capped at 64 KiB
+  (its older half dropped when full), never the program's output (`record.rs`).
+  It holds why a jar ended other than well, a start that failed, a held
+  new image's cause, and any panic. A thread that panicked used to end
+  alone, leaving a jar that answered pings with its PTY undrained or its
+  input unwritten; once the jar has launched its threads, a panic hook
+  writes the panic and ends the jar with code 101 (`end::on_panic`). A jar
+  that ends well removes its log. `describe`'s `record` names it.
 - **Every jar starts from spyc's store of jar binaries** (decision L,
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied

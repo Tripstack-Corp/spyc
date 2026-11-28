@@ -68,6 +68,12 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
         .as_ref()
         .and_then(|l| l.local_addr().ok())
         .and_then(|a| a.as_pathname().map(Path::to_path_buf));
+    if let Some(socket) = &socket {
+        crate::record::note(
+            socket,
+            &format!("the upgrade's new image holds its program: {cause}"),
+        );
+    }
     let held = Arc::new(Held {
         uid: rustix::process::geteuid().as_raw(),
         why: format!(
@@ -326,6 +332,12 @@ fn describe(held: &Held) -> Vec<(String, String)> {
         ("build", crate::store::build_of(&image, &copies)),
         ("commit", crate::cli::commit().to_string()),
         ("pid", std::process::id().to_string()),
+        (
+            "record",
+            held.socket.as_deref().map_or_else(String::new, |s| {
+                crate::record::path(s).display().to_string()
+            }),
+        ),
         (
             "drained",
             format!("{} bytes", held.drained.load(Ordering::Relaxed)),
