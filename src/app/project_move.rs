@@ -75,20 +75,33 @@ pub(super) struct MovedStart {
 }
 
 impl App {
-    /// `:detach project [name]`: the project in view, or the open one named.
+    /// `:detach project [name]`: the project in view, or the open one named,
+    /// resolved now: an answer that lands later moves that one.
     pub(super) fn detach_project(&mut self, named: &str) {
-        let _step = crate::handover_fault::step();
         let Some(id) = self.project_to_move(named) else {
             return;
         };
+        self.detach_project_id(id);
+    }
+
+    /// Detach project `id`, unless it is the only one open.
+    pub(super) fn detach_project_id(&mut self, id: ProjectId) {
+        let _step = crate::handover_fault::step();
         let label = self.state.label_of(id).unwrap_or_default();
+        if self.state.open_projects().nth(1).is_none() {
+            self.state.flash_error(
+                "detach project: it's the only project open, and ^d detaches all of spyc",
+            );
+            return;
+        }
         if let Some(what) = self.what_cant_move(id) {
             self.state
                 .flash_error(format!("can't detach {label}: {what}"));
             return;
         }
-        let then = super::detach::installed::Then::DetachProject(named.to_owned());
-        if !self.installed_takes_this(&label, then, "`:detach project` again") {
+        let then = super::detach::installed::Then::DetachProject(id);
+        let what = format!("detach project {label}");
+        if !self.installed_takes_this(&label, &what, then, "`:detach project` again") {
             return;
         }
         let name = match unused_session_name(self.runtime.sessions_dir.as_deref()) {
@@ -251,35 +264,6 @@ impl App {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         }
         handover_fault::reached(Point::MoveResaved);
-    }
-
-    /// Whether the spyc installed, which a moved session's jar runs, reads
-    /// this session (H6): asked before anything is saved or let go, `then`
-    /// going on once it has said; flashed, for `label`, when it can't.
-    fn installed_takes_this(
-        &mut self,
-        label: &str,
-        then: super::detach::installed::Then,
-        again: &str,
-    ) -> bool {
-        use super::detach::installed::Taker;
-        let Some(at) = super::detach::BinaryStamp::installed() else {
-            return true;
-        };
-        match self.installed_takes_the_session(&at, then, again) {
-            Taker::Takes => true,
-            Taker::Learning => {
-                self.state.note_event(&format!(
-                    "detach {label}: asking the spyc installed which sessions it reads"
-                ));
-                false
-            }
-            Taker::Refuses(why) => {
-                self.state
-                    .flash_error(format!("can't detach {label}: {why}"));
-                false
-            }
-        }
     }
 
     /// Start session `name`'s own jar, its spyc running at once in `cwd`, on a

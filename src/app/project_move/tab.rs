@@ -13,10 +13,40 @@ impl App {
     /// `:detach tab [N]`: tab N of the project in view, counted from 1 as
     /// `^a 1` counts, or the active one.
     pub(in crate::app) fn detach_tab(&mut self, n: &str) {
-        let _step = crate::handover_fault::step();
         let Some(index) = self.tab_to_move(n) else {
             return;
         };
+        let pane_id = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .expect("tab_to_move found the tab")
+            .tabs()[index]
+            .info
+            .id
+            .clone();
+        self.detach_tab_pane(&pane_id);
+    }
+
+    /// Detach the tab `pane` of the project in view, the tab asked for: an
+    /// answer that lands later moves that one, wherever the user is.
+    pub(in crate::app) fn detach_tab_pane(&mut self, pane: &str) {
+        let _step = crate::handover_fault::step();
+        let index = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.tabs().iter().position(|e| e.info.id == pane));
+        let Some(index) = index else {
+            self.state
+                .flash_error("detach tab: the tab asked for has closed");
+            return;
+        };
+        if !self.tab_can_move(index) {
+            return;
+        }
         let (label, pane_id, owner) = {
             let tabs = self.runtime.project().pane_tabs.as_ref();
             let info = &tabs.expect("tab_to_move found the tab").tabs()[index].info;
@@ -26,8 +56,12 @@ impl App {
                 info.claim_owner.clone(),
             )
         };
-        let then = crate::app::detach::installed::Then::DetachTab(n.to_owned());
-        if !self.installed_takes_this(&label, then, "`:detach tab` again") {
+        let then = crate::app::detach::installed::Then::DetachTab {
+            project: self.state.active,
+            pane: pane_id.clone(),
+        };
+        let what = format!("detach tab {label}");
+        if !self.installed_takes_this(&label, &what, then, "`:detach tab` again") {
             return;
         }
         let name = match unused_session_name(self.runtime.sessions_dir.as_deref()) {
@@ -85,6 +119,15 @@ impl App {
                 }
             }
         };
+        self.tab_can_move(index).then_some(index)
+    }
+
+    /// Whether tab `index` of the project in view can move; flashed when it
+    /// can't: still starting, ended, or outside a jar.
+    fn tab_can_move(&mut self, index: usize) -> bool {
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return false;
+        };
         let entry = &tabs.tabs()[index];
         let why = if entry.pane.starting() {
             "it's still starting"
@@ -93,12 +136,12 @@ impl App {
         } else if !entry.pane.host.jarred() {
             "it runs outside a jar and would end"
         } else {
-            return Some(index);
+            return true;
         };
         let label = entry.info.label.clone();
         self.state
             .flash_error(format!("can't detach tab {label}: {why}"));
-        None
+        false
     }
 
     /// The project in view as a session of its own named `name`, holding only

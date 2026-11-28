@@ -174,7 +174,7 @@ impl App {
             match self.installed_takes_the_session(&at, installed::Then::Detach, "^d again") {
                 installed::Taker::Learning => {
                     self.state
-                        .note_event("detach: asking the spyc installed which sessions it reads");
+                        .note_event("^d: asking the installed spyc which sessions it reads");
                     return;
                 }
                 installed::Taker::Refuses(why) => {
@@ -330,7 +330,12 @@ impl App {
             // spyc; one older than this, or of no version it will say, is
             // moved to only once the user agrees.
             match self.installed_for_upgrade(at) {
-                installed::ForUpgrade::Learning => return,
+                installed::ForUpgrade::Learning => {
+                    self.state.note_event(
+                        "upgrade: asking the installed spyc its version and which sessions it reads",
+                    );
+                    return;
+                }
                 installed::ForUpgrade::Refuses(why) => {
                     self.runtime.installed.agreed = false;
                     self.state.flash_error(format!("upgrade: {why}"));

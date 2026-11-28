@@ -48,8 +48,13 @@ impl Learned {
 pub(in crate::app) enum Then {
     Upgrade,
     Detach,
-    DetachProject(String),
-    DetachTab(String),
+    /// The project asked about, by its id: never the one in view later.
+    DetachProject(crate::project_id::ProjectId),
+    /// The tab asked about, by its pane id, in the project it was in.
+    DetachTab {
+        project: crate::project_id::ProjectId,
+        pane: String,
+    },
 }
 
 /// Whether the spyc installed takes this session.
@@ -199,9 +204,14 @@ impl App {
                 .sender_waking(self.loop_waker(Wake::PaneStart));
             let (stamp, path) = (now.clone(), now.path().to_path_buf());
             let stopped = now.clone();
+            // The status bar shows spyc working while what asked waits.
+            let cooking = self.runtime.cooking.start();
             spawn_worker(
                 sender,
-                move || (stamp, learn(&path)),
+                move || {
+                    let _cooking = cooking;
+                    (stamp, learn(&path))
+                },
                 move |why| {
                     let learned = Learned {
                         version: Err(Unanswered::Failed(why.clone())),
@@ -256,6 +266,36 @@ impl App {
         }
     }
 
+    /// Whether the spyc installed, which a moved session's jar runs, reads
+    /// this session (H6): asked before anything is saved or let go, `then`
+    /// going on once it has said, and `what` waits named in `:events`
+    /// meanwhile; flashed, for `label`, when it can't.
+    pub(in crate::app) fn installed_takes_this(
+        &mut self,
+        label: &str,
+        what: &str,
+        then: Then,
+        again: &str,
+    ) -> bool {
+        let Some(at) = BinaryStamp::installed() else {
+            return true;
+        };
+        match self.installed_takes_the_session(&at, then, again) {
+            Taker::Takes => true,
+            Taker::Learning => {
+                self.state.note_event(&format!(
+                    "{what}: asking the installed spyc which sessions it reads"
+                ));
+                false
+            }
+            Taker::Refuses(why) => {
+                self.state
+                    .flash_error(format!("can't detach {label}: {why}"));
+                false
+            }
+        }
+    }
+
     /// What the installed spyc said, and what waited on it, which goes on
     /// now. Whether there is anything to draw.
     pub(crate) fn apply_installed_versions(&mut self) -> bool {
@@ -279,8 +319,23 @@ impl App {
             match then {
                 Then::Upgrade => self.upgrade(),
                 Then::Detach => self.runtime.handover_asked = true,
-                Then::DetachProject(named) => self.detach_project(&named),
-                Then::DetachTab(n) => self.detach_tab(&n),
+                Then::DetachProject(id) => {
+                    if self.state.has_project(id) {
+                        self.detach_project_id(id);
+                    } else {
+                        self.state.note_event(
+                            "detach project: the project asked about closed before the installed spyc answered",
+                        );
+                    }
+                }
+                Then::DetachTab { project, pane } => {
+                    let landed = self.land_in(project, |app| app.detach_tab_pane(&pane));
+                    if landed.is_none() {
+                        self.state.note_event(
+                            "detach tab: the tab's project closed before the installed spyc answered",
+                        );
+                    }
+                }
             }
         }
         // A late answer serves only what waited on it, run just above.
