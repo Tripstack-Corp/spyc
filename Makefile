@@ -298,6 +298,12 @@ fuzz: target-cap ## Coverage-guided fuzz (needs nightly + cargo-fuzz; on-demand,
 		cp -n fuzz/seeds/$(or $(TARGET),dsl_parse)/* \
 			"fuzz/corpus/$(or $(TARGET),dsl_parse)/" 2>/dev/null || true; \
 	fi
+        # fuzz/ is a workspace of its own, its lockfile ignored by git. The
+        # root's lockfile, copied in, keeps every crate the targets share with
+        # spyc at the version the gate tested, so only what fuzzing adds is
+        # resolved, and a fresh resolve never meets a dependency too new for
+        # the registry's minimum publish age.
+	@cp Cargo.lock fuzz/Cargo.lock
 	cargo +$(or $(FUZZ_TOOLCHAIN),nightly) fuzz run \
 		$(if $(FUZZ_TRIPLE),--target $(FUZZ_TRIPLE),) $(or $(TARGET),dsl_parse) \
 		-- -max_total_time=$(or $(FUZZ_SECS),30)
