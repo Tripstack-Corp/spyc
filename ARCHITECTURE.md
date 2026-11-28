@@ -1318,6 +1318,17 @@ setting alike: nothing decides what a build does by its version
   keeps other sends out, and a debug build's pause point `program-start`
   lets `a_signal_sent_before_the_program_has_its_own_group_reaches_it` send
   one there.
+<!-- SPYC-TRAP: jar-lock-remade-locked -->
+- **A jar's lock file made again is locked before it has its name** (review
+  finding A10). A cleaner of `$TMPDIR` may delete a jar's lock file, and
+  the jar's socket check makes it again (`lock::keep`). Made at its path
+  and then locked, it was there unlocked for a moment, and a client reading
+  it then found the jar gone, the reading that once led spyc to delete a
+  live jar's socket and token. So `lock::remake` makes and locks the file
+  under a name of its own and links it into place: the lock belongs to the
+  file, not its name, and a client meanwhile finds no file, which says
+  nothing. A debug build's pause point `lock-remade` lets
+  `a_lock_file_made_again_is_never_seen_unlocked` read it there.
 - **Every jar starts from spyc's store of jar binaries** (decision L,
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied
