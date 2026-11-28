@@ -879,9 +879,11 @@ switch back to `PREVIOUS`). Only the switch back's argument ships now (part
 3). Nothing here salvages a jar part by part, as vtmux's resume does.
 
 **Contain, as built.** A new image ends the holder as soon as it has its
-descriptors and the blob, or knows the blob won't come. One that can't
-decode the blob or start from it, by an error or a panic, holds what
-crossed:
+descriptors and the blob, or knows the blob won't come. One that fails
+anywhere after the `exec`, by an error or a panic, holds what crossed:
+receiving its descriptors, reading the handover's head (then it can't know
+the holder, which goes once the jar does), reading the blob, decoding it or
+starting from it. Whatever descriptors came are held:
 
 - The PTY's master stays open and is drained, so the program runs on and
   never blocks on a full terminal. What it prints is dropped.

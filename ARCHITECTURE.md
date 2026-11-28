@@ -956,8 +956,10 @@ The proof line refuses a binary that isn't a jar, or one that stops
 parsing partway, but not one that validates and then can't resume. By the
 time that shows, the old image is gone, and a new image that just exited
 would close the PTY's master and send the program `SIGHUP`. So
-`upgrade::resume` ends the holder as soon as it has its descriptors and
-the blob, or knows the blob won't come, and decodes and sets the jar up
+`upgrade::resume` keeps every descriptor that came whatever fails after
+(review finding A5: a failure receiving them, or reading the handover's
+head, once ended the image), ends the holder as soon as it has its
+descriptors and the blob, or knows the blob won't come, and decodes and sets the jar up
 under `catch_unwind`, on copies of what crossed. `jar::prepare` does
 everything in a jar's start that can fail and starts no thread, so a
 failure or a panic there leaves the originals whole. The new image then

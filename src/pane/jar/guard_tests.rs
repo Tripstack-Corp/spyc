@@ -137,3 +137,36 @@ fn every_accept_in_the_jar_has_room_for_what_it_takes() {
         "an accept with no descriptor in reserve loses a connection at the limit on macOS: {bare:#?}"
     );
 }
+
+/// Review finding A5 (issue #1426), every site: after an upgrade's `exec`,
+/// nothing in the new image's `resume` returns early. Each failure there
+/// (receiving the descriptors, the head, the blob, decoding, starting) goes
+/// on to the held mode with whatever crossed; a `?`, `bail!` or `return`
+/// in its body would end the image, and the program with it.
+#[test]
+fn a_new_image_holds_what_crossed_whatever_fails() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src/upgrade.rs");
+    let text = std::fs::read_to_string(&src).unwrap();
+    let production = crate::guard_support::production_half(&text);
+    let body: String = production
+        .split("pub fn resume() -> anyhow::Result<()> {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("premise: upgrade.rs has `resume`")
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        body.contains("held::hold("),
+        "premise: `resume` is the body that holds what crossed: {body}"
+    );
+    let early: Vec<&str> = body
+        .lines()
+        .filter(|l| l.contains(")?") || l.contains("bail!") || l.trim_start().starts_with("return"))
+        .collect();
+    assert!(
+        early.is_empty(),
+        "the new image's resume returns before it holds what crossed: {early:#?}"
+    );
+}
