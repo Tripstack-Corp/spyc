@@ -376,6 +376,58 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A display name the label rules turn away leaves the model's id, not no
+    /// model: with none, Gemini's quotas would show for a third-party model.
+    #[test]
+    #[ignore = "red until G8n (#1448), fix/agy-model-label-1448"]
+    fn a_display_name_turned_away_falls_back_to_the_id() {
+        let payload = json!({
+            "product": "antigravity",
+            "model": { "display_name": "Claude Opus, thinking", "id": "claude-opus" },
+            "quota": {
+                "3p-5h": { "remaining_fraction": 0.5 },
+                "gemini-5h": { "remaining_fraction": 0.9 }
+            }
+        });
+        let line = project_at(&payload, 0).expect("an agy payload");
+        assert_eq!(line.model.as_deref(), Some("claude-opus"));
+        assert_eq!(
+            line.active_quotas(None).five_hour.map(|q| q.key.as_str()),
+            Some("3p-5h")
+        );
+    }
+
+    /// The buckets kept, past the most there is room for, are the ones the
+    /// strip reads first, and a disabled one never takes the place of one
+    /// that's on.
+    #[test]
+    #[ignore = "red until G8n (#1448), fix/agy-model-label-1448"]
+    fn the_buckets_kept_are_the_ones_the_strip_reads() {
+        let mut quota = serde_json::Map::new();
+        for n in 0..10 {
+            quota.insert(
+                format!("aa-{n}"),
+                json!({ "remaining_fraction": 0.5, "disabled": n % 2 == 0 }),
+            );
+        }
+        quota.insert("gemini-5h".into(), json!({ "remaining_fraction": 0.7 }));
+        let payload =
+            json!({ "product": "antigravity", "model": { "id": "gemini-3" }, "quota": quota });
+        let line = project_at(&payload, 0).expect("an agy payload");
+        assert_eq!(
+            line.active_quotas(None).five_hour.map(|q| q.key.as_str()),
+            Some("gemini-5h"),
+            "{:?}",
+            line.quotas
+        );
+        assert_eq!(
+            line.quotas.iter().filter(|q| !q.disabled).count(),
+            6,
+            "{:?}",
+            line.quotas
+        );
+    }
+
     fn sample_payload() -> Value {
         json!({
             "model": {
