@@ -212,7 +212,6 @@ fn a_release_goes_where_its_press_would() {
 /// program that asked for releases never gets one with no press. A later
 /// press of that key the program gets, and its release too.
 #[test]
-#[ignore = "red until G8l (#1448), fix/chord-release-1448"]
 fn a_pane_chords_last_key_is_let_go_to_spyc() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
