@@ -8,10 +8,15 @@ use super::*;
 #[test]
 fn a_jar_never_binds_its_socket_again_in_a_directory_open_to_others() {
     use std::os::unix::fs::PermissionsExt;
-    let mut jar = Jar::start(&[], &sh("sleep 1000"));
+    // A debug build looks at its socket this often, not once a minute.
+    let mut jar = Jar::start_env(
+        &[("SPYC_JAR_SOCKET_CHECK_MS", std::path::Path::new("100"))],
+        &[],
+        &sh("sleep 1000"),
+    );
     let _owner = jar.connect(Role::Owner);
     let dir = jar.socket.parent().expect("its directory").to_path_buf();
-    // Opened first: the jar looks at its socket every two seconds, and one
+    // Opened first: the jar looks at its socket often, and one
     // that found it gone before the directory opened would bind there at once.
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).expect("open it");
     std::fs::remove_file(&jar.socket).expect("delete the socket");
