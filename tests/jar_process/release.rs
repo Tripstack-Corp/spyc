@@ -7,7 +7,6 @@ use super::*;
 /// reads either the owner with its pid, or no owner: never an owner
 /// `connected` with no pid, which spyc once took for another spyc's.
 #[test]
-#[ignore = "red until #1398 (fix/jar-release-owner-1398)"]
 fn a_query_during_an_owners_release_sees_it_whole_or_gone() {
     let pause = Pause::new(&["owner-released"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
