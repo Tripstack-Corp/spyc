@@ -820,3 +820,66 @@ fn an_upgrade_before_the_program_starts_is_refused() {
     assert!(!mark.exists(), "a reader started the program");
     assert_eq!(described(&jar, "program_pid"), "0");
 }
+
+/// The holder's pid, read from where its script wrote it, killed when the
+/// test is done: a stopped one would otherwise outlive it.
+struct Holder(Option<u32>);
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        if let Some(pid) = self
+            .0
+            .and_then(|p| i32::try_from(p).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+/// Upgrade a counting jar through a holder that runs `case` first, and
+/// want the new image resumed with the program counting on.
+fn upgrade_past_a_holder_that_lingers(case: &str, what: &str) {
+    let mut jar = Jar::start(&[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_until(&mut owner, true, |s| counts(s).len() > 2);
+    let pid_at = jar.dir.path().join("holder.pid");
+    let script = jar_script(
+        jar.dir.path(),
+        "jar-lingering-holder",
+        &format!("hold-handover) echo $$ > {}; {case};;", pid_at.display()),
+    );
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &script, UPGRADE_AT_MOST);
+    let _holder = Holder(
+        std::fs::read_to_string(&pid_at)
+            .ok()
+            .and_then(|s| s.trim().parse().ok()),
+    );
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "{what}: the new image didn't resume within {UPGRADE_AT_MOST:?}: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, what);
+}
+
+/// Review finding A6 (issue #1442): the new image ends its holder whatever
+/// the holder does with `SIGTERM`, and resumes: here the holder ignores it.
+#[test]
+#[ignore = "red until #1442 A6 (fix/jar-resume-deadline-1442)"]
+fn a_new_image_resumes_past_a_holder_that_ignores_sigterm() {
+    upgrade_past_a_holder_that_lingers("trap '' TERM", "a holder ignoring SIGTERM");
+}
+
+/// Review finding A6 (issue #1442): a holder stopped once the new image has
+/// its blob doesn't keep the new image from resuming. It ignores `SIGTERM`
+/// too, so whether the new image's signal comes before its stop or after,
+/// only one that ends a stopped process ends it.
+#[test]
+#[ignore = "red until #1442 A6 (fix/jar-resume-deadline-1442)"]
+fn a_new_image_resumes_past_a_stopped_holder() {
+    upgrade_past_a_holder_that_lingers(
+        "trap '' TERM; export SPYC_JAR_HOLDER_FAULT=stop",
+        "a stopped holder",
+    );
+}
