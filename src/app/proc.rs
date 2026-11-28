@@ -124,6 +124,7 @@ pub(super) fn spawn_input_reader(
                     match event::poll(READER_POLL) {
                         Ok(true) => match event::read() {
                             Ok(ev) => {
+                                spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiInput);
                                 let forward = reader_forwards(&ev);
                                 // Counted before it's sent, so the loop never
                                 // takes an input the count doesn't hold.

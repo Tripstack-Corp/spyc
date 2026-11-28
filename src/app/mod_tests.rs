@@ -107,6 +107,43 @@ mod guard_tests {
         );
     }
 
+    /// Each `SPYC_PANIC_AT` point (`spyc_jar::panic_at`) is placed once in
+    /// the code, and a test under `tests/` names it: a point nothing reaches,
+    /// or no test asks for, would be a seam that shows nothing.
+    #[test]
+    fn every_panic_point_is_placed_and_tested() {
+        use spyc_jar::panic_at::Point;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut code = String::new();
+        let mut add = |path: &std::path::Path, text: &str| {
+            if !path.ends_with("panic_at.rs") {
+                code.push_str(&crate::guard_support::production_half(text));
+            }
+        };
+        scan_rs(&root.join("src"), &mut add);
+        scan_rs(&root.join("crates/spyc-jar/src"), &mut add);
+        let tests: String = crate::guard_support::tracked_files(root)
+            .into_iter()
+            .filter(|p| {
+                p.strip_prefix(root).is_ok_and(|r| r.starts_with("tests"))
+                    && p.extension().is_some_and(|e| e == "rs")
+            })
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .collect();
+        assert!(!tests.is_empty(), "no tests to read");
+        for point in Point::ALL {
+            let placed = code
+                .matches(&format!("panic_at::Point::{point:?})"))
+                .count();
+            assert_eq!(placed, 1, "{} is placed {placed} times", point.name());
+            assert!(
+                tests.contains(&format!("\"{}\"", point.name())),
+                "no test under tests/ asks for {}",
+                point.name()
+            );
+        }
+    }
+
     /// A project's `left` / `right` name a SPECIFIC column. Everywhere else a
     /// column is reached by handle — `cur()` / `cur_mut()` for the one the user
     /// is working in, `col(side)` / `get_col(side)` for a named one,
