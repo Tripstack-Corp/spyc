@@ -1388,6 +1388,17 @@ setting alike: nothing decides what a build does by its version
   input unwritten; once the jar has launched its threads, a panic hook
   writes the panic and ends the jar with code 101 (`end::on_panic`). A jar
   that ends well removes its log. `describe`'s `record` names it.
+<!-- SPYC-TRAP: jar-exit-without-eof -->
+- **A program's exit doesn't wait for end-of-file** (review finding B5).
+  On Linux, a process the program started in a group of its own (`set -m;
+  server &`, or a shell's `disown`) keeps the PTY's slave open after the
+  program exits, and nothing revokes the terminal as macOS does, so a jar
+  that sent `exited` only at end-of-file never sent it, refused every later
+  signal, and a capture's jar, kept until its exit was read, never ended.
+  The PTY pump now ends the output once the exit is recorded and nothing is
+  left to read, and a signal after the exit goes to every process group of
+  the program's session that holds the slave (`life::deliver_to_leftovers`,
+  read from `/proc`). `a_program_that_leaves_a_process_on_its_terminal_is_reported_ended`.
 - **Every jar starts from spyc's store of jar binaries** (decision L,
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied

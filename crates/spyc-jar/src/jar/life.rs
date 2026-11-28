@@ -79,6 +79,15 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
             }
             continue;
         }
+        // An exit with nothing left to read ends the output, as end-of-file
+        // would (review finding B5): on Linux a process the program left in
+        // a group of its own keeps the terminal open, and end-of-file never
+        // comes while it runs.
+        // SPYC-TRAP(jar-exit-without-eof): the exit is sent once the program
+        // is reaped and the PTY is empty, never only at end-of-file.
+        if st.exit.is_some() && !readable(&reader, Duration::ZERO) {
+            break;
+        }
         drop(st);
         if !readable(&reader, TICK) {
             continue;
@@ -238,6 +247,85 @@ fn end_program(shared: &Shared) {
     shared.lock().exit_acked = true;
 }
 
+/// Deliver an owner's `signal`, sent after the program ended, to what it
+/// left on its terminal (review finding B5): every process group of the
+/// program's session that holds the PTY's slave, so never a stranger's, even
+/// had the program's pid been taken again. Whether there was one to send it
+/// to: Linux only, as macOS revokes a terminal whose session leader has gone.
+pub(super) fn deliver_to_leftovers(shared: &Shared, signal: i32) -> bool {
+    let Some(sig) = JarSignal::from_wire(signal).map(as_signal) else {
+        return false;
+    };
+    let groups = leftover_groups(shared);
+    for group in &groups {
+        signal_group(*group, None, sig);
+    }
+    !groups.is_empty()
+}
+
+/// The process groups of the program's session holding the PTY's slave.
+#[cfg(target_os = "linux")]
+fn leftover_groups(shared: &Shared) -> Vec<Pid> {
+    let Some(session) = i32::try_from(shared.child_pid())
+        .ok()
+        .and_then(Pid::from_raw)
+    else {
+        return Vec::new();
+    };
+    let Ok(slave) = rustix::pty::ptsname(&shared.master, Vec::new()) else {
+        return Vec::new();
+    };
+    let slave = std::path::PathBuf::from(
+        <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(slave.as_bytes()),
+    );
+    let mut groups = Vec::new();
+    let Ok(procs) = std::fs::read_dir("/proc") else {
+        return groups;
+    };
+    for entry in procs.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<i32>().ok())
+            .and_then(Pid::from_raw)
+        else {
+            continue;
+        };
+        if rustix::process::getsid(Some(pid)).ok() != Some(session) {
+            continue;
+        }
+        let holds = std::fs::read_dir(entry.path().join("fd")).is_ok_and(|fds| {
+            fds.flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|p| p == slave))
+        });
+        if holds
+            && let Ok(group) = rustix::process::getpgid(Some(pid))
+            && !groups.contains(&group)
+        {
+            groups.push(group);
+        }
+    }
+    groups
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn leftover_groups(_: &Shared) -> Vec<Pid> {
+    Vec::new()
+}
+
+/// The signal a wire number names.
+const fn as_signal(which: JarSignal) -> rustix::process::Signal {
+    use rustix::process::Signal;
+    match which {
+        JarSignal::Interrupt => Signal::INT,
+        JarSignal::Terminate => Signal::TERM,
+        JarSignal::Kill => Signal::KILL,
+        JarSignal::Stop => Signal::STOP,
+        JarSignal::Continue => Signal::CONT,
+        JarSignal::Hangup => Signal::HUP,
+    }
+}
+
 /// Deliver an owner's `signal` to the program. Most go to the program's
 /// process group. An interrupt goes to the PTY's foreground process group,
 /// as the terminal's own `^C` would: a job the program's shell runs apart,
@@ -246,18 +334,10 @@ fn end_program(shared: &Shared) {
 /// foreground group is read from the PTY, which only this jar holds, so it
 /// is always one of the program's session, never a stranger's.
 pub(super) fn deliver(shared: &Shared, signal: i32) {
-    use rustix::process::Signal;
     let Some(which) = JarSignal::from_wire(signal) else {
         return;
     };
-    let sig = match which {
-        JarSignal::Interrupt => Signal::INT,
-        JarSignal::Terminate => Signal::TERM,
-        JarSignal::Kill => Signal::KILL,
-        JarSignal::Stop => Signal::STOP,
-        JarSignal::Continue => Signal::CONT,
-        JarSignal::Hangup => Signal::HUP,
-    };
+    let sig = as_signal(which);
     let program = i32::try_from(shared.child_pid())
         .ok()
         .and_then(Pid::from_raw);
