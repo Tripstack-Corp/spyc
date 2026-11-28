@@ -16,7 +16,8 @@
 //! asleep but for one of its background wakes. The jar drops it once its
 //! deadline passes and records why (`owner_left`), and the client, running
 //! again, finds its connection closed, asks why, and attaches again when the
-//! jar dropped it for silence. Any other end, a detach among them, ends it.
+//! jar dropped it for silence; a jar parked for an upgrade is asked again
+//! until it answers. Any other end, a detach among them, ends it.
 //! It replays from what the terminal last showed, so nothing printed
 //! meanwhile is lost, and spyc, told a terminal attached, repaints.
 
@@ -42,11 +43,17 @@ const ATTACH_PING: Duration = Duration::from_secs(2);
 /// longest it reads nothing, parked for an upgrade.
 const WRITE_STALL: Duration = Duration::from_secs(20);
 
+/// How long a client the jar dropped asks it what became of it: past the
+/// longest a jar answers nothing, parked for an upgrade (review finding
+/// B11).
+const DESCRIBE_PATIENCE: Duration = Duration::from_secs(20);
+
 // SPYC-TRAP(jar-outwait): the client is heard from inside the jar's deadline,
 // and outwaits the jar's longest silence before taking it for gone.
 const _: () = {
     assert!(ATTACH_PING.as_millis() < crate::limits::OWNER_DEADLINE.as_millis());
     assert!(WRITE_STALL.as_millis() > crate::limits::PARKED_AT_MOST.as_millis());
+    assert!(DESCRIBE_PATIENCE.as_millis() > crate::limits::PARKED_AT_MOST.as_millis());
 };
 
 /// How often an attached client looks at its terminal's size.
@@ -249,6 +256,25 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What the jar at `socket` says of itself. A jar that doesn't answer while
+/// its lock says it runs is asked again, for [`DESCRIBE_PATIENCE`]: one
+/// parked for an upgrade answers nothing for a while, and a client that took
+/// that for an end left its user at a shell (review finding B11). A jar
+/// whose lock is free, or gone, is gone.
+fn described(socket: &Path) -> Option<Vec<(String, String)>> {
+    let until = Instant::now() + DESCRIBE_PATIENCE;
+    loop {
+        match crate::client::describe(socket) {
+            Ok(fields) => return Some(fields),
+            Err(_) => crate::pause::at("describe-unanswered"),
+        }
+        if crate::lock::state(socket) != crate::lock::LockState::Held || Instant::now() >= until {
+            return None;
+        }
+        std::thread::sleep(RECONNECT_RETRY);
+    }
+}
+
 /// Size changes, polled: a SIGWINCH handler would need `unsafe`.
 fn relay_size(link: &Link) -> anyhow::Result<()> {
     let link = Arc::clone(link);
@@ -279,11 +305,7 @@ fn reconnect(
     token: &[u8],
     ended: &mpsc::Receiver<Ended>,
 ) -> Result<Client, &'static str> {
-    let described = crate::client::describe(socket);
-    if described.is_err() {
-        crate::pause::at("describe-unanswered");
-    }
-    let left = described.ok().and_then(|fields| {
+    let left = described(socket).and_then(|fields| {
         fields
             .into_iter()
             .find(|(k, _)| k == OWNER_LEFT)
