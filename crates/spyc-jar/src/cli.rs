@@ -117,6 +117,7 @@ fn run_jar() -> anyhow::Result<()> {
         );
         std::process::exit(WIRE_NOT_SERVED);
     }
+    crate::pause::prepare();
     let mut cfg = parse(std::env::args().skip(1))?;
     // Leave the session that started us, so closing that terminal or the end of
     // the spyc that spawned us reaches neither the jar nor its program.

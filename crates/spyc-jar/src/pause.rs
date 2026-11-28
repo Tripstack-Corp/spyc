@@ -8,13 +8,71 @@
 //! jar is at the point. The jar then reads it to its end, which comes when
 //! the test, having looked, closes its end. No clock ends the pause. A
 //! release build reads no environment for it.
+//!
+//! A point the jar may reach with no descriptor to spare (`accept-full`)
+//! can't open a FIFO there: for it the test makes two, `<name>.at` and
+//! `<name>.go`, which the jar opens as it starts ([`prepare`]), both to read
+//! and write so neither waits. At the point it writes a byte to `.at`, which
+//! the test reads, and reads one from `.go`, which the test writes to let it
+//! go.
+
+/// The FIFOs of points that can't open theirs when they are reached.
+#[cfg(debug_assertions)]
+static PREPARED: std::sync::Mutex<Vec<(String, std::fs::File, std::fs::File)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Open the `.at` and `.go` FIFOs a test made for the points it asks for.
+#[cfg(debug_assertions)]
+pub fn prepare() {
+    use std::sync::PoisonError;
+    let asked = std::env::var("SPYC_JAR_PAUSE").unwrap_or_default();
+    let Some(dir) = std::env::var_os("SPYC_JAR_PAUSE_DIR") else {
+        return;
+    };
+    let open = |p: std::path::PathBuf| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(p)
+            .ok()
+    };
+    for name in asked.split(',').map(str::trim) {
+        let dir = std::path::Path::new(&dir);
+        if let (Some(at), Some(go)) = (
+            open(dir.join(format!("{name}.at"))),
+            open(dir.join(format!("{name}.go"))),
+        ) {
+            PREPARED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((name.to_string(), at, go));
+        }
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn prepare() {}
 
 /// Stop at the pause point `name` when a debug build is asked to.
 #[cfg(debug_assertions)]
 pub fn at(name: &'static str) {
+    use std::io::{Read, Write};
     use std::os::unix::fs::FileTypeExt;
     use std::sync::{Mutex, PoisonError};
     static PASSED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    let prepared = {
+        let mut all = PREPARED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        all.iter()
+            .position(|(n, ..)| n == name)
+            .map(|i| all.remove(i))
+    };
+    if let Some((_, mut at, mut go)) = prepared {
+        let _ = at.write_all(b"!");
+        let _ = go.read_exact(&mut [0u8; 1]);
+        return;
+    }
     let asked = std::env::var("SPYC_JAR_PAUSE").unwrap_or_default();
     if !asked.split(',').any(|n| n.trim() == name) {
         return;
