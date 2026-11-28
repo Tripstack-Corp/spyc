@@ -20,6 +20,7 @@
 //! - [`cli`]: the `spyc-jar` command line.
 //! - `threads`: every thread the crate starts, the OS's refusal an error.
 //! - `pause`: a debug build's pause points, for tests.
+//! - [`panic_at`]: a debug build's panic at a named point, for the tests.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
 //!
 //! `tests/wire_v1.rs` pins version 1's bytes; the `jar_frame`,
@@ -39,6 +40,7 @@ mod held;
 pub mod jar;
 pub mod limits;
 pub mod lock;
+pub mod panic_at;
 mod pause;
 pub mod proto;
 pub mod pty;
