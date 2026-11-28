@@ -217,13 +217,13 @@ fn end_program(shared: &Shared) {
     else {
         return;
     };
-    let _ = rustix::process::kill_process_group(pid, Signal::HUP);
+    signal_group(pid, Some(pid), Signal::HUP);
     let until = Instant::now() + END_GRACE;
     while shared.lock().exit.is_none() && Instant::now() < until {
         thread::sleep(END_POLL);
     }
     if shared.lock().exit.is_none() {
-        let _ = rustix::process::kill_process_group(pid, Signal::KILL);
+        signal_group(pid, Some(pid), Signal::KILL);
     }
     // No owner will come for the exit: don't linger for one.
     shared.lock().exit_acked = true;
@@ -261,6 +261,19 @@ pub(super) fn deliver(shared: &Shared, signal: i32) {
         _ => [program, None],
     };
     for group in groups.into_iter().flatten() {
-        let _ = rustix::process::kill_process_group(group, sig);
+        signal_group(group, program, sig);
+    }
+}
+
+/// Send `sig` to process group `group`, every signal of the jar's to its
+/// program's groups. The program's own group (`program`) is no group until
+/// `pty-child` makes the program lead one as it starts (issue #1343): until
+/// then it goes to the program's pid, the jar's own unreaped child.
+// SPYC-TRAP(jar-signal-before-group): a signal for the program's group sent
+// in its first instant goes to its pid, or it is lost.
+fn signal_group(group: Pid, program: Option<Pid>, sig: rustix::process::Signal) {
+    let sent = rustix::process::kill_process_group(group, sig);
+    if sent == Err(rustix::io::Errno::SRCH) && Some(group) == program {
+        let _ = rustix::process::kill_process(group, sig);
     }
 }

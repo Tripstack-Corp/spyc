@@ -8,7 +8,6 @@ use super::*;
 /// answer says the jar has acted on it; let go, the program would print
 /// `started` if the signal had been lost.
 #[test]
-#[ignore = "red until #1343 (fix/jar-signal-gap-1343)"]
 fn a_signal_sent_before_the_program_has_its_own_group_reaches_it() {
     let pause = Pause::new(&["program-start"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &sh("echo started; exec sleep 100"));
