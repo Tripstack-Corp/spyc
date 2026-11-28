@@ -795,12 +795,30 @@ fn the_foreground_process_group_is_reported_as_it_changes() {
             bytes: b"sleep 3\n".to_vec(),
         })
         .unwrap();
-    let job = read_until(&mut owner, true, |s| {
-        s.frames
-            .iter()
-            .any(|f| matches!(f, Msg::Foreground { pgid } if *pgid != child_pid))
-    });
-    assert!(!job.frames.is_empty(), "a job's group is reported");
+    // The job prints nothing: the jar reads the group again at the owner's
+    // next word, as spyc's owner pings while it has nothing to send.
+    let until = Instant::now() + WAIT;
+    let mut n = 0;
+    let mut job = Seen::default();
+    while !job
+        .frames
+        .iter()
+        .any(|f| matches!(f, Msg::Foreground { pgid } if *pgid != child_pid))
+    {
+        assert!(
+            Instant::now() < until,
+            "a job's group is never reported: {:?}",
+            job.frames
+        );
+        n += 1;
+        owner.send(&Msg::Ping { n }).unwrap();
+        if let Some(m) = owner.recv(Duration::from_millis(200)).expect("recv") {
+            job.take(m);
+            if let Some(next) = job.next_offset {
+                owner.send(&Msg::Ack { offset: next }).expect("ack");
+            }
+        }
+    }
 }
 
 // Stage 3 (R33): the jar replaces its own binary under a running program.
@@ -1390,7 +1408,12 @@ fn upgrade_answer_pinging(owner: &mut Client, want: impl Fn(&Msg) -> bool) -> Ms
 
 #[test]
 fn a_jar_whose_socket_was_deleted_binds_it_again() {
-    let mut jar = Jar::start(&[], &sh("sleep 1000"));
+    // A debug build looks at its socket this often, not once a minute.
+    let mut jar = Jar::start_env(
+        &[("SPYC_JAR_SOCKET_CHECK_MS", std::path::Path::new("100"))],
+        &[],
+        &sh("sleep 1000"),
+    );
     let owner = jar.connect(Role::Owner);
     std::fs::remove_file(&jar.socket).expect("delete the socket");
     std::fs::remove_file(spyc_jar::lock::path(&jar.socket)).expect("and its lock file");

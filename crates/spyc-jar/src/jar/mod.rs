@@ -125,6 +125,88 @@ pub(crate) struct Shared {
     /// The program's detaches, answered by the PTY pump. Taken after
     /// `state` when both are held.
     pub(crate) drain: Mutex<Drain>,
+    /// Readable while an upgrade has every thread park: what wakes a thread
+    /// waiting on a descriptor for it (issue #1425).
+    pub(crate) park_bell: Bell,
+    /// Rung for the PTY pump alone: the program's exit is recorded, or a
+    /// detach waits for its answer.
+    pub(crate) pump_bell: Bell,
+}
+
+/// A pipe that wakes a thread waiting on a descriptor (issue #1425): it
+/// waits on both, with no timer. Rung, it is readable until hushed. Made as
+/// the jar is set up, before any of its threads runs, so no child it starts
+/// meanwhile can inherit it before it is close-on-exec.
+// SPYC-TRAP(jar-idle-sleeps): every wait in a jar ends on what it waits for,
+// a bell, or a deadline it names; a timer that polls wakes every idle jar.
+pub(crate) struct Bell {
+    read: OwnedFd,
+    write: OwnedFd,
+}
+
+impl Bell {
+    fn new() -> anyhow::Result<Self> {
+        let (read, write) = rustix::pipe::pipe().context("a bell's pipe")?;
+        for end in [&read, &write] {
+            rustix::io::fcntl_setfd(end, rustix::io::FdFlags::CLOEXEC)
+                .context("a bell, close-on-exec")?;
+            let flags = rustix::fs::fcntl_getfl(end).context("a bell's flags")?;
+            rustix::fs::fcntl_setfl(end, flags | rustix::fs::OFlags::NONBLOCK)
+                .context("a bell, non-blocking")?;
+        }
+        Ok(Self { read, write })
+    }
+
+    /// Make it readable.
+    pub(crate) fn ring(&self) {
+        let _ = rustix::io::write(&self.write, b"!");
+    }
+
+    /// Read what it holds, so it is quiet again.
+    pub(crate) fn hush(&self) {
+        let mut buf = [0u8; 64];
+        while matches!(rustix::io::read(&self.read, &mut buf), Ok(n) if n > 0) {}
+    }
+}
+
+/// What ended a wait on a descriptor and bells.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Woke {
+    /// The descriptor is ready, or has failed: a read or write says which.
+    Ready,
+    /// A bell rang.
+    Bell,
+    /// The deadline passed.
+    Deadline,
+}
+
+/// Wait until `fd` is ready for `flags`, one of `bells` rings, or `until`
+/// passes, if it is given: no timer of its own (issue #1425).
+pub(super) fn wait_for(
+    fd: impl AsFd,
+    flags: rustix::event::PollFlags,
+    bells: &[&Bell],
+    until: Option<Instant>,
+) -> Woke {
+    use rustix::event::{PollFd, PollFlags};
+    loop {
+        let left = until.map(|u| u.saturating_duration_since(Instant::now()));
+        if left == Some(Duration::ZERO) {
+            return Woke::Deadline;
+        }
+        let ts = left.map(|l| rustix::event::Timespec {
+            tv_sec: i64::try_from(l.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: i64::from(l.subsec_nanos()),
+        });
+        let mut fds = vec![PollFd::new(&fd, flags)];
+        fds.extend(bells.iter().map(|b| PollFd::new(&b.read, PollFlags::IN)));
+        match rustix::event::poll(&mut fds, ts.as_ref()) {
+            Ok(_) if !fds[0].revents().is_empty() => return Woke::Ready,
+            Ok(_) if fds[1..].iter().any(|f| !f.revents().is_empty()) => return Woke::Bell,
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(_) => return Woke::Ready,
+        }
+    }
 }
 
 /// A program's detach waits for what it printed before asking
@@ -206,6 +288,10 @@ impl Shared {
 
     pub(crate) fn drain(&self) -> MutexGuard<'_, Drain> {
         self.drain.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn parked(&self) -> MutexGuard<'_, HashSet<Who>> {
+        self.parked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn conns(&self) -> MutexGuard<'_, HashMap<u64, Arc<Conn>>> {
@@ -432,6 +518,8 @@ pub(crate) fn prepare(
         pty_done: AtomicBool::new(pty_eof),
         waiter_done: AtomicBool::new(exited),
         drain: Mutex::new(Drain::default()),
+        park_bell: Bell::new()?,
+        pump_bell: Bell::new()?,
     });
     let conns = conns
         .into_iter()
@@ -562,6 +650,7 @@ impl Ready {
 
 /// Take new connections until the jar ends.
 pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
+    let every = socket_check();
     let mut checked = Instant::now();
     let mut room = Room::new();
     loop {
@@ -569,7 +658,7 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
             shared.park(Who::Acceptor);
             continue;
         }
-        if checked.elapsed() >= SOCKET_CHECK {
+        if checked.elapsed() >= every {
             checked = Instant::now();
             end::check_begins();
             let address = end::address();
@@ -582,7 +671,14 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
             .listener
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if !readable(&*listener, TICK) {
+        // Until a connection comes, a park, or the next socket check.
+        let woke = wait_for(
+            &*listener,
+            rustix::event::PollFlags::IN,
+            &[&shared.park_bell],
+            Some(checked + every),
+        );
+        if woke != Woke::Ready {
             continue;
         }
         let accepted = room.accept(&listener);
@@ -618,8 +714,25 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
     }
 }
 
-/// How often the jar checks that its socket's path is still there.
-const SOCKET_CHECK: Duration = Duration::from_secs(2);
+/// How often the jar checks that its socket's path is still there: once a
+/// minute, a cleaner of `$TMPDIR` working in days (issue #1425).
+const SOCKET_CHECK: Duration = Duration::from_secs(60);
+
+/// [`SOCKET_CHECK`], or in a debug build `SPYC_JAR_SOCKET_CHECK_MS`, for a
+/// test that deletes a jar's socket or lock file and waits for it back. A
+/// release build reads no environment for it.
+#[cfg(debug_assertions)]
+fn socket_check() -> Duration {
+    std::env::var("SPYC_JAR_SOCKET_CHECK_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(SOCKET_CHECK, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+const fn socket_check() -> Duration {
+    SOCKET_CHECK
+}
 
 /// The socket's path is the jar's one address, and a cleaner may delete it:
 /// macOS removes what's left untouched in `$TMPDIR` for days, and a
