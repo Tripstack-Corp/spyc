@@ -350,7 +350,6 @@ fn histories(dir: &Path) -> String {
 /// A `:setenv` typed on the `:` line is kept in that line's history by
 /// its name, so Up still finds it, and its value is in no file.
 #[test]
-#[ignore = "red until G3 (#1434), fix/setenv-log-1434"]
 fn the_command_history_keeps_a_setenv_without_its_value() {
     with_dir(|app, dir| {
         type_line(app, ":setenv SPYC_SETENV_HIST_CMD=hush-cmd");

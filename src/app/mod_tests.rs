@@ -179,7 +179,6 @@ mod guard_tests {
     /// (`history_entry`, G3, #1434). Every write to a prompt history passes
     /// through `history_entry`; `J`'s jump history keeps directories only.
     #[test]
-    #[ignore = "red until G3 (#1434), fix/setenv-log-1434"]
     fn every_prompt_history_write_names_a_setenv_alone() {
         const ALLOW: &[(&str, &str)] = &[("pickers.rs", "jump_history.push(")];
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
