@@ -480,6 +480,9 @@ impl App {
                 pane.shutdown_detached(END_WAIT);
             }
         }
+        for note in crate::pane::jar::take_token_notes() {
+            self.state.flash_info(note);
+        }
         true
     }
 
