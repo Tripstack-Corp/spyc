@@ -40,6 +40,7 @@ mod conn;
 mod describe;
 mod end;
 mod input;
+mod kitty;
 mod life;
 mod outbox;
 
