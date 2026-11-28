@@ -2058,7 +2058,6 @@ fn tabs_made_together_have_sockets_of_their_own() {
 /// a wait asserted to outlast a parked jar, or here with the reason it may
 /// be shorter. A new one fails this until it is one or the other.
 #[test]
-#[ignore = "red until G14 (#1448), fix/wait-inventory-1448"]
 fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
     const OUTWAITS: [&str; 5] = [
         "ADOPT_WAIT",
@@ -2067,7 +2066,7 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
         "TAKEOVER_WAIT",
         "WRITE_STALL",
     ];
-    const SHORTER: [(&str, &str); 26] = [
+    const SHORTER: [(&str, &str); 27] = [
         (
             "LET_GO_POLL",
             "how often a retake asks a jar whether it let a connection go, not a wait",
@@ -2112,8 +2111,12 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
             "the own-jar watcher's wait between frames: the jar holds no deadline over a program",
         ),
         (
-            "UPGRADE_WAIT",
+            "SESSION_UPGRADE_WAIT",
             "a session's spyc restarting, not a wait on a jar: running out attaches anyway",
+        ),
+        (
+            "UPGRADE_WAIT",
+            "a jar's answer to an upgrade: past `UPGRADE_AT_MOST`, which holds              `PARKED_AT_MOST`, asserted when it compiles",
         ),
         (
             "START_POLL",
