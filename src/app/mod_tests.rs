@@ -111,7 +111,6 @@ mod guard_tests {
     /// `jar-off-the-loop`): a jarred child's `wait` waits on its jar, up to
     /// `EXIT_WAIT` (G8g, #1448). A child to reap goes to a thread.
     #[test]
-    #[ignore = "red until G8g (#1448), fix/capture-kill-off-loop-1448"]
     fn the_loop_never_waits_on_a_pty_childs_exit() {
         let needle = format!(".child.{}(", "wait");
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");

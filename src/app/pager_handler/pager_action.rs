@@ -317,7 +317,6 @@ impl App {
             .host
             .signal_foreground(spyc_jar::proto::JarSignal::Kill);
         let _ = capture.host.child.kill();
-        let _ = capture.host.child.wait();
         // ✗ — same non-clean-termination glyph the status bar uses.
         let title = format!("\u{2717} {} — interrupted", capture.title);
         if let Some(view) = self.view.project_mut().pager.as_mut() {
@@ -328,7 +327,13 @@ impl App {
         // Clear the wake slot before dropping the host so the EOF
         // close-wake fires through a None slot.
         capture.host.clear_wake_slot();
-        self.runtime.pending_capture = None;
+        // SPYC-TRAP(jar-off-the-loop): a jarred child's `wait` waits on its
+        // jar's word of the exit, so it is reaped on a thread.
+        if let Some(mut capture) = self.runtime.pending_capture.take() {
+            std::thread::spawn(move || {
+                let _ = capture.host.child.wait();
+            });
+        }
         Vec::new()
     }
 
