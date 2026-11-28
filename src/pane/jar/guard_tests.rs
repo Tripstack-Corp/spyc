@@ -170,3 +170,96 @@ fn a_new_image_holds_what_crossed_whatever_fails() {
         "the new image's resume returns before it holds what crossed: {early:#?}"
     );
 }
+
+/// Review finding B9 (issue #1443), every site: a wake can't be lost. Every
+/// notify of the jar's condition variables (`cv`, `park_cv`, `inbox_cv`)
+/// goes through a `wake` that takes the variable's lock first, or one that
+/// is handed the guard of a lock already held: a waiter looks at what it
+/// waits for under that lock and then waits, so a change made outside it and
+/// notified in between wakes nobody (a `replay` once waited out the writer's
+/// tick so). Found by `grep -rn notify_ crates/spyc-jar/src`. The two other
+/// condition variables are notified only after a change made under their
+/// own lock: the start's gate (`Gate::settle`) and the held mode's
+/// `childless` (`held.rs`'s `reap`).
+#[test]
+#[ignore = "red until #1443 B9 (fix/jar-wakes-1443)"]
+fn every_wake_in_the_jar_takes_its_waiters_lock() {
+    const ALLOWED: [(&str, &str); 8] = [
+        ("jar/mod.rs", "wake"),
+        ("jar/mod.rs", "wake_held"),
+        ("jar/mod.rs", "wake_parked"),
+        ("jar/mod.rs", "wake_parked_held"),
+        ("jar/mod.rs", "wake_inbox"),
+        ("jar/mod.rs", "wake_inbox_held"),
+        ("jar/mod.rs", "settle"),
+        ("held.rs", "reap"),
+    ];
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let mut notifies = Vec::new();
+    let mut wakes = 0;
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let file = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut function = String::new();
+            for line in crate::guard_support::production_half(&text).lines() {
+                let t = line.trim_start();
+                if t.starts_with("//") {
+                    continue;
+                }
+                if let Some((head, rest)) = t.split_once("fn ")
+                    && !head.contains('"')
+                    && !head.contains('.')
+                {
+                    function = rest
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                if t.contains(".notify_all()") || t.contains(".notify_one()") {
+                    notifies.push((file.clone(), function.clone(), t.to_string()));
+                }
+                wakes += [
+                    ".wake(",
+                    ".wake_held(",
+                    ".wake_parked(",
+                    ".wake_parked_held(",
+                    ".wake_inbox(",
+                ]
+                .iter()
+                .filter(|w| t.contains(*w))
+                .count();
+            }
+        }
+    }
+    assert!(
+        notifies.len() >= 6,
+        "premise: the scan finds the jar's notifies ({notifies:?})"
+    );
+    let bare: Vec<_> = notifies
+        .iter()
+        .filter(|(file, function, _)| !ALLOWED.iter().any(|(f, n)| file == f && function == n))
+        .collect();
+    assert!(
+        bare.is_empty(),
+        "a notify that doesn't take its waiters' lock can fall between a waiter's look and its wait: {bare:#?}"
+    );
+    assert!(
+        wakes >= 15,
+        "premise: the jar's wakes go through `wake` and its kin ({wakes} found)"
+    );
+}
