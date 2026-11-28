@@ -1036,6 +1036,16 @@ fallback is for the program spyc started, and only while `try_wait` says it is
 unreaped: a reaped pid may belong to anyone by then. A `tcgetpgrp` number is a
 group or nothing.
 
+The helper is always the running build. On Linux it is `/proc/self/exe`. On
+macOS spyc pins its image as it starts (`native_pty::pin_running_image`): a
+hard link in the runtime directory (`XDG_RUNTIME_DIR`, else `TMPDIR`), else a
+copy in the cache, each in a directory only this user can write, and checked
+by its `--version` to be this build. An install that replaces or removes
+spyc's file then changes nothing for the tabs this spyc starts. The argument
+layout, `--pty-child RESOLVED ARGV0 [ARGS…]`, is frozen and pinned by a test.
+A helper that can't be pinned leaves the tab `[not started]`, saying to
+restart spyc.
+
 ## A jar's threads never wait on a peer under a lock
 
 <!-- SPYC-TRAP: jar-one-writer -->

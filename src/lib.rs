@@ -533,6 +533,9 @@ pub fn run() -> Result<()> {
         jar.keep_name_in_state();
     }
     let stderr_log = stderr_capture::start();
+    // A pane's program starts through this spyc's own image, pinned before
+    // an install can replace its file.
+    pane::pin_running_image();
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
