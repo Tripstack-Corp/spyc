@@ -665,6 +665,7 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
             let address = end::address();
             keep_socket(shared);
             crate::lock::keep(&shared.cfg.socket);
+            crate::lock::freshen(&shared.cfg.socket);
             drop(address);
             end::check_done();
             crate::pause::at("socket-checked");
@@ -716,8 +717,9 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
     }
 }
 
-/// How often the jar checks that its socket's path is still there: once a
-/// minute, a cleaner of `$TMPDIR` working in days (issue #1425).
+/// How often the jar checks that its socket's path is still there, and
+/// freshens its files' times: once a minute, a cleaner of `$TMPDIR`
+/// working in days (issue #1425).
 const SOCKET_CHECK: Duration = Duration::from_secs(60);
 
 /// [`SOCKET_CHECK`], or in a debug build `SPYC_JAR_SOCKET_CHECK_MS`, for a
