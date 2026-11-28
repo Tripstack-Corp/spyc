@@ -583,6 +583,10 @@ pub fn restore_terminal(terminal: &mut Tui) -> Result<()> {
     Ok(())
 }
 
+/// The input reader thread's name (`app::proc`): the panic hook knows it by
+/// it, since its end ends the TUI.
+pub const INPUT_READER: &str = "spyc-input-reader";
+
 /// Whether a panic on `thread` takes the TUI down, so the panic hook restores
 /// the terminal for the shell: only one on `ui`, the thread that runs the TUI.
 /// spyc outlives a panic on any other thread, a worker's (noted for the loop to
