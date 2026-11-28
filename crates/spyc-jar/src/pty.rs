@@ -72,6 +72,18 @@ pub(crate) fn start(cfg: &Config, slave: File) -> anyhow::Result<u32> {
     Ok(child.id())
 }
 
+/// Give the program `SIGTTOU` at its default, as a plain child of a shell
+/// has it (review finding B6): spyc ignores it, and an ignored signal stays
+/// ignored across `exec`, so a jarred shell's `stty tostop` did nothing.
+/// A signal with a handler is reset to its default by `exec`, and
+/// signal-hook sets one without `unsafe`.
+// SPYC-TRAP(jar-program-ttou-default): the program's SIGTTOU is a plain
+// child's; the jar's starter, spyc, ignores it.
+fn default_ttou() {
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGTTOU, flag);
+}
+
 /// `spyc-jar pty-child -- PROGRAM [ARGS…]`, with the PTY's slave on standard
 /// input, output and error: a new session, the PTY as its controlling
 /// terminal, then the program in this process's place.
@@ -81,6 +93,7 @@ pub fn child(argv: &[String]) -> anyhow::Result<()> {
     crate::pause::at("program-start");
     rustix::process::setsid().context("pty-child: setsid")?;
     rustix::process::ioctl_tiocsctty(std::io::stdin()).context("pty-child: TIOCSCTTY")?;
+    default_ttou();
     let err = Command::new(program).args(&argv[1..]).exec();
     Err(anyhow::anyhow!("{program}: {err}"))
 }

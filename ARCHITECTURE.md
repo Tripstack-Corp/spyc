@@ -1365,6 +1365,17 @@ setting alike: nothing decides what a build does by its version
   are handed the guard of one already held; the feeder and the PTY pump look
   at `upgrading` under the lock they wait on.
   `every_wake_in_the_jar_takes_its_waiters_lock` keeps a bare notify out.
+<!-- SPYC-TRAP: jar-program-ttou-default -->
+- **A jarred program starts with `SIGTTOU` at its default** (review
+  finding B6). spyc ignores `SIGTTOU` (`src/terminal.rs`), and an ignored
+  signal stays ignored across `exec`, so every jarred program inherited it
+  for its life and a jarred shell's `stty tostop` did nothing. A signal
+  with a handler is reset to its default by `exec` instead, so
+  `spyc-jar pty-child` sets one through `signal-hook` (the jar forbids
+  `unsafe`) just before it `exec`s the program. The jar itself works in
+  `/`, keeping its starter's directory for the program alone, so a volume
+  open in a column when a tab started can be ejected while its jar runs.
+  `tests/jar_process/program_start.rs` covers both.
 - **Every jar starts from spyc's store of jar binaries** (decision L,
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied
