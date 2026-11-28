@@ -1023,9 +1023,12 @@ a session of its own and the PTY, then `exec`s it, so std can start it with
 `posix_spawn`. A `pre_exec` would make std fork and wait on a status pipe that
 macOS marks close-on-exec only after making it, the same race again. The cost
 is that `spawn` returns before the program has its group: a signal sent to the
-group at once finds none, and `kill_group` falls back to the process itself,
-the only one there is then. Without that fallback, a tab closed as it starts
-loses its `SIGKILL` and its close waits forever.
+group at once finds none, and `PtyHost::kill_own_group` falls back to the
+process itself, the only one there is then. Without that fallback, a tab
+closed as it starts loses its `SIGKILL` and its close waits forever. The
+fallback is for the program spyc started, and only while `try_wait` says it is
+unreaped: a reaped pid may belong to anyone by then. A `tcgetpgrp` number is a
+group or nothing.
 
 ## A jar's threads never wait on a peer under a lock
 
