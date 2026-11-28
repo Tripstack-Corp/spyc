@@ -20,7 +20,13 @@ enum Heard {
 #[test]
 fn a_connection_the_jar_has_no_room_for_waits_its_turn() {
     let pause = Pause::prepared(&["accept-full"]);
-    let jar = Jar::spawn(Some(40), &pause.env(), None, &[], &["/bin/cat"]);
+    let jar = Jar::spawn(
+        Some("ulimit -n 40".to_string()),
+        &pause.env(),
+        None,
+        &[],
+        &["/bin/cat"],
+    );
     let (tx, rx) = mpsc::channel();
     {
         let tx = tx.clone();

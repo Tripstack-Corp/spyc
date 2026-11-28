@@ -67,7 +67,20 @@ impl Jar {
     /// [`Jar::start`], with the jar's open descriptors limited to `nofile`
     /// when it is given.
     fn start_limited(nofile: Option<u32>, extra: &[&str], argv: &[&str]) -> Self {
-        Self::spawn(nofile, &[], None, extra, argv)
+        Self::spawn(
+            nofile.map(|n| format!("ulimit -n {n}")),
+            &[],
+            None,
+            extra,
+            argv,
+        )
+    }
+
+    /// [`Jar::start`], started by a shell that first runs `prelude`, as
+    /// `trap '' TTOU` makes the jar's starter ignore `SIGTTOU`, as spyc does.
+    #[cfg(target_os = "linux")]
+    fn start_after(prelude: &str, argv: &[&str]) -> Self {
+        Self::spawn(Some(prelude.to_string()), &[], None, &[], argv)
     }
 
     /// [`Jar::start`], its exit kept until an owner collects it, as a `!`
@@ -95,17 +108,17 @@ impl Jar {
     }
 
     fn spawn(
-        nofile: Option<u32>,
+        prelude: Option<String>,
         env: &[(&str, &std::path::Path)],
         hold: Option<u64>,
         extra: &[&str],
         argv: &[&str],
     ) -> Self {
-        Self::spawn_with(nofile, env, hold, extra, argv, None)
+        Self::spawn_with(prelude, env, hold, extra, argv, None)
     }
 
     fn spawn_with(
-        nofile: Option<u32>,
+        prelude: Option<String>,
         env: &[(&str, &std::path::Path)],
         hold: Option<u64>,
         extra: &[&str],
@@ -136,10 +149,11 @@ impl Jar {
         )
         .expect("write the start");
         let start_file = std::fs::File::open(&start_at).expect("open the start");
-        // A limit goes through a shell, whose `exec` can't give the jar its name.
-        let mut command = if let Some(n) = nofile {
+        // A limit, or a signal ignored, goes through a shell, whose `exec`
+        // can't give the jar its name.
+        let mut command = if let Some(prelude) = prelude {
             let mut c = Command::new("/bin/sh");
-            c.args(["-c", &format!("ulimit -n {n} && exec \"$0\" \"$@\""), jar]);
+            c.args(["-c", &format!("{prelude} && exec \"$0\" \"$@\""), jar]);
             c
         } else {
             use std::os::unix::process::CommandExt;
@@ -1925,6 +1939,8 @@ mod output;
 
 #[path = "jar_process/describe.rs"]
 mod describe;
+#[path = "jar_process/program_start.rs"]
+mod program_start;
 #[path = "jar_process/release.rs"]
 mod release;
 #[path = "jar_process/room.rs"]
