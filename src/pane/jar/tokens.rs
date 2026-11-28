@@ -37,7 +37,8 @@ fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
 /// Keep `token` for the jar at `socket`: only in a `jar-tokens/` that is
 /// this user's alone, as a new `0600` file put in place whole, so neither a
 /// directory left open (by hand, or a restore from a backup) nor a file or
-/// link already at that path decides who can read it.
+/// link already at that path decides who can read it. A `jar-tokens/` of
+/// this user's found open to others is closed again ([`repair`]).
 #[track_caller]
 pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -47,11 +48,95 @@ pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result
         .mode(0o700)
         .create(&place.tokens)
         .with_context(|| format!("create {}", place.tokens.display()))?;
-    super::place::private_dir(&place.tokens)?;
+    if super::place::private_dir(&place.tokens).is_err() {
+        repair(&place.tokens)?;
+        super::place::private_dir(&place.tokens)?;
+    }
     crate::fs::write_atomic_with_permissions(&path, token, std::fs::Permissions::from_mode(0o600))
         .with_context(|| format!("write {}", path.display()))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
     Ok(())
+}
+
+/// A `jar-tokens/` that is this user's own directory, not a link, but open
+/// to others: set it back to `0700`, then remove what in it isn't this
+/// user's regular file, which no token of spyc's is. Said once for the
+/// directory: on stderr, the `:stderr` log, and as a flash
+/// ([`take_notes`]). A directory that is another's, or a link, is left for
+/// `place::private_dir` to refuse.
+fn repair(dir: &Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = dir
+        .symlink_metadata()
+        .with_context(|| format!("look at {}", dir.display()))?;
+    let uid = rustix::process::getuid().as_raw();
+    let mode = meta.permissions().mode() & 0o777;
+    let others = mode & 0o077;
+    if !meta.file_type().is_dir() || meta.uid() != uid || others == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("close {}", dir.display()))?;
+    let mut removed = 0usize;
+    for entry in std::fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
+        let entry = entry?;
+        if !is_own_file(&entry.path()) {
+            let path = entry.path();
+            let gone = if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            if gone.is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    note(
+        dir,
+        format!(
+            "{} was open to others (mode {mode:o}): set back to 0700, {removed} {} that \
+             weren't this user's token files removed",
+            dir.display(),
+            if removed == 1 { "entry" } else { "entries" },
+        ),
+    );
+    Ok(())
+}
+
+/// Whether `path` is a regular file of this user's: what a token is.
+fn is_own_file(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let uid = rustix::process::getuid().as_raw();
+    path.symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_file() && m.uid() == uid)
+}
+
+/// What a repair said, for the loop to flash, and the directories already
+/// said, so each is said once.
+static NOTES: std::sync::Mutex<(Vec<String>, Vec<PathBuf>)> =
+    std::sync::Mutex::new((Vec::new(), Vec::new()));
+
+fn note(dir: &Path, text: String) {
+    let mut notes = NOTES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if notes.1.iter().any(|d| d == dir) {
+        return;
+    }
+    eprintln!("spyc: {text}");
+    notes.1.push(dir.to_path_buf());
+    notes.0.push(text);
+}
+
+/// What repairs said since the last take, to flash.
+pub(super) fn take_notes() -> Vec<String> {
+    std::mem::take(
+        &mut NOTES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0,
+    )
 }
 
 /// The token saved for the jar at `socket`.
@@ -59,9 +144,14 @@ pub(super) fn load(place: &Place, socket: &Path) -> Option<Vec<u8>> {
     load_in(&place.tokens, socket)
 }
 
-/// [`load`], from the tokens directory `dir`.
+/// [`load`], from the tokens directory `dir`: only from this user's own
+/// regular file, never through a link.
 pub(super) fn load_in(dir: &Path, socket: &Path) -> Option<Vec<u8>> {
-    spyc_jar::client::read_token_file(&path_in(dir, socket)?).ok()
+    let path = path_in(dir, socket)?;
+    if !is_own_file(&path) {
+        return None;
+    }
+    spyc_jar::client::read_token_file(&path).ok()
 }
 
 #[track_caller]
@@ -108,7 +198,6 @@ mod tests {
     /// put back from a backup, is closed again: `0700`, this user's tokens in
     /// it kept, and the new token written.
     #[test]
-    #[ignore = "red until E8 (#1446), fix/token-dir-private-1446"]
     fn an_open_tokens_directory_is_closed_again() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
@@ -131,7 +220,6 @@ mod tests {
     /// In a `jar-tokens/` found open to others, what isn't this user's token
     /// file (a link, a directory) is removed, and what it pointed at is left.
     #[test]
-    #[ignore = "red until E8 (#1446), fix/token-dir-private-1446"]
     fn what_was_planted_in_an_open_tokens_directory_goes() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
@@ -154,10 +242,30 @@ mod tests {
         );
     }
 
+    /// A repair is said once for its directory, to flash.
+    #[test]
+    fn a_repair_is_said_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let dir = place.tokens.display().to_string();
+        let mine = || {
+            super::take_notes()
+                .into_iter()
+                .filter(|n| n.contains(&dir))
+                .count()
+        };
+        for n in 0..2 {
+            std::fs::create_dir_all(&place.tokens).unwrap();
+            std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            super::save(&place, &place.sockets().join(format!("a{n}.sock")), b"t").unwrap();
+        }
+        assert_eq!(mine(), 1);
+    }
+
     /// A token is read only from this user's own regular file: a link at a
     /// token's path, put there before any repair, gives no token.
     #[test]
-    #[ignore = "red until E8 (#1446), fix/token-dir-private-1446"]
     fn a_link_at_a_tokens_path_gives_no_token() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
