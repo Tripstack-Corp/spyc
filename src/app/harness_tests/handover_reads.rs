@@ -13,6 +13,46 @@ use crate::app::detach::BinaryStamp;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+/// Run the loop's settling and landing until `done`, or `bound` passes:
+/// the flash then.
+fn settle_for(app: &mut App, bound: Duration, done: impl Fn(&App, &str) -> bool) -> String {
+    let (mut terminal, fg) = (terminal(), foreground());
+    let mut ctx = RunCtx::for_test();
+    let until = Instant::now() + bound;
+    loop {
+        app.settle_detach(&mut terminal);
+        app.drain_landed_work(&mut ctx, &mut terminal, &fg);
+        let flash = app.flash_text().unwrap_or_default().to_owned();
+        if done(app, &flash) || Instant::now() >= until {
+            return flash;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// How many times the stand-in in `dir` was asked which sessions it reads.
+fn asked(dir: &Path) -> usize {
+    std::fs::read_to_string(dir.join("asked"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// xproj in view and yproj beside it, in `dir`, whose session jars never
+/// start: a test sees what was asked and refused, and nothing runs.
+fn two_projects(dir: &Path) -> (App, state::ProjectId, state::ProjectId) {
+    let failing = script(dir, "failing-jar", "exit 1\n");
+    let (x_home, y_home) = (dir.join("xproj"), dir.join("yproj"));
+    std::fs::create_dir_all(&x_home).unwrap();
+    std::fs::create_dir_all(&y_home).unwrap();
+    let mut app = jar_app(&x_home, failing, crate::pane::jar::place::HOLD);
+    let x = app.state.active;
+    app.ready_test_project(x, &x_home);
+    let y = app.add_test_project(&y_home);
+    app.make_active(x);
+    (app, x, y)
+}
+
 /// A stand-in for a spyc installed at `dir/spyc`, newer than this one, that
 /// reads sessions of versions 1 and 2 only.
 fn installed_reading_1_and_2(dir: &Path) -> std::path::PathBuf {
@@ -192,5 +232,50 @@ fn the_jar_offer_names_a_session_this_spyc_cant_read() {
             tabs.active_mut()
                 .shutdown_reporting(Duration::from_millis(500), || {});
         }
+    });
+}
+
+/// Refuter V, B1: an installed spyc that didn't say in time which sessions
+/// it reads (a first run on a loaded Mac) is refused that once, saying so,
+/// and asked again on the next try: the bound never becomes a standing
+/// refusal.
+#[test]
+#[ignore = "red until refute V B1 (#1449), fix/handover-reads-1449"]
+fn a_late_answer_is_asked_again_on_the_next_try() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let d = dir.path().display().to_string();
+        let reads = crate::state::sessions::READS
+            .map(|v| v.to_string())
+            .join(" ");
+        let this = crate::build_order::this_version();
+        let installed = script(
+            dir.path(),
+            "spyc",
+            &format!(
+                "case \"$1\" in\n  --version) echo 'spyc {this} (0000000)' ;;\n  --session-versions) echo x >> '{d}/asked'; if [ \"$(wc -l < '{d}/asked')\" -le 1 ]; then exec sleep 45; fi; echo '{reads}' ;;\nesac\n"
+            ),
+        );
+        crate::paths::with_installed_spyc(&installed, || {
+            let (mut app, _, _) = two_projects(dir.path());
+            app.detach_project("");
+            let first = settle_for(&mut app, Duration::from_secs(70), |_, f| {
+                f.contains("which sessions it reads")
+            });
+            assert!(
+                first.contains("which sessions it reads") && first.contains("again"),
+                "premise: a late answer is refused, saying to try again: {first}"
+            );
+            assert_eq!(asked(dir.path()), 1, "premise: asked once");
+            app.detach_project("");
+            let second = settle_for(&mut app, Duration::from_secs(20), |_, f| {
+                f.contains("didn't start") || f.contains("runs on")
+            });
+            assert_eq!(
+                asked(dir.path()),
+                2,
+                "told to try again, the next try never asked: {second}"
+            );
+        });
     });
 }
