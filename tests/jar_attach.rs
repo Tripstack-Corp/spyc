@@ -484,7 +484,6 @@ fn the_attach_client_panics_where_it_is_asked() {
 /// G8b: a panic in the attach client, its terminal raw, gives the terminal
 /// back as it found it: the shell after it reads lines again.
 #[test]
-#[ignore = "red until G8b (#1448), fix/attach-panic-terminal-1448"]
 fn a_panicking_attach_client_gives_the_terminal_back() {
     let jar = Jar::start();
     let script = r#""$0" attach "$1" "$2"; printf 'MODE:%s\n' "$(stty -a | tr ' ' '\n' | grep -x -- '-\{0,1\}icanon')""#;
