@@ -55,7 +55,7 @@ mod musl {
     /// lookups only sometimes overlap. A green run proves nothing about a
     /// broken tree.
     #[test]
-    #[ignore = "red until #1456 (fix/gix-user-1456)"]
+    #[ignore = "red until #1456 (fix/gix-user-paths-1456)"]
     fn repositories_opened_together_whose_config_names_a_users_home() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -96,4 +96,109 @@ mod musl {
             );
         }
     }
+
+    /// Run by [`gix_looks_users_up_from_several_threads_at_once`] in a copy
+    /// of the test binary: every thread waits at one barrier, then looks this
+    /// user's home up through the function gix gives every `~name/` path.
+    #[test]
+    #[ignore = "run in a process of its own"]
+    fn user_lookups_together() {
+        let Some(user) = std::env::var_os(CHILD) else {
+            return;
+        };
+        let user = user.to_string_lossy().into_owned();
+        let together = Arc::new(Barrier::new(THREADS));
+        let threads: Vec<_> = (0..THREADS)
+            .map(|_| {
+                let together = Arc::clone(&together);
+                let user = user.clone();
+                std::thread::spawn(move || {
+                    together.wait();
+                    for _ in 0..LOOKUPS {
+                        assert!(gix::config::path::interpolate::home_for_user(&user).is_some());
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().expect("a thread of lookups");
+        }
+    }
+
+    /// How many lookups each thread makes.
+    const LOOKUPS: usize = 2000;
+
+    /// #1456, at its source: gix looks every `~name/` path up through one
+    /// function, as it opens a repository (`include.path`, `includeIf`,
+    /// `safe.directory`) and as it reads one later (`core.excludesFile`,
+    /// `core.attributesFile`). That function, called from several threads at
+    /// once, answers every time, and spyc lives.
+    ///
+    /// The evidence, not the protection: a pass is probabilistic.
+    /// [`super::the_build_uses_gix_config_value_patched_to_getpwnam_r`] is
+    /// what holds the fix in place.
+    #[test]
+    #[ignore = "red until #1456 (fix/gix-user-paths-1456)"]
+    fn gix_looks_users_up_from_several_threads_at_once() {
+        let user = uzers::get_current_username().expect("this user has a name");
+        for round in 1..=ROUNDS {
+            let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+                .args([
+                    "--exact",
+                    "git::passwd_tests::musl::user_lookups_together",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, &user)
+                .output()
+                .expect("run the copy of the test binary");
+            let said = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                out.status.success() && said.contains("1 passed"),
+                "round {round}: {THREADS} threads looking a user up {LOOKUPS} times each: {:?}\n{said}",
+                out.status
+            );
+        }
+    }
+}
+
+/// #1456's other half: gix-config-value, patched in the tree to look a user
+/// up with `getpwnam_r`, is the one the build uses. Cargo.lock names it with
+/// no registry source (a `[patch]` path), at the version the patched copy
+/// carries, and the copy's lookup is `getpwnam_r`. Fails when the patch is
+/// gone, unused (gix moved to another version), or reverted.
+#[test]
+#[ignore = "red until #1456 (fix/gix-user-paths-1456)"]
+fn the_build_uses_gix_config_value_patched_to_getpwnam_r() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    let entry = lock
+        .split("[[package]]")
+        .find(|p| p.contains("name = \"gix-config-value\""))
+        .expect("premise: Cargo.lock has gix-config-value");
+    assert!(
+        !entry.contains("source ="),
+        "gix-config-value comes from the registry, not the patched copy: {entry}"
+    );
+    let copy = root.join("vendor/gix-config-value");
+    let manifest = std::fs::read_to_string(copy.join("Cargo.toml"))
+        .expect("the patched copy of gix-config-value is in the tree");
+    let version = entry
+        .lines()
+        .find_map(|l| l.strip_prefix("version = "))
+        .expect("a version in Cargo.lock");
+    assert!(
+        manifest.contains(&format!("version = {version}")),
+        "the patched copy is the version Cargo.lock pins ({version})"
+    );
+    let path = std::fs::read_to_string(copy.join("src/path.rs")).unwrap();
+    assert!(
+        path.contains("libc::getpwnam_r(") && !path.contains("libc::getpwnam("),
+        "the patched copy looks a user up with getpwnam_r only"
+    );
 }
