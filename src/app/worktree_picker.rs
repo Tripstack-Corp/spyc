@@ -199,6 +199,42 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// Worktrees read for a `W l` land after the column has moved: the
+    /// picker isn't opened for a place the user has left, and the user is
+    /// told, never left with nothing.
+    #[test]
+    #[ignore = "red until G8q (#1448), fix/worktree-list-moved-1448"]
+    fn rows_for_a_column_that_moved_say_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            std::fs::create_dir(dir.join("elsewhere")).unwrap();
+            let mut app = App::test_app(dir.clone());
+            app.runtime.worktree_rows_seq += 1;
+            let rows = WorktreeRows {
+                seq: app.runtime.worktree_rows_seq,
+                project: app.state.active,
+                dir: dir.clone(),
+                rows: Some(vec![(dir.clone(), "  [1]  main".into())]),
+            };
+            app.state
+                .chdir_side(super::super::state::Side::Left, &dir.join("elsewhere"))
+                .unwrap();
+            let tx = app
+                .runtime
+                .worktree_rows_results
+                .sender(None, Wake::WorktreeRows);
+            let _ = tx.send(rows);
+            assert!(app.apply_worktree_rows(), "the frame says nothing");
+            assert!(
+                app.view.project().pager.is_none(),
+                "a picker for the old place"
+            );
+            let flash = app.flash_text().unwrap_or_default().to_owned();
+            assert!(flash.contains("W l"), "{flash:?}");
+        });
+    }
+
     fn wt(path: &str, branch: &str, primary: bool) -> Worktree {
         Worktree {
             path: std::path::PathBuf::from(path),
