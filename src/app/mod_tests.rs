@@ -174,6 +174,48 @@ mod guard_tests {
         );
     }
 
+    /// What is typed at a prompt is written to its history file (`History::push`), which
+    /// outlives the session: a `:setenv` line goes there by its name alone
+    /// (`history_entry`, G3, #1434). Every write to a prompt history passes
+    /// through `history_entry`; `J`'s jump history keeps directories only.
+    #[test]
+    #[ignore = "red until G3 (#1434), fix/setenv-log-1434"]
+    fn every_prompt_history_write_names_a_setenv_alone() {
+        const ALLOW: &[(&str, &str)] = &[("pickers.rs", "jump_history.push(")];
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (mut writes, mut offenders) = (0usize, Vec::new());
+        scan_rs(&src, &mut |path, text| {
+            let prod = crate::guard_support::production_half(text);
+            let lines: Vec<&str> = prod.lines().collect();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
+            for (i, line) in lines.iter().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                let write = (code.contains("hist.push(") || code.contains("history.push("))
+                    && !code.contains("pager_history.push(");
+                if !write || ALLOW.iter().any(|(f, s)| name == *f && code.contains(s)) {
+                    continue;
+                }
+                writes += 1;
+                if !lines[i.saturating_sub(4)..=i]
+                    .iter()
+                    .any(|l| l.contains("history_entry("))
+                {
+                    offenders.push(format!(
+                        "{}:{}",
+                        path.strip_prefix(&src).unwrap_or(path).display(),
+                        i + 1
+                    ));
+                }
+            }
+        });
+        assert!(writes >= 1, "found no write to a prompt history to check");
+        assert!(
+            offenders.is_empty(),
+            "these write a prompt's text to its history without `history_entry`:\n  {}",
+            offenders.join("\n  ")
+        );
+    }
+
     /// A project's `left` / `right` name a SPECIFIC column. Everywhere else a
     /// column is reached by handle — `cur()` / `cur_mut()` for the one the user
     /// is working in, `col(side)` / `get_col(side)` for a named one,
