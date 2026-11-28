@@ -218,7 +218,7 @@ fn proved(
 
 /// Whether `line` is the proof line for the blob of `instance` and `len`
 /// bytes. A later validator may add fields after these three.
-fn proves(line: &str, instance: u64, len: usize) -> bool {
+pub fn proves(line: &str, instance: u64, len: usize) -> bool {
     let mut f = line.split_whitespace();
     f.next() == Some(PROOF)
         && f.next() == Some(format!("{instance:016x}").as_str())

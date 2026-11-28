@@ -112,3 +112,17 @@ path = "fuzz_targets/jar_handover.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "jar_start"
+path = "fuzz_targets/jar_start.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jar_handover_lines"
+path = "fuzz_targets/jar_handover_lines.rs"
+test = false
+doc = false
+bench = false

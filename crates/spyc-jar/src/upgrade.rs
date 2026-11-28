@@ -63,7 +63,7 @@ use crate::state::ConnState;
 const PARK_POLL: Duration = Duration::from_millis(20);
 
 /// The message that travels with the descriptors.
-pub(crate) const FDS_TAG: &[u8; 8] = b"SPYCJARF";
+pub const FDS_TAG: &[u8; 8] = b"SPYCJARF";
 /// The tag, then the holder's pid.
 const HEAD: usize = 8 + 4;
 /// The largest blob a holder or a new image takes.
@@ -864,10 +864,17 @@ fn receive(fds: &mut Vec<OwnedFd>) -> anyhow::Result<u32> {
             Err(e) => return Err(e).context("the handover's head"),
         }
     }
-    if &head[..8] != FDS_TAG {
-        bail!("no handover on standard input");
+    holder_of(&head).context("no handover on standard input")
+}
+
+/// The holder's pid a handover's head names: [`FDS_TAG`], then the pid
+/// (u32); `None` for anything else.
+pub fn holder_of(head: &[u8]) -> Option<u32> {
+    let (tag, pid) = head.split_at_checked(FDS_TAG.len())?;
+    if tag != FDS_TAG {
+        return None;
     }
-    Ok(u32::from_be_bytes(head[8..12].try_into().expect("4 bytes")))
+    pid.try_into().ok().map(u32::from_be_bytes)
 }
 
 /// End the holder and reap it. It holds nothing the new image needs once the
