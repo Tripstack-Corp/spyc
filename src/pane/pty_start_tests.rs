@@ -2,12 +2,13 @@
 //! `SHELL` (#1325): from a service manager, `env -i` or a container. A
 //! start that looks the shell up in the password database with `getpwuid`,
 //! from several threads at once, crashes on musl, whose `getpwuid` shares one
-//! buffer between its callers. The starts run in a copy of the test binary
-//! without `SHELL`, so no other test's environment changes.
+//! buffer between its callers; glibc's returns one shared record too. The
+//! starts run in a copy of the test binary without `SHELL`, so no other
+//! test's environment changes.
 
-/// Built only for musl, the one target whose `getpwuid` crashes this way.
-#[cfg(target_env = "musl")]
-mod musl {
+/// Built for Linux, musl and glibc alike: CI runs glibc, the release musl.
+#[cfg(target_os = "linux")]
+mod linux {
     use std::path::Path;
     use std::sync::{Arc, Barrier};
     use std::time::Duration;
@@ -90,7 +91,7 @@ mod musl {
             let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
                 .args([
                     "--exact",
-                    "pane::pty_start_tests::musl::ptys_started_together_without_shell",
+                    "pane::pty_start_tests::linux::ptys_started_together_without_shell",
                     "--ignored",
                     "--nocapture",
                     "--test-threads=1",
