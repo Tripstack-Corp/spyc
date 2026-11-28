@@ -336,6 +336,10 @@ fn sh(script: &str) -> Vec<&str> {
     vec!["/bin/sh", "-c", script]
 }
 
+#[path = "jar_process/pause_points.rs"]
+mod pause_points;
+use pause_points::Pause;
+
 #[test]
 fn input_reaches_the_program_and_its_output_comes_back() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
@@ -1912,6 +1916,9 @@ mod sigpipe;
 
 #[path = "jar_process/socket_dir.rs"]
 mod socket_dir;
+
+#[path = "jar_process/signals.rs"]
+mod signals;
 
 // The review's probes, as requirements. A jar can't be wedged by a client
 // that stops reading or a program that stops reading (finding 4), nor held by

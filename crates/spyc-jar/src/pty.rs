@@ -77,6 +77,8 @@ pub(crate) fn start(cfg: &Config, slave: File) -> anyhow::Result<u32> {
 /// terminal, then the program in this process's place.
 pub fn child(argv: &[String]) -> anyhow::Result<()> {
     let program = argv.first().context("pty-child: no program")?;
+    // Started, and not yet the leader of a group of its own.
+    crate::pause::at("program-start");
     rustix::process::setsid().context("pty-child: setsid")?;
     rustix::process::ioctl_tiocsctty(std::io::stdin()).context("pty-child: TIOCSCTTY")?;
     let err = Command::new(program).args(&argv[1..]).exec();

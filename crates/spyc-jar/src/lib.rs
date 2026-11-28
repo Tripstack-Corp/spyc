@@ -19,6 +19,7 @@
 //! - [`attach`]: the attach client, a raw relay to a real terminal.
 //! - [`cli`]: the `spyc-jar` command line.
 //! - `threads`: every thread the crate starts, the OS's refusal an error.
+//! - `pause`: a debug build's pause points, for tests.
 //!
 //! `tests/wire_v1.rs` pins version 1's bytes; the `jar_frame` and
 //! `jar_handover` fuzz targets hammer both parsers.
@@ -36,6 +37,7 @@ mod held;
 pub mod jar;
 pub mod limits;
 pub mod lock;
+mod pause;
 pub mod proto;
 pub mod pty;
 pub mod state;
