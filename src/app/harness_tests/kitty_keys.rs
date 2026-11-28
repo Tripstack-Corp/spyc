@@ -207,3 +207,38 @@ fn a_release_goes_where_its_press_would() {
         assert!(app.handle_key_release(a).is_empty(), "a stopped program");
     });
 }
+
+/// The key that ends a pane chord (`^a n`) is spyc's, so is its release: a
+/// program that asked for releases never gets one with no press. A later
+/// press of that key the program gets, and its release too.
+#[test]
+#[ignore = "red until G8l (#1448), fix/chord-release-1448"]
+fn a_pane_chords_last_key_is_let_go_to_spyc() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = pane_running(&dir, "printf '\\033[>3uready\\n'\nexec cat\n");
+        assert!(app.key_releases_wanted());
+        app.state.active_project_mut().focus = state::Focus::Pane;
+        let down = |code, mods| KeyEvent::new_with_kind(code, mods, KeyEventKind::Press);
+        let up = |code, mods| KeyEvent::new_with_kind(code, mods, KeyEventKind::Release);
+        app.handle_key(down(KeyCode::Char('a'), KeyModifiers::CONTROL))
+            .unwrap();
+        app.handle_key(down(KeyCode::Char('n'), KeyModifiers::NONE))
+            .unwrap();
+        let n = up(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert!(
+            app.handle_key_release(n).is_empty(),
+            "the release of spyc's chord key went to the pane"
+        );
+        app.state.active_project_mut().focus = state::Focus::Pane;
+        let forwarded = app
+            .handle_key(down(KeyCode::Char('n'), KeyModifiers::NONE))
+            .unwrap();
+        assert!(!forwarded.is_empty(), "a plain n is the program's");
+        assert!(
+            !app.handle_key_release(n).is_empty(),
+            "the program's own n let go"
+        );
+    });
+}
