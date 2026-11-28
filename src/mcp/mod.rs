@@ -123,10 +123,7 @@ pub fn root_marker_path_in(state_dir: &Path, pid: u32) -> PathBuf {
 pub fn ask_upgrade(pid: u32, token: &[u8], older: bool) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
-    let mut params = control_params(token);
-    if older {
-        params["older"] = serde_json::Value::Bool(true);
-    }
+    let params = upgrade_params(token, older);
     let reply = request_within(
         &sock,
         protocol::UPGRADE_METHOD,
@@ -152,6 +149,28 @@ const UPGRADE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(
 
 /// A control request's parameters: the session's `token`, which its spyc
 /// requires (the 3.0 review, E1).
+/// `spyc/upgrade`'s params: the session's `token`; `older`, when the user
+/// agreed to an install older than the session's spyc; and what this spyc,
+/// the one installed, is and which sessions it reads, so a refusal comes
+/// back in the answer (H6, H4).
+fn upgrade_params(token: &[u8], older: bool) -> serde_json::Value {
+    let mut params = control_params(token);
+    if older {
+        params["older"] = serde_json::Value::Bool(true);
+    }
+    params["installed"] = serde_json::json!({
+        "version": crate::build_order::this_version(),
+        "reads": crate::state::sessions::READS,
+    });
+    params
+}
+
+/// [`upgrade_params`], for a test.
+#[cfg(test)]
+pub fn upgrade_params_for_test(token: &[u8], older: bool) -> serde_json::Value {
+    upgrade_params(token, older)
+}
+
 fn control_params(token: &[u8]) -> serde_json::Value {
     serde_json::json!({ "token": String::from_utf8_lossy(token) })
 }
