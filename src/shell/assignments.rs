@@ -123,6 +123,13 @@ mod tests {
         }
     }
 
+    /// A newline ends the program word, as it ends the shell's command line.
+    #[test]
+    #[ignore = "red until G8t (#1448), fix/assignment-blanks-1448"]
+    fn a_newline_ends_the_program_word() {
+        assert_eq!(program_word("claude\n--resume x"), Some("claude"));
+    }
+
     /// Only a space or a tab ends a shell word: a no-break space, which
     /// macOS's Option-Space types, is part of one, as the shell reads it.
     #[test]
