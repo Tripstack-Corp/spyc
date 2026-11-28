@@ -197,10 +197,7 @@ pub(super) fn spawn(
     };
     let resolved = resolve(OsStr::new(program), &dir, var("PATH").as_deref())?;
     let mut cmd = std::process::Command::new(helper()?);
-    cmd.arg(PTY_CHILD)
-        .arg(resolved)
-        .arg(program)
-        .args(&argv[1..])
+    cmd.args(helper_args(&resolved, program, &argv[1..]))
         .current_dir(&dir);
     if var("SHELL").is_none() {
         let shell = user()
@@ -249,10 +246,26 @@ fn resolve(exe: &OsStr, dir: &Path, path: Option<&OsStr>) -> anyhow::Result<Path
         .with_context(|| format!("{} isn't on PATH", named.display()))
 }
 
+/// The arguments [`pty_child`] takes, in their frozen layout: `--pty-child
+/// RESOLVED ARGV0 [ARGS…]`. A pane's program and the spyc that starts it can
+/// be different builds only where the helper isn't the running image, but
+/// the layout is never changed: [`pty_child`] reads it in the same order.
+fn helper_args(resolved: &Path, argv0: &str, rest: &[String]) -> Vec<OsString> {
+    [
+        OsString::from(PTY_CHILD),
+        resolved.as_os_str().to_owned(),
+        OsString::from(argv0),
+    ]
+    .into_iter()
+    .chain(rest.iter().map(OsString::from))
+    .collect()
+}
+
 /// spyc's first argument when it runs as [`pty_child`].
 pub const PTY_CHILD: &str = "--pty-child";
 
-/// `spyc --pty-child PROGRAM ARGV0 [ARGS…]`, with the PTY's slave on standard
+/// `spyc --pty-child PROGRAM ARGV0 [ARGS…]`, the frozen layout
+/// [`helper_args`] builds, with the PTY's slave on standard
 /// input, output and error: a session of its own, the PTY as its controlling
 /// terminal, then `PROGRAM` in this process's place, as `ARGV0`.
 pub fn pty_child(args: &[OsString]) -> anyhow::Result<()> {
@@ -268,15 +281,151 @@ pub fn pty_child(args: &[OsString]) -> anyhow::Result<()> {
     Err(anyhow::anyhow!("{}: {err}", Path::new(program).display()))
 }
 
-/// The binary [`spawn`] starts the program through: this spyc's own. On
-/// Linux `/proc/self/exe`, which reaches it even once an install has
-/// replaced or removed its file.
+/// The binary [`spawn`] starts the program through: the spyc that is
+/// running. On Linux `/proc/self/exe`, which is always the running image.
+/// Elsewhere the image [`pin_running_image`] pinned at startup, so an
+/// install that replaces or removes spyc's file changes nothing for the
+/// tabs this spyc starts.
 #[cfg(not(test))]
 fn helper() -> anyhow::Result<PathBuf> {
     if cfg!(target_os = "linux") {
         return Ok(PathBuf::from("/proc/self/exe"));
     }
-    std::env::current_exe().context("spyc's own binary")
+    PINNED
+        .get_or_init(|| {
+            let exe =
+                std::env::current_exe().map_err(|e| unpinned(Path::new("spyc"), &e.to_string()))?;
+            pin(&exe, &pin_dirs())
+        })
+        .clone()
+        .map_err(anyhow::Error::msg)
+}
+
+/// The running image, pinned: where it is, or why it couldn't be.
+#[cfg(not(test))]
+static PINNED: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+
+/// Pin the running image at startup, on a thread of its own, so the first
+/// tab needn't wait for it. Nothing to do on Linux.
+pub fn pin_running_image() {
+    if cfg!(target_os = "linux") || cfg!(test) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("pin-spyc".into())
+        .spawn(|| {
+            #[cfg(not(test))]
+            let _ = helper();
+        });
+}
+
+/// Where the running image is pinned, in order: a hard link in the runtime
+/// directory (`XDG_RUNTIME_DIR`, else `TMPDIR`), else a copy in the cache
+/// (`XDG_CACHE_HOME`, else `~/.cache`), each under `spyc-self`.
+#[cfg(not(test))]
+fn pin_dirs() -> Vec<(PathBuf, Pin)> {
+    let nonempty = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let runtime = nonempty("XDG_RUNTIME_DIR").or_else(|| nonempty("TMPDIR"));
+    let cache = nonempty("XDG_CACHE_HOME").or_else(|| nonempty("HOME").map(|h| h.join(".cache")));
+    runtime
+        .map(|d| (d.join("spyc-self"), Pin::Link))
+        .into_iter()
+        .chain(cache.map(|d| (d.join("spyc").join("self"), Pin::Copy)))
+        .collect()
+}
+
+/// How a pinned image is made.
+#[derive(Clone, Copy)]
+enum Pin {
+    /// A hard link: the image's own inode, which outlives a replaced file.
+    Link,
+    /// A copy, for a directory on another filesystem.
+    Copy,
+}
+
+/// Pin `exe`, the running image, in the first of `dirs` that takes it: the
+/// pinned path, checked to be this build by its `--version`.
+fn pin(exe: &Path, dirs: &[(PathBuf, Pin)]) -> Result<PathBuf, String> {
+    let name: String = format!("spyc-{}", crate::VERSION)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let mut why = Vec::new();
+    for (dir, how) in dirs {
+        match pin_in(exe, dir, &name, *how) {
+            Ok(pinned) => return Ok(pinned),
+            Err(e) => why.push(format!("{}: {e}", dir.display())),
+        }
+    }
+    if why.is_empty() {
+        why.push("no runtime or cache directory".into());
+    }
+    Err(unpinned(exe, &why.join("; ")))
+}
+
+/// What a tab says when spyc can't start its program through itself.
+fn unpinned(exe: &Path, why: &str) -> String {
+    format!(
+        "spyc can't start this tab's program through its own binary at {} ({why}); \
+         it may have been replaced or removed since spyc started: restart spyc",
+        exe.display()
+    )
+}
+
+/// Pin `exe` as `dir/name`, a directory only this user can write.
+fn pin_in(exe: &Path, dir: &Path, name: &str, how: Pin) -> Result<PathBuf, String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let _ = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir);
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    if !meta.is_dir()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || meta.mode() & 0o077 != 0
+    {
+        return Err("not a directory only this user can write".into());
+    }
+    let pinned = dir.join(name);
+    if this_build(&pinned) {
+        return Ok(pinned);
+    }
+    let fresh = dir.join(format!("{name}.{}", std::process::id()));
+    let _ = std::fs::remove_file(&fresh);
+    match how {
+        Pin::Link => std::fs::hard_link(exe, &fresh).map_err(|e| e.to_string())?,
+        Pin::Copy => {
+            std::fs::copy(exe, &fresh).map_err(|e| e.to_string())?;
+            std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    std::fs::rename(&fresh, &pinned).map_err(|e| e.to_string())?;
+    if this_build(&pinned) {
+        Ok(pinned)
+    } else {
+        Err(format!("{} isn't this build of spyc", pinned.display()))
+    }
+}
+
+/// Whether `path` runs as this build: its `--version` names it.
+fn this_build(path: &Path) -> bool {
+    std::process::Command::new(path)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(crate::VERSION))
 }
 
 /// Test-only: as if spyc had started from `exe`, with `runtime` its runtime
@@ -290,6 +439,8 @@ fn start_from_for_test(exe: &Path, runtime: &Path) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
         Some((exe.to_path_buf(), runtime.to_path_buf()));
+    // spyc pins its image as it starts.
+    let _ = helper();
 }
 
 /// Under test, the running binary is the test harness, which has no
@@ -297,12 +448,17 @@ fn start_from_for_test(exe: &Path, runtime: &Path) {
 /// `spyc-jar`, or the one [`start_from_for_test`] names.
 #[cfg(test)]
 fn helper() -> anyhow::Result<PathBuf> {
-    if let Some((exe, _)) = STARTED_FROM
+    let started = STARTED_FROM
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-    {
-        return Ok(exe);
+        .clone();
+    if let Some((exe, runtime)) = started {
+        static PINNED_FOR_TEST: std::sync::OnceLock<Result<PathBuf, String>> =
+            std::sync::OnceLock::new();
+        return PINNED_FOR_TEST
+            .get_or_init(|| pin(&exe, &[(runtime.join("spyc-self"), Pin::Link)]))
+            .clone()
+            .map_err(anyhow::Error::msg);
     }
     std::env::current_exe()
         .context("the test binary")?
@@ -408,11 +564,46 @@ mod tests {
         }
     }
 
+    /// Where a hard link can't be made, the running image is pinned as a copy
+    /// checked to be this build; a file that isn't this build is refused.
+    #[test]
+    fn a_copy_pins_the_image_and_another_build_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = [(tmp.path().join("cache"), Pin::Copy)];
+        let pinned = pin(&built_spyc(), &dirs).expect("a copy of this build pins");
+        assert!(
+            this_build(&pinned),
+            "{} runs as this build",
+            pinned.display()
+        );
+        let other = tmp.path().join("other");
+        std::fs::write(&other, "#!/bin/sh\necho spyc 0.0.0\n").unwrap();
+        std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let dirs = [(tmp.path().join("cache-other"), Pin::Copy)];
+        let refused = pin(&other, &dirs).expect_err("another build is refused");
+        assert!(refused.contains("restart spyc"), "{refused}");
+    }
+
+    /// The helper's argument layout is frozen: `--pty-child RESOLVED ARGV0
+    /// [ARGS…]`, which [`pty_child`] reads.
+    #[test]
+    fn the_pty_child_argument_layout_is_frozen() {
+        let args = helper_args(
+            Path::new("/bin/sh"),
+            "sh",
+            &["-c".to_string(), "echo x".to_string()],
+        );
+        assert_eq!(
+            args,
+            ["--pty-child", "/bin/sh", "sh", "-c", "echo x"].map(OsString::from)
+        );
+    }
+
     /// #1334's helper across versions: a tab's program starts through the
     /// spyc that is running, even once an install has replaced the file it
     /// started from.
     #[test]
-    #[ignore = "red until --pty-child pins the running image (fix/pty-child-pinned-1334)"]
     fn a_tabs_program_starts_once_spycs_file_is_replaced() {
         let (passed, said) = in_a_process_of_its_own("started_from_a_replaced_file", "replaced");
         assert!(passed && said.contains("pinned-ok"), "{said}");
@@ -421,7 +612,6 @@ mod tests {
     /// When spyc can't start a tab's program through itself, the tab says
     /// why and what to do.
     #[test]
-    #[ignore = "red until --pty-child pins the running image (fix/pty-child-pinned-1334)"]
     fn a_tab_whose_helper_cant_run_says_why() {
         let (passed, said) = in_a_process_of_its_own("started_from_a_replaced_file", "missing");
         assert!(
