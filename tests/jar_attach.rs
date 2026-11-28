@@ -480,3 +480,20 @@ fn the_attach_client_panics_where_it_is_asked() {
     wait_for(&seen, "a panic at attach.output", &mut keys, Some(b"x\r"));
     let _ = child.kill();
 }
+
+/// G8b: a panic in the attach client, its terminal raw, gives the terminal
+/// back as it found it: the shell after it reads lines again.
+#[test]
+#[ignore = "red until G8b (#1448), fix/attach-panic-terminal-1448"]
+fn a_panicking_attach_client_gives_the_terminal_back() {
+    let jar = Jar::start();
+    let script = r#""$0" attach "$1" "$2"; printf 'MODE:%s\n' "$(stty -a | tr ' ' '\n' | grep -x -- '-\{0,1\}icanon')""#;
+    let (seen, mut child, mut keys) = attached_panicking(&jar, "attach.relay", script);
+    wait_for(&seen, "MODE:", &mut keys, None);
+    let shown = String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+    assert!(
+        shown.contains("MODE:icanon"),
+        "the terminal was left raw: {shown}"
+    );
+    let _ = child.kill();
+}
