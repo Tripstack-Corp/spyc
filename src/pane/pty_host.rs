@@ -1108,6 +1108,78 @@ mod tests {
         assert_eq!(host.last_size, (30, 100));
     }
 
+    /// A stand-in for a program spyc has already reaped, whose pid now
+    /// belongs to someone else (`stranger`): `try_wait` has its status.
+    #[derive(Debug)]
+    struct Reaped {
+        stranger: u32,
+    }
+
+    impl portable_pty::ChildKiller for Reaped {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
+            Box::new(Self {
+                stranger: self.stranger,
+            })
+        }
+    }
+
+    impl portable_pty::Child for Reaped {
+        fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+            Ok(Some(portable_pty::ExitStatus::with_exit_code(0)))
+        }
+        fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+            Ok(portable_pty::ExitStatus::with_exit_code(0))
+        }
+        fn process_id(&self) -> Option<u32> {
+            Some(self.stranger)
+        }
+    }
+
+    /// Refuter round 2, R2-1: a program spyc has reaped is signalled by no
+    /// number. Its pid may be anyone's by then: here a stranger's, a process
+    /// in no group of its own, as a program short of `setsid` is. `:resume`
+    /// after the program was killed from outside must not continue it.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "red until R2-1 (fix/pty-reaped-pid-1334)"]
+    fn a_reaped_programs_number_is_never_signalled() {
+        let mut stranger = std::process::Command::new("/bin/sleep")
+            .arg("600")
+            .spawn()
+            .expect("start the stranger");
+        let mut host = PtyHost::spawn(PtySpec {
+            command: "exec cat",
+            ..echo_spec()
+        })
+        .expect("a PTY start");
+        let own = std::mem::replace(
+            &mut host.child,
+            Box::new(Reaped {
+                stranger: stranger.id(),
+            }),
+        );
+        let sent = host.signal(JarSignal::Stop);
+        host.child = own;
+        host.shutdown(std::time::Duration::from_millis(500));
+        let stopped = rustix::process::waitpid(
+            rustix::process::Pid::from_raw(i32::try_from(stranger.id()).expect("a pid")),
+            rustix::process::WaitOptions::UNTRACED | rustix::process::WaitOptions::NOHANG,
+        );
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        assert!(
+            sent.is_err(),
+            "a reaped program's pid was signalled: {sent:?}"
+        );
+        assert!(
+            matches!(stopped, Ok(None)),
+            "the stranger was stopped: {stopped:?}"
+        );
+    }
+
     /// A program signalled before it has a process group of its own (just
     /// started, short of `pty_child`'s `setsid`) still takes the signal.
     #[test]
