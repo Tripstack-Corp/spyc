@@ -397,6 +397,12 @@ fn install_panic_hook() {
                 info.location().map(ToString::to_string),
                 crash_report::panic_message(info),
             );
+            // The input reader's end ends the TUI (`app::proc`'s
+            // `ReaderDeath`): its report is written now, its message and link
+            // to the stderr log, which spyc names as it quits.
+            if std::thread::current().name() == Some(terminal::INPUT_READER) {
+                crash_report::report(info);
+            }
         }
 
         // Dump to the debug log if active.
