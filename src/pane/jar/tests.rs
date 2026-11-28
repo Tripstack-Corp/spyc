@@ -913,7 +913,7 @@ fn an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on() {
     std::fs::write(
         &held,
         format!(
-            "#!/bin/sh\nSPYC_JAR_END_GAP=1 exec '{}' \"$@\"\n",
+            "#!/bin/sh\nSPYC_JAR_END_GAP=1 SPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
             built_jar().display()
         ),
     )
@@ -2613,7 +2613,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         AfterExec, Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served,
         Start, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 49] = [
+    const TIMERS: [(&str, Kind); 46] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
@@ -2632,9 +2632,6 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("COMMAND_WAIT", Command),
         ("UPGRADE_ANSWER_WAIT", Command),
         ("PROGRAM_EVENTS_TICK", Poll),
-        ("WRITER_TICK", Poll),
-        ("WAITER_POLL", Poll),
-        ("REAPER_TICK", Poll),
         ("END_GRACE", Ending),
         ("END_POLL", Poll),
         ("FIRST_VALIDATION", Served),

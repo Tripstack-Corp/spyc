@@ -1399,6 +1399,25 @@ setting alike: nothing decides what a build does by its version
   left to read, and a signal after the exit goes to every process group of
   the program's session that holds the slave (`life::deliver_to_leftovers`,
   read from `/proc`). `a_program_that_leaves_a_process_on_its_terminal_is_reported_ended`.
+<!-- SPYC-TRAP: jar-idle-sleeps -->
+- **An idle jar sleeps** (issue #1425, review finding B4). Every thread of
+  a jar waited on a timer (100 ms, 50 ms, 200 ms, 500 ms) rather than on
+  what it waited for, so a jar whose program did nothing woke 50 to 70
+  times a second for its whole life, and ten idle tabs some 600: jars
+  outlive spyc. Now each waits on its thing: the PTY pump, the acceptor,
+  each connection's reader and the input's writer in `poll` on their
+  descriptor and a bell (`jar::Bell`, a pipe): the park's, readable while
+  an upgrade has every thread park, and the pump's own, rung for the
+  program's exit and for a detach waiting on its answer. Condition waits
+  have no timeout, every change they wait for wakes them (the B9 rule, SPYC-TRAP
+  `jar-wake-takes-the-lock`). The waiter blocks in `waitid` without
+  reaping, counted as parked meanwhile, and reaps only when no upgrade
+  runs. What keeps a timeout is a deadline it can name: an owner's lease, a
+  lookup's question, the reaper's linger, and the acceptor's look at
+  its socket's path, once a minute (a cleaner of `$TMPDIR` works in days;
+  a debug build's `SPYC_JAR_SOCKET_CHECK_MS` brings it sooner for a test).
+  `tests/jar_process/idle.rs` reads each thread's system call from
+  `/proc` on Linux.
 - **Every jar starts from spyc's store of jar binaries** (decision L,
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied

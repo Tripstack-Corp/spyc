@@ -167,6 +167,7 @@ fn run_upgrade(shared: &Shared, reply: &Conn, binary: &str) {
                 Err(e) => e,
             }
         };
+        shared.park_bell.hush();
         shared.upgrading.store(false, Ordering::SeqCst);
         shared.upgrade_claimed.store(false, Ordering::SeqCst);
         shared.wake_parked();
@@ -249,6 +250,7 @@ fn try_run(
         crate::limits::stretched(crate::limits::Stretch::Validation, FIRST_VALIDATION),
     )?;
     shared.upgrading.store(true, Ordering::SeqCst);
+    shared.park_bell.ring();
     shared.wake();
     shared.wake_inbox();
     wait_parked(shared).map_err(busy)?;

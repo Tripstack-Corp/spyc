@@ -381,7 +381,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 8] = [
+        const EXCEPTIONS: [(&str, usize, &str); 9] = [
             (
                 "src/clipboard.rs",
                 3,
@@ -430,6 +430,12 @@ mod checks {
                 1,
                 "the jar's PTY, opened as the jar starts, before it has a thread that \
                  spawns",
+            ),
+            (
+                "crates/spyc-jar/src/jar/mod.rs",
+                1,
+                "the jar's bells (issue #1425), made as the jar is set up, before it has \
+                 a thread that spawns; nobody waits for their end",
             ),
         ];
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
