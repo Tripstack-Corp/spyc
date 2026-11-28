@@ -529,6 +529,7 @@ pub fn run() -> Result<()> {
     );
     let (mut terminal, own_jar, probe) = take_terminal()?;
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
+    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::AppNew);
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
