@@ -36,7 +36,9 @@ four tiers, with a visible-approval override for Codex and agy:
    knows, a shell tab running a build or a deploy script, gets a dot:
    `printf '\e]7501;state=blocked:kind=permission:app=deploy\e\\'` turns it red
    and pings "needs you: permission". A new shell prompt (OSC 133) ends
-   `working` and `blocked`; `done` and `error` stay until you settle the tab.
+   `working` and `blocked`, and so does the shell coming back in front of a job
+   that reported them (it ended, `^C` stopped it, or `^Z` put it aside); `done` and `error` stay
+   until you settle the tab.
 3. **Scrape fallback** — for a state an agent's hooks can't report, spyc reads
    its *visible screen* for a known prompt: agy's tool approval or Codex's
    complete command, file-edit, MCP-tool and network approval forms. Codex scans
