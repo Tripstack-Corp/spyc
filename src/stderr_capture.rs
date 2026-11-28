@@ -266,6 +266,51 @@ mod tests {
         assert_eq!(log, "the old image\nthe new image\n");
     }
 
+    /// Set in the copy of the test binary [`a_fresh_start_never_writes_after_a_stale_log`]
+    /// runs, naming the directory its log goes in.
+    const STALE_CHILD: &str = "SPYC_STDERR_STALE_CHILD";
+
+    /// A fresh spyc given the pid of a run whose log is still kept (logs stay
+    /// a week) starts the log anew: none of that run's lines read as this
+    /// one's.
+    #[test]
+    #[ignore = "red until G8f (#1448), fix/stderr-log-upgrade-1448"]
+    fn a_fresh_start_never_writes_after_a_stale_log() {
+        let me = "stderr_capture::tests::a_fresh_start_never_writes_after_a_stale_log";
+        if let Some(dir) = std::env::var_os(STALE_CHILD) {
+            let dir = Path::new(&dir);
+            std::fs::write(
+                dir.join(format!("{}.log", std::process::id())),
+                "a run long gone\n",
+            )
+            .unwrap();
+            start_in(dir).unwrap();
+            eprintln!("this run");
+            release();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                me,
+                "--nocapture",
+                "--test-threads=1",
+                "--include-ignored",
+            ])
+            .env(STALE_CHILD, dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "the child failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let logs: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        let log = std::fs::read_to_string(logs[0].as_ref().unwrap().path()).unwrap();
+        assert_eq!(log, "this run\n");
+    }
+
     #[test]
     fn an_empty_log_is_deleted_and_a_written_one_kept() {
         let dir = tempfile::tempdir().unwrap();
