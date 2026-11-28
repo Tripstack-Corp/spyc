@@ -4,8 +4,8 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -42,13 +42,13 @@ pub(super) fn await_first_owner(shared: &Shared, wait: Duration) {
 
 /// Answer the program's detach (`super::Drain`) once the PTY is empty: here,
 /// between reads, everything the pump has read is in the log.
-fn answer_drain(shared: &Shared, st: &State, reader: &File) {
+fn answer_drain(shared: &Shared, st: &MutexGuard<'_, State>, reader: &File) {
     let mut drain = shared.drain();
     if drain.answered < drain.asked && !readable(reader, Duration::ZERO) {
         drain.answered = drain.asked;
         drain.head = st.log.head;
         drop(drain);
-        shared.cv.notify_all();
+        shared.wake_held(st);
     }
 }
 
@@ -73,7 +73,10 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
             shared.cfg.blocks_when_full() && unread + PTY_READ as u64 > shared.cfg.ring_cap as u64
         };
         if full {
-            let _ = shared.cv.wait_timeout(st, TICK);
+            // Looked at under the lock the upgrade's wake takes.
+            if !shared.upgrading() {
+                let _ = shared.cv.wait_timeout(st, TICK);
+            }
             continue;
         }
         drop(st);
@@ -100,11 +103,14 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
             st.log.trim(keep);
         }
         drop(st);
-        shared.cv.notify_all();
+        shared.wake();
     }
-    shared.lock().pty_eof = true;
+    let mut st = shared.lock();
+    st.pty_eof = true;
     shared.pty_done.store(true, Ordering::SeqCst);
-    shared.cv.notify_all();
+    shared.wake_held(&st);
+    drop(st);
+    shared.wake_parked();
 }
 
 /// Record the program's exit, polled so the waiter can park for an upgrade.
@@ -135,9 +141,12 @@ pub(super) fn wait_child(shared: &Shared) {
             },
             Err(_) => (-1, false),
         };
-        shared.lock().exit = Some(exit);
+        let mut st = shared.lock();
+        st.exit = Some(exit);
         shared.waiter_done.store(true, Ordering::SeqCst);
-        shared.cv.notify_all();
+        shared.wake_held(&st);
+        drop(st);
+        shared.wake_parked();
         return;
     }
 }
@@ -161,7 +170,7 @@ pub(super) fn reap(shared: &Shared) {
             .unwrap_or(0);
         if fg != st.fg {
             st.fg = fg;
-            shared.cv.notify_all();
+            shared.wake_held(&st);
         }
         // A program held for its first owner has nothing to end: its wait is
         // the start's hold, and ending it here would spin, the pid being 0.
