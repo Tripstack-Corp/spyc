@@ -34,6 +34,7 @@ fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
     Some(dir.join(socket.file_stem()?))
 }
 
+#[track_caller]
 pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let path = path(place, socket).context("a socket without a name")?;
@@ -50,6 +51,7 @@ pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result
         .open(&path)
         .with_context(|| format!("write {}", path.display()))?;
     f.write_all(token)?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
     Ok(())
 }
 
@@ -63,13 +65,16 @@ pub(super) fn load_in(dir: &Path, socket: &Path) -> Option<Vec<u8>> {
     spyc_jar::client::read_token_file(&path_in(dir, socket)?).ok()
 }
 
+#[track_caller]
 pub(super) fn forget(place: &Place, socket: &Path) {
     forget_in(&place.tokens, socket);
 }
 
 /// [`forget`], from the tokens directory `dir`.
+#[track_caller]
 pub(super) fn forget_in(dir: &Path, socket: &Path) {
     if let Some(p) = path_in(dir, socket) {
         let _ = std::fs::remove_file(p);
+        crate::handover_fault::wrote(crate::handover_fault::Wrote::TokenForgotten);
     }
 }

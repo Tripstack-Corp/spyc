@@ -232,6 +232,7 @@ pub fn sessions_dir() -> Option<PathBuf> {
     crate::state::state_root().map(|r| r.join("sessions"))
 }
 
+#[track_caller]
 pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
     let Some(dir) = sessions_dir() else {
         return Ok(());
@@ -239,16 +240,21 @@ pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
     // Atomic write (temp + rename) so a SIGKILL mid-write can't leave a
     // truncated/corrupt `<id>.json` — the crash-sufficiency contract the P3-2
     // debounced autosave relies on (and a free win for the quit-time save).
-    save_in(&dir, manifest, crate::fs::write_atomic)
+    save_in(&dir, manifest, crate::fs::write_atomic)?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
+    Ok(())
 }
 
 /// [`save_session`], on disk before it returns, and an error with nowhere to
 /// save it: a moved project's tabs are found by this file once spyc lets
 /// their jars go (finding 6).
+#[track_caller]
 pub fn save_session_durably(manifest: &Manifest) -> std::io::Result<()> {
     let dir = sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to save the session in"))?;
-    save_in(&dir, manifest, crate::fs::write_durable)
+    save_in(&dir, manifest, crate::fs::write_durable)?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
+    Ok(())
 }
 
 fn save_in(
@@ -270,10 +276,13 @@ fn session_file_name(id: u64) -> String {
 
 /// Remove the session saved under `id`: one another spyc has taken whole
 /// (`:attach project`), now saved in that spyc's own.
+#[track_caller]
 pub fn remove_session(id: u64) -> std::io::Result<()> {
     let dir = sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to remove the session from"))?;
-    std::fs::remove_file(dir.join(session_file_name(id)))
+    std::fs::remove_file(dir.join(session_file_name(id)))?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionRemoved);
+    Ok(())
 }
 
 /// Whether a restore point is already saved under `id`.

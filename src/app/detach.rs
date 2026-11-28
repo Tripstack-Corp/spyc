@@ -151,6 +151,7 @@ impl App {
     /// dropped ([`Self::input_held_for_handover`]). When the save fails spyc
     /// stays, its tabs its own, and says why.
     pub(super) fn prepare_handover(&mut self) {
+        let _step = crate::handover_fault::step();
         let Some(name) = self.state.session_name.clone() else {
             return;
         };
@@ -193,6 +194,7 @@ impl App {
         super::landing::spawn_worker(
             results,
             move || {
+                let _step = crate::handover_fault::step();
                 let started =
                     crate::pane::jar::session::start(place, &named, handover_argv(&at), &cwd, size)
                         .map(drop)
@@ -280,6 +282,7 @@ impl App {
 
     /// The session saved again as this spyc's, after a handover that stayed.
     fn keep_session(&mut self) {
+        let _step = crate::handover_fault::step();
         if self.autosave_session() {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         }
@@ -450,6 +453,7 @@ impl App {
     /// whose spyc runs is restored as a copy. `saved` is the handover's
     /// fault point just after it (`handover_fault`).
     pub(super) fn save_released(&mut self, saved: Point) -> std::io::Result<SavedReleased> {
+        let _step = crate::handover_fault::step();
         let mut manifest = self.build_manifest();
         manifest.pid = None;
         manifest.process_started = None;
@@ -464,6 +468,12 @@ impl App {
     /// session `_saved` as released. `released` is the handover's fault
     /// point after each jar let go (`handover_fault`).
     pub(super) fn release_jars(&mut self, _saved: SavedReleased, released: Point) {
+        let _step = crate::handover_fault::step();
+        if handover_fault::probe("unmarked-write") {
+            // The run-time check's own probe (#1423): a write with no point
+            // after it, which must end a debug build here.
+            let _ = crate::state::sessions::save_session_durably(&self.build_manifest());
+        }
         for (_, tabs) in self.runtime.every_tab_set() {
             for entry in tabs.tabs() {
                 entry.pane.host.sever_jar();

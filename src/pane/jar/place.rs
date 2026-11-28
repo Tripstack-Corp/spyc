@@ -369,6 +369,10 @@ pub(super) const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_se
 /// their tokens and lock files (R32): the pane jars' and the sessions' (the
 /// 3.0 review, E7). How many.
 pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
+    debug_assert!(
+        !crate::handover_fault::in_step(),
+        "the jar sweep runs inside a step of a handover"
+    );
     let swept =
         sweep_dir(place, place.sockets(), age) + sweep_dir(place, &sessions_dir(&place.dirs), age);
     swept + sweep_session_tokens(place)
