@@ -1966,6 +1966,8 @@ mod describe;
 #[path = "jar_process/leftover.rs"]
 mod leftover;
 
+#[path = "jar_process/cleaner.rs"]
+mod cleaner;
 #[cfg(target_os = "linux")]
 #[path = "jar_process/idle.rs"]
 mod idle;
