@@ -79,6 +79,15 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
             }
             continue;
         }
+        // An exit with nothing left to read ends the output, as end-of-file
+        // would (review finding B5): on Linux a process the program left in
+        // a group of its own keeps the terminal open, and end-of-file never
+        // comes while it runs.
+        // SPYC-TRAP(jar-exit-without-eof): the exit is sent once the program
+        // is reaped and the PTY is empty, never only at end-of-file.
+        if st.exit.is_some() && !readable(&reader, Duration::ZERO) {
+            break;
+        }
         drop(st);
         if !readable(&reader, TICK) {
             continue;
@@ -238,6 +247,105 @@ fn end_program(shared: &Shared) {
     shared.lock().exit_acked = true;
 }
 
+/// Deliver an owner's `signal`, sent after the program ended, to what it
+/// left on its terminal (review finding B5): every process group of the
+/// program's session that holds the PTY's slave, so never a stranger's, even
+/// had the program's pid been taken again. Whether there was one to send it
+/// to: Linux only, as macOS revokes a terminal whose session leader has gone.
+pub(super) fn deliver_to_leftovers(shared: &Shared, signal: i32) -> bool {
+    let Some(sig) = JarSignal::from_wire(signal).map(as_signal) else {
+        return false;
+    };
+    let groups = leftover_groups(shared);
+    for group in &groups {
+        signal_group(*group, None, sig);
+    }
+    !groups.is_empty()
+}
+
+/// The process groups of the program's session holding the PTY's slave.
+#[cfg(target_os = "linux")]
+fn leftover_groups(shared: &Shared) -> Vec<Pid> {
+    let Some(session) = i32::try_from(shared.child_pid())
+        .ok()
+        .and_then(Pid::from_raw)
+    else {
+        return Vec::new();
+    };
+    let Ok(slave) = rustix::pty::ptsname(&shared.master, Vec::new()) else {
+        return Vec::new();
+    };
+    let slave = std::path::PathBuf::from(
+        <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(slave.as_bytes()),
+    );
+    let mut groups = Vec::new();
+    let Ok(procs) = std::fs::read_dir("/proc") else {
+        return groups;
+    };
+    for entry in procs.flatten() {
+        // A process's own directory, named by its pid.
+        if entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<i32>().ok())
+            .is_none()
+        {
+            continue;
+        }
+        // Read from `/proc`, never asked of the kernel by pid: `getsid` and
+        // `getpgid` answer 0 for a kernel thread, which no `Pid` can hold.
+        let Some((group, sid)) = std::fs::read_to_string(entry.path().join("stat"))
+            .ok()
+            .and_then(|stat| group_and_session(&stat))
+        else {
+            continue;
+        };
+        if sid != session.as_raw_nonzero().get() {
+            continue;
+        }
+        let holds = std::fs::read_dir(entry.path().join("fd")).is_ok_and(|fds| {
+            fds.flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|p| p == slave))
+        });
+        if holds
+            && let Some(group) = Pid::from_raw(group)
+            && !groups.contains(&group)
+        {
+            groups.push(group);
+        }
+    }
+    groups
+}
+
+/// A process's group and session from its `/proc/PID/stat` line, read after
+/// the last `)`, since its name may hold any bytes.
+#[cfg(target_os = "linux")]
+fn group_and_session(stat: &str) -> Option<(i32, i32)> {
+    let mut fields = stat.get(stat.rfind(')')? + 1..)?.split_whitespace();
+    // State, parent, group, session.
+    let group = fields.nth(2)?.parse().ok()?;
+    let session = fields.next()?.parse().ok()?;
+    Some((group, session))
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn leftover_groups(_: &Shared) -> Vec<Pid> {
+    Vec::new()
+}
+
+/// The signal a wire number names.
+const fn as_signal(which: JarSignal) -> rustix::process::Signal {
+    use rustix::process::Signal;
+    match which {
+        JarSignal::Interrupt => Signal::INT,
+        JarSignal::Terminate => Signal::TERM,
+        JarSignal::Kill => Signal::KILL,
+        JarSignal::Stop => Signal::STOP,
+        JarSignal::Continue => Signal::CONT,
+        JarSignal::Hangup => Signal::HUP,
+    }
+}
+
 /// Deliver an owner's `signal` to the program. Most go to the program's
 /// process group. An interrupt goes to the PTY's foreground process group,
 /// as the terminal's own `^C` would: a job the program's shell runs apart,
@@ -246,18 +354,10 @@ fn end_program(shared: &Shared) {
 /// foreground group is read from the PTY, which only this jar holds, so it
 /// is always one of the program's session, never a stranger's.
 pub(super) fn deliver(shared: &Shared, signal: i32) {
-    use rustix::process::Signal;
     let Some(which) = JarSignal::from_wire(signal) else {
         return;
     };
-    let sig = match which {
-        JarSignal::Interrupt => Signal::INT,
-        JarSignal::Terminate => Signal::TERM,
-        JarSignal::Kill => Signal::KILL,
-        JarSignal::Stop => Signal::STOP,
-        JarSignal::Continue => Signal::CONT,
-        JarSignal::Hangup => Signal::HUP,
-    };
+    let sig = as_signal(which);
     let program = i32::try_from(shared.child_pid())
         .ok()
         .and_then(Pid::from_raw);
@@ -284,5 +384,27 @@ fn signal_group(group: Pid, program: Option<Pid>, sig: rustix::process::Signal) 
     let sent = rustix::process::kill_process_group(group, sig);
     if sent == Err(rustix::io::Errno::SRCH) && Some(group) == program {
         let _ = rustix::process::kill_process(group, sig);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::group_and_session;
+
+    /// A process's group and session come from its `stat` line, a kernel
+    /// thread's 0s with them, never from a `getsid` whose 0 no `Pid` holds
+    /// (a debug build panicked on one; CI's Linux runners list kernel
+    /// threads in `/proc`). A name with spaces and parentheses is read past.
+    #[test]
+    fn a_stat_line_gives_its_group_and_session() {
+        assert_eq!(
+            group_and_session("2 (kthreadd) S 0 0 0 0 -1 2129984 0 0"),
+            Some((0, 0))
+        );
+        assert_eq!(
+            group_and_session("4242 (a (b) c) S 1 4242 4200 34816 4242 4194560"),
+            Some((4242, 4200))
+        );
+        assert_eq!(group_and_session("4242 (no end"), None);
     }
 }
