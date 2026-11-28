@@ -2,7 +2,9 @@
 //! cooking grace, its overlay opens on [`crate::ui::loader`]'s pepper and the
 //! build's progress, redrawn each frame of the cooking clock, and the built
 //! view later takes the same overlay. Closing the loader cancels the build:
-//! the worker stops at its next file.
+//! the worker stops at its next file while highlighting; reading the changes
+//! or a blame, which has no stop of its own, it finishes, and nothing more is
+//! built.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
