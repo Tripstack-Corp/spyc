@@ -211,6 +211,43 @@ fn spyc_waits_at_a_pause_until_let_go() {
     spyc.wait_drawn();
 }
 
+/// G8i: keys typed while spyc starts, its terminal already taken (here, while
+/// it stands at `app.new`), reach it. `:q` and Enter typed then quit it;
+/// were they lost, a `?` typed after its first frame would open the help
+/// while it ran on.
+#[test]
+#[ignore = "red until G8i (#1448), fix/startup-keys-1448"]
+fn keys_typed_while_spyc_starts_reach_it() {
+    let (_dir, root) = scratch();
+    let fifo = fifo_in(&root);
+    let pause = format!("{APP_NEW}:{}", fifo.display());
+    let mut spyc = Spyc::start_with(&root, &[("SPYC_PAUSE_AT", &pause)]);
+    let gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+    spyc.type_keys(b":q\r");
+    drop(gate);
+    let until = Instant::now() + WAIT;
+    let mut asked_help = false;
+    loop {
+        if spyc.child.try_wait().unwrap().is_some() {
+            return;
+        }
+        assert!(
+            !spyc.text().contains("Key tiers"),
+            "keys typed while spyc started were lost: it ran on, and showed the help"
+        );
+        if !asked_help && spyc.text().matches("\x1b[?2026l").count() > 1 {
+            spyc.type_keys(b"?");
+            asked_help = true;
+        }
+        assert!(
+            Instant::now() < until,
+            "neither quit nor showed the help: {:?}",
+            spyc.text()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// The point `App::new` waits at.
 const APP_NEW: &str = "app.new";
 
