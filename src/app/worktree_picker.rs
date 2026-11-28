@@ -163,8 +163,14 @@ impl App {
         let Some(found) = landed.into_iter().find(|read| read.seq == latest) else {
             return false;
         };
-        if found.project != self.state.active || found.dir != self.state.cur().listing.dir {
+        // Another project's `W l`: its column isn't in view to say anything.
+        if found.project != self.state.active {
             return false;
+        }
+        if found.dir != self.state.cur().listing.dir {
+            self.state
+                .flash_info("W l: the column moved while its worktrees were read; press W l again");
+            return true;
         }
         let Some(rows) = found.rows else {
             self.state
@@ -203,7 +209,6 @@ mod tests {
     /// picker isn't opened for a place the user has left, and the user is
     /// told, never left with nothing.
     #[test]
-    #[ignore = "red until G8q (#1448), fix/worktree-list-moved-1448"]
     fn rows_for_a_column_that_moved_say_so() {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(&tmp.path().join("state"), || {
