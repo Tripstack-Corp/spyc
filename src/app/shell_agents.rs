@@ -42,6 +42,15 @@ fn look(pane: &crate::pane::Pane, running: Option<RunningAgent>) -> (Seen, bool)
     (seen, alive)
 }
 
+/// Whether a job is in front of the tab's shell: the shell is its own group's
+/// leader, so a foreground group other than its pid is a job it runs.
+fn job_in_front(pane: &crate::pane::Pane) -> bool {
+    matches!(
+        (pane.process_id(), pane.foreground_pgrp()),
+        (Some(shell), Some(fg)) if fg != shell
+    )
+}
+
 /// Everything a tab learned about an agent that has gone or been replaced: its
 /// reports and scrape, its activity, and its session. None of it describes
 /// the next one.
@@ -76,12 +85,24 @@ impl App {
     pub(crate) fn settle_shell_agents(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
         let mut changes = Vec::new();
         let mut next: Option<Instant> = None;
+        let mut program_ended = false;
         for (project, tabs) in self.runtime.every_tab_set_mut() {
             for (idx, entry) in tabs.tabs_mut().iter_mut().enumerate() {
                 match entry.info.fg_check_due {
                     Some(due) if due <= now => {
                         entry.info.fg_check_due = None;
                         entry.info.fg_checked_at = Some(now);
+                        let job = job_in_front(&entry.pane);
+                        if entry.info.fg_job && !job {
+                            // No shell here marks its prompt (OSC 133): the
+                            // shell back in front is the prompt's mark.
+                            entry
+                                .info
+                                .program
+                                .apply(&crate::pane::engine::ProgramEvent::PromptStart);
+                            program_ended = true;
+                        }
+                        entry.info.fg_job = job;
                         let (seen, alive) = look(&entry.pane, entry.info.running);
                         changes.push((project, idx, transition(entry.info.running, seen, alive)));
                     }
@@ -94,7 +115,7 @@ impl App {
             Some(at) => ctx.scheduler.arm(Deadline::ShellAgentLook, at),
             None => ctx.scheduler.disarm(Deadline::ShellAgentLook),
         }
-        let mut changed = false;
+        let mut changed = program_ended;
         for (project, idx, change) in changes {
             changed |= self
                 .land_in(project, |app| app.apply_shell_agent_change(idx, change))
