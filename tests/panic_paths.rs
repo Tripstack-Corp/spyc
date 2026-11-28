@@ -216,7 +216,6 @@ fn spyc_waits_at_a_pause_until_let_go() {
 /// were they lost, a `?` typed after its first frame would open the help
 /// while it ran on.
 #[test]
-#[ignore = "red until G8i (#1448), fix/startup-keys-1448"]
 fn keys_typed_while_spyc_starts_reach_it() {
     let (_dir, root) = scratch();
     let fifo = fifo_in(&root);

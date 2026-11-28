@@ -528,18 +528,21 @@ pub fn run() -> Result<()> {
         &std::env::current_dir().unwrap_or_default(),
     );
     let (mut terminal, own_jar, probe) = take_terminal()?;
+    // Detect the terminal's graphics protocol (Kitty/iTerm2/Sixel/halfblocks +
+    // font cell size) for inline diagram rendering here, before the input
+    // reader spawns, because the probe reads the terminal's replies from stdin
+    // (the #444 no-live-cursor-read rule), and before `App::new`: the probe
+    // drops what comes before its replies, and keys typed while the app is
+    // built (a slow `-r` restore) are the input reader's. Best-effort.
+    let picker = probe.then(detect_image_picker);
     let stderr_log = stderr_capture::start();
     spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::AppNew);
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
     app.queue_startup_commands(cli.cmd);
-    // Detect the terminal's graphics protocol (Kitty/iTerm2/Sixel/halfblocks +
-    // font cell size) for inline diagram rendering — ONCE, here, before the
-    // input reader spawns, because the probe reads the terminal's replies from
-    // stdin (the #444 no-live-cursor-read rule). Best-effort.
-    if probe {
-        app.set_picker(detect_image_picker());
+    if let Some(picker) = picker {
+        app.set_picker(picker);
     }
     app.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
     app.set_own_jar(own_jar);
