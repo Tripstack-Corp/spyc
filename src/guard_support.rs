@@ -278,6 +278,77 @@ mod tests {
         );
     }
 
+    /// Braces, and the attribute, inside a string, a char, a raw string or a
+    /// comment are text, not code: a `"}"` in a test module doesn't end it
+    /// (slice S's false hits, `src/app/tasks.rs`), and a `"{"` doesn't swallow
+    /// the production code after it (#1462).
+    #[test]
+    #[ignore = "red until #1462 and fix/production-half-literals-1462"]
+    fn braces_and_the_attribute_in_literals_and_comments_are_not_code() {
+        for (what, inside) in [
+            ("a string", "let s = \"}\";"),
+            ("a string", "let s = \"{\";"),
+            ("an escaped quote", "let s = \"\\\" }\";"),
+            ("a char", "let c = '}';"),
+            ("a char", "let c = '{';"),
+            ("a raw string", "let s = r#\"} \" {{\"#;"),
+            ("a line comment", "// }"),
+            ("a block comment", "/* { /* } */ */"),
+        ] {
+            let src = format!(
+                "fn before() {{ BEFORE }}\n\
+                 #[cfg(test)]\n\
+                 mod tests {{\n\
+                 \x20   fn fixture<'a>(x: &'a str) {{\n\
+                 \x20       {inside}\n\
+                 \x20       FIXTURE_ONLY\n\
+                 \x20   }}\n\
+                 }}\n\
+                 fn after() {{ {inside} AFTER }}\n"
+            );
+            let prod = production_half(&src);
+            assert!(
+                prod.contains("BEFORE") && prod.contains("AFTER"),
+                "{what}: production after the test module was swallowed:\n{prod}"
+            );
+            assert!(
+                !prod.contains("FIXTURE_ONLY"),
+                "{what}: the test module ended early:\n{prod}"
+            );
+        }
+        // Production after a file's trailing test module is still read (slice
+        // P: a `Duration` constant there went unchecked).
+        let src = concat!(
+            "fn before() {}\n",
+            "#[cfg(test)]\n",
+            "mod tests {\n",
+            "    #[test]\n",
+            "    fn t() { assert!(true); }\n",
+            "}\n",
+            "\n",
+            "const AFTER_THE_TESTS: Duration = Duration::from_secs(5);\n",
+        );
+        assert!(
+            production_half(src).contains("AFTER_THE_TESTS"),
+            "production after the trailing test module was dropped"
+        );
+        // An attribute starting a line of a string or a comment guards nothing.
+        let src = concat!(
+            "const DOC: &str = \"\n",
+            "#[cfg(test)]\n",
+            "mod tests { OFFENDER }\";\n",
+            "/*\n",
+            "#[cfg(test)]\n",
+            "mod tests { OTHER }\n",
+            "*/\n",
+        );
+        let prod = production_half(src);
+        assert!(
+            prod.contains("OFFENDER") && prod.contains("OTHER"),
+            "an attribute inside a literal or a comment dropped code:\n{prod}"
+        );
+    }
+
     /// A guard reads what the repo holds: a committed file and a staged new
     /// one, never an untracked file a tool left in the checkout.
     #[test]
