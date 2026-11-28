@@ -379,6 +379,29 @@ mod tests {
         })
     }
 
+    /// A log that already held lines when this run's stderr was pointed at
+    /// it (the earlier image's, after `:upgrade`): `⚠N` counts only what
+    /// this run wrote, and `:stderr` shows only that.
+    #[test]
+    #[ignore = "red until G8f (#1448), fix/stderr-log-upgrade-1448"]
+    fn lines_from_before_this_run_are_not_this_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let path = tmp.path().join("4243.log");
+            std::fs::write(&path, "the earlier image\n").unwrap();
+            app.set_stderr_log(Some(path.clone()));
+            let (tx, wakes) = std::sync::mpsc::channel();
+            app.follow_stderr_log(tx);
+            append(&path, "this run\n");
+            drain_until(&mut app, &wakes, |app| app.state.stderr.unread() > 0);
+            assert_eq!(app.state.stderr.unread(), 1, "a line from before counted");
+            app.dispatch_command("stderr");
+            let shown = pager_text(&app).expect("the :stderr pager");
+            assert!(!shown.contains("the earlier image"), "{shown}");
+        });
+    }
+
     /// The whole path the feature promises, through the real watch: output
     /// raises `⚠N`, `:stderr` shows it and clears the mark, more output lands
     /// in the open pager without raising it, and output after closing raises
