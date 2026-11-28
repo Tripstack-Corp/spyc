@@ -167,6 +167,12 @@ struct Cli {
     #[arg(long, hide = true, value_name = "PID")]
     handed_over_by: Option<u32>,
 
+    /// This spyc is the image `:upgrade` `exec`'d in place: its stderr log
+    /// goes on after the earlier image's. Given by the upgrade; not for direct
+    /// use.
+    #[arg(long, hide = true)]
+    upgraded_in_place: bool,
+
     /// Print a fully-commented default `.spycrc.toml` to stdout and exit.
     /// Pipe to a file to bootstrap your config:
     ///   spyc --print-config > ~/.spycrc.toml
@@ -522,7 +528,7 @@ pub fn run() -> Result<()> {
         &std::env::current_dir().unwrap_or_default(),
     );
     let (mut terminal, own_jar, probe) = take_terminal()?;
-    let stderr_log = stderr_capture::start();
+    let stderr_log = stderr_capture::start(cli.upgraded_in_place);
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
