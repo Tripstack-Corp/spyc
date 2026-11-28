@@ -211,6 +211,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "reads a pane's output for `J`",
     ),
     (
+        "src/app/pager_handler/pager_action.rs",
+        "kill_capture",
+        false,
+        "kills a capture's process and waits for it off the loop: it writes nothing",
+    ),
+    (
         "src/app/pager_stream.rs",
         "spawn_pager_stream",
         false,
