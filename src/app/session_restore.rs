@@ -381,10 +381,11 @@ impl App {
                 match self.state.chdir_side(Side::Left, dir) {
                     Ok(()) => {
                         self.state.set_start_dir(&start_dir);
+                        let at = &self.state.col(Side::Left).listing.dir;
                         if let Some(saved) = project
                             .left_column
                             .as_ref()
-                            .filter(|_| project.left_cwd.as_deref() == Some(dir))
+                            .filter(|_| saved_here(project.left_cwd.as_deref(), at))
                         {
                             self.state.restore_column(Side::Left, saved);
                         }
@@ -665,7 +666,7 @@ impl App {
             if let Some(saved) = sv.right_column.as_ref().filter(|_| {
                 self.state
                     .get_col(Side::Right)
-                    .is_some_and(|c| c.listing.dir == *right_cwd)
+                    .is_some_and(|c| saved_here(Some(right_cwd), &c.listing.dir))
             }) {
                 self.state.restore_column(Side::Right, saved);
             }
@@ -739,6 +740,15 @@ fn landings(project: &SavedProject) -> impl Iterator<Item = &std::path::Path> {
 
 /// Whether column `a` has somewhere to land: one of its [`landings`] is a
 /// directory, or a place inside an archive.
+/// Whether a column that lands in `at` (a listing's directory, already
+/// canonical) is where it was saved at `saved`, a path the session file may
+/// write another way: a link, `.` or `..`.
+fn saved_here(saved: Option<&std::path::Path>, at: &std::path::Path) -> bool {
+    saved
+        .and_then(|path| std::fs::canonicalize(path).ok())
+        .is_some_and(|path| path == at)
+}
+
 fn has_a_place(project: &SavedProject) -> bool {
     landings(project).any(|dir| dir.is_dir() || super::archive::archive_ancestor_of(dir).is_some())
 }
