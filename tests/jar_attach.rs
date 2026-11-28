@@ -732,3 +732,90 @@ fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed(
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// What a PTY showed, the shell on it (to wait on) and its keys.
+type Panicking = (
+    Arc<Mutex<Vec<u8>>>,
+    Box<dyn portable_pty::Child + Send + Sync>,
+    Box<dyn Write + Send>,
+);
+
+/// `spyc-jar attach` on a PTY of the test's own, with `SPYC_PANIC_AT=point`
+/// (`spyc_jar::panic_at`), run through `sh -c script` with the binary as
+/// `$0`, the socket `$1` and the token file `$2`. What the PTY showed, the
+/// shell (to wait on) and its keys.
+fn attached_panicking(jar: &Jar, point: &str, script: &str) -> Panicking {
+    let token_file = jar.dir.path().join("token");
+    std::fs::write(&token_file, TOKEN).unwrap();
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+    let keys = pair.master.take_writer().unwrap();
+    let mut cmd = CommandBuilder::new("/bin/sh");
+    cmd.args(["-c", script, env!("CARGO_BIN_EXE_spyc-jar")]);
+    cmd.arg(&jar.socket);
+    cmd.arg(&token_file);
+    cmd.env("SPYC_PANIC_AT", point);
+    let child = pair.slave.spawn_command(cmd).unwrap();
+    drop(pair.slave);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    {
+        let seen = Arc::clone(&seen);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        std::thread::spawn(move || {
+            let _master = pair.master;
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                seen.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
+    }
+    (seen, child, keys)
+}
+
+fn wait_for(
+    seen: &Arc<Mutex<Vec<u8>>>,
+    needle: &str,
+    keys: &mut Box<dyn Write + Send>,
+    typing: Option<&[u8]>,
+) {
+    let shown = || String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+    let until = Instant::now() + WAIT;
+    while !shown().contains(needle) {
+        assert!(
+            Instant::now() < until,
+            "never shown: {needle}; the terminal showed: {}",
+            shown()
+        );
+        if let Some(keys_to_type) = typing {
+            let _ = keys.write_all(keys_to_type).and_then(|()| keys.flush());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The seam (`SPYC_PANIC_AT`, a debug build's) panics the attach client at
+/// the point it names: `attach.relay` before it relays anything, and
+/// `attach.output` as the program's first output reaches the terminal.
+#[test]
+fn the_attach_client_panics_where_it_is_asked() {
+    let jar = Jar::start();
+    let (seen, mut child, mut keys) =
+        attached_panicking(&jar, "attach.relay", r#""$0" attach "$1" "$2""#);
+    wait_for(&seen, "a panic at attach.relay", &mut keys, None);
+    let _ = child.kill();
+
+    let jar = Jar::start();
+    let (seen, mut child, mut keys) =
+        attached_panicking(&jar, "attach.output", r#""$0" attach "$1" "$2""#);
+    wait_for(&seen, "a panic at attach.output", &mut keys, Some(b"x\r"));
+    let _ = child.kill();
+}
