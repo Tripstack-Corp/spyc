@@ -321,3 +321,65 @@ fn no_value_reaches_the_event_log() {
         assert!(!text.contains("hush"), "a value reached the log:\n{text}");
     });
 }
+
+/// Type `text` and Enter, each character a key, as the user does.
+fn type_line(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
+            .unwrap();
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .unwrap();
+}
+
+/// Every prompt history of `dir`'s state, as one text.
+fn histories(dir: &Path) -> String {
+    [
+        "harness_h",
+        "harness_ph",
+        "harness_pch",
+        "harness_jh",
+        "harness_prh",
+        "harness_ch",
+    ]
+    .iter()
+    .map(|name| std::fs::read_to_string(dir.join("state").join(name)).unwrap_or_default())
+    .collect()
+}
+
+/// A `:setenv` typed on the `:` line is kept in that line's history by
+/// its name, so Up still finds it, and its value is in no file.
+#[test]
+#[ignore = "red until G3 (#1434), fix/setenv-log-1434"]
+fn the_command_history_keeps_a_setenv_without_its_value() {
+    with_dir(|app, dir| {
+        type_line(app, ":setenv SPYC_SETENV_HIST_CMD=hush-cmd");
+        assert_eq!(seen_by_a_tab(app, dir, "SPYC_SETENV_HIST_CMD"), "hush-cmd");
+        let kept = histories(dir);
+        assert!(kept.contains("setenv SPYC_SETENV_HIST_CMD="), "{kept:?}");
+        assert!(
+            !kept.contains("hush"),
+            "a value reached a history: {kept:?}"
+        );
+    });
+}
+
+/// What is typed at a bare `:setenv`'s prompt is kept in no history: the
+/// prompt has no line editor, so nothing records it.
+#[test]
+fn a_bare_setenvs_answer_is_kept_in_no_history() {
+    with_dir(|app, dir| {
+        type_line(app, ":setenv");
+        assert!(matches!(app.state.mode, Mode::Prompting(_)), "no prompt");
+        type_line(app, "SPYC_SETENV_HIST_BARE=hush-bare");
+        assert_eq!(
+            seen_by_a_tab(app, dir, "SPYC_SETENV_HIST_BARE"),
+            "hush-bare"
+        );
+        let kept = histories(dir);
+        assert!(
+            !kept.contains("hush"),
+            "a value reached a history: {kept:?}"
+        );
+    });
+}
