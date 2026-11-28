@@ -617,7 +617,6 @@ fn a_panicking_attach_client_gives_the_terminal_back() {
 /// G8c: the attach client's output thread panicking ends the client, saying
 /// why, rather than leaving it waiting with nothing on the screen.
 #[test]
-#[ignore = "red until G8c (#1448), fix/attach-output-dies-1448"]
 fn an_attach_client_whose_output_relay_dies_ends_and_says_why() {
     let jar = Jar::start();
     let script = r#""$0" attach "$1" "$2"; echo "CLIENT-ENDED:$?""#;
