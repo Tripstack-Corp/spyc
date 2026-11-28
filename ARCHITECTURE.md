@@ -1331,6 +1331,19 @@ setting alike: nothing decides what a build does by its version
   file, not its name, and a client meanwhile finds no file, which says
   nothing. A debug build's pause point `lock-remade` lets
   `a_lock_file_made_again_is_never_seen_unlocked` read it there.
+<!-- SPYC-TRAP: jar-files-stay-fresh -->
+- **A jar keeps its files from looking old** (round 2 of slice J's
+  refuter, R2-1). A jar's socket and lock file are never written once made,
+  and a cleaner removes files untouched for days: macOS's `dirhelper`
+  empties `$TMPDIR` of files older than three days, at boot and daily, and
+  `systemd-tmpfiles` does so in `/tmp` after ten. It took both at once, and
+  until the jar's next socket check (once a minute since #1425) a spyc that
+  looked found no socket and no lock, read the jar as gone, and started the
+  tab's program again beside it. So each socket check sets both files'
+  access and change times to now (`lock::freshen`); making them again stays
+  the check's answer to anything else that deletes them.
+  `a_jar_keeps_its_files_from_looking_old_to_a_cleaner` back-dates both
+  between the pause points `socket-check` and `socket-checked`.
 <!-- SPYC-TRAP: jar-accepts-with-room -->
 - **A jar accepts only with a descriptor to spare** (issue #1338, slice T's
   diagnosis). At its descriptors' limit, macOS's `accept` takes the queued
@@ -1414,8 +1427,10 @@ setting alike: nothing decides what a build does by its version
   reaping, counted as parked meanwhile, and reaps only when no upgrade
   runs. What keeps a timeout is a deadline it can name: an owner's lease, a
   lookup's question, the reaper's linger, and the acceptor's look at
-  its socket's path, once a minute (a cleaner of `$TMPDIR` works in days;
-  a debug build's `SPYC_JAR_SOCKET_CHECK_MS` brings it sooner for a test).
+  its socket's path, once a minute (a cleaner of `$TMPDIR` works in days,
+  and the check keeps the jar's files fresh for it, SPYC-TRAP
+  `jar-files-stay-fresh`; a debug build's `SPYC_JAR_SOCKET_CHECK_MS`
+  brings it sooner for a test).
   `tests/jar_process/idle.rs` reads each thread's system call from
   `/proc` on Linux.
 - **Every jar starts from spyc's store of jar binaries** (decision L,

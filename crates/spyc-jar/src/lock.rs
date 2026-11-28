@@ -162,6 +162,30 @@ pub(crate) fn cross_exec(cross: bool) {
     }
 }
 
+/// Set the times of the jar's socket and lock file to now. Neither is
+/// written once made, and a cleaner removes what has gone untouched for days
+/// (macOS's `dirhelper` in `$TMPDIR`, three days; `systemd-tmpfiles` in
+/// `/tmp`, ten): gone together, they would let a spyc start the program
+/// again beside this jar before its next check put them back (R2-1). A link
+/// at either path is not followed.
+// SPYC-TRAP(jar-files-stay-fresh): each socket check sets both files' times;
+// a cleaner that found them old would remove both, and the tab's program
+// could be started twice.
+pub(crate) fn freshen(socket: &Path) {
+    use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_NOW};
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: UTIME_NOW,
+    };
+    let times = Timestamps {
+        last_access: now,
+        last_modification: now,
+    };
+    for path in [socket.to_path_buf(), path(socket)] {
+        let _ = rustix::fs::utimensat(CWD, &path, &times, AtFlags::SYMLINK_NOFOLLOW);
+    }
+}
+
 /// Remove the lock file of a jar that is ending.
 pub(crate) fn forget(socket: &Path) {
     let _ = std::fs::remove_file(path(socket));
