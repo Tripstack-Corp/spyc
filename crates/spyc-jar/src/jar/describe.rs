@@ -15,14 +15,15 @@ pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
         ("id", id),
         ("instance", format!("{:016x}", shared.cfg.instance)),
         ("created", shared.cfg.created.to_string()),
-        (
-            "jar",
+        ("jar", {
+            // About to ask the file system.
+            crate::pause::at("describe-reads");
             format!(
                 "{} {}",
                 crate::PACKAGE_VERSION,
                 std::env::current_exe().map_or_else(|_| String::new(), |p| p.display().to_string())
-            ),
-        ),
+            )
+        }),
         (
             "build",
             crate::store::build_of(
