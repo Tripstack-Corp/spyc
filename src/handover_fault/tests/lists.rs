@@ -391,6 +391,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "ends a closed tab's program through its jar; a jar a handover let go is severed first, so it ends nothing of the session's",
     ),
     (
+        "src/pane/native_pty.rs",
+        "pin_running_image",
+        false,
+        "makes spyc's pin at its start: a copy of its own image, in its cache",
+    ),
+    (
         "src/pane/pty_host.rs",
         "running",
         false,
