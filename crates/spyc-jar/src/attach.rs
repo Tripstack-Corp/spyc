@@ -206,6 +206,9 @@ fn relay_output(
     ended: mpsc::Sender<Ended>,
 ) -> anyhow::Result<()> {
     crate::threads::start("attach-output", move || {
+        // A panic here would otherwise leave the relay waiting on an end no
+        // one sends, the screen still: the relay hears that it stopped.
+        let mut told = Told(Some(ended));
         let mut out = std::io::stdout();
         let end = loop {
             match rx.recv(ATTACH_PING) {
@@ -227,10 +230,28 @@ fn relay_output(
                 Err(_) => break Ended::Lost(n),
             }
         };
-        let _ = ended.send(end);
+        told.tell(end);
     })
     .context("a thread for the program's output")?;
     Ok(())
+}
+
+/// How the output relay's end reaches the relay: told once, or, if the
+/// thread unwinds first, that it stopped.
+struct Told(Option<mpsc::Sender<Ended>>);
+
+impl Told {
+    fn tell(&mut self, end: Ended) {
+        if let Some(ended) = self.0.take() {
+            let _ = ended.send(end);
+        }
+    }
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        self.tell(Ended::Leave("the output relay stopped"));
+    }
 }
 
 /// Input to the program; `^\` detaches. Keys typed between connections
