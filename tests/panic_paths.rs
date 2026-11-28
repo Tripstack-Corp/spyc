@@ -157,7 +157,6 @@ fn the_input_reader_panics_where_it_is_asked() {
 /// G8d: a panic in the input reader ends the TUI, and leaves a crash report
 /// as any panic that ends the TUI does.
 #[test]
-#[ignore = "red until G8d (#1448), fix/input-reader-crash-report-1448"]
 fn an_input_reader_panic_leaves_a_crash_report() {
     let (_dir, root) = scratch();
     let mut spyc = Spyc::start(&root, "tui.input");
