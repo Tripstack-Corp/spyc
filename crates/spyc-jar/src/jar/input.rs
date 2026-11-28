@@ -91,6 +91,7 @@ pub(super) fn feed_pty(shared: &Shared, mut pty: File) {
                 inbox.dropped,
             )
         };
+        crate::threads::panic_if_asked("jar-input");
         if !ready(&pty, rustix::event::PollFlags::OUT, TICK) {
             continue;
         }

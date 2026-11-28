@@ -9,7 +9,8 @@
 //!
 //! A debug build refuses, once each, the threads named in
 //! `SPYC_JAR_THREAD_FAULT` (comma-separated), so a test can refuse one where
-//! no limit reaches it; a release build has no such hook.
+//! no limit reaches it, and panics the one `SPYC_JAR_PANIC` names where it
+//! calls [`panic_if_asked`]; a release build has no such hooks.
 
 use std::io;
 use std::thread::JoinHandle;
@@ -49,3 +50,17 @@ fn fault(name: &'static str) -> io::Result<()> {
 const fn fault(_: &'static str) -> io::Result<()> {
     Ok(())
 }
+
+/// A debug build's thread `name` panics here when `SPYC_JAR_PANIC` names
+/// it, so a test can see what a jar does with a thread that dies; a release
+/// build has no such hook.
+#[cfg(debug_assertions)]
+pub fn panic_if_asked(name: &'static str) {
+    assert!(
+        std::env::var("SPYC_JAR_PANIC").as_deref() != Ok(name),
+        "a panic in {name}, as SPYC_JAR_PANIC asks"
+    );
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn panic_if_asked(_: &'static str) {}
