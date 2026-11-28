@@ -141,7 +141,52 @@ impl crossterm::Command for DisableWheelReporting {
 /// things that change this state run outside `App` and cannot reach its fields:
 /// [`restore_terminal`] and the **panic hook**, which restores the terminal when
 /// a panic on the UI thread ends the TUI ([`panic_ends_the_tui`]).
+///
+/// Every reader and writer runs on the UI thread: the writers take the `Tui`
+/// the UI thread owns, the panic hook writes only for a panic on that thread,
+/// and the readers are `App`'s. So a test build gives each thread its own
+/// (libtest runs each test on a thread of its own), and one test driving the
+/// loop can't turn another's capture off (#1460). Reached only through
+/// [`record_mouse_capture`] and [`mouse_capture_is_on`], which a debug build
+/// checks are called from one thread.
+#[cfg(not(test))]
 static MOUSE_CAPTURE_ON: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static MOUSE_CAPTURE_ON: AtomicBool = const { AtomicBool::new(false) };
+}
+
+/// Record whether the terminal is in mouse reporting.
+#[cfg(not(test))]
+fn record_mouse_capture(on: bool) {
+    on_the_flags_thread();
+    MOUSE_CAPTURE_ON.store(on, Ordering::Relaxed);
+}
+
+/// In a debug build, that the flag is reached from one thread only, the one
+/// that reached it first (the UI thread): the test build's per-thread flag
+/// rests on it, and a debug `spyc` the integration tests run fails on a
+/// reader or writer anywhere else. A release build checks nothing.
+#[cfg(not(test))]
+fn on_the_flags_thread() {
+    #[cfg(debug_assertions)]
+    {
+        static FIRST: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+        let here = std::thread::current().id();
+        assert_eq!(
+            *FIRST.get_or_init(|| here),
+            here,
+            "the mouse-capture flag reached off the thread that first reached it"
+        );
+    }
+}
+
+/// Record whether this test's terminal is in mouse reporting.
+#[cfg(test)]
+fn record_mouse_capture(on: bool) {
+    MOUSE_CAPTURE_ON.with(|c| c.store(on, Ordering::Relaxed));
+}
 
 /// Whether the real terminal replied to the kitty keyboard-enhancement query
 /// `setup_terminal` makes once at startup. Cached so `suspend_tui`/`resume_tui`
@@ -151,8 +196,16 @@ static KEYBOARD_ENHANCEMENT_SUPPORTED: AtomicBool = AtomicBool::new(false);
 
 /// Read the terminal's actual mouse-reporting state. The `settle_mouse_mode`
 /// reconcile compares this against what the user asked for.
+#[cfg(not(test))]
 pub fn mouse_capture_is_on() -> bool {
+    on_the_flags_thread();
     MOUSE_CAPTURE_ON.load(Ordering::Relaxed)
+}
+
+/// This test's terminal's mouse-reporting state.
+#[cfg(test)]
+pub fn mouse_capture_is_on() -> bool {
+    MOUSE_CAPTURE_ON.with(|c| c.load(Ordering::Relaxed))
 }
 
 /// Whether the terminal took the kitty keyboard flag at startup, so a
@@ -167,13 +220,16 @@ pub fn keyboard_enhancement_supported() -> bool {
 /// of which a test can drive (they need a real `Tui`).
 #[cfg(test)]
 pub fn set_mouse_capture_for_test(on: bool) {
-    MOUSE_CAPTURE_ON.store(on, Ordering::Relaxed);
+    record_mouse_capture(on);
 }
 
-/// Serialize the tests that drive [`MOUSE_CAPTURE_ON`].
+/// Serialize the tests that drive the mouse. [`MOUSE_CAPTURE_ON`] is each
+/// test's own in a test build; the terminal's other flags those tests reach
+/// (`KEYBOARD_ENHANCEMENT_SUPPORTED`, `KEY_EVENT_TYPES_ON`) are
+/// process-wide.
 ///
-/// It's process-global and `cargo test` runs tests on parallel threads, so
-/// without this they clobber each other's setup — an intermittent failure that
+/// `cargo test` runs tests on parallel threads, so without this they
+/// clobber each other's setup — an intermittent failure that
 /// depends on scheduling, which is the worst kind to chase (see the CI-only gix
 /// index-lock flake for the same lesson). Recovers from a poisoned lock so one
 /// failing test doesn't cascade into every other test in the group.
@@ -450,7 +506,7 @@ fn stash_restore() {
 /// mode again (`reattach`).
 pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
     use std::io::Write as _;
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     let out = terminal.backend_mut();
     out.write_all(terminal_restore_seq().as_bytes())?;
@@ -512,7 +568,7 @@ fn crossterm_tty() -> io::Result<std::os::fd::OwnedFd> {
 pub fn continued(terminal: &mut Tui) -> Result<()> {
     disable_raw_mode()?;
     enable_raw_mode()?;
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     let _ = execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags);
     execute!(
@@ -543,7 +599,7 @@ pub fn continued(terminal: &mut Tui) -> Result<()> {
 /// both probes read the terminal's replies. The image protocol it found is
 /// returned, `None` when its probe couldn't be written.
 pub fn reattach(terminal: &mut Tui) -> Result<Option<ratatui_image::picker::Picker>> {
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     enable_raw_mode()?;
     execute!(
@@ -575,7 +631,7 @@ pub fn restore_terminal(terminal: &mut Tui) -> Result<()> {
     let out = terminal.backend_mut();
     out.write_all(terminal_restore_seq().as_bytes())?;
     out.flush()?;
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     terminal.show_cursor()?;
     Ok(())
@@ -609,7 +665,7 @@ pub fn restore_on_panic() {
     let _ = out.write_all(terminal_restore_seq().as_bytes());
     let _ = out.flush();
     // The flags follow the terminal, as `restore_terminal`'s do.
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
 }
 
@@ -631,7 +687,7 @@ pub fn set_mouse_capture(terminal: &mut Tui, capture: bool) -> Result<()> {
     // Record only on success: a failed write leaves the terminal in its previous
     // mode, and claiming otherwise is what makes the reconcile go quiet on a
     // state it never reached.
-    MOUSE_CAPTURE_ON.store(capture, Ordering::Relaxed);
+    record_mouse_capture(capture);
     Ok(())
 }
 
@@ -705,7 +761,7 @@ pub fn suspend_tui(terminal: &mut Tui) -> Result<()> {
     )?;
     // The child owns the mouse now. Clearing this is what makes
     // `settle_mouse_mode` reclaim it on the next iteration after we resume.
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     terminal.show_cursor()?;
     Ok(())
 }
@@ -1358,7 +1414,6 @@ mod capture_per_test_tests {
     /// capture reads off (#1460: the HUD double-click test, its capture turned
     /// off by a test that ran the loop without the lock).
     #[test]
-    #[ignore = "red until #1460 and fix/mouse-capture-per-test-1460"]
     fn another_tests_mouse_capture_never_reaches_this_one() {
         let _lock = crate::mouse_test_lock();
         set_mouse_capture_for_test(true);
@@ -1505,7 +1560,6 @@ mod capture_per_test_tests {
     /// Fails closed: it must read the code, find the two definitions, and find
     /// both helpers' accesses.
     #[test]
-    #[ignore = "red until #1460 and fix/mouse-capture-per-test-1460"]
     fn the_capture_flag_is_reached_only_through_its_helpers() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut dirs = vec![root.join("src")];
