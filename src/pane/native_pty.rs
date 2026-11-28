@@ -279,11 +279,31 @@ fn helper() -> anyhow::Result<PathBuf> {
     std::env::current_exe().context("spyc's own binary")
 }
 
+/// Test-only: as if spyc had started from `exe`, with `runtime` its runtime
+/// directory. Set in a process of its own: every start in the process uses it.
+#[cfg(test)]
+static STARTED_FROM: std::sync::Mutex<Option<(PathBuf, PathBuf)>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn start_from_for_test(exe: &Path, runtime: &Path) {
+    *STARTED_FROM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some((exe.to_path_buf(), runtime.to_path_buf()));
+}
+
 /// Under test, the running binary is the test harness, which has no
 /// `--pty-child`: the spyc binary built beside it, as the jar's tests find
-/// `spyc-jar`.
+/// `spyc-jar`, or the one [`start_from_for_test`] names.
 #[cfg(test)]
 fn helper() -> anyhow::Result<PathBuf> {
+    if let Some((exe, _)) = STARTED_FROM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
+        return Ok(exe);
+    }
     std::env::current_exe()
         .context("the test binary")?
         .ancestors()
@@ -296,6 +316,119 @@ fn helper() -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Set in the copy of the test binary that runs [`started_from_a_replaced_file`].
+    const REPLACED: &str = "SPYC_TEST_PTY_HELPER_REPLACED";
+
+    /// The spyc built beside the test binary.
+    fn built_spyc() -> PathBuf {
+        std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc"))
+            .find(|p| p.is_file())
+            .expect("a built spyc beside the test binary")
+    }
+
+    /// Run `name` in a copy of the test binary with `REPLACED` set to `how`:
+    /// what it printed, and whether it passed.
+    fn in_a_process_of_its_own(name: &str, how: &str) -> (bool, String) {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("pane::native_pty::tests::{name}"),
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(REPLACED, how)
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (said.contains("1 passed"), said)
+    }
+
+    /// Run by the two tests below in a process of its own: spyc "starts" from
+    /// a copy of itself, the copy is replaced as an install replaces it (or is
+    /// gone, for `missing`), and a tab's program starts after.
+    #[test]
+    #[ignore = "run in a process of its own: it sets where spyc started from"]
+    fn started_from_a_replaced_file() {
+        let Some(how) = std::env::var_os(REPLACED) else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let install = tmp.path().join("bin");
+        let runtime = tmp.path().join("run");
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::create_dir_all(&runtime).unwrap();
+        let exe = install.join("spyc");
+        if how == "missing" {
+            start_from_for_test(&exe, &runtime);
+        } else {
+            std::fs::copy(built_spyc(), &exe).unwrap();
+            start_from_for_test(&exe, &runtime);
+            // An install puts another file in its place by rename.
+            let other = install.join("spyc.new");
+            std::fs::write(&other, "#!/bin/sh\necho not-this-spyc\nexit 2\n").unwrap();
+            std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+            std::fs::rename(&other, &exe).unwrap();
+        }
+        let (master, slave) = open(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+        let argv = [
+            "/bin/sh".to_string(),
+            "-c".to_string(),
+            "echo pinned-ok".to_string(),
+        ];
+        match spawn(&slave, Path::new("/"), &argv, &[]) {
+            Ok(mut child) => {
+                drop(slave);
+                let mut said = Vec::new();
+                master
+                    .try_clone_reader()
+                    .unwrap()
+                    .read_to_end(&mut said)
+                    .unwrap();
+                let _ = child.wait();
+                println!("program said: {:?}", String::from_utf8_lossy(&said));
+            }
+            Err(e) => println!("start failed: {e:#}"),
+        }
+    }
+
+    /// #1334's helper across versions: a tab's program starts through the
+    /// spyc that is running, even once an install has replaced the file it
+    /// started from.
+    #[test]
+    #[ignore = "red until --pty-child pins the running image (fix/pty-child-pinned-1334)"]
+    fn a_tabs_program_starts_once_spycs_file_is_replaced() {
+        let (passed, said) = in_a_process_of_its_own("started_from_a_replaced_file", "replaced");
+        assert!(passed && said.contains("pinned-ok"), "{said}");
+    }
+
+    /// When spyc can't start a tab's program through itself, the tab says
+    /// why and what to do.
+    #[test]
+    #[ignore = "red until --pty-child pins the running image (fix/pty-child-pinned-1334)"]
+    fn a_tab_whose_helper_cant_run_says_why() {
+        let (passed, said) = in_a_process_of_its_own("started_from_a_replaced_file", "missing");
+        assert!(
+            passed && said.contains("start failed") && said.contains("restart spyc"),
+            "{said}"
+        );
+    }
 
     /// The program leads a session of its own with the PTY as its controlling
     /// terminal, as portable-pty's start made it: only such a process can
