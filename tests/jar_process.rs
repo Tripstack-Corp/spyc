@@ -1942,6 +1942,10 @@ mod describe;
 #[cfg(target_os = "linux")]
 #[path = "jar_process/leftover.rs"]
 mod leftover;
+
+#[cfg(target_os = "linux")]
+#[path = "jar_process/idle.rs"]
+mod idle;
 #[path = "jar_process/program_start.rs"]
 mod program_start;
 #[path = "jar_process/record.rs"]
