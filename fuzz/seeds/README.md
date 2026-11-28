@@ -47,6 +47,20 @@ accepts encodes to a blob it accepts again.
 |---|---|
 | `sample.bin` | `handover::sample_blob()`: a valid blob with something in every field, an owner and a reader among its connections. `handover.rs`'s ignored `write_fuzz_seed` writes it again, and `crates/spyc-jar/tests/fuzz_seeds.rs` fails when it differs |
 
+## jar_start
+
+The whole input is a jar's start, as `cli::Start::parse` reads it on standard
+input. The target asserts it never panics, and that a start it accepts
+encodes to bytes it parses back to the same start. No seed yet: the
+mutator finds the NUL-separated shape quickly.
+
+## jar_handover_lines
+
+The input is cut up as the target says: a pid for a handover head built
+from `FDS_TAG` (which `upgrade::holder_of` must read back), the whole input as
+a head (which must not panic), and a line and an instance for the
+validator's proof line (`validation::proves`). No seed.
+
 ## pane_engine
 
 The first two bytes pick the geometry (`rows = b0 % 40 + 1`,

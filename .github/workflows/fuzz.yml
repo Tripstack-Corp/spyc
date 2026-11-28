@@ -63,6 +63,8 @@ jobs:
           - highlight
           - jar_frame
           - jar_handover
+          - jar_handover_lines
+          - jar_start
           - pane_engine
           - render_markdown
           - taskfile_make
