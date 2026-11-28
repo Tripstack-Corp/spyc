@@ -377,7 +377,7 @@ fn ctrl_backslash_in_a_jarred_capture_kills_through_its_jar() {
 #[test]
 fn a_host_whose_jar_has_gone_signals_no_number() {
     let mut other = Bystander::new();
-    let (jar, host) = host_in_fake_jar(other.pid());
+    let (jar, mut host) = host_in_fake_jar(other.pid());
     jar.hang_up();
     let mut patience =
         crate::patience::Patience::new("the wait in a_host_whose_jar_has_gone_signals_no_number");
@@ -405,18 +405,19 @@ fn no_number_is_signalled_outside_the_listed_sites() {
     const ALLOWED: &[(&str, &str, &str)] = &[
         (
             "src/pane/pty_host.rs",
-            "kill_group(pid, local_signal(signal));",
+            "match rustix::process::kill_process_group(rpid, sig) {",
             OWN_CHILD,
         ),
         (
             "src/pane/pty_host.rs",
-            "kill_group_checked(pid, local_signal(signal))",
-            OWN_CHILD,
+            "rustix::process::kill_process(rpid, sig)",
+            "the same child of spyc's, signalled before its `pty_child` gives it a group, \
+             and only while `try_wait` says it is unreaped, so the pid is still its own",
         ),
         (
             "src/pane/pty_host.rs",
-            "kill_group_checked(pgrp, local_signal(signal))",
-            OWN_CHILD,
+            "Some(pgrp) => kill_group_checked(pgrp, local_signal(signal)),",
+            "the PTY's foreground group, by `tcgetpgrp`: a group only, never a process",
         ),
         (
             "src/pane/pty_host.rs",
@@ -425,29 +426,13 @@ fn no_number_is_signalled_outside_the_listed_sites() {
         ),
         (
             "src/pane/pty_host.rs",
-            "fn kill_group(pid: u32, sig: rustix::process::Signal) {",
+            "fn kill_group_checked(pgrp: u32, sig: rustix::process::Signal) -> anyhow::Result<()> {",
             "the helper itself",
         ),
         (
             "src/pane/pty_host.rs",
-            "let _ = kill_group_checked(pid, sig);",
-            "the helper itself",
-        ),
-        (
-            "src/pane/pty_host.rs",
-            "Err(rustix::io::Errno::SRCH) => rustix::process::kill_process(rpid, sig),",
-            "the same child of spyc's, signalled before its `pty_child` gives it a group: \
-             unreaped, so the pid is still its own",
-        ),
-        (
-            "src/pane/pty_host.rs",
-            "fn kill_group_checked(pid: u32, sig: rustix::process::Signal) -> anyhow::Result<()> {",
-            "the helper itself",
-        ),
-        (
-            "src/pane/pty_host.rs",
-            "match rustix::process::kill_process_group(rpid, sig) {",
-            "the helper itself",
+            "rustix::process::kill_process_group(rpid, sig)",
+            "the helper itself: a group only",
         ),
         (
             "src/pane/jar/attach.rs",
