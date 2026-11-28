@@ -208,3 +208,54 @@ pub struct ConnState {
     pub exit_sent: bool,
     pub fg_sent: u32,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the log costs in memory beyond its bytes: a slot in the deque
+    /// and a heap block (at least 32 bytes) for each event, and each event's
+    /// buffer at its capacity.
+    fn cost(log: &Log) -> usize {
+        log.events
+            .iter()
+            .map(|(_, e)| {
+                std::mem::size_of::<(u64, Event)>()
+                    + 32
+                    + match e {
+                        Event::Out(_, b) => b.capacity(),
+                        Event::Resized(..) => 0,
+                    }
+            })
+            .sum()
+    }
+
+    /// Review finding B7 (issue #1443): a program that prints a byte at a
+    /// time costs its jar a small multiple of the ring's cap, not the
+    /// fifty-odd times that one event per byte costs.
+    #[test]
+    #[ignore = "red until #1443 B7 (fix/jar-ring-overhead-1443)"]
+    fn a_log_fed_a_byte_at_a_time_costs_a_small_multiple_of_its_cap() {
+        let cap = 256 << 10;
+        let mut log = Log {
+            events: VecDeque::new(),
+            next_seq: 0,
+            head: 0,
+            base: 0,
+            held: 0,
+            cap,
+        };
+        for _ in 0..2 * cap {
+            let at = log.head;
+            log.push(Event::Out(at, vec![b'x']));
+        }
+        assert_eq!(log.held, cap, "the ring holds its cap");
+        assert!(
+            cost(&log) <= 3 * cap,
+            "{} events cost {} bytes for {} held",
+            log.events.len(),
+            cost(&log),
+            log.held
+        );
+    }
+}
