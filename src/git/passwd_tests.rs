@@ -1,12 +1,14 @@
 //! Several threads open a repository at once whose configuration names a
 //! path under another user's home, `~name/` (#1456). gix looks that home up
-//! with `getpwnam`, and musl's `getpwnam` shares one buffer between its
-//! callers, so two lookups at once can crash spyc. The opens run in a copy of
-//! the test binary, so a crash fails this test and nothing else.
+//! with `getpwnam`, whose result every caller shares (musl's one buffer,
+//! glibc's static record), so two lookups at once can crash spyc on Linux.
+//! The opens run in a copy of the test binary, so a crash fails this test and
+//! nothing else.
 
-/// Built only for musl, the one target whose `getpwnam` crashes this way.
-#[cfg(target_env = "musl")]
-mod musl {
+/// Built for Linux, musl and glibc alike: both crash this way, and CI runs
+/// glibc.
+#[cfg(target_os = "linux")]
+mod linux {
     use std::path::Path;
     use std::sync::{Arc, Barrier};
 
@@ -75,7 +77,7 @@ mod musl {
             let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
                 .args([
                     "--exact",
-                    "git::passwd_tests::musl::opens_together_of_a_repository_naming_a_users_home",
+                    "git::passwd_tests::linux::opens_together_of_a_repository_naming_a_users_home",
                     "--ignored",
                     "--nocapture",
                     "--test-threads=1",
@@ -143,7 +145,7 @@ mod musl {
             let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
                 .args([
                     "--exact",
-                    "git::passwd_tests::musl::user_lookups_together",
+                    "git::passwd_tests::linux::user_lookups_together",
                     "--ignored",
                     "--nocapture",
                     "--test-threads=1",
