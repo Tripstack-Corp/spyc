@@ -89,7 +89,7 @@ pub(super) fn spawn_input_reader(
         let acked = acked.clone();
         let reader_done = reader_done.clone();
         std::thread::Builder::new()
-            .name("spyc-input-reader".to_string())
+            .name(crate::terminal::INPUT_READER.to_string())
             .spawn(move || {
                 let _death = ReaderDeath {
                     reader_done: reader_done.clone(),
