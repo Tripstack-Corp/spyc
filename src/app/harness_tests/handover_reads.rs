@@ -278,3 +278,109 @@ fn a_late_answer_is_asked_again_on_the_next_try() {
         });
     });
 }
+
+/// A stand-in installed spyc in `dir/bin` (`dir/spyc` is a jar place's),
+/// this version and reading this build's sessions, that takes 2 s to say
+/// which.
+fn installed_slow_to_say(dir: &Path) -> std::path::PathBuf {
+    let dir = &dir.join("bin");
+    std::fs::create_dir_all(dir).unwrap();
+    let reads = crate::state::sessions::READS
+        .map(|v| v.to_string())
+        .join(" ");
+    let this = crate::build_order::this_version();
+    script(
+        dir,
+        "spyc",
+        &format!(
+            "case \"$1\" in\n  --version) echo 'spyc {this} (0000000)' ;;\n  --session-versions) sleep 2; echo '{reads}' ;;\nesac\n"
+        ),
+    )
+}
+
+/// Refuter V, B3: `:detach project` with no name means the project in
+/// view when it is asked. While the installed spyc is asked, the status bar
+/// shows spyc is working, and when it answers the project asked about
+/// moves, though the user has stepped to another meanwhile.
+#[test]
+#[ignore = "red until refute V B3 (#1449), fix/handover-reads-1449"]
+fn a_deferred_detach_project_moves_the_project_asked_about() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let installed = installed_slow_to_say(dir.path());
+        crate::paths::with_installed_spyc(&installed, || {
+            let (mut app, x, y) = two_projects(dir.path());
+            app.detach_project("");
+            assert!(
+                app.state.has_project(x) && app.state.has_project(y),
+                "premise: still asking"
+            );
+            let shown = app.runtime.cooking.any();
+            app.make_active(y);
+            let flash = settle_for(&mut app, WAIT + WAIT, |app, _| {
+                !app.state.has_project(x) || !app.state.has_project(y)
+            });
+            assert!(
+                app.state.has_project(y),
+                "asked to detach xproj, the answer detached yproj: {flash}"
+            );
+            assert!(!app.state.has_project(x), "xproj never detached: {flash}");
+            assert!(
+                shown,
+                "nothing on screen said the detach waited on the installed spyc"
+            );
+        });
+    });
+}
+
+/// Refuter V, B3: `:detach tab` means the tab in view when it is asked;
+/// the user stepping to another tab meanwhile doesn't change which moves.
+#[test]
+#[ignore = "red until refute V B3 (#1449), fix/handover-reads-1449"]
+fn a_deferred_detach_tab_moves_the_tab_asked_about() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let installed = installed_slow_to_say(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        live_tab(&mut app, dir.path());
+        // Each tab's program notes its pid in the same file: cleared between.
+        std::fs::remove_file(dir.path().join("pid")).unwrap();
+        live_tab(&mut app, dir.path());
+        crate::paths::with_installed_spyc(&installed, || {
+            let ids: Vec<String> = tabs(&mut app)
+                .tabs()
+                .iter()
+                .map(|e| e.info.id.clone())
+                .collect();
+            assert_eq!(
+                tabs(&mut app).active_info().id,
+                ids[1],
+                "premise: the second in view"
+            );
+            app.detach_tab("");
+            tabs(&mut app).switch_to(0);
+            let flash = settle_for(&mut app, WAIT + WAIT, |app, _| {
+                app.runtime
+                    .project()
+                    .pane_tabs
+                    .as_ref()
+                    .is_some_and(|t| t.len() < 2)
+            });
+            let left: Vec<String> = tabs(&mut app)
+                .tabs()
+                .iter()
+                .map(|e| e.info.id.clone())
+                .collect();
+            for entry in tabs(&mut app).tabs_mut() {
+                entry
+                    .pane
+                    .shutdown_reporting(Duration::from_millis(500), || {});
+            }
+            assert_eq!(
+                left,
+                [ids[0].clone()],
+                "asked to detach the second tab, the answer moved another: {flash}"
+            );
+        });
+    });
+}
