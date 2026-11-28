@@ -370,12 +370,14 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
 
 /// A connection ended: it leaves the registry, and if it owned the jar, the
 /// jar has no owner now.
+///
+/// The connection leaves the registry under the state's lock, in one step
+/// with the owner's going (issue #1398): a `describe`, which reads both
+/// under that lock, sees the owner with its pid or no owner, never one
+/// connected with none.
 pub(super) fn release(shared: &Shared, id: u64) {
-    shared.conns().remove(&id);
-    if shared.lock().owner == Some(id) {
-        crate::pause::at("owner-released");
-    }
     let mut st = shared.lock();
+    shared.conns().remove(&id);
     let was_owner = st.owner == Some(id);
     if was_owner {
         st.owner = None;
@@ -389,6 +391,7 @@ pub(super) fn release(shared: &Shared, id: u64) {
     }
     drop(st);
     if was_owner {
+        crate::pause::at("owner-released");
         shared.drop_input(id);
     }
     shared.cv.notify_all();
