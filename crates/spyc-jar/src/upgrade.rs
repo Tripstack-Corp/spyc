@@ -757,6 +757,7 @@ pub fn resume() -> anyhow::Result<()> {
         RecvFlags::empty(),
     )
     .context("receive the descriptors")?;
+    fault(Fault::Head)?;
     let mut sock = sock;
     if got.bytes < head.len() {
         sock.read_exact(&mut head[got.bytes..])
@@ -863,12 +864,14 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 /// Where a debug build's resume may be made to fail.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fault {
+    Head,
     Blob,
     Decode,
     Start,
 }
 
-/// A debug build's resume fails as `SPYC_JAR_RESUME_FAULT` asks: `blob`
+/// A debug build's resume fails as `SPYC_JAR_RESUME_FAULT` asks: `head`
+/// fails reading the handover's head once the descriptors have come, `blob`
 /// leaves the blob unread, `error` fails decoding it, `panic` panics as the
 /// jar starts. The tests that
 /// a new image contains a resume it can't finish use it; a release build has
@@ -876,6 +879,7 @@ enum Fault {
 #[cfg(debug_assertions)]
 fn fault(at: Fault) -> anyhow::Result<()> {
     match (std::env::var("SPYC_JAR_RESUME_FAULT").as_deref(), at) {
+        (Ok("head"), Fault::Head) => bail!("the handover's head unread, as asked"),
         (Ok("blob"), Fault::Blob) => bail!("the blob left unread, as asked"),
         (Ok("error"), Fault::Decode) => bail!("a decoding fault, as asked"),
         (Ok("panic"), Fault::Start) => panic!("a start-up fault, as asked"),
