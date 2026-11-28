@@ -237,6 +237,7 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
                 Ok(0) | Err(_) => break "input closed",
                 Ok(n) => n,
             };
+            held_input();
             let detach = buf[..n].iter().position(|b| *b == DETACH);
             let keys = &buf[..detach.unwrap_or(n)];
             if !keys.is_empty()
@@ -274,6 +275,29 @@ fn described(socket: &Path) -> Option<Vec<(String, String)>> {
         std::thread::sleep(RECONNECT_RETRY);
     }
 }
+
+/// How often keys held for a test look for the file that lets them go.
+#[cfg(debug_assertions)]
+const HOLD_LOOK: Duration = Duration::from_millis(10);
+
+/// In a debug build, keys from the terminal wait to be relayed until the
+/// file `SPYC_ATTACH_HOLD_INPUT` names exists, so a test can hold them across
+/// a reconnect (#1459); going on, it makes that name with `-passed` added.
+/// A release build reads no environment for it.
+#[cfg(debug_assertions)]
+fn held_input() {
+    if let Some(go) = std::env::var_os("SPYC_ATTACH_HOLD_INPUT") {
+        while std::fs::symlink_metadata(&go).is_err() {
+            std::thread::sleep(HOLD_LOOK);
+        }
+        let mut passed = go;
+        passed.push("-passed");
+        let _ = std::fs::write(passed, "");
+    }
+}
+
+#[cfg(not(debug_assertions))]
+const fn held_input() {}
 
 /// Size changes, polled: a SIGWINCH handler would need `unsafe`.
 fn relay_size(link: &Link) -> anyhow::Result<()> {
