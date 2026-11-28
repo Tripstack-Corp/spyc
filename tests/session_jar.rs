@@ -387,6 +387,8 @@ struct Attached {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// The reader has reached the end of what the client printed.
+    read_all: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Attached {
@@ -413,9 +415,11 @@ impl Attached {
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let read_all = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut reader = pair.master.try_clone_reader().unwrap();
         {
-            let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
+            let (seen, keys, read_all) =
+                (Arc::clone(&seen), Arc::clone(&keys), Arc::clone(&read_all));
             std::thread::spawn(move || {
                 let _master = pair.master;
                 let mut buf = [0u8; 8192];
@@ -432,9 +436,31 @@ impl Attached {
                     }
                     seen.lock().unwrap().extend_from_slice(chunk);
                 }
+                read_all.store(true, std::sync::atomic::Ordering::SeqCst);
             });
         }
-        Self { child, seen, keys }
+        Self {
+            child,
+            seen,
+            keys,
+            read_all,
+        }
+    }
+
+    /// Everything the client printed, once it has ended: its reader is
+    /// waited for to reach the end of the output, since a client's exit is no
+    /// sign its last output has been read.
+    fn output(&self) -> String {
+        let until = Instant::now() + WAIT;
+        while !self.read_all.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(
+                Instant::now() < until,
+                "the client's output never ended: {:?}",
+                self.text()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.text()
     }
 
     fn text(&self) -> String {
@@ -1056,8 +1082,9 @@ fn spyc_attach_refuses_a_sessions_directory_open_to_others() {
         );
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert!(!status.success(), "{:?}", term.text());
-    assert!(term.text().contains("open to others"), "{:?}", term.text());
+    let said = term.output();
+    assert!(!status.success(), "{said:?}");
+    assert!(said.contains("open to others"), "{said:?}");
     assert!(
         first.child.try_wait().unwrap().is_none(),
         "the client attached before was ended"
