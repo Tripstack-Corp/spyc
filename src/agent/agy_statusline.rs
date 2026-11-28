@@ -165,8 +165,7 @@ impl AgyStatusline {
                 Some(q)
             })
             .collect();
-        quotas.sort_by(|a, b| a.key.cmp(&b.key));
-        quotas.truncate(MAX_QUOTAS);
+        keep_first(&mut quotas);
         let mut subagents: Vec<AgySubagent> = self
             .subagents
             .into_iter()
@@ -249,10 +248,9 @@ pub fn project_at(payload: &Value, now_secs: i64) -> Option<AgyStatusline> {
     if !is_agy_payload(payload) {
         return None;
     }
-    let model = payload["model"]["display_name"]
-        .as_str()
-        .or_else(|| payload["model"]["id"].as_str())
-        .and_then(|s| label(s, 80));
+    let model = ["display_name", "id"]
+        .iter()
+        .find_map(|key| payload["model"][key].as_str().and_then(|s| label(s, 80)));
     let effort = payload["model"]["effort"]
         .as_str()
         .and_then(|s| label(s, 16));
@@ -314,9 +312,25 @@ fn project_quotas(value: &Value, now_secs: i64) -> Vec<QuotaBucket> {
             })
         })
         .collect();
-    quotas.sort_by(|a, b| a.key.cmp(&b.key));
-    quotas.truncate(MAX_QUOTAS);
+    keep_first(&mut quotas);
     quotas
+}
+
+/// The buckets the strip reads first, then the rest by key; a disabled one
+/// after every one that's on. Cut to [`MAX_QUOTAS`].
+fn keep_first(quotas: &mut Vec<QuotaBucket>) {
+    const READ: [&str; 5] = [
+        ARGON_BUCKET,
+        "gemini-5h",
+        "gemini-weekly",
+        "3p-5h",
+        "3p-weekly",
+    ];
+    quotas.sort_by(|a, b| {
+        let rank = |q: &QuotaBucket| (q.disabled, !READ.contains(&q.key.as_str()));
+        rank(a).cmp(&rank(b)).then_with(|| a.key.cmp(&b.key))
+    });
+    quotas.truncate(MAX_QUOTAS);
 }
 
 fn quota_reset(entry: &Value, now_secs: i64) -> Option<i64> {
@@ -379,7 +393,6 @@ mod tests {
     /// A display name the label rules turn away leaves the model's id, not no
     /// model: with none, Gemini's quotas would show for a third-party model.
     #[test]
-    #[ignore = "red until G8n (#1448), fix/agy-model-label-1448"]
     fn a_display_name_turned_away_falls_back_to_the_id() {
         let payload = json!({
             "product": "antigravity",
@@ -401,7 +414,6 @@ mod tests {
     /// strip reads first, and a disabled one never takes the place of one
     /// that's on.
     #[test]
-    #[ignore = "red until G8n (#1448), fix/agy-model-label-1448"]
     fn the_buckets_kept_are_the_ones_the_strip_reads() {
         let mut quota = serde_json::Map::new();
         for n in 0..10 {
