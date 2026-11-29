@@ -55,7 +55,6 @@ mod musl {
     /// lookups only sometimes overlap. A green run proves nothing about a
     /// broken tree.
     #[test]
-    #[ignore = "red until #1456 (fix/gix-user-paths-1456)"]
     fn repositories_opened_together_whose_config_names_a_users_home() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -138,7 +137,6 @@ mod musl {
     /// [`super::the_build_uses_gix_config_value_patched_to_getpwnam_r`] is
     /// what holds the fix in place.
     #[test]
-    #[ignore = "red until #1456 (fix/gix-user-paths-1456)"]
     fn gix_looks_users_up_from_several_threads_at_once() {
         let user = uzers::get_current_username().expect("this user has a name");
         for round in 1..=ROUNDS {
@@ -173,7 +171,6 @@ mod musl {
 /// carries, and the copy's lookup is `getpwnam_r`. Fails when the patch is
 /// gone, unused (gix moved to another version), or reverted.
 #[test]
-#[ignore = "red until #1456 (fix/gix-user-paths-1456)"]
 fn the_build_uses_gix_config_value_patched_to_getpwnam_r() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
@@ -208,7 +205,6 @@ fn the_build_uses_gix_config_value_patched_to_getpwnam_r() {
 /// maintainers reviewed, which gives up at a 1 MiB buffer where a backend
 /// answers `ERANGE` whatever the size. Goes with `vendor/gix-config-value`.
 #[test]
-#[ignore = "red until fix/gix-user-paths-1456"]
 fn the_patched_path_rs_is_upstreams_as_merged() {
     use sha2::{Digest, Sha256};
     use std::fmt::Write;
