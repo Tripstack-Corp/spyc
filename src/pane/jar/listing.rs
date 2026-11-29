@@ -1,6 +1,7 @@
 //! `spyc --jars`: this user's jars, each as it describes itself (R31) and by
-//! what it holds (R18), and the sockets whose jars are gone. It only reads:
-//! nothing is started, ended or removed.
+//! what it holds (R18), the sockets whose jars are gone, and the records
+//! failed jars left (#1427). Nothing is started, ended or removed; a record
+//! it names is marked shown, which lets a later sweep take it.
 
 use std::path::Path;
 
@@ -32,6 +33,19 @@ pub fn print() {
     for socket in sockets {
         println!("  {}", line(&socket, now));
     }
+    for socket in super::place::lone_records(&dir) {
+        println!("  {}", line(&socket, now));
+    }
+    for record in super::place::aside_records(&dir) {
+        println!("  {}", aside_line(&record));
+    }
+}
+
+/// A record set aside when its tab's next jar started at the same socket
+/// (#1427), as `spyc --jars` lists it: marked shown.
+fn aside_line(record: &Path) -> String {
+    super::place::record_shown_at(record);
+    format!("an earlier jar failed; its record: {}", record.display())
 }
 
 /// One jar's line, `now` in seconds since the epoch.
@@ -39,8 +53,18 @@ fn line(socket: &Path, now: u64) -> String {
     let id = socket
         .file_stem()
         .map_or_default(|s| s.to_string_lossy().into_owned());
-    if socket_state(socket) == SocketState::Stale {
-        return format!("{id}  stale: its jar is gone");
+    let record = spyc_jar::record::path(socket);
+    if matches!(
+        socket_state(socket),
+        SocketState::Stale | SocketState::Missing
+    ) {
+        // #1427: a jar that failed left why beside its socket.
+        return if record.exists() {
+            super::place::record_shown(socket);
+            format!("{id}  its jar is gone; its record: {}", record.display())
+        } else {
+            format!("{id}  stale: its jar is gone")
+        };
     }
     let fields = match super::place::describe(socket) {
         Ok(fields) => fields,
@@ -82,5 +106,163 @@ fn line(socket: &Path, now: u64) -> String {
         get("owner"),
         get("linger"),
         get("log")
-    )
+    ) + &match get("record") {
+        "" => String::new(),
+        record => {
+            super::place::record_shown(socket);
+            format!("  record {record}")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A place in `dir`, laid out as spyc lays one out.
+    fn place_in(dir: &Path) -> super::super::Place {
+        let place = super::super::Place {
+            binary: dir.join("spyc-jar"),
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
+            hold: super::super::place::HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        place.prepare().unwrap();
+        place
+    }
+
+    /// A socket at `path` whose jar is gone, its file and lock left.
+    fn stale_socket(path: &Path) {
+        drop(std::os::unix::net::UnixListener::bind(path).unwrap());
+        std::fs::write(spyc_jar::lock::path(path), b"").unwrap();
+        assert_eq!(socket_state(path), SocketState::Stale, "premise");
+    }
+
+    /// #1427: a jar that failed leaves its record beside its socket, and
+    /// `spyc --jars` names it on that jar's line, gone as the jar is, and
+    /// once its socket file has gone too.
+    #[test]
+    fn a_gone_jars_line_names_its_record() {
+        let dir = super::super::test_dir::TestDir::new("jls");
+        let socket = dir.path().join("0123456789abcdef.sock");
+        stale_socket(&socket);
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "1 spyc-jar x pid 9: ended 101\n").unwrap();
+        let said = line(&socket, 0);
+        assert!(
+            said.contains(&record.display().to_string()),
+            "a gone jar's line: {said}"
+        );
+        std::fs::remove_file(&socket).unwrap();
+        let said = line(&socket, 0);
+        assert!(
+            said.contains(&record.display().to_string()),
+            "a jar whose socket has gone: {said}"
+        );
+    }
+
+    /// #1427: a gone jar's record stays through spyc's sweeps until spyc has
+    /// shown it once (here by `spyc --jars`); the next sweep then takes it.
+    /// A crash's leftover `.log.new` (the jar's trim, half done) goes with
+    /// the socket. A record whose socket has gone is kept the same way.
+    #[test]
+    fn a_gone_jars_record_stays_until_shown_then_goes() {
+        let dir = super::super::test_dir::TestDir::new("jlr");
+        let place = place_in(dir.path());
+        let gone = place.socket("aaaaaaaaaaaaaaaa");
+        stale_socket(&gone);
+        let record = spyc_jar::record::path(&gone);
+        std::fs::write(&record, "x\n").unwrap();
+        let mut leftover = record.clone().into_os_string();
+        leftover.push(".new");
+        std::fs::write(&leftover, "x\n").unwrap();
+        let alone_socket = place.socket("bbbbbbbbbbbbbbbb");
+        let alone = spyc_jar::record::path(&alone_socket);
+        std::fs::write(&alone, "x\n").unwrap();
+
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(!gone.exists(), "premise: the gone jar's socket is swept");
+        assert!(
+            !Path::new(&leftover).exists(),
+            "a crash's leftover `.log.new` was left"
+        );
+        assert!(record.exists(), "a record nobody was shown was swept");
+        assert!(alone.exists(), "a lone record nobody was shown was swept");
+
+        let _ = line(&gone, 0);
+        let _ = line(&alone_socket, 0);
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(!record.exists(), "a record spyc has shown was left");
+        assert!(!alone.exists(), "a lone record spyc has shown was left");
+    }
+
+    /// #1427, the refuter's round-2 probe: a tab's next jar takes the same
+    /// socket (`^a R`, or a restore that starts afresh). The first jar's
+    /// record was shown; the second fails while no spyc runs and adds why to
+    /// the same record. The sweep keeps what nobody was shown.
+    #[test]
+    fn a_failure_added_to_a_record_after_it_was_shown_is_kept_until_shown() {
+        let dir = super::super::test_dir::TestDir::new("jpa");
+        let place = place_in(dir.path());
+        let socket = place.socket("cccccccccccccccc");
+        stale_socket(&socket);
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "first jar: ended 101\n").unwrap();
+        let _ = line(&socket, 0);
+        // The second jar at this socket fails, and notes why.
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&record)
+            .unwrap()
+            .write_all(b"second jar: ended 101\n")
+            .unwrap();
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(
+            record.exists(),
+            "the second jar's failure was swept unshown"
+        );
+        let _ = line(&socket, 0);
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(!record.exists(), "a record spyc has shown whole was left");
+    }
+
+    /// #1427: a record set aside as the tab's next jar starts at the same
+    /// socket is kept through sweeps until `spyc --jars` has listed it, then
+    /// goes; its mark goes with it.
+    #[test]
+    fn a_record_set_aside_stays_until_listed_then_goes() {
+        let dir = super::super::test_dir::TestDir::new("jas");
+        let place = place_in(dir.path());
+        let socket = place.socket("dddddddddddddddd");
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "old jar: ended 101\n").unwrap();
+        let aside = super::super::place::set_record_aside(&socket).expect("set aside");
+        assert!(
+            !record.exists(),
+            "the record was left where the next jar writes"
+        );
+        assert_eq!(
+            super::super::place::aside_records(place.sockets()),
+            vec![aside.clone()]
+        );
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(
+            aside.exists(),
+            "a record set aside nobody was shown was swept"
+        );
+        let said = aside_line(&aside);
+        assert!(said.contains(&aside.display().to_string()), "{said}");
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(!aside.exists(), "a record set aside and listed was left");
+        assert!(
+            super::super::place::aside_records(place.sockets()).is_empty(),
+            "a mark was left"
+        );
+        let mut mark = aside.into_os_string();
+        mark.push(".shown");
+        assert!(!Path::new(&mark).exists(), "its mark was left");
+    }
 }
