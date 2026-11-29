@@ -73,3 +73,62 @@ fn a_gone_owners_input_never_reaches_the_program() {
         got.len()
     );
 }
+
+/// Issue #1474: an owner that has handed the jar on (R22) is gone once its
+/// connection ends, so a successor that connects as soon as it sees the end
+/// is welcomed. The jar ended the connection, then let the lease go, and a
+/// successor in between met "the jar already has an owner". The jar's
+/// reader stands just after the end (`owner-closed`) while the successor
+/// connects.
+#[test]
+#[ignore = "red until #1474 (fix/jar-release-before-close-1474)"]
+fn a_successor_is_welcomed_once_the_released_owners_connection_ends() {
+    let pause = Pause::new(&["owner-closed"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
+    let owner = jar.connect(Role::Owner);
+    owner
+        .send(&Msg::Release {
+            token: NEXT_TOKEN.to_vec(),
+        })
+        .expect("release");
+    let at = pause.reached("owner-closed");
+    let next = connect_within(&jar, Role::Owner, NEXT_TOKEN, WAIT);
+    drop(at);
+    assert!(
+        next.is_ok(),
+        "the successor is welcomed once the release has ended the owner's connection: {:?}",
+        next.err()
+    );
+}
+
+/// Issue #1474, the program's detach: an owner the jar has ended for its
+/// program (`detach`) is gone once its connection ends. Another thread
+/// ended the connection, and the lease went only when the connection's
+/// reader saw the end, so a lookup in between read the owner still
+/// `connected`, which spyc takes for an owner present.
+#[test]
+#[ignore = "red until #1474 (fix/jar-release-before-close-1474)"]
+fn a_detached_owner_is_gone_once_its_connection_ends() {
+    let pause = Pause::new(&["owner-closed"]);
+    let mut jar = Jar::start_env(
+        &pause.env(),
+        &[],
+        &[env!("CARGO_BIN_EXE_spyc-jar"), "program-events"],
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("program: attached"));
+    owner
+        .send(&Msg::Input {
+            bytes: b"detach\n".to_vec(),
+        })
+        .expect("ask the program to detach");
+    let at = pause.reached("owner-closed");
+    let fields = describe_within(&jar.socket).expect("a describe as the connection ends");
+    drop(at);
+    let owner_is = field(&fields, "owner");
+    assert!(
+        owner_is.starts_with("none"),
+        "the owner reads {owner_is:?} once its connection has ended"
+    );
+}
