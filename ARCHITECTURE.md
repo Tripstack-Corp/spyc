@@ -1344,6 +1344,22 @@ setting alike: nothing decides what a build does by its version
   the check's answer to anything else that deletes them.
   `a_jar_keeps_its_files_from_looking_old_to_a_cleaner` back-dates both
   between the pause points `socket-check` and `socket-checked`.
+<!-- SPYC-TRAP: jar-address-back-soon -->
+- **A jar that can't put its files back looks again soon** (issue #1425,
+  round 3 of slice J's refuter, R3-1). On Linux without lingering, logind
+  removes `/run/user/UID` at the user's last logout, and a jar that runs on
+  (`KillUserProcesses=no`, as Debian, Ubuntu and Fedora ship) can't make it
+  again under the root-owned `/run/user`. The next login brings it back
+  empty, and a `spyc -r` before the jar's next socket check found no socket
+  and no lock and started the tab's program again: once a minute, that was a
+  minute after each login. So a check that can't put both files back is
+  followed by another in 2 s (`SOCKET_RETRY`, `jar::next_socket_check`),
+  and once they are back the jar goes back to the minute, so a jar with its
+  files in place still wakes once a minute.
+  `a_jar_whose_directory_comes_back_listens_there_again_at_a_short_check`
+  puts every check after the first an hour away (a debug build's
+  `SPYC_JAR_SOCKET_FIRST_CHECK_MS` and `SPYC_JAR_SOCKET_CHECK_MS`), so only
+  a short check can bring the socket back.
 <!-- SPYC-TRAP: jar-accepts-with-room -->
 - **A jar accepts only with a descriptor to spare** (issue #1338, slice T's
   diagnosis). At its descriptors' limit, macOS's `accept` takes the queued
@@ -1429,7 +1445,8 @@ setting alike: nothing decides what a build does by its version
   lookup's question, the reaper's linger, and the acceptor's look at
   its socket's path, once a minute (a cleaner of `$TMPDIR` works in days,
   and the check keeps the jar's files fresh for it, SPYC-TRAP
-  `jar-files-stay-fresh`; a debug build's `SPYC_JAR_SOCKET_CHECK_MS`
+  `jar-files-stay-fresh`, and in 2 s while it can't put them back, SPYC-TRAP
+  `jar-address-back-soon`; a debug build's `SPYC_JAR_SOCKET_CHECK_MS`
   brings it sooner for a test).
   `tests/jar_process/idle.rs` reads each thread's system call from
   `/proc` on Linux.

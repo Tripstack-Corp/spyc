@@ -99,11 +99,10 @@ pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
 }
 
 /// Make and take the lock again when its file has gone, as a cleaner of
-/// `$TMPDIR` may delete it; the copy that was deleted is let go.
-pub(crate) fn keep(socket: &Path) {
-    if path(socket).symlink_metadata().is_err() {
-        let _ = remake(socket);
-    }
+/// `$TMPDIR` may delete it; the copy that was deleted is let go. Says
+/// whether a file is at the lock's path once it has tried.
+pub(crate) fn keep(socket: &Path) -> bool {
+    path(socket).symlink_metadata().is_ok() || remake(socket).is_ok()
 }
 
 /// Make the lock file again, locked before it appears at its path (review
