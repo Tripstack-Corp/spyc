@@ -421,3 +421,38 @@ fn a_gone_sessions_token_is_forgotten_though_its_jar_left_nothing() {
         assert!(unsaved, "a token with no evidence either way was forgotten");
     });
 }
+
+/// #1427: a record counts as shown only where the user could see it: a
+/// tab's note on its screen (`link.rs`) or a line of `spyc --jars`
+/// (`listing.rs`). A line in the per-run `:stderr` log the user may never
+/// open doesn't count. Fails closed: both are found.
+#[test]
+#[ignore = "red until #1427 (round 2): fix/jar-record-spyc-1427"]
+fn only_a_tabs_note_or_spyc_jars_marks_a_record_shown() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pane/jar");
+    let mut marking = std::collections::BTreeSet::new();
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.extension().is_none_or(|x| x != "rs") || name.ends_with("tests.rs") {
+                continue;
+            }
+            let src =
+                crate::guard_support::production_half(&std::fs::read_to_string(&path).unwrap());
+            if src.contains("record_shown") && !src.contains("pub fn record_shown(") {
+                marking.insert(path.strip_prefix(&root).unwrap().display().to_string());
+            }
+        }
+    }
+    let shown: std::collections::BTreeSet<String> = ["link.rs", "listing.rs"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    assert_eq!(marking, shown, "where a record is marked shown");
+}
