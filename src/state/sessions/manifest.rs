@@ -580,6 +580,7 @@ mod tests {
                     unopened: false,
                     jar_socket: None,
                     live: None,
+                    jar_process: None,
                 })
                 .collect(),
             active_tab: 0,
@@ -816,11 +817,13 @@ mod tests {
                 place,
                 name: "session".into(),
                 adopt: None,
+                adopt_process: None,
                 retake: false,
                 exit_linger: None,
                 watch: None,
             }),
             record: None,
+            record_process: None,
         })
         .unwrap();
         let socket = host.jar_socket().unwrap().to_path_buf();

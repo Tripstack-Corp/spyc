@@ -113,8 +113,10 @@ impl App {
                     self.capture_has_no_usable_jar(why);
                 }
                 let why = format!("spyc: {e:#}\n");
-                // A jar that may still hold the program keeps its record.
-                let held = jar::held(socket.as_deref());
+                // A jar that may still hold the program keeps its record. A
+                // task's record names no jar process: it is only ever taken
+                // back, never started again (`retake_jar`).
+                let held = jar::held(socket.as_deref(), None);
                 let lost = if held.is_some() {
                     jar::Lost::Held
                 } else {
@@ -193,7 +195,7 @@ fn retake_jar(socket: std::path::PathBuf, place: Option<jar::Place>) -> anyhow::
         Some(place) => place,
         None => jar::Place::for_this_user()?,
     };
-    let spec = jar::spec_for(Some(place), &name, None)?.retaking(socket);
+    let spec = jar::spec_for(Some(place), &name, None)?.retaking(socket, None);
     spawn_capture("", Path::new("/"), Some(spec), &[])
 }
 
@@ -242,6 +244,7 @@ fn spawn_capture(
         // A capture started afresh has no record; a restored task's jar is
         // taken back, never started.
         record: None,
+        record_process: None,
         jar,
     })
 }

@@ -377,6 +377,17 @@ impl Pane {
         self.host.jar_socket()
     }
 
+    /// That jar as a process, when this spyc knows it (`PtyHost::jar_process`).
+    pub const fn jar_process(&self) -> Option<jar::JarProcess> {
+        self.host.jar_process()
+    }
+
+    /// Whether the tab is detached because its jar runs but couldn't be
+    /// reached (`PtyHost::jar_unreached`).
+    pub const fn jar_unreached(&self) -> bool {
+        self.host.jar_unreached()
+    }
+
     /// Best-effort kill of just the immediate child (no signal-group
     /// escalation). Used by tab-restart, which then re-spawns.
     pub fn try_kill(&mut self) {

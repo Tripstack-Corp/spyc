@@ -36,6 +36,8 @@ struct Waiting {
     tab: String,
     /// A restored tab's jar, which may still run.
     socket: Option<PathBuf>,
+    /// That jar as a process, when its record names it (R4-1).
+    process: Option<crate::pane::jar::JarProcess>,
 }
 
 impl App {
@@ -46,13 +48,14 @@ impl App {
         &mut self,
         project: ProjectId,
         tab: String,
-        socket: Option<PathBuf>,
+        (socket, process): (Option<PathBuf>, Option<crate::pane::jar::JarProcess>),
         why: &str,
     ) {
         let waiting = Waiting {
             project,
             tab,
             socket,
+            process,
         };
         if self.runtime.jarless.chosen {
             self.start_without_jar(&waiting);
@@ -135,7 +138,7 @@ impl App {
     /// restored tab whose jar may still run isn't, nor one closed meanwhile.
     fn start_without_jar(&mut self, waiting: &Waiting) -> bool {
         // SPYC-TRAP(jar-never-twice): asked before the tab starts again.
-        if crate::pane::jar::held(waiting.socket.as_deref()).is_some() {
+        if crate::pane::jar::held(waiting.socket.as_deref(), waiting.process).is_some() {
             return false;
         }
         let tab = waiting.tab.clone();
@@ -193,7 +196,7 @@ mod tests {
                 .active_info()
                 .id
                 .clone();
-            app.tab_has_no_usable_jar(app.state.active, tab, Some(socket), "none here");
+            app.tab_has_no_usable_jar(app.state.active, tab, (Some(socket), None), "none here");
             app.handle_jarless_fallback_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
             assert!(
                 app.flash_text().is_some_and(|f| f.contains("still run")),

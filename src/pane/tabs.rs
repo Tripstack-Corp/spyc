@@ -1046,6 +1046,7 @@ mod tests {
             unopened: false,
             jar_socket: None,
             live: None,
+            jar_process: None,
         })
         .expect("SavedTab serializes");
         assert!(

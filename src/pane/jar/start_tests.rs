@@ -118,11 +118,13 @@ mod checks {
                     place,
                     name: "0123456789abcdef".into(),
                     adopt: None,
+                    adopt_process: None,
                     retake: false,
                     exit_linger: None,
                     watch: None,
                 }),
                 record: None,
+                record_process: None,
             })
             .map(|host| Started::Tab(Box::new(host)))
             .map_err(|e| format!("{e:#}"))

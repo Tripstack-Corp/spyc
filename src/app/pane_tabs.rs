@@ -360,6 +360,7 @@ impl App {
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
             record: None,
+            record_process: None,
         };
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
@@ -485,9 +486,12 @@ impl App {
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
             record: None,
+            record_process: None,
         };
         let replaced = self.held_jar_of(tab_idx);
-        let record = replaced.as_deref().map_or(Record::None, Record::Replacing);
+        let record = replaced.as_ref().map_or(Record::None, |(socket, process)| {
+            Record::Replacing(socket, *process)
+        });
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
                 if info.launched_agent().kind() == crate::state::sessions::AgentKind::Codex {
@@ -830,7 +834,9 @@ impl App {
         }
         // A failed spawn leaves the existing tab in place — keep
         // `open_pane_tab_into`'s error flash rather than claiming success.
-        let record = replaced.as_deref().map_or(Record::None, Record::Replacing);
+        let record = replaced.as_ref().map_or(Record::None, |(socket, process)| {
+            Record::Replacing(socket, *process)
+        });
         if !self.open_pane_tab_into(&cmd, &cwd, TabSlot::Replace(idx), record) {
             return;
         }

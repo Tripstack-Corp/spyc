@@ -121,6 +121,8 @@ pub struct PtySpec<'a> {
     /// restart replaces): a program it may still hold is never started on a
     /// PTY of spyc's beside it.
     pub record: Option<&'a Path>,
+    /// That jar as a process, when the record names it (R4-1).
+    pub record_process: Option<super::jar::JarProcess>,
 }
 
 pub use super::launch_env::LaunchEnvironment;
@@ -141,6 +143,10 @@ pub struct PtyHost {
     snapshots: Option<super::jar::SnapshotSink>,
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
+    /// That jar as a process, which a saved session records with it.
+    jar_process: Option<super::jar::JarProcess>,
+    /// A detached tab's whose jar runs but couldn't be reached (R4-1).
+    jar_unreached: bool,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
     adopted: bool,
@@ -287,6 +293,8 @@ impl PtyHost {
         self.jar = jar.signals;
         self.snapshots = jar.snapshots;
         self.jar_socket = jar.socket;
+        self.jar_process = jar.process;
+        self.jar_unreached = jar.unreached;
         self.adopted = jar.adoption.is_some();
         self.adoption = jar.adoption;
     }
@@ -295,6 +303,17 @@ impl PtyHost {
     /// detached tab).
     pub fn jar_socket(&self) -> Option<&Path> {
         self.jar_socket.as_deref()
+    }
+
+    /// That jar as a process, when this spyc knows it.
+    pub const fn jar_process(&self) -> Option<super::jar::JarProcess> {
+        self.jar_process
+    }
+
+    /// Whether the tab is detached because its jar runs but couldn't be
+    /// reached: `^a R` takes it back once it can be (R4-1).
+    pub const fn jar_unreached(&self) -> bool {
+        self.jar_unreached
     }
 
     /// The program's jar, to ask of it what takes a while (an upgrade) off the
@@ -357,6 +376,8 @@ impl PtyHost {
             jar: None,
             snapshots: None,
             jar_socket: None,
+            jar_process: None,
+            jar_unreached: false,
             adoption: None,
             adopted: false,
             wake,
@@ -811,6 +832,8 @@ struct JarFields {
     snapshots: Option<super::jar::SnapshotSink>,
     socket: Option<std::path::PathBuf>,
     adoption: Option<super::jar::Adoption>,
+    process: Option<super::jar::JarProcess>,
+    unreached: bool,
 }
 
 /// A jarred program's stand-ins, as a host holds them.
@@ -822,6 +845,8 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         snapshots: j.snapshots,
         socket: j.socket,
         adoption: j.adoption,
+        process: j.process,
+        unreached: j.unreached,
     };
     Ok((Some(fields), (j.master, reader, input, j.child)))
 }
@@ -835,7 +860,7 @@ fn spawn_unless_held(
 ) -> anyhow::Result<Spawned> {
     // SPYC-TRAP(jar-never-twice): a start whose record names a jar asks that
     // jar first, and never runs the program here beside it.
-    if let Some(socket) = super::jar::held(spec.record) {
+    if let Some(socket) = super::jar::held(spec.record, spec.record_process) {
         return Err(super::jar::StillRuns(socket.to_path_buf()).into());
     }
     spawn_native(spec, argv, env)
@@ -950,6 +975,7 @@ mod tests {
             capture_launch_env: false,
             jar: None,
             record: None,
+            record_process: None,
         }
     }
 

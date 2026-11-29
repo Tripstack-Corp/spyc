@@ -1294,6 +1294,15 @@ setting alike: nothing decides what a build does by its version
   jar for at that moment. Guarded by
   `with_jars_on_no_path_launches_the_program_outside_its_jar` and
   `no_start_with_a_record_reaches_a_pty_around_its_jar`.
+  The jar's files aren't the only evidence (refuter round 4, R4-1): a logout
+  and a login between two of a jar's checks take its socket and lock file
+  with the runtime directory, the jar still running. So a saved tab records
+  its jar's pid and start time (`SavedTab::jar_process`, an optional field an
+  older spyc ignores, so no `MANIFEST_VERSION` bump: such a spyc behaves as
+  it did before), and `jar::held` holds a record whose files are gone while
+  that process runs. A start time that can't be read can't tell, and holds
+  too (#1352). Such a tab is left `[detached]`, and `^a R` on it tries the
+  take-back again once the jar answers.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

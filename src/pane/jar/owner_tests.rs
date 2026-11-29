@@ -138,6 +138,7 @@ mod checks {
             place,
             name: "dddd".into(),
             adopt: Some(socket.clone()),
+            adopt_process: None,
             retake: true,
             exit_linger: None,
             watch: None,
