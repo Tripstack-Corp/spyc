@@ -274,6 +274,8 @@ mod tests {
         "docs/archive/",
         // Releases before 2.0.0, frozen as CHANGELOG.md left them.
         "docs/changelog/",
+        // Another project's code, kept as published but for one function.
+        "vendor/",
     ];
 
     fn walk(root: &Path, out: &mut Vec<PathBuf>) {
