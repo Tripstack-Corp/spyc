@@ -45,6 +45,7 @@ impl AppState {
 
     /// Rebuild one specific column's rows and bump its `list_generation`.
     pub fn rebuild_rows_for(&mut self, side: Side) {
+        let was_at = self.col(side).cursor.index;
         self.col_mut(side).list_generation = self.col(side).list_generation.wrapping_add(1);
         self.col_mut(side).rows = match self.col(side).view {
             View::Dir => self.build_dir_rows(side),
@@ -98,6 +99,7 @@ impl AppState {
         };
         let row_count = self.col(side).rows.len();
         self.col_mut(side).cursor.clamp(row_count);
+        self.keep_restored_cursor(side, was_at);
     }
 
     /// Build the `View::Dir` rows: the on-disk entries (mask-filtered, in the
