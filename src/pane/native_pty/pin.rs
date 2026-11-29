@@ -13,15 +13,19 @@
 //! its bytes, which tells apart two builds of one commit.
 //!
 //! Every spyc holds a shared lock on its pin while it runs (a link's is the
-//! image's own), and each pin sweeps the entries no spyc holds: it takes an
-//! entry's exclusive lock without waiting and unlinks it while holding that.
+//! image's own), where the file system has `flock`, and each pin sweeps the
+//! entries no spyc holds: it takes an entry's exclusive lock without waiting
+//! and unlinks it while holding that.
 //! A spyc that finds an entry to reuse takes its shared lock, which waits out
 //! a sweep, then checks the name still leads to what it locked. An entry is
 //! only ever added by `link`, which never replaces a name, so a sweep can't
 //! unlink one it didn't check.
 //!
 //! Before each start [`Pinned::path`] checks the pin is still the file
-//! pinned: one that has gone or changed leaves the tab saying to restart spyc.
+//! pinned. One that has gone or changed is made again from the open image;
+//! only when that fails does the tab say to restart spyc. Where the file
+//! system has no `flock`, nothing is locked and nothing is swept: the
+//! identity check alone keeps another build from running.
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
@@ -54,8 +58,7 @@ impl Image {
     /// Open the file at `path`, which spyc started from.
     pub(super) fn open(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        flock(&file, FlockOperation::LockShared)
-            .map_err(|e| format!("lock {}: {e}", path.display()))?;
+        lock_shared(&file);
         let id = id_of(&file.metadata().map_err(|e| e.to_string())?);
         Ok(Self {
             path: path.to_path_buf(),
@@ -142,7 +145,11 @@ pub(super) fn pin_as(image: &Image, dir: &Path, how: How) -> Result<Pinned, Stri
                     _held: held,
                 });
             }
-            // An older image's entry, whose numbers this image has now.
+            // An older image's entry, whose numbers this image has now. Its
+            // lock is let go of before the descriptor closes: a child another
+            // thread forks meanwhile shares the descriptor until it execs,
+            // and would hold the lock that long.
+            let _ = flock(&held, FlockOperation::Unlock);
             drop(held);
             if !unlink_unheld(&at) {
                 return Err(format!("{} is held by another spyc", at.display()));
@@ -195,8 +202,7 @@ fn copy(image: &Image, temp: &Path, at: &Path) -> Result<Option<Pinned>, String>
         .map_err(|e| format!("{}: {e}", temp.display()))?;
     // A sweep before this lock may take the file; the link then finds
     // nothing, and the pin is tried again.
-    flock(&file, FlockOperation::LockShared)
-        .map_err(|e| format!("lock {}: {e}", temp.display()))?;
+    lock_shared(&file);
     let mut buf = vec![0_u8; 1 << 16];
     let mut offset = 0_u64;
     loop {
@@ -238,7 +244,7 @@ fn hold(at: &Path) -> Result<Option<(File, Id)>, String> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", at.display())),
     };
-    flock(&file, FlockOperation::LockShared).map_err(|e| format!("lock {}: {e}", at.display()))?;
+    lock_shared(&file);
     let id = id_of(&file.metadata().map_err(|e| e.to_string())?);
     let named = std::fs::symlink_metadata(at).map(|meta| id_of(&meta));
     Ok((named.ok() == Some(id)).then_some((file, id)))
@@ -262,6 +268,16 @@ fn unlink_unheld(at: &Path) -> bool {
     let locked = file.metadata().map(|meta| id_of(&meta));
     let named = std::fs::symlink_metadata(at).map(|meta| id_of(&meta));
     matches!((locked, named), (Ok(a), Ok(b)) if a == b) && std::fs::remove_file(at).is_ok()
+}
+
+/// Hold `file` under a shared lock, which keeps a sweep off it, where its
+/// file system has `flock`. Where it hasn't (some network file systems),
+/// nothing is held: no sweep can lock the file there either, so none takes
+/// it, and a start still checks the pin is the image by `(dev, ino)` or its
+/// bytes. A lock that fails for another reason leaves the file to a sweep,
+/// which the next start notices and pins again.
+fn lock_shared(file: &File) {
+    while flock(file, FlockOperation::LockShared) == Err(rustix::io::Errno::INTR) {}
 }
 
 /// `flock(2)` on `file`. Under test, [`tests::NO_LOCKS`] makes it fail as
@@ -351,7 +367,6 @@ mod tests {
     /// systems), the image still pins and is still checked, and a sweep,
     /// which can't tell what another spyc holds, unlinks nothing.
     #[test]
-    #[ignore = "red until fix/pty-pin-repin-1334"]
     fn where_files_cant_be_locked_a_pin_is_still_made_and_nothing_swept() {
         NO_LOCKS.with(|no| no.set(true));
         let tmp = tempfile::tempdir().unwrap();
