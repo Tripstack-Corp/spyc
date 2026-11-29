@@ -433,6 +433,7 @@ impl App {
                             unopened: false,
                             jar_socket: t.pane.jar_socket().map(std::path::Path::to_path_buf),
                             live: None,
+                            jar_process: t.pane.host.jar_facts().process,
                         }
                     })
                     .collect()
@@ -568,6 +569,7 @@ impl App {
                 t.info.id.hash(h);
                 // A tab's jar lands after the save its opening made.
                 t.pane.host.jar_socket().hash(h);
+                t.pane.host.jar_facts().process.hash(h);
             }
         }
         let project = self.state.active_project();
@@ -1262,6 +1264,7 @@ mod tests {
                     unopened: false,
                     jar_socket: None,
                     live: None,
+                    jar_process: None,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1836,6 +1839,7 @@ mod tests {
             unopened: false,
             jar_socket: None,
             live: None,
+            jar_process: None,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = super::picker_row(0, &one, false, false);

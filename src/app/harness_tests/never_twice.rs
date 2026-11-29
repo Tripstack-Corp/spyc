@@ -95,6 +95,7 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
         unopened: false,
         jar_socket: Some(socket.to_path_buf()),
         live: None,
+        jar_process: None,
     }
 }
 
@@ -716,6 +717,7 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
             unopened: false,
             jar_socket: Some(unknown),
             live: None,
+            jar_process: None,
         };
         assert!(app.spawn_pane_tab(
             &command,
@@ -880,7 +882,6 @@ fn says_unreached(app: &mut App, jar: i32) {
 /// tab whose saved jar still runs leaves the tab detached, saying so, and
 /// never starts its program a second time.
 #[test]
-#[ignore = "red until R4-1 (#1425): fix/jar-relogin-1425"]
 fn a_restore_after_a_quick_relogin_never_starts_the_program_twice() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -903,7 +904,6 @@ fn a_restore_after_a_quick_relogin_never_starts_the_program_twice() {
 /// R4-1 at the session jar's own restore: spyc in its own jar restores the
 /// session it was handed the same way.
 #[test]
-#[ignore = "red until R4-1 (#1425): fix/jar-relogin-1425"]
 fn a_session_jars_restore_after_a_quick_relogin_never_starts_the_program_twice() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -936,7 +936,6 @@ fn a_session_jars_restore_after_a_quick_relogin_never_starts_the_program_twice()
 /// it refuses and starts nothing; once the jar answers again, it takes the
 /// tab back, its program untouched.
 #[test]
-#[ignore = "red until R4-1 (#1425): fix/jar-relogin-1425"]
 fn restarting_a_tab_whose_jar_cant_be_reached_retries_the_take_back() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
