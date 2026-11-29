@@ -47,6 +47,16 @@ struct Held {
     childless: Mutex<bool>,
     childless_cv: Condvar,
     lookups: Mutex<VecDeque<Arc<UnixStream>>>,
+    /// The acceptor on the socket now at the jar's path, which a rebind
+    /// stops before it starts the next.
+    acceptor: Mutex<Option<Acceptor>>,
+}
+
+/// One acceptor: the bell that stops it, and its thread, which the
+/// hold's own thread, the first, has none of.
+struct Acceptor {
+    stop: Option<Arc<crate::jar::Bell>>,
+    thread: Option<thread::JoinHandle<()>>,
 }
 
 /// How long a connection's write, and a lookup's question, may take.
@@ -86,6 +96,7 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
         childless: Mutex::new(false),
         childless_cv: Condvar::new(),
         lookups: Mutex::new(VecDeque::new()),
+        acceptor: Mutex::new(None),
     });
     // A thread the OS refuses here (review finding B1) costs what it would
     // have done, never what is held: undrained, the program waits on a full
@@ -117,8 +128,14 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
             gone(&held);
         }
     }
+    // The hold's own thread is the first acceptor, until a rebind stops it.
     if let Some(listener) = listener {
-        accept(&held, &listener);
+        let stop = crate::jar::Bell::new().ok().map(Arc::new);
+        *held.acceptor.lock().unwrap_or_else(PoisonError::into_inner) = Some(Acceptor {
+            stop: stop.clone(),
+            thread: None,
+        });
+        accept(&held, &listener, stop.as_deref());
     }
     loop {
         thread::park();
@@ -207,18 +224,54 @@ fn gone(held: &Held) {
 /// Keep the jar's socket and lock file as a running jar's acceptor does
 /// (SPYC-TRAP `jar-files-stay-fresh`, `jar-address-back-soon`): a held jar
 /// may be left for days, and a cleaner or a logout that took both would let a
-/// spyc start its program again beside it. A socket bound again gets an
-/// acceptor of its own; the one on the socket that went waits on.
+/// spyc start its program again beside it. A socket bound again replaces the
+/// acceptor ([`serve`]).
 fn keep(held: &Arc<Held>, socket: &Path) -> ! {
     let mut wait = crate::jar::next_socket_check(true);
     loop {
         thread::sleep(wait);
         let (fresh, in_place) = crate::jar::check_address(socket);
         if let Some(listener) = fresh {
-            let held = Arc::clone(held);
-            let _ = crate::threads::start("held-accept", move || accept(&held, &listener));
+            serve(held, listener);
         }
         wait = crate::jar::next_socket_check(in_place);
+    }
+}
+
+/// Serve `listener`, bound again at the jar's path, in place of the acceptor
+/// on the socket that went: that one is stopped and, run on a thread of its
+/// own, joined, so it and its descriptors don't outlive its socket (round 4
+/// of slice J's refuter). An acceptor with no bell, made when a pipe
+/// couldn't be, is left to wait on.
+fn serve(held: &Arc<Held>, listener: UnixListener) {
+    let stop = crate::jar::Bell::new().ok().map(Arc::new);
+    let started = {
+        let held = Arc::clone(held);
+        let stop = stop.clone();
+        crate::threads::start("held-accept", move || {
+            accept(&held, &listener, stop.as_deref());
+        })
+    };
+    let Ok(thread) = started else {
+        return;
+    };
+    let previous = held
+        .acceptor
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(Acceptor {
+            stop,
+            thread: Some(thread),
+        });
+    if let Some(Acceptor {
+        stop: Some(stop),
+        thread,
+    }) = previous
+    {
+        stop.ring();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -226,11 +279,16 @@ fn keep(held: &Arc<Held>, socket: &Path) -> ! {
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 /// Take new connections: lookups are answered, nothing else is let in.
-fn accept(held: &Arc<Held>, listener: &UnixListener) -> ! {
-    // The old image left it non-blocking for its own acceptor.
-    let _ = listener.set_nonblocking(false);
+/// Waits for one, or for `stop` to ring, when it returns.
+fn accept(held: &Arc<Held>, listener: &UnixListener, stop: Option<&crate::jar::Bell>) {
+    use crate::jar::{Woke, wait_for};
+    let _ = listener.set_nonblocking(true);
     let mut room = crate::jar::Room::new();
     loop {
+        let bells: Vec<&crate::jar::Bell> = stop.into_iter().collect();
+        if wait_for(listener, rustix::event::PollFlags::IN, &bells, None) == Woke::Bell {
+            return;
+        }
         let Some(Ok((sock, _))) = room.accept(listener) else {
             thread::sleep(ACCEPT_RETRY);
             continue;
@@ -431,6 +489,7 @@ mod tests {
             childless: Mutex::new(false),
             childless_cv: Condvar::new(),
             lookups: Mutex::new(VecDeque::new()),
+            acceptor: Mutex::new(None),
         }
     }
 
