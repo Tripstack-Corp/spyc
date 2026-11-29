@@ -1828,7 +1828,10 @@ fn a_signal_after_the_exit_is_refused() {
 #[test]
 fn a_failed_exec_leaves_a_jar_that_survives_the_next_refusal() {
     use std::os::unix::fs::PermissionsExt;
-    let mut jar = Jar::start(&[], &counter());
+    // An owner deadline past any stall of this process under load: a lease
+    // lost to one ends the owner's connection, which isn't what's tested
+    // (#1367).
+    let mut jar = Jar::start(&["--deadline-ms", "60000"], &counter());
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).unwrap();
     // A new binary that loses its execute bit while it holds the sockets, as
