@@ -151,16 +151,25 @@ fn a_jar_sits_idle_in_every_idle_state() {
 /// An owner paused mid-frame keeps the jar's reader from a safe point, so an
 /// upgrade asked meanwhile is busy (reason 5), never cut short or failed; once
 /// the frame is whole, the next upgrade goes through.
+///
+/// The owner goes mid-frame once the new binary's first run is done
+/// (`upgrade-validated`, as the jar is about to park): that first run is
+/// served unparked and can take a loaded machine more than the owner's
+/// ten-second lease, and an owner silent mid-frame that long is let go, after
+/// which nothing holds the upgrade back (issue #1470). The upgrade is let go
+/// once the jar's reader has read part of the frame and waits for the rest
+/// (`frame-waits`): bytes still in the socket are no frame begun, and an
+/// upgrade carries them whole.
 #[test]
 fn an_owner_paused_mid_frame_makes_an_upgrade_busy() {
-    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let pause = Pause::new(&["upgrade-validated", "frame-waits"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let frame = proto::encode(&Msg::Input {
         bytes: b"whole-at-last\n".to_vec(),
     });
     let (first, rest) = frame.split_at(frame.len() / 2);
-    owner.send_raw(first).expect("the frame's first half");
     let mut reader = jar.connect(Role::Reader);
     let next = next_binary(jar.dir.path());
     let ask = |reader: &mut spyc_jar::client::Client| {
@@ -169,25 +178,52 @@ fn an_owner_paused_mid_frame_makes_an_upgrade_busy() {
                 binary: next.display().to_string(),
             })
             .expect("upgrade");
-        recv_matching_within(reader, UPGRADE_AT_MOST, |m| {
+    };
+    let answer = |reader: &mut spyc_jar::client::Client, wait: Duration| {
+        recv_matching_within(reader, wait, |m| {
             matches!(m, Msg::Refused { .. } | Msg::Upgraded { .. })
         })
     };
-    let answer = ask(&mut reader);
+    ask(&mut reader);
+    // One bound for the pause and the answer, the jar's own for an upgrade:
+    // the first run, which may take most of it on a loaded machine, comes
+    // before the pause.
+    let until = Instant::now() + UPGRADE_AT_MOST;
+    // The owner pings meanwhile, as spyc's does, so however long the first
+    // run takes it keeps its lease.
+    let at = std::thread::scope(|s| {
+        let waiting = s.spawn(|| pause.reached_within("upgrade-validated", UPGRADE_AT_MOST));
+        let mut n = 0;
+        while !waiting.is_finished() {
+            n += 1;
+            owner.send(&Msg::Ping { n }).expect("ping");
+            let _ = owner.recv(Duration::from_millis(500));
+        }
+        waiting.join().expect("the wait for the pause")
+    });
+    owner.send_raw(first).expect("the frame's first half");
+    let mid = pause.reached_within(
+        "frame-waits",
+        until.saturating_duration_since(Instant::now()),
+    );
+    drop(mid);
+    drop(at);
+    let answered = answer(&mut reader, until.saturating_duration_since(Instant::now()));
     assert!(
         matches!(
-            &answer,
+            &answered,
             Msg::Refused { reason, why }
                 if *reason == spyc_jar::proto::reason::UPGRADE_BUSY && why.contains("safe point")
         ),
-        "an owner mid-frame makes the upgrade busy, its reader short of a safe point: {answer:?}"
+        "an owner mid-frame makes the upgrade busy, its reader short of a safe point: {answered:?}"
     );
     owner.send_raw(rest).expect("the rest of the frame");
     let seen = read_until(&mut owner, true, |s| s.contains("whole-at-last"));
     assert!(seen.contains("whole-at-last"), "the owner's lease held");
-    let answer = ask(&mut reader);
+    ask(&mut reader);
+    let answered = answer(&mut reader, UPGRADE_AT_MOST);
     assert!(
-        matches!(answer, Msg::Upgraded { .. }),
-        "with the frame whole, the upgrade goes through: {answer:?}"
+        matches!(answered, Msg::Upgraded { .. }),
+        "with the frame whole, the upgrade goes through: {answered:?}"
     );
 }
