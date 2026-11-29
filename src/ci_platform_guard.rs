@@ -130,7 +130,6 @@ fn jar_changes() -> Vec<String> {
 /// A workflow runs `make test` on macOS, on every version tag, by hand, and
 /// on a PR that changes any part of the jar or its tests.
 #[test]
-#[ignore = "red until F3 and fix/macos-tests-in-ci"]
 fn the_jar_tests_run_on_macos_in_ci() {
     let found: Vec<(PathBuf, String)> = workflows()
         .into_iter()
