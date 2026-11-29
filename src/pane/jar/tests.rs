@@ -2075,7 +2075,7 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
         "TAKEOVER_WAIT",
         "WRITE_STALL",
     ];
-    const SHORTER: [(&str, &str); 26] = [
+    const SHORTER: [(&str, &str); 27] = [
         (
             "LET_GO_POLL",
             "how often a retake asks a jar whether it let a connection go, not a wait",
@@ -2120,8 +2120,12 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
             "the own-jar watcher's wait between frames: the jar holds no deadline over a program",
         ),
         (
-            "UPGRADE_WAIT",
+            "SESSION_UPGRADE_WAIT",
             "a session's spyc restarting, not a wait on a jar: running out attaches anyway",
+        ),
+        (
+            "UPGRADE_WAIT",
+            "a jar's answer to an upgrade: past `UPGRADE_AT_MOST`, which holds `PARKED_AT_MOST`, asserted when it compiles",
         ),
         (
             "START_POLL",
@@ -2177,6 +2181,8 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
     ];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pane/jar");
     let mut found = std::collections::BTreeSet::new();
+    // A name two files give their waits would be listed, and judged, once.
+    let mut twice = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
         // `fake.rs` is a test-only module: a jar for tests, never waited on by spyc.
@@ -2193,14 +2199,19 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
             };
             if let Some(name) = head.trim_start().split("const ").nth(1)
                 && rest.contains("Duration =")
+                && !found.insert(name.to_string())
             {
-                found.insert(name.to_string());
+                twice.push(name.to_string());
             }
         }
     }
     assert!(
         found.contains("WRITE_STALL"),
         "premise: the scan finds waits"
+    );
+    assert!(
+        twice.is_empty(),
+        "two waits in src/pane/jar share a name, so the lists below judge one of them: {twice:?}"
     );
     let listed: std::collections::BTreeSet<String> = OUTWAITS
         .iter()

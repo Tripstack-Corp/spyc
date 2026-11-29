@@ -43,7 +43,7 @@ pub(super) const TAKEOVER_WAIT: Duration = Duration::from_secs(20);
 
 /// How long `spyc attach` waits for the session's spyc to come back upgraded
 /// before it attaches anyway: a spyc's start, not a wait on a jar.
-const UPGRADE_WAIT: Duration = Duration::from_secs(20);
+const SESSION_UPGRADE_WAIT: Duration = Duration::from_secs(20);
 
 /// How often a takeover looks at the jar while it waits.
 const TAKEOVER_POLL: Duration = Duration::from_millis(50);
@@ -255,7 +255,7 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
     };
     let before = made(&socket);
     crate::mcp::ask_upgrade(pid, token)?;
-    let until = Instant::now() + UPGRADE_WAIT;
+    let until = Instant::now() + SESSION_UPGRADE_WAIT;
     loop {
         let now = made(&socket);
         if now.is_some()
