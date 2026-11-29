@@ -626,7 +626,7 @@ fn agent_hud_typing_and_paste_reach_the_child_unchanged() {
         for mode in [AgentHudMode::Off, AgentHudMode::Compact, AgentHudMode::Full] {
             let got = tmp.path().join(mode.as_str());
             let script = tmp.path().join(format!("{}.sh", mode.as_str()));
-            std::fs::write(&script,format!("stty -echo -icanon -icrnl -inlcr -igncr min 1 time 0\nprintf 'ready'\ndd bs=1 count=7 of={} 2>/dev/null\nexec sleep 30\n",got.display())).unwrap();
+            std::fs::write(&script,format!("stty -echo -icanon -icrnl -inlcr -igncr min 1 time 0\nprintf 'ready'\ndd bs=1 count=7 of={} 2>/dev/null\nexec tail -f /dev/null\n",got.display())).unwrap();
             let command = format!("/bin/sh {}", script.display());
             let mut app = fixture(tmp.path(), tmp.path());
             app.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry(
@@ -675,7 +675,7 @@ fn agent_hud_mouse_rows_never_reach_child_and_geometry_changes_wait_for_owned_dr
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let script = tmp.path().join("mouse.sh");
-        std::fs::write(&script, "stty -echo -icanon min 1 time 0\nprintf '\\033[?1002h\\033[?1006h\\033[Hdrag this text'\nexec sleep 30\n").unwrap();
+        std::fs::write(&script, "stty -echo -icanon min 1 time 0\nprintf '\\033[?1002h\\033[?1006h\\033[Hdrag this text'\nexec tail -f /dev/null\n").unwrap();
         let mut app = fixture(tmp.path(), tmp.path());
         let child = entry(
             &mut app,
@@ -2137,4 +2137,48 @@ fn agy_orchestrator_transcript_step_and_dump_surface_active_model() {
             "{dump}"
         );
     });
+}
+
+/// A test's pane program lives until its tab closes, never a fixed number of
+/// seconds: under load a test outlives a program that sleeps half a minute,
+/// the program ends mid-test, and the tab it was driving ends with it (#1365:
+/// a held drag let go, "the strip waits for the release" failing at load
+/// 133). Reads every file under `src/app`, whose tests these are; fails
+/// closed.
+#[test]
+fn no_test_pane_program_lives_a_fixed_time() {
+    let needle = concat!("exec ", "sleep ");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
+    let (mut dirs, mut scanned, mut found) = (vec![root], 0, Vec::new());
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            scanned += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                let timed = line.match_indices(needle).any(|(at, _)| {
+                    line[at + needle.len()..].starts_with(|c: char| c.is_ascii_digit())
+                });
+                if timed {
+                    found.push(format!("{}:{}", path.display(), i + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        scanned > 100,
+        "only {scanned} files read under src/app: the guard reads the wrong place"
+    );
+    assert!(
+        found.is_empty(),
+        "a test's pane program that ends after a fixed time; give it one that lives until its tab \
+         closes (`exec tail -f /dev/null`): {found:?}"
+    );
 }
