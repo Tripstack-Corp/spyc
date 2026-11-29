@@ -120,6 +120,21 @@ fn upgrade_refusal(params: &Value) -> Option<String> {
     })
 }
 
+/// What `params["installed"]` says of the spyc installed, as a command for
+/// the loop; `None` from a `spyc attach` that says nothing of itself.
+fn installed_said(params: &Value) -> Option<McpCommand> {
+    let installed = &params["installed"];
+    let reads = installed["reads"]
+        .as_array()?
+        .iter()
+        .map(|v| v.as_u64().and_then(|v| u32::try_from(v).ok()))
+        .collect::<Option<Vec<u32>>>()?;
+    Some(McpCommand::InstalledSaid {
+        version: installed["version"].as_str()?.to_owned(),
+        reads,
+    })
+}
+
 /// `spyc/shutdown`, `spyc/release` or `spyc/upgrade`, answered on `w`:
 /// refused, with why, unless authorized; an upgrade is answered
 /// `{"upgrading": true}` once the loop has checked what it needs, else why
@@ -144,6 +159,14 @@ pub(super) fn request(
     }
     if method == UPGRADE_METHOD
         && let Some(why) = upgrade_refusal(params)
+    {
+        return send_error(w, id.clone(), -32000, &why);
+    }
+    // What spyc attach says of the install reaches the loop first, so the
+    // upgrade it answers "upgrading" to never runs that spyc again.
+    if method == UPGRADE_METHOD
+        && let Some(said) = installed_said(params)
+        && let Err(why) = ask_within(tx, said, UPGRADE_ANSWER_WAIT)
     {
         return send_error(w, id.clone(), -32000, &why);
     }

@@ -296,7 +296,6 @@ fn spyc_attach_says_what_it_is_with_an_upgrade() {
 /// session's loop before the upgrade: the loop then needn't run that spyc
 /// again, a run that could be late after "upgrading" was answered.
 #[test]
-#[ignore = "red until refute V round 2's attach note (#1449), fix/handover-reads-1449"]
 fn what_spyc_attach_says_of_the_install_reaches_the_loop_first() {
     let (_dir, socket) = jar_with_token(b"tok");
     let named = json!({ "socket": socket }).to_string();

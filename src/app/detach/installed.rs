@@ -245,6 +245,27 @@ impl App {
         self.runtime.installed.known = Some((now, learned));
     }
 
+    /// What `spyc attach`, the spyc installed, said of itself with
+    /// `spyc/upgrade`, kept as what the spyc installed now answered: the
+    /// upgrade that follows needn't run it again, a run that could be late
+    /// after "upgrading" was answered.
+    pub(in crate::app) fn installed_said(
+        &mut self,
+        version: String,
+        reads: Vec<u32>,
+    ) -> crate::mcp_cmd::McpResponse {
+        if let Some(now) = BinaryStamp::installed() {
+            let learned = Learned {
+                version: Ok(version),
+                reads: Ok(reads),
+            };
+            self.runtime.installed.known = Some((now, learned));
+        }
+        crate::mcp_cmd::McpResponse::Ok {
+            message: "{}".into(),
+        }
+    }
+
     /// What the install `now` means for `:upgrade`: known, or learned on a
     /// worker, whose landing asks for `:upgrade` again. One answer serves
     /// both questions, so a late one is said once.
@@ -398,6 +419,32 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `spyc attach` said of the install is what an `:upgrade` then
+    /// reads: no run of the installed spyc, nothing to be late.
+    #[test]
+    fn what_spyc_attach_said_serves_the_upgrade_without_a_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let now = BinaryStamp::installed().expect("the test binary is there");
+            let reads = crate::state::sessions::READS.to_vec();
+            let _ = app.installed_said(build_order::this_version().to_owned(), reads);
+            assert_eq!(
+                app.installed_for_upgrade(&now),
+                ForUpgrade::Stands(Standing::NotOlder)
+            );
+            assert!(
+                app.runtime.installed.asking.is_none(),
+                "the installed spyc was run"
+            );
+            let _ = app.installed_said(build_order::this_version().to_owned(), vec![1, 2]);
+            assert!(matches!(
+                app.installed_for_upgrade(&now),
+                ForUpgrade::Refuses(_)
+            ));
+        });
+    }
 
     #[test]
     fn an_install_is_older_only_by_its_version() {
