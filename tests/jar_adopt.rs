@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 const WAIT: Duration = Duration::from_secs(30);
+/// How long the orphan offer's `r` waits for the jar to change hands before
+/// it is typed again: a retry's pace, never a verdict.
+const AGAIN: Duration = Duration::from_secs(1);
 
 /// One spyc on a PTY: everything it prints, kept, and the terminal's answers
 /// to its queries, given as a terminal would.
@@ -2834,10 +2837,22 @@ fn the_next_spyc_offers_a_jar_no_spyc_owns_and_takes_it_back() {
     let second = Spyc::start(&dirs, &[]);
     left.0.push(second.pid());
     eventually("the offer", || second.shows("no spyc owns"));
-    second.type_keys(b"r");
-    eventually("the new spyc owns the jar", || {
-        described(&socket, "owner_pid") == Some(second.pid().to_string())
-    });
+    // A key the reader reads while the frame that first shows the offer is
+    // still being written answers nothing (`orphan_jars.rs`), and the test
+    // can't see when that frame is done: `r`, again each second the jar
+    // isn't this spyc's yet. `r` means nothing once the offer has gone
+    // (#1465).
+    let until = Instant::now() + WAIT;
+    while described(&socket, "owner_pid") != Some(second.pid().to_string()) {
+        assert!(Instant::now() < until, "never: the new spyc owns the jar");
+        second.type_keys(b"r");
+        let asked = Instant::now();
+        while asked.elapsed() < AGAIN
+            && described(&socket, "owner_pid") != Some(second.pid().to_string())
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     assert!(alive(program), "the program was ended");
     assert_eq!(
         noted(&dirs.pidfile),
