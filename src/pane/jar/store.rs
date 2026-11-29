@@ -233,7 +233,12 @@ fn build_info(binary: &Path) -> anyhow::Result<(String, String)> {
         if std::time::Instant::now() >= until {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("{} build-info didn't answer", binary.display());
+            bail!(
+                "{} build-info didn't answer within {} s; it may be slow to start under load, \
+                 not broken",
+                binary.display(),
+                BUILD_INFO_WAIT.as_secs()
+            );
         }
         std::thread::sleep(BUILD_INFO_POLL);
     };
