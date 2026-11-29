@@ -284,9 +284,14 @@ fn accept(held: &Arc<Held>, listener: &UnixListener, stop: Option<&crate::jar::B
     use crate::jar::{Woke, wait_for};
     let _ = listener.set_nonblocking(true);
     let mut room = crate::jar::Room::new();
+    let stopped = || stop.is_some_and(crate::jar::Bell::rung);
     loop {
         let bells: Vec<&crate::jar::Bell> = stop.into_iter().collect();
-        if wait_for(listener, rustix::event::PollFlags::IN, &bells, None) == Woke::Bell {
+        // The stop before the listener: one stopped at the descriptor limit
+        // with a connection queued would otherwise try for it until a
+        // descriptor frees, its keeper waiting to join it.
+        if wait_for(listener, rustix::event::PollFlags::IN, &bells, None) == Woke::Bell || stopped()
+        {
             return;
         }
         let Some(Ok((sock, _))) = room.accept(listener) else {
@@ -547,7 +552,6 @@ mod tests {
     /// joining it, held off the jar's socket checks. Stopped with a
     /// connection queued, it returns and leaves that connection queued.
     #[test]
-    #[ignore = "red until a stopped acceptor hears its stop first (fix/jar-held-stop-first-1425)"]
     fn a_stopped_acceptor_takes_no_queued_connection() {
         let path = std::env::temp_dir().join(format!("held-stop-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
