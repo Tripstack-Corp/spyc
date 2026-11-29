@@ -293,6 +293,7 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         for socket in self.jars().iter().chain(&self.sessions()) {
+            // Best effort: ending what a test left waits on no jar.
             let pid = |key| described(socket, key).and_then(|p| p.parse().ok());
             if let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw) {
                 let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
@@ -708,7 +709,7 @@ fn running(world: &World, owning: &[(i32, usize)]) -> Before {
         .jars()
         .into_iter()
         .map(|s| {
-            let program = pid_of(&s, "program_pid").unwrap();
+            let program = answered_pid(&s, "program_pid");
             (s, program)
         })
         .collect();
@@ -734,10 +735,25 @@ fn nothing_lost(world: &World, before: &Before, when: &str) {
     assert_eq!(starts, before.starts, "{when}: a program started again");
 }
 
-/// Whether the jar at `socket` still holds `program`, running.
+/// Whether the jar at `socket` still holds `program`, running, on
+/// evidence: the program's pid gone, or the jar naming another program, or
+/// none, or the jar gone. A jar slow to answer is asked again, never taken
+/// for a loss (#1463).
 fn program_held(socket: &Path, program: i32) -> Result<(), String> {
-    if pid_of(socket, "program_pid") != Some(program) {
-        return Err(format!("the jar at {} lost its program", socket.display()));
+    let at = socket.display();
+    match ask(socket, "program_pid") {
+        Said::Is(Some(p)) if p == program.to_string() => {}
+        Said::Is(named) => {
+            return Err(format!(
+                "the jar at {at} lost its program: it names {named:?}, not {program}"
+            ));
+        }
+        Said::Gone => {
+            return Err(format!(
+                "the jar at {at} is gone (its lock is free, or its files are gone); program {program} runs: {}",
+                alive(program)
+            ));
+        }
     }
     if !alive(program) {
         return Err(format!("program {program} ended"));
@@ -745,11 +761,65 @@ fn program_held(socket: &Path, program: i32) -> Result<(), String> {
     Ok(())
 }
 
+/// What a jar said when asked for a field.
+#[derive(Debug)]
+enum Said {
+    /// It answered: the field's value, if it has one.
+    Is(Option<String>),
+    /// Its lock is free, or its socket and lock file are gone: no jar runs
+    /// there.
+    Gone,
+}
+
+/// Ask the jar at `socket` for `key` until it answers or its lock shows it
+/// gone ([`patience`]): a describe that misses its own short bound is no
+/// answer, under load.
+fn ask(socket: &Path, key: &str) -> Said {
+    let mut patience =
+        patience::Patience::new(format!("the jar at {} to say its {key}", socket.display()));
+    loop {
+        let why = match spyc_jar::client::describe(socket) {
+            Ok(fields) => {
+                return Said::Is(fields.into_iter().find(|(k, _)| k == key).map(|(_, v)| v));
+            }
+            Err(e) => format!("{e:#}"),
+        };
+        let lock = spyc_jar::lock::state(socket);
+        // A jar that ended well removes its socket, then its lock file, so a
+        // lock unread for want of its file, with the socket gone, is gone too.
+        let removed = !socket.exists() && !spyc_jar::lock::path(socket).exists();
+        if lock == spyc_jar::lock::LockState::Free || removed {
+            return Said::Gone;
+        }
+        patience.tick(|| format!("{why}; its lock {lock:?}"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The pid the jar at `socket` names as `key`, asked until it answers; a
+/// jar that is gone or names none fails, saying which.
+fn answered_pid(socket: &Path, key: &str) -> i32 {
+    match ask(socket, key) {
+        Said::Is(Some(v)) => v
+            .parse()
+            .unwrap_or_else(|_| panic!("the jar at {} names {key} {v:?}", socket.display())),
+        said => panic!("no {key} from the jar at {}: {said:?}", socket.display()),
+    }
+}
+
+/// The pid of the jar at `socket`'s owner, asked until it answers: `None`
+/// for no owner, or a jar that is gone.
+fn answered_owner(socket: &Path) -> Option<i32> {
+    match ask(socket, "owner_pid") {
+        Said::Is(v) => v.and_then(|v| v.parse().ok()),
+        Said::Gone => None,
+    }
+}
+
 /// A jar that is slow to answer, its program running, hasn't lost it: a
 /// describe that misses its bound is no evidence (#1463). The jar is stopped
 /// for longer than one describe waits, then continued.
 #[test]
-#[ignore = "red until #1463 and fix/handover-faults-evidence-1463"]
 fn a_jar_slow_to_answer_has_not_lost_its_program() {
     use rustix::process::{Pid, Signal, kill_process};
     let world = World::new();
@@ -802,6 +872,18 @@ fn a_jar_slow_to_answer_has_not_lost_its_program() {
         let _ = kill_process(p, Signal::KILL);
     }
     assert_eq!(held, Ok(()), "a jar that answered late");
+}
+
+/// A jar that ended well, its socket and lock file removed, is gone to
+/// `ask` at once, not asked until the hang guard (#1463).
+#[test]
+fn a_jar_that_ended_well_is_gone_at_once() {
+    let world = World::new();
+    let socket = world.runtime().join("spyc/jars/ended.sock");
+    assert!(
+        matches!(ask(&socket, "program_pid"), Said::Gone),
+        "no socket and no lock file read as a jar that runs"
+    );
 }
 
 /// How long the slow jar is stopped: past one describe's wait for a
@@ -891,7 +973,7 @@ fn attach_back(world: &World, shown: &str, before: &Before) -> i32 {
     let sessions = world.sessions();
     let socket = &sessions[0];
     let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
-    let spyc = pid_of(socket, "program_pid").expect("a spyc runs in the session's jar");
+    let spyc = answered_pid(socket, "program_pid");
     let saved = world.saved();
     let named: Vec<PathBuf> = saved
         .iter()
@@ -928,7 +1010,7 @@ fn bring_back(world: &World, before: &Before, back: Back) -> Vec<Spyc> {
         let unowned: Vec<PathBuf> = before
             .jars
             .keys()
-            .filter(|s| !pid_of(s, "owner_pid").is_some_and(|o| owners.contains(&o)))
+            .filter(|s| !answered_owner(s).is_some_and(|o| owners.contains(&o)))
             .cloned()
             .collect();
         if unowned.is_empty() {
@@ -1218,7 +1300,7 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         String::new,
     );
     let socket = world.sessions().remove(0);
-    let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
+    let own = answered_pid(&socket, "program_pid");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
     wait_owned(world, &jars, own);
     // A newer install: another file at the path spyc runs from.
@@ -1361,7 +1443,7 @@ fn crash_attach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     );
     let socket = world.sessions().remove(0);
     let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
-    let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
+    let own = answered_pid(&socket, "program_pid");
     let jars: Vec<PathBuf> = theirs.jars.keys().cloned().collect();
     wait_owned(world, &jars, own);
 
@@ -1488,7 +1570,7 @@ fn an_attach_takes_back_tabs_whose_jars_still_name_the_giver() {
     );
     let socket = world.sessions().remove(0);
     let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
-    let giver = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
+    let giver = answered_pid(&socket, "program_pid");
     let jars: Vec<PathBuf> = theirs.jars.keys().cloned().collect();
     wait_owned(&world, &jars, giver);
 
@@ -1610,7 +1692,7 @@ fn a_stale_jar_swept_at_a_takes_first_jar_fires_no_check() {
     );
     let socket = world.sessions().remove(0);
     let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
-    let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
+    let own = answered_pid(&socket, "program_pid");
     let jars: Vec<PathBuf> = theirs.jars.keys().cloned().collect();
     wait_owned(&world, &jars, own);
 
