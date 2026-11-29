@@ -176,22 +176,58 @@ pub fn own_jar_socket(socket: &Path, sessions: &Path) -> Option<PathBuf> {
     (in_sessions && named).then(|| socket.to_path_buf())
 }
 
-/// Link to spyc's own jar when it runs in one, as its program; `None` for a
-/// plain spyc.
-pub fn link_own() -> Option<OwnJar> {
+/// The socket of the session jar this spyc runs in, as its
+/// `SPYC_JAR_SOCKET` gives it; `None` for a plain spyc.
+pub fn own_session() -> Option<PathBuf> {
     let env = std::env::var_os("SPYC_JAR_SOCKET")?;
     // SPYC-TRAP(own-jar-by-place): spyc is in its own jar only when the
     // socket is in the sessions directory; every pane's program has a
     // `SPYC_JAR_SOCKET` too, and a spyc run as one must not take that jar for
     // its own.
     let resolved = |p: &Path| std::fs::canonicalize(p).ok();
-    let given = Path::new(&env);
+    let given = PathBuf::from(env);
     let canonical = resolved(given.parent()?)?.join(given.file_name()?);
     own_jar_socket(&canonical, &resolved(&this_users_sessions())?)?;
+    Some(given)
+}
+
+/// What the lock of the session jar in `sessions` going by `name` says, by
+/// its address or its name file, when there is one whose lock can be read
+/// (#1352). This spyc's own, at `own`, is passed over: it holds this
+/// spyc, and says nothing of another. Nothing is read in a directory this
+/// user can't trust.
+pub fn lock_named(
+    sessions: &Path,
+    name: &str,
+    own: Option<&Path>,
+) -> Option<spyc_jar::lock::LockState> {
+    use spyc_jar::lock::LockState;
+    super::place::trusted_dir(sessions).ok()?;
+    let own = own.and_then(Path::file_name);
+    std::fs::read_dir(sessions)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let file = e.file_name().into_string().ok()?;
+            let address = [".sock.lock", ".sock", ".name"]
+                .iter()
+                .find_map(|suffix| file.strip_suffix(suffix))?;
+            Some(sessions.join(format!("{address}.sock")))
+        })
+        .filter(|socket| socket.file_name() != own)
+        .filter(|socket| shown_name(socket).as_deref() == Some(name))
+        .map(|socket| spyc_jar::lock::state(&socket))
+        .find(|state| *state != LockState::Unknown)
+}
+
+/// Link to spyc's own jar when it runs in one, as its program; `None` for a
+/// plain spyc.
+pub fn link_own() -> Option<OwnJar> {
+    let given = own_session()?;
     // SPYC-TRAP(own-jar-at-given-path): resolved only to compare. The jar is
     // reached where it was bound, at the path it was given: the resolved one
     // can be too long for a socket (`/tmp` is `/private/tmp` on macOS).
-    match link(given) {
+    match link(&given) {
         Ok(jar) => Some(jar),
         Err(e) => {
             crate::spyc_debug!("own jar: {} won't take this spyc: {e:#}", given.display());
