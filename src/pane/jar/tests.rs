@@ -2862,23 +2862,41 @@ fn jars_no_spyc_owns_are_found_by_what_they_hold() {
     let dir = short_dir();
     let place = place_in(dir.path(), built_jar());
     let mut owned = spawn_in(&place, "exec cat", dir.path()).unwrap();
-    assert!(
-        orphans::find(Some(place.clone())).is_empty(),
-        "an owned jar"
-    );
-    // A host dropped leaves its jar running, as a spyc that exits does.
+    assert!(orphans::find(Some(place)).is_empty(), "an owned jar");
+    // A closed tab's program has ended, on the jar's record of its exit: the
+    // one the tab's shutdown waits for, or the jar's own description. The jar
+    // goes in its own time once that exit is acknowledged, which nothing here
+    // waits for: the orphans below are looked for in a place of their own
+    // (#1364).
     let owned_socket = owned.jar_socket().unwrap().to_path_buf();
     owned.shutdown(Duration::from_secs(2));
-    drop(owned);
+    let lost = [link::Lost::Held, link::Lost::Gone, link::Lost::Unstarted].map(link::Lost::label);
     let until = Instant::now() + WAIT;
-    while owned_socket.exists() {
+    let recorded = |host: &PtyHost| {
+        host.exit_status
+            .as_ref()
+            .is_some_and(|s| s.signal().is_none_or(|sig| !lost.contains(&sig)))
+    };
+    while !recorded(&owned) {
+        let said = spyc_jar::client::describe_within(&owned_socket, END).ok();
+        if !owned_socket.exists()
+            || said
+                .as_ref()
+                .is_some_and(|fields| fields.iter().any(|(k, _)| k == "exit"))
+        {
+            break;
+        }
         assert!(
             Instant::now() < until,
-            "the owned jar ran on after its tab closed"
+            "the owned jar's program ran on after its tab closed: {:?}, {said:?}",
+            owned.exit_status
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+    drop(owned);
 
+    let dir = short_dir();
+    let place = place_in(dir.path(), built_jar());
     let (socket, program) = left_by_a_crash(&place, dir.path());
     let mut found = Vec::new();
     let until = Instant::now() + WAIT;
