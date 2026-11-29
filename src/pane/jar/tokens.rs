@@ -242,6 +242,30 @@ mod tests {
         );
     }
 
+    /// A directory planted in a `jar-tokens/` found open to others is removed
+    /// only when empty: what is in one is left, never removed with it.
+    #[test]
+    #[ignore = "red until a repair removes nothing but what it finds in jar-tokens/"]
+    fn a_repair_leaves_what_is_in_a_planted_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        std::fs::create_dir(&place.tokens).unwrap();
+        let planted = place.tokens.join("c1");
+        std::fs::create_dir(&planted).unwrap();
+        std::fs::write(planted.join("kept"), "not spyc's to remove").unwrap();
+        std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o757)).unwrap();
+        super::save(&place, &place.sockets().join("a1.sock"), b"secret").unwrap();
+        assert_eq!(mode(&place.tokens), 0o700);
+        assert_eq!(
+            std::fs::read_to_string(planted.join("kept")).unwrap(),
+            "not spyc's to remove"
+        );
+        assert_eq!(
+            super::load(&place, &place.sockets().join("a1.sock")).as_deref(),
+            Some(&b"secret"[..])
+        );
+    }
+
     /// A repair is said once for its directory, to flash.
     #[test]
     fn a_repair_is_said_once() {
