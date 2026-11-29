@@ -433,7 +433,6 @@ fn a_gone_sessions_token_is_forgotten_though_its_jar_left_nothing() {
 /// (`listing.rs`). A line in the per-run `:stderr` log the user may never
 /// open doesn't count. Fails closed: both are found.
 #[test]
-#[ignore = "red until #1427 (round 2): fix/jar-record-spyc-1427"]
 fn only_a_tabs_note_or_spyc_jars_marks_a_record_shown() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pane/jar");
     let mut marking = std::collections::BTreeSet::new();
