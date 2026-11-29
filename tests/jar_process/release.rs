@@ -81,7 +81,6 @@ fn a_gone_owners_input_never_reaches_the_program() {
 /// reader stands just after the end (`owner-closed`) while the successor
 /// connects.
 #[test]
-#[ignore = "red until #1474 (fix/jar-release-before-close-1474)"]
 fn a_successor_is_welcomed_once_the_released_owners_connection_ends() {
     let pause = Pause::new(&["owner-closed"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
@@ -107,7 +106,6 @@ fn a_successor_is_welcomed_once_the_released_owners_connection_ends() {
 /// reader saw the end, so a lookup in between read the owner still
 /// `connected`, which spyc takes for an owner present.
 #[test]
-#[ignore = "red until #1474 (fix/jar-release-before-close-1474)"]
 fn a_detached_owner_is_gone_once_its_connection_ends() {
     let pause = Pause::new(&["owner-closed"]);
     let mut jar = Jar::start_env(
