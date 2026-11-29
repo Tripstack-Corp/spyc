@@ -57,45 +57,75 @@ pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result
 
 /// A `jar-tokens/` that is this user's own directory, not a link, but open
 /// to others: set it back to `0700`, then remove what in it isn't this
-/// user's regular file, which no token of spyc's is. Said once for the
-/// directory: on stderr, the `:stderr` log, and as a flash
+/// user's regular file, which no token of spyc's is. All through one handle
+/// on the directory, opened without following a link, so nothing put in the
+/// path's place meanwhile is changed; an entry goes with `unlinkat`, a
+/// directory only when empty, and nothing below an entry is touched. Said
+/// once for the directory: on stderr, the `:stderr` log, and as a flash
 /// ([`take_notes`]). A directory that is another's, or a link, is left for
 /// `place::private_dir` to refuse.
 fn repair(dir: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = dir
-        .symlink_metadata()
-        .with_context(|| format!("look at {}", dir.display()))?;
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+    let fd = match rustix::fs::open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR) => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("open {}", dir.display())),
+    };
+    let st = rustix::fs::fstat(&fd).with_context(|| format!("look at {}", dir.display()))?;
     let uid = rustix::process::getuid().as_raw();
-    let mode = meta.permissions().mode() & 0o777;
-    let others = mode & 0o077;
-    if !meta.file_type().is_dir() || meta.uid() != uid || others == 0 {
+    let mode = Mode::from_raw_mode(st.st_mode);
+    if FileType::from_raw_mode(st.st_mode) != FileType::Directory
+        || st.st_uid != uid
+        || !mode.intersects(Mode::RWXG | Mode::RWXO)
+    {
         return Ok(());
     }
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-        .with_context(|| format!("close {}", dir.display()))?;
-    let mut removed = 0usize;
-    for entry in std::fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
-        let entry = entry?;
-        if !is_own_file(&entry.path()) {
-            let path = entry.path();
-            let gone = if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                std::fs::remove_dir_all(&path)
-            } else {
-                std::fs::remove_file(&path)
-            };
-            if gone.is_ok() {
-                removed += 1;
-            }
+    rustix::fs::fchmod(&fd, Mode::RWXU).with_context(|| format!("close {}", dir.display()))?;
+    let (mut removed, mut left) = (0usize, 0usize);
+    let entries =
+        rustix::fs::Dir::read_from(&fd).with_context(|| format!("read {}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.with_context(|| format!("read {}", dir.display()))?;
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        let Ok(st) = rustix::fs::statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            continue;
+        };
+        let kind = FileType::from_raw_mode(st.st_mode);
+        if kind == FileType::RegularFile && st.st_uid == uid {
+            continue;
+        }
+        let flags = if kind == FileType::Directory {
+            AtFlags::REMOVEDIR
+        } else {
+            AtFlags::empty()
+        };
+        if rustix::fs::unlinkat(&fd, name, flags).is_ok() {
+            removed += 1;
+        } else {
+            left += 1;
         }
     }
+    let entries = |n: usize| if n == 1 { "entry" } else { "entries" };
+    let kept = if left == 0 {
+        String::new()
+    } else {
+        format!(", {left} {} it couldn't remove left", entries(left))
+    };
     note(
         dir,
         format!(
-            "{} was open to others (mode {mode:o}): set back to 0700, {removed} {} that \
-             weren't this user's token files removed",
+            "{} was open to others (mode {:o}): set back to 0700, {removed} {} other than \
+             this user's token files removed{kept}",
             dir.display(),
-            if removed == 1 { "entry" } else { "entries" },
+            mode.bits(),
+            entries(removed),
         ),
     );
     Ok(())
@@ -239,7 +269,6 @@ mod tests {
     /// A directory planted in a `jar-tokens/` found open to others is removed
     /// only when empty: what is in one is left, never removed with it.
     #[test]
-    #[ignore = "red until a repair removes nothing but what it finds in jar-tokens/"]
     fn a_repair_leaves_what_is_in_a_planted_directory() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
