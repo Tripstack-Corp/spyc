@@ -165,6 +165,11 @@ impl Bell {
         let _ = rustix::io::write(&self.write, b"!");
     }
 
+    /// Whether it has rung and not been hushed since.
+    pub(crate) fn rung(&self) -> bool {
+        ready(&self.read, rustix::event::PollFlags::IN, Duration::ZERO)
+    }
+
     /// Read what it holds, so it is quiet again.
     pub(crate) fn hush(&self) {
         let mut buf = [0u8; 64];
