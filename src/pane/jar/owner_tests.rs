@@ -146,6 +146,7 @@ mod checks {
             name: "dddd".into(),
             adopt: Some(socket.clone()),
             retake: true,
+            replay_from: None,
             exit_linger: None,
             watch: None,
         };
