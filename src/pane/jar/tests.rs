@@ -2122,7 +2122,7 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
         ),
         (
             "UPGRADE_WAIT",
-            "a jar's answer to an upgrade: past `UPGRADE_AT_MOST`, which holds              `PARKED_AT_MOST`, asserted when it compiles",
+            "a jar's answer to an upgrade: past `UPGRADE_AT_MOST`, which holds `PARKED_AT_MOST`, asserted when it compiles",
         ),
         (
             "START_POLL",
