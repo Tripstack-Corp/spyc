@@ -594,13 +594,16 @@ mod tests {
         );
     }
 
-    /// Run by [`a_tab_whose_pin_went_says_to_restart_spyc`] in a process of
-    /// its own: spyc pins its image in `SHARED/pins`, every file there
-    /// goes, as a cleaner of old files takes them, and a tab's program starts.
+    /// Run in a process of its own by the two tests below: spyc pins its
+    /// image in `SHARED/pins`, every file there goes, as a cleaner of old
+    /// files takes them, and a tab's program starts. With `REPLACED` set to
+    /// `unpinnable`, every directory there is made group-writable too, so no
+    /// pin can be made in it again.
     #[test]
     #[ignore = "run in a process of its own: it sets where spyc started from"]
     fn started_after_the_pin_went() {
-        let Some(shared) = std::env::var_os(SHARED) else {
+        let (Some(how), Some(shared)) = (std::env::var_os(REPLACED), std::env::var_os(SHARED))
+        else {
             return;
         };
         let shared = PathBuf::from(shared);
@@ -613,6 +616,13 @@ mod tests {
             for entry in std::fs::read_dir(&dir).unwrap() {
                 let path = entry.unwrap().path();
                 if path.symlink_metadata().unwrap().is_dir() {
+                    if how == "unpinnable" {
+                        std::fs::set_permissions(
+                            &path,
+                            std::os::unix::fs::PermissionsExt::from_mode(0o770),
+                        )
+                        .unwrap();
+                    }
                     dirs.push(path);
                 } else {
                     std::fs::remove_file(&path).unwrap();
@@ -622,17 +632,29 @@ mod tests {
         start_a_tab();
     }
 
-    /// Refuter round 3, R3-1: a pin that has gone since spyc made it leaves
-    /// the tab saying to restart spyc, not a bare "not found".
+    /// Refuter round 3, R3-1: a pin that has gone since spyc made it, and
+    /// can't be made again, leaves the tab saying to restart spyc, not a bare
+    /// "not found".
     #[test]
-    fn a_tab_whose_pin_went_says_to_restart_spyc() {
+    fn a_tab_whose_pin_went_and_cant_be_made_again_says_to_restart_spyc() {
         let tmp = tempfile::tempdir().unwrap();
         let (passed, said) =
-            in_a_process_sharing("started_after_the_pin_went", "gone", Some(tmp.path()));
+            in_a_process_sharing("started_after_the_pin_went", "unpinnable", Some(tmp.path()));
         assert!(
             passed && said.contains("start failed") && said.contains("restart spyc"),
             "{said}"
         );
+    }
+
+    /// Refuter round 4: a pin that has gone since spyc made it is made again
+    /// from the image spyc holds open, and the tab starts.
+    #[test]
+    #[ignore = "red until fix/pty-pin-repin-1334"]
+    fn a_tab_whose_pin_went_starts_through_a_new_pin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (passed, said) =
+            in_a_process_sharing("started_after_the_pin_went", "gone", Some(tmp.path()));
+        assert!(passed && said.contains("pinned-ok"), "{said}");
     }
 
     /// The helper's argument layout is frozen: `--pty-child RESOLVED ARGV0
