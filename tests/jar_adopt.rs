@@ -2378,9 +2378,17 @@ fn a_flash_is_in_the_sessions_event_log_and_outlives_spyc() {
             let _ = more_tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
         }
     });
-    first.type_keys(b":whoami\r");
+    // `-f` prints the log first, then follows from its end: what is typed
+    // once the log shows is what it must print as it comes.
     let mut seen = String::new();
     let until = Instant::now() + WAIT;
+    while !seen.contains("no newer spyc is installed") {
+        assert!(Instant::now() < until, "`-f` never printed the log: {seen}");
+        if let Ok(chunk) = more.recv_timeout(Duration::from_millis(100)) {
+            seen.push_str(&chunk);
+        }
+    }
+    first.type_keys(b":whoami\r");
     while !seen.contains('@') {
         assert!(
             Instant::now() < until,
