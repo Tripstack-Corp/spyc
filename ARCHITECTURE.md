@@ -1304,7 +1304,8 @@ setting alike: nothing decides what a build does by its version
   restart was refused, and a sweep, which removes only sockets whose lock is
   free, never cleared it. So every end of a jar (`jar/end.rs`) and every
   socket check take one lock, the jar's address, and the end holds it from
-  its socket's going to the process's exit. A debug build's
+  its socket's going to the process's exit. A held jar (`held.rs`) runs
+  socket checks too, and ends through the same `jar::leave`. A debug build's
   `SPYC_JAR_END_GAP` holds an end in that gap until a socket check has run;
   `an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on` uses it.
 <!-- SPYC-TRAP: jar-signal-before-group -->
