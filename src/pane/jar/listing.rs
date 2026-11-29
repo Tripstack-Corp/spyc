@@ -187,4 +187,36 @@ mod tests {
         assert!(!record.exists(), "a record spyc has shown was left");
         assert!(!alone.exists(), "a lone record spyc has shown was left");
     }
+
+    /// #1427, the refuter's round-2 probe: a tab's next jar takes the same
+    /// socket (`^a R`, or a restore that starts afresh). The first jar's
+    /// record was shown; the second fails while no spyc runs and adds why to
+    /// the same record. The sweep keeps what nobody was shown.
+    #[test]
+    #[ignore = "red until #1427 (round 2): fix/jar-record-spyc-1427"]
+    fn a_failure_added_to_a_record_after_it_was_shown_is_kept_until_shown() {
+        let dir = super::super::test_dir::TestDir::new("jpa");
+        let place = place_in(dir.path());
+        let socket = place.socket("cccccccccccccccc");
+        stale_socket(&socket);
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "first jar: ended 101\n").unwrap();
+        let _ = line(&socket, 0);
+        // The second jar at this socket fails, and notes why.
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&record)
+            .unwrap()
+            .write_all(b"second jar: ended 101\n")
+            .unwrap();
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(
+            record.exists(),
+            "the second jar's failure was swept unshown"
+        );
+        let _ = line(&socket, 0);
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(!record.exists(), "a record spyc has shown whole was left");
+    }
 }
