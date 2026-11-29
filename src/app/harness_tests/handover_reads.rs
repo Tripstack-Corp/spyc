@@ -462,7 +462,6 @@ fn a_late_answer_left_by_a_closed_project_is_not_reused() {
 /// other: two detaches waiting are both refused by it, saying so, and the
 /// installed spyc is run once for both.
 #[test]
-#[ignore = "red until refute V R2-B1 (#1449), fix/handover-reads-1449"]
 fn a_late_answer_refuses_every_action_waiting_and_asks_once() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -492,7 +491,6 @@ fn a_late_answer_refuses_every_action_waiting_and_asks_once() {
 /// `^d` waiting on a late answer is refused by it, saying so, and asks
 /// no more until the user tries again.
 #[test]
-#[ignore = "red until refute V R2-B1 (#1449), fix/handover-reads-1449"]
 fn a_detach_waiting_on_a_late_answer_is_refused_by_it() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

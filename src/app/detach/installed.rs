@@ -187,10 +187,12 @@ impl App {
         {
             return Some(learned.clone());
         }
-        if let Some((stamp, learned)) = self.runtime.installed.late.take()
-            && &stamp == now
+        // Every action waiting when a late answer lands reads it; it is
+        // dropped at the end of that pass.
+        if let Some((stamp, learned)) = &self.runtime.installed.late
+            && stamp == now
         {
-            return Some(learned);
+            return Some(learned.clone());
         }
         if !self.runtime.installed.then.contains(&then) {
             self.runtime.installed.then.push(then);
@@ -319,32 +321,34 @@ impl App {
             }
         }
         if !answered {
+            self.runtime.installed.late = None;
             return false;
         }
         for then in std::mem::take(&mut self.runtime.installed.then) {
             match then {
                 Then::Upgrade => self.upgrade(),
-                Then::Detach => self.runtime.handover_asked = true,
+                Then::Detach => self.prepare_handover(),
                 Then::DetachProject(id) => {
                     if self.state.has_project(id) {
                         self.detach_project_id(id);
                     } else {
-                        self.state.note_event(
-                            "detach project: the project asked about closed before the installed spyc answered",
+                        self.state.flash_error(
+                            "detach project: the project asked about closed before the installed spyc answered; nothing moved",
                         );
                     }
                 }
                 Then::DetachTab { project, pane } => {
                     let landed = self.land_in(project, |app| app.detach_tab_pane(&pane));
                     if landed.is_none() {
-                        self.state.note_event(
-                            "detach tab: the tab's project closed before the installed spyc answered",
+                        self.state.flash_error(
+                            "detach tab: its project closed before the installed spyc answered; nothing moved",
                         );
                     }
                 }
             }
         }
-        // A late answer serves only what waited on it, run just above.
+        // A late answer serves only what waited on it, run just above: never
+        // a later action, whatever these did.
         self.runtime.installed.late = None;
         true
     }
