@@ -772,6 +772,7 @@ mod tests {
             retake: false,
             exit_linger: None,
             watch: None,
+            replay_from: None,
         };
         let started =
             super::super::spawn(&spec, "true", &["true".into()], dir.path(), (24, 80), &[]);
@@ -803,6 +804,7 @@ mod tests {
             retake: false,
             exit_linger: None,
             watch: None,
+            replay_from: None,
         };
         let started =
             super::super::spawn(&spec, "true", &["true".into()], dir.path(), (24, 80), &[]);

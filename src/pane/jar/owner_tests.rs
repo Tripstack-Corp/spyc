@@ -183,6 +183,7 @@ mod checks {
                 retake: true,
                 exit_linger: None,
                 watch: Some(watch),
+                replay_from: None,
             };
             let started = std::time::Instant::now();
             let retake = std::thread::spawn(move || {
