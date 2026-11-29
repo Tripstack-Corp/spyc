@@ -317,6 +317,9 @@ pub struct TabInfo {
     pub fg_check_due: Option<std::time::Instant>,
     /// When it last looked, which spaces checks out while output streams.
     pub fg_checked_at: Option<std::time::Instant>,
+    /// Whether that look found a job in front of the shell: once the shell is
+    /// back, what the job reported has ended, as at a new prompt.
+    pub fg_job: bool,
 }
 
 impl TabInfo {
@@ -498,6 +501,7 @@ impl TabInfo {
             agent_hint: None,
             fg_check_due: None,
             fg_checked_at: None,
+            fg_job: false,
         }
     }
 
