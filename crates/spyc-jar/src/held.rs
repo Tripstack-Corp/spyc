@@ -98,6 +98,10 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
         let held = Arc::clone(&held);
         let _ = crate::threads::start("held-reaper", move || reap(&held));
     }
+    if let Some(socket) = held.socket.clone() {
+        let held = Arc::clone(&held);
+        let _ = crate::threads::start("held-keeper", move || keep(&held, &socket));
+    }
     if conns.is_empty() {
         end(&held);
     }
@@ -197,6 +201,24 @@ fn gone(held: &Held) {
     if *open == 0 {
         drop(open);
         end(held);
+    }
+}
+
+/// Keep the jar's socket and lock file as a running jar's acceptor does
+/// (SPYC-TRAP `jar-files-stay-fresh`, `jar-address-back-soon`): a held jar
+/// may be left for days, and a cleaner or a logout that took both would let a
+/// spyc start its program again beside it. A socket bound again gets an
+/// acceptor of its own; the one on the socket that went waits on.
+fn keep(held: &Arc<Held>, socket: &Path) -> ! {
+    let mut wait = crate::jar::next_socket_check(true);
+    loop {
+        thread::sleep(wait);
+        let (fresh, in_place) = crate::jar::check_address(socket);
+        if let Some(listener) = fresh {
+            let held = Arc::clone(held);
+            let _ = crate::threads::start("held-accept", move || accept(&held, &listener));
+        }
+        wait = crate::jar::next_socket_check(in_place);
     }
 }
 
@@ -385,10 +407,10 @@ fn finish(held: &Held) -> ! {
             thread::park();
         }
     }
-    if let Some(socket) = &held.socket {
-        let _ = std::fs::remove_file(socket);
-        crate::lock::forget(socket);
-    }
+    // Through the jar's end, which holds its address: a socket check between
+    // the socket's going and the lock file's would leave a socket nothing
+    // listens on (SPYC-TRAP `jar-end-holds-its-address`).
+    let _address = held.socket.as_deref().map(crate::jar::leave);
     std::process::exit(0)
 }
 

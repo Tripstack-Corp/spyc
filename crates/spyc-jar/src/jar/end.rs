@@ -63,12 +63,20 @@ pub(super) fn end(socket: &Path, code: i32, why: &str) -> ! {
     } else {
         crate::record::note(socket, &format!("ended with code {code}: {why}"));
     }
-    let _address =
+    let _address = leave(socket);
+    std::process::exit(code)
+}
+
+/// The socket at `socket` goes, then its lock file, under the jar's address:
+/// [`end`]'s part before its exit, and a held jar's (`held.rs`), which runs
+/// socket checks too. The caller exits while it holds what this hands back.
+pub fn leave(socket: &Path) -> Option<MutexGuard<'static, ()>> {
+    let address =
         (!HOLDS_ADDRESS.get()).then(|| ADDRESS.lock().unwrap_or_else(PoisonError::into_inner));
     let _ = std::fs::remove_file(socket);
     gap();
     crate::lock::forget(socket);
-    std::process::exit(code)
+    address
 }
 
 /// The exit status of a jar one of whose threads panicked.
