@@ -57,12 +57,19 @@ impl Pause {
     /// Wait until the jar is at `name`. It stays there until the returned
     /// end is dropped.
     pub fn reached(&self, name: &str) -> std::fs::File {
+        self.reached_within(name, WAIT)
+    }
+
+    /// [`Pause::reached`], waiting up to `wait`: for a point the jar reaches
+    /// only after work a bound of its own covers, such as an upgrade's first
+    /// run.
+    pub fn reached_within(&self, name: &str, wait: Duration) -> std::fs::File {
         let fifo = self.dir.path().join(name);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
         });
-        rx.recv_timeout(WAIT)
+        rx.recv_timeout(wait)
             .unwrap_or_else(|_| panic!("the jar never reached its pause at {name}"))
             .expect("open the pause's FIFO")
     }

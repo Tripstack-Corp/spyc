@@ -249,6 +249,8 @@ fn try_run(
         shared.cfg.instance,
         crate::limits::stretched(crate::limits::Stretch::Validation, FIRST_VALIDATION),
     )?;
+    // The first run is done, and nothing has parked yet.
+    crate::pause::at("upgrade-validated");
     shared.upgrading.store(true, Ordering::SeqCst);
     shared.park_bell.ring();
     shared.wake();
