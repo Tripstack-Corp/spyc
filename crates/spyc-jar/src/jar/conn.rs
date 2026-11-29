@@ -196,6 +196,8 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
         }
     }
     conn.close();
+    // The client has seen its connection end.
+    crate::pause::at("owner-closed");
     release(shared, id);
     shared.wake();
     if let Some(writer) = writer {
