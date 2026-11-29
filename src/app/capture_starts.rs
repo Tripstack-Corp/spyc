@@ -136,6 +136,9 @@ impl App {
         for start in landed {
             self.land_capture_start(start);
         }
+        for note in jar::take_token_notes() {
+            self.state.flash_info(note);
+        }
         any
     }
 

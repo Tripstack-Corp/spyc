@@ -3,7 +3,7 @@
 //! a spyc after a crash can take its jars back. Never in an argument or the
 //! environment, where any process of the user's can read it.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -34,23 +34,152 @@ fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
     Some(dir.join(socket.file_stem()?))
 }
 
+/// Keep `token` for the jar at `socket`: only in a `jar-tokens/` that is
+/// this user's alone, as a new `0600` file put in place whole, so neither a
+/// directory left open (by hand, or a restore from a backup) nor a file or
+/// link already at that path decides who can read it. A `jar-tokens/` of
+/// this user's found open to others is closed again ([`repair`]).
 pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    save_noting(place, socket, token, &NOTES)
+}
+
+/// [`save`], a repair said in `notes`.
+fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> anyhow::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let path = path(place, socket).context("a socket without a name")?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&place.tokens)
         .with_context(|| format!("create {}", place.tokens.display()))?;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)
-        .with_context(|| format!("write {}", path.display()))?;
-    f.write_all(token)?;
+    if super::place::private_dir(&place.tokens).is_err() {
+        repair(&place.tokens, notes)?;
+        super::place::private_dir(&place.tokens)?;
+    }
+    crate::fs::write_atomic_with_permissions(&path, token, std::fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("write {}", path.display()))
+}
+
+/// A `jar-tokens/` that is this user's own directory, not a link, but open
+/// to others: set it back to `0700`, then remove what in it isn't this
+/// user's regular file, which no token of spyc's is. All through one handle
+/// on the directory, opened without following a link, so nothing put in the
+/// path's place meanwhile is changed; an entry goes with `unlinkat`, a
+/// directory only when empty, and nothing below an entry is touched. Said
+/// once for the directory: on stderr, the `:stderr` log, and as a flash
+/// ([`take_notes`]). A directory that is another's, or a link, is left for
+/// `place::private_dir` to refuse.
+fn repair(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+    let fd = match rustix::fs::open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR) => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("open {}", dir.display())),
+    };
+    let st = rustix::fs::fstat(&fd).with_context(|| format!("look at {}", dir.display()))?;
+    let uid = rustix::process::getuid().as_raw();
+    let mode = Mode::from_raw_mode(st.st_mode);
+    if FileType::from_raw_mode(st.st_mode) != FileType::Directory
+        || st.st_uid != uid
+        || !mode.intersects(Mode::RWXG | Mode::RWXO)
+    {
+        return Ok(());
+    }
+    rustix::fs::fchmod(&fd, Mode::RWXU).with_context(|| format!("close {}", dir.display()))?;
+    let (mut removed, mut left) = (0usize, 0usize);
+    let entries =
+        rustix::fs::Dir::read_from(&fd).with_context(|| format!("read {}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.with_context(|| format!("read {}", dir.display()))?;
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        let Ok(st) = rustix::fs::statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            continue;
+        };
+        let kind = FileType::from_raw_mode(st.st_mode);
+        if kind == FileType::RegularFile && st.st_uid == uid {
+            continue;
+        }
+        let flags = if kind == FileType::Directory {
+            AtFlags::REMOVEDIR
+        } else {
+            AtFlags::empty()
+        };
+        if rustix::fs::unlinkat(&fd, name, flags).is_ok() {
+            removed += 1;
+        } else {
+            left += 1;
+        }
+    }
+    let entries = |n: usize| if n == 1 { "entry" } else { "entries" };
+    let kept = if left == 0 {
+        String::new()
+    } else {
+        format!(", {left} {} it couldn't remove left", entries(left))
+    };
+    note(
+        notes,
+        dir,
+        format!(
+            "{} was open to others (mode {:o}): set back to 0700, {removed} {} other than \
+             this user's token files removed{kept}",
+            dir.display(),
+            mode.bits(),
+            entries(removed),
+        ),
+    );
     Ok(())
+}
+
+/// Whether `path` is a regular file of this user's: what a token is.
+fn is_own_file(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let uid = rustix::process::getuid().as_raw();
+    path.symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_file() && m.uid() == uid)
+}
+
+/// What repairs said, for the loop to flash, and the directories already
+/// said, so each is said once.
+struct Notes {
+    said: Vec<String>,
+    dirs: Vec<PathBuf>,
+}
+
+type NoteBook = std::sync::Mutex<Notes>;
+
+/// The process's notes, which the loop takes ([`take_notes`]).
+static NOTES: NoteBook = NoteBook::new(Notes {
+    said: Vec::new(),
+    dirs: Vec::new(),
+});
+
+fn note(notes: &NoteBook, dir: &Path, text: String) {
+    let mut notes = notes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if notes.dirs.iter().any(|d| d == dir) {
+        return;
+    }
+    eprintln!("spyc: {text}");
+    notes.dirs.push(dir.to_path_buf());
+    notes.said.push(text);
+}
+
+/// What repairs said since the last take, to flash.
+pub(super) fn take_notes() -> Vec<String> {
+    std::mem::take(
+        &mut NOTES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .said,
+    )
 }
 
 /// The token saved for the jar at `socket`.
@@ -58,9 +187,14 @@ pub(super) fn load(place: &Place, socket: &Path) -> Option<Vec<u8>> {
     load_in(&place.tokens, socket)
 }
 
-/// [`load`], from the tokens directory `dir`.
+/// [`load`], from the tokens directory `dir`: only from this user's own
+/// regular file, never through a link.
 pub(super) fn load_in(dir: &Path, socket: &Path) -> Option<Vec<u8>> {
-    spyc_jar::client::read_token_file(&path_in(dir, socket)?).ok()
+    let path = path_in(dir, socket)?;
+    if !is_own_file(&path) {
+        return None;
+    }
+    spyc_jar::client::read_token_file(&path).ok()
 }
 
 pub(super) fn forget(place: &Place, socket: &Path) {
@@ -71,5 +205,197 @@ pub(super) fn forget(place: &Place, socket: &Path) {
 pub(super) fn forget_in(dir: &Path, socket: &Path) {
     if let Some(p) = path_in(dir, socket) {
         let _ = std::fs::remove_file(p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use super::super::place::{HOLD, Place};
+
+    fn place_in(dir: &Path) -> Place {
+        Place {
+            binary: PathBuf::from("/nonexistent"),
+            dirs: vec![dir.join("jars")],
+            tokens: dir.join("jar-tokens"),
+            hold: HOLD,
+            repaint_hold: Duration::from_secs(2),
+        }
+    }
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    }
+
+    /// A `jar-tokens/` of this user's that others can read, made by hand or
+    /// put back from a backup, is closed again: `0700`, this user's tokens in
+    /// it kept, and the new token written.
+    #[test]
+    fn an_open_tokens_directory_is_closed_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let socket = place.sockets().join("a1.sock");
+        let earlier = place.sockets().join("a0.sock");
+        super::save(&place, &earlier, b"earlier").unwrap();
+        std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::save(&place, &socket, b"secret").unwrap();
+        assert_eq!(mode(&place.tokens), 0o700);
+        assert_eq!(
+            super::load(&place, &socket).as_deref(),
+            Some(&b"secret"[..])
+        );
+        assert_eq!(
+            super::load(&place, &earlier).as_deref(),
+            Some(&b"earlier"[..])
+        );
+    }
+
+    /// In a `jar-tokens/` found open to others, what isn't this user's token
+    /// file (a link, a directory) is removed, and what it pointed at is left.
+    #[test]
+    fn what_was_planted_in_an_open_tokens_directory_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        std::fs::create_dir(&place.tokens).unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::write(&elsewhere, "a token of someone's choosing").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, place.tokens.join("b1")).unwrap();
+        std::fs::create_dir(place.tokens.join("c1")).unwrap();
+        std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o757)).unwrap();
+        super::save(&place, &place.sockets().join("a1.sock"), b"secret").unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&place.tokens)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["a1"]);
+        assert_eq!(
+            std::fs::read_to_string(&elsewhere).unwrap(),
+            "a token of someone's choosing"
+        );
+    }
+
+    /// A directory planted in a `jar-tokens/` found open to others is removed
+    /// only when empty: what is in one is left, never removed with it.
+    #[test]
+    fn a_repair_leaves_what_is_in_a_planted_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        std::fs::create_dir(&place.tokens).unwrap();
+        let planted = place.tokens.join("c1");
+        std::fs::create_dir(&planted).unwrap();
+        std::fs::write(planted.join("kept"), "not spyc's to remove").unwrap();
+        std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o757)).unwrap();
+        super::save(&place, &place.sockets().join("a1.sock"), b"secret").unwrap();
+        assert_eq!(mode(&place.tokens), 0o700);
+        assert_eq!(
+            std::fs::read_to_string(planted.join("kept")).unwrap(),
+            "not spyc's to remove"
+        );
+        assert_eq!(
+            super::load(&place, &place.sockets().join("a1.sock")).as_deref(),
+            Some(&b"secret"[..])
+        );
+    }
+
+    /// A repair is said once for its directory, to flash. The notes are
+    /// this test's own, so no other test's take or repair reaches them.
+    #[test]
+    fn a_repair_is_said_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let notes = super::NoteBook::new(super::Notes {
+            said: Vec::new(),
+            dirs: Vec::new(),
+        });
+        for n in 0..2 {
+            std::fs::create_dir_all(&place.tokens).unwrap();
+            std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            let socket = place.sockets().join(format!("a{n}.sock"));
+            super::save_noting(&place, &socket, b"t", &notes).unwrap();
+        }
+        let said = &notes.lock().unwrap().said;
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains(&place.tokens.display().to_string()),
+            "{said:?}"
+        );
+    }
+
+    /// A token is read only from this user's own regular file: a link at a
+    /// token's path, put there before any repair, gives no token.
+    #[test]
+    fn a_link_at_a_tokens_path_gives_no_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        std::fs::create_dir(&place.tokens).unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::write(&elsewhere, "forged").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, place.tokens.join("a1")).unwrap();
+        assert_eq!(super::load(&place, &place.sockets().join("a1.sock")), None);
+    }
+
+    /// A token file left open to others keeps none of its mode: the token
+    /// replaces it, `0600`.
+    #[test]
+    fn a_token_replaces_an_open_file_owner_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let socket = place.sockets().join("a1.sock");
+        super::save(&place, &socket, b"first").unwrap();
+        let file = place.tokens.join("a1");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        super::save(&place, &socket, b"second").unwrap();
+        assert_eq!(mode(&file), 0o600, "an open token file kept its mode");
+        assert_eq!(
+            super::load(&place, &socket).as_deref(),
+            Some(&b"second"[..])
+        );
+    }
+
+    /// A link at a token's path, hard or symbolic, carries the token to no
+    /// other file: the token replaces the link.
+    #[test]
+    fn a_token_is_never_written_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let socket = place.sockets().join("a1.sock");
+        super::save(&place, &socket, b"first").unwrap();
+        let file = place.tokens.join("a1");
+        let other = tmp.path().join("other");
+        for (how, link) in [
+            (
+                "hard",
+                (|from: &Path, to: &Path| std::fs::hard_link(from, to))
+                    as fn(&Path, &Path) -> std::io::Result<()>,
+            ),
+            ("symbolic", |from: &Path, to: &Path| {
+                std::os::unix::fs::symlink(from, to)
+            }),
+        ] {
+            std::fs::write(&other, "untouched").unwrap();
+            std::fs::remove_file(&file).unwrap();
+            link(&other, &file).unwrap();
+            super::save(&place, &socket, b"second").unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&other).unwrap(),
+                "untouched",
+                "the token went through a {how} link"
+            );
+            assert_eq!(mode(&file), 0o600, "{how}");
+            assert_eq!(
+                super::load(&place, &socket).as_deref(),
+                Some(&b"second"[..])
+            );
+            std::fs::remove_file(&other).unwrap();
+        }
     }
 }
