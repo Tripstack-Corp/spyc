@@ -150,8 +150,14 @@ impl App {
     }
 
     /// Reconcile the terminal's key repeat and release reports with whether a
-    /// program wants them; emits nothing when they agree.
-    pub(super) fn settle_key_event_types(&self) -> Vec<Effect> {
+    /// program wants them; emits nothing when they agree. With none wanting
+    /// them, the keys spyc took are forgotten: the terminal reports no
+    /// release, so one noted would only swallow a later release of that key,
+    /// pressed for a program that asked again.
+    pub(super) fn settle_key_event_types(&mut self) -> Vec<Effect> {
+        if !self.key_releases_wanted() {
+            self.view.keys_spyc_took.clear();
+        }
         key_event_types_change(
             crate::terminal::keyboard_enhancement_supported(),
             crate::terminal::key_event_types_on(),
