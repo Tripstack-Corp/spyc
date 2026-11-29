@@ -32,9 +32,13 @@
 /// false positives.
 ///
 /// Only an attribute that *starts* a line (ignoring indentation) counts, so
-/// prose mentioning it in a comment is inert.
+/// prose mentioning it in a comment is inert. The attribute and the braces that
+/// end a module are read in [`code_only`]'s copy of the file, so a `"}"`, a
+/// `'{'` or a comment's brace is text, not code (#1462).
 pub fn production_half(src: &str) -> String {
-    let lines: Vec<&str> = src.split('\n').collect();
+    let code = code_only(src);
+    let lines: Vec<&str> = code.split('\n').collect();
+    let original: Vec<&str> = src.split('\n').collect();
     let mut out: Vec<&str> = Vec::with_capacity(lines.len());
     let mut i = 0;
     while i < lines.len() {
@@ -78,10 +82,102 @@ pub fn production_half(src: &str) -> String {
             i += 1;
             continue;
         }
-        out.push(lines[i]);
+        out.push(original[i]);
         i += 1;
     }
     out.join("\n")
+}
+
+/// `src` with the contents of every comment, string, raw string and char
+/// literal blanked, each char a space and each line where it was: what is
+/// left is code, line for line.
+fn code_only(src: &str) -> String {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = chars.clone();
+    let ident = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    let blank = |out: &mut Vec<char>, from: usize, to: usize| {
+        for c in &mut out[from..to.min(chars.len())] {
+            if *c != '\n' {
+                *c = ' ';
+            }
+        }
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let next = chars.get(i + 1).copied();
+        let start = i;
+        match chars[i] {
+            '/' if next == Some('/') => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '/' if next == Some('*') => {
+                let mut depth = 0;
+                while i < chars.len() {
+                    if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                        depth += 1;
+                        i += 2;
+                    } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                        depth -= 1;
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            // A raw string: `r"…"`, `r#"…"#`, and with `b` or `c` before it.
+            'r' if !ident(start.checked_sub(1).and_then(|p| chars.get(p)))
+                || (start >= 1
+                    && matches!(chars[start - 1], 'b' | 'c')
+                    && !ident(start.checked_sub(2).and_then(|p| chars.get(p)))) =>
+            {
+                let mut j = i + 1;
+                while chars.get(j) == Some(&'#') {
+                    j += 1;
+                }
+                if chars.get(j) != Some(&'"') {
+                    i += 1;
+                    continue;
+                }
+                let hashes = j - i - 1;
+                j += 1;
+                while j < chars.len() {
+                    if chars[j] == '"' && (1..=hashes).all(|h| chars.get(j + h) == Some(&'#')) {
+                        j += 1 + hashes;
+                        break;
+                    }
+                    j += 1;
+                }
+                i = j;
+            }
+            '"' => {
+                i += 1;
+                while i < chars.len() && chars[i] != '"' {
+                    i += if chars[i] == '\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            // A char literal, not a lifetime: an escape, or one char and a quote.
+            '\'' if next == Some('\\') => {
+                i += 3;
+                while i < chars.len() && chars[i] != '\'' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            '\'' if chars.get(i + 2) == Some(&'\'') => i += 3,
+            _ => {
+                i += 1;
+                continue;
+            }
+        }
+        blank(&mut out, start, i);
+    }
+    out.into_iter().collect()
 }
 
 /// Every markdown file under `root`, as sorted repo-relative paths with `/`
@@ -275,6 +371,76 @@ mod tests {
         assert!(
             prod.contains("OFFENDER"),
             "brace matching must find the real end of the module"
+        );
+    }
+
+    /// Braces, and the attribute, inside a string, a char, a raw string or a
+    /// comment are text, not code: a `"}"` in a test module doesn't end it
+    /// (slice S's false hits, `src/app/tasks.rs`), and a `"{"` doesn't swallow
+    /// the production code after it (#1462).
+    #[test]
+    fn braces_and_the_attribute_in_literals_and_comments_are_not_code() {
+        for (what, inside) in [
+            ("a string", "let s = \"}\";"),
+            ("a string", "let s = \"{\";"),
+            ("an escaped quote", "let s = \"\\\" }\";"),
+            ("a char", "let c = '}';"),
+            ("a char", "let c = '{';"),
+            ("a raw string", "let s = r#\"} \" {{\"#;"),
+            ("a line comment", "// }"),
+            ("a block comment", "/* { /* } */ */"),
+        ] {
+            let src = format!(
+                "fn before() {{ BEFORE }}\n\
+                 #[cfg(test)]\n\
+                 mod tests {{\n\
+                 \x20   fn fixture<'a>(x: &'a str) {{\n\
+                 \x20       {inside}\n\
+                 \x20       FIXTURE_ONLY\n\
+                 \x20   }}\n\
+                 }}\n\
+                 fn after() {{ {inside} AFTER }}\n"
+            );
+            let prod = production_half(&src);
+            assert!(
+                prod.contains("BEFORE") && prod.contains("AFTER"),
+                "{what}: production after the test module was swallowed:\n{prod}"
+            );
+            assert!(
+                !prod.contains("FIXTURE_ONLY"),
+                "{what}: the test module ended early:\n{prod}"
+            );
+        }
+        // Production after a file's trailing test module is still read (slice
+        // P: a `Duration` constant there went unchecked).
+        let src = concat!(
+            "fn before() {}\n",
+            "#[cfg(test)]\n",
+            "mod tests {\n",
+            "    #[test]\n",
+            "    fn t() { assert!(true); }\n",
+            "}\n",
+            "\n",
+            "const AFTER_THE_TESTS: Duration = Duration::from_secs(5);\n",
+        );
+        assert!(
+            production_half(src).contains("AFTER_THE_TESTS"),
+            "production after the trailing test module was dropped"
+        );
+        // An attribute starting a line of a string or a comment guards nothing.
+        let src = concat!(
+            "const DOC: &str = \"\n",
+            "#[cfg(test)]\n",
+            "mod tests { OFFENDER }\";\n",
+            "/*\n",
+            "#[cfg(test)]\n",
+            "mod tests { OTHER }\n",
+            "*/\n",
+        );
+        let prod = production_half(src);
+        assert!(
+            prod.contains("OFFENDER") && prod.contains("OTHER"),
+            "an attribute inside a literal or a comment dropped code:\n{prod}"
         );
     }
 
