@@ -959,6 +959,26 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a scratch or chosen file for viewing or saving what is shown",
     ),
     (
+        "src/pane/native_pty/pin.rs",
+        "link",
+        "spyc's pin: a hard link to its own image, in its cache",
+    ),
+    (
+        "src/pane/native_pty/pin.rs",
+        "copy",
+        "spyc's pin: a read-only copy of its own image, in its cache",
+    ),
+    (
+        "src/pane/native_pty/pin.rs",
+        "unlink_unheld",
+        "a pin of spyc's own image that no spyc holds, in its cache",
+    ),
+    (
+        "src/pane/native_pty/pin.rs",
+        "own",
+        "the cache directory of spyc's pins",
+    ),
+    (
         "src/pane/ssh_agent.rs",
         "prepare",
         "the per-tab SSH agent links",
