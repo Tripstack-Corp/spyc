@@ -476,7 +476,7 @@ fn with_jars_on_no_path_launches_the_program_outside_its_jar() {
         .nth(1)
         .and_then(|body| body.split("\nfn ").next())
         .expect("premise: spawn_unless_held is there");
-    let asked = gate.find("super::jar::held(spec.record)");
+    let asked = gate.find("super::jar::held(spec.record, spec.record_process)");
     let started = gate.find("spawn_native(");
     assert!(
         asked.is_some() && started.is_some() && asked < started,
@@ -642,12 +642,14 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
             place: place.clone(),
             name: name.into(),
             adopt: None,
+            adopt_process: None,
             retake: false,
             replay_from: None,
             exit_linger: None,
             watch: None,
         }),
         record: None,
+        record_process: None,
     })
 }
 
@@ -1061,12 +1063,14 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
                 place: place.clone(),
                 name: "0123456789abcdef".into(),
                 adopt: None,
+                adopt_process: None,
                 retake: false,
                 replay_from: None,
                 exit_linger: None,
                 watch: None,
             }),
             record: None,
+            record_process: None,
         },
         std::sync::Arc::new(|| {}),
     )
@@ -1195,12 +1199,14 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
                 place: place.clone(),
                 name: TAB.into(),
                 adopt,
+                adopt_process: None,
                 retake: false,
                 replay_from: None,
                 exit_linger: None,
                 watch: None,
             }),
             record: None,
+            record_process: None,
         },
         std::sync::Arc::new(|| {}),
     )
@@ -2780,4 +2786,40 @@ fn a_discarded_jar_ends_with_its_program() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!token_of(&place, &socket).exists(), "its token was kept");
+}
+
+/// R4-1: a record that names its jar's process holds a socket with neither
+/// its file nor its lock while that process runs, and only then; a start time
+/// that can't be read can't tell, and is never taken for a jar gone.
+#[test]
+fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
+    use crate::proc_group::Start;
+    let dir = short_dir();
+    let socket = dir.path().join("gone.sock");
+    assert_eq!(socket_state(&socket), SocketState::Missing, "premise");
+    let me = process_of(std::process::id()).expect("premise: this process's start reads");
+    assert_eq!(held(Some(&socket), Some(me)), Some(socket.as_path()));
+    assert_eq!(unreached(&socket, Some(me)), Some(me));
+    let reused = JarProcess {
+        started: me.started + 1,
+        ..me
+    };
+    assert_eq!(
+        held(Some(&socket), Some(reused)),
+        None,
+        "a pid reused since"
+    );
+    assert_eq!(unreached(&socket, Some(reused)), None, "a pid reused since");
+    assert_eq!(
+        held(Some(&socket), None),
+        None,
+        "a record naming no process"
+    );
+    assert!(!runs_by(Start::Gone, me.started), "a pid no process has");
+    assert!(
+        runs_by(Start::Unreadable, me.started),
+        "can't tell is never gone"
+    );
+    assert!(runs_by(Start::At(me.started), me.started));
+    assert!(!runs_by(Start::At(me.started + 1), me.started));
 }
