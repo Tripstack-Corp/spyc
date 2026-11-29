@@ -487,10 +487,23 @@ mod tests {
             .expect("a built spyc beside the test binary")
     }
 
+    /// Set in the copy of the test binary that runs [`started_beside_another_build`]
+    /// or [`started_after_the_pin_went`]: the directory it works in.
+    const SHARED: &str = "SPYC_TEST_PTY_PIN_SHARED";
+
     /// Run `name` in a copy of the test binary with `REPLACED` set to `how`:
     /// what it printed, and whether it passed.
     fn in_a_process_of_its_own(name: &str, how: &str) -> (bool, String) {
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
+        in_a_process_sharing(name, how, None)
+    }
+
+    /// [`in_a_process_of_its_own`], with `SHARED` set to `shared`.
+    fn in_a_process_sharing(name: &str, how: &str, shared: Option<&Path>) -> (bool, String) {
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        if let Some(shared) = shared {
+            cmd.env(SHARED, shared);
+        }
+        let out = cmd
             .args([
                 "--exact",
                 &format!("pane::native_pty::tests::{name}"),
@@ -536,6 +549,12 @@ mod tests {
                 .unwrap();
             std::fs::rename(&other, &exe).unwrap();
         }
+        start_a_tab();
+    }
+
+    /// Start a tab's `echo pinned-ok` and print what it said, or why it
+    /// didn't start.
+    fn start_a_tab() {
         let (master, slave) = open(PtySize {
             rows: 24,
             cols: 80,
@@ -562,6 +581,94 @@ mod tests {
             }
             Err(e) => println!("start failed: {e:#}"),
         }
+    }
+
+    /// Run by [`a_tab_never_starts_through_another_build_of_this_version`]
+    /// in a process of its own: spyc "starts" from `SHARED/how`, pinning
+    /// in `SHARED/pins`, and a tab's program starts.
+    #[test]
+    #[ignore = "run in a process of its own: it sets where spyc started from"]
+    fn started_beside_another_build() {
+        let (Some(how), Some(shared)) = (std::env::var_os(REPLACED), std::env::var_os(SHARED))
+        else {
+            return;
+        };
+        let shared = PathBuf::from(shared);
+        start_from_for_test(&shared.join(how), &shared.join("pins"));
+        start_a_tab();
+    }
+
+    /// Refuter round 3, R3-1: two builds of one version, one after the
+    /// other, pinning in one directory. The second's tabs start through the
+    /// second, never through what the first left there: `--version` names
+    /// a commit, which two builds can share.
+    #[test]
+    #[ignore = "red until fix/pty-pin-identity-1334"]
+    fn a_tab_never_starts_through_another_build_of_this_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        std::fs::write(
+            &first,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'spyc {}'; else echo another-build; fi\n",
+                crate::VERSION
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&first, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        std::fs::copy(built_spyc(), tmp.path().join("second")).unwrap();
+        let (passed, said) =
+            in_a_process_sharing("started_beside_another_build", "first", Some(tmp.path()));
+        assert!(passed, "{said}");
+        let (passed, said) =
+            in_a_process_sharing("started_beside_another_build", "second", Some(tmp.path()));
+        assert!(
+            passed && said.contains("pinned-ok") && !said.contains("another-build"),
+            "{said}"
+        );
+    }
+
+    /// Run by [`a_tab_whose_pin_went_says_to_restart_spyc`] in a process of
+    /// its own: spyc pins its image in `SHARED/pins`, every file there
+    /// goes, as a cleaner of old files takes them, and a tab's program starts.
+    #[test]
+    #[ignore = "run in a process of its own: it sets where spyc started from"]
+    fn started_after_the_pin_went() {
+        let Some(shared) = std::env::var_os(SHARED) else {
+            return;
+        };
+        let shared = PathBuf::from(shared);
+        let exe = shared.join("spyc");
+        std::fs::copy(built_spyc(), &exe).unwrap();
+        let pins = shared.join("pins");
+        start_from_for_test(&exe, &pins);
+        let mut dirs = vec![pins];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.symlink_metadata().unwrap().is_dir() {
+                    dirs.push(path);
+                } else {
+                    std::fs::remove_file(&path).unwrap();
+                }
+            }
+        }
+        start_a_tab();
+    }
+
+    /// Refuter round 3, R3-1: a pin that has gone since spyc made it leaves
+    /// the tab saying to restart spyc, not a bare "not found".
+    #[test]
+    #[ignore = "red until fix/pty-pin-identity-1334"]
+    fn a_tab_whose_pin_went_says_to_restart_spyc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (passed, said) =
+            in_a_process_sharing("started_after_the_pin_went", "gone", Some(tmp.path()));
+        assert!(
+            passed && said.contains("start failed") && said.contains("restart spyc"),
+            "{said}"
+        );
     }
 
     /// Where a hard link can't be made, the running image is pinned as a copy
