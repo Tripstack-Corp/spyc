@@ -1631,6 +1631,7 @@ mod tests {
             unopened: false,
             jar_socket: None,
             live: None,
+            jar_process: None,
         };
         // `effective_kind` upgrades the legacy Other → Claude.
         assert_eq!(tab.effective_kind(), AgentKind::Claude);
@@ -1667,6 +1668,7 @@ mod tests {
             unopened: false,
             jar_socket: None,
             live: None,
+            jar_process: None,
         };
         assert_eq!(tab.effective_kind(), AgentKind::Other);
         let plan = profile_for(tab.effective_kind()).reconstruct_restore(

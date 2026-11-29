@@ -194,6 +194,7 @@ fn effective_kind_passes_through_explicit_value() {
         unopened: false,
         jar_socket: None,
         live: None,
+        jar_process: None,
     };
     assert_eq!(tab.effective_kind(), AgentKind::Codex);
     tab.agent_kind = AgentKind::Other;
@@ -524,6 +525,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                 unopened: false,
                 jar_socket: None,
                 live: None,
+                jar_process: None,
             }],
         );
         save_session(&session).unwrap();
@@ -562,6 +564,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     unopened: false,
                     jar_socket: None,
                     live: None,
+                    jar_process: None,
                 }],
             );
             save_session(&s).unwrap();
@@ -596,6 +599,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     unopened: false,
                     jar_socket: None,
                     live: None,
+                    jar_process: None,
                 }],
             );
             save_session(&s).unwrap();
@@ -749,6 +753,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     unopened: false,
                     jar_socket: None,
                     live: None,
+                    jar_process: None,
                 },
                 SavedTab {
                     command: "codex".into(),
@@ -766,6 +771,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     unopened: false,
                     jar_socket: None,
                     live: None,
+                    jar_process: None,
                 },
             ],
         );
@@ -890,6 +896,7 @@ fn tab_omits_absent_session_id_in_json() {
         unopened: false,
         jar_socket: None,
         live: None,
+        jar_process: None,
     };
     let json = serde_json::to_value(&bare).unwrap();
     assert!(
@@ -995,4 +1002,32 @@ fn short_id_distinguishes_timestamp_ordered_ids_sharing_a_head() {
     let a = short_id("01a133b2-dc16-74c8-af3c-111111111111");
     let b = short_id("01a133b2-dc16-74c8-af3c-222222222222");
     assert_ne!(a, b);
+}
+
+/// R4-1: a tab's jar process is saved beside its socket and read back, and a
+/// save without it (an older spyc's) reads as naming none.
+#[test]
+fn a_tabs_jar_process_is_saved_and_an_older_save_names_none() {
+    let older: SavedTab = serde_json::from_value(serde_json::json!({
+        "command": "sh", "label": "sh", "cwd": "/tmp", "jar_socket": "/tmp/j.sock"
+    }))
+    .unwrap();
+    assert_eq!(older.jar_process, None);
+    let json = serde_json::to_value(&older).unwrap();
+    assert!(json.get("jar_process").is_none(), "none is left out");
+    let process = JarProcess {
+        pid: 4242,
+        started: 1_800_000_000,
+    };
+    let tab = SavedTab {
+        jar_process: Some(process),
+        ..older
+    };
+    let json = serde_json::to_value(&tab).unwrap();
+    assert_eq!(
+        json.get("jar_process"),
+        Some(&serde_json::json!({"pid": 4242, "started": 1_800_000_000_u64}))
+    );
+    let back: SavedTab = serde_json::from_value(json).unwrap();
+    assert_eq!(back.jar_process, Some(process));
 }

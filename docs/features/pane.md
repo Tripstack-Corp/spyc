@@ -362,7 +362,10 @@ jar runs: a jar that's busy or stopped is waited for, and the tab's screen says 
 or a background task whose jar let spyc go (spyc stopped past its jars' deadline) is taken back
 the same way, still running, and what it prints after shows where it left off. A tab left
 `[detached]` says why on its screen: another spyc owns its jar (naming its pid), this spyc has no
-token for it, nothing can tell whether its jar still runs, or this spyc runs tabs without jars.
+token for it, nothing can tell whether its jar still runs, its jar runs but can't be reached, or
+this spyc runs tabs without jars. A jar can't be reached when its socket went with the runtime
+directory, as a logout and a login within a minute leave it; it puts the socket back within a
+minute, and `^a R` on that tab then takes it back, its program untouched.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
 the jar to go before it starts the tab again, with or without jars. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
