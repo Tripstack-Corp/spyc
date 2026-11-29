@@ -417,19 +417,26 @@ pub(super) fn proxy_following(
         }
         let parsed = serde_json::from_str::<Value>(msg).ok();
         // Assume a request if it doesn't parse: only a request gets a reply.
-        let is_request = parsed.as_ref().is_none_or(|v| v.get("id").is_some());
-        let wait = if is_request {
-            super::deadline::proxy_wait(parsed.as_ref().unwrap_or(&Value::Null), io_timeout)
-        } else {
-            io_timeout
-        };
-        let reply = match forward(
+        // The agent's answer to a request of the spyc's has an id and no method.
+        let is_request = parsed
+            .as_ref()
+            .is_none_or(|v| v.get("id").is_some() && v.get("method").is_some());
+        let mut unasked = Vec::new();
+        let forwarded = forward(
             &mut upstream,
-            msg,
+            (msg, parsed.as_ref()),
             is_request,
-            wait,
             (jar, &binding, io_timeout),
-        ) {
+            &mut unasked,
+        );
+        for sent in unasked {
+            mcp_log(&format!(
+                "proxy: socket → stdout, unasked ({} bytes)",
+                sent.len()
+            ));
+            writeln!(stdout_writer, "{sent}")?;
+        }
+        let reply = match forwarded {
             Ok(reply) => reply,
             Err(e) => {
                 // No spyc answered. Reply to the agent with a JSON-RPC error
@@ -488,16 +495,20 @@ struct Unanswered {
     silent: bool,
 }
 
-/// Send `msg` to the spyc `upstream` reaches, following the pane's jar to the
-/// one that owns it now when that spyc has gone, within `wait`.
+/// Send `msg` (`parsed`, when it parses) to the spyc `upstream` reaches,
+/// following the pane's jar to the one that owns it now when that spyc has
+/// gone. A reply is waited for by the budgets that spyc stated, and what it
+/// sends unasked meanwhile goes to `unasked`.
 fn forward(
     upstream: &mut Option<Upstream>,
-    msg: &str,
+    (msg, parsed): (&str, Option<&Value>),
     is_request: bool,
-    wait: std::time::Duration,
     (jar, binding, io_timeout): (Option<&Path>, &[String], std::time::Duration),
+    unasked: &mut Vec<String>,
 ) -> Result<Option<String>, Unanswered> {
-    let until = std::time::Instant::now() + wait;
+    let request = parsed.unwrap_or(&Value::Null);
+    // A spyc to follow to is waited for by this build's own table.
+    let until = std::time::Instant::now() + super::deadline::proxy_wait(request, io_timeout);
     let mut followed = false;
     loop {
         if upstream.is_none() {
@@ -516,7 +527,8 @@ fn forward(
                 silent: false,
             });
         };
-        match up.exchange(msg, is_request, wait) {
+        let wait = up.wait_for(request, io_timeout);
+        match up.exchange(msg, is_request, wait, unasked) {
             Ok(reply) => return Ok(reply),
             Err(Failure::Silent(e)) => {
                 mcp_log(&format!("proxy: socket read timeout: {e}"));
