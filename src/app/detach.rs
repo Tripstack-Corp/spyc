@@ -602,6 +602,12 @@ impl App {
     /// or, renamed since that save, its address; its tabs taken back from
     /// their jars. A session whose spyc still runs isn't taken.
     fn restore_own_session(&mut self, terminal: &mut Tui, foreground_exec: &ForegroundExec) {
+        let effects = self.restore_own_session_here();
+        self.run_effects(effects, terminal, foreground_exec);
+    }
+
+    /// [`Self::restore_own_session`]'s restore, its effects not yet run.
+    pub(super) fn restore_own_session_here(&mut self) -> Vec<super::Effect> {
         let Some((name, address, socket)) = self.runtime.own_jar.as_ref().map(|j| {
             (
                 j.name().to_string(),
@@ -609,7 +615,7 @@ impl App {
                 j.socket().to_path_buf(),
             )
         }) else {
-            return;
+            return Vec::new();
         };
         // Its own jar's lock says nothing of the spyc that saved the session
         // (#1352): it is passed over.
@@ -621,12 +627,12 @@ impl App {
             })
             .max_by_key(|m| m.epoch_secs)
         else {
-            return;
+            return Vec::new();
         };
         let effects = self.restore_session(&manifest);
         // Saved before a rename, the session came back under its address.
         self.state.session_name = Some(name);
-        self.run_effects(effects, terminal, foreground_exec);
+        effects
     }
 
     /// What another spyc asks of this session's on its MCP socket:
