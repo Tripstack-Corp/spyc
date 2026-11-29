@@ -90,7 +90,6 @@ mod checks {
     /// was never shown, and the new jar ends well, removing its own record.
     /// What the old one said is still kept beside the socket.
     #[test]
-    #[ignore = "red until #1427 (round 2): fix/jar-record-spyc-1427"]
     fn a_new_jar_ending_well_keeps_the_old_unshown_record() {
         let dir = TestDir::new("jrp");
         let place = Place {

@@ -913,8 +913,18 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/place.rs",
-        "record_shown",
+        "record_shown_as",
         "marks a failed jar's record shown: it writes no session, token or socket",
+    ),
+    (
+        "src/pane/jar/place.rs",
+        "forget_shown",
+        "removes a failed jar's record shown whole, and its mark: no session, token or socket",
+    ),
+    (
+        "src/pane/jar/place.rs",
+        "set_record_aside",
+        "sets a failed jar's record aside before a new jar starts at its socket: no session, token or socket",
     ),
     (
         "src/pane/jar/place.rs",
