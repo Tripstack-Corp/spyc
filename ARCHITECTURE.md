@@ -1031,14 +1031,19 @@ unreaped: a reaped pid may belong to anyone by then. A `tcgetpgrp` number is a
 group or nothing.
 
 The helper is always the running build. On Linux it is `/proc/self/exe`. On
-macOS spyc pins its image as it starts (`native_pty::pin_running_image`): a
-hard link in the runtime directory (`XDG_RUNTIME_DIR`, else `TMPDIR`), else a
-copy in the cache, each in a directory only this user can write, and checked
-by its `--version` to be this build. An install that replaces or removes
-spyc's file then changes nothing for the tabs this spyc starts. The argument
-layout, `--pty-child RESOLVED ARGV0 [ARGS…]`, is frozen and pinned by a test.
-A helper that can't be pinned leaves the tab `[not started]`, saying to
-restart spyc.
+macOS spyc opens its own file as it starts (`native_pty::pin_running_image`)
+and pins that image in its cache (`$XDG_CACHE_HOME`, else `~/.cache`, then
+`spyc/self`), a directory only this user can write and no cleaner of
+`$TMPDIR` reaches: a hard link to the image's inode, else a copy read from
+the open file. Nothing runs to check it: a link is the image by `(dev, ino)`,
+a copy by its bytes, so two builds of one commit never share a pin, and no
+check reads a pipe that a child started meanwhile could hold. Each spyc holds
+a shared `flock` on its pin, and each pin sweeps the entries no spyc holds.
+An install that replaces or removes spyc's file then changes nothing for the
+tabs this spyc starts. The argument layout, `--pty-child RESOLVED ARGV0
+[ARGS…]`, is frozen and pinned by a test. A pin that can't be made, or has
+gone or changed since, leaves the tab `[not started]`, saying to restart
+spyc.
 
 ## A jar's threads never wait on a peer under a lock
 
