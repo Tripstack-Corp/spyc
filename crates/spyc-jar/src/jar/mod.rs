@@ -652,15 +652,15 @@ impl Ready {
 /// Take new connections until the jar ends.
 pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
     let every = socket_check();
-    let mut checked = Instant::now();
+    let mut next_check = Instant::now() + first_socket_check();
     let mut room = Room::new();
     loop {
         if shared.upgrading() {
             shared.park(Who::Acceptor);
             continue;
         }
-        if checked.elapsed() >= every {
-            checked = Instant::now();
+        if Instant::now() >= next_check {
+            next_check = Instant::now() + every;
             crate::pause::at("socket-check");
             end::check_begins();
             let address = end::address();
@@ -680,7 +680,7 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
             &*listener,
             rustix::event::PollFlags::IN,
             &[&shared.park_bell],
-            Some(checked + every),
+            Some(next_check),
         );
         if woke != Woke::Ready {
             continue;
@@ -737,6 +737,22 @@ fn socket_check() -> Duration {
 #[cfg(not(debug_assertions))]
 const fn socket_check() -> Duration {
     SOCKET_CHECK
+}
+
+/// When the jar's first socket check runs: [`socket_check`]'s interval
+/// after it starts, or in a debug build `SPYC_JAR_SOCKET_FIRST_CHECK_MS`,
+/// for a test that needs one check soon and none after it for a long time.
+#[cfg(debug_assertions)]
+fn first_socket_check() -> Duration {
+    std::env::var("SPYC_JAR_SOCKET_FIRST_CHECK_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or_else(socket_check, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+const fn first_socket_check() -> Duration {
+    socket_check()
 }
 
 /// The socket's path is the jar's one address, and a cleaner may delete it:
