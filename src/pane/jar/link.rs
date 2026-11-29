@@ -21,7 +21,7 @@ use spyc_jar::client::{Outbox, Receiver};
 use spyc_jar::proto::{JarSignal, Msg};
 
 use super::offsets::Offsets;
-use super::place::{SocketState, socket_state};
+use super::place::{SocketState, state_after_end};
 use super::repaint::Repaint;
 
 /// What every half of one jarred pane shares.
@@ -225,7 +225,7 @@ pub(super) fn read_frames(
             }
             Ok(_) => {}
             Err(e) => {
-                let lost = match socket_state(socket) {
+                let lost = match state_after_end(socket) {
                     SocketState::Live | SocketState::Unknown => Lost::Held,
                     SocketState::Stale | SocketState::Missing => Lost::Gone,
                 };

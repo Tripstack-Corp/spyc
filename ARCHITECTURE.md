@@ -852,6 +852,18 @@ connection at once is live, and anything else is unknown, which is never
 removed, since a token deleted by mistake can't be undone. The connect never
 blocks: on Linux a blocking connect to a full backlog waits for ever.
 
+<!-- SPYC-TRAP: jar-lock-outlives-its-connections -->
+A connection that ends is judged by `place::state_after_end`, not by one
+reading of the lock. An ending process's descriptors close in the kernel's
+order, and macOS closes them from the highest down: a jar's connections,
+accepted late, close before the lock it took first. A spyc that reads the lock
+as its connection ends can find a dead jar's lock still held (a probe: 3 of
+1,000 rounds, 0 with the descriptors' order swapped) and leave the tab
+`[detached]` with no jar behind it (#1366). So a held lock is read again
+until it is free or the jar describes itself, which only a live jar can, for
+two seconds at most; one still held then is `Live`, the answer when nothing
+can tell.
+
 A session's token is forgotten by whichever spyc sees its jar end (the 3.0
 review, E7): the session's own spyc as it quits for good or lets its session
 go, `spyc shutdown` once the session has ended, `spyc attach` when the session
