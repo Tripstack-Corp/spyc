@@ -1686,9 +1686,9 @@ cases! {
 /// would refuse: the binary installed may be any build, and a build that
 /// exits on an argument it doesn't know ends the session it was to take on.
 /// The stand-in installed here takes `-r` and nothing else, as a build that
-/// knows none of this one's own flags would, and says what it was run with.
+/// knows none of this one's own flags would, and says what it was run with
+/// and whether it was told it is the upgrade's image.
 #[test]
-#[ignore = "red until the image an upgrade runs is told so outside its arguments"]
 fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     use std::os::unix::fs::PermissionsExt;
     let _turn = Turn::take();
@@ -1723,7 +1723,7 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
              for a in \"$@\"; do\n\
              case \"$a\" in -r) ;; *) echo \"refused $a\" > {said}; exit 2 ;; esac\n\
              done\n\
-             echo \"ran $$\" > {said}\n",
+             echo \"ran $$ told ${{SPYC_UPGRADED_IN_PLACE-}}\" > {said}\n",
             said = said.display()
         ),
     )
@@ -1743,10 +1743,15 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
         || std::fs::read_to_string(&said).is_ok_and(|s| s.ends_with('\n')),
         String::new,
     );
+    let ran = std::fs::read_to_string(&said).unwrap();
+    assert!(
+        ran.starts_with("ran "),
+        "the upgrade ran the stand-in with an argument an older spyc refuses: {ran:?}"
+    );
     assert_eq!(
-        std::fs::read_to_string(&said).unwrap(),
-        format!("ran {own}\n"),
-        "the upgrade ran the stand-in with an argument an older spyc refuses"
+        ran,
+        format!("ran {own} told {own}\n"),
+        "the stand-in wasn't told it is the upgrade's image"
     );
 }
 

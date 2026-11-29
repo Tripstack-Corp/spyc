@@ -38,11 +38,34 @@ fn dir() -> Option<PathBuf> {
     crate::state::state_root().map(|root| root.join("stderr"))
 }
 
+/// The variable `:upgrade` sets on the image it `exec`s in place, to that
+/// image's pid, which the `exec` keeps. Not an argument: a build older than
+/// this one exits on an argument it doesn't know, which would end the session
+/// it was to take on, and ignores a variable.
+pub const UPGRADED_IN_PLACE: &str = "SPYC_UPGRADED_IN_PLACE";
+
+/// Whether this image is the one `:upgrade` `exec`'d in place: the variable
+/// names its own pid. A program spyc starts inherits the variable under
+/// another pid, so is none.
+pub fn upgraded_in_place() -> bool {
+    names_pid(
+        std::env::var_os(UPGRADED_IN_PLACE).as_deref(),
+        std::process::id(),
+    )
+}
+
+fn names_pid(value: Option<&std::ffi::OsStr>, pid: u32) -> bool {
+    value
+        .and_then(std::ffi::OsStr::to_str)
+        .and_then(|v| v.parse::<u32>().ok())
+        == Some(pid)
+}
+
 /// Point fd 2 at this run's log. Its path; `None` when there is no state
 /// directory or the log can't be opened, and stderr stays the terminal.
-/// `upgraded`: this image is the one `:upgrade` `exec`'d in place, which
-/// writes on after the earlier image's lines; any other start empties a log
-/// a run long gone left under the same pid.
+/// `upgraded`: this image is the one `:upgrade` `exec`'d in place
+/// ([`upgraded_in_place`]), which writes on after the earlier image's lines;
+/// any other start empties a log a run long gone left under the same pid.
 pub fn start(upgraded: bool) -> Option<PathBuf> {
     start_in(&dir()?, upgraded).ok()
 }
@@ -185,6 +208,19 @@ pub fn prune() {
 mod tests {
     use super::*;
 
+    /// Only the image whose pid the variable names is the upgrade: a program
+    /// spyc starts, which inherits it, has another.
+    #[test]
+    fn the_upgrade_is_the_image_whose_pid_the_variable_names() {
+        let pid = |s: &str| Some(std::ffi::OsString::from(s));
+        assert!(names_pid(pid("4242").as_deref(), 4242));
+        assert!(!names_pid(pid("4242").as_deref(), 4243));
+        assert!(!names_pid(pid("1").as_deref(), 4242));
+        assert!(!names_pid(pid("").as_deref(), 4242));
+        assert!(!names_pid(pid("x4242").as_deref(), 4242));
+        assert!(!names_pid(None, 4242));
+    }
+
     /// Set in the copy of the test binary [`what_spyc_and_its_children_print_lands_in_the_log`]
     /// runs, naming the directory its log goes in.
     const CHILD: &str = "SPYC_STDERR_CAPTURE_CHILD";
@@ -243,10 +279,8 @@ mod tests {
     }
 
     /// Set in the copy of the test binary [`an_upgrade_in_place_keeps_the_earlier_images_log`]
-    /// runs: the directory its log goes in, and whether it is the image after
-    /// the `exec`.
+    /// runs, naming the directory its log goes in.
     const UPGRADE_CHILD: &str = "SPYC_STDERR_UPGRADE_CHILD";
-    const UPGRADED: &str = "SPYC_STDERR_UPGRADED";
 
     /// `:upgrade` in place `exec`s the new spyc in the same process, so with
     /// the same pid: the new image's log must not wipe what the old one wrote
@@ -263,8 +297,8 @@ mod tests {
             "--include-ignored",
         ];
         if let Some(dir) = std::env::var_os(UPGRADE_CHILD) {
-            start_in(Path::new(&dir), std::env::var_os(UPGRADED).is_some()).unwrap();
-            if std::env::var_os(UPGRADED).is_some() {
+            start_in(Path::new(&dir), upgraded_in_place()).unwrap();
+            if upgraded_in_place() {
                 eprintln!("the new image");
                 release();
                 return;
@@ -272,7 +306,7 @@ mod tests {
             eprintln!("the old image");
             let err = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(args)
-                .env(UPGRADED, "1")
+                .env(UPGRADED_IN_PLACE, std::process::id().to_string())
                 .exec();
             panic!("exec: {err}");
         }
