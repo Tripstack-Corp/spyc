@@ -202,7 +202,7 @@ pub fn print_cli(name: Option<&str>, last: Option<usize>, follow: bool) -> anyho
     anyhow::ensure!(path.is_file(), "{name} has no event log");
     let colour = std::io::IsTerminal::is_terminal(&std::io::stdout());
     let mut out = std::io::stdout().lock();
-    let lines = read_lines(&path);
+    let (lines, mut offset) = history(&path);
     let skip = last.map_or(0, |n| lines.len().saturating_sub(n));
     for line in &lines[skip..] {
         writeln!(out, "{}", shown(line, colour))?;
@@ -213,7 +213,6 @@ pub fn print_cli(name: Option<&str>, last: Option<usize>, follow: bool) -> anyho
     }
     let mut seen = lines.last().cloned();
     let mut inode = inode_of(&path);
-    let mut offset = std::fs::metadata(&path).map_or(0, |m| m.len());
     loop {
         std::thread::sleep(FOLLOW_POLL);
         let now = inode_of(&path);
@@ -243,6 +242,15 @@ pub fn print_cli(name: Option<&str>, last: Option<usize>, follow: bool) -> anyho
 fn inode_of(path: &Path) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).ok().map(|m| m.ino())
+}
+
+/// The lines `path` holds now, and the offset that following them starts
+/// from.
+fn history(path: &Path) -> (Vec<String>, u64) {
+    (
+        read_lines(path),
+        std::fs::metadata(path).map_or(0, |m| m.len()),
+    )
 }
 
 /// The whole lines appended to `path` past `offset`, which moves past them.
@@ -477,6 +485,21 @@ mod tests {
             shown("2026-11-25 05:54:18  I  saved\tweb\t", false),
             "11-25 05:54:18  web                   saved"
         );
+    }
+
+    /// `-f` follows from the end of exactly the lines it printed: a line
+    /// being written as it starts, or written between its read and its look
+    /// at the file's length, is neither cut nor skipped (#1464).
+    #[test]
+    #[ignore = "red until #1464's fix"]
+    fn following_starts_where_the_lines_printed_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("S.log");
+        std::fs::write(&path, "one\ntw").unwrap();
+        let (lines, mut offset) = history(&path);
+        assert_eq!(lines, ["one"], "a line still being written isn't shown yet");
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        assert_eq!(appended(&path, &mut offset), ["two", "three"]);
     }
 
     #[test]
