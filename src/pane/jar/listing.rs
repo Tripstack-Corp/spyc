@@ -36,6 +36,16 @@ pub fn print() {
     for socket in super::place::lone_records(&dir) {
         println!("  {}", line(&socket, now));
     }
+    for record in super::place::aside_records(&dir) {
+        println!("  {}", aside_line(&record));
+    }
+}
+
+/// A record set aside when its tab's next jar started at the same socket
+/// (#1427), as `spyc --jars` lists it: marked shown.
+fn aside_line(record: &Path) -> String {
+    super::place::record_shown_at(record);
+    format!("an earlier jar failed; its record: {}", record.display())
 }
 
 /// One jar's line, `now` in seconds since the epoch.
@@ -193,7 +203,6 @@ mod tests {
     /// record was shown; the second fails while no spyc runs and adds why to
     /// the same record. The sweep keeps what nobody was shown.
     #[test]
-    #[ignore = "red until #1427 (round 2): fix/jar-record-spyc-1427"]
     fn a_failure_added_to_a_record_after_it_was_shown_is_kept_until_shown() {
         let dir = super::super::test_dir::TestDir::new("jpa");
         let place = place_in(dir.path());
@@ -218,5 +227,42 @@ mod tests {
         let _ = line(&socket, 0);
         super::super::place::sweep(&place, Duration::ZERO);
         assert!(!record.exists(), "a record spyc has shown whole was left");
+    }
+
+    /// #1427: a record set aside as the tab's next jar starts at the same
+    /// socket is kept through sweeps until `spyc --jars` has listed it, then
+    /// goes; its mark goes with it.
+    #[test]
+    fn a_record_set_aside_stays_until_listed_then_goes() {
+        let dir = super::super::test_dir::TestDir::new("jas");
+        let place = place_in(dir.path());
+        let socket = place.socket("dddddddddddddddd");
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "old jar: ended 101\n").unwrap();
+        let aside = super::super::place::set_record_aside(&socket).expect("set aside");
+        assert!(
+            !record.exists(),
+            "the record was left where the next jar writes"
+        );
+        assert_eq!(
+            super::super::place::aside_records(place.sockets()),
+            vec![aside.clone()]
+        );
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(
+            aside.exists(),
+            "a record set aside nobody was shown was swept"
+        );
+        let said = aside_line(&aside);
+        assert!(said.contains(&aside.display().to_string()), "{said}");
+        super::super::place::sweep(&place, Duration::ZERO);
+        assert!(!aside.exists(), "a record set aside and listed was left");
+        assert!(
+            super::super::place::aside_records(place.sockets()).is_empty(),
+            "a mark was left"
+        );
+        let mut mark = aside.into_os_string();
+        mark.push(".shown");
+        assert!(!Path::new(&mark).exists(), "its mark was left");
     }
 }
