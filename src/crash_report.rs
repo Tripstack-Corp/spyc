@@ -3,9 +3,9 @@
 //! opens nothing and sends nothing; the user reads the file and follows the
 //! link if they choose.
 //!
-//! Neither names the user's files. A report holds the version, the platform,
-//! the terminal's own variables, where the panic happened, its message and
-//! the latest actions by name. The message is spyc's text, but an error's
+//! The link names none of the user's files; the report may. A report holds
+//! the version, the platform, the terminal's own variables, where the panic
+//! happened, its message and the latest actions by name. The message is spyc's text, but an error's
 //! context can carry a path, so the link puts `<path>` for every path- or
 //! file-shaped word and for the home and working directories; the file keeps
 //! the original for the user to review.
@@ -20,6 +20,9 @@ use std::path::PathBuf;
 
 /// How many of the latest actions a report names.
 const ACTIONS_KEPT: usize = 20;
+
+/// The most reports one process writes in a second, each under its own name.
+const REPORTS_A_SECOND: u32 = 16;
 
 /// GitHub turns away an issue link much past 8 KiB.
 const URL_MAX: usize = 8000;
@@ -137,12 +140,12 @@ impl Snapshot {
     /// template's "Terminal + OS".
     fn environment(&self) -> String {
         let mut terminal = match (&self.term_program, &self.term_program_version) {
-            (Some(p), Some(v)) => format!("{p} {v}"),
-            (Some(p), None) => p.clone(),
+            (Some(p), Some(v)) => format!("{} {}", cut(p), cut(v)),
+            (Some(p), None) => cut(p),
             (None, _) => "an unnamed terminal".to_string(),
         };
         if let Some(term) = &self.term {
-            let _ = write!(terminal, " (TERM={term})");
+            let _ = write!(terminal, " (TERM={})", cut(term));
         }
         if let Some((cols, rows)) = self.size {
             let _ = write!(terminal, ", {cols}x{rows}");
@@ -204,8 +207,11 @@ impl Snapshot {
                 return url;
             }
             if actions.is_empty() {
-                message.truncate(message.len() / 2);
-                message.push('…');
+                // A message that can't get shorter: the link goes as it is
+                // rather than the hook spinning.
+                if !halved(&mut message) {
+                    return url;
+                }
             } else {
                 actions = &actions[1..];
             }
@@ -223,6 +229,31 @@ impl Snapshot {
             field(log),
         )
     }
+}
+
+/// Cut `message` to its first half and a `…`: whether that made it shorter,
+/// which it can't once it is two characters or fewer.
+fn halved(message: &mut Vec<char>) -> bool {
+    if message.len() <= 2 {
+        return false;
+    }
+    message.truncate(message.len() / 2);
+    message.push('…');
+    true
+}
+
+/// The longest a terminal's variable runs in a report: the user sets them,
+/// and the link carries them twice.
+const VAR_MAX: usize = 64;
+
+/// `value` cut to [`VAR_MAX`] characters, `…` marking a cut.
+fn cut(value: &str) -> String {
+    if value.chars().count() <= VAR_MAX {
+        return value.to_string();
+    }
+    let mut short: String = value.chars().take(VAR_MAX).collect();
+    short.push('…');
+    short
 }
 
 /// `text` with each of `private` and each path- or file-shaped word put as
@@ -273,8 +304,9 @@ fn short_location(location: &str) -> String {
     parts[from..].join("/")
 }
 
-/// Write `snapshot`'s report to `crash/<when>.txt` in the state dir,
-/// owner-only like the debug log.
+/// Write `snapshot`'s report to a new `crash/<when>-<pid>.txt` in the state
+/// dir, owner-only like the debug log. A report already under that name, a
+/// panic's earlier in the same second, is kept: this one takes `-2`, `-3`….
 fn write_report(snapshot: &Snapshot) -> Option<PathBuf> {
     use std::io::Write as _;
     let root = crate::state::state_root()?;
@@ -288,8 +320,15 @@ fn write_report(snapshot: &Snapshot) -> Option<PathBuf> {
         .to_zoned(jiff::tz::TimeZone::UTC)
         .strftime("%Y%m%dT%H%M%SZ")
         .to_string();
-    let name = format!("crash/{stamp}-{}.txt", std::process::id());
-    let mut file = crate::state::open_state_file_truncate(&name)?;
+    let pid = std::process::id();
+    let (name, mut file) = (1..=REPORTS_A_SECOND).find_map(|n| {
+        let name = if n == 1 {
+            format!("crash/{stamp}-{pid}.txt")
+        } else {
+            format!("crash/{stamp}-{pid}-{n}.txt")
+        };
+        crate::state::open_state_file_new(&name).map(|file| (name, file))
+    })?;
     file.write_all(snapshot.report().as_bytes()).ok()?;
     Some(dir.join(name.trim_start_matches("crash/")))
 }
@@ -310,7 +349,7 @@ pub fn report(info: &std::panic::PanicHookInfo<'_>) {
     match write_report(&snapshot) {
         Some(path) => eprintln!(
             "\nspyc crashed. A report is in {}\n\
-             It names none of your files or what was on screen; read it before you share it.",
+             The link names none of your files; the report may, so read it before you share it.",
             path.display()
         ),
         None => eprintln!("\nspyc crashed, and couldn't write a report to its state directory."),
@@ -435,6 +474,88 @@ mod tests {
         );
     }
 
+    /// Halving a message always shortens it, until it can't.
+    #[test]
+    fn halving_a_message_ends() {
+        for len in 0..40 {
+            let mut message: Vec<char> = "x".repeat(len).chars().collect();
+            let mut rounds = 0;
+            while halved(&mut message) {
+                rounds += 1;
+                assert!(rounds <= len, "halving {len} characters never ended");
+            }
+            assert!(message.len() <= 2, "{len}: {message:?}");
+        }
+    }
+
+    /// What spyc prints after a crash tells the link, which names none of the
+    /// user's files, from the report file, which keeps the panic's message
+    /// as it was and so may name them (the test above holds the file to it).
+    #[test]
+    fn the_crash_message_tells_the_link_from_the_file() {
+        let printed = crate::guard_support::production_half(include_str!("crash_report.rs"));
+        let claim = format!("It names none of your {}", "files");
+        assert!(
+            !printed.contains(&claim),
+            "the message says the report names none of the user's files"
+        );
+        assert!(
+            printed.contains("The link names none of your files"),
+            "the message doesn't say what the link leaves out"
+        );
+    }
+
+    /// A second panic within the same second, a `Drop` panicking as the
+    /// first unwinds, writes a report of its own: it never overwrites one
+    /// already there. Reports are planted under every name the next few
+    /// seconds would give this process, and each keeps what it held.
+    #[test]
+    fn a_report_never_overwrites_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let dir = tmp.path().join("crash");
+            std::fs::create_dir_all(&dir).unwrap();
+            let now = jiff::Timestamp::now();
+            let planted: Vec<_> = (0..3)
+                .map(|s| {
+                    let stamp = (now + jiff::SignedDuration::from_secs(s))
+                        .to_zoned(jiff::tz::TimeZone::UTC)
+                        .strftime("%Y%m%dT%H%M%SZ")
+                        .to_string();
+                    let path = dir.join(format!("{stamp}-{}.txt", std::process::id()));
+                    std::fs::write(&path, "the first report").unwrap();
+                    path
+                })
+                .collect();
+            let written = write_report(&snapshot()).expect("a report");
+            for path in &planted {
+                assert_eq!(
+                    std::fs::read_to_string(path).unwrap(),
+                    "the first report",
+                    "{} was overwritten",
+                    path.display()
+                );
+            }
+            assert!(
+                std::fs::read_to_string(&written)
+                    .unwrap()
+                    .contains("spyc crash report"),
+                "{}",
+                written.display()
+            );
+        });
+    }
+
+    /// However long a terminal's variables, the link is made, and fits.
+    #[test]
+    fn the_link_is_made_whatever_the_terminal_says() {
+        let mut s = snapshot();
+        s.term_program = Some("p".repeat(20_000));
+        s.message = "a long message ".repeat(2000);
+        let url = s.issue_url(&[]);
+        assert!(url.len() <= URL_MAX, "{}", url.len());
+    }
+
     #[test]
     fn the_link_stays_under_githubs_limit() {
         let mut s = snapshot();
@@ -443,6 +564,21 @@ mod tests {
         let url = s.issue_url(&[]);
         assert!(url.len() <= URL_MAX, "{}", url.len());
         assert!(decoded(&url).contains("message: a long message"));
+    }
+
+    /// A terminal's own variables are the user's to set, and appear twice in
+    /// the link (its `env` field and its log): each is cut short, so no
+    /// terminal pushes the link past GitHub's limit, where `issue_url` would
+    /// shorten the message for ever.
+    #[test]
+    fn a_terminals_variables_are_cut_short() {
+        let mut s = snapshot();
+        s.term = Some("t".repeat(3000));
+        s.term_program = Some("p".repeat(3000));
+        s.term_program_version = Some("v".repeat(3000));
+        let env = s.environment();
+        assert!(env.len() < 400, "{} bytes", env.len());
+        assert!(env.contains("pppp") && env.contains("TERM=tttt"), "{env}");
     }
 
     #[test]
