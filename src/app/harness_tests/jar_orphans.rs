@@ -28,6 +28,11 @@ fn left_by_a_crash(dir: &Path) -> (i32, std::path::PathBuf) {
     crashed.active().host.sever_jar();
     std::mem::forget(crashed);
     std::mem::forget(first);
+    // The jar hears its owner went in its own time, and until then names it:
+    // a look before that finds the jar held, not one no spyc owns (#1467).
+    eventually("the jar hears its owner go", || {
+        jar_says(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+    });
     (program, socket)
 }
 
