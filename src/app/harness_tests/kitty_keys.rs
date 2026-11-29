@@ -247,7 +247,6 @@ fn a_pane_chords_last_key_is_let_go_to_spyc() {
 /// a later release of that key, pressed for a program that asked again, is
 /// the program's.
 #[test]
-#[ignore = "red until the keys spyc took are forgotten once no program wants releases"]
 fn a_key_spyc_took_is_forgotten_once_no_program_wants_releases() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
