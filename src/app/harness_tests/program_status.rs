@@ -12,7 +12,11 @@ use std::time::{Duration, Instant};
 /// A shell tab running `report`, a `printf` format, then sleeping.
 fn reporting_tab(dir: &std::path::Path, report: &str) -> App {
     let script = dir.join("report.sh");
-    std::fs::write(&script, format!("printf '{report}'\nexec sleep 30\n")).unwrap();
+    std::fs::write(
+        &script,
+        format!("printf '{report}'\nexec tail -f /dev/null\n"),
+    )
+    .unwrap();
     let mut app = App::test_app(dir.to_path_buf());
     assert!(app.open_pane_tab_in(&format!("sh {}", script.display()), dir));
     app

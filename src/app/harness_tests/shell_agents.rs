@@ -25,7 +25,7 @@ fn a_shell_tab_carries_the_agent_env() {
         // Written beside the file and renamed into place: `>` creates the file
         // before `printf` writes it, and the wait below reads it once it exists.
         let cmd = format!(
-            "sh -c 'printf \"%s|%s\" \"$SPYC_PANE_ID\" \"$SPYC_MCP_SOCK\" > {tmp}; mv {tmp} {got}; exec sleep 30'",
+            "sh -c 'printf \"%s|%s\" \"$SPYC_PANE_ID\" \"$SPYC_MCP_SOCK\" > {tmp}; mv {tmp} {got}; exec tail -f /dev/null'",
             tmp = dir.join("env.tmp").display(),
             got = got.display()
         );
