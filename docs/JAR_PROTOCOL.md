@@ -771,6 +771,26 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   Lengths and counts are u32, and an option or a flag is a byte, `0` or `1`,
   with an option's value after a `1`.
 
+- **What a running program was given:** a program keeps the environment it
+  started with through every upgrade and handover, so these names, and the
+  places their values point at, hold for as long as a program a 3.0.0 spyc
+  started may run (H10):
+  - `SPYC_PANE_ID`, the tab's id. Every later spyc keeps a tab's id across a
+    restore, a handover, an upgrade and a project's move, and its jar's
+    `pane_id` key says it.
+  - `SPYC_JAR_SOCKET`, the jar's own socket, which the jar keeps for its
+    life. An agent's MCP proxy and its status hook ask the jar there for its
+    owner's MCP socket (its `owner_mcp` key) to follow it to the spyc that
+    owns it now (SPYC-TRAP `mcp-follows-jar`).
+  - `SPYC_MCP_SOCK`, the MCP socket of the spyc that started the program,
+    `mcp-<pid>.sock` in spyc's state directory. It is gone once that spyc
+    is, and is tried only after the jar; a hook reports nothing when it is
+    empty, so a later spyc still sets it.
+  - `SSH_AUTH_SOCK`, the tab's link `<runtime>/spyc/ssh-agents/<pane id>`,
+    which each later spyc points at the agent of the terminal attached now.
+    A later spyc that moved the links would leave every running program a
+    `git push` with no agent.
+
 ### Meeting another version
 
 Each direction has one rule:
