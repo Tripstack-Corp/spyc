@@ -389,8 +389,11 @@ why, and the rest stay on the build they run.
 agent and project, its program's pid, its jar's pid, the build its jar runs, and whether a spyc
 owns it, with that spyc's pid. A jar that failed keeps a record of why beside its socket
 (`<socket>.log`): `spyc --jars` names it, a tab whose jar failed says where it is, and `:stderr`
-gives the jar's exit. A gone jar's record stays until spyc has shown it to you once, in one
-of those places; spyc's next sweep of gone jars then takes it.
+gives the jar's exit. A gone jar's record stays until a tab's note or `spyc --jars` has shown
+it to you, all of it; spyc's next sweep of gone jars then takes it. A line in `:stderr` doesn't
+count, and neither does a showing the record has outgrown. When a tab whose last jar failed
+starts a new one (`^a R`, or `spyc -r` starting it afresh), the old record is set aside as
+`<socket>.<n>.log`, the tab says where, and `spyc --jars` lists it until you've seen it.
 
 spyc trusts a jar only in a directory that is yours alone, closed to everyone else. Where
 another user made the directory first or can write in it, as can happen on Linux with neither
