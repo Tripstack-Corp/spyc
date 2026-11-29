@@ -24,8 +24,8 @@ pub(in crate::app) struct InstalledVersion {
     landed: Landing<(BinaryStamp, Said)>,
     /// The newest answer, and the file it is for: never a late one.
     known: Option<(BinaryStamp, Said)>,
-    /// A late answer, for the one `:upgrade` that waited on it to say so;
-    /// never kept past it.
+    /// A late answer, for the `:upgrade` that waited on it to say so; held
+    /// only while that runs, in the pass that landed it.
     late: Option<(BinaryStamp, Said)>,
     /// The file a worker is asking now.
     asking: Option<BinaryStamp>,
@@ -94,8 +94,8 @@ impl App {
         Standing::Learning
     }
 
-    /// The installed versions learned, `:upgrade` asked again for the one
-    /// it waits on. Whether there is anything to draw.
+    /// The installed versions learned, and the `:upgrade` that waited on
+    /// them run now. Whether there is anything to draw.
     pub(crate) fn apply_installed_versions(&mut self) -> bool {
         let ours = &mut self.runtime.installed;
         let mut waited = false;
@@ -111,8 +111,11 @@ impl App {
             }
         }
         if waited {
-            self.runtime.upgrade_pending = true;
+            self.upgrade();
         }
+        // A late answer serves only the `:upgrade` that waited on it, run
+        // just above; one that stopped before asking leaves nothing behind.
+        self.runtime.installed.late = None;
         waited
     }
 
