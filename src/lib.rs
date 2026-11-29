@@ -413,8 +413,6 @@ fn install_panic_hook() {
     }));
 }
 
-/// Binary entry point. `src/main.rs` is a thin shim that just calls this;
-/// all the real startup logic lives here so the crate can also be a library.
 /// Take the terminal, and link to spyc's own jar when it runs in one. spyc in
 /// its own jar may start with no terminal attached, and then nothing answers
 /// its probes: `false` with it, and they wait for the first attach.
@@ -426,6 +424,8 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
     Ok((setup_terminal(probe)?, own_jar, probe))
 }
 
+/// Binary entry point. `src/main.rs` is a thin shim that just calls this;
+/// all the real startup logic lives here so the crate can also be a library.
 pub fn run() -> Result<()> {
     install_panic_hook();
 

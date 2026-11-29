@@ -819,14 +819,9 @@ impl PaneTabs {
         };
     }
 
-    /// Mark exited tabs with their exit code. Returns `true` if any
-    /// tab was newly marked (caller should trigger a redraw).
-    /// The suffix this appends is recognized by
-    /// [`strip_exit_suffix`] so callers serializing tab labels (e.g.
-    /// session save) can drop the runtime-only annotation before
-    /// writing to disk.
     /// Mark each tab whose program has ended `[exited N]`; the pane ids and
-    /// labels of those newly marked.
+    /// labels of those newly marked. [`strip_exit_suffix`] drops the suffix
+    /// from a label that is saved.
     pub fn mark_exited(&mut self) -> Vec<(String, String)> {
         let mut marked = Vec::new();
         for entry in &mut self.tabs {
