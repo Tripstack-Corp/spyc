@@ -60,7 +60,7 @@ fn setenv_with_an_assignment_sets_it_without_asking() {
             !matches!(app.state.mode, Mode::Prompting(_)),
             "a prompt opened for a value already given"
         );
-        assert_eq!(app.flash_text(), Some("setenv SPYC_SETENV_ARG_TEST=1"));
+        assert_eq!(app.flash_text(), Some("setenv SPYC_SETENV_ARG_TEST"));
         assert_eq!(seen_by_a_tab(app, dir, "SPYC_SETENV_ARG_TEST"), "1");
     });
 }
@@ -148,7 +148,7 @@ fn setenv_p_saves_the_variable_with_its_project() {
             .dispatch_command("setenv -p SPYC_SETENV_SAVED_TEST=kept");
         let flash = t.app.flash_text().unwrap_or_default().to_owned();
         assert!(
-            flash.starts_with("setenv SPYC_SETENV_SAVED_TEST=kept"),
+            flash.starts_with("setenv SPYC_SETENV_SAVED_TEST: saved"),
             "{flash}"
         );
         assert!(flash.contains("plain text"), "{flash}");
@@ -285,5 +285,123 @@ fn a_jarred_tab_gets_the_projects_variables() {
             "jarred"
         );
         land(&mut app);
+    });
+}
+
+/// No value reaches the session's event log on disk: not a plain
+/// `:setenv`'s, not a `-p` one's, and not an assignment's that opens a tab's
+/// command, whether the tab starts or restarts. The log keeps what happened,
+/// so the names are there.
+#[test]
+fn no_value_reaches_the_event_log() {
+    with_dir(|app, dir| {
+        app.state.session_name = Some("setenv-log".into());
+        app.start_event_log();
+        app.dispatch_command("setenv SPYC_SETENV_LOG_PLAIN=hush-plain");
+        app.dispatch_command("setenv -p SPYC_SETENV_LOG_SAVED=hush-saved");
+        assert!(
+            app.open_pane_tab_in("SPYC_SETENV_LOG_TAB=hush-tab cat", dir),
+            "{:?}",
+            app.flash_text()
+        );
+        app.restart_tab_now(0);
+        app.close_event_log();
+
+        let log = dir.join("state/events/setenv-log.log");
+        let text =
+            std::fs::read_to_string(&log).unwrap_or_else(|e| panic!("{}: {e:#}", log.display()));
+        for said in [
+            "setenv SPYC_SETENV_LOG_PLAIN",
+            "setenv SPYC_SETENV_LOG_SAVED",
+            "tab started: SPYC_SETENV_LOG_TAB=",
+            "restarted SPYC_SETENV_LOG_TAB=",
+        ] {
+            assert!(text.contains(said), "the log lost {said:?}:\n{text}");
+        }
+        assert!(!text.contains("hush"), "a value reached the log:\n{text}");
+    });
+}
+
+/// Type `text` and Enter, each character a key, as the user does.
+fn type_line(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
+            .unwrap();
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .unwrap();
+}
+
+/// Every prompt history of `dir`'s state, as one text.
+fn histories(dir: &Path) -> String {
+    [
+        "harness_h",
+        "harness_ph",
+        "harness_pch",
+        "harness_jh",
+        "harness_prh",
+        "harness_ch",
+    ]
+    .iter()
+    .map(|name| std::fs::read_to_string(dir.join("state").join(name)).unwrap_or_default())
+    .collect()
+}
+
+/// A `:setenv` typed on the `:` line is kept in that line's history by
+/// its name, so Up still finds it, and its value is in no file.
+#[test]
+fn the_command_history_keeps_a_setenv_without_its_value() {
+    with_dir(|app, dir| {
+        type_line(app, ":setenv SPYC_SETENV_HIST_CMD=hush-cmd");
+        assert_eq!(seen_by_a_tab(app, dir, "SPYC_SETENV_HIST_CMD"), "hush-cmd");
+        let kept = histories(dir);
+        assert!(kept.contains("setenv SPYC_SETENV_HIST_CMD"), "{kept:?}");
+        assert!(
+            !kept.contains("hush"),
+            "a value reached a history: {kept:?}"
+        );
+    });
+}
+
+/// Up on the `:` line recalls a kept `:setenv` by its name, which Enter
+/// can't run as an assignment: the variable keeps its value.
+#[test]
+fn a_recalled_setenv_never_sets_its_placeholder() {
+    with_dir(|app, dir| {
+        type_line(app, ":setenv SPYC_SETENV_RECALL=hush-recall");
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        app.handle_key(key(KeyCode::Char(':'))).unwrap();
+        app.handle_key(key(KeyCode::Up)).unwrap();
+        let recalled = if let Mode::Prompting(p) = &app.state.mode {
+            p.buffer.clone()
+        } else {
+            String::new()
+        };
+        assert!(
+            recalled.starts_with("setenv SPYC_SETENV_RECALL"),
+            "Up recalled {recalled:?}"
+        );
+        app.handle_key(key(KeyCode::Enter)).unwrap();
+        assert_eq!(seen_by_a_tab(app, dir, "SPYC_SETENV_RECALL"), "hush-recall");
+    });
+}
+
+/// What is typed at a bare `:setenv`'s prompt is kept in no history: the
+/// prompt has no line editor, so nothing records it.
+#[test]
+fn a_bare_setenvs_answer_is_kept_in_no_history() {
+    with_dir(|app, dir| {
+        type_line(app, ":setenv");
+        assert!(matches!(app.state.mode, Mode::Prompting(_)), "no prompt");
+        type_line(app, "SPYC_SETENV_HIST_BARE=hush-bare");
+        assert_eq!(
+            seen_by_a_tab(app, dir, "SPYC_SETENV_HIST_BARE"),
+            "hush-bare"
+        );
+        let kept = histories(dir);
+        assert!(
+            !kept.contains("hush"),
+            "a value reached a history: {kept:?}"
+        );
     });
 }

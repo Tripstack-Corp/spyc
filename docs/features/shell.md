@@ -290,7 +290,11 @@ a capture runs, as it is for a tab.
   view starts from then on: tabs, `!` and `$` commands, the editor. Other
   projects don't get it, and it lasts until spyc exits. The value is
   everything after the first `=`. A bare `:setenv` prompts for
-  `NAME=VALUE`.
+  `NAME=VALUE`. The status line, the [event log](#the-sessions-event-log) and
+  the `:` line's history keep the variable's name without its value
+  (`setenv NAME`, which Up still finds and which sets nothing until
+  `=VALUE` is added), and the bare prompt's answer is
+  kept in no history, so a plain `:setenv` writes its value to no file.
 - **`:setenv -p NAME=VALUE`** also saves it with the project, so `spyc -r`
   gives it back before the project's tabs start. The session file holds the
   value as plain text, so keep tokens, keys and passwords out of `-p`. A
@@ -333,7 +337,8 @@ each event of the session's life:
   a terminal can while the computer sleeps;
 - `:upgrade`, and each tab's jar moving to the new build;
 - a tab started, taken back from its jar after a restart, failing to start,
-  or ending;
+  or ending. A command that opens with variables, `FOO=token claude`, is
+  kept as `FOO=… claude`, as is a backgrounded `!` command's when it ends;
 - an agent connecting to spyc's tools or leaving them;
 - an agent that needs you, finishes or fails;
 - projects opened and closed, and config reloaded.

@@ -11,6 +11,24 @@ use crate::app::{
     App, Effect, HistoryBucket, Mode, Prompt, PromptKind, history_bucket_for, is_path_prompt_kind,
 };
 
+/// What a prompt's history keeps of `text`: `text`, but a `setenv` line
+/// (`setenv [-p] NAME=VALUE`) by its name alone, `setenv NAME`, so Up
+/// finds it, the value is written to no history file, and Enter on the line
+/// recalled sets nothing until `=VALUE` is added.
+fn history_entry(text: &str) -> String {
+    let Some(rest) = text.strip_prefix("setenv").filter(|r| r.starts_with(' ')) else {
+        return text.to_string();
+    };
+    let (flag, rest) = match rest.trim_start().strip_prefix("-p") {
+        Some(r) if r.is_empty() || r.starts_with(' ') => (" -p", r.trim_start()),
+        _ => ("", rest.trim_start()),
+    };
+    match rest.split_once('=') {
+        Some((name, _)) => format!("setenv{flag} {}", name.trim()),
+        None => text.to_string(),
+    }
+}
+
 impl App {
     pub(super) fn handle_prompt_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         if let Some(effects) = self.handle_confirm_key(key) {
@@ -310,10 +328,9 @@ impl App {
                 // cwd, jump destinations, and `:` commands don't
                 // cross-pollute each other's Up/Down browse. Same
                 // `history_bucket_for` mapping the browse path uses.
+                // `push` keeps nothing of an empty line.
                 let hist = self.history_bucket_mut(history_bucket_for(Some(&p.kind)));
-                if !p.buffer.trim().is_empty() {
-                    hist.push(p.buffer.trim());
-                }
+                hist.push(&history_entry(p.buffer.trim()));
                 hist.reset_nav();
                 // Prompt submission is infallible (update wraps it in Ok).
                 return self.update(UiMsg::Prompt(p)).unwrap_or_default();
@@ -410,6 +427,21 @@ enum HistoryPopup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setenv_is_kept_by_its_name() {
+        assert_eq!(history_entry("setenv FOO=tok"), "setenv FOO");
+        assert_eq!(history_entry("setenv -p  FOO=a=b"), "setenv -p FOO");
+        assert_eq!(history_entry("setenv FOO"), "setenv FOO");
+        for kept in [
+            "setenvx FOO=1",
+            "unsetenv FOO",
+            "echo setenv FOO=1",
+            "set x=1",
+        ] {
+            assert_eq!(history_entry(kept), kept);
+        }
+    }
 
     fn key(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
