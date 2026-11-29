@@ -377,7 +377,8 @@ impl App {
         (newer, now)
     }
 
-    /// What runs outside a jar, which a handover would end.
+    /// What runs outside a jar, which a handover would end: a tab, a `!`
+    /// capture or a background task.
     pub(super) fn unjarred(&self) -> Option<String> {
         for (_, tabs) in self.runtime.every_tab_set() {
             if let Some(entry) = tabs
@@ -387,6 +388,12 @@ impl App {
             {
                 return Some(format!("the tab {}", entry.info.label));
             }
+        }
+        if let Some(capture) = &self.runtime.pending_capture
+            && !capture.finished
+            && !capture.host.jarred()
+        {
+            return Some(format!("the capture {}", capture.title));
         }
         self.runtime
             .background_tasks
@@ -465,6 +472,12 @@ impl App {
         }
         for task in &self.runtime.background_tasks.tasks {
             task.host.sever_jar();
+            handover_fault::reached(released);
+        }
+        // A capture's jar goes with the others, and the session's spyc takes
+        // it back as a background task (#1424, the owner's word).
+        if let Some(capture) = &self.runtime.pending_capture {
+            capture.host.sever_jar();
             handover_fault::reached(released);
         }
         for path in self.view.context_paths() {
@@ -733,6 +746,26 @@ mod tests {
         std::fs::write(&next, "two").unwrap();
         std::fs::rename(&next, &path).unwrap();
         assert!(then.replaced_by(&BinaryStamp::of(&path).unwrap()));
+    }
+
+    /// #1424: a `!` capture running outside a jar would end with spyc, as a
+    /// tab would: `^d` is refused while one runs.
+    #[test]
+    fn detach_is_refused_while_a_capture_runs_outside_a_jar() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let mut app = App::test_app(dir);
+            app.state.session_name = Some("ANISE".into());
+            app.start_capture("exec cat", "cat", "cat");
+            let capture = app.runtime.pending_capture.as_ref().expect("a capture");
+            assert!(!capture.host.jarred(), "premise: no jar");
+            app.detach();
+            let asked = app.runtime.handover_asked;
+            let flash = app.flash_text().unwrap_or_default();
+            assert!(!asked, "a handover was asked with a capture outside a jar");
+            assert!(flash.contains("outside a jar"), "{flash}");
+        });
     }
 
     #[test]
