@@ -257,7 +257,6 @@ fn a_held_jar_keeps_its_socket_and_lock_file() {
 /// Deleted and bound again three times, the held jar has as many
 /// descriptors open as before.
 #[test]
-#[ignore = "red until a rebind replaces the held acceptor (fix/jar-held-rebind-1425)"]
 fn a_held_jar_bound_again_keeps_one_acceptor() {
     use super::timers::open_fds;
     let mut h = held_by_env("error", &[("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100"))]);

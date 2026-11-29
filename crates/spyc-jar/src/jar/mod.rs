@@ -148,7 +148,7 @@ pub(crate) struct Bell {
 }
 
 impl Bell {
-    fn new() -> anyhow::Result<Self> {
+    pub(crate) fn new() -> anyhow::Result<Self> {
         let (read, write) = rustix::pipe::pipe().context("a bell's pipe")?;
         for end in [&read, &write] {
             rustix::io::fcntl_setfd(end, rustix::io::FdFlags::CLOEXEC)
@@ -174,7 +174,7 @@ impl Bell {
 
 /// What ended a wait on a descriptor and bells.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Woke {
+pub(crate) enum Woke {
     /// The descriptor is ready, or has failed: a read or write says which.
     Ready,
     /// A bell rang.
@@ -185,7 +185,7 @@ pub(super) enum Woke {
 
 /// Wait until `fd` is ready for `flags`, one of `bells` rings, or `until`
 /// passes, if it is given: no timer of its own (issue #1425).
-pub(super) fn wait_for(
+pub(crate) fn wait_for(
     fd: impl AsFd,
     flags: rustix::event::PollFlags,
     bells: &[&Bell],
