@@ -244,13 +244,13 @@ fn inode_of(path: &Path) -> Option<u64> {
     std::fs::metadata(path).ok().map(|m| m.ino())
 }
 
-/// The lines `path` holds now, and the offset that following them starts
-/// from.
+/// The whole lines `path` holds now, and the offset just past them, from one
+/// read: following starts at the first byte not shown, so a line written as
+/// it starts is neither cut nor skipped (#1464).
 fn history(path: &Path) -> (Vec<String>, u64) {
-    (
-        read_lines(path),
-        std::fs::metadata(path).map_or(0, |m| m.len()),
-    )
+    let mut offset = 0;
+    let lines = appended(path, &mut offset);
+    (lines, offset)
 }
 
 /// The whole lines appended to `path` past `offset`, which moves past them.
@@ -491,7 +491,6 @@ mod tests {
     /// being written as it starts, or written between its read and its look
     /// at the file's length, is neither cut nor skipped (#1464).
     #[test]
-    #[ignore = "red until #1464's fix"]
     fn following_starts_where_the_lines_printed_end() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("S.log");
