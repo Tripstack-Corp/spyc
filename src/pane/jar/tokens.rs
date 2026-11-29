@@ -40,6 +40,11 @@ fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
 /// link already at that path decides who can read it. A `jar-tokens/` of
 /// this user's found open to others is closed again ([`repair`]).
 pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result<()> {
+    save_noting(place, socket, token, &NOTES)
+}
+
+/// [`save`], a repair said in `notes`.
+fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> anyhow::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let path = path(place, socket).context("a socket without a name")?;
     std::fs::DirBuilder::new()
@@ -48,7 +53,7 @@ pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result
         .create(&place.tokens)
         .with_context(|| format!("create {}", place.tokens.display()))?;
     if super::place::private_dir(&place.tokens).is_err() {
-        repair(&place.tokens)?;
+        repair(&place.tokens, notes)?;
         super::place::private_dir(&place.tokens)?;
     }
     crate::fs::write_atomic_with_permissions(&path, token, std::fs::Permissions::from_mode(0o600))
@@ -64,7 +69,7 @@ pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result
 /// once for the directory: on stderr, the `:stderr` log, and as a flash
 /// ([`take_notes`]). A directory that is another's, or a link, is left for
 /// `place::private_dir` to refuse.
-fn repair(dir: &Path) -> anyhow::Result<()> {
+fn repair(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
     use rustix::fs::{AtFlags, FileType, Mode, OFlags};
     let fd = match rustix::fs::open(
         dir,
@@ -119,6 +124,7 @@ fn repair(dir: &Path) -> anyhow::Result<()> {
         format!(", {left} {} it couldn't remove left", entries(left))
     };
     note(
+        notes,
         dir,
         format!(
             "{} was open to others (mode {:o}): set back to 0700, {removed} {} other than \
@@ -139,21 +145,31 @@ fn is_own_file(path: &Path) -> bool {
         .is_ok_and(|m| m.file_type().is_file() && m.uid() == uid)
 }
 
-/// What a repair said, for the loop to flash, and the directories already
+/// What repairs said, for the loop to flash, and the directories already
 /// said, so each is said once.
-static NOTES: std::sync::Mutex<(Vec<String>, Vec<PathBuf>)> =
-    std::sync::Mutex::new((Vec::new(), Vec::new()));
+struct Notes {
+    said: Vec<String>,
+    dirs: Vec<PathBuf>,
+}
 
-fn note(dir: &Path, text: String) {
-    let mut notes = NOTES
+type NoteBook = std::sync::Mutex<Notes>;
+
+/// The process's notes, which the loop takes ([`take_notes`]).
+static NOTES: NoteBook = NoteBook::new(Notes {
+    said: Vec::new(),
+    dirs: Vec::new(),
+});
+
+fn note(notes: &NoteBook, dir: &Path, text: String) {
+    let mut notes = notes
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if notes.1.iter().any(|d| d == dir) {
+    if notes.dirs.iter().any(|d| d == dir) {
         return;
     }
     eprintln!("spyc: {text}");
-    notes.1.push(dir.to_path_buf());
-    notes.0.push(text);
+    notes.dirs.push(dir.to_path_buf());
+    notes.said.push(text);
 }
 
 /// What repairs said since the last take, to flash.
@@ -162,7 +178,7 @@ pub(super) fn take_notes() -> Vec<String> {
         &mut NOTES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .0,
+            .said,
     )
 }
 
@@ -289,25 +305,29 @@ mod tests {
         );
     }
 
-    /// A repair is said once for its directory, to flash.
+    /// A repair is said once for its directory, to flash. The notes are
+    /// this test's own, so no other test's take or repair reaches them.
     #[test]
     fn a_repair_is_said_once() {
         let tmp = tempfile::tempdir().unwrap();
         let place = place_in(tmp.path());
-        let dir = place.tokens.display().to_string();
-        let mine = || {
-            super::take_notes()
-                .into_iter()
-                .filter(|n| n.contains(&dir))
-                .count()
-        };
+        let notes = super::NoteBook::new(super::Notes {
+            said: Vec::new(),
+            dirs: Vec::new(),
+        });
         for n in 0..2 {
             std::fs::create_dir_all(&place.tokens).unwrap();
             std::fs::set_permissions(&place.tokens, std::fs::Permissions::from_mode(0o755))
                 .unwrap();
-            super::save(&place, &place.sockets().join(format!("a{n}.sock")), b"t").unwrap();
+            let socket = place.sockets().join(format!("a{n}.sock"));
+            super::save_noting(&place, &socket, b"t", &notes).unwrap();
         }
-        assert_eq!(mine(), 1);
+        let said = &notes.lock().unwrap().said;
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains(&place.tokens.display().to_string()),
+            "{said:?}"
+        );
     }
 
     /// A token is read only from this user's own regular file: a link at a
