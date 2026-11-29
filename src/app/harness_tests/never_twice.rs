@@ -827,3 +827,235 @@ fn restarting_a_tab_whose_other_spyc_let_go_asks() {
         assert_eq!(starts(dir.path()), vec![first], "started once");
     });
 }
+
+/// R4-1's scene: a jar whose socket directory went and came back, empty,
+/// between two of its checks, as a logout and a login within a minute leave
+/// it on Linux. The jar runs, but there's no socket and no lock file. Its
+/// program's pid and the jar's are ended when the test is, however it ends.
+struct Relogin {
+    first: i32,
+    socket: PathBuf,
+    jar: i32,
+}
+
+impl Drop for Relogin {
+    fn drop(&mut self) {
+        use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+        for (pid, group) in [(self.first, true), (self.jar, false)] {
+            if let Some(p) = Pid::from_raw(pid) {
+                let _ = if group {
+                    kill_process_group(p, Signal::KILL)
+                } else {
+                    kill_process(p, Signal::KILL)
+                };
+            }
+        }
+    }
+}
+
+impl Relogin {
+    fn jar_pid(&self) -> rustix::process::Pid {
+        rustix::process::Pid::from_raw(self.jar).unwrap()
+    }
+}
+
+/// A `spyc-jar` that looks at its socket and lock file every `ms`, a debug
+/// build's knob, from its first look on.
+fn checking_every(dir: &Path, ms: u64) -> PathBuf {
+    super::jar_start::script(
+        dir,
+        "checking-jar",
+        &format!(
+            "SPYC_JAR_SOCKET_FIRST_CHECK_MS={ms} SPYC_JAR_SOCKET_CHECK_MS={ms} exec '{}' \"$@\"\n",
+            built_jar().display()
+        ),
+    )
+}
+
+/// No look of the jar's falls inside a test.
+const NO_CHECK_MS: u64 = 3_600_000;
+
+/// A jarred tab, saved, its spyc crashed, then its jar's socket directory
+/// removed and made again, empty and `0700`, before the jar looks again:
+/// the refuter's probe. With `stopped`, the jar is held stopped meanwhile, so
+/// it can't look again until the test lets it.
+fn relogin(app: &mut App, dir: &Path, stopped: bool) -> Relogin {
+    use std::os::unix::fs::PermissionsExt;
+    let (first, socket) = marked_tab(app, dir);
+    let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+    let scene = Relogin { first, socket, jar };
+    let mut saved = app.build_manifest();
+    saved.pid = None;
+    saved.process_started = None;
+    crate::state::sessions::save_session(&saved).unwrap();
+    crash_away(app, &scene.socket);
+    if stopped {
+        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::STOP).unwrap();
+    }
+    let sockets = scene.socket.parent().unwrap();
+    std::fs::remove_dir_all(sockets).unwrap();
+    std::fs::create_dir(sockets).unwrap();
+    std::fs::set_permissions(sockets, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        crate::pane::jar::place::socket_state(&scene.socket),
+        crate::pane::jar::place::SocketState::Missing,
+        "premise: no socket and no lock file, the jar running"
+    );
+    assert!(alive(scene.jar), "premise: the jar runs");
+    scene
+}
+
+/// The session saved last, read back from its file.
+fn saved_session() -> crate::state::sessions::Manifest {
+    crate::state::sessions::load_manifests()
+        .into_iter()
+        .max_by_key(|m| m.epoch_secs)
+        .expect("premise: a saved session")
+}
+
+/// The restored tab once its start has landed one way or the other: left
+/// to its jar, or its program started a second time. A tab that landed
+/// running isn't enough, since its program notes its start a moment later.
+fn landed(app: &mut App, dir: &Path) {
+    land(app);
+    eventually(
+        "the restored tab started its program or was left to its jar",
+        || {
+            app.drain_pane_output();
+            let tab = tabs(app).active();
+            (!tab.starting() && tab.detached()) || starts(dir).len() > 1
+        },
+    );
+}
+
+/// What a restored tab whose jar runs but can't be reached shows.
+fn says_unreached(app: &mut App, jar: i32) {
+    eventually(
+        "the screen says the jar runs but can't be reached, and what ^a R does",
+        || {
+            let shown = screen(app);
+            shown.contains("can't be reached")
+                && shown.contains(&jar.to_string())
+                && shown.contains("^a R")
+        },
+    );
+}
+
+/// R4-1 at `spyc -r`: a restore that finds no socket and no lock file for a
+/// tab whose saved jar still runs leaves the tab detached, saying so, and
+/// never starts its program a second time.
+#[test]
+#[ignore = "red until R4-1 (#1425): fix/jar-relogin-1425"]
+fn a_restore_after_a_quick_relogin_never_starts_the_program_twice() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let checking = checking_every(dir.path(), NO_CHECK_MS);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        let scene = relogin(&mut app, dir.path(), false);
+        app.restore_session(&saved_session());
+        landed(&mut app, dir.path());
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "its program ran twice"
+        );
+        assert!(alive(scene.first), "its program was ended");
+        assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
+        says_unreached(&mut app, scene.jar);
+    });
+}
+
+/// R4-1 at the session jar's own restore: spyc in its own jar restores the
+/// session it was handed the same way.
+#[test]
+#[ignore = "red until R4-1 (#1425): fix/jar-relogin-1425"]
+fn a_session_jars_restore_after_a_quick_relogin_never_starts_the_program_twice() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let checking = checking_every(dir.path(), NO_CHECK_MS);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        app.state.session_name = Some("ANISE".into());
+        let scene = relogin(&mut app, dir.path(), false);
+        app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+            "ANISE",
+            dir.path().join("ANISE.sock"),
+        ));
+        let _ = app.restore_own_session_here();
+        assert!(
+            app.runtime.project().pane_tabs.is_some(),
+            "premise: the session jar's spyc restored the session"
+        );
+        landed(&mut app, dir.path());
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "its program ran twice"
+        );
+        assert!(alive(scene.first), "its program was ended");
+        assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
+        says_unreached(&mut app, scene.jar);
+    });
+}
+
+/// R4-1 at `^a R`: on a restored tab whose jar runs but can't be reached,
+/// it refuses and starts nothing; once the jar answers again, it takes the
+/// tab back, its program untouched.
+#[test]
+#[ignore = "red until R4-1 (#1425): fix/jar-relogin-1425"]
+fn restarting_a_tab_whose_jar_cant_be_reached_retries_the_take_back() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let checking = checking_every(dir.path(), 100);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        let scene = relogin(&mut app, dir.path(), true);
+        app.restore_session(&saved_session());
+        landed(&mut app, dir.path());
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "its program ran twice"
+        );
+
+        app.restart_active_tab();
+        assert!(!restart_asked(&app), "refused, not asked");
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            flash.contains("can't be reached"),
+            "the refusal says why: {flash:?}"
+        );
+        app.apply_pane_starts();
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "^a R started it beside its jar"
+        );
+
+        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::CONT).unwrap();
+        eventually("the jar's socket is back", || {
+            crate::pane::jar::place::socket_state(&scene.socket)
+                == crate::pane::jar::place::SocketState::Live
+        });
+        app.restart_active_tab();
+        assert!(
+            !restart_asked(&app),
+            "a take-back asks nothing: {:?}",
+            app.flash_text()
+        );
+        eventually("the tab was taken back or started again", || {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            tabs(&mut app).active().adopted() || starts(dir.path()).len() > 1
+        });
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "its program ran twice"
+        );
+        assert_eq!(
+            tabs(&mut app).active().process_id(),
+            u32::try_from(scene.first).ok(),
+            "the same program"
+        );
+        end(&mut app);
+    });
+}
