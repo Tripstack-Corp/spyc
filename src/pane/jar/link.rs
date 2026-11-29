@@ -644,6 +644,8 @@ pub(super) fn stand_in(
         snapshots: None,
         socket: socket.map(std::path::Path::to_path_buf),
         adoption: None,
+        process: None,
+        unreached: false,
     };
     (jarred, watch)
 }
