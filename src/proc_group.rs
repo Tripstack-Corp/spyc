@@ -201,6 +201,35 @@ mod tests {
     use super::{alive, has_ancestor, members, own_start_secs, started_epoch_secs};
     use std::os::unix::process::CommandExt;
 
+    /// #1352's premise: this user can read the start of any live process of
+    /// theirs, a stopped one included, so a pid whose start can't be read is
+    /// no spyc of theirs.
+    #[test]
+    fn this_users_live_and_stopped_processes_have_a_start_that_reads() {
+        use rustix::process::{Pid, Signal, kill_process};
+        assert!(matches!(
+            super::start_of(std::process::id()),
+            super::Start::At(_)
+        ));
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep starts");
+        let pid = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
+        assert!(
+            matches!(super::start_of(child.id()), super::Start::At(_)),
+            "a live process of this user's"
+        );
+        kill_process(pid, Signal::STOP).unwrap();
+        let stopped = super::start_of(child.id());
+        let _ = kill_process(pid, Signal::KILL);
+        let _ = child.wait();
+        assert!(
+            matches!(stopped, super::Start::At(_)),
+            "a stopped process of this user's: {stopped:?}"
+        );
+    }
+
     /// This process has a start time, it is in the past, and a pid no process
     /// holds has none.
     #[test]
