@@ -539,4 +539,27 @@ mod tests {
             "one the jar's user didn't make is closed unheard: {other:?}"
         );
     }
+
+    /// Round 5 of slice J's refuter: a stopped acceptor stops before it
+    /// takes another connection. One that took the listener's readiness
+    /// first, at the jar's descriptor limit, could take no connection and
+    /// tried again and again while its stop went unheard, and the keeper,
+    /// joining it, held off the jar's socket checks. Stopped with a
+    /// connection queued, it returns and leaves that connection queued.
+    #[test]
+    #[ignore = "red until a stopped acceptor hears its stop first (fix/jar-held-stop-first-1425)"]
+    fn a_stopped_acceptor_takes_no_queued_connection() {
+        let path = std::env::temp_dir().join(format!("held-stop-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).expect("a listener");
+        let queued = UnixStream::connect(&path).expect("a connection queued");
+        let stop = crate::jar::Bell::new().expect("a bell");
+        stop.ring();
+        let me = rustix::process::geteuid().as_raw();
+        accept(&Arc::new(held_by(me)), &listener, Some(&stop));
+        let left = crate::jar::ready(&listener, rustix::event::PollFlags::IN, Duration::ZERO);
+        drop(queued);
+        let _ = std::fs::remove_file(&path);
+        assert!(left, "the stopped acceptor took a queued connection");
+    }
 }
