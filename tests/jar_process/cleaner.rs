@@ -13,9 +13,9 @@ use rustix::fs::{AtFlags, CWD, Timespec, Timestamps};
 use super::*;
 
 /// 2000-01-01: a time no cleaner keeps a file past.
-const LONG_AGO: i64 = 946_684_800;
+pub const LONG_AGO: i64 = 946_684_800;
 
-fn back_date(path: &Path) {
+pub fn back_date(path: &Path) {
     let then = Timespec {
         tv_sec: LONG_AGO,
         tv_nsec: 0,
@@ -33,7 +33,7 @@ fn back_date(path: &Path) {
 }
 
 /// The file's last access and last change, whichever is older.
-fn oldest_time(path: &Path) -> SystemTime {
+pub fn oldest_time(path: &Path) -> SystemTime {
     let meta = path
         .symlink_metadata()
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));

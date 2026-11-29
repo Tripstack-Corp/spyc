@@ -40,6 +40,12 @@ fn rounds(path: &Path) -> u64 {
 /// until a stop file appears: a PTY nobody reads holds a few hundred of its
 /// rounds at most. It ignores `SIGHUP`, so only a kill ends it early.
 fn held_by(fault: &str) -> Held {
+    held_by_env(fault, &[])
+}
+
+/// [`held_by`], the jar started with `env` added, which its new image
+/// inherits.
+fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
     let marks = tempfile::tempdir().expect("tempdir");
     let rounds_at = marks.path().join("rounds");
     let stop = marks.path().join("stop");
@@ -48,7 +54,7 @@ fn held_by(fault: &str) -> Held {
         stop = stop.display(),
         rounds = rounds_at.display()
     );
-    let mut jar = Jar::start(&[], &sh(&program));
+    let mut jar = Jar::start_env(env, &[], &sh(&program));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let mut seen = read_while_it_comes(&mut owner, true, |s| s.text.len() >= 4096);
@@ -214,4 +220,33 @@ fn a_held_jar_ends_its_program_once_nobody_is_connected() {
         "the held jar outlived its last connection"
     );
     eventually("the program's end", || !running(program));
+}
+
+/// Round 3 of slice J's refuter: a held jar keeps its socket and lock file
+/// as a running one does, else a cleaner of `$TMPDIR`, or a logout on Linux,
+/// takes both from a held jar left for days, and a spyc that looks then
+/// starts its program again beside it. Deleted, both come back, and the jar
+/// answers a lookup there; back-dated past any cleaner's age, both are
+/// freshened. (A debug build checks every 100 ms here.)
+#[test]
+#[ignore = "red until held mode checks its files (fix/jar-held-address-1425)"]
+fn a_held_jar_keeps_its_socket_and_lock_file() {
+    use super::cleaner::{LONG_AGO, back_date, oldest_time};
+    let mut h = held_by_env("error", &[("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100"))]);
+    assert_held(&mut h, "held");
+    let socket = h.jar.socket.clone();
+    let lock = spyc_jar::lock::path(&socket);
+    std::fs::remove_file(&socket).expect("delete the socket");
+    std::fs::remove_file(&lock).expect("delete the lock file");
+    eventually("the held jar's socket and lock file back", || {
+        socket.exists() && lock.exists()
+    });
+    let fields = describe_within(&socket).expect("a lookup at the socket made again");
+    assert!(!field(&fields, "held").is_empty(), "{fields:?}");
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(LONG_AGO.unsigned_abs());
+    back_date(&socket);
+    back_date(&lock);
+    eventually("the held jar's files freshened", || {
+        oldest_time(&socket) > long_ago && oldest_time(&lock) > long_ago
+    });
 }
