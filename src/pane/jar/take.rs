@@ -526,8 +526,15 @@ fn take(
             pixel_height: 0,
         })?;
     }
+    // Asked once this spyc owns the jar: who turned the kitty flags on.
+    let kitty_owner = super::place::describe(socket)
+        .ok()
+        .and_then(|fields| super::kitty_owner::kitty_owner_of(&fields));
     Ok(Jarred {
-        adoption: Some(Adoption { snapshot }),
+        adoption: Some(Adoption {
+            snapshot,
+            kitty_owner,
+        }),
         ..jarred
     })
 }
@@ -679,6 +686,27 @@ fn end_through(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A jar that names the kitty keyboard flags' owner gives the pane it;
+    /// one too old to say, or with none on, names none, and the pane takes
+    /// the group in front, as it always did.
+    #[test]
+    fn a_tab_taken_back_takes_the_kitty_owner_its_jar_names() {
+        let fields = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect()
+        };
+        let owner =
+            |pairs: &[(&str, &str)]| super::super::kitty_owner::kitty_owner_of(&fields(pairs));
+        assert_eq!(
+            owner(&[("owner", "connected"), ("kitty_owner", "4242")]),
+            Some(4242)
+        );
+        assert_eq!(owner(&[("owner", "connected")]), None, "an old jar");
+        assert_eq!(owner(&[("kitty_owner", "")]), None);
+    }
 
     /// A jar the spyc this session came from still holds is waited for, however
     /// long it holds it: that spyc lets go once this one runs, or the jar drops
