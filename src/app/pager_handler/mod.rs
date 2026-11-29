@@ -356,6 +356,7 @@ impl App {
                 ssh_agent: None,
                 jar: None,
                 record: None,
+                record_process: None,
             },
             wake,
         )

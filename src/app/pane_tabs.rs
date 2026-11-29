@@ -360,6 +360,7 @@ impl App {
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
             record: None,
+            record_process: None,
         };
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
@@ -485,20 +486,13 @@ impl App {
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
             record: None,
+            record_process: None,
         };
         let replaced = self.held_jar_of(tab_idx);
-        let record = replaced.as_deref().map_or(Record::None, Record::Replacing);
+        let record = Record::replacing(replaced.as_ref());
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
-                if info.launched_agent().kind() == crate::state::sessions::AgentKind::Codex {
-                    info.codex_home = home.clone().or_else(|| {
-                        p.host
-                            .launch_environment()
-                            .and_then(|env| crate::agent::codex_home::from_launch(&env, cwd))
-                    });
-                    info.codex_session_id =
-                        crate::state::codex_transcript::resume_uuid_from_command(cmd);
-                }
+                super::pane_starts::note_codex_launch(&mut info, home, &p, cmd, cwd);
                 let entry = TabEntry::new(p, info);
                 if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
                     tabs.replace_at(tab_idx, entry);
@@ -830,7 +824,7 @@ impl App {
         }
         // A failed spawn leaves the existing tab in place — keep
         // `open_pane_tab_into`'s error flash rather than claiming success.
-        let record = replaced.as_deref().map_or(Record::None, Record::Replacing);
+        let record = Record::replacing(replaced.as_ref());
         if !self.open_pane_tab_into(&cmd, &cwd, TabSlot::Replace(idx), record) {
             return;
         }
