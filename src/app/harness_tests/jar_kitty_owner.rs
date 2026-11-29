@@ -23,7 +23,6 @@ fn lapse(app: &mut App) {
 /// stopped with `^Z`: a shell that isn't interactive never goes on past a
 /// job that stops, so the job ends here, its group gone, the same mismatch.)
 #[test]
-#[ignore = "red until G8h (#1448), fix/kitty-owner-adopt-1448"]
 fn a_tab_taken_back_sends_its_shell_legacy_keys_whoever_left_the_flags_on() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
