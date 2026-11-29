@@ -190,7 +190,6 @@ fn a_late_version_is_asked_again_never_taken_for_an_older_one() {
 /// that stops before it asks (here no newer spyc is installed by then)
 /// leaves nothing behind for a later `:upgrade`, which asks again.
 #[test]
-#[ignore = "red until refute V R2-B1 (#1439), fix/older-build-1439"]
 fn a_late_answer_whose_upgrade_stopped_is_not_kept_for_the_next() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {

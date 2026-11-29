@@ -281,7 +281,9 @@ spyc restarts in place: your terminal stays attached, your tabs come back with t
 untouched, and what `spyc -r` doesn't keep starts afresh. In a plain spyc, `:upgrade` is a
 `^d` whose jar runs the new spyc. An install of an older version than the spyc running, a
 rollback say, isn't an upgrade: `:upgrade` says the install is older and asks first, `n` by
-default, and asks the same of an install whose version it can't learn. `spyc attach` notices a
+default, and asks the same of an install whose version it can't learn. An install that doesn't
+say its version within 30 s (its first run on a busy machine, say) isn't taken for an older
+one: that `:upgrade` stops and says so, and the next one asks it again. `spyc attach` notices a
 session whose spyc was started before the one installed where it runs from, and asks whether to
 upgrade it before you attach; when the session's spyc is the newer, it says the install is
 older and asks `[y/N]`. When
