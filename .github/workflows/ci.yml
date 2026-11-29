@@ -5,6 +5,7 @@
 #   - PR                  → lint ∥ test ∥ package
 #   - push to main (merge)→ lint ∥ test ∥ package ∥ coverage
 #   - macOS lint and links → macos.yml, when they can change
+#   - macOS tests          → macos-test.yml, when the jar or its tests change
 #   - feature push, no PR → no CI (open the PR for feedback)
 #
 # Toolchain is pinned by `rust-toolchain.toml` (rustup auto-installs and
