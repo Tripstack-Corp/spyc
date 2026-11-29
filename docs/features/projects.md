@@ -287,13 +287,19 @@ one: that `:upgrade` stops and says so, and the next one asks it again. `spyc at
 session whose spyc was started before the one installed where it runs from, and asks whether to
 upgrade it before you attach; when the session's spyc is the newer, it says the install is
 older and asks `[y/N]`. When
-that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
-says why and attaches to it as it is.
+that spyc can't upgrade (no newer spyc where it runs from, a tab outside a jar, an install that
+can't read its session, or an older one you didn't agree to), `spyc attach` says why at once and
+attaches to it as it is.
 
-`^d`, `:upgrade` and `:detach project` give the session to the spyc installed, so each first
-makes sure that spyc can read it. One that can't, a spyc older than the one that saved the
-session, is refused before anything moves, and spyc says what to install. `:attach project`
-is refused the same way when the asking spyc can't read the session it would take.
+`^d`, `:upgrade`, `:detach project` and `:detach tab` give the session to the spyc installed,
+so each first asks that spyc which sessions it reads. While it answers, usually about a second,
+the status bar's 🌶️ shows spyc working and `:events` says what waits on it; then the detach
+goes on with the project or tab you asked about, even if you've moved to another meanwhile. If
+that project or tab has closed by then, spyc says so and nothing moves. An install that can't
+read the session, a spyc older than the one that saved it, is refused before anything moves,
+and spyc says what to install. One that doesn't answer within 30 s refuses that try and says
+so; the next try asks it again. `:attach project` is refused the same way when the asking spyc
+can't read the session it would take.
 
 `:detach project` takes one project out of spyc and leaves it running as a session of its
 own, under a new name that spyc shows: the project in view, or `:detach project NAME` for
