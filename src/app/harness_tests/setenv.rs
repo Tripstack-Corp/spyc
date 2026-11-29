@@ -355,7 +355,7 @@ fn the_command_history_keeps_a_setenv_without_its_value() {
         type_line(app, ":setenv SPYC_SETENV_HIST_CMD=hush-cmd");
         assert_eq!(seen_by_a_tab(app, dir, "SPYC_SETENV_HIST_CMD"), "hush-cmd");
         let kept = histories(dir);
-        assert!(kept.contains("setenv SPYC_SETENV_HIST_CMD="), "{kept:?}");
+        assert!(kept.contains("setenv SPYC_SETENV_HIST_CMD"), "{kept:?}");
         assert!(
             !kept.contains("hush"),
             "a value reached a history: {kept:?}"
@@ -366,7 +366,6 @@ fn the_command_history_keeps_a_setenv_without_its_value() {
 /// Up on the `:` line recalls a kept `:setenv` by its name, which Enter
 /// can't run as an assignment: the variable keeps its value.
 #[test]
-#[ignore = "red until a recalled setenv can't set its variable to the placeholder"]
 fn a_recalled_setenv_never_sets_its_placeholder() {
     with_dir(|app, dir| {
         type_line(app, ":setenv SPYC_SETENV_RECALL=hush-recall");
