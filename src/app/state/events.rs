@@ -149,7 +149,9 @@ impl EventLog {
     /// Note an event from `origin`. The same text from the same place noted
     /// again straight after is one event.
     pub fn note(&mut self, kind: EventKind, text: &str, origin: &Origin) {
-        let text = text.trim().replace('\n', " \u{23ce} ").replace('\t', " ");
+        let text = crate::state::event_log::visible(
+            &text.trim().replace('\n', " \u{23ce} ").replace('\t', " "),
+        );
         let place = origin.place();
         let last = self.pending.last().or_else(|| self.kept.back());
         if text.is_empty()
@@ -250,6 +252,25 @@ mod tests {
         );
         assert_eq!(log.take_pending(), []);
         assert!(log.is_empty(), "nothing is kept until it's stamped");
+    }
+
+    /// What's noted is shown in a terminal (`spyc events`): a control
+    /// character in it, from a file's name say, is kept as something seen,
+    /// never as something the terminal acts on.
+    #[test]
+    fn a_noted_event_holds_no_control_character() {
+        let mut log = EventLog::default();
+        log.note(
+            EventKind::Info,
+            "deleted a\u{1b}]0;title\u{7}b\u{9b}c",
+            &Origin::default(),
+        );
+        let text = log.take_pending().remove(0).text;
+        assert!(!text.chars().any(char::is_control), "{text:?}");
+        assert!(
+            text.starts_with("deleted a") && text.ends_with('c'),
+            "{text:?}"
+        );
     }
 
     #[test]

@@ -263,6 +263,20 @@ fn appended(path: &Path, offset: &mut u64) -> Vec<String> {
         .collect()
 }
 
+/// `text` with each control character as something seen, never acted on: a
+/// C0 control as its Unicode picture (`␛` for an escape), DEL as `␡`, and
+/// any other as `�`.
+pub fn visible(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)).unwrap_or('\u{fffd}'),
+            '\u{7f}' => '\u{2421}',
+            c if c.is_control() => '\u{fffd}',
+            c => c,
+        })
+        .collect()
+}
+
 /// The columns an event's place is padded to, so what happened lines up.
 const PLACE_WIDTH: usize = 20;
 
@@ -272,16 +286,19 @@ const PLACE_WIDTH: usize = 20;
 pub fn shown(line: &str, colour: bool) -> String {
     let mut parts = line.splitn(3, "  ");
     let (Some(at), Some(kind), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
-        return line.to_string();
+        return visible(line);
     };
     let when = at.get(5..).unwrap_or(at);
     let mut fields = rest.splitn(3, '\t');
-    let text = fields.next().unwrap_or_default();
-    let place = fields.next().unwrap_or_default();
-    let ids = fields.next().unwrap_or_default();
+    // A line a spyc wrote before `note` kept them out still reaches a
+    // terminal here.
+    let text = visible(fields.next().unwrap_or_default());
+    let place = visible(fields.next().unwrap_or_default());
+    let ids = visible(fields.next().unwrap_or_default());
+    let when = visible(when);
     let mut out = format!("{when}  ");
     if !place.is_empty() {
-        let pad = PLACE_WIDTH.saturating_sub(crate::ui::display_width(place));
+        let pad = PLACE_WIDTH.saturating_sub(crate::ui::display_width(&place));
         out = format!("{out}{place}{}  ", " ".repeat(pad));
     }
     out = match (kind, colour) {
@@ -361,6 +378,21 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    /// `spyc events` writes to a terminal: a control character in a line a
+    /// spyc wrote before it was kept out of the log never reaches it.
+    #[test]
+    fn a_line_is_shown_without_its_control_characters() {
+        let line = "2026-11-27 10:00:00  E  a\u{1b}]52;c;eA==\u{7}b\tweb\tpane=1";
+        for colour in [false, true] {
+            let out = shown(line, colour);
+            let text = out
+                .replace("\u{1b}[31m", "")
+                .replace("\u{1b}[2m", "")
+                .replace("\u{1b}[0m", "");
+            assert!(!text.chars().any(char::is_control), "{out:?}");
+        }
+    }
 
     #[test]
     fn a_session_reads_its_lines_back_then_appends_after_them() {
