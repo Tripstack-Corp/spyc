@@ -204,13 +204,17 @@ fn a_late_answer_whose_upgrade_stopped_is_not_kept_for_the_next() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let d = tmp.path().display().to_string();
+        // It reads this build's sessions (H6): only its version is late.
+        let reads = crate::state::sessions::READS
+            .map(|v| v.to_string())
+            .join(" ");
         let path = tmp.path().join("spyc");
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::write(
                 &path,
                 format!(
-                    "#!/bin/sh\necho x >> '{d}/asked'\nif [ \"$(wc -l < '{d}/asked')\" -le 1 ]; then exec sleep 45; fi\necho 'spyc 999.0.0 (0000000)'\n"
+                    "#!/bin/sh\nif [ \"$1\" = --session-versions ]; then echo '{reads}'; exit; fi\necho x >> '{d}/asked'\nif [ \"$(wc -l < '{d}/asked')\" -le 1 ]; then exec sleep 45; fi\necho 'spyc 999.0.0 (0000000)'\n"
                 ),
             )
             .unwrap();
