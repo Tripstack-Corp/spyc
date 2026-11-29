@@ -503,4 +503,23 @@ mod checks {
             "an inline wait on a pane's end, after the tests"
         );
     }
+
+    /// A production file in a subdirectory of a source directory the guard
+    /// reads whole is read too (the refuter's round-2 probe).
+    #[test]
+    #[ignore = "red until C8 reads subdirectories: test/wait-guard-1444"]
+    fn a_wait_in_a_subdirectory_is_seen() {
+        let dir = super::super::test_dir::TestDir::new("jwp");
+        std::fs::create_dir_all(dir.path().join("src/pane/jar/sub")).unwrap();
+        std::fs::write(
+            dir.path().join("src/pane/jar/sub/new.rs"),
+            "const NESTED_WAIT: Duration = Duration::from_secs(9);\n",
+        )
+        .unwrap();
+        let seen = found(dir.path(), &["src/pane/jar"]);
+        assert!(
+            seen.iter().any(|(_, n)| n == "NESTED_WAIT"),
+            "a wait in src/pane/jar/sub/ went unseen: {seen:?}"
+        );
+    }
 }
