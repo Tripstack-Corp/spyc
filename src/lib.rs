@@ -487,9 +487,9 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
 
-    // Install the version-line merge driver for this repo (idempotent,
-    // best-effort) so concurrent-PR Cargo.toml/Cargo.lock conflicts auto-resolve
-    // on rebase. No-op when not in a git repo or already configured.
+    // Install the version-line merge driver for a repo whose .gitattributes
+    // names it (idempotent, best-effort), so a Cargo.toml version-line conflict
+    // resolves on rebase. No-op anywhere else, or when already configured.
     if let Ok(cwd) = std::env::current_dir() {
         let _ = merge_driver::ensure_installed(&cwd);
     }

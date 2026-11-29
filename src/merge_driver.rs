@@ -13,11 +13,11 @@
 //! anything else is left intact so it surfaces to the human — the driver never
 //! auto-resolves real code.
 //!
-//! `Cargo.lock merge=ours` rides git's built-in `true` driver instead (keep our
-//! side on conflict): diffy is more conservative than git's merge and would
-//! turn cleanly-mergeable lock churn into spurious conflicts, whereas a kept
-//! lock is regenerated deterministically by the next `cargo` invocation. Both
-//! driver configs are installed by [`ensure_installed`].
+//! [`ensure_installed`] puts this driver in the repository's git config, and only
+//! in a repository whose `.gitattributes` names it: spyc's launch writes no
+//! merge driver into any other. It writes no `ours` driver either: one armed
+//! there keeps a side whole and drops the other's changes without a conflict
+//! (#1363). A repository that has one from an earlier spyc keeps it.
 
 use std::fs;
 use std::path::Path;
@@ -138,32 +138,33 @@ fn parse_version_line(line: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// Ensure spyc's merge drivers are configured in the repo's shared git config
-/// so `.gitattributes` actually takes effect. Idempotent and best-effort:
-/// returns whether it wrote. Locates the common git dir via gix (shared across
-/// linked worktrees, so one install covers every worktree) and appends the
-/// `[merge "spyc-semver"]` (version resolver) + `[merge "ours"]` (keep-ours, for
-/// `Cargo.lock`) sections if absent — no `git` subprocess (gix discovery + a
-/// plain-fs append).
+/// Put spyc's `spyc-semver` driver in the repository's shared git config when
+/// its `.gitattributes` names it, so the attribute takes effect. A repository
+/// that doesn't name it gets nothing. Idempotent and best-effort: returns
+/// whether it wrote. Locates the common git dir via gix (shared across linked
+/// worktrees, so one install covers every worktree) and appends the section if
+/// absent — no `git` subprocess (gix discovery + a plain-fs append).
 pub fn ensure_installed(start_dir: &Path) -> Result<bool> {
     let repo = gix::discover(start_dir)?;
+    let Some(work_dir) = repo.workdir() else {
+        return Ok(false);
+    };
+    if !names_driver(&fs::read_to_string(work_dir.join(".gitattributes")).unwrap_or_default()) {
+        return Ok(false);
+    }
     let common = fs::canonicalize(repo.common_dir()).unwrap_or_else(|_| repo.common_dir().into());
     let config_path = common.join("config");
     let existing = fs::read_to_string(&config_path).unwrap_or_default();
     if existing.contains(&format!("[merge \"{DRIVER_NAME}\"]")) {
         return Ok(false);
     }
-    // `spyc-semver`: the driver resolves by exit code (0 = resolved); git passes
-    // the ancestor / current / other temp paths as %O / %A / %B. `spyc` is found
+    // The driver resolves by exit code (0 = resolved); git passes the
+    // ancestor / current / other temp paths as %O / %A / %B. `spyc` is found
     // on PATH; if it isn't, git treats the failed driver as a conflict (safe).
-    // `ours`: git's built-in no-op `true` driver keeps %A — used by Cargo.lock.
     let section = format!(
         "\n[merge \"{DRIVER_NAME}\"]\n\
          \tname = resolve spyc version-line conflicts by higher semver\n\
-         \tdriver = spyc --merge-driver %O %A %B\n\
-         [merge \"ours\"]\n\
-         \tname = keep our version (cargo regenerates the lock)\n\
-         \tdriver = true\n"
+         \tdriver = spyc --merge-driver %O %A %B\n"
     );
     let mut content = existing;
     if !content.is_empty() && !content.ends_with('\n') {
@@ -172,6 +173,16 @@ pub fn ensure_installed(start_dir: &Path) -> Result<bool> {
     content.push_str(&section);
     fs::write(&config_path, content).with_context(|| format!("write {}", config_path.display()))?;
     Ok(true)
+}
+
+/// Whether `attributes`, a `.gitattributes` file, sets `merge=spyc-semver`
+/// on some path.
+fn names_driver(attributes: &str) -> bool {
+    let wanted = format!("merge={DRIVER_NAME}");
+    attributes.lines().any(|line| {
+        let line = line.trim();
+        !line.starts_with('#') && line.split_whitespace().skip(1).any(|a| a == wanted)
+    })
 }
 
 #[cfg(test)]
@@ -276,11 +287,8 @@ mod tests {
         assert!(!merged.contains("<<<<<<<"));
     }
 
-    /// `ensure_installed` discovers the repo, writes both driver sections, and
-    /// is idempotent. Uses a real `git init` fixture (test code may spawn git;
-    /// the no-subprocess guard scans only the production portion of the file).
-    #[test]
-    fn ensure_installed_writes_once_and_is_idempotent() {
+    /// A fresh repository, whose `.gitattributes` names no driver of spyc's.
+    fn fresh_repo(attributes: Option<&str>) -> tempfile::TempDir {
         let tmp = tempfile::tempdir().expect("tempdir");
         let ok = crate::git::test_support::git_command(tmp.path())
             .args(["init", "-q"])
@@ -288,6 +296,39 @@ mod tests {
             .expect("git init")
             .success();
         assert!(ok, "git init failed");
+        if let Some(text) = attributes {
+            fs::write(tmp.path().join(".gitattributes"), text).expect("write .gitattributes");
+        }
+        tmp
+    }
+
+    /// The owner's decision on #1363: a launch writes no merge driver into the
+    /// git config of a repository that doesn't ask for spyc's.
+    #[test]
+    fn a_launch_writes_no_merge_driver_into_a_fresh_repository() {
+        let repo = fresh_repo(None);
+        let _ = ensure_installed(repo.path());
+        let cfg = fs::read_to_string(repo.path().join(".git").join("config")).expect("read config");
+        assert!(!cfg.contains("[merge"), "{cfg}");
+    }
+
+    /// A repository whose `.gitattributes` names `spyc-semver` gets that
+    /// driver, and no `ours` driver beside it (#1363).
+    #[test]
+    fn a_repository_that_names_spyc_semver_gets_that_driver_alone() {
+        let repo = fresh_repo(Some("Cargo.toml merge=spyc-semver\n"));
+        assert!(ensure_installed(repo.path()).expect("install"));
+        let cfg = fs::read_to_string(repo.path().join(".git").join("config")).expect("read config");
+        assert!(cfg.contains("[merge \"spyc-semver\"]"), "{cfg}");
+        assert!(!cfg.contains("[merge \"ours\"]"), "{cfg}");
+    }
+
+    /// `ensure_installed` discovers the repo, writes the driver's section, and
+    /// is idempotent. Uses a real `git init` fixture (test code may spawn git;
+    /// the no-subprocess guard scans only the production portion of the file).
+    #[test]
+    fn ensure_installed_writes_once_and_is_idempotent() {
+        let tmp = fresh_repo(Some("Cargo.toml merge=spyc-semver\n"));
 
         assert!(
             ensure_installed(tmp.path()).expect("install"),
@@ -296,7 +337,6 @@ mod tests {
         let cfg = fs::read_to_string(tmp.path().join(".git").join("config")).expect("read config");
         assert!(cfg.contains("[merge \"spyc-semver\"]"));
         assert!(cfg.contains("driver = spyc --merge-driver %O %A %B"));
-        assert!(cfg.contains("[merge \"ours\"]"));
 
         assert!(
             !ensure_installed(tmp.path()).expect("install again"),
