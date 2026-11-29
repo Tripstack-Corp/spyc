@@ -307,9 +307,12 @@ type Once<T> = std::sync::OnceLock<Result<T, String>>;
 /// The running image, opened at startup.
 #[cfg(not(test))]
 static IMAGE: Once<pin::Image> = Once::new();
-/// The running image, pinned.
+/// The running image, pinned: the pin made last, if any.
 #[cfg(not(test))]
-static PINNED: Once<pin::Pinned> = Once::new();
+static PINNED: Pin = Pin::new(None);
+
+/// The pin made last.
+type Pin = std::sync::Mutex<Option<pin::Pinned>>;
 
 /// Open the running image now, before an install can replace its file, and
 /// pin it on a thread of its own, so the first tab needn't wait for that.
@@ -337,11 +340,13 @@ fn current_exe() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 
-/// The pinned image's path: the image opened once (from `exe`), pinned once
-/// (in `dir`), and the pin still the file pinned.
+/// The pinned image's path: the image opened once (from `exe`), and the
+/// pin still the file pinned. A pin not made yet, or gone or changed since,
+/// is made (again) from the open image, in `dir`; only when that fails does
+/// the start fail.
 fn pinned_helper(
     image: &'static Once<pin::Image>,
-    pinned: &'static Once<pin::Pinned>,
+    pinned: &'static Pin,
     exe: impl FnOnce() -> Result<PathBuf, String>,
     dir: impl FnOnce() -> Option<PathBuf>,
 ) -> anyhow::Result<PathBuf> {
@@ -349,22 +354,27 @@ fn pinned_helper(
         .get_or_init(|| open_image(exe))
         .as_ref()
         .map_err(|e| anyhow::Error::msg(e.clone()))?;
-    let pinned = pinned
-        .get_or_init(|| {
-            let dir = dir().ok_or_else(|| {
-                unpinned(
-                    image.path(),
-                    "neither XDG_CACHE_HOME nor HOME names a cache",
-                )
-            })?;
-            pin::pin(image, &dir).map_err(|e| unpinned(image.path(), &e))
-        })
-        .as_ref()
-        .map_err(|e| anyhow::Error::msg(e.clone()))?;
-    pinned
+    let mut pinned = pinned
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(path) = pinned.as_ref().and_then(|p| p.path().ok()) {
+        return Ok(path.to_path_buf());
+    }
+    let dir = dir().ok_or_else(|| {
+        anyhow::Error::msg(unpinned(
+            image.path(),
+            "neither XDG_CACHE_HOME nor HOME names a cache",
+        ))
+    })?;
+    let fresh =
+        pin::pin(image, &dir).map_err(|e| anyhow::Error::msg(unpinned(image.path(), &e)))?;
+    let path = fresh
         .path()
         .map(Path::to_path_buf)
-        .map_err(|e| anyhow::Error::msg(unpinned(image.path(), &e)))
+        .map_err(|e| anyhow::Error::msg(unpinned(image.path(), &e)))?;
+    *pinned = Some(fresh);
+    drop(pinned);
+    Ok(path)
 }
 
 /// Open the running image, from `exe`.
@@ -408,7 +418,7 @@ fn helper() -> anyhow::Result<PathBuf> {
         .clone();
     if let Some((exe, cache)) = started {
         static IMAGE_FOR_TEST: Once<pin::Image> = Once::new();
-        static PINNED_FOR_TEST: Once<pin::Pinned> = Once::new();
+        static PINNED_FOR_TEST: Pin = Pin::new(None);
         return pinned_helper(
             &IMAGE_FOR_TEST,
             &PINNED_FOR_TEST,
@@ -649,7 +659,6 @@ mod tests {
     /// Refuter round 4: a pin that has gone since spyc made it is made again
     /// from the image spyc holds open, and the tab starts.
     #[test]
-    #[ignore = "red until fix/pty-pin-repin-1334"]
     fn a_tab_whose_pin_went_starts_through_a_new_pin() {
         let tmp = tempfile::tempdir().unwrap();
         let (passed, said) =
