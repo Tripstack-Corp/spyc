@@ -327,10 +327,13 @@ pub(super) fn read_frames(
                 };
                 crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());
                 if lost == Lost::Gone
-                    && let Some(note) = record_note(socket)
+                    && let Some((note, record, text)) = record_note(socket)
                 {
                     let _ = bytes.send(vec![RESYNC]);
-                    let _ = bytes.send(super::as_screen(&note).into_bytes());
+                    // Marked shown once the tab has it to show, and as read.
+                    if bytes.send(super::as_screen(&note).into_bytes()).is_ok() {
+                        super::place::record_shown_as(&record, &text);
+                    }
                 }
                 link.set_exit(ExitStatus::with_signal(lost.label()));
                 break;
@@ -344,17 +347,19 @@ pub(super) fn read_frames(
 }
 
 /// What a tab whose jar is gone says of the record the jar left (#1427):
-/// where it is and its last line. `None` when the jar left none, as one
-/// that ended well doesn't.
-fn record_note(socket: &std::path::Path) -> Option<String> {
+/// where it is and its last line; with the record's path and the text the
+/// note was made from. `None` when the jar left none, as one that ended
+/// well doesn't.
+fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, Vec<u8>)> {
     let record = spyc_jar::record::path(socket);
-    let text = std::fs::read_to_string(&record).ok()?;
-    let last = text.lines().last().unwrap_or_default();
-    super::place::record_shown(socket);
-    Some(format!(
+    let text = std::fs::read(&record).ok()?;
+    let shown = String::from_utf8_lossy(&text);
+    let last = shown.lines().last().unwrap_or_default();
+    let note = format!(
         "\n[spyc: this tab's jar failed; its record is {}: {last}]\n",
         record.display()
-    ))
+    );
+    Some((note, record, text))
 }
 
 /// Why a pane has no program to drive and no exit from one.
