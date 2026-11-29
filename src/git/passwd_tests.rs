@@ -202,3 +202,29 @@ fn the_build_uses_gix_config_value_patched_to_getpwnam_r() {
         "the patched copy looks a user up with getpwnam_r only"
     );
 }
+
+/// The patched copy's `path.rs` is upstream's as merged in
+/// GitoxideLabs/gitoxide#3259 (f9afa54e), byte for byte: the lookup its
+/// maintainers reviewed, which gives up at a 1 MiB buffer where a backend
+/// answers `ERANGE` whatever the size. Goes with `vendor/gix-config-value`.
+#[test]
+#[ignore = "red until fix/gix-user-paths-1456"]
+fn the_patched_path_rs_is_upstreams_as_merged() {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("vendor/gix-config-value/src/path.rs");
+    let bytes = std::fs::read(&path).expect("the patched copy of gix-config-value is in the tree");
+    let digest = Sha256::digest(&bytes)
+        .iter()
+        .fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        });
+    assert_eq!(
+        digest,
+        "cb44a413c0f52f1d31905d4d629c13d9aa45ec257287f2285cc96fb2a1bed304",
+        "{} isn't gix-config-value/src/path.rs as GitoxideLabs/gitoxide f9afa54e has it",
+        path.display()
+    );
+}
