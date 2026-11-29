@@ -180,8 +180,9 @@ of yours could read it, and keeps it in `jar-tokens/` under spyc's state
 directory (`$XDG_STATE_HOME/spyc`, else `~/.local/state/spyc`), so a spyc
 started after a crash can take its tabs back. spyc makes that directory
 `0700`. When it finds the directory yours but open to others, as a restore
-from a backup can leave it, it sets it back to `0700`, removes anything in
-it that isn't one of your own regular files, and says so once, on the status
+from a backup can leave it, it sets it back to `0700`, removes each entry in
+it that isn't one of your own regular files (a directory only when empty,
+nothing inside one), and says so once, on the status
 line and in `:stderr`; tokens already in it may have been read meanwhile.
 One that is a link, or another user's, is refused, and no tab starts in a
 jar (each says why). A token is read only from your own regular file, never
