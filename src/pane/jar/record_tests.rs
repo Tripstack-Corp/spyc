@@ -57,6 +57,7 @@ mod checks {
             capture_launch_env: false,
             jar: Some(spec),
             record: None,
+            record_process: None,
         })
         .unwrap();
         let rx = host.event_rx.take().unwrap();
@@ -121,6 +122,7 @@ mod checks {
             capture_launch_env: false,
             jar: Some(spec),
             record: None,
+            record_process: None,
         })
         .unwrap();
         let rx = host.event_rx.take().unwrap();
