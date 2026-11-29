@@ -54,7 +54,7 @@ impl Image {
     /// Open the file at `path`, which spyc started from.
     pub(super) fn open(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        rustix::fs::flock(&file, FlockOperation::LockShared)
+        flock(&file, FlockOperation::LockShared)
             .map_err(|e| format!("lock {}: {e}", path.display()))?;
         let id = id_of(&file.metadata().map_err(|e| e.to_string())?);
         Ok(Self {
@@ -195,7 +195,7 @@ fn copy(image: &Image, temp: &Path, at: &Path) -> Result<Option<Pinned>, String>
         .map_err(|e| format!("{}: {e}", temp.display()))?;
     // A sweep before this lock may take the file; the link then finds
     // nothing, and the pin is tried again.
-    rustix::fs::flock(&file, FlockOperation::LockShared)
+    flock(&file, FlockOperation::LockShared)
         .map_err(|e| format!("lock {}: {e}", temp.display()))?;
     let mut buf = vec![0_u8; 1 << 16];
     let mut offset = 0_u64;
@@ -238,8 +238,7 @@ fn hold(at: &Path) -> Result<Option<(File, Id)>, String> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", at.display())),
     };
-    rustix::fs::flock(&file, FlockOperation::LockShared)
-        .map_err(|e| format!("lock {}: {e}", at.display()))?;
+    flock(&file, FlockOperation::LockShared).map_err(|e| format!("lock {}: {e}", at.display()))?;
     let id = id_of(&file.metadata().map_err(|e| e.to_string())?);
     let named = std::fs::symlink_metadata(at).map(|meta| id_of(&meta));
     Ok((named.ok() == Some(id)).then_some((file, id)))
@@ -257,12 +256,22 @@ fn unlink_unheld(at: &Path) -> bool {
         Ok(file) => file,
         Err(e) => return e.kind() == ErrorKind::NotFound,
     };
-    if rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive).is_err() {
+    if flock(&file, FlockOperation::NonBlockingLockExclusive).is_err() {
         return false;
     }
     let locked = file.metadata().map(|meta| id_of(&meta));
     let named = std::fs::symlink_metadata(at).map(|meta| id_of(&meta));
     matches!((locked, named), (Ok(a), Ok(b)) if a == b) && std::fs::remove_file(at).is_ok()
+}
+
+/// `flock(2)` on `file`. Under test, [`tests::NO_LOCKS`] makes it fail as
+/// on a file system without `flock`.
+fn flock(file: &File, op: FlockOperation) -> rustix::io::Result<()> {
+    #[cfg(test)]
+    if tests::NO_LOCKS.with(std::cell::Cell::get) {
+        return Err(rustix::io::Errno::NOTSUP);
+    }
+    rustix::fs::flock(file, op)
 }
 
 /// Unlink every entry of `dir` no spyc holds, but `keep`.
@@ -332,6 +341,36 @@ fn read_full_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Set: this thread's `flock`s fail, as on a file system without it.
+        pub(super) static NO_LOCKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Refuter round 4: where files can't be locked (some network file
+    /// systems), the image still pins and is still checked, and a sweep,
+    /// which can't tell what another spyc holds, unlinks nothing.
+    #[test]
+    #[ignore = "red until fix/pty-pin-repin-1334"]
+    fn where_files_cant_be_locked_a_pin_is_still_made_and_nothing_swept() {
+        NO_LOCKS.with(|no| no.set(true));
+        let tmp = tempfile::tempdir().unwrap();
+        let image = Image::open(&image_file(tmp.path(), "spyc", "build-a"));
+        let pins = tmp.path().join("pins");
+        own(&pins).unwrap();
+        let other = image_file(&pins, "spyc-1-1", "another spyc's");
+        let pinned = image.and_then(|image| {
+            let pinned = pin(&image, &pins)?;
+            let bytes = std::fs::read_to_string(pinned.path()?).map_err(|e| e.to_string())?;
+            Ok((pinned, image, bytes))
+        });
+        NO_LOCKS.with(|no| no.set(false));
+        let (pinned, _image, bytes) = pinned.expect("a pin where files can't be locked");
+        assert_eq!(bytes, "build-a");
+        assert!(other.exists(), "an entry was swept without its lock");
+        std::fs::remove_file(pinned.path().unwrap()).unwrap();
+        assert!(pinned.path().is_err(), "a removed pin is still refused");
+    }
 
     /// A file to stand for spyc's image, holding `bytes`.
     fn image_file(dir: &Path, name: &str, bytes: &str) -> PathBuf {
