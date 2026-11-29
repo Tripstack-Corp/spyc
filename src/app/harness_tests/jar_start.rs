@@ -78,9 +78,13 @@ fn marking(ran: &Path) -> String {
 }
 
 /// What `ran` holds once the program noted its start: a terminal echoes
-/// what's typed before the program behind it has read anything.
+/// what's typed before the program behind it has read anything. Its `echo`
+/// makes the file before it writes the line, so the line is waited for whole,
+/// not the file (#1466).
 fn ran_once(ran: &Path) -> String {
-    eventually("the program noted its start", || ran.exists());
+    eventually("the program noted its start", || {
+        std::fs::read_to_string(ran).is_ok_and(|s| s.ends_with('\n'))
+    });
     std::fs::read_to_string(ran).unwrap()
 }
 
