@@ -502,3 +502,91 @@ fn a_detach_waiting_on_a_late_answer_is_refused_by_it() {
         });
     });
 }
+
+/// Refuter V round 3: ^d and then `:detach project` both wait on the installed spyc.
+/// When it answers, the handover saves the session (xproj in it) and starts
+/// its jar; a typed `:detach project` is refused from then on, so the
+/// deferred one must be too, or two saved sessions each hold xproj's jars.
+#[test]
+#[ignore = "red until refute V R3-B1 (#1449), fix/handover-reads-1449"]
+fn a_deferred_detach_project_after_a_deferred_handover_is_refused() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let reads = crate::state::sessions::READS
+            .map(|v| v.to_string())
+            .join(" ");
+        let this = crate::build_order::this_version();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let installed = script(
+            &bin,
+            "spyc",
+            &format!(
+                "case \"$1\" in\n  --version) echo 'spyc {this} (0000000)' ;;\n  --session-versions) sleep 2; echo '{reads}' ;;\nesac\n"
+            ),
+        );
+        let failing = script(dir.path(), "failing-jar", "exit 1\n");
+        let homes: Vec<_> = ["xproj", "yproj", "zproj"]
+            .iter()
+            .map(|n| dir.path().join(n))
+            .collect();
+        for h in &homes {
+            std::fs::create_dir_all(h).unwrap();
+        }
+        crate::paths::with_installed_spyc(&installed, || {
+            let mut app = jar_app(&homes[0], failing, crate::pane::jar::place::HOLD);
+            let x = app.state.active;
+            app.ready_test_project(x, &homes[0]);
+            app.add_test_project(&homes[1]);
+            app.add_test_project(&homes[2]);
+            app.make_active(x);
+            app.state.session_name = Some("ANISE".into());
+            app.prepare_handover();
+            assert!(
+                !app.runtime.handover_starting,
+                "premise: ^d waits on the installed spyc"
+            );
+            app.detach_project("");
+            assert!(app.state.has_project(x), "premise: the detach waits too");
+            let flash = settle_for(&mut app, Duration::from_secs(15), |app, _| {
+                !app.state.has_project(x)
+            });
+            let sessions = crate::state::sessions::load_manifests_in(&dir.path().join("sessions"));
+            // By session name: the test's place makes ^d's jar fail to start,
+            // and a ^d that stays saves its session again under its name.
+            let mut holding: Vec<String> = sessions
+                .iter()
+                .filter(|m| m.projects.iter().any(|p| p.anchor().ends_with("xproj")))
+                .map(|m| m.name.clone())
+                .collect();
+            holding.sort();
+            holding.dedup();
+            assert!(
+                holding.len() <= 1,
+                "two saved sessions hold xproj, each restoring its jars: {holding:?}; flash: {flash}"
+            );
+            assert!(
+                app.state.has_project(x),
+                "xproj moved during the handover: {flash}"
+            );
+        });
+    });
+}
+
+/// A tab detach that runs once a handover has started is refused as a typed
+/// `:detach` is, whatever asked for it.
+#[test]
+#[ignore = "red until refute V R3-B1 (#1449), fix/handover-reads-1449"]
+fn a_tab_detach_during_a_handover_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.runtime.handover_starting = true;
+        app.detach_tab_pane("a-tab");
+        let flash = app.flash_text().unwrap_or_default().to_owned();
+        assert!(
+            flash.contains("jar is starting"),
+            "a tab detach went on while the session's jar starts: {flash}"
+        );
+    });
+}
