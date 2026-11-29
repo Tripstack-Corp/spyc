@@ -522,7 +522,7 @@ pub fn run() -> Result<()> {
         &std::env::current_dir().unwrap_or_default(),
     );
     let (mut terminal, own_jar, probe) = take_terminal()?;
-    let stderr_log = stderr_capture::start();
+    let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);

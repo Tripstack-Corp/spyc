@@ -433,6 +433,10 @@ impl App {
         if *in_place {
             let err = std::process::Command::new(exe)
                 .args(upgrade_args(std::env::args_os().skip(1)))
+                .env(
+                    crate::stderr_capture::UPGRADED_IN_PLACE,
+                    std::process::id().to_string(),
+                )
                 .exec();
             return Err(err).with_context(|| {
                 format!(

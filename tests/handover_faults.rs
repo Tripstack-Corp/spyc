@@ -1245,6 +1245,79 @@ cases! {
     attach_tab_done: AttachTabTaker, "", Restore, Tabs;
 }
 
+/// `:upgrade` in place runs the newer spyc with no argument an older one
+/// would refuse: the binary installed may be any build, and a build that
+/// exits on an argument it doesn't know ends the session it was to take on.
+/// The stand-in installed here takes `-r` and nothing else, as a build that
+/// knows none of this one's own flags would, and says what it was run with
+/// and whether it was told it is the upgrade's image.
+#[test]
+fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
+    use std::os::unix::fs::PermissionsExt;
+    let _turn = Turn::take();
+    let world = World::new();
+    let bin = world.root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let installed = bin.join("spyc");
+    std::fs::copy(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let _ = std::process::Command::new(&installed)
+        .arg("--version")
+        .output();
+    let (mut a, jars) = plain(&world, &installed, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(&world, &[(a.pid(), jars)]);
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    eventually(
+        "the session's jar runs",
+        || world.sessions().len() == 1,
+        String::new,
+    );
+    let socket = world.sessions().remove(0);
+    let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, own);
+    let said = world.root.join("stand-in.said");
+    let stand_in = bin.join("spyc.new");
+    std::fs::write(
+        &stand_in,
+        format!(
+            "#!/bin/sh\n\
+             for a in \"$@\"; do\n\
+             case \"$a\" in -r) ;; *) echo \"refused $a\" > {said}; exit 2 ;; esac\n\
+             done\n\
+             echo \"ran $$ told ${{SPYC_UPGRADED_IN_PLACE-}}\" > {said}\n",
+            said = said.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&stand_in, &installed).unwrap();
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    terminal.type_keys(b":upgrade\r");
+    eventually("the stand-in runs", || said.exists(), || terminal.text());
+    eventually(
+        "the stand-in says how it ran",
+        || std::fs::read_to_string(&said).is_ok_and(|s| s.ends_with('\n')),
+        String::new,
+    );
+    let ran = std::fs::read_to_string(&said).unwrap();
+    assert!(
+        ran.starts_with("ran "),
+        "the upgrade ran the stand-in with an argument an older spyc refuses: {ran:?}"
+    );
+    assert_eq!(
+        ran,
+        format!("ran {own} told {own}\n"),
+        "the stand-in wasn't told it is the upgrade's image"
+    );
+}
+
 #[test]
 fn the_picker_number_is_read_off_the_row_that_names_the_session() {
     let text = "x\u{1b}[?1049hsessions\u{1b}[1;10Hj/k\u{1b}[2;3H[n]\u{1b}[2;8Hnew\

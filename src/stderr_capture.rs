@@ -22,6 +22,8 @@ struct Redirect {
     path: PathBuf,
     log: OwnedFd,
     original: OwnedFd,
+    /// The log's length when this run opened it.
+    begun: u64,
 }
 
 static REDIRECT: OnceLock<Redirect> = OnceLock::new();
@@ -30,32 +32,66 @@ static REDIRECT: OnceLock<Redirect> = OnceLock::new();
 const KEEP: Duration = Duration::from_hours(168);
 
 /// Where the logs live: `<state_root>/stderr`, one `<pid>.log` per run.
+/// `:upgrade` in place keeps the pid, so the new image appends to the old
+/// one's log rather than emptying it.
 fn dir() -> Option<PathBuf> {
     crate::state::state_root().map(|root| root.join("stderr"))
 }
 
-/// Point fd 2 at this run's log. Its path; `None` when there is no state
-/// directory or the log can't be opened, and stderr stays the terminal.
-pub fn start() -> Option<PathBuf> {
-    start_in(&dir()?).ok()
+/// The variable `:upgrade` sets on the image it `exec`s in place, to that
+/// image's pid, which the `exec` keeps. Not an argument: a build older than
+/// this one exits on an argument it doesn't know, which would end the session
+/// it was to take on, and ignores a variable.
+pub const UPGRADED_IN_PLACE: &str = "SPYC_UPGRADED_IN_PLACE";
+
+/// Whether this image is the one `:upgrade` `exec`'d in place: the variable
+/// names its own pid. A program spyc starts inherits the variable under
+/// another pid, so is none.
+pub fn upgraded_in_place() -> bool {
+    names_pid(
+        std::env::var_os(UPGRADED_IN_PLACE).as_deref(),
+        std::process::id(),
+    )
 }
 
-fn start_in(dir: &Path) -> io::Result<PathBuf> {
+fn names_pid(value: Option<&std::ffi::OsStr>, pid: u32) -> bool {
+    value
+        .and_then(std::ffi::OsStr::to_str)
+        .and_then(|v| v.parse::<u32>().ok())
+        == Some(pid)
+}
+
+/// Point fd 2 at this run's log. Its path; `None` when there is no state
+/// directory or the log can't be opened, and stderr stays the terminal.
+/// `upgraded`: this image is the one `:upgrade` `exec`'d in place
+/// ([`upgraded_in_place`]), which writes on after the earlier image's lines;
+/// any other start empties a log a run long gone left under the same pid.
+pub fn start(upgraded: bool) -> Option<PathBuf> {
+    start_in(&dir()?, upgraded).ok()
+}
+
+fn start_in(dir: &Path, upgraded: bool) -> io::Result<PathBuf> {
     if let Some(redirect) = REDIRECT.get() {
         return Ok(redirect.path.clone());
     }
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.log", std::process::id()));
+    let fresh = if upgraded {
+        OFlags::empty()
+    } else {
+        OFlags::TRUNC
+    };
     let log = rustix::fs::open(
         &path,
         OFlags::CREATE
             | OFlags::WRONLY
             | OFlags::APPEND
-            | OFlags::TRUNC
             | OFlags::NOFOLLOW
-            | OFlags::CLOEXEC,
+            | OFlags::CLOEXEC
+            | fresh,
         Mode::RUSR | Mode::WUSR,
     )?;
+    let begun = rustix::fs::fstat(&log).map_or(0, |st| u64::try_from(st.st_size).unwrap_or(0));
     let original = io::stderr().as_fd().try_clone_to_owned()?;
     rustix::stdio::dup2_stderr(&log)?;
     Ok(REDIRECT
@@ -63,9 +99,20 @@ fn start_in(dir: &Path) -> io::Result<PathBuf> {
             path,
             log,
             original,
+            begun,
         })
         .path
         .clone())
+}
+
+/// Where in the log at `path` this run began: the earlier image's lines
+/// come before it after `:upgrade`. `None` for a file this run's stderr
+/// isn't pointed at.
+pub fn begun_at(path: &Path) -> Option<u64> {
+    REDIRECT
+        .get()
+        .filter(|redirect| redirect.path == path)
+        .map(|redirect| redirect.begun)
 }
 
 /// Hand fd 2 back to the stderr spyc started with, for a child taking the
@@ -161,6 +208,19 @@ pub fn prune() {
 mod tests {
     use super::*;
 
+    /// Only the image whose pid the variable names is the upgrade: a program
+    /// spyc starts, which inherits it, has another.
+    #[test]
+    fn the_upgrade_is_the_image_whose_pid_the_variable_names() {
+        let pid = |s: &str| Some(std::ffi::OsString::from(s));
+        assert!(names_pid(pid("4242").as_deref(), 4242));
+        assert!(!names_pid(pid("4242").as_deref(), 4243));
+        assert!(!names_pid(pid("1").as_deref(), 4242));
+        assert!(!names_pid(pid("").as_deref(), 4242));
+        assert!(!names_pid(pid("x4242").as_deref(), 4242));
+        assert!(!names_pid(None, 4242));
+    }
+
     /// Set in the copy of the test binary [`what_spyc_and_its_children_print_lands_in_the_log`]
     /// runs, naming the directory its log goes in.
     const CHILD: &str = "SPYC_STDERR_CAPTURE_CHILD";
@@ -170,7 +230,7 @@ mod tests {
     #[test]
     fn what_spyc_and_its_children_print_lands_in_the_log() {
         if let Some(dir) = std::env::var_os(CHILD) {
-            let path = start_in(Path::new(&dir)).unwrap();
+            let path = start_in(Path::new(&dir), false).unwrap();
             eprintln!("spyc, captured");
             std::process::Command::new("/bin/sh")
                 .args(["-c", "echo a child, captured >&2"])
@@ -216,6 +276,99 @@ mod tests {
                 "{line:?} leaked onto {terminal:?}"
             );
         }
+    }
+
+    /// Set in the copy of the test binary [`an_upgrade_in_place_keeps_the_earlier_images_log`]
+    /// runs, naming the directory its log goes in.
+    const UPGRADE_CHILD: &str = "SPYC_STDERR_UPGRADE_CHILD";
+
+    /// `:upgrade` in place `exec`s the new spyc in the same process, so with
+    /// the same pid: the new image's log must not wipe what the old one wrote
+    /// there, a crash's last words among it.
+    #[test]
+    fn an_upgrade_in_place_keeps_the_earlier_images_log() {
+        use std::os::unix::process::CommandExt;
+        let me = "stderr_capture::tests::an_upgrade_in_place_keeps_the_earlier_images_log";
+        let args = [
+            "--exact",
+            me,
+            "--nocapture",
+            "--test-threads=1",
+            "--include-ignored",
+        ];
+        if let Some(dir) = std::env::var_os(UPGRADE_CHILD) {
+            start_in(Path::new(&dir), upgraded_in_place()).unwrap();
+            if upgraded_in_place() {
+                eprintln!("the new image");
+                release();
+                return;
+            }
+            eprintln!("the old image");
+            let err = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(args)
+                .env(UPGRADED_IN_PLACE, std::process::id().to_string())
+                .exec();
+            panic!("exec: {err}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(args)
+            .env(UPGRADE_CHILD, dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "the child failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let logs: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(logs.len(), 1, "one log for the one process");
+        let log = std::fs::read_to_string(logs[0].as_ref().unwrap().path()).unwrap();
+        assert_eq!(log, "the old image\nthe new image\n");
+    }
+
+    /// Set in the copy of the test binary [`a_fresh_start_never_writes_after_a_stale_log`]
+    /// runs, naming the directory its log goes in.
+    const STALE_CHILD: &str = "SPYC_STDERR_STALE_CHILD";
+
+    /// A fresh spyc given the pid of a run whose log is still kept (logs stay
+    /// a week) starts the log anew: none of that run's lines read as this
+    /// one's.
+    #[test]
+    fn a_fresh_start_never_writes_after_a_stale_log() {
+        let me = "stderr_capture::tests::a_fresh_start_never_writes_after_a_stale_log";
+        if let Some(dir) = std::env::var_os(STALE_CHILD) {
+            let dir = Path::new(&dir);
+            std::fs::write(
+                dir.join(format!("{}.log", std::process::id())),
+                "a run long gone\n",
+            )
+            .unwrap();
+            start_in(dir, false).unwrap();
+            eprintln!("this run");
+            release();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                me,
+                "--nocapture",
+                "--test-threads=1",
+                "--include-ignored",
+            ])
+            .env(STALE_CHILD, dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "the child failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let logs: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        let log = std::fs::read_to_string(logs[0].as_ref().unwrap().path()).unwrap();
+        assert_eq!(log, "this run\n");
     }
 
     #[test]
