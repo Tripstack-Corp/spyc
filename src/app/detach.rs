@@ -602,17 +602,23 @@ impl App {
     /// or, renamed since that save, its address; its tabs taken back from
     /// their jars. A session whose spyc still runs isn't taken.
     fn restore_own_session(&mut self, terminal: &mut Tui, foreground_exec: &ForegroundExec) {
-        let Some((name, address)) = self
-            .runtime
-            .own_jar
-            .as_ref()
-            .map(|j| (j.name().to_string(), j.address().to_string()))
-        else {
+        let Some((name, address, socket)) = self.runtime.own_jar.as_ref().map(|j| {
+            (
+                j.name().to_string(),
+                j.address().to_string(),
+                j.socket().to_path_buf(),
+            )
+        }) else {
             return;
         };
+        // Its own jar's lock says nothing of the spyc that saved the session
+        // (#1352): it is passed over.
+        let sessions = crate::pane::jar::place::this_users_sessions();
         let Some(manifest) = crate::state::sessions::load_manifests()
             .into_iter()
-            .filter(|m| (m.name == name || m.name == address) && !m.running())
+            .filter(|m| {
+                (m.name == name || m.name == address) && !m.running_in(&sessions, Some(&socket))
+            })
             .max_by_key(|m| m.epoch_secs)
         else {
             return;
