@@ -393,3 +393,114 @@ fn a_deferred_detach_tab_moves_the_tab_asked_about() {
         });
     });
 }
+
+/// A stand-in installed spyc in `dir/bin`, this version, whose first
+/// `--session-versions` outlasts the bound and whose later ones say it
+/// reads this build's sessions; each is counted in `dir/asked`.
+fn installed_late_once(dir: &Path) -> std::path::PathBuf {
+    let d = dir.display().to_string();
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let reads = crate::state::sessions::READS
+        .map(|v| v.to_string())
+        .join(" ");
+    let this = crate::build_order::this_version();
+    script(
+        &bin,
+        "spyc",
+        &format!(
+            "case \"$1\" in\n  --version) echo 'spyc {this} (0000000)' ;;\n  --session-versions) echo x >> '{d}/asked'; if [ \"$(wc -l < '{d}/asked')\" -le 1 ]; then exec sleep 45; fi; echo '{reads}' ;;\nesac\n"
+        ),
+    )
+}
+
+/// Refuter V round 2's probe: a late answer whose detach stopped before
+/// asking (its project closed) is never read later by another detach.
+#[test]
+fn a_late_answer_left_by_a_closed_project_is_not_reused() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let installed = installed_late_once(dir.path());
+        let z_home = dir.path().join("zproj");
+        std::fs::create_dir_all(&z_home).unwrap();
+        crate::paths::with_installed_spyc(&installed, || {
+            let (mut app, x, y) = two_projects(dir.path());
+            app.add_test_project(&z_home);
+            app.make_active(x);
+            app.detach_project("");
+            app.make_active(y);
+            app.close_project_now(x);
+            assert!(!app.state.has_project(x), "premise: xproj closed");
+            let _ = settle_for(&mut app, Duration::from_secs(40), |_, _| false);
+            assert_eq!(asked(dir.path()), 1, "premise: asked once");
+            app.detach_project("");
+            let flash = settle_for(&mut app, Duration::from_secs(15), |_, f| {
+                f.contains("didn't start") || f.contains("runs on") || f.contains("within")
+            });
+            assert!(
+                !flash.contains("within"),
+                "a later detach took the closed project's late answer: {flash}"
+            );
+            assert_eq!(
+                asked(dir.path()),
+                2,
+                "the later detach never asked: {flash}"
+            );
+        });
+    });
+}
+
+/// A late answer goes to every action waiting when it lands, and to no
+/// other: two detaches waiting are both refused by it, saying so, and the
+/// installed spyc is run once for both.
+#[test]
+#[ignore = "red until refute V R2-B1 (#1449), fix/handover-reads-1449"]
+fn a_late_answer_refuses_every_action_waiting_and_asks_once() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let installed = installed_late_once(dir.path());
+        let z_home = dir.path().join("zproj");
+        std::fs::create_dir_all(&z_home).unwrap();
+        crate::paths::with_installed_spyc(&installed, || {
+            let (mut app, x, y) = two_projects(dir.path());
+            app.add_test_project(&z_home);
+            app.make_active(x);
+            app.detach_project("");
+            app.detach_project("yproj");
+            assert!(app.state.has_project(y), "premise: still asking");
+            let _ = settle_for(&mut app, Duration::from_secs(40), |_, _| false);
+            assert_eq!(
+                asked(dir.path()),
+                1,
+                "one late answer, and the installed spyc was run again for the second detach"
+            );
+            assert!(app.state.has_project(x) && app.state.has_project(y));
+        });
+    });
+}
+
+/// `^d` waiting on a late answer is refused by it, saying so, and asks
+/// no more until the user tries again.
+#[test]
+#[ignore = "red until refute V R2-B1 (#1449), fix/handover-reads-1449"]
+fn a_detach_waiting_on_a_late_answer_is_refused_by_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let installed = installed_late_once(dir.path());
+        crate::paths::with_installed_spyc(&installed, || {
+            let (mut app, _, _) = two_projects(dir.path());
+            app.state.session_name = Some("ANISE".into());
+            app.detach();
+            let flash = settle_for(&mut app, Duration::from_secs(40), |_, f| {
+                f.contains("which sessions it reads")
+            });
+            let _ = settle_for(&mut app, Duration::from_secs(3), |_, _| false);
+            assert!(
+                flash.contains("within") && flash.contains("^d again"),
+                "^d's late answer was never said: {flash}"
+            );
+            assert_eq!(asked(dir.path()), 1, "^d asked again by itself: {flash}");
+            assert!(!app.runtime.released, "the session was let go");
+        });
+    });
+}
