@@ -363,6 +363,30 @@ fn the_command_history_keeps_a_setenv_without_its_value() {
     });
 }
 
+/// Up on the `:` line recalls a kept `:setenv` by its name, which Enter
+/// can't run as an assignment: the variable keeps its value.
+#[test]
+#[ignore = "red until a recalled setenv can't set its variable to the placeholder"]
+fn a_recalled_setenv_never_sets_its_placeholder() {
+    with_dir(|app, dir| {
+        type_line(app, ":setenv SPYC_SETENV_RECALL=hush-recall");
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        app.handle_key(key(KeyCode::Char(':'))).unwrap();
+        app.handle_key(key(KeyCode::Up)).unwrap();
+        let recalled = if let Mode::Prompting(p) = &app.state.mode {
+            p.buffer.clone()
+        } else {
+            String::new()
+        };
+        assert!(
+            recalled.starts_with("setenv SPYC_SETENV_RECALL"),
+            "Up recalled {recalled:?}"
+        );
+        app.handle_key(key(KeyCode::Enter)).unwrap();
+        assert_eq!(seen_by_a_tab(app, dir, "SPYC_SETENV_RECALL"), "hush-recall");
+    });
+}
+
 /// What is typed at a bare `:setenv`'s prompt is kept in no history: the
 /// prompt has no line editor, so nothing records it.
 #[test]
