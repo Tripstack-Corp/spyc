@@ -34,9 +34,10 @@ const BEFORE_JARS: u32 = 2;
 const START_SLACK_SECS: u64 = 2;
 
 /// Whether a spyc that saved `started` as its start time still runs, given
-/// what can be read of its pid's start now. One that can't be read isn't
-/// this user's spyc (#1352): this user can read the start of any process of
-/// theirs, and a spyc writes only this user's manifests.
+/// what can be read of its pid's start now, and nothing else. One that can't
+/// be read isn't this user's spyc: this user can read the start of any live
+/// process of theirs, a stopped one included (`proc_group`'s tests show it
+/// on both platforms), and a spyc writes only this user's manifests.
 const fn running_by(start: crate::proc_group::Start, started: u64) -> bool {
     use crate::proc_group::Start;
     match start {
@@ -45,16 +46,18 @@ const fn running_by(start: crate::proc_group::Start, started: u64) -> bool {
     }
 }
 
-/// [`running_by`], with what the lock of the session jar the manifest names
-/// says (a seam the red case for #1352's done-when reaches).
-#[cfg(test)]
+/// [`running_by`], given what the lock of the session jar the manifest
+/// names says, when it has one whose lock can be read (#1352): a start that
+/// can't be read is unknown, and a held lock is that session's spyc running.
 const fn running_on(
     start: crate::proc_group::Start,
     started: u64,
     lock: Option<spyc_jar::lock::LockState>,
 ) -> bool {
-    let _ = lock;
-    running_by(start, started)
+    match (start, lock) {
+        (crate::proc_group::Start::Unreadable, Some(spyc_jar::lock::LockState::Held)) => true,
+        _ => running_by(start, started),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,18 +185,35 @@ impl Manifest {
     /// asks, so the start time has to match too. This spyc's own file isn't
     /// another's.
     ///
-    /// A start time that can't be read (#1352) is no time at all, and no
-    /// spyc of this user's.
+    /// A start time that can't be read (#1352) is no time at all. Then the
+    /// lock of the session jar going by this file's name decides: held, that
+    /// session's spyc runs; free, it doesn't. With no such lock to read (a
+    /// plain spyc has none), it is no spyc of this user's: this user can read
+    /// the start of any live process of theirs, a stopped one included.
     pub fn running(&self) -> bool {
-        another_spyc_runs(self.pid, self.process_started)
+        let own = crate::pane::jar::session::own_session();
+        self.running_in(
+            &crate::pane::jar::place::this_users_sessions(),
+            own.as_deref(),
+        )
     }
 
-    /// [`Self::running`], the session jars in `sessions`, this spyc's own
-    /// at `own` (a seam the red case for #1352's done-when reaches).
-    #[cfg(test)]
+    /// [`Self::running`], the session jars in `sessions`, this spyc's own at
+    /// `own`.
     pub fn running_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
-        let _ = (sessions, own);
-        self.running()
+        use crate::proc_group::Start;
+        let (Some(pid), Some(started)) = (self.pid, self.process_started) else {
+            return false;
+        };
+        if pid == std::process::id() {
+            return false;
+        }
+        let start = crate::proc_group::start_of(pid);
+        let lock = match start {
+            Start::Unreadable => crate::pane::jar::session::lock_named(sessions, &self.name, own),
+            Start::Gone | Start::At(_) => None,
+        };
+        running_on(start, started, lock)
     }
 
     fn from_v1(v1: ManifestV1) -> Self {
@@ -750,7 +770,6 @@ mod tests {
     /// user can't read is no spyc of theirs. A start that reads is decided by
     /// it, whatever a lock says.
     #[test]
-    #[ignore = "red until #1352 decides from the session's lock: fix/manifest-unreadable-start-1352"]
     fn an_unreadable_start_time_is_decided_by_the_session_jars_lock() {
         use crate::proc_group::Start;
         use spyc_jar::lock::LockState;
@@ -773,7 +792,6 @@ mod tests {
     /// own, and doesn't once the jar has gone.
     #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "red until #1352 decides from the session's lock: fix/manifest-unreadable-start-1352"]
     fn an_unreadable_start_time_runs_while_its_session_jar_holds_its_lock() {
         use crate::pane::pty_host::{PtyHost, PtySpec};
         use std::time::{Duration, Instant};
