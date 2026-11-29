@@ -535,6 +535,7 @@ pub fn spawn(
         }
         SocketState::Missing => {}
     }
+    set_last_record_aside(&socket, spec.watch.as_ref());
     if let Some(entry) = place.binary.parent()
         && spyc_jar::store::store_of(&place.binary).is_some()
     {
@@ -611,20 +612,35 @@ pub fn spawn(
     connect(client, from, &socket, (rows, cols), place.repaint_hold)
 }
 
+/// Set aside the record the last jar at `socket` left when it failed
+/// (#1427), apart from the new jar's, which its good end removes, and say
+/// where on the starting tab's screen.
+fn set_last_record_aside(socket: &Path, watch: Option<&Watch>) {
+    if let Some(aside) = place::set_record_aside(socket)
+        && let Some(w) = watch
+    {
+        w.say(&format!(
+            "This tab's last jar failed; its record is now {}.",
+            aside.display()
+        ));
+    }
+}
+
 /// Reap the jar at `socket` while spyc runs (once spyc is gone, whoever
 /// inherits it does), saying on `:stderr` a jar that ended other than well,
-/// with its record (#1427).
+/// with its record (#1427). That line doesn't count as the record shown: the
+/// user may never open `:stderr`, so the record stays until a tab's note or
+/// `spyc --jars` names it.
 fn reap(mut jar: std::process::Child, socket: PathBuf) {
     std::thread::spawn(move || {
         if let Ok(status) = jar.wait()
             && !status.success()
         {
             eprintln!(
-                "spyc: the jar at {} ended: {status}; its record: {}",
+                "spyc: the jar at {} ended: {status}; its record: {} (spyc --jars lists it)",
                 socket.display(),
                 spyc_jar::record::path(&socket).display()
             );
-            place::record_shown(&socket);
         }
     });
 }
