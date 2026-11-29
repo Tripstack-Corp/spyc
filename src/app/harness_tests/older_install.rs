@@ -186,3 +186,74 @@ fn a_late_version_is_asked_again_never_taken_for_an_older_one() {
         });
     });
 }
+
+/// A late answer serves only the `:upgrade` waiting when it lands. One
+/// that stops before it asks (here no newer spyc is installed by then)
+/// leaves nothing behind for a later `:upgrade`, which asks again.
+#[test]
+#[ignore = "red until refute V R2-B1 (#1439), fix/older-build-1439"]
+fn a_late_answer_whose_upgrade_stopped_is_not_kept_for_the_next() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let d = tmp.path().display().to_string();
+        let path = tmp.path().join("spyc");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\necho x >> '{d}/asked'\nif [ \"$(wc -l < '{d}/asked')\" -le 1 ]; then exec sleep 45; fi\necho 'spyc 999.0.0 (0000000)'\n"
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let asked = || {
+            std::fs::read_to_string(tmp.path().join("asked"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        crate::paths::with_installed_spyc(&path, || {
+            let mut app = app_started_before(tmp.path());
+            let started_from = app.runtime.started_from.clone();
+            let (mut terminal, fg) = (terminal(), foreground());
+            let mut ctx = RunCtx::for_test();
+            let mut settle = |app: &mut App, what: &str, done: &dyn Fn(&App) -> bool| {
+                let mut patience = crate::patience::Patience::new(what);
+                while !done(app) {
+                    patience.tick(|| format!("flashed {:?}", app.flash_text()));
+                    app.settle_detach(&mut terminal);
+                    app.drain_landed_work(&mut ctx, &mut terminal, &fg);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            };
+            let said = |app: &App| app.flash_text().unwrap_or_default().to_owned();
+            crate::app::detach::cmd_upgrade(&mut app, "");
+            settle(&mut app, "the installed spyc asked", &|_| asked() == 1);
+            // Before the answer lands, this spyc is the one installed: the
+            // waiting `:upgrade` stops at "no newer spyc".
+            app.runtime.started_from = BinaryStamp::of(&path);
+            settle(&mut app, "the :upgrade to settle", &|app| {
+                said(app).contains("no newer spyc")
+            });
+            assert!(
+                said(&app).contains("no newer spyc"),
+                "premise: {}",
+                said(&app)
+            );
+            assert_eq!(asked(), 1, "premise: asked once");
+            app.runtime.started_from = started_from;
+            crate::app::detach::cmd_upgrade(&mut app, "");
+            settle(&mut app, "the :upgrade to settle", &|app| {
+                said(app).contains("detach") || said(app).contains("in time")
+            });
+            assert_eq!(
+                asked(),
+                2,
+                "a later `:upgrade` took the stopped one's late answer, never asking: {}",
+                said(&app)
+            );
+        });
+    });
+}
