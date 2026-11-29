@@ -516,20 +516,15 @@ fn a_slow_first_validation_never_stalls_the_program() {
 /// at a time, which makes the socket writable each time (a byte at a time
 /// never does on macOS, which wakes a writer only once 2 KiB are free).
 ///
-/// The reader guesses the park from a lookup's silence and must begin within
-/// the jar's own 3 s park deadline; when it doesn't, the jar refuses the
-/// upgrade as busy, the scenario never came about, and it is set up again,
-/// at most three times.
+/// The answers to the reader's pings wait unsent in its outbox until the
+/// upgrade parks its writer: a debug jar's writers take no new batch while
+/// the file `SPYC_JAR_HOLD_WRITERS` names exists, which stands in for a
+/// reader that stopped reading without the test racing the park deadline
+/// (#1368). The hold goes once the jar parks, and the reader trickles from
+/// then on, through the flush.
 #[test]
 fn a_reader_trickling_during_the_flush_cannot_keep_the_jar_parked() {
-    let mut missed = Vec::new();
-    for _ in 0..3 {
-        match trickling_reader() {
-            None => return,
-            Some(why) => missed.push(why),
-        }
-    }
-    panic!("the reader never trickled through a flush: {missed:?}");
+    trickling_reader();
 }
 
 /// How a trickling reader's connection ended up.
@@ -552,22 +547,25 @@ fn refusal_in(bytes: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes[at..(at + 160).min(bytes.len())]).into_owned())
 }
 
-/// One go: `None` when the reader was left behind and the upgrade went
-/// ahead, what the jar said when it refused the upgrade (the park the
-/// scenario needs never came), and a panic for anything else.
-fn trickling_reader() -> Option<String> {
+/// The reader left behind and the upgrade gone ahead, or a panic.
+fn trickling_reader() {
     use spyc_jar::proto::{self, VERSION};
-    let mut jar = Jar::start(
+    let marks = tempfile::tempdir().expect("a directory for the jar's marks");
+    let (mut jar, parking, hold) = holding_its_writers(
+        marks.path(),
         &["--deadline-ms", "60000"],
-        &sh("yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c 2000000; exec cat"),
+        // No newline: a PTY prints each as `\r\n`, more than the program
+        // wrote, and the owner reads to the end of exactly what it printed.
+        &sh(
+            "yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | tr -d '\\n' | head -c 2000000; exec cat",
+        ),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let mut seen = read_while_it_comes(&mut owner, true, |s| s.text.len() >= 2_000_000);
-    // A reader replaying the whole log, reading none of it: its writer blocks
-    // in the middle of that batch, and the answers to its pings queue in its
-    // outbox meanwhile. It asks for the upgrade after its pings, so every
-    // answer is queued before the upgrade begins.
+    // A reader whose answers to its pings queue in its outbox, the writers
+    // held, more than any socket's buffers take. It asks for the upgrade
+    // after its pings, so every answer is queued before the upgrade begins.
     let mut sock = UnixStream::connect(&jar.socket).expect("connect");
     proto::write_msg(
         &mut sock,
@@ -582,17 +580,9 @@ fn trickling_reader() -> Option<String> {
         matches!(proto::read_msg(&mut sock), Ok(Some(Msg::Welcome { .. }))),
         "premise: the reader is welcomed"
     );
-    proto::write_msg(&mut sock, &Msg::Replay { from: 0 }).expect("replay");
-    let first = jar.dir.path().join("first-run-paid");
-    let next = jar_script(
-        jar.dir.path(),
-        "jar-next",
-        &format!(
-            "validate-handover) [ -e {first} ] || echo $$ > {first};;",
-            first = first.display()
-        ),
-    );
-    let mut frames: Vec<u8> = (0..20_000u64)
+    std::fs::write(&hold, "").expect("hold the writers");
+    let next = jar_script(jar.dir.path(), "jar-next", "");
+    let mut frames: Vec<u8> = (0..TRICKLE_PINGS)
         .flat_map(|n| proto::encode(&Msg::Ping { n }))
         .collect();
     frames.extend(proto::encode(&Msg::Upgrade {
@@ -603,42 +593,13 @@ fn trickling_reader() -> Option<String> {
     let trickle = {
         let stop = Arc::clone(&stop);
         std::thread::spawn(move || -> Trickled {
-            // Once the jar has validated the new binary the first time and
-            // begun to park (its acceptor parks too, so a lookup goes
-            // unanswered): read the rest of the log's batch, which lets the
-            // writer park with its outbox full, until an answer to a ping
-            // after the log shows the flush has begun; then take 4 KiB every
-            // 0.9 s.
-            let mut sock = sock;
+            // Once the jar says it is parking, let go of the hold and take
+            // 4 KiB every 0.9 s, through the flush of its outbox.
+            let sock = sock;
             let mut taken = Vec::new();
             let mut some = [0u8; 4096];
-            let until = Instant::now() + UPGRADE_AT_MOST;
-            let mut parked = true;
-            while !first_validation_ended(&first) {
-                if Instant::now() > until {
-                    parked = false;
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            if parked {
-                let mut logged = 0;
-                loop {
-                    match proto::read_msg(&mut sock) {
-                        Ok(Some(Msg::Pong { .. })) if logged >= 2_000_000 => break,
-                        Ok(Some(Msg::Output { bytes, .. })) => logged += bytes.len(),
-                        Ok(Some(Msg::Refused { why, .. })) => return Trickled::Refused(why),
-                        Ok(Some(m @ Msg::Upgraded { .. })) => {
-                            return Trickled::Broke(format!("{m:?} before the flush began"));
-                        }
-                        Ok(Some(_)) => {}
-                        Ok(None) | Err(_) => {
-                            return Trickled::Broke(format!(
-                                "the connection ended after {logged} bytes of the log"
-                            ));
-                        }
-                    }
-                }
+            if parks(&parking) {
+                let _ = std::fs::remove_file(&hold);
                 while !stop.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(900));
                     if let Ok(n) = (&sock).read(&mut some) {
@@ -646,9 +607,7 @@ fn trickling_reader() -> Option<String> {
                     }
                 }
             } else {
-                while !stop.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
+                return Trickled::Broke("the jar never parked".into());
             }
             // The upgrade is answered, or isn't coming: now read all that's
             // left at once. A reader the jar left behind reaches the end of
@@ -697,14 +656,11 @@ fn trickling_reader() -> Option<String> {
     };
     stop.store(true, Ordering::SeqCst);
     let trickled = trickle.join().expect("the trickle");
-    if answer.is_none()
-        && let Trickled::Refused(why) = &trickled
-        && why.contains("safe point")
-    {
-        return Some(why.clone());
-    }
     if let Trickled::Broke(why) = &trickled {
         panic!("the trickling reader: {why}; the upgrade: {answer:?}");
+    }
+    if let Trickled::Refused(why) = &trickled {
+        panic!("the trickling reader heard the upgrade refused: {why}; the upgrade: {answer:?}");
     }
     assert!(
         matches!(answer, Some(Msg::Upgraded { .. })),
@@ -714,21 +670,47 @@ fn trickling_reader() -> Option<String> {
         matches!(trickled, Trickled::LeftBehind),
         "the jar leaves the trickling reader behind: {trickled:?}"
     );
-    None
 }
 
-/// Whether the first validation of an upgrade has ended, its validator
-/// having written its pid to `first` as it began. The jar parks the moment
-/// that validation returns, with nothing in between that takes time: no
-/// frame or description says a jar has parked, and a parked jar answers
-/// nothing, so the validator's end is the last state a test can see before
-/// the park. A reader that begins in the moment between leaves its writer
-/// mid-batch, and the jar says no thread reached a safe point.
-pub fn first_validation_ended(first: &std::path::Path) -> bool {
-    std::fs::read_to_string(first)
-        .ok()
-        .and_then(|s| s.trim().parse::<u32>().ok())
-        .is_some_and(|pid| !running(pid))
+/// How many pings the trickling reader sends: answers past any socket's
+/// buffers (about 1.4 MB), well inside the jar's outbox cap.
+const TRICKLE_PINGS: u64 = 100_000;
+
+/// A jar that says, in the file `marks/parking` (a debug jar's
+/// `SPYC_JAR_PARKING`), when its threads begin to park for an upgrade, and
+/// whose writers take no new batch until an upgrade parks them while the file
+/// `marks/hold` exists (`SPYC_JAR_HOLD_WRITERS`): the jar, and those two
+/// files. A parking jar answers nothing, so the first is the one sign a
+/// client can wait on that the upgrade is under way.
+pub fn holding_its_writers(
+    marks: &std::path::Path,
+    extra: &[&str],
+    argv: &[&str],
+) -> (Jar, PathBuf, PathBuf) {
+    let parking = marks.join("parking");
+    let hold = marks.join("hold");
+    let jar = Jar::start_env(
+        &[
+            ("SPYC_JAR_PARKING", parking.as_path()),
+            ("SPYC_JAR_HOLD_WRITERS", hold.as_path()),
+        ],
+        extra,
+        argv,
+    );
+    (jar, parking, hold)
+}
+
+/// Wait, bounded by [`UPGRADE_AT_MOST`], for the jar that writes `parking`
+/// to begin parking for an upgrade; whether it did.
+pub fn parks(parking: &std::path::Path) -> bool {
+    let until = Instant::now() + UPGRADE_AT_MOST;
+    while !parking.exists() {
+        if Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
 
 // Decision M: a pane's jar starts its program when its first owner's `hello`

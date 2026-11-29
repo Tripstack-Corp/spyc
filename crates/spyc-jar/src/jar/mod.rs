@@ -34,6 +34,12 @@
 //! - [`outbox`]: what a connection's writer sends ahead of the log.
 //! - [`input`]: the program's input, written off every connection's thread.
 //! - [`describe`]: what the jar says about itself (R31).
+//!
+//! Debug hooks, read only by a debug build, for tests to set up a moment no
+//! clock can: `SPYC_JAR_PARKING` (a file made as a thread parks for an
+//! upgrade), `SPYC_JAR_HOLD_WRITERS` (writers take no new batch while a file
+//! exists) and `SPYC_JAR_END_GAP` (`end.rs`). A release jar reads none of
+//! them.
 
 mod accept;
 mod conn;
@@ -178,6 +184,7 @@ impl Shared {
     /// Wait out an upgrade as `who`: counted as parked until it ends, which
     /// it does only by failing, since one that succeeds never returns.
     pub(crate) fn park(&self, who: Who) {
+        said_parking();
         let mut p = self.parked.lock().unwrap_or_else(PoisonError::into_inner);
         p.insert(who);
         self.park_cv.notify_all();
@@ -190,6 +197,38 @@ impl Shared {
     pub(super) fn upgrading(&self) -> bool {
         self.upgrading.load(Ordering::SeqCst)
     }
+}
+
+/// In a debug build, `SPYC_JAR_PARKING` names a file the jar makes as a
+/// thread parks for an upgrade: a parking jar answers nothing, so this is the
+/// one sign a test can wait on that the upgrade has begun to park. A release
+/// build reads no environment for it.
+#[cfg(debug_assertions)]
+fn said_parking() {
+    if let Some(path) = std::env::var_os("SPYC_JAR_PARKING") {
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path);
+    }
+}
+
+#[cfg(not(debug_assertions))]
+const fn said_parking() {}
+
+/// In a debug build, whether the file `SPYC_JAR_HOLD_WRITERS` names exists:
+/// while it does, a connection's writer takes no new batch until an upgrade
+/// parks it, so what it would send waits as it does behind a client that
+/// stopped reading, without a test racing the park deadline to let the
+/// writer park (#1368). A release build reads no environment for it.
+#[cfg(debug_assertions)]
+pub(super) fn writers_held() -> bool {
+    std::env::var_os("SPYC_JAR_HOLD_WRITERS").is_some_and(|f| std::path::Path::new(&f).exists())
+}
+
+#[cfg(not(debug_assertions))]
+pub(super) const fn writers_held() -> bool {
+    false
 }
 
 /// Whether `fd` has something to read within `wait`.
