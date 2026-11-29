@@ -107,17 +107,8 @@ impl App {
             KeyCode::Char('y' | 'Y') => {
                 self.runtime.jarless.asked = true;
                 self.runtime.jarless.chosen = true;
-                let waiting = std::mem::take(&mut self.runtime.jarless.waiting);
-                let kept = waiting
-                    .iter()
-                    .filter(|w| !self.start_without_jar(w))
-                    .count();
-                let note = match kept {
-                    0 => String::new(),
-                    n => format!("; {n} restored tab(s) left: their jars still run"),
-                };
-                self.state
-                    .flash_info(format!("pane: tabs run without jars this session{note}"));
+                // C13: asking a tab's jar is the executor's.
+                return vec![Effect::RunTabsWithoutJars];
             }
             KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                 self.runtime.jarless.asked = true;
@@ -129,6 +120,22 @@ impl App {
             _ => self.state.mode = prompt,
         }
         Vec::new()
+    }
+
+    /// Start again without jars the tabs that waited on the answer, as the
+    /// executor runs it: a restored tab whose jar may still run is left.
+    pub(super) fn run_tabs_without_jars(&mut self) {
+        let waiting = std::mem::take(&mut self.runtime.jarless.waiting);
+        let kept = waiting
+            .iter()
+            .filter(|w| !self.start_without_jar(w))
+            .count();
+        let note = match kept {
+            0 => String::new(),
+            n => format!("; {n} restored tab(s) left: their jars still run"),
+        };
+        self.state
+            .flash_info(format!("pane: tabs run without jars this session{note}"));
     }
 
     /// Start `waiting`'s tab again, without a jar. Whether it did: a
@@ -166,6 +173,24 @@ mod tests {
         std::fs::read_to_string(path).map_or(0, |t| t.lines().count())
     }
 
+    /// C13: the answer that runs tabs without jars is work for the executor,
+    /// an effect: the handler probes no jar and starts no tab.
+    #[test]
+    fn running_tabs_without_jars_is_an_effect() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = App::test_app(dir.path().to_path_buf());
+            let socket = dir.path().join("unknown.sock");
+            app.tab_has_no_usable_jar(app.state.active, "gone".into(), Some(socket), "none here");
+            let fx = app
+                .handle_jarless_fallback_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+            assert!(
+                matches!(fx.as_slice(), [Effect::RunTabsWithoutJars]),
+                "the handler started the tabs itself"
+            );
+        });
+    }
+
     /// Finding 7: a restored tab whose jar may still run (here one nothing
     /// can tell about) isn't started again without a jar, even once the user
     /// chose that: its program would run twice.
@@ -194,7 +219,10 @@ mod tests {
                 .id
                 .clone();
             app.tab_has_no_usable_jar(app.state.active, tab, Some(socket), "none here");
-            app.handle_jarless_fallback_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+            let fx = app
+                .handle_jarless_fallback_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+            assert!(matches!(fx.as_slice(), [Effect::RunTabsWithoutJars]));
+            app.run_tabs_without_jars();
             assert!(
                 app.flash_text().is_some_and(|f| f.contains("still run")),
                 "{:?}",
