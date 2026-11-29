@@ -532,6 +532,7 @@ mod jar_captures;
 #[cfg(target_os = "macos")]
 mod jar_fds;
 mod jar_input;
+mod jar_kitty_owner;
 mod jar_lapse;
 mod jar_lost_restart;
 mod jar_orphans;
