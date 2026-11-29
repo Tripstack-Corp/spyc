@@ -70,6 +70,7 @@ pub(super) fn detach_owner(shared: &Arc<Shared>) -> std::io::Result<()> {
             thread::sleep(TICK);
         }
         owner_leaves(&shared, owner, OwnerLeft::Detached);
+        release(&shared, owner);
         conn.close();
     })
     .map(drop)
@@ -111,8 +112,8 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
         // A connection the jar has no writer for (review finding B1) ends
         // here, and an owner's lease with it, as if it had closed.
         let Ok(writer) = started else {
-            conn.close();
             release(shared, id);
+            conn.close();
             return;
         };
         Some(writer)
@@ -195,10 +196,13 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             break;
         }
     }
+    // SPYC-TRAP(jar-owner-gone-before-its-end): an owner's lease goes before its
+    // client can see its connection end; a successor or a lookup that comes
+    // on the end must find no owner (#1474).
+    release(shared, id);
     conn.close();
     // The client has seen its connection end.
     crate::pause::at("owner-closed");
-    release(shared, id);
     shared.wake();
     if let Some(writer) = writer {
         let _ = writer.join();
@@ -214,7 +218,9 @@ enum Next {
 /// Act on one message a connection sent, as its role allows.
 fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
     let send = |msg: &Msg| conn.send(shared, msg);
-    let owner = conn.role == Role::Owner;
+    // An owner's connection whose lease has gone (another thread let it go
+    // just before ending it) acts on nothing.
+    let owner = conn.role == Role::Owner && shared.lock().owner == Some(id);
     let lookup = conn.role == Role::Lookup;
     let program = conn.role == Role::Program;
     match msg {
@@ -450,6 +456,7 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
             }
         }
         if !send_all(shared, conn, &bytes) {
+            release(shared, id);
             conn.close();
             return;
         }
