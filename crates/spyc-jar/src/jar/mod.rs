@@ -63,6 +63,7 @@ use crate::state::{Config, ConnState, Log, State};
 pub use accept::peer_is;
 pub(crate) use accept::{NO_SIGNAL, Room, no_sigpipe, pair};
 pub use conn::MIN_TOKEN;
+pub(crate) use end::leave;
 pub(crate) use input::Inbox;
 pub(crate) use outbox::Outbox;
 
@@ -798,8 +799,9 @@ fn keep_socket(path: &Path) -> (Option<UnixListener>, bool) {
 /// One socket check of the jar at `socket`, holding the jar's address: the
 /// socket bound again and the lock file made again when they have gone,
 /// both freshened (SPYC-TRAP `jar-files-stay-fresh`). Hands back a listener
-/// it bound, and whether both files are in place.
-fn check_address(socket: &Path) -> (Option<UnixListener>, bool) {
+/// it bound, and whether both files are in place. The acceptor runs it, and
+/// so does a held jar's keeper (`held.rs`).
+pub(crate) fn check_address(socket: &Path) -> (Option<UnixListener>, bool) {
     end::check_begins();
     let address = end::address();
     let (fresh, socket_there) = keep_socket(socket);
@@ -822,7 +824,7 @@ const SOCKET_RETRY: Duration = Duration::from_secs(2);
 // SPYC-TRAP(jar-address-back-soon): a check that can't put the files back
 // is followed within 2 s; a minute's wait after a login is a minute in which
 // a restore starts the program twice.
-fn next_socket_check(in_place: bool) -> Duration {
+pub(crate) fn next_socket_check(in_place: bool) -> Duration {
     if in_place {
         socket_check()
     } else {
