@@ -12,8 +12,9 @@ use crate::app::{
 };
 
 /// What a prompt's history keeps of `text`: `text`, but a `setenv` line
-/// (`setenv [-p] NAME=VALUE`) by its name alone, `setenv NAME=…`, so Up
-/// finds it and the value is written to no history file.
+/// (`setenv [-p] NAME=VALUE`) by its name alone, `setenv NAME`, so Up
+/// finds it, the value is written to no history file, and Enter on the line
+/// recalled sets nothing until `=VALUE` is added.
 fn history_entry(text: &str) -> String {
     let Some(rest) = text.strip_prefix("setenv").filter(|r| r.starts_with(' ')) else {
         return text.to_string();
@@ -23,7 +24,7 @@ fn history_entry(text: &str) -> String {
         _ => ("", rest.trim_start()),
     };
     match rest.split_once('=') {
-        Some((name, _)) => format!("setenv{flag} {}=…", name.trim()),
+        Some((name, _)) => format!("setenv{flag} {}", name.trim()),
         None => text.to_string(),
     }
 }
@@ -429,8 +430,8 @@ mod tests {
 
     #[test]
     fn a_setenv_is_kept_by_its_name() {
-        assert_eq!(history_entry("setenv FOO=tok"), "setenv FOO=…");
-        assert_eq!(history_entry("setenv -p  FOO=a=b"), "setenv -p FOO=…");
+        assert_eq!(history_entry("setenv FOO=tok"), "setenv FOO");
+        assert_eq!(history_entry("setenv -p  FOO=a=b"), "setenv -p FOO");
         assert_eq!(history_entry("setenv FOO"), "setenv FOO");
         for kept in [
             "setenvx FOO=1",
