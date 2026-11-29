@@ -738,8 +738,6 @@ fn landings(project: &SavedProject) -> impl Iterator<Item = &std::path::Path> {
         .chain([project.anchor(), project.start_dir.as_path()])
 }
 
-/// Whether column `a` has somewhere to land: one of its [`landings`] is a
-/// directory, or a place inside an archive.
 /// Whether a column that lands in `at` (a listing's directory, already
 /// canonical) is where it was saved at `saved`, a path the session file may
 /// write another way: a link, `.` or `..`.
@@ -749,6 +747,8 @@ fn saved_here(saved: Option<&std::path::Path>, at: &std::path::Path) -> bool {
         .is_some_and(|path| path == at)
 }
 
+/// Whether column `a` has somewhere to land: one of its [`landings`] is a
+/// directory, or a place inside an archive.
 fn has_a_place(project: &SavedProject) -> bool {
     landings(project).any(|dir| dir.is_dir() || super::archive::archive_ancestor_of(dir).is_some())
 }
