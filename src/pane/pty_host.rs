@@ -1206,6 +1206,9 @@ mod tests {
         );
         let sent = host.signal(JarSignal::Stop);
         host.child = own;
+        // `signal` kept the stand-in's status for the drain; it isn't the
+        // real program's, whose shutdown would then never signal it.
+        host.exit_status = None;
         host.shutdown(std::time::Duration::from_millis(500));
         let stopped = rustix::process::waitpid(
             rustix::process::Pid::from_raw(i32::try_from(stranger.id()).expect("a pid")),
