@@ -22,6 +22,9 @@
 //!
 //! `SHELL` and `HOME`, when spyc's environment lacks them, come from the
 //! password database through `getpwuid_r` (#1325).
+//!
+//! On macOS the binary is spyc's image as [`pin`] pins it, so a tab starts
+//! through the spyc that runs even once an install has replaced its file.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -36,6 +39,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Context, bail};
 use portable_pty::{MasterPty, PtySize};
 use rustix::fs::Access;
+
+mod pin;
 
 /// `O_NOCTTY`: neither end becomes spyc's controlling terminal.
 fn no_ctty() -> anyhow::Result<i32> {
@@ -283,94 +288,89 @@ pub fn pty_child(args: &[OsString]) -> anyhow::Result<()> {
 
 /// The binary [`spawn`] starts the program through: the spyc that is
 /// running. On Linux `/proc/self/exe`, which is always the running image.
-/// Elsewhere the image [`pin_running_image`] pinned at startup, so an
-/// install that replaces or removes spyc's file changes nothing for the
-/// tabs this spyc starts.
+/// Elsewhere the image [`pin_running_image`] opened at startup, as [`pin`]
+/// pinned it, so an install that replaces or removes spyc's file changes
+/// nothing for the tabs this spyc starts.
 #[cfg(not(test))]
 fn helper() -> anyhow::Result<PathBuf> {
     if cfg!(target_os = "linux") {
         return Ok(PathBuf::from("/proc/self/exe"));
     }
-    PINNED
-        .get_or_init(|| {
-            let exe =
-                std::env::current_exe().map_err(|e| unpinned(Path::new("spyc"), &e.to_string()))?;
-            pin(&exe, &pin_dirs())
-        })
-        .clone()
-        .map_err(anyhow::Error::msg)
+    pinned_helper(&IMAGE, &PINNED, current_exe, || {
+        pin::dir(|key| std::env::var_os(key))
+    })
 }
 
-/// The running image, pinned: where it is, or why it couldn't be.
-#[cfg(not(test))]
-static PINNED: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+/// A value made once, or why it couldn't be.
+type Once<T> = std::sync::OnceLock<Result<T, String>>;
 
-/// Pin the running image at startup, on a thread of its own, so the first
-/// tab needn't wait for it. Nothing to do on Linux.
+/// The running image, opened at startup.
+#[cfg(not(test))]
+static IMAGE: Once<pin::Image> = Once::new();
+/// The running image, pinned.
+#[cfg(not(test))]
+static PINNED: Once<pin::Pinned> = Once::new();
+
+/// Open the running image now, before an install can replace its file, and
+/// pin it on a thread of its own, so the first tab needn't wait for that.
+/// Nothing to do on Linux.
+#[cfg(not(test))]
 pub fn pin_running_image() {
-    if cfg!(target_os = "linux") || cfg!(test) {
+    if cfg!(target_os = "linux") {
         return;
     }
+    let _ = IMAGE.get_or_init(|| open_image(current_exe));
     let _ = std::thread::Builder::new()
         .name("pin-spyc".into())
         .spawn(|| {
-            #[cfg(not(test))]
             let _ = helper();
         });
 }
 
-/// Where the running image is pinned, in order: a hard link in the runtime
-/// directory (`XDG_RUNTIME_DIR`, else `TMPDIR`), else a copy in the cache
-/// (`XDG_CACHE_HOME`, else `~/.cache`), each under `spyc-self`.
+/// Under test, spyc's start is [`start_from_for_test`].
+#[cfg(test)]
+pub const fn pin_running_image() {}
+
+/// The file spyc started from.
 #[cfg(not(test))]
-fn pin_dirs() -> Vec<(PathBuf, Pin)> {
-    let nonempty = |k: &str| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    let runtime = nonempty("XDG_RUNTIME_DIR").or_else(|| nonempty("TMPDIR"));
-    let cache = nonempty("XDG_CACHE_HOME").or_else(|| nonempty("HOME").map(|h| h.join(".cache")));
-    runtime
-        .map(|d| (d.join("spyc-self"), Pin::Link))
-        .into_iter()
-        .chain(cache.map(|d| (d.join("spyc").join("self"), Pin::Copy)))
-        .collect()
+fn current_exe() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| e.to_string())
 }
 
-/// How a pinned image is made.
-#[derive(Clone, Copy)]
-enum Pin {
-    /// A hard link: the image's own inode, which outlives a replaced file.
-    Link,
-    /// A copy, for a directory on another filesystem.
-    Copy,
-}
-
-/// Pin `exe`, the running image, in the first of `dirs` that takes it: the
-/// pinned path, checked to be this build by its `--version`.
-fn pin(exe: &Path, dirs: &[(PathBuf, Pin)]) -> Result<PathBuf, String> {
-    let name: String = format!("spyc-{}", crate::VERSION)
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
-                c
-            } else {
-                '-'
-            }
+/// The pinned image's path: the image opened once (from `exe`), pinned once
+/// (in `dir`), and the pin still the file pinned.
+fn pinned_helper(
+    image: &'static Once<pin::Image>,
+    pinned: &'static Once<pin::Pinned>,
+    exe: impl FnOnce() -> Result<PathBuf, String>,
+    dir: impl FnOnce() -> Option<PathBuf>,
+) -> anyhow::Result<PathBuf> {
+    let image = image
+        .get_or_init(|| open_image(exe))
+        .as_ref()
+        .map_err(|e| anyhow::Error::msg(e.clone()))?;
+    let pinned = pinned
+        .get_or_init(|| {
+            let dir = dir().ok_or_else(|| {
+                unpinned(
+                    image.path(),
+                    "neither XDG_CACHE_HOME nor HOME names a cache",
+                )
+            })?;
+            pin::pin(image, &dir).map_err(|e| unpinned(image.path(), &e))
         })
-        .collect();
-    let mut why = Vec::new();
-    for (dir, how) in dirs {
-        match pin_in(exe, dir, &name, *how) {
-            Ok(pinned) => return Ok(pinned),
-            Err(e) => why.push(format!("{}: {e}", dir.display())),
-        }
-    }
-    if why.is_empty() {
-        why.push("no runtime or cache directory".into());
-    }
-    Err(unpinned(exe, &why.join("; ")))
+        .as_ref()
+        .map_err(|e| anyhow::Error::msg(e.clone()))?;
+    pinned
+        .path()
+        .map(Path::to_path_buf)
+        .map_err(|e| anyhow::Error::msg(unpinned(image.path(), &e)))
+}
+
+/// Open the running image, from `exe`.
+fn open_image(exe: impl FnOnce() -> Result<PathBuf, String>) -> Result<pin::Image, String> {
+    let exe = exe().map_err(|e| unpinned(Path::new("spyc"), &e))?;
+    pin::Image::open(&exe).map_err(|e| unpinned(&exe, &e))
 }
 
 /// What a tab says when spyc can't start its program through itself.
@@ -382,63 +382,17 @@ fn unpinned(exe: &Path, why: &str) -> String {
     )
 }
 
-/// Pin `exe` as `dir/name`, a directory only this user can write.
-fn pin_in(exe: &Path, dir: &Path, name: &str, how: Pin) -> Result<PathBuf, String> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    let _ = std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir);
-    let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
-    if !meta.is_dir()
-        || meta.uid() != rustix::process::getuid().as_raw()
-        || meta.mode() & 0o077 != 0
-    {
-        return Err("not a directory only this user can write".into());
-    }
-    let pinned = dir.join(name);
-    if this_build(&pinned) {
-        return Ok(pinned);
-    }
-    let fresh = dir.join(format!("{name}.{}", std::process::id()));
-    let _ = std::fs::remove_file(&fresh);
-    match how {
-        Pin::Link => std::fs::hard_link(exe, &fresh).map_err(|e| e.to_string())?,
-        Pin::Copy => {
-            std::fs::copy(exe, &fresh).map_err(|e| e.to_string())?;
-            std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| e.to_string())?;
-        }
-    }
-    std::fs::rename(&fresh, &pinned).map_err(|e| e.to_string())?;
-    if this_build(&pinned) {
-        Ok(pinned)
-    } else {
-        Err(format!("{} isn't this build of spyc", pinned.display()))
-    }
-}
-
-/// Whether `path` runs as this build: its `--version` names it.
-fn this_build(path: &Path) -> bool {
-    std::process::Command::new(path)
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(crate::VERSION))
-}
-
-/// Test-only: as if spyc had started from `exe`, with `runtime` its runtime
+/// Test-only: as if spyc had started from `exe`, with `cache` its cache
 /// directory. Set in a process of its own: every start in the process uses it.
 #[cfg(test)]
 static STARTED_FROM: std::sync::Mutex<Option<(PathBuf, PathBuf)>> = std::sync::Mutex::new(None);
 
 #[cfg(test)]
-fn start_from_for_test(exe: &Path, runtime: &Path) {
+fn start_from_for_test(exe: &Path, cache: &Path) {
     *STARTED_FROM
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some((exe.to_path_buf(), runtime.to_path_buf()));
+        Some((exe.to_path_buf(), cache.to_path_buf()));
     // spyc pins its image as it starts.
     let _ = helper();
 }
@@ -452,13 +406,15 @@ fn helper() -> anyhow::Result<PathBuf> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    if let Some((exe, runtime)) = started {
-        static PINNED_FOR_TEST: std::sync::OnceLock<Result<PathBuf, String>> =
-            std::sync::OnceLock::new();
-        return PINNED_FOR_TEST
-            .get_or_init(|| pin(&exe, &[(runtime.join("spyc-self"), Pin::Link)]))
-            .clone()
-            .map_err(anyhow::Error::msg);
+    if let Some((exe, cache)) = started {
+        static IMAGE_FOR_TEST: Once<pin::Image> = Once::new();
+        static PINNED_FOR_TEST: Once<pin::Pinned> = Once::new();
+        return pinned_helper(
+            &IMAGE_FOR_TEST,
+            &PINNED_FOR_TEST,
+            || Ok(exe),
+            || Some(cache.join("spyc").join("self")),
+        );
     }
     std::env::current_exe()
         .context("the test binary")?
@@ -603,7 +559,6 @@ mod tests {
     /// second, never through what the first left there: `--version` names
     /// a commit, which two builds can share.
     #[test]
-    #[ignore = "red until fix/pty-pin-identity-1334"]
     fn a_tab_never_starts_through_another_build_of_this_version() {
         let tmp = tempfile::tempdir().unwrap();
         let first = tmp.path().join("first");
@@ -660,7 +615,6 @@ mod tests {
     /// Refuter round 3, R3-1: a pin that has gone since spyc made it leaves
     /// the tab saying to restart spyc, not a bare "not found".
     #[test]
-    #[ignore = "red until fix/pty-pin-identity-1334"]
     fn a_tab_whose_pin_went_says_to_restart_spyc() {
         let tmp = tempfile::tempdir().unwrap();
         let (passed, said) =
@@ -669,27 +623,6 @@ mod tests {
             passed && said.contains("start failed") && said.contains("restart spyc"),
             "{said}"
         );
-    }
-
-    /// Where a hard link can't be made, the running image is pinned as a copy
-    /// checked to be this build; a file that isn't this build is refused.
-    #[test]
-    fn a_copy_pins_the_image_and_another_build_is_refused() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dirs = [(tmp.path().join("cache"), Pin::Copy)];
-        let pinned = pin(&built_spyc(), &dirs).expect("a copy of this build pins");
-        assert!(
-            this_build(&pinned),
-            "{} runs as this build",
-            pinned.display()
-        );
-        let other = tmp.path().join("other");
-        std::fs::write(&other, "#!/bin/sh\necho spyc 0.0.0\n").unwrap();
-        std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        let dirs = [(tmp.path().join("cache-other"), Pin::Copy)];
-        let refused = pin(&other, &dirs).expect_err("another build is refused");
-        assert!(refused.contains("restart spyc"), "{refused}");
     }
 
     /// The helper's argument layout is frozen: `--pty-child RESOLVED ARGV0
