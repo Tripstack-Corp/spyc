@@ -447,6 +447,16 @@ mod tests {
     /// or [`started_after_the_pin_went`]: the directory it works in.
     const SHARED: &str = "SPYC_TEST_PTY_PIN_SHARED";
 
+    /// The built spyc, as `path` too: a hard link where one can be made. A
+    /// copy is a new executable, which macOS scans on its first run, one at
+    /// a time across the system, so a copy of spyc held up other tests'
+    /// new executables for seconds.
+    fn spyc_at(path: &Path) {
+        if std::fs::hard_link(built_spyc(), path).is_err() {
+            std::fs::copy(built_spyc(), path).unwrap();
+        }
+    }
+
     /// Run `name` in a copy of the test binary with `REPLACED` set to `how`:
     /// what it printed, and whether it passed.
     fn in_a_process_of_its_own(name: &str, how: &str) -> (bool, String) {
@@ -496,7 +506,7 @@ mod tests {
         if how == "missing" {
             start_from_for_test(&exe, &runtime);
         } else {
-            std::fs::copy(built_spyc(), &exe).unwrap();
+            spyc_at(&exe);
             start_from_for_test(&exe, &runtime);
             // An install puts another file in its place by rename.
             let other = install.join("spyc.new");
@@ -572,7 +582,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&first, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
-        std::fs::copy(built_spyc(), tmp.path().join("second")).unwrap();
+        spyc_at(&tmp.path().join("second"));
         let (passed, said) =
             in_a_process_sharing("started_beside_another_build", "first", Some(tmp.path()));
         assert!(passed, "{said}");
@@ -595,7 +605,7 @@ mod tests {
         };
         let shared = PathBuf::from(shared);
         let exe = shared.join("spyc");
-        std::fs::copy(built_spyc(), &exe).unwrap();
+        spyc_at(&exe);
         let pins = shared.join("pins");
         start_from_for_test(&exe, &pins);
         let mut dirs = vec![pins];
