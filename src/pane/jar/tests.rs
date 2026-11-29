@@ -386,7 +386,12 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
     use std::os::unix::fs::PermissionsExt;
     let dir = short_dir();
     let refusing = dir.path().join("old-spyc-jar");
-    std::fs::write(&refusing, "#!/bin/sh\nexit 75\n").unwrap();
+    let ended = dir.path().join("ended");
+    std::fs::write(
+        &refusing,
+        format!("#!/bin/sh\n: > {}\nexit 75\n", ended.display()),
+    )
+    .unwrap();
     std::fs::set_permissions(&refusing, std::fs::Permissions::from_mode(0o755)).unwrap();
     for (binary, why) in [
         (refusing, "doesn't speak wire version"),
@@ -407,6 +412,20 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
                         .map(|e| (format!("{e:#}"), no_usable_jar(&e).is_some())),
                 );
             });
+        }
+        // The jar's own end first, however long a new file's first run takes
+        // on a loaded Mac (macOS scans it, one file at a time system-wide):
+        // only the start's answer after it is timed (#1468).
+        if binary.exists() {
+            let until = Instant::now() + JAR_GOES;
+            while !ended.exists() {
+                assert!(
+                    Instant::now() < until,
+                    "{}: the jar never ran",
+                    binary.display()
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         let (e, unusable) = failed
             .recv_timeout(WAIT)
