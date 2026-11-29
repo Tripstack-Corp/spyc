@@ -574,18 +574,88 @@ fn running(world: &World, owning: &[(i32, usize)]) -> Before {
 /// runs, in the jar it had, and no program has started since, anywhere.
 fn nothing_lost(world: &World, before: &Before, when: &str) {
     for (socket, program) in &before.jars {
-        assert_eq!(
-            pid_of(socket, "program_pid"),
-            Some(*program),
-            "{when}: the jar at {} lost its program",
-            socket.display()
-        );
-        assert!(alive(*program), "{when}: program {program} ended");
+        if let Err(why) = program_held(socket, *program) {
+            panic!("{when}: {why}");
+        }
     }
     let mut starts = world.starts();
     starts.sort();
     assert_eq!(starts, before.starts, "{when}: a program started again");
 }
+
+/// Whether the jar at `socket` still holds `program`, running.
+fn program_held(socket: &Path, program: i32) -> Result<(), String> {
+    if pid_of(socket, "program_pid") != Some(program) {
+        return Err(format!("the jar at {} lost its program", socket.display()));
+    }
+    if !alive(program) {
+        return Err(format!("program {program} ended"));
+    }
+    Ok(())
+}
+
+/// A jar that is slow to answer, its program running, hasn't lost it: a
+/// describe that misses its bound is no evidence (#1463). The jar is stopped
+/// for longer than one describe waits, then continued.
+#[test]
+#[ignore = "red until #1463 and fix/handover-faults-evidence-1463"]
+fn a_jar_slow_to_answer_has_not_lost_its_program() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let world = World::new();
+    let socket = world.runtime().join("spyc/jars/slow.sock");
+    let mut jar = std::process::Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+        .args(["--wire", "1"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    jar.stdin
+        .take()
+        .unwrap()
+        .write_all(
+            &spyc_jar::cli::Start {
+                token: b"slow-jar-token-0123456789".to_vec(),
+                socket: socket.clone(),
+                cwd: None,
+                rows: 24,
+                cols: 80,
+                hold: None,
+                exit_linger: None,
+                argv: ["/bin/sh", "-c", "exec cat"].map(String::from).to_vec(),
+            }
+            .encode(),
+        )
+        .unwrap();
+    let mut program = None;
+    eventually(
+        "the jar names its program",
+        || {
+            program = pid_of(&socket, "program_pid");
+            program.is_some()
+        },
+        String::new,
+    );
+    let program = program.unwrap();
+    let pid = Pid::from_raw(i32::try_from(jar.id()).unwrap()).unwrap();
+    kill_process(pid, Signal::STOP).unwrap();
+    let woken = std::thread::spawn(move || {
+        std::thread::sleep(SLOW_JAR);
+        let _ = kill_process(pid, Signal::CONT);
+    });
+    let held = program_held(&socket, program);
+    woken.join().unwrap();
+    let _ = jar.kill();
+    let _ = jar.wait();
+    if let Some(p) = Pid::from_raw(program) {
+        let _ = kill_process(p, Signal::KILL);
+    }
+    assert_eq!(held, Ok(()), "a jar that answered late");
+}
+
+/// How long the slow jar is stopped: past one describe's wait for a
+/// welcome and its answer.
+const SLOW_JAR: Duration = Duration::from_secs(9);
 
 /// Wait for every jar in `jars` to be owned by `owner`.
 fn wait_owned(world: &World, jars: &[PathBuf], owner: i32) {
