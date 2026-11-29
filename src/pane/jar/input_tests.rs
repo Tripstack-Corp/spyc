@@ -207,6 +207,7 @@ mod checks {
             capture_launch_env: false,
             jar: None,
             record: None,
+            record_process: None,
         })
         .unwrap();
         read_until(&host, "ready");

@@ -121,12 +121,26 @@ pub struct SavedTab {
     /// again from an environment that may have changed (finding 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jar_socket: Option<PathBuf>,
+    /// That jar as a process, its pid and start time: a restore that finds
+    /// neither its socket nor its lock file (a logout and login between two
+    /// of the jar's checks) still tells a jar that runs from one that has
+    /// gone. Absent on older saves, which an older spyc ignores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jar_process: Option<JarProcess>,
     /// What the tab's agent last reported, saved only when its project moves
     /// to a session of its own (`:detach project`): an agent blocked on a
     /// prompt reports nothing more until it's answered, so the spyc that
     /// takes the tab learns it from the one that had it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<SavedLive>,
+}
+
+/// A jar as a process: its pid, and when it started, in seconds since the
+/// epoch (`proc_group::start_of`), so a pid reused since names no jar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct JarProcess {
+    pub pid: u32,
+    pub started: u64,
 }
 
 /// A tab's last status report, as a moved project carries it.

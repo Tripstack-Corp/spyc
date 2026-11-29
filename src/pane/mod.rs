@@ -396,7 +396,6 @@ impl Pane {
     pub fn jar_socket(&self) -> Option<&std::path::Path> {
         self.host.jar_socket()
     }
-
     /// Best-effort kill of just the immediate child (no signal-group
     /// escalation). Used by tab-restart, which then re-spawns.
     pub fn try_kill(&mut self) {

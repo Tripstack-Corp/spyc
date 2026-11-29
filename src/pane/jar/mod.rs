@@ -90,6 +90,7 @@ use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{JarSignal, Msg, Role, Snapshot};
 use std::path::PathBuf;
 
+pub use crate::state::sessions::JarProcess;
 use attach::TAKEOVER_WAIT;
 pub use link::{Lost, Watch};
 pub use place::Place;
@@ -125,8 +126,52 @@ impl std::error::Error for NoUsableJar {}
 /// starts it beside it.
 // SPYC-TRAP(jar-never-twice): every start whose record names a jar asks here
 // first; no start of a program reaches a PTY around it.
-pub fn held(record: Option<&Path>) -> Option<&Path> {
-    record.filter(|s| matches!(socket_state(s), SocketState::Live | SocketState::Unknown))
+//
+// R4-1: a record that names the jar's process too (`process`) is held while
+// that process runs, whatever its files say: a logout and a login between two
+// of the jar's checks leave a running jar with no socket and no lock file.
+pub fn held(record: Option<&Path>, process: Option<JarProcess>) -> Option<&Path> {
+    record.filter(|s| match socket_state(s) {
+        SocketState::Live | SocketState::Unknown => true,
+        SocketState::Stale | SocketState::Missing => process.is_some_and(runs),
+    })
+}
+
+/// Whether the jar `process` names still runs: a process has its pid that
+/// started when it did, or one whose start can't be read, which can't be told
+/// from it (#1352) and so is never taken for gone.
+pub fn runs(process: JarProcess) -> bool {
+    runs_by(crate::proc_group::start_of(process.pid), process.started)
+}
+
+/// [`runs`], given what `start_of` read of the pid.
+const fn runs_by(start: crate::proc_group::Start, started: u64) -> bool {
+    use crate::proc_group::Start;
+    match start {
+        Start::Gone => false,
+        Start::Unreadable => true,
+        Start::At(secs) => secs == started,
+    }
+}
+
+/// The jar `process` names, when it runs but can't be reached at `socket`:
+/// its socket and lock file are gone, or its lock is free.
+pub fn unreached(socket: &Path, process: Option<JarProcess>) -> Option<JarProcess> {
+    process.filter(|p| {
+        matches!(
+            socket_state(socket),
+            SocketState::Stale | SocketState::Missing
+        ) && runs(*p)
+    })
+}
+
+/// Process `pid` as a record names a jar: `None` when its start can't be
+/// read, since a record without it couldn't tell that jar from a pid reused.
+pub fn process_of(pid: u32) -> Option<JarProcess> {
+    match crate::proc_group::start_of(pid) {
+        crate::proc_group::Start::At(started) => Some(JarProcess { pid, started }),
+        crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
+    }
 }
 
 /// A start refused because the jar its record names may still hold its
@@ -204,13 +249,14 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         place,
         name: tab.to_string(),
         adopt: None,
+        adopt_process: None,
         retake: false,
         replay_from: None,
         exit_linger: None,
         watch: None,
     };
     match restoring {
-        Some(saved) => spec.restoring(saved.jar_socket.clone()),
+        Some(saved) => spec.restoring(saved.jar_socket.clone(), saved.jar_process),
         None => spec,
     }
 }
@@ -225,6 +271,8 @@ pub struct Spec {
     /// A restored tab's: the socket its jar was at, whose jar, still running,
     /// it takes back rather than start its program again.
     pub adopt: Option<PathBuf>,
+    /// That jar as a process, when the record names it (R4-1).
+    pub adopt_process: Option<JarProcess>,
     /// A live tab's whose jar ended its lease: its jar is taken back, or the
     /// tab ends, its program never started afresh.
     pub retake: bool,
@@ -242,17 +290,21 @@ pub struct Spec {
 
 impl Spec {
     /// This spec for a restored tab whose jar was at `saved`, or, on a save
-    /// that didn't record it, at its own name's socket.
+    /// that didn't record it, at its own name's socket; `process`, that jar
+    /// as a process, when the save recorded it.
     #[must_use]
-    pub fn restoring(mut self, saved: Option<PathBuf>) -> Self {
+    pub fn restoring(mut self, saved: Option<PathBuf>, process: Option<JarProcess>) -> Self {
+        self.adopt_process = process.filter(|_| saved.is_some());
         self.adopt = Some(saved.unwrap_or_else(|| self.place.socket(&self.name)));
         self
     }
 
-    /// This spec for a live tab whose jar at `socket` ended its lease.
+    /// This spec for a live tab whose jar at `socket` ended its lease, or a
+    /// detached one whose jar couldn't be reached; `process`, that jar.
     #[must_use]
-    pub fn retaking(mut self, socket: PathBuf) -> Self {
+    pub fn retaking(mut self, socket: PathBuf, process: Option<JarProcess>) -> Self {
         self.adopt = Some(socket);
+        self.adopt_process = process;
         self.retake = true;
         self
     }
@@ -287,6 +339,40 @@ pub struct Jarred {
     pub socket: Option<PathBuf>,
     /// Set when a running program was taken back rather than started.
     pub adoption: Option<Adoption>,
+    /// The jar as a process, which a saved session records with `socket`.
+    pub process: Option<JarProcess>,
+    /// A detached tab's whose jar runs but couldn't be reached: `^a R`
+    /// takes it back once it can be (R4-1).
+    pub unreached: bool,
+}
+
+/// What a pane knows of its jar as a process (R4-1): which it is, and
+/// whether the tab is detached because it runs but couldn't be reached, so
+/// `^a R` takes it back once it can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JarFacts {
+    pub process: Option<JarProcess>,
+    pub unreached: bool,
+}
+
+impl JarFacts {
+    /// Nothing known.
+    pub const NONE: Self = Self {
+        process: None,
+        unreached: false,
+    };
+}
+
+impl Jarred {
+    /// This, naming its jar as `process` where it names a jar but no
+    /// process.
+    #[must_use]
+    pub fn or_process(mut self, process: Option<JarProcess>) -> Self {
+        if self.socket.is_some() {
+            self.process = self.process.or(process);
+        }
+        self
+    }
 }
 
 /// A running program taken back from its jar.
@@ -565,7 +651,7 @@ pub fn spawn(
     let place = &spec.place;
     place.prepare().context("no place for the tab's jar")?;
     sweep_once(place);
-    if let Some(at) = held(spec.adopt.as_deref())
+    if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process)
         && let Some(jarred) = take::back(spec, at, (rows, cols))?
     {
         return Ok(jarred);
@@ -651,6 +737,7 @@ pub fn spawn(
             return Err(e);
         }
     };
+    let process = process_of(jar.id());
     reap(jar, socket.clone());
     let Msg::Welcome {
         child_pid, base, ..
@@ -665,6 +752,7 @@ pub fn spawn(
         gate: ReplayGate::open(),
     };
     connect(client, from, &socket, (rows, cols), place.repaint_hold)
+        .map(|jarred| jarred.or_process(process))
 }
 
 /// Set aside the record the last jar at `socket` left when it failed
@@ -881,6 +969,8 @@ fn connect(
         snapshots: Some(SnapshotSink(link)),
         socket: Some(socket.to_path_buf()),
         adoption: None,
+        process: None,
+        unreached: false,
     })
 }
 
