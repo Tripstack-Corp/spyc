@@ -1039,11 +1039,13 @@ the open file. Nothing runs to check it: a link is the image by `(dev, ino)`,
 a copy by its bytes, so two builds of one commit never share a pin, and no
 check reads a pipe that a child started meanwhile could hold. Each spyc holds
 a shared `flock` on its pin, and each pin sweeps the entries no spyc holds.
-An install that replaces or removes spyc's file then changes nothing for the
-tabs this spyc starts. The argument layout, `--pty-child RESOLVED ARGV0
-[ARGS…]`, is frozen and pinned by a test. A pin that can't be made, or has
-gone or changed since, leaves the tab `[not started]`, saying to restart
-spyc.
+Where the file system has no `flock`, nothing is locked and nothing swept;
+the identity check still keeps another build from running. An install that
+replaces or removes spyc's file then changes nothing for the tabs this spyc
+starts. The argument layout, `--pty-child RESOLVED ARGV0 [ARGS…]`, is frozen
+and pinned by a test. A pin that has gone or changed since is made again from
+the open image; one that can't be made leaves the tab `[not started]`, saying
+to restart spyc.
 
 ## A jar's threads never wait on a peer under a lock
 
