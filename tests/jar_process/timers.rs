@@ -117,7 +117,7 @@ fn gone_soon(pid: u32) -> bool {
 }
 
 /// The descriptors process `pid` has open.
-fn open_fds(pid: u32) -> usize {
+pub fn open_fds(pid: u32) -> usize {
     if cfg!(target_os = "linux") {
         std::fs::read_dir(format!("/proc/{pid}/fd")).map_or(0, Iterator::count)
     } else {

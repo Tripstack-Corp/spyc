@@ -249,3 +249,37 @@ fn a_held_jar_keeps_its_socket_and_lock_file() {
         oldest_time(&socket) > long_ago && oldest_time(&lock) > long_ago
     });
 }
+
+/// Round 4 of slice J's refuter: a held jar whose socket is bound again
+/// replaces its acceptor rather than add one. The acceptor on the socket
+/// that went kept blocking on a listener nobody can reach, holding it and
+/// its spare descriptor, so each rebind cost a thread and two descriptors.
+/// Deleted and bound again three times, the held jar has as many
+/// descriptors open as before.
+#[test]
+#[ignore = "red until a rebind replaces the held acceptor (fix/jar-held-rebind-1425)"]
+fn a_held_jar_bound_again_keeps_one_acceptor() {
+    use super::timers::open_fds;
+    let mut h = held_by_env("error", &[("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100"))]);
+    assert_held(&mut h, "held");
+    let socket = h.jar.socket.clone();
+    let pid = h.jar.process.id();
+    let before = open_fds(pid);
+    for round in 1..=3 {
+        std::fs::remove_file(&socket).expect("delete the socket");
+        eventually(&format!("the socket bound again ({round})"), || {
+            socket.exists()
+        });
+        let fields = describe_within(&socket).expect("a lookup at the socket bound again");
+        assert!(!field(&fields, "held").is_empty(), "{fields:?}");
+    }
+    let until = Instant::now() + WAIT;
+    while open_fds(pid) != before && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        open_fds(pid),
+        before,
+        "the held jar's descriptors after three rebinds, against before them"
+    );
+}
