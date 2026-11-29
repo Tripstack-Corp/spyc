@@ -521,11 +521,7 @@ fn next_batch(
             continue;
         }
         if super::writers_held() {
-            st = shared
-                .cv
-                .wait_timeout(st, WRITER_TICK)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            st = shared.cv.wait(st).unwrap_or_else(PoisonError::into_inner);
             continue;
         }
         let queued = conn.take_outbox();
