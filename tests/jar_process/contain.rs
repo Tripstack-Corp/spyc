@@ -67,7 +67,19 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
             holder_pid.display()
         ),
     );
-    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &faulty, UPGRADE_AT_MOST);
+    // Busy is the jar's "ask again": on a loaded machine its owner's writer
+    // may not reach a safe point in time, the program printing flat out.
+    let mut answer = None;
+    for _ in 0..5 {
+        answer = upgrade_answer(&mut owner, &mut seen, &faulty, UPGRADE_AT_MOST).0;
+        let busy = matches!(
+            &answer,
+            Some(Msg::Refused { reason, .. }) if *reason == reason::UPGRADE_BUSY
+        );
+        if !busy || holder_pid.exists() {
+            break;
+        }
+    }
     let holder = std::fs::read_to_string(&holder_pid)
         .ok()
         .and_then(|s| s.trim().parse().ok())
