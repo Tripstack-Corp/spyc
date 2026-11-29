@@ -130,12 +130,18 @@ impl Pane {
             record_process,
         })?;
         // A program taken back from its jar: its pane starts from the jar's
-        // snapshot, and the replay brings it up to date.
-        let parser = match host.take_adoption().and_then(|a| a.snapshot) {
+        // snapshot, and the replay brings it up to date; the jar says who
+        // turned the kitty keyboard flags in force on.
+        let (snapshot, kitty_owner) = host
+            .take_adoption()
+            .map_or((None, None), |a| (a.snapshot, a.kitty_owner));
+        let parser = match snapshot {
             Some(snapshot) => jar::snapshots::engine_from(&snapshot, (rows, cols)),
             None => <PaneEngine as engine::Engine>::new(rows, cols, 10_000),
         };
-        Ok(Self::adopt(host, parser, wake))
+        let mut pane = Self::adopt(host, parser, wake);
+        pane.kitty_owner = kitty_owner;
+        Ok(pane)
     }
 
     /// A tab's stand-in pane, around `jar`'s stand-ins (`jar::starting`,
