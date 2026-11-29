@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::effect::clear_blocked_for_input;
 use super::key_dispatch::{PaneKeyAction, pane_suspend_key_action};
 use super::{App, Effect, Mode, PaneInput, PaneTarget, PromptKind, route};
+use crate::keymap::ResolverOutcome;
 
 impl App {
     /// The `SendToPane` executor; child input always passes through `PtyHost`.
@@ -65,13 +66,18 @@ impl App {
     /// A key let go goes where its press would have: to the pane in front, for
     /// a program that asked for releases (kitty flag 2); anywhere else it is
     /// dropped. `Pane::send_key` drops it for a program that didn't ask.
-    pub(super) fn handle_key_release(&self, key: KeyEvent) -> Vec<Effect> {
+    pub(super) fn handle_key_release(&mut self, key: KeyEvent) -> Vec<Effect> {
         // The last key of a chord that just focused the pane is spyc's.
         if self
             .view
             .focus_chord_completed
             .is_some_and(|(_, code)| code == key.code)
         {
+            return Vec::new();
+        }
+        // A key whose press spyc took: a pane chord's keys, a binding's.
+        if let Some(at) = self.view.keys_spyc_took.iter().position(|c| *c == key.code) {
+            self.view.keys_spyc_took.remove(at);
             return Vec::new();
         }
         let target = match route::route_input(self.route_snapshot(), route::InputKind::Key(key)) {
@@ -91,6 +97,33 @@ impl App {
             on_ok: None,
             err_prefix: None,
         }]
+    }
+
+    /// Feed `key` to the resolver, noting it as spyc's when the resolver takes
+    /// it (an action, a binding, a chord's prefix): its release is spyc's too.
+    pub(super) fn feed_resolver_noting(&mut self, key: KeyEvent) -> ResolverOutcome {
+        let outcome = self.state.feed_resolver(key);
+        if matches!(
+            outcome,
+            ResolverOutcome::Action(_) | ResolverOutcome::User(_) | ResolverOutcome::Pending
+        ) {
+            self.took_key(key.code);
+        }
+        outcome
+    }
+
+    /// Note a key whose press spyc took, while a program wants releases: its
+    /// release is spyc's too. A few at most, the oldest dropped: a release
+    /// the terminal never sends can't hold one for ever.
+    pub(super) fn took_key(&mut self, code: KeyCode) {
+        const HELD: usize = 8;
+        if !self.key_releases_wanted() || self.view.keys_spyc_took.contains(&code) {
+            return;
+        }
+        if self.view.keys_spyc_took.len() == HELD {
+            self.view.keys_spyc_took.remove(0);
+        }
+        self.view.keys_spyc_took.push(code);
     }
 
     /// Whether the pane keys go to holds a program that asked for key repeats
@@ -117,8 +150,14 @@ impl App {
     }
 
     /// Reconcile the terminal's key repeat and release reports with whether a
-    /// program wants them; emits nothing when they agree.
-    pub(super) fn settle_key_event_types(&self) -> Vec<Effect> {
+    /// program wants them; emits nothing when they agree. With none wanting
+    /// them, the keys spyc took are forgotten: the terminal reports no
+    /// release, so one noted would only swallow a later release of that key,
+    /// pressed for a program that asked again.
+    pub(super) fn settle_key_event_types(&mut self) -> Vec<Effect> {
+        if !self.key_releases_wanted() {
+            self.view.keys_spyc_took.clear();
+        }
         key_event_types_change(
             crate::terminal::keyboard_enhancement_supported(),
             crate::terminal::key_event_types_on(),
