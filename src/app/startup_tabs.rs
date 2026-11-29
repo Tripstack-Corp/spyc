@@ -200,6 +200,22 @@ impl App {
             .map(|p| tab_consent::consent_for(&p.source, &p.tabs));
         let user = self.state.active_project().config.pane.tabs.clone();
         match plan(resume, !user.is_empty(), consent) {
+            // A restore rebuilds its own tabs, and says so for those a launch
+            // would have opened or asked about.
+            Plan::Nothing if resume => {
+                let declared = match plan(false, !user.is_empty(), consent) {
+                    Plan::SeedUser => user.len(),
+                    Plan::SeedProject | Plan::AskProject => {
+                        project.as_ref().map_or(0, |p| p.tabs.len())
+                    }
+                    Plan::Nothing => 0,
+                };
+                if declared > 0 {
+                    self.state.note_event(&format!(
+                        "startup tabs: none of {declared} opened, a session is being restored"
+                    ));
+                }
+            }
             Plan::Nothing => {}
             Plan::SeedUser => self.seed_startup_tabs(&user, None),
             Plan::SeedProject => {
@@ -552,6 +568,27 @@ mod app_tests {
             app.start_startup_tabs(true);
             assert!(!asking(&app));
             assert_eq!(opened(&app), [] as [String; 0]);
+        });
+    }
+
+    /// A restore says what it did with the startup tabs it declares: none
+    /// opened, in the session's event log, so a check of a restore can wait
+    /// for it rather than look once (#1452).
+    #[test]
+    fn a_restore_notes_that_it_opens_none_of_its_startup_tabs() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.active_project_mut().config.pane.tabs = tabs(&["cat", "cat"]);
+            app.start_startup_tabs(true);
+            let mut noted: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
+            noted.extend(app.state.events.take_pending().into_iter().map(|e| e.text));
+            assert!(
+                noted
+                    .iter()
+                    .any(|t| t.starts_with("startup tabs: none of 2 opened")),
+                "{noted:?}"
+            );
         });
     }
 }

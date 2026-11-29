@@ -329,7 +329,8 @@ each event of the session's life:
   a terminal can while the computer sleeps;
 - `:upgrade`, and each tab's jar moving to the new build;
 - a tab started, taken back from its jar after a restart, failing to start,
-  or ending;
+  or ending; and the startup tabs a launch opens, or, restoring a session,
+  that it opens none of them;
 - an agent connecting to spyc's tools or leaving them;
 - an agent that needs you, finishes or fails;
 - projects opened and closed, and config reloaded.

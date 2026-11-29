@@ -632,6 +632,29 @@ fn settled(world: &World, pid: i32, took: &[PathBuf], before: &Before) {
     );
 }
 
+/// What spyc `pid` has noted in its session's event log since its start:
+/// the lines after its "started, pid" line, in the file that holds them now
+/// (a restore carries a log to the restored session's file).
+fn noted_by(world: &World, pid: i32) -> Vec<String> {
+    // A line is the time, the kind and what happened, then a tab before
+    // where and which ids.
+    let what = |line: &str| line.split('\t').next().unwrap_or(line).to_string();
+    let start = format!(" started, pid {pid}");
+    let logs = std::fs::read_dir(world.state().join("spyc/events"));
+    for entry in logs.into_iter().flatten().flatten() {
+        let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+        let lines: Vec<String> = text.lines().map(what).collect();
+        if let Some(at) = lines.iter().position(|l| l.ends_with(&start)) {
+            return lines[at + 1..]
+                .iter()
+                .take_while(|l| !l.contains(" started, pid "))
+                .cloned()
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
 /// The number the `-r` picker shows on session `name`'s row: the `[N]`
 /// nearest before the name's last appearance. Read off what was drawn, where
 /// a cell left blank may be a cursor move rather than a space.
@@ -741,17 +764,33 @@ fn bring_back(world: &World, before: &Before, back: Back) -> Vec<Spyc> {
             },
             || r.tail(),
         );
-        // What it decided at its start is in the frame that draws the
-        // picker: startup tabs it opened flash "opened N/M startup tab(s)".
-        // Those are waited for, so their start shows however soon the
-        // restore closes them.
-        if r.text().contains("tab(s)") {
+        // What it did with the home's startup tabs, it says in its session's
+        // event log as it starts: a restore opens none of them. Opened ones
+        // are waited for too, so their start shows however soon the restore
+        // closes them.
+        let mut decided = None;
+        eventually(
+            "the -r spyc says what it did with its startup tabs",
+            || {
+                decided = noted_by(world, r.pid())
+                    .into_iter()
+                    .find(|l| l.contains("startup tab"));
+                decided.is_some()
+            },
+            || r.tail(),
+        );
+        let decided = decided.unwrap_or_default();
+        if !decided.contains("startup tabs: none of") {
             eventually(
                 "the startup tabs the -r spyc opened start",
                 || world.starts().len() > started,
                 || r.tail(),
             );
         }
+        assert!(
+            decided.contains("startup tabs: none of"),
+            "a restore opened its home's startup tabs: {decided}"
+        );
         r.type_keys(&[number.unwrap()]);
         let taking: Vec<PathBuf> = unowned
             .iter()
