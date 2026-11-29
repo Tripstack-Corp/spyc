@@ -426,6 +426,10 @@ impl App {
         if *in_place {
             let err = std::process::Command::new(exe)
                 .args(upgrade_args(std::env::args_os().skip(1)))
+                .env(
+                    crate::stderr_capture::UPGRADED_IN_PLACE,
+                    std::process::id().to_string(),
+                )
                 .exec();
             return Err(err).with_context(|| {
                 format!(
@@ -699,25 +703,19 @@ fn handover_argv(exe: &std::path::Path) -> Vec<String> {
 /// spyc's, less the pid of the spyc it took the session from, which is no
 /// longer holding anything (and whose number may be another's by now).
 fn upgrade_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
-    // First, ahead of a `--` and the command after it.
-    let mut out = vec![std::ffi::OsString::from(UPGRADED_IN_PLACE)];
+    let mut out = Vec::new();
     while let Some(arg) = args.next() {
         if arg == HANDED_OVER_BY {
             args.next();
-        } else if arg != UPGRADED_IN_PLACE
-            && !arg
-                .to_string_lossy()
-                .starts_with(&format!("{HANDED_OVER_BY}="))
+        } else if !arg
+            .to_string_lossy()
+            .starts_with(&format!("{HANDED_OVER_BY}="))
         {
             out.push(arg);
         }
     }
     out
 }
-
-/// The flag that tells the image `:upgrade` `exec`s in place that it is one
-/// (`stderr_capture::start`).
-pub const UPGRADED_IN_PLACE: &str = "--upgraded-in-place";
 
 /// What a `^d` that stays says.
 fn refused_detach(e: &anyhow::Error) -> String {
@@ -764,18 +762,12 @@ mod tests {
         let args = ["-r", HANDED_OVER_BY, "4242", "--color", "never"].map(std::ffi::OsString::from);
         assert_eq!(
             upgrade_args(args.into_iter()),
-            [UPGRADED_IN_PLACE, "-r", "--color", "never"].map(std::ffi::OsString::from)
+            ["-r", "--color", "never"].map(std::ffi::OsString::from)
         );
         let joined = [format!("{HANDED_OVER_BY}=4242"), "-r".into()].map(std::ffi::OsString::from);
         assert_eq!(
             upgrade_args(joined.into_iter()),
-            [UPGRADED_IN_PLACE, "-r"].map(std::ffi::OsString::from)
-        );
-        // A second upgrade says it once.
-        let again = [UPGRADED_IN_PLACE, "-r"].map(std::ffi::OsString::from);
-        assert_eq!(
-            upgrade_args(again.into_iter()),
-            [UPGRADED_IN_PLACE, "-r"].map(std::ffi::OsString::from)
+            ["-r"].map(std::ffi::OsString::from)
         );
     }
 
