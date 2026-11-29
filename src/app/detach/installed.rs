@@ -224,6 +224,12 @@ impl App {
         None
     }
 
+    /// Test-only: whether a worker is asking the installed spyc now.
+    #[cfg(test)]
+    pub(in crate::app) const fn installed_asking(&self) -> bool {
+        self.runtime.installed.asking.is_some()
+    }
+
     /// Test-only: as if the spyc installed had said it is this build and
     /// reads its sessions, for a test whose installed spyc is the test
     /// binary, which can't say.
