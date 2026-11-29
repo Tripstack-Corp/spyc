@@ -49,6 +49,7 @@ use std::fs::File;
 use std::io::Read;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -651,7 +652,6 @@ impl Ready {
 
 /// Take new connections until the jar ends.
 pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
-    let every = socket_check();
     let mut next_check = Instant::now() + first_socket_check();
     let mut room = Room::new();
     loop {
@@ -660,15 +660,17 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
             continue;
         }
         if Instant::now() >= next_check {
-            next_check = Instant::now() + every;
             crate::pause::at("socket-check");
-            end::check_begins();
-            let address = end::address();
-            keep_socket(shared);
-            crate::lock::keep(&shared.cfg.socket);
-            crate::lock::freshen(&shared.cfg.socket);
-            drop(address);
-            end::check_done();
+            let (fresh, in_place) = check_address(&shared.cfg.socket);
+            if let Some(fresh) = fresh
+                && fresh.set_nonblocking(true).is_ok()
+            {
+                *shared
+                    .listener
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = fresh;
+            }
+            next_check = Instant::now() + next_socket_check(in_place);
             crate::pause::at("socket-checked");
         }
         let listener = shared
@@ -762,13 +764,13 @@ const fn first_socket_check() -> Duration {
 /// It binds only in a directory that is its user's alone, as at its start
 /// (finding 14, the 3.0 review's E2): one another user made where the jar's
 /// was, or can write in, could hold their socket at its address. It says so
-/// once, and looks again at the next check.
-fn keep_socket(shared: &Shared) {
+/// once, and looks again at the next check. Hands back the listener it
+/// bound, and whether the path holds something.
+fn keep_socket(path: &Path) -> (Option<UnixListener>, bool) {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     static SAID: AtomicBool = AtomicBool::new(false);
-    let path = &shared.cfg.socket;
     if path.symlink_metadata().is_ok() {
-        return;
+        return (None, true);
     }
     if let Some(dir) = path.parent() {
         let _ = std::fs::DirBuilder::new()
@@ -783,18 +785,48 @@ fn keep_socket(shared: &Shared) {
                     path.display()
                 );
             }
-            return;
+            return (None, false);
         }
     }
     let Ok(fresh) = UnixListener::bind(path) else {
-        return;
+        return (None, false);
     };
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    if fresh.set_nonblocking(true).is_ok() {
-        *shared
-            .listener
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = fresh;
+    (Some(fresh), true)
+}
+
+/// One socket check of the jar at `socket`, holding the jar's address: the
+/// socket bound again and the lock file made again when they have gone,
+/// both freshened (SPYC-TRAP `jar-files-stay-fresh`). Hands back a listener
+/// it bound, and whether both files are in place.
+fn check_address(socket: &Path) -> (Option<UnixListener>, bool) {
+    end::check_begins();
+    let address = end::address();
+    let (fresh, socket_there) = keep_socket(socket);
+    let lock_there = crate::lock::keep(socket);
+    crate::lock::freshen(socket);
+    drop(address);
+    end::check_done();
+    (fresh, socket_there && lock_there)
+}
+
+/// How soon a short check follows one that couldn't put the jar's files
+/// back (R3-1): a logout on Linux removes `$XDG_RUNTIME_DIR`, which the jar
+/// can't make again, and the next login brings it back empty. A spyc that
+/// looks before the jar's files are back starts the program again, so the
+/// jar looks this often until they are.
+const SOCKET_RETRY: Duration = Duration::from_secs(2);
+
+/// When the next socket check runs: a minute away with the jar's files in
+/// place, [`SOCKET_RETRY`] while they can't be put back.
+// SPYC-TRAP(jar-address-back-soon): a check that can't put the files back
+// is followed within 2 s; a minute's wait after a login is a minute in which
+// a restore starts the program twice.
+fn next_socket_check(in_place: bool) -> Duration {
+    if in_place {
+        socket_check()
+    } else {
+        SOCKET_RETRY.min(socket_check())
     }
 }
 
