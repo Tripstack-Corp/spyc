@@ -88,6 +88,23 @@ pub(super) fn digest_exit(
     }
 }
 
+/// A program's output, noting once anything has been read from it: what
+/// [`killed_words`]'s `wrote` is.
+pub(super) struct Noting {
+    pub(super) reader: Box<dyn std::io::Read + Send>,
+    pub(super) wrote: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl std::io::Read for Noting {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.reader.read(buf)?;
+        if n > 0 {
+            self.wrote.store(true, std::sync::atomic::Ordering::Release);
+        }
+        Ok(n)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

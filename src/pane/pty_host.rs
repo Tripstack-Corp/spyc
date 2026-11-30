@@ -172,6 +172,9 @@ pub struct PtyHost {
     wrote: Arc<AtomicBool>,
     /// Set when the program's start has stalled, for the loop to say so.
     start_stall: Arc<super::native_pty::StartStall>,
+    /// Kept while this host stands in for a start a worker makes: its going
+    /// tells the worker not to start anything.
+    start_token: Option<Arc<()>>,
     /// MVU Phase 3c: runtime-swappable wake slot the reader thread
     /// re-loads each iteration. `None` for a `Pane` (its parser worker
     /// wakes via its own `Wake`); `Some` for a main-loop-drained capture/
@@ -197,7 +200,7 @@ pub struct DrainResult {
 }
 
 pub use super::ending::ExitOutcome;
-use super::ending::digest_exit;
+use super::ending::{Noting, digest_exit};
 
 impl PtyHost {
     /// Spawn `spec.command` in a fresh pty of `spec.rows × spec.cols`.
@@ -332,7 +335,26 @@ impl PtyHost {
             debug_dump,
             wrote,
             start_stall: Arc::default(),
+            start_token: None,
         }
+    }
+
+    /// Stand in for the start `token` names, until this host is shut down
+    /// or dropped, as closing its tab, capture or overlay does.
+    pub fn keep_start_token(&mut self, token: Arc<()>) {
+        self.start_token = Some(token);
+    }
+
+    /// Stand in for no start: its worker, which checks, starts nothing.
+    pub fn let_go_of_start(&mut self) {
+        self.start_token = None;
+    }
+
+    /// Whether this host stands in for the start `token` names.
+    pub fn stands_in_for(&self, token: &Arc<()>) -> bool {
+        self.start_token
+            .as_ref()
+            .is_some_and(|t| Arc::ptr_eq(t, token))
     }
 
     /// Whether the program's start was found stalled since the last look
@@ -722,6 +744,7 @@ impl PtyHost {
     /// is stalling the exit. `on_linger` never fires on a fast path
     /// (already-closed, no PID, or a child that exits promptly on SIGTERM).
     pub fn shutdown_reporting(&mut self, grace: std::time::Duration, on_linger: impl FnOnce()) {
+        self.let_go_of_start();
         if self.closed {
             // Reader thread already saw EOF; harvest exit_status if
             // we haven't yet. Non-blocking.
@@ -907,22 +930,6 @@ fn spawn_native(
         input,
         Box::new(super::native_pty::Program(child)),
     ))
-}
-
-/// A program's output, noting once anything has been read from it.
-struct Noting {
-    reader: Box<dyn Read + Send>,
-    wrote: Arc<AtomicBool>,
-}
-
-impl Read for Noting {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.reader.read(buf)?;
-        if n > 0 {
-            self.wrote.store(true, Ordering::Release);
-        }
-        Ok(n)
-    }
 }
 
 /// Finish libnotify's one-time setup in this thread before
