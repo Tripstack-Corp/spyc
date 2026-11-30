@@ -110,7 +110,9 @@ const fn task_glyph(status: &TaskStatus, paused: bool, unread: bool) -> (&'stati
         (TaskStatus::Running, true) => ("+", TaskTone::Unread),
         (TaskStatus::Running, false) => ("\u{25cf}", TaskTone::Running),
         (TaskStatus::Exited(0), _) => ("\u{2713}", TaskTone::Ok),
-        (TaskStatus::Exited(_) | TaskStatus::Crashed(_), _) => ("\u{2717}", TaskTone::Failed),
+        (TaskStatus::Exited(_) | TaskStatus::Crashed(_) | TaskStatus::Killed(_), _) => {
+            ("\u{2717}", TaskTone::Failed)
+        }
     }
 }
 
