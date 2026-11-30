@@ -270,7 +270,6 @@ mod tests {
     /// socket; past that the oldest goes, never the newest, and the newest
     /// says how many went, so the loss is told.
     #[test]
-    #[ignore = "red until #1427 D3 (the oldest record set aside goes): chain/slice-p"]
     fn past_64_records_set_aside_the_oldest_goes_and_the_newest_says_so() {
         let dir = super::super::test_dir::TestDir::new("jas");
         let place = place_in(dir.path());

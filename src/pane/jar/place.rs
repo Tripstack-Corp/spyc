@@ -508,9 +508,47 @@ fn aside_record(socket: &Path, n: u32) -> PathBuf {
     p.into()
 }
 
-/// How many records may be set aside at one socket; past it, a new one
-/// takes the last name.
-const ASIDE_AT_MOST: u32 = 64;
+/// How many records may be set aside at one socket; past it, the oldest go,
+/// and the newest says how many.
+const ASIDE_AT_MOST: usize = 64;
+
+/// The numbers of the records set aside at `socket`, oldest first: each is
+/// numbered one past the newest before it.
+fn asides_of(socket: &Path) -> Vec<u32> {
+    let (Some(dir), Some(name)) = (socket.parent(), socket.file_name().and_then(|n| n.to_str()))
+    else {
+        return Vec::new();
+    };
+    let prefix = format!("{name}.");
+    let mut found: Vec<u32> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let file = e.file_name().into_string().ok()?;
+            file.strip_prefix(&prefix)?
+                .strip_suffix(".log")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// The line the newest record set aside carries when older ones went to keep
+/// the bound, its count first.
+const WENT: &str = " older record(s) set aside at this socket went, to keep no more than";
+
+/// How many records the one at `record` says went before it.
+fn went_before(record: &Path) -> u64 {
+    std::fs::read_to_string(record)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains(WENT))
+        .find_map(|l| l.strip_prefix("spyc: ")?.split(' ').next()?.parse().ok())
+        .unwrap_or(0)
+}
 
 /// Set aside the record a gone jar left at `socket`, with its mark, before
 /// a new jar starts there (#1427): a tab's next jar takes the same socket,
@@ -522,13 +560,26 @@ pub(super) fn set_record_aside(socket: &Path) -> Option<PathBuf> {
         let _ = std::fs::remove_file(shown_mark(&record));
         return None;
     }
-    let aside = (1..=ASIDE_AT_MOST)
-        .map(|n| aside_record(socket, n))
-        .find(|p| p.symlink_metadata().is_err())
-        .unwrap_or_else(|| aside_record(socket, ASIDE_AT_MOST));
+    let kept = asides_of(socket);
+    let aside = aside_record(socket, kept.last().map_or(1, |n| n + 1));
+    // D3: past the bound the oldest go, never the newest, and it says so.
+    let mut went = 0;
+    for n in &kept[..kept.len().saturating_sub(ASIDE_AT_MOST - 1)] {
+        let old = aside_record(socket, *n);
+        went += 1 + went_before(&old);
+        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::remove_file(shown_mark(&old));
+    }
     std::fs::rename(&record, &aside).ok()?;
     let _ = std::fs::remove_file(shown_mark(&aside));
     let _ = std::fs::rename(shown_mark(&record), shown_mark(&aside));
+    if went > 0 {
+        use std::io::Write as _;
+        let _ = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&aside)
+            .and_then(|mut f| writeln!(f, "spyc: {went}{WENT} {ASIDE_AT_MOST}."));
+    }
     Some(aside)
 }
 
