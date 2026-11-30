@@ -392,12 +392,17 @@ pub struct Adoption {
     /// The snapshot the pane's engine starts from; the replay begins at its
     /// offset. `None`: the replay begins at the oldest byte the jar holds.
     pub snapshot: Option<Snapshot>,
-    /// The process group the jar says turned the kitty keyboard flags on
-    /// (`kitty_owner`): the pane's owner of them. `None` from a jar with none
-    /// on, or too old to say, which leaves the pane to take the group in
-    /// front, as before.
-    pub kitty_owner: Option<u32>,
+    /// The jar's answer, once it comes, to which process group turned the
+    /// kitty keyboard flags on (`kitty_owner`): the pane's owner of them.
+    /// Asked off the take-back, so a busy jar never holds the tab's return;
+    /// `None` from a jar with none on, or too old to say, which leaves the
+    /// pane to take the group in front, as before.
+    pub kitty_owner: KittyOwnerAnswer,
 }
+
+/// Where the jar's answer to who owns the kitty keyboard flags lands. Closed
+/// with nothing sent: no answer.
+pub type KittyOwnerAnswer = std::sync::mpsc::Receiver<Option<u32>>;
 
 /// The group `fields`, a jar's description, names as the kitty keyboard
 /// flags' owner.
