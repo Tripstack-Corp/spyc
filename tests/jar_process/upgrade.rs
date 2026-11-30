@@ -866,7 +866,6 @@ fn upgrade_past_a_holder_that_lingers(case: &str, what: &str) {
 /// Review finding A6 (issue #1442): the new image ends its holder whatever
 /// the holder does with `SIGTERM`, and resumes: here the holder ignores it.
 #[test]
-#[ignore = "red until #1442 A6 (fix/jar-resume-deadline-1442)"]
 fn a_new_image_resumes_past_a_holder_that_ignores_sigterm() {
     upgrade_past_a_holder_that_lingers("trap '' TERM", "a holder ignoring SIGTERM");
 }
@@ -876,7 +875,6 @@ fn a_new_image_resumes_past_a_holder_that_ignores_sigterm() {
 /// too, so whether the new image's signal comes before its stop or after,
 /// only one that ends a stopped process ends it.
 #[test]
-#[ignore = "red until #1442 A6 (fix/jar-resume-deadline-1442)"]
 fn a_new_image_resumes_past_a_stopped_holder() {
     upgrade_past_a_holder_that_lingers(
         "trap '' TERM; export SPYC_JAR_HOLDER_FAULT=stop",
