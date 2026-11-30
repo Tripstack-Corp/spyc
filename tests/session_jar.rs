@@ -10,7 +10,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use spyc_jar::client::{Client, Sender};
@@ -381,12 +381,51 @@ fn session(dirs: &Dirs, name: &str) -> Jar {
     jar
 }
 
+/// Who has the PTY `tty` open, as evidence when its reader never reaches
+/// its end: read from `/proc` where there is one, from `lsof` elsewhere.
+fn holding(tty: Option<&Path>) -> String {
+    let Some(tty) = tty else {
+        return "its PTY's name unknown".to_string();
+    };
+    let pids: Vec<String> = if Path::new("/proc").is_dir() {
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|p| {
+                std::fs::read_dir(p.path().join("fd"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == tty))
+            })
+            .map(|p| p.file_name().to_string_lossy().into_owned())
+            .collect()
+    } else {
+        std::process::Command::new("lsof")
+            .arg("-t")
+            .arg(tty)
+            .output()
+            .map_or_default(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect()
+            })
+    };
+    format!("{} is open in pids {pids:?}", tty.display())
+}
+
 /// `spyc ARGS` on a PTY of the test's own: the user's terminal, answering
 /// spyc's queries through the jar as a terminal would.
 struct Attached {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// Ends when its terminal's reader has read the PTY to its end.
+    read_out: mpsc::Receiver<()>,
+    /// Its PTY's name, to say who has it open.
+    tty: Option<PathBuf>,
 }
 
 impl Attached {
@@ -413,11 +452,14 @@ impl Attached {
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let (reading, read_out) = mpsc::channel::<()>();
+        let tty = pair.master.tty_name();
         let mut reader = pair.master.try_clone_reader().unwrap();
         {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
             std::thread::spawn(move || {
                 let _master = pair.master;
+                let _reading = reading;
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
                     if n == 0 {
@@ -434,11 +476,29 @@ impl Attached {
                 }
             });
         }
-        Self { child, seen, keys }
+        Self {
+            child,
+            seen,
+            keys,
+            read_out,
+            tty,
+        }
     }
 
     fn text(&self) -> String {
         String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
+    }
+
+    /// Once it has exited, wait for its terminal's reader to read the PTY to
+    /// its end (EOF, or EIO on Linux): a process can exit with what it wrote
+    /// still in its PTY, unread (#1493).
+    fn read_to_the_end(&self) {
+        assert_ne!(
+            self.read_out.recv_timeout(WAIT),
+            Err(mpsc::RecvTimeoutError::Timeout),
+            "spyc exited, and its terminal's reader didn't reach its end within {WAIT:?}; {}",
+            holding(self.tty.as_deref())
+        );
     }
 
     fn wait_for(&self, what: &str, needle: &str) {
@@ -485,6 +545,7 @@ impl Attached {
         let until = Instant::now() + WAIT;
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
+                self.read_to_the_end();
                 return status;
             }
             assert!(
@@ -515,6 +576,7 @@ impl Attached {
                 status.is_some()
             },
         );
+        self.read_to_the_end();
         assert!(status.is_some_and(|s| s.success()), "{:?}", self.text());
     }
 }
@@ -1047,6 +1109,7 @@ fn spyc_attach_refuses_a_sessions_directory_open_to_others() {
             );
         }
         if let Some(status) = term.child.try_wait().unwrap() {
+            term.read_to_the_end();
             break status;
         }
         assert!(
