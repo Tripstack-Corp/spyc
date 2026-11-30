@@ -34,12 +34,12 @@ mod kitty;
 mod launch;
 pub mod launch_env;
 mod native_pty;
-#[cfg(test)]
-pub use native_pty::hold_back_the_pin;
 pub use native_pty::{
     PTY_CHILD, ensure_pinned, mark_loop_thread, pin_ready, pin_running_image, pty_child,
     stall_words,
 };
+#[cfg(test)]
+pub use native_pty::{gate_the_pin, hold_back_the_pin, open_the_pin_gate, spawns_so_far};
 pub mod pty_host;
 
 /// The engine `Pane` runs.

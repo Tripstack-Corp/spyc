@@ -2281,3 +2281,201 @@ fn a_capture_waits_for_spycs_pin_off_the_loop() {
         "{said}"
     );
 }
+
+/// Run by [`a_tab_closed_while_it_waits_for_the_pin_starts_nothing`] in a
+/// process of its own: a tab starts while the pin is held back and its worker
+/// waits at the test's gate; the tab is closed; then the worker goes on.
+/// Prints how many programs started after the close.
+#[test]
+#[ignore = "run in a process of its own: it holds spyc's pin back"]
+fn a_tab_closed_while_the_pin_is_held_back() {
+    if std::env::var_os(PIN_HELD_BACK).is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = app_with_the_pin_held_back(dir);
+        crate::pane::gate_the_pin();
+        app.open_pane_tab("true");
+        let before = crate::pane::spawns_so_far();
+        app.close_active_tab_now();
+        crate::pane::open_the_pin_gate();
+        // 15 s only bounds the wait for the worker's start to land.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !app.apply_pane_starts() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        println!(
+            "programs started after the close: {}",
+            crate::pane::spawns_so_far() - before
+        );
+    });
+}
+
+/// Refuter round 6, D1: a tab closed while it waits for spyc's pin never
+/// starts its program.
+#[test]
+#[ignore = "red until fix/pty-pin-wait-cancel-1334"]
+fn a_tab_closed_while_it_waits_for_the_pin_starts_nothing() {
+    let said = with_the_pin_held_back("a_tab_closed_while_the_pin_is_held_back");
+    assert!(
+        said.contains("programs started after the close: 0"),
+        "{said}"
+    );
+}
+
+/// Run by [`a_capture_closed_while_it_waits_for_the_pin_starts_nothing`]
+/// in a process of its own: as for a tab, with a `!` capture, closed as
+/// `^\\` closes one.
+#[test]
+#[ignore = "run in a process of its own: it holds spyc's pin back"]
+fn a_capture_closed_while_the_pin_is_held_back() {
+    if std::env::var_os(PIN_HELD_BACK).is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = app_with_the_pin_held_back(dir);
+        crate::pane::gate_the_pin();
+        app.start_capture("true", "true", "true");
+        let before = crate::pane::spawns_so_far();
+        app.runtime.pending_capture = None;
+        crate::pane::open_the_pin_gate();
+        // 15 s only bounds the wait for the worker's start to land.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !app.apply_capture_starts() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        println!(
+            "programs started after the close: {}",
+            crate::pane::spawns_so_far() - before
+        );
+    });
+}
+
+/// Refuter round 6, D1: a `!` capture closed while it waits for spyc's pin
+/// never starts its command.
+#[test]
+#[ignore = "red until fix/pty-pin-wait-cancel-1334"]
+fn a_capture_closed_while_it_waits_for_the_pin_starts_nothing() {
+    let said = with_the_pin_held_back("a_capture_closed_while_the_pin_is_held_back");
+    assert!(
+        said.contains("programs started after the close: 0"),
+        "{said}"
+    );
+}
+
+/// Run by [`an_overlay_waits_for_spycs_pin_off_the_loop`] in a process of
+/// its own: a top overlay starts while the pin is held back. Prints whether
+/// its program ran within 15 s, a bound that only bounds the wait.
+#[test]
+#[ignore = "run in a process of its own: it holds spyc's pin back"]
+fn an_overlay_started_while_the_pin_is_held_back() {
+    if std::env::var_os(PIN_HELD_BACK).is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = app_with_the_pin_held_back(dir);
+        let before = crate::pane::spawns_so_far();
+        app.spawn_top_overlay("true");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while crate::pane::spawns_so_far() == before && std::time::Instant::now() < until {
+            app.apply_pane_starts();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        println!(
+            "overlay ran: {}; flash: {:?}",
+            crate::pane::spawns_so_far() > before,
+            app.flash_text()
+        );
+    });
+}
+
+/// Refuter round 6, D2: a top overlay started while spyc's pin is being made
+/// waits for it off the loop, then runs: it never fails for want of the pin.
+#[test]
+#[ignore = "red until fix/pty-pin-wait-cancel-1334"]
+fn an_overlay_waits_for_spycs_pin_off_the_loop() {
+    let said = with_the_pin_held_back("an_overlay_started_while_the_pin_is_held_back");
+    assert!(
+        said.contains("overlay ran: true") && !said.contains("start this again"),
+        "{said}"
+    );
+}
+
+/// Run by [`a_restored_tab_waits_for_spycs_pin_off_the_loop`] in a process
+/// of its own: with jars off, a restored tab whose record names a jar no
+/// longer there starts while the pin is held back. Prints its label once its
+/// program ended, within 15 s, a bound that only bounds the wait.
+#[test]
+#[ignore = "run in a process of its own: it holds spyc's pin back"]
+fn a_restored_tab_started_while_the_pin_is_held_back() {
+    if std::env::var_os(PIN_HELD_BACK).is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = app_with_the_pin_held_back(dir.clone());
+        let saved = crate::state::sessions::SavedTab {
+            command: "true".into(),
+            label: "true".into(),
+            cwd: dir.clone(),
+            agent_kind: crate::state::sessions::AgentKind::Other,
+            agent_session_id: None,
+            agent_session_name: None,
+            codex_home: None,
+            codex_home_unresolved: false,
+            claude_home: None,
+            claim_owner: String::new(),
+            pane_id: "restored".into(),
+            agent_hint: None,
+            unopened: false,
+            jar_socket: Some(tmp.path().join("gone.sock")),
+            live: None,
+        };
+        app.spawn_pane_tab(
+            "true",
+            &dir,
+            super::super::pane_tabs::TabSlot::Append,
+            None,
+            Some(&saved),
+            None,
+        );
+        let label = |app: &App| {
+            app.runtime
+                .project()
+                .pane_tabs
+                .as_ref()
+                .map_or_else(String::new, |tabs| tabs.active_info().label.clone())
+        };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !label(&app).contains("[exited") && std::time::Instant::now() < until {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        println!("tab: {}; flash: {:?}", label(&app), app.flash_text());
+    });
+}
+
+/// Refuter round 6, D2: with jars off, a restored tab whose record names a
+/// jar no longer there waits for spyc's pin off the loop, as `spyc -r` at
+/// startup starts it, then runs: it never fails for want of the pin.
+#[test]
+#[ignore = "red until fix/pty-pin-wait-cancel-1334"]
+fn a_restored_tab_waits_for_spycs_pin_off_the_loop() {
+    let said = with_the_pin_held_back("a_restored_tab_started_while_the_pin_is_held_back");
+    assert!(
+        said.contains("[exited 0]") && !said.contains("start this again"),
+        "{said}"
+    );
+}
