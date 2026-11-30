@@ -146,6 +146,67 @@ fn start_secs(process: &sysinfo_crate::Process) -> Option<u64> {
     Some(process.start_time()).filter(|secs| *secs != 0)
 }
 
+/// How far a running process's start time may drift from the one saved for
+/// it. Linux derives it from the boot time, which a clock step moves.
+pub const START_SLACK_SECS: u64 = 2;
+
+/// What became of a process saved as a pid and its start time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Saved {
+    /// This user's, alive, and the one saved: its start reads within
+    /// [`START_SLACK_SECS`] of the saved one.
+    Ours,
+    /// No process has the pid, or a later one does.
+    Gone,
+    /// A process of another user's (`kill(pid, 0)` answers `EPERM`), or one
+    /// whose start can't be read: no process of this user's, who can read the
+    /// start of any live process of theirs, a stopped one included.
+    NotOurs,
+}
+
+/// What `kill(pid, 0)` answers of a pid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signalable {
+    Yes,
+    NoSuchProcess,
+    NotPermitted,
+}
+
+/// The one judge of a saved process (R4-1's jars, #1352's spycs): the
+/// process saved as `pid` started at `started`, as it is now.
+pub fn saved(pid: u32, started: u64) -> Saved {
+    let signalable = match i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        None => Signalable::NoSuchProcess,
+        Some(p) => match rustix::process::test_kill_process(p) {
+            Ok(()) => Signalable::Yes,
+            Err(rustix::io::Errno::PERM) => Signalable::NotPermitted,
+            Err(_) => Signalable::NoSuchProcess,
+        },
+    };
+    match signalable {
+        Signalable::Yes => judge(signalable, start_of(pid), started),
+        Signalable::NoSuchProcess | Signalable::NotPermitted => {
+            judge(signalable, Start::Gone, started)
+        }
+    }
+}
+
+/// [`saved`], given what `kill(pid, 0)` answered and what `start_of` read.
+pub const fn judge(signalable: Signalable, start: Start, started: u64) -> Saved {
+    match (signalable, start) {
+        (Signalable::NotPermitted, _) | (Signalable::Yes, Start::Unreadable) => Saved::NotOurs,
+        (Signalable::Yes, Start::At(now)) if now.abs_diff(started) <= START_SLACK_SECS => {
+            Saved::Ours
+        }
+        (Signalable::NoSuchProcess, _) | (Signalable::Yes, Start::Gone | Start::At(_)) => {
+            Saved::Gone
+        }
+    }
+}
+
 /// When this process started, read once.
 pub fn own_start_secs() -> Option<u64> {
     static OWN: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();

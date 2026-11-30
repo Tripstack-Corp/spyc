@@ -1319,8 +1319,9 @@ setting alike: nothing decides what a build does by its version
   its jar's pid and start time (`SavedTab::jar_process`, an optional field an
   older spyc ignores, so no `MANIFEST_VERSION` bump: such a spyc behaves as
   it did before), and `jar::held` holds a record whose files are gone while
-  that process runs. A start time that can't be read can't tell, and holds
-  too (#1352). Such a tab is left `[detached]`, and `^a R` on it tries the
+  that process runs, as `proc_group::saved` judges it, the one judge #1352's
+  spycs share: another user's process (`kill(pid, 0)` answers `EPERM`) or
+  one whose start this user can't read is no jar of theirs. Such a tab is left `[detached]`, and `^a R` on it tries the
   take-back again once the jar answers.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
