@@ -595,3 +595,72 @@ mod kitty_route_tests {
         assert!(!group_alive(pgid));
     }
 }
+
+mod kitty_answer_tests {
+    use std::time::{Duration, Instant};
+
+    use spyc_jar::proto::Msg;
+
+    use crate::pane::engine::{Engine, TerminalScreen};
+    use crate::pane::jar::fake::{WAIT, host_in_fake_jar};
+    use crate::pane::{Pane, PaneEngine, PaneWake};
+
+    fn shown(pane: &mut Pane, needle: &str) {
+        let until = Instant::now() + WAIT;
+        loop {
+            pane.drain_output();
+            if pane.with_screen(TerminalScreen::contents).contains(needle) {
+                return;
+            }
+            assert!(Instant::now() < until, "never shown: {needle}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Decision B (G8h, #1448): a tab taken back whose jar hasn't said who
+    /// turned the kitty keyboard flags on drops the question once the pane has
+    /// replayed to where the jar was and finds the flags off there. A program
+    /// that pushes them afterwards gets its keys by them at once, rather than
+    /// the legacy way until a jar busy for seconds answers. Here the jar
+    /// never answers.
+    #[test]
+    #[ignore = "red until a pending kitty answer is dropped past a replay that ends with the flags off"]
+    fn a_kitty_answer_pending_past_a_replay_with_the_flags_off_is_dropped() {
+        let (mut jar, host) = host_in_fake_jar(std::process::id());
+        let wake: PaneWake = std::sync::Arc::new(|| {});
+        let mut pane = Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake);
+        let (_jar_busy, answer) = std::sync::mpsc::channel();
+        pane.kitty_owner_asked = Some(answer);
+        // Nothing to replay, and the flags off: the pane is where the jar was.
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: b"replayed ".to_vec(),
+        });
+        shown(&mut pane, "replayed");
+        jar.send(&Msg::Output {
+            offset: 9,
+            bytes: b"\x1b[>1upushed".to_vec(),
+        });
+        shown(&mut pane, "pushed");
+        assert_ne!(
+            pane.kitty_keyboard_flags(),
+            0,
+            "the program pushed its flags"
+        );
+        pane.send_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::SHIFT,
+        ))
+        .unwrap();
+        let sent = loop {
+            if let Msg::Input { bytes } = jar.next() {
+                break bytes;
+            }
+        };
+        assert_eq!(
+            String::from_utf8_lossy(&sent),
+            "\x1b[13;2u",
+            "the program that pushed the flags got Shift+Enter the legacy way"
+        );
+    }
+}
