@@ -89,6 +89,9 @@ enum Taking {
     Native(PathBuf),
     /// Take back the jar at this socket, which ended the tab's lease.
     Retake(PathBuf),
+    /// Make spyc's pin again, which has gone or changed, then start the
+    /// tab's program on a PTY of spyc's: no pin is made on the loop.
+    Pin,
 }
 
 impl Taking {
@@ -102,6 +105,7 @@ impl Taking {
                 .as_deref()
                 .or_else(|| restoring.as_ref()?.jar_socket.as_deref()),
             Self::Native(socket) | Self::Retake(socket) => Some(socket),
+            Self::Pin => None,
         }
     }
 
@@ -117,6 +121,7 @@ impl Taking {
             }
             | Self::Retake(_) => "Taking this tab's program back from its jar…",
             Self::Start { .. } => "Starting this tab's jar…",
+            Self::Pin => "Pinning spyc's own binary again, then starting this tab…",
         }
     }
 }
@@ -170,6 +175,10 @@ impl JarredLaunch {
             }
             Taking::Native(old) => {
                 end_replaced(old)?;
+                None
+            }
+            Taking::Pin => {
+                crate::pane::ensure_pinned()?;
                 None
             }
             Taking::Retake(socket) => Some(
@@ -252,10 +261,12 @@ impl App {
         let held = jar::held(record.socket()).map(Path::to_path_buf);
         let owned = JarredLaunch::from(&launch);
         let taking = match (jarred, held, record) {
-            (false, None, _) => {
+            (false, None, _) if crate::pane::pin_ready() || record.socket().is_some() => {
                 let record = record.socket();
                 return Pane::launch(crate::pane::Launch { record, ..launch }, wake);
             }
+            // The pin a native start runs through is made on a worker.
+            (false, None, _) => Taking::Pin,
             // C1: with jars off, a restored tab whose jar runs is left to it.
             (false, Some(socket), Record::Restoring(_) | Record::None) => {
                 let why = self.left_in_its_jar(jars, &socket);

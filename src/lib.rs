@@ -494,6 +494,8 @@ pub fn run() -> Result<()> {
     // A pane's program starts through this spyc's own image, opened here
     // before an install can replace its file.
     pane::pin_running_image();
+    // This thread runs the loop, where a pin is never made.
+    pane::mark_loop_thread();
 
     // Install the version-line merge driver for this repo (idempotent,
     // best-effort) so concurrent-PR Cargo.toml/Cargo.lock conflicts auto-resolve
