@@ -29,35 +29,21 @@ pub const MANIFEST_VERSION: u32 = 3;
 /// The version before jars, which this build still reads.
 const BEFORE_JARS: u32 = 2;
 
-/// How far a running process's start time may drift from the one its manifest
-/// recorded. Linux derives it from the boot time, which a clock step moves.
-const START_SLACK_SECS: u64 = 2;
-
-/// Whether a spyc that saved `started` as its start time still runs, given
-/// what can be read of its pid's start now, and nothing else. One that can't
-/// be read isn't this user's spyc: this user can read the start of any live
-/// process of theirs, a stopped one included (`proc_group`'s tests show it
-/// on both platforms), and a spyc writes only this user's manifests.
-const fn running_by(start: crate::proc_group::Start, started: u64) -> bool {
-    use crate::proc_group::Start;
-    match start {
-        Start::Gone | Start::Unreadable => false,
-        Start::At(now) => now.abs_diff(started) <= START_SLACK_SECS,
-    }
-}
-
-/// [`running_by`], given what the lock of the session jar the manifest
-/// names says, when it has one whose lock can be read (#1352): a start that
-/// can't be read is unknown, and a held lock is that session's spyc running.
+/// Whether the spyc a manifest saves still runs, given what became of its
+/// process (`proc_group::saved`, the judge R4-1's jars share) and what the
+/// lock of the session jar the manifest names says, when it has one whose
+/// lock can be read (#1352): a process not this user's runs while that lock
+/// is held, and isn't otherwise, since a spyc writes only this user's
+/// manifests.
 const fn running_on(
-    start: crate::proc_group::Start,
-    started: u64,
+    saved: crate::proc_group::Saved,
     lock: Option<spyc_jar::lock::LockState>,
 ) -> bool {
-    match (start, lock) {
-        (crate::proc_group::Start::Unreadable, Some(spyc_jar::lock::LockState::Held)) => true,
-        _ => running_by(start, started),
-    }
+    use crate::proc_group::Saved;
+    matches!(
+        (saved, lock),
+        (Saved::Ours, _) | (Saved::NotOurs, Some(spyc_jar::lock::LockState::Held))
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,19 +177,19 @@ impl Manifest {
     /// [`Self::running`], the session jars in `sessions`, this spyc's own at
     /// `own`.
     pub fn running_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
-        use crate::proc_group::Start;
+        use crate::proc_group::Saved;
         let (Some(pid), Some(started)) = (self.pid, self.process_started) else {
             return false;
         };
         if pid == std::process::id() {
             return false;
         }
-        let start = crate::proc_group::start_of(pid);
-        let lock = match start {
-            Start::Unreadable => crate::pane::jar::session::lock_named(sessions, &self.name, own),
-            Start::Gone | Start::At(_) => None,
+        let saved = crate::proc_group::saved(pid, started);
+        let lock = match saved {
+            Saved::NotOurs => crate::pane::jar::session::lock_named(sessions, &self.name, own),
+            Saved::Ours | Saved::Gone => None,
         };
-        running_on(start, started, lock)
+        running_on(saved, lock)
     }
 
     fn from_v1(v1: ManifestV1) -> Self {
@@ -707,7 +693,7 @@ mod tests {
         m.pid = Some(parent);
         m.process_started = Some(started);
         assert!(m.running());
-        m.process_started = Some(started + START_SLACK_SECS + 1);
+        m.process_started = Some(started + crate::proc_group::START_SLACK_SECS + 1);
         assert!(!m.running(), "the pid belongs to a later process");
         m.process_started = None;
         assert!(!m.running());
@@ -720,11 +706,12 @@ mod tests {
     /// one is decided by the slack.
     #[test]
     fn an_unreadable_start_time_is_no_running_spyc() {
-        use crate::proc_group::Start;
-        assert!(!running_by(Start::Gone, 1_000));
-        assert!(running_by(Start::At(1_001), 1_000));
-        assert!(!running_by(Start::At(1_000 + START_SLACK_SECS + 1), 1_000));
-        assert!(!running_by(Start::Unreadable, 1));
+        use crate::proc_group::{START_SLACK_SECS, Signalable::Yes, Start, judge};
+        let running = |start, started| running_on(judge(Yes, start, started), None);
+        assert!(!running(Start::Gone, 1_000));
+        assert!(running(Start::At(1_001), 1_000));
+        assert!(!running(Start::At(1_000 + START_SLACK_SECS + 1), 1_000));
+        assert!(!running(Start::Unreadable, 1));
     }
 
     /// #1352: a start time that can't be read is unknown, never a time. macOS
@@ -762,19 +749,24 @@ mod tests {
     /// it, whatever a lock says.
     #[test]
     fn an_unreadable_start_time_is_decided_by_the_session_jars_lock() {
-        use crate::proc_group::Start;
+        use crate::proc_group::{START_SLACK_SECS, Signalable, Start, judge};
         use spyc_jar::lock::LockState;
-        assert!(running_on(Start::Unreadable, 1, Some(LockState::Held)));
-        assert!(!running_on(Start::Unreadable, 1, Some(LockState::Free)));
-        assert!(!running_on(Start::Unreadable, 1, Some(LockState::Unknown)));
-        assert!(!running_on(Start::Unreadable, 1, None));
-        assert!(!running_on(Start::Gone, 1, Some(LockState::Held)));
-        assert!(running_on(Start::At(1), 1, Some(LockState::Free)));
-        assert!(!running_on(
+        let on = |start, started, lock| running_on(judge(Signalable::Yes, start, started), lock);
+        assert!(on(Start::Unreadable, 1, Some(LockState::Held)));
+        assert!(!on(Start::Unreadable, 1, Some(LockState::Free)));
+        assert!(!on(Start::Unreadable, 1, Some(LockState::Unknown)));
+        assert!(!on(Start::Unreadable, 1, None));
+        assert!(!on(Start::Gone, 1, Some(LockState::Held)));
+        assert!(on(Start::At(1), 1, Some(LockState::Free)));
+        assert!(!on(
             Start::At(1 + START_SLACK_SECS + 1),
             1,
             Some(LockState::Held)
         ));
+        // Another user's process is no spyc of this user's: its lock decides.
+        let others = judge(Signalable::NotPermitted, Start::At(1), 1);
+        assert!(!running_on(others, None));
+        assert!(running_on(others, Some(LockState::Held)));
     }
 
     /// #1352's done-when, end to end on macOS, where launchd's start (pid 1)
