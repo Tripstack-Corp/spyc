@@ -427,9 +427,50 @@ fn helper() -> anyhow::Result<PathBuf> {
     if cfg!(target_os = "linux") {
         return Ok(PathBuf::from("/proc/self/exe"));
     }
-    pinned_helper(&IMAGE, &PINNED, current_exe, || {
-        pin::dir(|key| std::env::var_os(key))
-    })
+    pinned_helper(
+        &IMAGE,
+        &PINNED,
+        current_exe,
+        || pin::dir(|key| std::env::var_os(key)),
+        on_the_loop(),
+    )
+}
+
+/// The thread spyc's loop runs on, which pinning never blocks.
+static LOOP: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+
+/// Note that this thread runs spyc's loop: a start on it never makes a pin.
+pub fn mark_loop_thread() {
+    let _ = LOOP.set(std::thread::current().id());
+}
+
+/// Whether this thread runs spyc's loop.
+fn on_the_loop() -> bool {
+    LOOP.get() == Some(&std::thread::current().id())
+}
+
+/// Whether a start can run through the pin now, without making one: on
+/// Linux always; elsewhere once the pin stands and still is the image.
+/// A tab's start that finds it can't goes off the loop, to a worker that
+/// makes the pin ([`ensure_pinned`]) and then starts it.
+#[cfg(not(test))]
+pub fn pin_ready() -> bool {
+    if cfg!(target_os = "linux") {
+        return true;
+    }
+    ready(&PINNED).is_some()
+}
+
+/// Under test, a start's pin is made where it starts, as on a worker.
+#[cfg(test)]
+pub const fn pin_ready() -> bool {
+    true
+}
+
+/// Make the pin if it isn't there, on this thread, which must not be the
+/// loop's: a worker's, before it starts a tab.
+pub fn ensure_pinned() -> anyhow::Result<()> {
+    helper().map(drop)
 }
 
 /// A value made once, or why it couldn't be.
@@ -474,24 +515,62 @@ fn current_exe() -> Result<PathBuf, String> {
 /// The pinned image's path: the image opened once (from `exe`), and the
 /// pin still the file pinned. A pin not made yet, or gone or changed since,
 /// is made (again) from the open image, in `dir`; only when that fails does
-/// the start fail.
+/// the start fail. On the loop (`on_loop`) nothing that can take a while is
+/// done: a pin that isn't ready is made on a thread of its own, and this
+/// start fails at once, saying so.
 fn pinned_helper(
     image: &'static Once<pin::Image>,
     pinned: &'static Pin,
     exe: impl FnOnce() -> Result<PathBuf, String>,
     dir: impl FnOnce() -> Option<PathBuf>,
+    on_loop: bool,
 ) -> anyhow::Result<PathBuf> {
     let image = image
         .get_or_init(|| open_image(exe))
         .as_ref()
         .map_err(|e| anyhow::Error::msg(e.clone()))?;
+    if !on_loop {
+        return pin_now(image, pinned, dir());
+    }
+    if let Some(path) = ready(pinned) {
+        return Ok(path);
+    }
+    let dir = dir();
+    let _ = std::thread::Builder::new()
+        .name("pin-spyc-again".into())
+        .spawn(move || {
+            let _ = pin_now(image, pinned, dir);
+        });
+    anyhow::bail!(
+        "spyc is pinning its own binary again, as the pin it made has gone or changed; \
+         start this again in a moment"
+    )
+}
+
+/// The pin's path when it stands and still is the image, without waiting
+/// for a pin being made.
+fn ready(pinned: &Pin) -> Option<PathBuf> {
+    let path = |pin: &Option<pin::Pinned>| {
+        pin.as_ref()
+            .and_then(|p| p.path().ok().map(Path::to_path_buf))
+    };
+    match pinned.try_lock() {
+        Ok(pin) => path(&pin),
+        Err(std::sync::TryLockError::Poisoned(pin)) => path(&pin.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
+/// The pin's path, made (again) from `image` in `dir` if it isn't there or
+/// isn't the image: off the loop only, as it can take a while.
+fn pin_now(image: &pin::Image, pinned: &Pin, dir: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     let mut pinned = pinned
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(path) = pinned.as_ref().and_then(|p| p.path().ok()) {
         return Ok(path.to_path_buf());
     }
-    let dir = dir().ok_or_else(|| {
+    let dir = dir.ok_or_else(|| {
         anyhow::Error::msg(unpinned(
             image.path(),
             "neither XDG_CACHE_HOME nor HOME names a cache",
@@ -555,6 +634,7 @@ fn helper() -> anyhow::Result<PathBuf> {
             &PINNED_FOR_TEST,
             || Ok(exe),
             || Some(cache.join("spyc").join("self")),
+            on_the_loop(),
         );
     }
     std::env::current_exe()
@@ -1192,6 +1272,55 @@ mod tests {
             !(told && ran_before_the_watch_looked),
             "a program that had started was told stalled: {said:?}"
         );
+    }
+
+    /// On the loop, a pin that has gone isn't made there: the start fails at
+    /// once, saying so, and a thread of its own makes the pin again, which a
+    /// later start on the loop then runs through.
+    #[test]
+    fn a_pin_that_went_is_made_again_off_the_loop() {
+        static IMAGE: Once<pin::Image> = Once::new();
+        static PINNED: Pin = Pin::new(None);
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("spyc");
+        std::fs::write(&exe, "build-a").unwrap();
+        let dir = tmp.path().join("pins");
+        let first = pinned_helper(
+            &IMAGE,
+            &PINNED,
+            || Ok(exe.clone()),
+            || Some(dir.clone()),
+            false,
+        )
+        .expect("a first pin, off the loop");
+        std::fs::remove_file(&first).unwrap();
+        let on_the_loop = pinned_helper(
+            &IMAGE,
+            &PINNED,
+            || Ok(exe.clone()),
+            || Some(dir.clone()),
+            true,
+        );
+        let said = format!("{:#}", on_the_loop.expect_err("no pin is made on the loop"));
+        assert!(said.contains("pinning its own binary again"), "{said}");
+        let mut again = None;
+        crate::patience::until(
+            "the pin, made again off the loop",
+            std::time::Duration::from_millis(10),
+            || {
+                again = pinned_helper(
+                    &IMAGE,
+                    &PINNED,
+                    || Ok(exe.clone()),
+                    || Some(dir.clone()),
+                    true,
+                )
+                .ok();
+                again.is_some()
+            },
+        );
+        let again = again.expect("the pin, made again off the loop");
+        assert_eq!(std::fs::read_to_string(again).unwrap(), "build-a");
     }
 
     /// The helper's argument layout is frozen: `--pty-child RESOLVED ARGV0
