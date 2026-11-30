@@ -12,11 +12,17 @@ impl Pane {
     }
 
     /// After output: a program that just pushed kitty keyboard flags owns them,
-    /// and with none in force nobody does.
+    /// and with none in force nobody does. A tab taken back takes its jar's
+    /// answer only once the flags are on here, from the snapshot or the
+    /// replay: one taken while they were still off would be cleared before
+    /// they came.
     pub(super) fn note_kitty_owner(&mut self) {
         if self.kitty_keyboard_flags() == 0 {
             self.kitty_owner = None;
-        } else if self.kitty_owner.is_none() {
+            return;
+        }
+        self.land_kitty_owner();
+        if self.kitty_owner.is_none() && self.kitty_owner_asked.is_none() {
             self.kitty_owner = self.foreground_pgrp();
         }
     }
@@ -24,6 +30,14 @@ impl Pane {
     /// `key` by the kitty keyboard protocol, when the program in the
     /// foreground pushed its flags (#1176); `None` sends it the legacy way.
     pub(super) fn kitty_key(&mut self, key: crossterm::event::KeyEvent) -> Option<Vec<u8>> {
+        if self.kitty_keyboard_flags() != 0 {
+            self.land_kitty_owner();
+        }
+        // Until a taken-back tab's jar says whose flags they are, keys go the
+        // legacy way, which a shell in front can read.
+        if self.kitty_owner_asked.is_some() {
+            return None;
+        }
         let flags = self.kitty_keyboard_flags();
         let fg = self.foreground_pgrp();
         let (route, owner) = kitty_route(flags, self.kitty_owner, fg, group_alive);
@@ -35,6 +49,37 @@ impl Pane {
                 None
             }
             KittyRoute::Kitty => engine::Engine::encode_kitty_key(&*self.lock_parser(), key),
+        }
+    }
+}
+
+impl Pane {
+    /// Whether a taken-back tab still waits for its jar to say who owns the
+    /// flags, its answer taken if it has come.
+    #[cfg(test)]
+    pub fn kitty_owner_pending(&mut self) -> bool {
+        if self.kitty_keyboard_flags() != 0 {
+            self.land_kitty_owner();
+        }
+        self.kitty_owner_asked.is_some()
+    }
+
+    /// Take the jar's answer to who owns the flags, if it has come: a group
+    /// it names is the owner; none leaves the owner as the pane noted it.
+    fn land_kitty_owner(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(answer) = &self.kitty_owner_asked else {
+            return;
+        };
+        match answer.try_recv() {
+            Ok(owner) => {
+                if owner.is_some() {
+                    self.kitty_owner = owner;
+                }
+                self.kitty_owner_asked = None;
+            }
+            Err(TryRecvError::Disconnected) => self.kitty_owner_asked = None,
+            Err(TryRecvError::Empty) => {}
         }
     }
 }
