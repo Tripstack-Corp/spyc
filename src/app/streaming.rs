@@ -892,6 +892,55 @@ mod drain_tests {
         });
     }
 
+    /// A task whose program a signal kills before it wrote anything says
+    /// so: by which signal, and that nothing came, never a bare exit code.
+    #[test]
+    #[ignore = "red until fix/exit-words-1334"]
+    fn a_task_killed_before_it_wrote_says_by_what() {
+        with_app(|app| {
+            app.start_capture("kill -9 $$", "doomed", "doomed");
+            app.background_capture();
+            drain_tasks_until(app, "the task to end", |a| {
+                !matches!(
+                    a.runtime.background_tasks.tasks[0].status,
+                    TaskStatus::Running
+                )
+            });
+            let flash = app.flash_text().unwrap_or_default();
+            assert!(
+                flash.contains("killed by SIGKILL") && flash.contains("before it wrote anything"),
+                "{flash}"
+            );
+        });
+    }
+
+    /// A capture whose program a signal kills after it wrote says by which
+    /// signal, and nothing about output it did write.
+    #[test]
+    #[ignore = "red until fix/exit-words-1334"]
+    fn a_capture_killed_after_it_wrote_says_by_which_signal() {
+        with_app(|app| {
+            app.start_capture("echo some; read line; kill -9 $$", "doomed", "doomed");
+            drain_capture_until(app, "its output", |a| {
+                pager_rows(a).iter().any(|l| l == "some")
+            });
+            write_to_capture(app, b"\n");
+            drain_capture_to_exit(app);
+            let title = app
+                .view
+                .project()
+                .pager
+                .as_ref()
+                .expect("a pager is open")
+                .title
+                .clone();
+            assert!(
+                title.contains("killed by SIGKILL") && !title.contains("before it wrote"),
+                "{title}"
+            );
+        });
+    }
+
     #[test]
     fn a_background_task_that_succeeds_is_marked_exited_zero() {
         with_app(|app| {
