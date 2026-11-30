@@ -50,16 +50,9 @@ fn a_gone_sessions_socket_and_token_are_swept() {
     );
 }
 
-/// The jar binary this build made.
+/// The jar binary this build made ([`test_dir::built_jar`]).
 fn built_jar() -> std::path::PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    super::super::warmed(
-        exe.ancestors()
-            .skip(1)
-            .map(|d| d.join("spyc-jar"))
-            .find(|j| j.is_file())
-            .expect("a built spyc-jar: make test builds it"),
-    )
+    super::super::test_dir::built_jar()
 }
 
 /// A pane's program, `cat`, in a real jar in `place`.
