@@ -192,7 +192,8 @@ enum Try {
 }
 
 /// One ask of the jar at `socket` to be taken, from `from` when given;
-/// `known`, the jar as a process, is asked first if not known yet.
+/// `known`, the jar as a process, is read from the owner connection's peer
+/// if not known yet.
 fn try_once(
     place: &Place,
     socket: &Path,
@@ -208,11 +209,6 @@ fn try_once(
     let Some(token) = tokens::load(place, socket) else {
         return Try::NoToken;
     };
-    // Asked before connecting as the owner: asked once the jar is taken, it
-    // would hold the adoption's replay, and a repaint's sizes, back meanwhile.
-    if known.is_none() {
-        *known = process_at(socket);
-    }
     let (client, welcome) = match super::place::connect(socket, Role::Owner, ADOPT_WAIT, &token) {
         Ok(answered) => answered,
         Err(e) => {
@@ -223,6 +219,11 @@ fn try_once(
             };
         }
     };
+    // The jar's pid from the connection itself: a lookup could go unanswered
+    // under load, and would hold the adoption's replay back meanwhile.
+    if known.is_none() {
+        *known = client.peer_pid().ok().and_then(super::process_of);
+    }
     match take(client, welcome, place, socket, size, from) {
         Ok(jarred) => Try::Taken(jarred.or_process(*known)),
         Err(e) => Try::Silent(format!("{e:#}")),
@@ -350,13 +351,6 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             }
         }
     }
-}
-
-/// The jar at `socket` as a process, as it says of itself.
-fn process_at(socket: &Path) -> Option<JarProcess> {
-    let fields = super::place::describe(socket).ok()?;
-    let pid = fields.iter().find(|(k, _)| k == "pid")?.1.parse().ok()?;
-    super::process_of(pid)
 }
 
 /// A detached tab whose jar `jar` runs but can't be reached at `socket`
@@ -701,7 +695,6 @@ mod tests {
     /// owner connection's peer, never from a lookup it would wait on, which
     /// under load could leave the saved tab without it. Fails closed.
     #[test]
-    #[ignore = "red until R4-1 D2 (the jar's pid from its connection): chain/slice-p"]
     fn a_take_back_asks_its_jar_no_lookup_for_its_pid() {
         let src = crate::guard_support::production_half(include_str!("take.rs"));
         let body = |name: &str| -> String {

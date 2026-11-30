@@ -103,7 +103,7 @@ pub fn peer_is(stream: &UnixStream, uid: u32) -> bool {
 /// The process at the other end of `stream`, as the kernel recorded it when
 /// it connected.
 #[cfg(target_os = "linux")]
-fn peer_pid(stream: &UnixStream) -> std::io::Result<u32> {
+pub fn peer_pid(stream: &UnixStream) -> std::io::Result<u32> {
     let pid = rustix::net::sockopt::socket_peercred(stream)?.pid;
     Ok(pid.as_raw_nonzero().get().unsigned_abs())
 }
@@ -111,13 +111,13 @@ fn peer_pid(stream: &UnixStream) -> std::io::Result<u32> {
 /// The process at the other end of `stream`, as the kernel recorded it when
 /// it connected.
 #[cfg(target_os = "macos")]
-fn peer_pid(stream: &UnixStream) -> std::io::Result<u32> {
+pub fn peer_pid(stream: &UnixStream) -> std::io::Result<u32> {
     let pid = nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::LocalPeerPid)?;
     Ok(pid.unsigned_abs())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn peer_pid(_stream: &UnixStream) -> std::io::Result<u32> {
+pub fn peer_pid(_stream: &UnixStream) -> std::io::Result<u32> {
     Err(std::io::Error::other(
         "no peer credentials on this platform",
     ))

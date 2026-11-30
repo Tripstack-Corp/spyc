@@ -106,6 +106,13 @@ impl Client {
         }
     }
 
+    /// The process at the jar's end of this connection, as the kernel
+    /// recorded it when it connected: the jar's own pid, with no question
+    /// asked of it.
+    pub fn peer_pid(&self) -> io::Result<u32> {
+        crate::jar::peer_pid(self.read.get_ref())
+    }
+
     pub fn send(&self, msg: &Msg) -> io::Result<()> {
         let mut w = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         proto::write_msg(&mut *w, msg)
