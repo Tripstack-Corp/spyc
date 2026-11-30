@@ -693,6 +693,9 @@ mod cwd_file_option_tests {
 }
 
 #[cfg(test)]
+mod deadline_guard;
+
+#[cfg(test)]
 mod fn_size_guard;
 
 #[cfg(test)]
