@@ -137,7 +137,13 @@ fn a_connection_the_jar_has_no_thread_for_is_closed_and_the_jar_serves_on() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_owner_the_jar_has_no_writer_for_leaves_the_lease_to_the_next() {
-    let jar = Jar::start(&[], &sh("cat"));
+    // Its start watch done at once (a debug build's bound on it), so that
+    // thread has come and gone before the count.
+    let jar = Jar::start_env(
+        &[("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("0"))],
+        &[],
+        &sh("cat"),
+    );
     // A jar not held for its owner runs its acceptor and four threads: the
     // PTY's reader and writer, the program's waiter and the reaper.
     let idle = 5;
