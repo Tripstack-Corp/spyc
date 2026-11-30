@@ -196,11 +196,16 @@ pub enum McpCommand {
     /// [`Self::Upgrade`], the user having agreed, at `spyc attach`, to an
     /// install older than that spyc (H4): it doesn't ask again.
     UpgradeToOlder,
-    /// What `spyc attach`, the spyc installed, says of itself with
-    /// `spyc/upgrade`, told the loop before the upgrade: its version and the
-    /// session versions it reads, which the upgrade then needn't learn by
-    /// running it again (H6).
-    InstalledSaid { version: String, reads: Vec<u32> },
+    /// [`Self::Upgrade`] (or, with `older`, [`Self::UpgradeToOlder`]) from a
+    /// `spyc attach` that says what it is, the spyc installed: its version
+    /// and the session versions it reads, which the upgrade then needn't
+    /// learn by running it again (H6). One ask of the loop, as an upgrade
+    /// always was, so `spyc attach`'s wait for the answer still covers it.
+    UpgradeFrom {
+        version: String,
+        reads: Vec<u32>,
+        older: bool,
+    },
     /// `spyc shutdown` asked this spyc to save its session and quit, ending
     /// its tabs (`spyc/shutdown`). Fire-and-forget.
     Shutdown,

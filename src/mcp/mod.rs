@@ -143,8 +143,10 @@ pub fn ask_upgrade(pid: u32, token: &[u8], older: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How long `spyc attach` waits for a spyc's answer to an upgrade: past the
-/// socket thread's own waits for its loop, on the token and on the upgrade.
+/// How long `spyc attach` waits for a spyc's answer to an upgrade: the
+/// socket thread's own waits for its loop, on the token (5 s), the jar's
+/// word on it (5 s) and the one upgrade ask (5 s), the install's facts
+/// riding in that ask. A new ask of the loop on this path lengthens it.
 const UPGRADE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// A control request's parameters: the session's `token`, which its spyc

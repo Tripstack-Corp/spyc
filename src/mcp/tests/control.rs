@@ -319,10 +319,9 @@ fn what_spyc_attach_says_of_the_install_reaches_the_loop_first() {
     });
     assert_eq!(reply["result"]["upgrading"], json!(true), "{reply}");
     let heard = heard.lock().unwrap().clone();
-    let said = heard.iter().position(|c| c.starts_with("InstalledSaid"));
-    let upgrade = heard.iter().position(|c| c.starts_with("Upgrade"));
+    let upgrade = heard.iter().find(|c| c.starts_with("Upgrade"));
     assert!(
-        said.is_some() && said < upgrade,
+        upgrade.is_some_and(|c| c.starts_with("UpgradeFrom") && c.contains(this)),
         "the loop never heard what spyc attach says of the install before the upgrade: {heard:?}"
     );
 }
@@ -331,7 +330,6 @@ fn what_spyc_attach_says_of_the_install_reaches_the_loop_first() {
 /// ask: no other ask before it, so its worst case stays within what spyc
 /// attach waits for its answer.
 #[test]
-#[ignore = "red until refute V R3-B2 (#1449), fix/handover-reads-1449"]
 fn an_upgrade_with_install_facts_asks_the_loop_once() {
     let (_dir, socket) = jar_with_token(b"tok");
     let named = json!({ "socket": socket }).to_string();
