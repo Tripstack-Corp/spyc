@@ -123,7 +123,8 @@ fn waits(pid: u32) -> Option<Vec<Wait>> {
 /// last second, is read again once it has been set anew; a tick never is.
 fn timers(jar: &Jar) -> Vec<Wait> {
     let pid = jar.process.id();
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("every thread of the jar to wait on an event");
+    let mut last = None;
     loop {
         if let Some(all) = waits(pid) {
             assert!(
@@ -131,11 +132,14 @@ fn timers(jar: &Jar) -> Vec<Wait> {
                 "premise: the jar's threads were read: {all:?}"
             );
             let awake: Vec<Wait> = all.into_iter().filter(|w| !w.sleeps()).collect();
-            if awake.is_empty() || Instant::now() >= until {
+            if awake.is_empty() {
                 return awake;
             }
+            last = Some(awake);
         }
-        assert!(Instant::now() < until, "the jar's threads never all waited");
+        if patience.over() {
+            return last.expect("premise: the jar's threads were read");
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
 }

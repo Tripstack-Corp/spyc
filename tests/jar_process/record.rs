@@ -21,7 +21,7 @@ fn a_jar_whose_thread_panics_ends_and_says_why() {
         })
         .expect("input");
     assert!(
-        jar.ended_within(WAIT),
+        jar.ended(),
         "a jar whose input thread panicked lives on without it"
     );
     let status = jar.process.wait().expect("the jar's status");
@@ -66,10 +66,7 @@ fn a_jar_that_ends_well_leaves_no_log() {
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     recv_matching(&mut owner, |m| matches!(m, Msg::Exited { .. }));
     owner.send(&Msg::AckExit).expect("ack the exit");
-    assert!(
-        jar.ended_within(WAIT),
-        "the jar outlived its collected exit"
-    );
+    assert!(jar.ended(), "the jar outlived its collected exit");
     assert!(
         !log.exists(),
         "a jar that ended well left {}",
