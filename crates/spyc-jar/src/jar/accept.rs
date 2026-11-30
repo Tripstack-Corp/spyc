@@ -241,13 +241,17 @@ pub(super) fn serve(shared: &Arc<Shared>, sock: Arc<UnixStream>, ticket: u64) {
     st.next_conn += 1;
     // Decision M: the program held for its first owner starts now, before
     // the welcome, which carries its pid.
-    if role == Role::Owner
-        && let Err(e) = shared.start_program(&st)
-    {
-        drop(st);
-        let why = format!("the program didn't start: {e:#}");
-        refuse(reason::UNSPECIFIED, why.clone());
-        super::end::end(&shared.cfg.socket, 1, &why);
+    if role == Role::Owner {
+        match shared.start_program(&st) {
+            Ok(Some(pid)) => super::life::watch_start(shared, pid, st.log.head),
+            Ok(None) => {}
+            Err(e) => {
+                drop(st);
+                let why = format!("the program didn't start: {e:#}");
+                refuse(reason::UNSPECIFIED, why.clone());
+                super::end::end(&shared.cfg.socket, 1, &why);
+            }
+        }
     }
     if role == Role::Owner {
         st.info.retain(|(k, _)| k != crate::state::OWNER_LEFT);
