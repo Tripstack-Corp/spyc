@@ -58,7 +58,6 @@ fn a_jar_never_binds_its_socket_again_in_a_directory_open_to_others() {
 /// its place, so nothing can be made there; as it ends (`socket-checked`),
 /// the directory is back, empty, as a login makes it.
 #[test]
-#[ignore = "red until R3-1 (fix/jar-socket-retry-1425)"]
 fn a_jar_whose_directory_comes_back_listens_there_again_at_a_short_check() {
     use std::os::unix::fs::DirBuilderExt;
     let pause = Pause::new(&["socket-check", "socket-checked"]);
