@@ -35,6 +35,10 @@ pub(super) struct ProjectRuntime {
     /// ever holds an auto-dismiss editor/pager (never a `;cmd`), so it has no
     /// await-dismiss state. `None` outside a split or when `b` has no overlay.
     pub(super) top_overlay_right: Option<Pane>,
+    /// A top overlay's pane, started on a worker once spyc's pin is made
+    /// (`start_overlay_off_the_loop`); `apply_overlay_starts` puts it in its
+    /// stand-in's place when this project is in view.
+    pub(super) overlay_starts: Landing<super::pager_handler::overlay_start::OverlayStart>,
     /// A git view whose model is being built off-thread, before any pager is
     /// mounted. `drain_pending_git_view` mounts the overlay only when a
     /// non-empty model arrives (an empty result just flashes "no changes"), so

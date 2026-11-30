@@ -1049,8 +1049,10 @@ the identity check still keeps another build from running. An install that
 replaces or removes spyc's file then changes nothing for the tabs this spyc
 starts. The argument layout, `--pty-child RESOLVED ARGV0 [ARGS…]`, is frozen
 and pinned by a test. A pin that has gone or changed since is made again from
-the open image, on a worker and never on the loop: a tab's start, or a `!`
-capture's, waits for it there on a stand-in, then starts. One that can't be made leaves the tab `[not started]`, saying to
+the open image, on a worker and never on the loop: a tab's start (a restored
+one's too), a `!` capture's or a top overlay's waits for it there on a
+stand-in, then starts; one closed meanwhile starts nothing, as the worker
+checks the stand-in's token right before it starts the program. One that can't be made leaves the tab `[not started]`, saying to
 restart spyc. A program whose helper still hasn't run after 10 s (it
 leads no session yet: macOS holding a new executable's first run, say) is
 said so in spyc's own flash and `:events`, never in the program's output,

@@ -89,9 +89,9 @@ enum Taking {
     Native(PathBuf),
     /// Take back the jar at this socket, which ended the tab's lease.
     Retake(PathBuf),
-    /// Make spyc's pin again, which has gone or changed, then start the
-    /// tab's program on a PTY of spyc's: no pin is made on the loop.
-    Pin,
+    /// Make spyc's pin, which isn't ready, then start the tab's program on a
+    /// PTY of spyc's, its record this socket: no pin is made on the loop.
+    Pin(Option<PathBuf>),
 }
 
 impl Taking {
@@ -105,7 +105,7 @@ impl Taking {
                 .as_deref()
                 .or_else(|| restoring.as_ref()?.jar_socket.as_deref()),
             Self::Native(socket) | Self::Retake(socket) => Some(socket),
-            Self::Pin => None,
+            Self::Pin(record) => record.as_deref(),
         }
     }
 
@@ -121,7 +121,7 @@ impl Taking {
             }
             | Self::Retake(_) => "Taking this tab's program back from its jar…",
             Self::Start { .. } => "Starting this tab's jar…",
-            Self::Pin => "Pinning spyc's own binary again, then starting this tab…",
+            Self::Pin(_) => "Pinning spyc's own binary, then starting this tab…",
         }
     }
 }
@@ -148,7 +148,7 @@ impl JarredLaunch {
         tab: &str,
         place: Option<jar::Place>,
         taking: &Taking,
-        watch: &jar::Watch,
+        (watch, alive): (&jar::Watch, &std::sync::Weak<()>),
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
         let end_replaced = |old: &Path| -> anyhow::Result<()> {
@@ -177,8 +177,9 @@ impl JarredLaunch {
                 end_replaced(old)?;
                 None
             }
-            Taking::Pin => {
+            Taking::Pin(_) => {
                 crate::pane::ensure_pinned()?;
+                super::landing::still_wanted(alive)?;
                 None
             }
             Taking::Retake(socket) => Some(
@@ -261,12 +262,12 @@ impl App {
         let held = jar::held(record.socket()).map(Path::to_path_buf);
         let owned = JarredLaunch::from(&launch);
         let taking = match (jarred, held, record) {
-            (false, None, _) if crate::pane::pin_ready() || record.socket().is_some() => {
+            (false, None, _) if crate::pane::pin_ready() => {
                 let record = record.socket();
                 return Pane::launch(crate::pane::Launch { record, ..launch }, wake);
             }
             // The pin a native start runs through is made on a worker.
-            (false, None, _) => Taking::Pin,
+            (false, None, _) => Taking::Pin(record.socket().map(Path::to_path_buf)),
             // C1: with jars off, a restored tab whose jar runs is left to it.
             (false, Some(socket), Record::Restoring(_) | Record::None) => {
                 let why = self.left_in_its_jar(jars, &socket);
@@ -374,7 +375,8 @@ impl App {
         let socket = taking.socket().map(Path::to_path_buf);
         let retake = matches!(taking, Taking::Retake(_));
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
-        let stand_in = Pane::standing_in(jarred, true, size, wake.clone())?;
+        let mut stand_in = Pane::standing_in(jarred, true, size, wake.clone())?;
+        let alive = super::landing::keep_alive(&mut stand_in.host);
         // A startup tab starts before `run()`: its landing wakes the loop
         // once it runs.
         let results = self
@@ -387,7 +389,7 @@ impl App {
         spawn_worker(
             results,
             move || {
-                let pane = launch.run(&tab, place, &taking, &watch, wake);
+                let pane = launch.run(&tab, place, &taking, (&watch, &alive), wake);
                 PaneStart {
                     project,
                     tab,
@@ -917,7 +919,7 @@ mod tests {
         }
         let expected: std::collections::BTreeMap<String, usize> = [
             ("app/capture_starts.rs", 1),
-            ("app/pager_handler/mod.rs", 1),
+            ("app/pager_handler/overlay_start.rs", 1),
             ("app/pane_starts.rs", 2),
             ("pane/launch.rs", 1),
         ]

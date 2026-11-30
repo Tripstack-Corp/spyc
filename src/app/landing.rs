@@ -146,6 +146,24 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "a panic with no message".to_owned())
 }
 
+/// A start's token, which `host`, its stand-in, keeps while the worker
+/// makes the start: the worker's handle on it. Closing the start drops the
+/// stand-in, and with it the token.
+pub(super) fn keep_alive(host: &mut crate::pane::pty_host::PtyHost) -> std::sync::Weak<()> {
+    let token = Arc::new(());
+    host.keep_start_token(Arc::clone(&token));
+    Arc::downgrade(&token)
+}
+
+/// Whether the start `alive` names is still wanted: checked by its worker
+/// right before it starts anything, so a start closed meanwhile never does.
+pub(super) fn still_wanted(alive: &std::sync::Weak<()>) -> anyhow::Result<()> {
+    if alive.strong_count() == 0 {
+        anyhow::bail!("closed before its program started");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
