@@ -9,6 +9,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,12 +17,18 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 const WAIT: Duration = Duration::from_secs(30);
 
+/// How long a slow terminal waits before each read.
+const SLOW: Duration = Duration::from_millis(500);
+
 /// One spyc on a PTY: everything it prints, kept, and the terminal's answers
 /// to its queries, given as a terminal would.
 struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// Set, its terminal waits [`SLOW`] before each read, as a terminal
+    /// slow to read does.
+    slow: Arc<AtomicBool>,
     /// Where it logs its standard error, one file a run.
     stderr: PathBuf,
 }
@@ -81,15 +88,22 @@ impl Spyc {
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let slow = Arc::new(AtomicBool::new(false));
         let mut reader = pair.master.try_clone_reader().unwrap();
         {
-            let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
+            let (seen, keys, slow) = (Arc::clone(&seen), Arc::clone(&keys), Arc::clone(&slow));
             // Kept reading until the PTY ends: a killed spyc's exit waits on
             // its terminal being drained.
             std::thread::spawn(move || {
                 let _master = pair.master;
                 let mut buf = [0u8; 8192];
-                while let Ok(n) = reader.read(&mut buf) {
+                loop {
+                    if slow.load(Ordering::SeqCst) {
+                        std::thread::sleep(SLOW);
+                    }
+                    let Ok(n) = reader.read(&mut buf) else {
+                        break;
+                    };
                     if n == 0 {
                         break;
                     }
@@ -111,8 +125,14 @@ impl Spyc {
             child,
             seen,
             keys,
+            slow,
             stderr: dirs.state.join("spyc").join("stderr"),
         }
+    }
+
+    /// From now on, read its terminal slowly.
+    fn read_slowly(&self) {
+        self.slow.store(true, Ordering::SeqCst);
     }
 
     fn pid(&self) -> i32 {
@@ -715,6 +735,34 @@ fn detach_plain(first: &mut Spyc, dirs: &Dirs, left: &mut Leftovers) -> (String,
     let jar_spyc = jar_spyc.unwrap();
     left.0.push(jar_spyc.parse().unwrap());
     (name, socket, jar_spyc)
+}
+
+/// #1493: a terminal that reads slowly is still told how to come back. The
+/// helpers read what spyc printed once they have read its terminal to its
+/// end, not the moment spyc exits, when its last bytes may still be in the
+/// PTY.
+#[test]
+#[ignore = "red until #1493 and fix/pty-drain-1493"]
+fn a_terminal_read_slowly_is_still_told_how_to_come_back() {
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let mut first = Spyc::start(&dirs, &[]);
+    left.0.push(first.pid());
+    first.eventually("the tab's output shows", || first.shows("ready-mark"));
+    left.0.extend(noted(&dirs.pidfile));
+    let mut tab_socket = None;
+    eventually("the session records the tab's jar", || {
+        tab_socket = saved_jar_socket(&dirs.state);
+        tab_socket.is_some()
+    });
+    if let Some(jar) = tab_socket
+        .and_then(|s| described(&s, "pid"))
+        .and_then(|p| p.parse().ok())
+    {
+        left.0.push(jar);
+    }
+    first.read_slowly();
+    detach_plain(&mut first, &dirs, &mut left);
 }
 
 /// S4: `^d` in a plain spyc hands it over to a spyc in its session's own jar
