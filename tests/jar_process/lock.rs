@@ -150,7 +150,6 @@ fn a_jar_whose_lock_file_was_deleted_makes_and_holds_it_again() {
 /// which a client reads as the jar gone. Paused once the file is back at its
 /// path (`lock-remade`), the lock reads held.
 #[test]
-#[ignore = "red until #1442 A10 (fix/jar-lock-remade-1442)"]
 fn a_lock_file_made_again_is_never_seen_unlocked() {
     let pause = Pause::new(&["lock-remade"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);

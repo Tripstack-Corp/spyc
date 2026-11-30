@@ -72,12 +72,6 @@ const READER_GRACE: Duration = Duration::from_secs(1);
 /// Take the lock of the jar about to bind `socket`, or fail when another
 /// jar holds it.
 pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
-    take_at(socket, false)
-}
-
-/// [`take`], at a debug build's pause point `lock-remade` once the file is
-/// there when `again`.
-fn take_at(socket: &Path, again: bool) -> anyhow::Result<()> {
     let at = path(socket);
     let file = OpenOptions::new()
         .read(true)
@@ -87,9 +81,6 @@ fn take_at(socket: &Path, again: bool) -> anyhow::Result<()> {
         .mode(0o600)
         .open(&at)
         .with_context(|| format!("open {}", at.display()))?;
-    if again {
-        crate::pause::at("lock-remade");
-    }
     let until = Instant::now() + READER_GRACE;
     loop {
         match rustix::fs::fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive) {
@@ -111,8 +102,40 @@ fn take_at(socket: &Path, again: bool) -> anyhow::Result<()> {
 /// `$TMPDIR` may delete it; the copy that was deleted is let go.
 pub(crate) fn keep(socket: &Path) {
     if path(socket).symlink_metadata().is_err() {
-        let _ = take_at(socket, true);
+        let _ = remake(socket);
     }
+}
+
+/// Make the lock file again, locked before it appears at its path (review
+/// finding A10): made and locked under a name of its own, then linked into
+/// place, since the lock belongs to the file and not to its name. A client
+/// meanwhile finds no file, which says nothing, never an unlocked one, which
+/// says the jar is gone. A file put there meanwhile is left alone.
+// SPYC-TRAP(jar-lock-remade-locked): the file is locked before it has the
+// lock's name; made there first, a client could read a live jar as gone.
+fn remake(socket: &Path) -> anyhow::Result<()> {
+    let at = path(socket);
+    let mut fresh = at.as_os_str().to_owned();
+    fresh.push(format!(".{}", std::process::id()));
+    let fresh = PathBuf::from(fresh);
+    let _ = std::fs::remove_file(&fresh);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&fresh)
+        .with_context(|| format!("open {}", fresh.display()))?;
+    let placed = rustix::fs::fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive)
+        .with_context(|| format!("lock {}", fresh.display()))
+        .and_then(|()| {
+            std::fs::hard_link(&fresh, &at).with_context(|| format!("link {}", at.display()))
+        });
+    let _ = std::fs::remove_file(&fresh);
+    placed?;
+    crate::pause::at("lock-remade");
+    *HELD.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
+    Ok(())
 }
 
 /// Let the lock's descriptor cross the `exec` that follows, or stop it from
