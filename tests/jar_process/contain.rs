@@ -168,7 +168,6 @@ fn a_new_image_that_never_reads_the_blob_holds_the_program() {
 /// exit and take the program with it. Not knowing the holder, it can't end
 /// it at once.
 #[test]
-#[ignore = "red until #1426 (fix/jar-resume-receive-1426)"]
 fn a_new_image_that_cant_read_the_handovers_head_holds_the_program() {
     let mut h = held_by("head");
     assert_holding(&mut h, "an unread head");
