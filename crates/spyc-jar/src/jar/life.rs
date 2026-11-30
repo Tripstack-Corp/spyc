@@ -325,20 +325,50 @@ fn end_program(shared: &Shared) {
     shared.lock().exit_acked = true;
 }
 
-/// Deliver an owner's `signal`, sent after the program ended, to what it
-/// left on its terminal (review finding B5): every process group of the
-/// program's session that holds the PTY's slave, so never a stranger's, even
-/// had the program's pid been taken again. Whether there was one to send it
-/// to: Linux only, as macOS revokes a terminal whose session leader has gone.
-pub(super) fn deliver_to_leftovers(shared: &Shared, signal: i32) -> bool {
-    let Some(sig) = JarSignal::from_wire(signal).map(as_signal) else {
-        return false;
-    };
-    let groups = leftover_groups(shared);
-    for group in &groups {
-        signal_group(*group, None, sig);
+/// What became of a signal an owner sent ([`deliver_for`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sent {
+    Yes,
+    /// The program has ended, and nothing it left holds its terminal.
+    NoneLeft,
+    /// Its connection no longer holds the lease.
+    NotOwner,
+}
+
+/// Deliver owner `id`'s `signal`, while `id` holds the lease: looked at
+/// under the state's lock, which is held while the signal goes, so an owner
+/// let go meanwhile by another thread sends nothing.
+///
+/// Once the program has ended, the signal goes to what it left on its
+/// terminal (review finding B5): every process group of the program's session
+/// that holds the PTY's slave, so never a stranger's, even had the program's
+/// pid been taken again; Linux only, as macOS revokes a terminal whose session
+/// leader has gone. Those groups are read from `/proc` before the state's
+/// lock, which no file-system read is made under (review finding B8).
+pub(super) fn deliver_for(shared: &Shared, id: u64, signal: i32) -> Sent {
+    let exited = shared.lock().exit.is_some();
+    let left = exited.then(|| leftover_groups(shared));
+    let st = shared.lock();
+    if st.owner != Some(id) {
+        return Sent::NotOwner;
     }
-    !groups.is_empty()
+    let sent = match left {
+        Some(groups) if st.exit.is_some() => match JarSignal::from_wire(signal).map(as_signal) {
+            Some(sig) if !groups.is_empty() => {
+                for group in &groups {
+                    signal_group(*group, None, sig);
+                }
+                Sent::Yes
+            }
+            _ => Sent::NoneLeft,
+        },
+        _ => {
+            deliver(shared, signal);
+            Sent::Yes
+        }
+    };
+    drop(st);
+    sent
 }
 
 /// The process groups of the program's session holding the PTY's slave.
@@ -411,7 +441,7 @@ const fn as_signal(which: JarSignal) -> rustix::process::Signal {
 /// both, so a job that ignores its shell's hangup doesn't outlive it. The
 /// foreground group is read from the PTY, which only this jar holds, so it
 /// is always one of the program's session, never a stranger's.
-pub(super) fn deliver(shared: &Shared, signal: i32) {
+fn deliver(shared: &Shared, signal: i32) {
     let Some(which) = JarSignal::from_wire(signal) else {
         return;
     };
