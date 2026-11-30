@@ -176,7 +176,6 @@ mod checks {
     /// spyc (3 s here; its socket not bound for 9 s) is waited for while it
     /// runs, never failed on time alone, and its program then runs.
     #[test]
-    #[ignore = "red until #1473 D4 (no time bound before the hello): fix/jar-answer-1473"]
     fn a_jar_slower_to_start_than_its_hold_is_waited_for() {
         let dir = short_dir();
         let mut place = place_in(dir.path(), jar_slow_to_start(dir.path()));
