@@ -2864,3 +2864,7 @@ fn a_pid_another_user_holds_names_no_running_jar() {
     );
     assert_eq!(unreached(&gone, Some(p)), None);
 }
+
+// #1473: a program slow to start, its jar held at the program's spawn.
+#[path = "slow_start_tests.rs"]
+mod slow_start;
