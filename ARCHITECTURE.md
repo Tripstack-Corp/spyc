@@ -1045,7 +1045,9 @@ replaces or removes spyc's file then changes nothing for the tabs this spyc
 starts. The argument layout, `--pty-child RESOLVED ARGV0 [ARGS…]`, is frozen
 and pinned by a test. A pin that has gone or changed since is made again from
 the open image; one that can't be made leaves the tab `[not started]`, saying
-to restart spyc.
+to restart spyc. A program whose helper still hasn't run after 10 s (it
+leads no session yet: macOS holding a new executable's first run, say) has
+its tab say so, rather than sit blank.
 
 ## A jar's threads never wait on a peer under a lock
 

@@ -256,6 +256,11 @@ impl PtyHost {
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
         let mut host = Self::running(spawned, (spec.rows, spec.cols), spec.debug_dump);
+        if spec.jar.is_none()
+            && let (Some(pid), Some(tty)) = (host.child.process_id(), host.master.tty_name())
+        {
+            super::native_pty::watch_start(pid, tty, Arc::clone(&host.closed_atomic));
+        }
         host.launch_env = launch_env;
         if let Some(jar) = jar {
             host.set_jar(jar);
