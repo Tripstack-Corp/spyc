@@ -120,18 +120,20 @@ fn upgrade_refusal(params: &Value) -> Option<String> {
     })
 }
 
-/// What `params["installed"]` says of the spyc installed, as a command for
-/// the loop; `None` from a `spyc attach` that says nothing of itself.
-fn installed_said(params: &Value) -> Option<McpCommand> {
+/// The upgrade `params` ask for, with what `params["installed"]` says of
+/// the spyc installed; `None` from a `spyc attach` that says nothing of
+/// itself.
+fn upgrade_from(params: &Value) -> Option<McpCommand> {
     let installed = &params["installed"];
     let reads = installed["reads"]
         .as_array()?
         .iter()
         .map(|v| v.as_u64().and_then(|v| u32::try_from(v).ok()))
         .collect::<Option<Vec<u32>>>()?;
-    Some(McpCommand::InstalledSaid {
+    Some(McpCommand::UpgradeFrom {
         version: installed["version"].as_str()?.to_owned(),
         reads,
+        older: params["older"] == true,
     })
 }
 
@@ -162,16 +164,13 @@ pub(super) fn request(
     {
         return send_error(w, id.clone(), -32000, &why);
     }
-    // What spyc attach says of the install reaches the loop first, so the
-    // upgrade it answers "upgrading" to never runs that spyc again.
-    if method == UPGRADE_METHOD
-        && let Some(said) = installed_said(params)
-        && let Err(why) = ask_within(tx, said, UPGRADE_ANSWER_WAIT)
-    {
-        return send_error(w, id.clone(), -32000, &why);
-    }
     let asked = match method {
         RELEASE_METHOD => Some((McpCommand::Release, RELEASE_WAIT)),
+        // What spyc attach says of the install rides in the one ask, so the
+        // upgrade it answers "upgrading" to never runs that spyc again.
+        UPGRADE_METHOD if let Some(from) = upgrade_from(params) => {
+            Some((from, UPGRADE_ANSWER_WAIT))
+        }
         UPGRADE_METHOD if params["older"] == true => {
             Some((McpCommand::UpgradeToOlder, UPGRADE_ANSWER_WAIT))
         }

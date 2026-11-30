@@ -314,7 +314,7 @@ impl App {
             c @ (McpCommand::Behind | McpCommand::Authorize { .. }) => self.answer_attach(c),
             McpCommand::Upgrade => self.accept_upgrade(false),
             McpCommand::UpgradeToOlder => self.accept_upgrade(true),
-            McpCommand::InstalledSaid { version, reads } => self.installed_said(version, reads),
+            c @ McpCommand::UpgradeFrom { .. } => self.accept_upgrade_from(c),
             McpCommand::Release => self.release_session(),
             McpCommand::CreateWorktree { .. }
             | McpCommand::RemoveWorktree { .. }

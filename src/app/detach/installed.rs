@@ -243,11 +243,7 @@ impl App {
     /// `spyc/upgrade`, kept as what the spyc installed now answered: the
     /// upgrade that follows needn't run it again, a run that could be late
     /// after "upgrading" was answered.
-    pub(in crate::app) fn installed_said(
-        &mut self,
-        version: String,
-        reads: Vec<u32>,
-    ) -> crate::mcp_cmd::McpResponse {
+    pub(in crate::app) fn installed_said(&mut self, version: String, reads: Vec<u32>) {
         if let Some(now) = BinaryStamp::installed() {
             let learned = Learned {
                 version: Ok(version),
@@ -255,9 +251,26 @@ impl App {
             };
             self.runtime.installed.known = Some((now, learned));
         }
-        crate::mcp_cmd::McpResponse::Ok {
-            message: "{}".into(),
-        }
+    }
+
+    /// `spyc/upgrade` from a `spyc attach` that said what it is: its word kept
+    /// as the install's answer, then the upgrade answered as any is.
+    pub(in crate::app) fn accept_upgrade_from(
+        &mut self,
+        cmd: crate::mcp_cmd::McpCommand,
+    ) -> crate::mcp_cmd::McpResponse {
+        let crate::mcp_cmd::McpCommand::UpgradeFrom {
+            version,
+            reads,
+            older,
+        } = cmd
+        else {
+            return crate::mcp_cmd::McpResponse::Error {
+                message: "not an upgrade".into(),
+            };
+        };
+        self.installed_said(version, reads);
+        self.accept_upgrade(older)
     }
 
     /// What the install `now` means for `:upgrade`: known, or learned on a
@@ -423,7 +436,7 @@ mod tests {
             let mut app = App::test_app(tmp.path().to_path_buf());
             let now = BinaryStamp::installed().expect("the test binary is there");
             let reads = crate::state::sessions::READS.to_vec();
-            let _ = app.installed_said(build_order::this_version().to_owned(), reads);
+            app.installed_said(build_order::this_version().to_owned(), reads);
             assert_eq!(
                 app.installed_for_upgrade(&now),
                 ForUpgrade::Stands(Standing::NotOlder)
@@ -432,7 +445,7 @@ mod tests {
                 app.runtime.installed.asking.is_none(),
                 "the installed spyc was run"
             );
-            let _ = app.installed_said(build_order::this_version().to_owned(), vec![1, 2]);
+            app.installed_said(build_order::this_version().to_owned(), vec![1, 2]);
             assert!(matches!(
                 app.installed_for_upgrade(&now),
                 ForUpgrade::Refuses(_)
