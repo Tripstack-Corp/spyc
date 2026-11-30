@@ -960,11 +960,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the store of spyc-jar binaries",
     ),
     (
-        "src/pane/native_pty.rs",
-        "watch_start",
-        "a stalled start's notice, written to the program's own terminal",
-    ),
-    (
         "src/pane/scroll_mode.rs",
         "save_to_file",
         "a scratch or chosen file for viewing or saving what is shown",
