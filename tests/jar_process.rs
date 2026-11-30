@@ -1924,6 +1924,8 @@ mod signals;
 mod describe;
 #[path = "jar_process/release.rs"]
 mod release;
+#[path = "jar_process/room.rs"]
+mod room;
 
 // The review's probes, as requirements. A jar can't be wedged by a client
 // that stops reading or a program that stops reading (finding 4), nor held by

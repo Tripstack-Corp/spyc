@@ -549,6 +549,7 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
         let accepted = listener.accept();
         drop(listener);
         let Ok((stream, _)) = accepted else {
+            crate::pause::at("accept-full");
             // Out of descriptors, the listener stays readable: wait a tick
             // rather than spin.
             thread::sleep(TICK);
