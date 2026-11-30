@@ -107,7 +107,16 @@ fn a_validator_gone_mid_blob_does_not_end_a_jar_whose_exec_failed() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_tracer_takes_a_thread_it_already_traces() {
-    let jar = Jar::start(&[], &sh("cat"));
+    // The start watch outlives the test (a debug build's bound on it), so
+    // no thread ends between the two looks.
+    let jar = Jar::start_env(
+        &[("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("600000"))],
+        &[],
+        &sh("cat"),
+    );
+    // Traced once it answers: a jar answers only from its accept loop, which
+    // runs once every thread of its has started (#1491).
+    describe_within(&jar.socket).expect("the jar answers");
     let pid = jar.process.id();
     // Tracing ends with the thread that traces.
     let traced = std::thread::spawn(move || {
