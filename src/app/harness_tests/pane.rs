@@ -2305,7 +2305,6 @@ fn a_capture_started_while_the_pin_is_held_back() {
 /// A `!` capture started while spyc's pin is being made again waits for it
 /// on a worker, as a tab does, then runs: it never says to start it again.
 #[test]
-#[ignore = "red until fix/pty-capture-waits-on-pin-1334"]
 fn a_capture_waits_for_spycs_pin_off_the_loop() {
     let said = with_the_pin_held_back("a_capture_started_while_the_pin_is_held_back");
     assert!(
