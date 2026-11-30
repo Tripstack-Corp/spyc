@@ -125,17 +125,17 @@ impl Pane {
             record,
         })?;
         // A program taken back from its jar: its pane starts from the jar's
-        // snapshot, and the replay brings it up to date; the jar says who
-        // turned the kitty keyboard flags in force on.
+        // snapshot, and the replay brings it up to date; the jar says, when it
+        // answers, who turned the kitty keyboard flags in force on.
         let (snapshot, kitty_owner) = host
             .take_adoption()
-            .map_or((None, None), |a| (a.snapshot, a.kitty_owner));
+            .map_or((None, None), |a| (a.snapshot, Some(a.kitty_owner)));
         let parser = match snapshot {
             Some(snapshot) => jar::snapshots::engine_from(&snapshot, (rows, cols)),
             None => <PaneEngine as engine::Engine>::new(rows, cols, 10_000),
         };
         let mut pane = Self::adopt(host, parser, wake);
-        pane.kitty_owner = kitty_owner;
+        pane.kitty_owner_asked = kitty_owner;
         Ok(pane)
     }
 

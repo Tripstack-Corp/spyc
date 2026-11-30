@@ -449,9 +449,7 @@ fn take(
         })?;
     }
     // Asked once this spyc owns the jar: who turned the kitty flags on.
-    let kitty_owner = super::place::describe(socket)
-        .ok()
-        .and_then(|fields| super::kitty_owner_of(&fields));
+    let kitty_owner = ask_kitty_owner(socket);
     Ok(Jarred {
         adoption: Some(Adoption {
             snapshot,
@@ -459,6 +457,24 @@ fn take(
         }),
         ..jarred
     })
+}
+
+/// Ask the jar at `socket` which process group turned the kitty keyboard
+/// flags on, on a thread of its own: a jar busy for seconds (parked in an
+/// upgrade) holds nothing up, and its answer lands in the pane when it comes.
+/// A thread that can't start leaves the answer closed, which is none.
+fn ask_kitty_owner(socket: &Path) -> super::KittyOwnerAnswer {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let socket = socket.to_path_buf();
+    let _ = std::thread::Builder::new()
+        .name("jar-kitty-owner".into())
+        .spawn(move || {
+            let owner = super::place::describe(&socket)
+                .ok()
+                .and_then(|fields| super::kitty_owner_of(&fields));
+            let _ = tx.send(owner);
+        });
+    rx
 }
 
 /// End the program the jar at `socket` holds, through the jar, and see the
