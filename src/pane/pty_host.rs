@@ -165,6 +165,8 @@ pub struct PtyHost {
     pub debug_dump: bool,
     /// Set by the reader once it has read anything the program wrote.
     wrote: Arc<AtomicBool>,
+    /// Set when the program's start has stalled, for the loop to say so.
+    start_stall: Arc<super::native_pty::StartStall>,
     /// MVU Phase 3c: runtime-swappable wake slot the reader thread
     /// re-loads each iteration. `None` for a `Pane` (its parser worker
     /// wakes via its own `Wake`); `Some` for a main-loop-drained capture/
@@ -189,41 +191,8 @@ pub struct DrainResult {
     pub newly_closed: bool,
 }
 
-/// MVU Phase 5 PR8: the digested outcome of a bounded exit reap
-/// ([`PtyHost::reap_exit`]). Carries the few facts the capture/task
-/// finalizers need to reproduce their exact status strings.
-#[derive(Debug)]
-pub enum ExitOutcome {
-    /// The child was reaped with a status. `code` is `exit_code()`;
-    /// `success` is `status.success()` (NOT `code == 0` — portable_pty
-    /// maps signal deaths to `success() == false`). Captures hardcode
-    /// `"exit 0"` on `success`.
-    Exited { code: u32, success: bool },
-    /// A signal killed the program: what that reads as
-    /// ([`super::ending::killed_words`]), never an exit code.
-    Killed(String),
-    /// `wait()` returned `Err` — only the task path renders this
-    /// (`"error: {msg}"` → `TaskStatus::Crashed`).
-    Errored(String),
-}
-
-/// MVU Phase 5 PR8: pure digest of a reaped child status into an
-/// [`ExitOutcome`] — split out of [`PtyHost::reap_exit`] so the code/
-/// success mapping is unit-testable without spawning a subprocess (the
-/// reap itself just supplies the `try_wait`-cached status or one
-/// `wait()`).
-fn digest_exit(reaped: std::io::Result<portable_pty::ExitStatus>, wrote: bool) -> ExitOutcome {
-    match reaped {
-        Ok(status) if let Some(signal) = super::ending::killed_by(&status) => {
-            ExitOutcome::Killed(super::ending::killed_words(signal, wrote))
-        }
-        Ok(status) => ExitOutcome::Exited {
-            code: status.exit_code(),
-            success: status.success(),
-        },
-        Err(e) => ExitOutcome::Errored(e.to_string()),
-    }
-}
+pub use super::ending::ExitOutcome;
+use super::ending::digest_exit;
 
 impl PtyHost {
     /// Spawn `spec.command` in a fresh pty of `spec.rows × spec.cols`.
@@ -265,9 +234,13 @@ impl PtyHost {
         };
         let mut host = Self::running(spawned, (spec.rows, spec.cols), spec.debug_dump);
         if spec.jar.is_none()
-            && let (Some(pid), Some(tty)) = (host.child.process_id(), host.master.tty_name())
+            && let Some(pid) = host.child.process_id()
         {
-            super::native_pty::watch_start(pid, tty, Arc::clone(&host.closed_atomic));
+            super::native_pty::watch_start(
+                pid,
+                Arc::clone(&host.closed_atomic),
+                Arc::clone(&host.start_stall),
+            );
         }
         host.launch_env = launch_env;
         if let Some(jar) = jar {
@@ -388,7 +361,25 @@ impl PtyHost {
             last_size: size,
             debug_dump,
             wrote,
+            start_stall: Arc::default(),
         }
+    }
+
+    /// Whether the program's start was found stalled since the last look
+    /// (`native_pty::watch_start`): its helper hadn't run.
+    pub fn take_start_stall(&self) -> bool {
+        self.start_stall.take()
+    }
+
+    /// Have `wake` called when the program's start is found stalled.
+    pub fn set_stall_wake(&self, wake: super::PaneWake) {
+        self.start_stall.set_wake(wake);
+    }
+
+    /// Test-only: as if the program's start had been found stalled.
+    #[cfg(test)]
+    pub fn mark_start_stalled_for_test(&self) {
+        self.start_stall.tell();
     }
 
     /// Whether anything the program wrote was read.
@@ -422,6 +413,7 @@ impl PtyHost {
     /// re-targets the already-running reader. The reader re-loads the slot
     /// per iteration, so this takes effect on the next chunk/EOF.
     pub fn set_wake(&self, w: Wake) {
+        self.set_stall_wake(Arc::clone(&w.fire));
         *self
             .wake
             .lock()

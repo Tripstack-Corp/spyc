@@ -34,7 +34,7 @@ mod kitty;
 mod launch;
 pub mod launch_env;
 mod native_pty;
-pub use native_pty::{PTY_CHILD, pin_running_image, pty_child};
+pub use native_pty::{PTY_CHILD, pin_running_image, pty_child, stall_words};
 pub mod pty_host;
 
 /// The engine `Pane` runs.
@@ -145,6 +145,7 @@ impl Pane {
     /// and consumes bytes into the (mutex-wrapped) parser. Main
     /// thread reads grid state via `with_screen` / `with_screen_mut`.
     pub fn adopt(mut host: PtyHost, parser: PaneEngine, wake: PaneWake) -> Self {
+        host.set_stall_wake(Arc::clone(&wake));
         let parser = Arc::new(Mutex::new(parser));
         let parser_gen = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
@@ -262,6 +263,17 @@ impl Pane {
     /// Whether anything the program wrote was read.
     pub fn wrote(&self) -> bool {
         self.host.wrote()
+    }
+
+    /// Whether the program's start was found stalled since the last look.
+    pub fn take_start_stall(&self) -> bool {
+        self.host.take_start_stall()
+    }
+
+    /// Test-only: as if the program's start had been found stalled.
+    #[cfg(test)]
+    pub fn mark_start_stalled_for_test(&self) {
+        self.host.mark_start_stalled_for_test();
     }
 
     /// Replaces the pre-v1.5 `pub exit_status` field.
