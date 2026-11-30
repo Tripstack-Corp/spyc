@@ -7,7 +7,7 @@
 # (AGENTS.md; RELEASE_ENGINEERING.md §8).
 #
 # Artifacts (RELEASE_ENGINEERING.md §9):
-#   spyc-<tag>-macos-universal.tar.gz   arm64 + x86_64 lipo
+#   spyc-<tag>-macos-aarch64.tar.gz      Apple Silicon only (Intel is not supported)
 #   spyc-<tag>-linux-x86_64.tar.gz      static, musl
 #   spyc-<tag>-linux-aarch64.tar.gz     static, musl
 #   SHA256SUMS                          checksums over all three tarballs
@@ -41,32 +41,32 @@ permissions:
 
 jobs:
   macos:
-    name: Build macOS universal
+    name: Build macOS (Apple Silicon)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain (auto from rust-toolchain.toml)
         run: rustc --version && cc --version
       - uses: Swatinem/rust-cache@v2
-      - name: Build universal binary
-        run: make release-macos-universal
-      # Both slices take the C library functions in vendor/LIBC_SYMBOLS from
+      - name: Build the arm64 binary
+        run: make release-macos
+      # The binary takes the C library functions in vendor/LIBC_SYMBOLS from
       # libSystem, none from the vendored archive (ARCHITECTURE.md,
       # vendored-libc-symbols).
       - name: Check the artifact's libSystem bindings
-        run: scripts/check-libsystem-binding.sh dist/spyc-macos-universal
+        run: scripts/check-libsystem-binding.sh dist/spyc-macos-aarch64
       # Each binary under its size budget before anything ships (#933).
       - name: Check the binaries' sizes
-        run: scripts/binary-size.sh spyc-macos-universal=dist/spyc-macos-universal spyc-jar-macos-universal=dist/spyc-jar-macos-universal
+        run: scripts/binary-size.sh spyc-macos-aarch64=dist/spyc-macos-aarch64 spyc-jar-macos-aarch64=dist/spyc-jar-macos-aarch64
       - name: Package tarball
         run: |
-          install -m 0755 dist/spyc-macos-universal spyc
-          install -m 0755 dist/spyc-jar-macos-universal spyc-jar
-          tar -czf "spyc-${GITHUB_REF_NAME}-macos-universal.tar.gz" spyc spyc-jar LICENSE README.md
+          install -m 0755 dist/spyc-macos-aarch64 spyc
+          install -m 0755 dist/spyc-jar-macos-aarch64 spyc-jar
+          tar -czf "spyc-${GITHUB_REF_NAME}-macos-aarch64.tar.gz" spyc spyc-jar LICENSE README.md
       - uses: actions/upload-artifact@v7
         with:
-          name: macos-universal
-          path: spyc-*-macos-universal.tar.gz
+          name: macos-aarch64
+          path: spyc-*-macos-aarch64.tar.gz
           if-no-files-found: error
 
   linux:

@@ -14,7 +14,6 @@ import unittest
 VENDOR = Path(__file__).resolve().parent.parent / "crates" / "spyc-vt-sys" / "vendor"
 TARGETS = [
     "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
     "x86_64-unknown-linux-gnu",
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",

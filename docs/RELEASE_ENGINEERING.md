@@ -317,11 +317,12 @@ build needs but the package leaves out (#426) fails there, and so does a
 dependency the registry can't resolve.
 
 The three package separately, which is what makes the vendored archives
-affordable: `spyc-vt-sys` measures **4.4 MiB** as a `.crate` (five archives,
-13.1 MiB unpacked), spyc's own 2.8 MiB and `spyc-jar`'s 73 KiB, so each is
+affordable: `spyc-vt-sys` measures **3.6 MiB** as a `.crate` (four
+archives — spyc no longer vendors `x86_64-apple-darwin` — 10.7 MiB
+unpacked), spyc's own 2.8 MiB and `spyc-jar`'s 73 KiB, so each is
 independently well inside crates.io's 10 MiB cap instead of sharing one
 budget. The figures are from an actual `cargo package` (`make package-check`,
-2026-11-25), not arithmetic — re-measure on a pin bump, since the archives are
+2026-11-30), not arithmetic — re-measure on a pin bump, since the archives are
 most of the first number.
 
 `spyc-vt-sys` is versioned independently of spyc and only moves when the pin or
@@ -375,7 +376,7 @@ are the source of truth — Actions *call them* so local and CI never drift.
 > `docs/archive/`). **`ci.yml`, `audit.yml`, and `release.yml` are implemented**
 > (the last with keyless signing, no secrets). The **Homebrew tap is live** —
 > `Tripstack-Corp/homebrew-tap` carries a `Formula/spyc.rb` that installs the
-> signed release tarballs (macOS universal + Linux x86_64/aarch64) and supports
+> signed release tarballs (macOS arm64 + Linux x86_64/aarch64) and supports
 > `--HEAD` source builds. **`apt.yml` is implemented** — it builds `.deb`
 > packages and publishes a signed apt repository to GitHub Pages (see below).
 > `snapshot.yml` (nightly cadence) remains to build.
@@ -415,7 +416,8 @@ are the source of truth — Actions *call them* so local and CI never drift.
 - **Trigger:** `push: tags: ['v*']`. Detect `-alpha`/`-beta`/`-rc` → mark GitHub
   Release as *pre-release*.
 - **Build matrix** (calls the existing Makefile targets):
-  - `macos-latest` → `make release-macos-universal` (arm64 + x86_64 lipo).
+  - `macos-latest` → `make release-macos` (arm64 only; spyc no longer builds
+    for Intel Macs).
   - `ubuntu-latest` → `make release-linux-x86` + `release-linux-arm` (musl
     static via `cargo-zigbuild`, already wired).
 - **Package:** `make dist` collects them into `dist/`; `make dist-checksums`
@@ -442,7 +444,7 @@ are the source of truth — Actions *call them* so local and CI never drift.
   than `make dist` / `make dist-checksums`, which build *all* platforms on one
   host); a final `publish` job downloads the artifacts, computes `SHA256SUMS`,
   and creates the release with `gh release create` (no third-party publish
-  action). Three platform tarballs ship (macOS universal counts once), each
+  action). Three platform tarballs ship, each
   holding `spyc` and `spyc-jar`, which the `.deb`s and the Homebrew formula
   install side by side (`scripts/test_release_ships_spyc_jar.py`). Signing
   is **keyless only** — build-provenance attestations + a cosign-signed
@@ -560,7 +562,7 @@ in `ci.yml`); the `apt-publish` environment holds `APT_GPG_PRIVATE_KEY` +
 
 | Platform | Target triple | Build | Artifact |
 |---|---|---|---|
-| macOS (Apple Silicon + Intel) | `aarch64`/`x86_64-apple-darwin` | universal lipo | `spyc-vN.M.P-macos-universal.tar.gz` |
+| macOS (Apple Silicon only) | `aarch64-apple-darwin` | native | `spyc-vN.M.P-macos-aarch64.tar.gz` |
 | Linux x86_64 | `x86_64-unknown-linux-musl` | static | `spyc-vN.M.P-linux-x86_64.tar.gz` |
 | Linux aarch64 | `aarch64-unknown-linux-musl` | static | `spyc-vN.M.P-linux-aarch64.tar.gz` |
 | Windows | — | via WSL (use the Linux build) | documented, not a native target |

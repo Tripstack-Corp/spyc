@@ -55,9 +55,9 @@ class BinarySizeBudget(unittest.TestCase):
         budgets = (ROOT / "scripts/binary-size-budgets").read_text(encoding="utf-8")
         named = {l.split()[0] for l in budgets.splitlines() if l.strip() and not l.startswith("#")}
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        checked = set(re.findall(r"\b(spyc(?:-jar)?-(?:macos-universal|linux-x86_64|linux-aarch64))=", release))
+        checked = set(re.findall(r"\b(spyc(?:-jar)?-(?:macos-aarch64|linux-x86_64|linux-aarch64))=", release))
         shipped = {f"{b}-{p}" for b in ("spyc", "spyc-jar")
-                   for p in ("macos-universal", "linux-x86_64", "linux-aarch64")}
+                   for p in ("macos-aarch64", "linux-x86_64", "linux-aarch64")}
         self.assertEqual(named, shipped, "a budget per shipped binary")
         self.assertEqual(checked, shipped, "release.yml checks every shipped binary")
 

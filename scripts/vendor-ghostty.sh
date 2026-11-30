@@ -99,12 +99,12 @@ normalize() { # <in.a> <out.a> <gnu|darwin>
     rm -rf "$tmp"
 }
 
-# Rust target : zig target. Five, not four — x86_64-unknown-linux-gnu is CI's
+# Rust target : zig target. Four, not three — x86_64-unknown-linux-gnu is CI's
 # test/lint host and is not a release artifact, but the gate cannot build the
-# crate without it.
+# crate without it. spyc no longer builds for Intel Macs, so there is no
+# x86_64-apple-darwin entry.
 TARGETS="
 aarch64-apple-darwin:aarch64-macos-none
-x86_64-apple-darwin:x86_64-macos-none
 x86_64-unknown-linux-gnu:x86_64-linux-gnu
 x86_64-unknown-linux-musl:x86_64-linux-musl
 aarch64-unknown-linux-musl:aarch64-linux-musl

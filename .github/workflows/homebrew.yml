@@ -2,11 +2,13 @@
 #
 # On any published GitHub Release (or manual dispatch) this reads the release's
 # SHA256SUMS and rewrites Tripstack-Corp/homebrew-tap's Formula/spyc.rb —
-# `version` plus the three per-artifact sha256s (macOS universal, linux
+# `version` plus the three per-artifact sha256s (macOS arm64, linux
 # x86_64, linux aarch64). The formula's URLs are `#{version}`-interpolated, so
 # nothing else changes, apart from the macOS requirement: the rewrite puts
-# `depends_on macos: :$MACOS_MIN` at the top of the `on_macos` block, replacing
-# any there, so the formula asks for the macOS the release was built for.
+# `depends_on macos: :$MACOS_MIN` and `depends_on arch: :arm64` at the top of
+# the `on_macos` block, replacing any there, and drops any `on_intel` block
+# under it — spyc ships no Intel macOS tarball, so an Intel Mac sees
+# Homebrew's own "required architecture" failure rather than a 404.
 # `MACOS_MIN` names `MACOSX_DEPLOYMENT_TARGET` from `.cargo/config.toml`, and
 # `scripts/test_homebrew_macos_floor.py` keeps the two together. It sits in
 # `on_macos` because Homebrew on Linux never satisfies a `depends_on macos:`.
@@ -91,7 +93,7 @@ jobs:
           V="${{ steps.ver.outputs.version }}"
           # SHA256SUMS lines are "<hash>  <filename>".
           sha() { awk -v f="$1" '$2==f {print $1}' SHA256SUMS; }
-          MAC=$(sha "spyc-v${V}-macos-universal.tar.gz")
+          MAC=$(sha "spyc-v${V}-macos-aarch64.tar.gz")
           LX=$(sha "spyc-v${V}-linux-x86_64.tar.gz")
           LA=$(sha "spyc-v${V}-linux-aarch64.tar.gz")
           if [ -z "$MAC" ] || [ -z "$LX" ] || [ -z "$LA" ]; then
@@ -99,16 +101,22 @@ jobs:
           fi
           f=tap/Formula/spyc.rb
           # Each sha256 is attributed to the artifact named by the url above it,
-          # so the formula's arch-block shape is free to change — macOS points
-          # both `on_arm` and `on_intel` at the one universal tarball, so its
-          # hash legitimately lands twice. awk writes to `out` so its stdout
-          # stays free for diagnostics; anything it can't attribute is fatal.
+          # so the formula's arch-block shape is free to change. The macOS block
+          # keeps no `on_intel` counterpart any more — spyc ships no Intel macOS
+          # tarball — so this strips one out if the tap still carries it, and
+          # `depends_on arch: :arm64` is what an Intel Mac sees instead. awk
+          # writes to `out` so its stdout stays free for diagnostics; anything
+          # it can't attribute is fatal.
           awk -v v="$V" -v m="$MAC" -v x="$LX" -v a="$LA" -v macos="$MACOS_MIN" -v out="$f.new" '
-            /^ *depends_on macos: /             { next }
-            /^  version "/                      { sub(/"[^"]*"/, "\"" v "\""); vseen = 1 }
-            /^ *bin\.install "spyc"$/           { sub(/"spyc"$/, "\"spyc\", \"spyc-jar\"") }
+            skip && /^    end$/                  { skip = 0; next }
+            skip                                 { next }
+            in_macos && /^    on_intel do$/      { skip = 1; next }
+            /^ *depends_on macos: /              { next }
+            /^ *depends_on arch: /               { next }
+            /^  version "/                       { sub(/"[^"]*"/, "\"" v "\""); vseen = 1 }
+            /^ *bin\.install "spyc"$/            { sub(/"spyc"$/, "\"spyc\", \"spyc-jar\"") }
             /^ *bin\.install "spyc", "spyc-jar"$/ { jseen = 1 }
-            /url ".*-macos-universal\.tar\.gz"/ { want = m; tag = "macos-universal" }
+            /url ".*-macos-aarch64\.tar\.gz"/   { want = m; tag = "macos-aarch64" }
             /url ".*-linux-x86_64\.tar\.gz"/    { want = x; tag = "linux-x86_64" }
             /url ".*-linux-aarch64\.tar\.gz"/   { want = a; tag = "linux-aarch64" }
             /sha256 "/ {
@@ -116,7 +124,8 @@ jobs:
               else { sub(/"[0-9a-f]+"/, "\"" want "\""); seen[tag] = 1; want = "" }
             }
             { print > out }
-            /^  on_macos do$/                   { print "    depends_on macos: :" macos > out; mseen = 1 }
+            /^  on_macos do$/                   { print "    depends_on macos: :" macos > out; print "    depends_on arch: :arm64" > out; mseen = 1; in_macos = 1 }
+            in_macos && /^  end$/                { in_macos = 0 }
             END {
               if (bad) exit 1
               if (!jseen) { print "no `bin.install \"spyc\"` line to install spyc-jar with"; exit 1 }
@@ -128,7 +137,7 @@ jobs:
             }
           ' "$f" || { rm -f "$f.new"; echo "formula layout unexpected — bailing"; exit 1; }
           mv "$f.new" "$f"
-          echo "--- updated formula ---"; grep -E 'version "|sha256 "|depends_on macos:|bin\.install' "$f"
+          echo "--- updated formula ---"; grep -E 'version "|sha256 "|depends_on macos:|depends_on arch:|bin\.install' "$f"
 
       - name: Commit + push to the tap
         run: |

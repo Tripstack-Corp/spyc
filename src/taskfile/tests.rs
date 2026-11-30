@@ -60,8 +60,8 @@ fn spycs_own_makefile_lists_its_targets_with_their_labels() {
         label(listed, "fuzz")
     );
     assert_eq!(
-        label(listed, "release-macos-universal"),
-        Some("macOS Universal binary (arm64 + x86_64)"),
+        label(listed, "release-macos"),
+        Some("macOS Apple Silicon tarball (aarch64 only; Intel is not supported)"),
         "a label after the prerequisites"
     );
     let defaults: Vec<&str> = listed

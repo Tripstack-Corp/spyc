@@ -18,10 +18,10 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 Minimum supported Rust version: **1.100**, the pinned toolchain's: both move together.
 
-Minimum macOS: **13.0** (Ventura), for both slices. `.cargo/config.toml` sets
-`MACOSX_DEPLOYMENT_TARGET` for every build from this checkout, since the
-vendored libghostty-vt objects are built for 13.0. Before this, the arm64
-slice declared 11.0 and the x86_64 slice 10.12 while containing 13.0 code.
+Minimum macOS: **13.0** (Ventura), Apple Silicon only — spyc no longer builds
+for Intel Macs. `.cargo/config.toml` sets `MACOSX_DEPLOYMENT_TARGET` for every
+build from this checkout, since the vendored libghostty-vt objects are built
+for 13.0.
 
 The repo pins an exact toolchain in `rust-toolchain.toml` (currently
 **1.100.0**), so rustup auto-installs and selects it on first build —
@@ -127,14 +127,14 @@ release artifacts locally — you need a cross-linker. spyc uses Zig via
 brew install zig
 cargo install --locked cargo-zigbuild --version 0.24.0   # 0.23 or later (#1154)
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-rustup target add x86_64-apple-darwin aarch64-apple-darwin
+rustup target add aarch64-apple-darwin
 ```
 
 Then use the Makefile targets:
 
 ```sh
 make dist                    # all platforms → dist/
-make release-macos-universal # macOS universal (arm64 + x86_64)
+make release-macos           # macOS Apple Silicon (aarch64 only)
 make release-linux-x86       # Linux x86_64 (static, musl)
 make release-linux-arm       # Linux aarch64 (static, musl)
 make dist-checksums          # SHA-256 over the dist/ artifacts
@@ -149,7 +149,7 @@ distro without a libc dependency.
 Each binary a release ships, `spyc` and `spyc-jar` for each platform, has a
 size budget in [`scripts/binary-size-budgets`](scripts/binary-size-budgets),
 in bytes. `make size-check` builds this machine's release binaries as the
-release does and holds each to its budget: on a Mac the universal pair, on
+release does and holds each to its budget: on a Mac the arm64 pair, on
 Linux the musl pair. `release.yml` checks all six before it publishes, and CI
 checks Linux x86_64 on `main` after each merge.
 

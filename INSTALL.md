@@ -6,9 +6,9 @@ Release tarball, no Rust toolchain required. To compile spyc yourself
 
 ## Platforms
 
-**macOS 13 (Ventura) or later** and **Linux**, on `x86_64` and `aarch64`.
-macOS ships as a universal binary; Linux binaries are static (musl), so they
-run on any distro regardless of its glibc.
+**macOS 13 (Ventura) or later on Apple Silicon (`aarch64`)** — Intel Macs are
+not supported — **and Linux**, on `x86_64` and `aarch64`. Linux binaries are
+static (musl), so they run on any distro regardless of its glibc.
 
 **Windows is supported through WSL**, not natively — run spyc inside a
 WSL2 distro and it behaves like any other Linux install. Native Windows
@@ -24,9 +24,11 @@ a cost the project is paying.
 brew install Tripstack-Corp/tap/spyc
 ```
 
-Installs the latest signed release for your platform (macOS universal,
-Linux x86_64 / aarch64) and upgrades with `brew upgrade spyc`. Homebrew
-works on Linux too (Linuxbrew), if you'd rather not use `apt`. To build
+Installs the latest signed release for your platform (macOS arm64,
+Linux x86_64 / aarch64) and upgrades with `brew upgrade spyc`. On an Intel
+Mac the formula refuses with Homebrew's own `arm64`-required message — spyc
+ships no Intel macOS build. Homebrew works on Linux too (Linuxbrew), if
+you'd rather not use `apt`. To build
 the tip of `main` from source through the tap instead:
 
 ```sh
@@ -60,7 +62,7 @@ pane tab's program in a `spyc-jar` it looks for beside itself.
 
 ```sh
 # pick the asset for your platform:
-#   spyc-<tag>-macos-universal.tar.gz   arm64 + x86_64
+#   spyc-<tag>-macos-aarch64.tar.gz     Apple Silicon only
 #   spyc-<tag>-linux-x86_64.tar.gz      static, musl
 #   spyc-<tag>-linux-aarch64.tar.gz     static, musl
 tar xzf spyc-<tag>-<platform>.tar.gz

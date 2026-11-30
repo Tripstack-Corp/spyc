@@ -767,7 +767,7 @@ A pin before `9899c07`, a ghostty that exports another C library function, or
 a recipe that skips the localization brings one back.
 `scripts/check-libsystem-binding.sh` checks a macOS binary against
 `vendor/LIBC_SYMBOLS`: `tests/libsystem_binding.rs` runs it on the test build,
-and the release workflow on both slices of the universal artifact before
+and the release workflow on the macOS tarball before
 upload. `scripts/check-linux-libc-binding.sh` checks a glibc Linux binary the
 same way, allowing only `compiler_builtins`' own copies, and
 `tests/libc_binding.rs` runs it on CI's test build. Neither check can apply to a
