@@ -20,6 +20,9 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 mod saved_sessions;
 use saved_sessions::saved_session_files;
 
+#[path = "../src/patience.rs"]
+mod patience;
+
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The queries spyc makes of its terminal, and what this one answers.
@@ -111,19 +114,22 @@ impl Shell {
         w.flush().unwrap();
     }
 
+    /// Wait until what it printed from `from` on satisfies `done`; a clock
+    /// never decides that it won't ([`patience`]).
     fn eventually(&self, what: &str, from: usize, done: impl Fn(&str) -> bool) {
-        let until = Instant::now() + WAIT;
-        while !done(&self.since(from)) {
-            if Instant::now() >= until {
+        patience::until_seen(
+            what,
+            Duration::from_millis(50),
+            || done(&self.since(from)),
+            || {
                 let seen = self.since(from);
                 let at = seen.len().saturating_sub(3000);
                 let at = (at..seen.len())
                     .find(|&i| seen.is_char_boundary(i))
                     .unwrap_or(0);
-                panic!("never: {what}; the terminal last showed:\n{}", &seen[at..]);
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+                format!("the terminal last showed:\n{}", &seen[at..])
+            },
+        );
     }
 }
 

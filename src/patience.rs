@@ -1,0 +1,86 @@
+//! A test's wait for a state, which a clock may bound but never decides (the
+//! owner's rule). A loaded machine slows what a test waits for; it doesn't
+//! make it wrong. So a wait polls its state, says so every
+//! [`SAY_EVERY`] it still waits, and fails only past [`HANG_GUARD`], whose
+//! message says it is a guard against a test that never ends, not a verdict.
+//!
+//! One file for every test crate: the library's tests reach it as
+//! `crate::patience`, and an integration test includes it with
+//! `#[path = "../src/patience.rs"] mod patience;`. `deadline_guard` keeps
+//! new fixed-deadline verdicts out of the tests.
+#![allow(
+    dead_code,
+    reason = "each test crate that includes this file uses only part of it"
+)]
+
+use std::time::{Duration, Instant};
+
+/// How long a wait for a state goes on before the test is taken for hung: a
+/// guard against a test that never ends, never a verdict that the state
+/// won't come.
+pub const HANG_GUARD: Duration = Duration::from_secs(120);
+
+/// How often a wait that goes on says so, on standard error.
+pub const SAY_EVERY: Duration = Duration::from_secs(10);
+
+/// One wait for a state: [`Patience::tick`] once each time round it.
+pub struct Patience {
+    what: String,
+    since: Instant,
+    said: Instant,
+    guard: Duration,
+}
+
+impl Patience {
+    /// A wait for `what`, guarded by [`HANG_GUARD`].
+    pub fn new(what: impl Into<String>) -> Self {
+        Self::guarded(what, HANG_GUARD)
+    }
+
+    /// A wait for `what` guarded by `guard`, for a test of the guard itself.
+    pub fn guarded(what: impl Into<String>, guard: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            what: what.into(),
+            since: now,
+            said: now,
+            guard,
+        }
+    }
+
+    /// Once each time round the wait. `seen` says what has been seen so far,
+    /// for the hang guard's message; it is called only then.
+    pub fn tick(&mut self, seen: impl FnOnce() -> String) {
+        let waited = self.since.elapsed();
+        assert!(
+            waited < self.guard,
+            "hang guard, not a verdict: still waiting for {} after {:?}; {}",
+            self.what,
+            self.guard,
+            seen()
+        );
+        if self.said.elapsed() >= SAY_EVERY {
+            self.said = Instant::now();
+            eprintln!("still waiting for {}, {} s in", self.what, waited.as_secs());
+        }
+    }
+}
+
+/// Poll `done` every `every` until it holds, through [`Patience`].
+pub fn until(what: &str, every: Duration, done: impl FnMut() -> bool) {
+    until_seen(what, every, done, String::new);
+}
+
+/// [`until`], with `seen` saying what was seen if the hang guard ends it.
+pub fn until_seen(
+    what: &str,
+    every: Duration,
+    mut done: impl FnMut() -> bool,
+    seen: impl Fn() -> String,
+) {
+    let mut patience = Patience::new(what);
+    while !done() {
+        patience.tick(&seen);
+        std::thread::sleep(every);
+    }
+}
