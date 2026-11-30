@@ -265,4 +265,39 @@ mod tests {
         mark.push(".shown");
         assert!(!Path::new(&mark).exists(), "its mark was left");
     }
+
+    /// #1427, refuter round 3 (D3): at most 64 records are set aside at one
+    /// socket; past that the oldest goes, never the newest, and the newest
+    /// says how many went, so the loss is told.
+    #[test]
+    #[ignore = "red until #1427 D3 (the oldest record set aside goes): chain/slice-p"]
+    fn past_64_records_set_aside_the_oldest_goes_and_the_newest_says_so() {
+        let dir = super::super::test_dir::TestDir::new("jas");
+        let place = place_in(dir.path());
+        let socket = place.socket("eeeeeeeeeeeeeeee");
+        let record = spyc_jar::record::path(&socket);
+        for k in 1..=65 {
+            std::fs::write(&record, format!("jar {k} failed\n")).unwrap();
+            assert!(super::super::place::set_record_aside(&socket).is_some());
+        }
+        let asides = super::super::place::aside_records(place.sockets());
+        assert_eq!(asides.len(), 64, "the bound: {asides:?}");
+        let texts: Vec<String> = asides
+            .iter()
+            .map(|p| std::fs::read_to_string(p).unwrap())
+            .collect();
+        let holding = |line: &str| texts.iter().filter(|t| t.contains(line)).count();
+        assert_eq!(holding("jar 1 failed\n"), 0, "the oldest went");
+        assert_eq!(holding("jar 64 failed\n"), 1, "a newer record went");
+        let newest: Vec<&String> = texts
+            .iter()
+            .filter(|t| t.contains("jar 65 failed\n"))
+            .collect();
+        assert_eq!(newest.len(), 1, "the newest is kept");
+        assert!(
+            newest[0].contains("1 older record"),
+            "the newest says how many went: {:?}",
+            newest[0]
+        );
+    }
 }
