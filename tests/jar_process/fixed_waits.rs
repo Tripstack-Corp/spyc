@@ -83,6 +83,7 @@ fn sources() -> Vec<Source> {
             "tests/jar_process/program_start.rs",
             include_str!("program_start.rs"),
         ),
+        whole("tests/jar_process/record.rs", include_str!("record.rs")),
         whole("tests/jar_process/timers.rs", include_str!("timers.rs")),
         whole("tests/jar_process/threads.rs", include_str!("threads.rs")),
         whole("tests/jar_process/upgrade.rs", include_str!("upgrade.rs")),

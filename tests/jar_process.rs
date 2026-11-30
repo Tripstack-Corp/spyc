@@ -1941,6 +1941,8 @@ mod output;
 mod describe;
 #[path = "jar_process/program_start.rs"]
 mod program_start;
+#[path = "jar_process/record.rs"]
+mod record;
 #[path = "jar_process/release.rs"]
 mod release;
 #[path = "jar_process/room.rs"]
