@@ -2176,3 +2176,133 @@ fn a_new_tab_command_expands_percent_from_the_tabs_directory() {
         );
     });
 }
+
+/// Set in a copy of the test binary that runs a start while spyc's pin is
+/// held back ([`crate::pane::hold_back_the_pin`]): the hold is the process's.
+const PIN_HELD_BACK: &str = "SPYC_TEST_PIN_HELD_BACK";
+
+/// Run `name` in a copy of the test binary with [`PIN_HELD_BACK`] set:
+/// what it printed.
+fn with_the_pin_held_back(name: &str) -> String {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("app::harness_tests::pane::{name}"),
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(PIN_HELD_BACK, "1")
+        .output()
+        .unwrap();
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// The app a held-back start runs in: this thread is its loop's, jars are
+/// off, and spyc's pin is held back as one being made again is.
+fn app_with_the_pin_held_back(dir: std::path::PathBuf) -> App {
+    let mut app = App::test_app(dir);
+    app.state.active_project_mut().config.pane.jars = false;
+    crate::pane::mark_loop_thread();
+    crate::pane::hold_back_the_pin();
+    app
+}
+
+/// Run by [`a_tab_waits_for_spycs_pin_off_the_loop`] in a process of its
+/// own: a tab starts while the pin is held back. Prints its label once its
+/// program ended, within 15 s, a bound that only bounds the wait.
+#[test]
+#[ignore = "run in a process of its own: it holds spyc's pin back"]
+fn a_tab_started_while_the_pin_is_held_back() {
+    if std::env::var_os(PIN_HELD_BACK).is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = app_with_the_pin_held_back(dir);
+        app.open_pane_tab("true");
+        let label = |app: &App| {
+            app.runtime
+                .project()
+                .pane_tabs
+                .as_ref()
+                .expect("tabs exist")
+                .active_info()
+                .label
+                .clone()
+        };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !label(&app).contains("[exited") && std::time::Instant::now() < until {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        println!("tab: {}; flash: {:?}", label(&app), app.flash_text());
+    });
+}
+
+/// A tab started while spyc's pin is being made again waits for it on a
+/// worker, then starts: it never fails for want of the pin.
+#[test]
+fn a_tab_waits_for_spycs_pin_off_the_loop() {
+    let said = with_the_pin_held_back("a_tab_started_while_the_pin_is_held_back");
+    assert!(
+        said.contains("[exited 0]") && !said.contains("start this again"),
+        "{said}"
+    );
+}
+
+/// Run by [`a_capture_waits_for_spycs_pin_off_the_loop`] in a process of
+/// its own: a `!` capture starts while the pin is held back. Prints whether
+/// its output reached its pager within 15 s, a bound that only bounds the
+/// wait.
+#[test]
+#[ignore = "run in a process of its own: it holds spyc's pin back"]
+fn a_capture_started_while_the_pin_is_held_back() {
+    if std::env::var_os(PIN_HELD_BACK).is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = app_with_the_pin_held_back(dir);
+        app.start_capture("echo pinned-capture-ran", "echo", "echo");
+        let ran = |app: &App| {
+            app.view.project().pager.as_ref().is_some_and(|view| {
+                view.lines.iter().any(|line| {
+                    line.spans
+                        .iter()
+                        .map(|s| s.content.as_ref())
+                        .collect::<String>()
+                        .contains("pinned-capture-ran")
+                })
+            })
+        };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !ran(&app) && std::time::Instant::now() < until {
+            app.apply_capture_starts();
+            app.drain_pending_capture();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        println!("capture ran: {}; flash: {:?}", ran(&app), app.flash_text());
+    });
+}
+
+/// A `!` capture started while spyc's pin is being made again waits for it
+/// on a worker, as a tab does, then runs: it never says to start it again.
+#[test]
+#[ignore = "red until fix/pty-capture-waits-on-pin-1334"]
+fn a_capture_waits_for_spycs_pin_off_the_loop() {
+    let said = with_the_pin_held_back("a_capture_started_while_the_pin_is_held_back");
+    assert!(
+        said.contains("capture ran: true") && !said.contains("start this again"),
+        "{said}"
+    );
+}
