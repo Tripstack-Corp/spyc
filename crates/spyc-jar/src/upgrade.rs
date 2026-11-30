@@ -661,10 +661,11 @@ pub fn hold_stdin() -> anyhow::Result<()> {
         let _ = pipe.write_all(&(blob.len() as u64).to_be_bytes());
         let _ = pipe.write_all(&blob);
     });
-    if started.is_err() {
+    let Ok(writer) = started else {
         std::process::exit(HOLDER_BUSY);
-    }
+    };
     (&sock).write_all(b"k").context("answer")?;
+    holder_fault(writer);
     let parent = rustix::process::getppid();
     let until = Instant::now() + HOLD_BACKSTOP;
     while rustix::process::getppid() == parent && Instant::now() < until {
@@ -918,3 +919,18 @@ fn fault(at: Fault) -> anyhow::Result<()> {
 const fn fault(_: Fault) -> anyhow::Result<()> {
     Ok(())
 }
+
+/// A debug build's holder stops itself, once the new image has the whole
+/// blob, when `SPYC_JAR_HOLDER_FAULT` is `stop`: a holder no `SIGTERM`
+/// ends. A release build has no such hook.
+#[cfg(debug_assertions)]
+fn holder_fault(writer: std::thread::JoinHandle<()>) {
+    if std::env::var("SPYC_JAR_HOLDER_FAULT").as_deref() == Ok("stop") {
+        let _ = writer.join();
+        let _ =
+            rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::STOP);
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn holder_fault(_: std::thread::JoinHandle<()>) {}
