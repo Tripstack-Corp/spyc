@@ -93,7 +93,7 @@ const START_NOTICE_AFTER: std::time::Duration = std::time::Duration::from_secs(1
 /// for a test that holds a program's start. A release build reads no
 /// environment for it.
 #[cfg(debug_assertions)]
-fn start_notice_after() -> std::time::Duration {
+pub(crate) fn start_notice_after() -> std::time::Duration {
     std::env::var("SPYC_JAR_START_NOTICE_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
@@ -101,7 +101,7 @@ fn start_notice_after() -> std::time::Duration {
 }
 
 #[cfg(not(debug_assertions))]
-const fn start_notice_after() -> std::time::Duration {
+pub(crate) const fn start_notice_after() -> std::time::Duration {
     START_NOTICE_AFTER
 }
 
@@ -121,65 +121,6 @@ pub fn start_notice(secs: u64, helper: &str) -> String {
         "\r\n[spyc] This program hasn't started after {secs} s: spyc's helper, which \
          starts it ({helper} …), hasn't run yet.{why} spyc keeps waiting for it.\r\n"
     )
-}
-
-/// Tell the tab, in its PTY, when the program started as `pid` on `master`'s
-/// PTY still hasn't started after [`START_NOTICE_AFTER`] (#1473). Its helper,
-/// `spyc-jar pty-child`, leads a session of its own before anything else, so
-/// a `pid` that leads none hasn't run a line of it: on macOS a new
-/// executable's first run can wait on the system's check of it, and anywhere a
-/// loaded machine can be slow to run it. The line goes
-/// to the PTY's slave, as the program's own output would, so every owner
-/// reads it in the log; nothing waits on it, and the jar waits on for the
-/// program. One wait, on no descriptor, then the thread ends.
-// SPYC-TRAP(jar-start-told-never-concluded): a slow start is reported, never
-// taken for a failed one; nothing ends the program or its tab on this clock.
-pub(crate) fn watch_start(master: &OwnedFd, pid: u32) {
-    let Some(slave) = ptsname(master, Vec::new())
-        .ok()
-        .and_then(|name| name.into_string().ok())
-        .map(std::path::PathBuf::from)
-    else {
-        return;
-    };
-    let _ = crate::threads::start("jar-start-watch", move || {
-        let after = start_notice_after();
-        let until = std::time::Instant::now() + after;
-        // A `poll` of no descriptor: the one timed wait, a bound.
-        loop {
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            let ts = rustix::event::Timespec {
-                tv_sec: i64::try_from(left.as_secs()).unwrap_or(i64::MAX),
-                tv_nsec: i64::from(left.subsec_nanos()),
-            };
-            let _ = rustix::event::poll(&mut [], Some(&ts));
-        }
-        let Some(p) = i32::try_from(pid)
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
-        else {
-            return;
-        };
-        let leads = rustix::process::getsid(Some(p)).map_or(true, |sid| sid == p);
-        if leads {
-            return;
-        }
-        // Found not started, the line not yet written.
-        crate::pause::at("start-checked");
-        if let Ok(mut tty) = std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(i32::try_from(rustix::fs::OFlags::NOCTTY.bits()).unwrap_or(0))
-            .open(&slave)
-        {
-            use std::io::Write as _;
-            let _ = tty.write_all(start_notice(after.as_secs(), "spyc-jar pty-child").as_bytes());
-        }
-        // Done with the start.
-        crate::pause::at("start-watched");
-    });
 }
 
 /// `spyc-jar pty-child -- PROGRAM [ARGS…]`, with the PTY's slave on standard
