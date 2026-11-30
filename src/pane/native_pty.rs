@@ -453,6 +453,17 @@ mod tests {
             .expect("a built spyc beside the test binary")
     }
 
+    /// The cache that the pin tests which start a tab through this build
+    /// share, beside the built spyc. A pin of the built spyc there keeps its
+    /// path from run to run, so macOS checks it once rather than in every
+    /// test. A test that removes pins or spoils the directory has its own.
+    fn shared_cache() -> PathBuf {
+        built_spyc()
+            .parent()
+            .expect("the built spyc is in a directory")
+            .join("pin-tests")
+    }
+
     /// Set in the copy of the test binary that runs [`started_beside_another_build`]
     /// or [`started_after_the_pin_went`]: the directory it works in.
     const SHARED: &str = "SPYC_TEST_PTY_PIN_SHARED";
@@ -517,7 +528,7 @@ mod tests {
             start_from_for_test(&exe, &runtime);
         } else {
             spyc_at(&exe);
-            start_from_for_test(&exe, &runtime);
+            start_from_for_test(&exe, &shared_cache());
             // An install puts another file in its place by rename.
             let other = install.join("spyc.new");
             std::fs::write(&other, "#!/bin/sh\necho not-this-spyc\nexit 2\n").unwrap();
@@ -529,49 +540,144 @@ mod tests {
     }
 
     /// Start a tab's `echo pinned-ok` and print what it said, or why it
-    /// didn't start. The program waits for a line before it ends, and gets
-    /// it once its own line is read, so it can't end before anything has read
-    /// what it wrote.
+    /// didn't start, with the evidence when it said nothing.
     fn start_a_tab() {
-        let (master, slave) = open(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
-        let argv = [
-            "/bin/sh".to_string(),
-            "-c".to_string(),
-            "echo pinned-ok; read line".to_string(),
-        ];
-        match spawn(&slave, Path::new("/"), &argv, &[]) {
-            Ok(mut child) => {
-                drop(slave);
-                let mut reader = master.try_clone_reader().unwrap();
-                let mut said = Vec::new();
-                let mut buf = [0_u8; 256];
-                while !String::from_utf8_lossy(&said).contains("pinned-ok\r\n") {
-                    match reader.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => said.extend_from_slice(&buf[..n]),
-                    }
+        match run_in_a_tab("echo pinned-ok", "pinned-ok\r\n") {
+            Ok(ran) => {
+                println!("program said: {:?}", ran.said);
+                if !ran.evidence.is_empty() {
+                    println!("{}", ran.evidence);
                 }
-                // The line the program waits for, then end of input. What it
-                // writes until it ends is read too: a session's leader ends
-                // only once its terminal's output has been read.
-                drop(master.take_writer().map(|mut w| w.write_all(b"\n")));
-                let _ = reader.read_to_end(&mut said);
-                let _ = child.wait();
-                println!("program said: {:?}", String::from_utf8_lossy(&said));
             }
             Err(e) => println!("start failed: {e:#}"),
         }
     }
 
+    /// What a program [`spawn`] started said, how it ended, and, when it
+    /// didn't say what it was asked to, the evidence of why.
+    struct Ran {
+        said: String,
+        status: Option<std::process::ExitStatus>,
+        evidence: String,
+    }
+
+    /// How long a program's start may take before the evidence of a stall is
+    /// taken: the helper's stack.
+    const STALL_EVIDENCE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+    /// How long a program's start may take before the test ends it.
+    const STALL_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// Start `/bin/sh -c "<command>; read line"` on a PTY of its own and read
+    /// until it has said `until` (then give it its line and end of input,
+    /// and read to the end: a session's leader ends only once its terminal's
+    /// output is read), or ended. A program that hasn't said it by
+    /// [`STALL_EVIDENCE_AFTER`] has its helper's stack taken (`sample`) while
+    /// the helper hasn't run, which shows where it stands; one that still
+    /// hasn't by [`STALL_BOUND`] is killed. When it didn't say it, the
+    /// evidence also has what syspolicyd, amfid and the kernel logged from
+    /// its start on.
+    fn run_in_a_tab(command: &str, until: &str) -> anyhow::Result<Ran> {
+        let (master, slave) = open(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })?;
+        let argv = [
+            "/bin/sh".to_string(),
+            "-c".to_string(),
+            format!("{command}; read line"),
+        ];
+        let since = std::time::SystemTime::now();
+        let mut child = spawn(&slave, Path::new("/"), &argv, &[])?;
+        drop(slave);
+        let pid = child.id();
+        let (done, watched) = std::sync::mpsc::channel::<()>();
+        let watchdog = std::thread::spawn(move || watch_the_start(pid, &watched));
+        let mut reader = master.try_clone_reader()?;
+        let mut said = Vec::new();
+        let mut buf = [0_u8; 256];
+        while !String::from_utf8_lossy(&said).contains(until) {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => said.extend_from_slice(&buf[..n]),
+            }
+        }
+        let _ = done.send(());
+        drop(master.take_writer().map(|mut w| w.write_all(b"\n")));
+        let _ = reader.read_to_end(&mut said);
+        let status = child.wait().ok();
+        let mut evidence = watchdog.join().unwrap_or_default();
+        let said = String::from_utf8_lossy(&said).into_owned();
+        if !said.contains(until) {
+            evidence.push_str(&security_log(since));
+        }
+        Ok(Ran {
+            said,
+            status,
+            evidence,
+        })
+    }
+
+    /// [`run_in_a_tab`]'s watchdog: the helper's stack when the start
+    /// stalls, and the kill at [`STALL_BOUND`].
+    fn watch_the_start(pid: u32, done: &std::sync::mpsc::Receiver<()>) -> String {
+        use std::fmt::Write as _;
+        if done.recv_timeout(STALL_EVIDENCE_AFTER).is_ok() {
+            return String::new();
+        }
+        let raw = i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw);
+        let leads = raw.and_then(|p| rustix::process::getsid(Some(p)).ok()) == raw;
+        let mut evidence = format!(
+            "after {STALL_EVIDENCE_AFTER:?}, pid {pid} {} a session of its own (its helper {} run)\n",
+            if leads { "leads" } else { "doesn't lead" },
+            if leads { "has" } else { "hasn't" },
+        );
+        evidence.push_str(&shell(&format!(
+            "sample {pid} 1 2>&1 | grep -E '^ +[0-9]+ ' | head -12"
+        )));
+        if done
+            .recv_timeout(STALL_BOUND.saturating_sub(STALL_EVIDENCE_AFTER))
+            .is_err()
+            && let Some(p) = raw
+        {
+            let _ = writeln!(evidence, "no line by {STALL_BOUND:?}: pid {pid} killed");
+            let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+        }
+        evidence
+    }
+
+    /// What syspolicyd, amfid, XProtect and the kernel's code signing logged
+    /// since `since`.
+    fn security_log(since: std::time::SystemTime) -> String {
+        let secs = since
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs().saturating_sub(2));
+        shell(&format!(
+            "log show --style compact --start \"$(date -r {secs} '+%Y-%m-%d %H:%M:%S')\" \
+             --predicate 'process == \"syspolicyd\" OR process == \"amfid\" OR process CONTAINS \"XProtect\" \
+             OR (process == \"kernel\" AND (eventMessage CONTAINS[c] \"code sign\" OR eventMessage CONTAINS[c] \"AMFI\"))' \
+             2>&1 | tail -40"
+        ))
+    }
+
+    /// What `script` printed, run by `/bin/sh`.
+    fn shell(script: &str) -> String {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", script])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_or_else(
+                |e| format!("{script}: {e}\n"),
+                |out| String::from_utf8_lossy(&out.stdout).into_owned(),
+            )
+    }
+
     /// Run by [`a_tab_never_starts_through_another_build_of_this_version`]
     /// in a process of its own: spyc "starts" from `SHARED/how`, pinning
-    /// in `SHARED/pins`, and a tab's program starts.
+    /// in [`shared_cache`], and a tab's program starts.
     #[test]
     #[ignore = "run in a process of its own: it sets where spyc started from"]
     fn started_beside_another_build() {
@@ -580,7 +686,7 @@ mod tests {
             return;
         };
         let shared = PathBuf::from(shared);
-        start_from_for_test(&shared.join(how), &shared.join("pins"));
+        start_from_for_test(&shared.join(how), &shared_cache());
         start_a_tab();
     }
 
@@ -716,28 +822,13 @@ mod tests {
     /// open `/dev/tty`, and its group is the terminal's foreground group.
     #[test]
     fn a_program_started_here_has_the_pty_as_its_terminal() {
-        let (master, slave) = open(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
-        let argv = [
-            "/bin/sh".to_string(),
-            "-c".to_string(),
-            "exec 3</dev/tty && echo has-a-terminal".to_string(),
-        ];
-        let mut child = spawn(&slave, Path::new("/"), &argv, &[]).unwrap();
-        drop(slave);
-        let mut reader = master.try_clone_reader().unwrap();
-        let mut said = Vec::new();
-        reader.read_to_end(&mut said).unwrap();
-        let status = child.wait().unwrap();
-        let said = String::from_utf8_lossy(&said);
+        let ran = run_in_a_tab("exec 3</dev/tty && echo has-a-terminal", "has-a-terminal").unwrap();
         assert!(
-            status.success() && said.contains("has-a-terminal"),
-            "{status}: {said:?}"
+            ran.status.is_some_and(|s| s.success()) && ran.said.contains("has-a-terminal"),
+            "{:?}: {:?}\n{}",
+            ran.status,
+            ran.said,
+            ran.evidence
         );
     }
 
