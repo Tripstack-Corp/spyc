@@ -168,6 +168,9 @@ impl App {
                 .flash_info(format!("detach: {name}'s jar is starting"));
             return;
         }
+        if self.refused_mid_handover() {
+            return;
+        }
         // H6: the spyc installed restores the session, so it must read it:
         // asked before anything is saved or let go.
         if let Some(at) = BinaryStamp::installed() {
@@ -314,9 +317,30 @@ impl App {
         handover_fault::reached(Point::DetachKept);
     }
 
+    /// Whether a handover is under way (the session's own jar starting, or
+    /// the session saved and let go), which nothing may change: said, and
+    /// `true`. Every detach and upgrade asks it, typed or run when the
+    /// installed spyc answers, so neither moves what a saved session holds.
+    pub(super) fn refused_mid_handover(&mut self) -> bool {
+        if self.runtime.handover_starting {
+            self.state
+                .flash_info("detach: the session's own jar is starting");
+            return true;
+        }
+        if self.runtime.released || self.runtime.handover.is_some() {
+            self.state
+                .flash_info("detach: the session has been handed over");
+            return true;
+        }
+        false
+    }
+
     /// `:upgrade`, with the loop: only to a binary installed since spyc
     /// started, in place in spyc's own jar, else by `^d`'s handover.
     fn upgrade(&mut self) {
+        if self.refused_mid_handover() {
+            return;
+        }
         let (newer, now) = self.newer_install();
         if !newer {
             let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));

@@ -33,6 +33,10 @@ impl App {
     /// answer that lands later moves that one, wherever the user is.
     pub(in crate::app) fn detach_tab_pane(&mut self, pane: &str) {
         let _step = crate::handover_fault::step();
+        // Typed or waiting on the installed spyc, the same checks.
+        if self.refused_mid_handover() {
+            return;
+        }
         let index = self
             .runtime
             .project()
