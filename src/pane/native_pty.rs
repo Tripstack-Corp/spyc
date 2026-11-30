@@ -218,6 +218,44 @@ pub(super) fn spawn(
     cmd.spawn().with_context(|| format!("start {program}"))
 }
 
+/// A program [`spawn`] started, as a pane's `Child`. Its end reads as its
+/// exit code, or as `signal N` for the signal that killed it, as a jar
+/// reports one: portable-pty's own conversion gives `strsignal`'s text and
+/// an exit code of 1, which a tab then showed as `exited 1`.
+#[derive(Debug)]
+pub(super) struct Program(pub(super) std::process::Child);
+
+/// `status` as a pane's `ExitStatus`, a signal as `signal N`.
+fn end_of(status: std::process::ExitStatus) -> portable_pty::ExitStatus {
+    use std::os::unix::process::ExitStatusExt;
+    match (status.code(), status.signal()) {
+        (Some(code), _) => portable_pty::ExitStatus::with_exit_code(code.unsigned_abs()),
+        (None, Some(signal)) => portable_pty::ExitStatus::with_signal(&format!("signal {signal}")),
+        (None, None) => portable_pty::ExitStatus::with_exit_code(1),
+    }
+}
+
+impl portable_pty::ChildKiller for Program {
+    fn kill(&mut self) -> io::Result<()> {
+        portable_pty::ChildKiller::kill(&mut self.0)
+    }
+    fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
+        portable_pty::ChildKiller::clone_killer(&self.0)
+    }
+}
+
+impl portable_pty::Child for Program {
+    fn try_wait(&mut self) -> io::Result<Option<portable_pty::ExitStatus>> {
+        Ok(self.0.try_wait()?.map(end_of))
+    }
+    fn wait(&mut self) -> io::Result<portable_pty::ExitStatus> {
+        self.0.wait().map(end_of)
+    }
+    fn process_id(&self) -> Option<u32> {
+        Some(self.0.id())
+    }
+}
+
 /// Where `exe` is, as portable-pty found it: a path with a directory part
 /// as it stands, relative to `dir` when it starts `./` or `../`, and a bare
 /// name on `path`, each of whose relative entries is relative to `dir`.

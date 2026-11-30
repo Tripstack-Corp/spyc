@@ -28,6 +28,7 @@ pub use widget::{PaneWidget, cell_style};
 
 // Shared pty kernel that `Pane`, `PendingCapture` and `BackgroundTask`
 // all wrap.
+pub mod ending;
 pub mod jar;
 mod kitty;
 mod launch;
@@ -261,6 +262,11 @@ impl Pane {
     }
 
     /// Exit status captured from the reaped child, if available.
+    /// Whether anything the program wrote was read.
+    pub fn wrote(&self) -> bool {
+        self.host.wrote()
+    }
+
     /// Replaces the pre-v1.5 `pub exit_status` field.
     pub const fn exit_status(&self) -> Option<&portable_pty::ExitStatus> {
         self.host.exit_status.as_ref()
