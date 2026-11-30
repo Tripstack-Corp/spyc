@@ -347,6 +347,8 @@ pub(super) enum Sent {
 /// lock, which no file-system read is made under (review finding B8).
 pub(super) fn deliver_for(shared: &Shared, id: u64, signal: i32) -> Sent {
     let exited = shared.lock().exit.is_some();
+    // Looked at the exit, the state's lock not yet taken again.
+    crate::pause::at("signal-looked");
     let left = exited.then(|| leftover_groups(shared));
     let st = shared.lock();
     if st.owner != Some(id) {
