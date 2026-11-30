@@ -1329,6 +1329,17 @@ setting alike: nothing decides what a build does by its version
   file, not its name, and a client meanwhile finds no file, which says
   nothing. A debug build's pause point `lock-remade` lets
   `a_lock_file_made_again_is_never_seen_unlocked` read it there.
+<!-- SPYC-TRAP: jar-accepts-with-room -->
+- **A jar accepts only with a descriptor to spare** (issue #1338, slice T's
+  diagnosis). At its descriptors' limit, macOS's `accept` takes the queued
+  connection and closes it, so a jar full of connections turned the next
+  client away with end-of-file, a token holder among them; Linux leaves the
+  connection queued. The jar holds one descriptor in reserve (`/dev/null`,
+  `jar::Room`), gives it up just before each `accept`, and opens it again
+  after; with none to give up it takes nothing, and the connection waits in
+  the queue on both platforms until one frees. The held mode accepts the
+  same way. `a_connection_the_jar_has_no_room_for_waits_its_turn` holds a
+  full jar at its debug pause point `accept-full`.
 - **Every jar starts from spyc's store of jar binaries** (decision L,
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied
