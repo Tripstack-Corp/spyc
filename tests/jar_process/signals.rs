@@ -46,7 +46,6 @@ fn a_signal_sent_before_the_program_has_its_own_group_reaches_it() {
 /// (`signal-looked`) while the program ends; let go, the signal must be
 /// refused as for an ended program, and sent nowhere.
 #[test]
-#[ignore = "red until a signal looks at the exit under the lock (fix/jar-signal-after-exit-1474)"]
 fn a_signal_for_a_program_that_ended_meanwhile_goes_nowhere() {
     use spyc_jar::proto::reason;
     let marks = tempfile::tempdir().expect("tempdir");

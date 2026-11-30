@@ -355,6 +355,9 @@ pub(super) fn deliver_for(shared: &Shared, id: u64, signal: i32) -> Sent {
         return Sent::NotOwner;
     }
     let sent = match left {
+        // The program ended after the look: what it left wasn't read, and its
+        // pid may be another process's by now, so nothing is sent.
+        None if st.exit.is_some() => Sent::NoneLeft,
         Some(groups) if st.exit.is_some() => match JarSignal::from_wire(signal).map(as_signal) {
             Some(sig) if !groups.is_empty() => {
                 for group in &groups {
