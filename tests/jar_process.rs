@@ -2035,6 +2035,26 @@ fn connect_within(jar: &Jar, role: Role, token: &[u8], wait: Duration) -> anyhow
     Client::connect(&jar.socket, role, wait, token).map(|(c, _)| c)
 }
 
+/// Connect as `role` with `token`, the jar's answer (its welcome or its
+/// refusal) waited for while its socket is there: a loaded machine can take
+/// longer than `WAIT` to answer, and silence is neither. Every `WAIT` it is
+/// still waited for, it says so; past `HANG_GUARD` a test is taken for hung.
+fn answered(jar: &Jar, role: Role, token: &[u8]) -> anyhow::Result<Client> {
+    let since = Instant::now();
+    let mut said = since;
+    let waiting = || {
+        if said.elapsed() >= WAIT {
+            said = Instant::now();
+            eprintln!(
+                "still waiting for the jar's answer, {} s in",
+                since.elapsed().as_secs()
+            );
+        }
+        jar.socket.exists() && since.elapsed() < HANG_GUARD
+    };
+    Client::connect_while(&jar.socket, role, WAIT, token, waiting).map(|(c, _)| c)
+}
+
 /// Ask on `client` for an upgrade to a copy of the jar's binary, and return
 /// the new build, or how the jar refused. Call it once a test: the copy is
 /// running afterwards.
