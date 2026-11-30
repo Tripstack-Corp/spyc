@@ -157,7 +157,6 @@ fn a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for() {
 /// isn't about it. The program's start is held (`program-spawn`) for 12 s,
 /// past the 10 s the harness once gave the welcome.
 #[test]
-#[ignore = "red until #1473 (test/jar-welcome-while-alive-1473)"]
 fn a_first_owner_is_welcomed_however_long_the_programs_start_takes() {
     let pause = Pause::new(&["program-spawn"]);
     let mut jar = Jar::spawn(None, &pause.env(), Some(30_000), &[], &["/bin/cat"]);
