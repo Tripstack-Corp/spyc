@@ -6,6 +6,9 @@
 /// Where the jar's answer lands. Closed with nothing sent: no answer.
 pub type KittyOwnerAnswer = std::sync::mpsc::Receiver<Option<u32>>;
 
+/// The pane's wake, for the thread that asks its jar about the kitty flags.
+pub type KittyWake = std::sync::Arc<std::sync::OnceLock<crate::pane::PaneWake>>;
+
 /// The group `fields`, a jar's description, names as the kitty keyboard
 /// flags' owner.
 pub(super) fn kitty_owner_of(fields: &[(String, String)]) -> Option<u32> {

@@ -711,7 +711,6 @@ mod kitty_answer_tests {
     /// front that pushed the flags as `CSI 13;2u`, not as a plain Enter that
     /// would submit its prompt.
     #[test]
-    #[ignore = "red until keys typed while the jar's kitty answer is awaited are held for it"]
     fn shift_enter_typed_while_the_answer_is_awaited_reaches_the_agent_by_its_flags() {
         let agent = own_group();
         let (jar, mut pane, answer) = awaiting(agent);

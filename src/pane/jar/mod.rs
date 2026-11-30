@@ -100,7 +100,7 @@ use std::path::PathBuf;
 
 pub use crate::state::sessions::JarProcess;
 use attach::TAKEOVER_WAIT;
-pub use kitty_owner::KittyOwnerAnswer;
+pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{Lost, Watch};
 pub use place::Place;
 use session::LINK_WAIT;
@@ -403,6 +403,8 @@ pub struct Adoption {
     /// The jar's answer to who turned the kitty keyboard flags on, asked off
     /// the take-back (`kitty_owner.rs`).
     pub kitty_owner: KittyOwnerAnswer,
+    /// Wakes the loop once that answer has come: set when the pane is built.
+    pub kitty_wake: KittyWake,
 }
 
 /// A tab's stand-ins while its jar starts or is taken back: `note` on its
