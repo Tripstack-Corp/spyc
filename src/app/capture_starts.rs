@@ -50,8 +50,9 @@ impl App {
         }
         if !jars {
             let (cmd, dir) = (cmd.to_string(), dir.to_path_buf());
-            let (host, id) = self.start_on_worker(None, move || {
+            let (host, id) = self.start_on_worker(None, move |alive| {
                 crate::pane::ensure_pinned()?;
+                super::landing::still_wanted(alive)?;
                 spawn_capture(&cmd, &dir, None, &env)
             })?;
             return Ok((host, Some(id)));
@@ -59,7 +60,7 @@ impl App {
         let (cmd, dir) = (cmd.to_string(), dir.to_path_buf());
         let place = self.runtime.jar_place.clone();
         let (host, id) =
-            self.start_on_worker(None, move || start_in_jar(&cmd, &dir, place, &env))?;
+            self.start_on_worker(None, move |_| start_in_jar(&cmd, &dir, place, &env))?;
         Ok((host, Some(id)))
     }
 
@@ -79,7 +80,7 @@ impl App {
         let socket = socket.to_path_buf();
         let place = self.runtime.jar_place.clone();
         let record = Some(socket.clone());
-        self.start_on_worker(record, move || retake_jar(socket, place, from))
+        self.start_on_worker(record, move |_| retake_jar(socket, place, from))
     }
 
     /// Take back the jar `host` drove, which ended this spyc's lease with its
@@ -112,10 +113,11 @@ impl App {
     fn start_on_worker(
         &mut self,
         socket: Option<std::path::PathBuf>,
-        start: impl FnOnce() -> anyhow::Result<PtyHost> + Send + 'static,
+        start: impl FnOnce(&std::sync::Weak<()>) -> anyhow::Result<PtyHost> + Send + 'static,
     ) -> anyhow::Result<(PtyHost, u64)> {
         let size = capture_size();
-        let stand_in = PtyHost::around_jar(jar::starting("", socket.as_deref(), size), size)?;
+        let mut stand_in = PtyHost::around_jar(jar::starting("", socket.as_deref(), size), size)?;
+        let alive = super::landing::keep_alive(&mut stand_in);
         self.runtime.capture_start_seq += 1;
         let id = self.runtime.capture_start_seq;
         let results = self
@@ -127,7 +129,7 @@ impl App {
             results,
             move || CaptureStart {
                 id,
-                host: start(),
+                host: start(&alive),
                 socket,
             },
             move |panic| CaptureStart {
