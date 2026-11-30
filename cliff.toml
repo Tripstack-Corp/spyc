@@ -83,6 +83,11 @@ commit_preprocessors = [
   # line and the double-click feature was invisible. Retyped here to name it;
   # the durable fix is one PR per type, which CONTRIBUTING.md now says.
   { pattern = '^fix\(graveyard\): make the size warning actionable, the purge work, and the status-line copy stable', replace = "fix(graveyard): point the size warning at `:graveyard`, purge to trash without Finder automation, and stop the chrome copy echo rewriting its own row — plus double-click a chrome row to copy the whole line" },
+
+  # #1504's squash subject is gh's stderr hint ("hint: if you need to wait for
+  # this pull request…"), captured by a merge script instead of the PR's title.
+  # Retyped to the PR's title so it files under test(jar).
+  { pattern = '(?s)^hint: if you need to wait for this pull request.*?/pull/1504 .*', replace = "test(jar): red case for a new image held up by its holder" },
 ]
 
 commit_parsers = [
