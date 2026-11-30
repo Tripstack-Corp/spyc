@@ -33,8 +33,11 @@ const END_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl App {
     /// The host a capture of `cmd` in `dir` starts on, and the id of its
-    /// jar's start when one is under way: with jars on, a stand-in while a
-    /// worker starts its jar; otherwise its program on a PTY of spyc's.
+    /// start when one is under way on a worker: with jars on, a stand-in
+    /// while a worker starts its jar; otherwise its program on a PTY of
+    /// spyc's, at once, or, while spyc's pin is being made again (which is
+    /// never done on the loop), a stand-in while a worker makes the pin and
+    /// then starts it.
     pub(super) fn capture_host(
         &mut self,
         cmd: &str,
@@ -42,8 +45,16 @@ impl App {
     ) -> anyhow::Result<(PtyHost, Option<u64>)> {
         let jars = self.state.active_project().config.pane.jars && !self.runtime.jarless.chosen;
         let env = self.state.active_project().env.pairs();
-        if !jars {
+        if !jars && crate::pane::pin_ready() {
             return Ok((spawn_capture(cmd, dir, None, &env)?, None));
+        }
+        if !jars {
+            let (cmd, dir) = (cmd.to_string(), dir.to_path_buf());
+            let (host, id) = self.start_on_worker(None, move || {
+                crate::pane::ensure_pinned()?;
+                spawn_capture(&cmd, &dir, None, &env)
+            })?;
+            return Ok((host, Some(id)));
         }
         let (cmd, dir) = (cmd.to_string(), dir.to_path_buf());
         let place = self.runtime.jar_place.clone();
