@@ -1013,6 +1013,71 @@ mod tests {
         println!("the tab said: {said:?}");
     }
 
+    /// Run by [`a_stalled_starts_notice_stays_out_of_its_output`] in a
+    /// process of its own: spyc "starts" from a file that never gets as far
+    /// as leading a session, and ends 6 s later; the program's output is
+    /// read to its end and printed.
+    #[test]
+    #[ignore = "run in a process of its own: it sets where spyc started from"]
+    fn started_through_a_helper_that_stalls_then_ends() {
+        use crate::pane::pty_host::{PtyEvent, PtyHost, PtySpec};
+        let Some(shared) = std::env::var_os(SHARED) else {
+            return;
+        };
+        let shared = PathBuf::from(shared);
+        let exe = shared.join("stalls");
+        std::fs::write(&exe, "#!/bin/sh\nexec sleep 6\n").unwrap();
+        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        start_from_for_test(&exe, &shared.join("pins"));
+        let mut host = PtyHost::spawn(PtySpec {
+            command: "echo started",
+            rows: 24,
+            cols: 80,
+            cwd: Path::new("/"),
+            env: &[],
+            project_env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: None,
+            record: None,
+            record_process: None,
+        })
+        .unwrap();
+        let events = host.event_rx.take().unwrap();
+        let mut said = String::new();
+        // 30 s only bounds the wait: the stand-in ends at 6 s.
+        while let Ok(PtyEvent::Bytes(bytes)) =
+            events.recv_timeout(std::time::Duration::from_secs(30))
+        {
+            said.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        host.shutdown(std::time::Duration::from_millis(500));
+        println!("the program's output: {said:?}");
+    }
+
+    /// Refuter round 5, F1: what spyc says of a stalled start is spyc's,
+    /// not the program's: none of it lands in the program's output (a
+    /// capture's or a task's), which would also count as the program having
+    /// written something.
+    #[test]
+    #[ignore = "red until fix/pty-stall-notice-chrome-1334"]
+    fn a_stalled_starts_notice_stays_out_of_its_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (passed, said) = in_a_process_sharing(
+            "started_through_a_helper_that_stalls_then_ends",
+            "stalls",
+            Some(tmp.path()),
+        );
+        assert!(
+            passed && said.contains("the program's output:") && !said.contains("hasn't started"),
+            "{said}"
+        );
+    }
+
     /// A tab whose program's start stalls before spyc's helper runs (macOS
     /// holding the exec at its first instruction, say) says so, and why,
     /// rather than sitting blank.
