@@ -398,6 +398,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/pane/native_pty.rs",
+        "not_while_held_back",
+        false,
+        "a test hook's held-back pin, made off the loop: spyc's pin, in its cache",
+    ),
+    (
+        "src/pane/native_pty.rs",
         "pin_running_image",
         false,
         "makes spyc's pin at its start: a copy of its own image, in its cache",
