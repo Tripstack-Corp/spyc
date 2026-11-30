@@ -990,11 +990,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/native_pty/pin.rs",
-        "link",
-        "spyc's pin: a hard link to its own image, in its cache",
-    ),
-    (
-        "src/pane/native_pty/pin.rs",
         "copy",
         "spyc's pin: a read-only copy of its own image, in its cache",
     ),
