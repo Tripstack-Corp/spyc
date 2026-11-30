@@ -4,16 +4,21 @@
 //!
 //! As it starts, spyc opens its own file and holds a shared `flock` on it.
 //! That file is the image, by `(dev, ino)`, unless an install replaced it in
-//! the moment between `exec` and the open. The pin is a hard link to that
-//! inode in the cache (`$XDG_CACHE_HOME`, else `~/.cache`, then `spyc/self`),
-//! a directory only this user can write, outside `$TMPDIR`, whose old files
-//! macOS removes. Where no link can be made (the cache on another volume, or
-//! the file replaced already) it is a copy, read from the open image. Nothing
-//! is run to check either: a link is the image by `(dev, ino)` and a copy by
-//! its bytes, which tells apart two builds of one commit.
+//! the moment between `exec` and the open. The pin is a copy of it, read
+//! from the open image, in the cache (`$XDG_CACHE_HOME`, else `~/.cache`,
+//! then `spyc/self`), a directory only this user can write, outside
+//! `$TMPDIR`, whose old files macOS removes. A copy is a file of its own
+//! with one name. A hard link to the image was its first form: it shared
+//! the binary's inode with names an install or a cleaner removes, and on
+//! one Mac syspolicyd killed a start through one ("Malware rejection",
+//! unable to read the file at the path it had for it). The copy is made
+//! read-only and synced before anything runs it. Nothing is run to check
+//! it: it is the image by its bytes, which tells apart two builds of one
+//! commit. Its first run pays the system's first-run check, which a stalled
+//! start's notice covers.
 //!
-//! Every spyc holds a shared lock on its pin while it runs (a link's is the
-//! image's own), where the file system has `flock`, and each pin sweeps the
+//! Every spyc holds a shared lock on its pin while it runs, where the file
+//! system has `flock`, and each pin sweeps the
 //! entries no spyc holds: it takes an entry's exclusive lock without waiting
 //! and unlinks it while holding that.
 //! A spyc that finds an entry to reuse takes its shared lock, which waits out
@@ -92,15 +97,6 @@ impl Pinned {
     }
 }
 
-/// How a pin is made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum How {
-    /// A hard link: the image's own inode, which outlives a replaced file.
-    Link,
-    /// A copy of the image's bytes.
-    Copy,
-}
-
 /// The directory spyc pins in, from the environment `var` reads:
 /// `$XDG_CACHE_HOME`, else `$HOME/.cache`, then `spyc/self`. A relative
 /// value is ignored, as the XDG specification has it.
@@ -111,33 +107,24 @@ pub(super) fn dir(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
         .map(|cache| cache.join("spyc").join("self"))
 }
 
-/// Pin `image` in `dir`, a hard link where one can be made, else a copy,
-/// then sweep the entries no spyc holds.
+/// Pin `image` in `dir`, a copy, then sweep the entries no spyc holds.
 pub(super) fn pin(image: &Image, dir: &Path) -> Result<Pinned, String> {
     own(dir)?;
-    let pinned = pin_as(image, dir, How::Link).or_else(|linked| {
-        pin_as(image, dir, How::Copy).map_err(|copied| format!("{linked}; {copied}"))
-    })?;
+    let pinned = pin_as(image, dir)?;
     sweep(dir, &pinned.path);
     Ok(pinned)
 }
 
-/// Pin `image` in `dir` as `how`: the entry already there when it is the
-/// image, else a new one.
-pub(super) fn pin_as(image: &Image, dir: &Path, how: How) -> Result<Pinned, String> {
+/// Pin `image` in `dir`: the copy already there when it holds the image's
+/// bytes, else a new one.
+pub(super) fn pin_as(image: &Image, dir: &Path) -> Result<Pinned, String> {
     let (dev, ino) = image.id;
-    let name = match how {
-        How::Link => format!("spyc-{dev}-{ino}"),
-        How::Copy => format!("spyc-{dev}-{ino}.copy"),
-    };
+    let name = format!("spyc-{dev}-{ino}.copy");
     let at = dir.join(&name);
     for _ in 0..TRIES {
         if let Some((held, id)) = hold(&at)? {
-            let is_image = match how {
-                How::Link => id == image.id,
-                How::Copy => same_bytes(&held, &image.file)
-                    .map_err(|e| format!("read {}: {e}", at.display()))?,
-            };
+            let is_image = same_bytes(&held, &image.file)
+                .map_err(|e| format!("read {}: {e}", at.display()))?;
             if is_image {
                 return Ok(Pinned {
                     path: at,
@@ -156,37 +143,12 @@ pub(super) fn pin_as(image: &Image, dir: &Path, how: How) -> Result<Pinned, Stri
             }
             continue;
         }
-        match how {
-            How::Link => link(image, &at)?,
-            How::Copy => {
-                let temp = dir.join(format!(".{name}.{}", std::process::id()));
-                if let Some(pinned) = copy(image, &temp, &at)? {
-                    return Ok(pinned);
-                }
-            }
+        let temp = dir.join(format!(".{name}.{}", std::process::id()));
+        if let Some(pinned) = copy(image, &temp, &at)? {
+            return Ok(pinned);
         }
     }
     Err(format!("{} kept changing", at.display()))
-}
-
-/// Link the file `image` started from as `at`, unless another did first;
-/// refused when that file is no longer the image.
-fn link(image: &Image, at: &Path) -> Result<(), String> {
-    match std::fs::hard_link(&image.path, at) {
-        Ok(()) => {
-            let linked = std::fs::symlink_metadata(at).map(|meta| id_of(&meta));
-            if linked.ok() == Some(image.id) {
-                return Ok(());
-            }
-            unlink_unheld(at);
-            Err(format!(
-                "{} was replaced since spyc started",
-                image.path.display()
-            ))
-        }
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(format!("link {}: {e}", at.display())),
-    }
 }
 
 /// Copy `image`'s bytes to `temp`, held under its shared lock (through a
@@ -216,6 +178,12 @@ fn copy(image: &Image, temp: &Path, at: &Path) -> Result<Option<Pinned>, String>
             .map_err(|e| format!("write {}: {e}", temp.display()))?;
         offset += read as u64;
     }
+    // Read-only and on disk before anything runs it: nothing can change the
+    // copy after it is checked, and a crash can't leave a short one named.
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(std::fs::Permissions::from_mode(0o500))
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("finish {}: {e}", temp.display()))?;
     // Held from here on through a descriptor that can't write it: Linux
     // won't run a file that one open for writing holds (ETXTBSY).
     let held = OpenOptions::new()
@@ -454,42 +422,6 @@ mod tests {
         assert_eq!(dir(env(&[("TMPDIR", "/t")])), None);
     }
 
-    /// A link is the image's own inode, and a second pin of the image
-    /// reuses it.
-    #[test]
-    fn a_link_is_the_image_and_is_reused() {
-        let tmp = tempfile::tempdir().unwrap();
-        let image = Image::open(&image_file(tmp.path(), "spyc", "build-a")).unwrap();
-        let pins = tmp.path().join("pins");
-        let first = pin(&image, &pins).unwrap();
-        let second = pin(&image, &pins).unwrap();
-        let path = first.path().unwrap().to_path_buf();
-        assert_eq!(second.path().unwrap(), path);
-        assert_eq!(
-            id_of(&std::fs::metadata(&path).unwrap()),
-            image.id,
-            "the pin is the image's inode"
-        );
-        assert_eq!(entries(&pins).len(), 1, "{:?}", entries(&pins));
-    }
-
-    /// An entry already under the link's name that isn't the image (an
-    /// older image's, whose numbers this one now has) is replaced.
-    #[test]
-    fn a_stale_entry_under_the_links_name_is_replaced() {
-        let tmp = tempfile::tempdir().unwrap();
-        let image = Image::open(&image_file(tmp.path(), "spyc", "build-a")).unwrap();
-        let pins = tmp.path().join("pins");
-        own(&pins).unwrap();
-        let (dev, ino) = image.id;
-        image_file(&pins, &format!("spyc-{dev}-{ino}"), "build-b");
-        let pinned = pin_as(&image, &pins, How::Link).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(pinned.path().unwrap()).unwrap(),
-            "build-a"
-        );
-    }
-
     /// A copied pin runs: no descriptor that can write it stays open, which
     /// Linux refuses to run a file under (ETXTBSY).
     #[test]
@@ -501,13 +433,33 @@ mod tests {
         let image = Image::open(&script).unwrap();
         let pins = tmp.path().join("pins");
         own(&pins).unwrap();
-        let pinned = pin_as(&image, &pins, How::Copy).unwrap();
+        let pinned = pin_as(&image, &pins).unwrap();
         let ran = std::process::Command::new(pinned.path().unwrap()).output();
         assert!(
             ran.as_ref()
                 .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("copied-pin-ran")),
             "{ran:?}"
         );
+    }
+
+    /// A pin is a read-only copy, a file of its own, and a second pin of the
+    /// image reuses it.
+    #[test]
+    fn a_pin_is_a_read_only_copy_and_is_reused() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let image = Image::open(&image_file(tmp.path(), "spyc", "build-a")).unwrap();
+        let pins = tmp.path().join("pins");
+        let first = pin(&image, &pins).unwrap();
+        let second = pin(&image, &pins).unwrap();
+        let path = first.path().unwrap().to_path_buf();
+        assert_eq!(second.path().unwrap(), path);
+        let meta = std::fs::metadata(&path).unwrap();
+        assert_ne!(id_of(&meta), image.id, "a copy, not the image's inode");
+        assert_eq!(meta.nlink(), 1, "one name");
+        assert_eq!(meta.permissions().mode() & 0o222, 0, "read-only");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "build-a");
+        assert_eq!(entries(&pins).len(), 1, "{:?}", entries(&pins));
     }
 
     /// A file replaced since spyc started is not the image: the pin is a
@@ -534,15 +486,11 @@ mod tests {
         let image = Image::open(&image_file(tmp.path(), "spyc", "build-a")).unwrap();
         let pins = tmp.path().join("pins");
         own(&pins).unwrap();
-        let path = pin_as(&image, &pins, How::Copy)
-            .unwrap()
-            .path()
-            .unwrap()
-            .to_path_buf();
+        let path = pin_as(&image, &pins).unwrap().path().unwrap().to_path_buf();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "build-a");
         std::fs::remove_file(&path).unwrap();
         std::fs::write(&path, "build-b").unwrap();
-        let pinned = pin_as(&image, &pins, How::Copy).unwrap();
+        let pinned = pin_as(&image, &pins).unwrap();
         assert_eq!(
             std::fs::read_to_string(pinned.path().unwrap()).unwrap(),
             "build-a"
