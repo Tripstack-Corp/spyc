@@ -84,11 +84,31 @@ pub struct Log {
     pub cap: usize,
 }
 
+/// The most bytes output small enough to join the event before it holds:
+/// a PTY read at most (`jar::PTY_READ`).
+const JOINED: usize = 8192;
+
 impl Log {
+    /// Add `event` at the head. Output read in small pieces joins the output
+    /// event before it, up to [`JOINED`] bytes, so a program that prints a
+    /// byte at a time costs its log a small multiple of its cap rather than an
+    /// event per byte (review finding B7). The joined event takes the next
+    /// sequence number, so a writer whose cursor is past it as it was still
+    /// sends what joined it, from its offset.
     pub(crate) fn push(&mut self, event: Event) {
-        if let Event::Out(_, bytes) = &event {
+        if let Event::Out(at, bytes) = &event {
             self.head += bytes.len() as u64;
             self.held += bytes.len();
+            if let Some((seq, Event::Out(o, last))) = self.events.back_mut()
+                && *o + last.len() as u64 == *at
+                && last.len() + bytes.len() <= JOINED
+            {
+                last.extend_from_slice(bytes);
+                *seq = self.next_seq;
+                self.next_seq += 1;
+                self.trim(0);
+                return;
+            }
         }
         self.events.push_back((self.next_seq, event));
         self.next_seq += 1;
@@ -234,7 +254,6 @@ mod tests {
     /// time costs its jar a small multiple of the ring's cap, not the
     /// fifty-odd times that one event per byte costs.
     #[test]
-    #[ignore = "red until #1443 B7 (fix/jar-ring-overhead-1443)"]
     fn a_log_fed_a_byte_at_a_time_costs_a_small_multiple_of_its_cap() {
         let cap = 256 << 10;
         let mut log = Log {
