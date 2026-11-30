@@ -38,7 +38,6 @@ mod checks {
     /// loaded machine holds it) runs in its jar, and its tab waits for it on the
     /// one connection spyc made: the tab isn't failed, nor its jar ended.
     #[test]
-    #[ignore = "red until #1473 (spyc's answer): fix/jar-answer-1473"]
     fn a_program_slow_to_start_runs_and_its_tab_waits_for_it() {
         let dir = short_dir();
         let place = place_in(dir.path(), jar_held_at_program_spawn(dir.path()));

@@ -2072,7 +2072,7 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
         "TAKEOVER_WAIT",
         "WRITE_STALL",
     ];
-    const SHORTER: [(&str, &str); 26] = [
+    const SHORTER: [(&str, &str); 27] = [
         (
             "LET_GO_POLL",
             "how often a retake asks a jar whether it let a connection go, not a wait",
@@ -2103,6 +2103,11 @@ fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
         (
             "ANSWER_TRY",
             "each try to reach a starting jar, within the start's hold, not a wait",
+        ),
+        (
+            "START_NOTICE",
+            "when a starting tab says its program hasn't started; the wait goes on, decided by \
+             the jar's exit, never by it",
         ),
         (
             "DISCARD_POLL",

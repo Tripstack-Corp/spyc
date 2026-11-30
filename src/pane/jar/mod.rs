@@ -74,7 +74,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use portable_pty::{Child, MasterPty, PtySize};
-use spyc_jar::client::{Client, Refusal};
+use spyc_jar::client::Client;
 use spyc_jar::proto::{JarSignal, Msg, Role, Snapshot};
 use std::path::PathBuf;
 
@@ -445,8 +445,12 @@ const ENDING_WAIT: Duration = Duration::from_secs(2);
 
 /// How often a restart looks for its tab's last jar to have ended.
 const ENDING_POLL: Duration = Duration::from_millis(20);
-/// How long each try to reach a jar that is starting takes, within its hold.
+/// How often a tab's start looks for its jar's socket, within its hold.
 const ANSWER_TRY: Duration = Duration::from_millis(50);
+/// How long a tab's start waits for its program before its screen says it
+/// hasn't started yet; it waits on (#1473). A bound on when it is said,
+/// never a verdict.
+const START_NOTICE: Duration = Duration::from_secs(10);
 
 /// The state of the jar at `socket`, once it has ended or `wait` has passed.
 fn ended_within(socket: &Path, wait: Duration) -> SocketState {
@@ -584,7 +588,8 @@ pub fn spawn(
             return Err(e).context(why);
         }
     };
-    let (client, welcome) = match answer(&mut jar, &socket, &token, place.hold) {
+    let (client, welcome) = match answer(&mut jar, &socket, &token, place.hold, spec.watch.as_ref())
+    {
         Ok(answered) => answered,
         Err(e) => {
             let _ = jar.kill();
@@ -667,41 +672,67 @@ fn jar_name(command: &str, shell: &str) -> String {
     }
 }
 
-/// The new jar's welcome, or why there is none: it ended first, or didn't
-/// answer within `wait`, the time it holds its program.
+/// Reach the jar just started as `jar` at `socket` and take its welcome.
+///
+/// Only reaching its socket is tried again, within `wait` (its hold):
+/// once a hello is sent, the jar may take that connection as its owner, and
+/// another would be refused for it (#1473). Its welcome is waited for on
+/// that one connection for as long as the jar runs, however slow its
+/// program is to start; after [`START_NOTICE`], `watch`'s tab says so.
 fn answer(
     jar: &mut std::process::Child,
     socket: &Path,
     token: &[u8],
     wait: Duration,
+    watch: Option<&Watch>,
 ) -> anyhow::Result<(Client, Msg)> {
-    let until = Instant::now() + wait;
-    loop {
-        match place::connect(socket, Role::Owner, ANSWER_TRY, token) {
-            Ok(answered) => return Ok(answered),
-            Err(e) => {
-                if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
-                    if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) {
-                        return Err(NoUsableJar(format!(
-                            "the tab's jar doesn't speak wire version {}",
-                            spyc_jar::proto::VERSION
-                        ))
-                        .into());
-                    }
-                    anyhow::bail!("the tab's jar ended before it answered: {status}");
-                }
-                if e.downcast_ref::<Refusal>().is_some() {
-                    return Err(e.context(format!("start a jar at {}", socket.display())));
-                }
-                if Instant::now() >= until {
-                    return Err(e.context(format!(
-                        "the tab's jar didn't answer within {} s",
-                        wait.as_secs()
-                    )));
-                }
+    let started = Instant::now();
+    let until = started + wait;
+    while socket.symlink_metadata().is_err() {
+        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
+            return Err(jar_ended(status));
+        }
+        anyhow::ensure!(
+            Instant::now() < until,
+            "the tab's jar didn't answer within {} s",
+            wait.as_secs()
+        );
+        std::thread::sleep(ANSWER_TRY);
+    }
+    let mut told = false;
+    let reach = until
+        .saturating_duration_since(Instant::now())
+        .max(ANSWER_TRY);
+    let got = place::connect_while(socket, Role::Owner, reach, token, || {
+        if !told && started.elapsed() >= START_NOTICE {
+            told = true;
+            if let Some(w) = watch {
+                w.say(&spyc_jar::pty::start_notice(
+                    START_NOTICE.as_secs(),
+                    "spyc-jar pty-child",
+                ));
             }
         }
+        // A tab closed meanwhile wants it no longer.
+        matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
+    });
+    got.or_else(|e| match jar.try_wait().context("wait for spyc-jar")? {
+        Some(status) => Err(jar_ended(status)),
+        None => Err(e.context(format!("start a jar at {}", socket.display()))),
+    })
+}
+
+/// Why a tab's jar that ended with `status` before it welcomed spyc failed
+/// the tab: one that doesn't speak this wire version is no usable jar.
+fn jar_ended(status: std::process::ExitStatus) -> anyhow::Error {
+    if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) {
+        return NoUsableJar(format!(
+            "the tab's jar doesn't speak wire version {}",
+            spyc_jar::proto::VERSION
+        ))
+        .into();
     }
+    anyhow::anyhow!("the tab's jar ended before it answered: {status}")
 }
 
 /// Take a jar that welcomed this spyc as its owner, streaming from `from`.
