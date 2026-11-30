@@ -95,6 +95,12 @@ fn assert_failed(h: &Held, what: &str) {
 /// anything a PTY buffers, and every connection is answered, the requester's
 /// and new ones alike.
 fn assert_held(h: &mut Held, what: &str) {
+    assert_holder_gone(h, what);
+    assert_holding(h, what);
+}
+
+/// The holder goes at once.
+fn assert_holder_gone(h: &Held, what: &str) {
     assert_failed(h, what);
     let until = Instant::now() + Duration::from_secs(3);
     while running(h.holder) && Instant::now() < until {
@@ -104,6 +110,12 @@ fn assert_held(h: &mut Held, what: &str) {
         !running(h.holder),
         "{what}: the holder outlived the failed resume"
     );
+}
+
+/// The program prints on past anything a PTY buffers, and every connection
+/// is answered, the requester's and new ones alike.
+fn assert_holding(h: &mut Held, what: &str) {
+    assert_failed(h, what);
     let from = rounds(&h.rounds);
     while_it_grows(
         &format!("{what}: the program printing on"),
@@ -149,6 +161,17 @@ fn assert_held(h: &mut Held, what: &str) {
 fn a_new_image_that_never_reads_the_blob_holds_the_program() {
     let mut h = held_by("blob");
     assert_held(&mut h, "an unread blob");
+}
+
+/// Review finding A5 (#1426): a new image that fails before it has read
+/// the handover's head, its descriptors already come, holds them rather than
+/// exit and take the program with it. Not knowing the holder, it can't end
+/// it at once.
+#[test]
+#[ignore = "red until #1426 (fix/jar-resume-receive-1426)"]
+fn a_new_image_that_cant_read_the_handovers_head_holds_the_program() {
+    let mut h = held_by("head");
+    assert_holding(&mut h, "an unread head");
 }
 
 #[test]
