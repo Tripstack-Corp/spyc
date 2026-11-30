@@ -102,6 +102,7 @@ impl App {
                             (format!("exit {code}"), false)
                         }
                     }
+                    ExitOutcome::Killed(words) => (words, false),
                     ExitOutcome::Errored(e) => (format!("error: {e}"), false),
                 };
                 let glyph = if ok { "\u{2713}" } else { "\u{2717}" }; // ✓ / ✗
@@ -150,6 +151,7 @@ impl App {
                             (format!("exit {code}"), TaskStatus::Exited(code))
                         }
                     }
+                    ExitOutcome::Killed(words) => (words.clone(), TaskStatus::Killed(words)),
                     ExitOutcome::Errored(msg) => {
                         (format!("error: {msg}"), TaskStatus::Crashed(msg))
                     }
@@ -895,7 +897,6 @@ mod drain_tests {
     /// A task whose program a signal kills before it wrote anything says
     /// so: by which signal, and that nothing came, never a bare exit code.
     #[test]
-    #[ignore = "red until fix/exit-words-1334"]
     fn a_task_killed_before_it_wrote_says_by_what() {
         with_app(|app| {
             app.start_capture("kill -9 $$", "doomed", "doomed");
@@ -917,7 +918,6 @@ mod drain_tests {
     /// A capture whose program a signal kills after it wrote says by which
     /// signal, and nothing about output it did write.
     #[test]
-    #[ignore = "red until fix/exit-words-1334"]
     fn a_capture_killed_after_it_wrote_says_by_which_signal() {
         with_app(|app| {
             app.start_capture("echo some; read line; kill -9 $$", "doomed", "doomed");

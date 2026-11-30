@@ -254,6 +254,7 @@ Used sparingly — every glyph below has a specific meaning.
 | `*` | active pane tab |
 | `[SCROLL]` | pane is in scrollback mode |
 | `[exited N]` | pane subprocess exited with code N |
+| `[killed by SIGNAL]` | a signal killed the pane's subprocess; `before it wrote anything` when none of its output was read |
 | `[N+]` | bg task #N running with new output (teal, divider) |
 | `[N●]` | bg task #N running, quiescent (blue, divider) |
 | `[N✓]` | bg task #N exited cleanly (green, divider) |

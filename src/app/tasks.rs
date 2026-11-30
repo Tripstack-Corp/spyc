@@ -26,6 +26,9 @@ pub enum TaskStatus {
     Exited(i32),
     /// `child.wait()` returned an error -- inner is the message.
     Crashed(String),
+    /// A signal killed the child: inner is what that reads as
+    /// ([`crate::pane::ending::killed_words`]).
+    Killed(String),
 }
 
 /// The status glyph for a background task's pager title: ✓ on a clean exit,
@@ -34,9 +37,9 @@ pub enum TaskStatus {
 /// in one place (only the surrounding status *text* differs between them).
 const fn status_glyph(status: &TaskStatus) -> &'static str {
     match status {
-        TaskStatus::Running => "\u{23f3}",                            // ⏳
-        TaskStatus::Exited(0) => "\u{2713}",                          // ✓
-        TaskStatus::Exited(_) | TaskStatus::Crashed(_) => "\u{2717}", // ✗
+        TaskStatus::Running => "\u{23f3}",   // ⏳
+        TaskStatus::Exited(0) => "\u{2713}", // ✓
+        TaskStatus::Exited(_) | TaskStatus::Crashed(_) | TaskStatus::Killed(_) => "\u{2717}", // ✗
     }
 }
 
@@ -662,6 +665,7 @@ impl App {
                     TaskStatus::Exited(0) => "exit 0".to_string(),
                     TaskStatus::Exited(code) => format!("exit {code}"),
                     TaskStatus::Crashed(msg) => format!("error: {msg}"),
+                    TaskStatus::Killed(words) => words.clone(),
                     TaskStatus::Running => unreachable!(),
                 };
                 let title = format!(
@@ -703,6 +707,7 @@ impl App {
             TaskStatus::Exited(0) => format!("exit 0 ({elapsed}s)"),
             TaskStatus::Exited(code) => format!("exit {code} ({elapsed}s)"),
             TaskStatus::Crashed(msg) => format!("error: {msg} ({elapsed}s)"),
+            TaskStatus::Killed(words) => format!("{words} ({elapsed}s)"),
         };
         let title = format!(
             "{} [task #{id}] {} — {status_text}",

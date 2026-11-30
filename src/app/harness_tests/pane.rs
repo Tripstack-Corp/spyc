@@ -1223,7 +1223,6 @@ fn restarting_an_exited_tab_drops_the_exit_suffix() {
 /// A tab whose program a signal kills before it wrote anything says so, in
 /// its label and in `:events`: by which signal, and that nothing came.
 #[test]
-#[ignore = "red until fix/exit-words-1334"]
 fn a_tab_killed_before_it_wrote_says_by_what() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
