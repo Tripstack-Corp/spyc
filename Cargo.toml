@@ -158,6 +158,8 @@ unicode-segmentation = "1"
 # (zero new crates, zero binary-size cost).
 unicode-truncate = { version = "2", default-features = false, features = ["std"] }
 libc = "0.2"
+# `getsid`, whose `Pid` has no niche: a session given as 0 is a value, not UB.
+nix = { version = "0.32", default-features = false, features = ["process"] }
 ignore = "0.4"
 # Git plumbing — the gitoxide crate. Pure-Rust (zlib-rs is the default
 # compression backend now; no C, no `*-sys`, so static musl builds stay
