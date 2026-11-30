@@ -269,11 +269,12 @@ fn keys_typed_into_a_starting_tab_are_dropped() {
     });
 }
 
-/// Test 6 of the timer brief: a jar that never answers fails its tab once
-/// it stops holding the program, says why, and ran nothing; `^a R` starts
-/// the tab again, and with a jar that answers it goes live.
+/// Test 6 of the timer brief: a jar that ends without answering fails its
+/// tab, says why, and ran nothing (one that runs on is waited for, never
+/// failed on time: #1473); `^a R` starts the tab again, and with a jar that
+/// answers it goes live.
 #[test]
-fn a_tab_whose_jar_never_answers_fails_having_run_nothing_and_starts_again() {
+fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_starts_again() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         // Silent until the test makes `answers`. A mark the first start wrote
@@ -284,7 +285,7 @@ fn a_tab_whose_jar_never_answers_fails_having_run_nothing_and_starts_again() {
             dir.path(),
             "silent-until",
             &format!(
-                "if [ -e '{answers}' ]; then exec '{jar}' \"$@\"; fi\nexec sleep 600\n",
+                "if [ -e '{answers}' ]; then exec '{jar}' \"$@\"; fi\nexec sleep 1\n",
                 answers = answers.display(),
                 jar = built_jar().display(),
             ),
@@ -293,7 +294,7 @@ fn a_tab_whose_jar_never_answers_fails_having_run_nothing_and_starts_again() {
         let ran = dir.path().join("ran");
         assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
         land(&mut app);
-        shows(&mut app, "didn't answer");
+        shows(&mut app, "ended before it answered");
         eventually("the tab ended", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
