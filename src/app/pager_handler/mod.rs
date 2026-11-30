@@ -52,6 +52,7 @@ mod file_view;
 mod image;
 mod modes;
 mod motion;
+pub(super) mod overlay_start;
 mod pager_action;
 mod pickers;
 
@@ -328,6 +329,10 @@ impl App {
         );
         let cwd = self.state.cur_real_dir().to_path_buf();
         let wake = self.make_pane_wake();
+        if !crate::pane::pin_ready() {
+            self.start_overlay_off_the_loop(self.overlay_launch(cmd, (rows, cols), &cwd), wake);
+            return;
+        }
         match self.overlay_pane(cmd, (rows, cols), &cwd, wake) {
             Ok(p) => self.install_overlay_pty(p),
             Err(e) => self.state.flash_error(format!("spawn: {e:#}")),
@@ -339,27 +344,28 @@ impl App {
     pub(super) fn overlay_pane(
         &self,
         cmd: &str,
-        (rows, cols): (u16, u16),
+        size: (u16, u16),
         cwd: &std::path::Path,
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
-        let project_env = self.state.active_project().env.pairs();
-        Pane::launch(
-            crate::pane::Launch {
-                command: cmd,
-                rows,
-                cols,
-                cwd,
-                context_path: &self.view.project().context_path,
-                extra_env: &[],
-                project_env: &project_env,
-                ssh_agent: None,
-                jar: None,
-                record: None,
-                record_process: None,
-            },
-            wake,
-        )
+        overlay_start::launch_overlay(&self.overlay_launch(cmd, size, cwd), wake)
+    }
+
+    /// What a top overlay running `cmd` launches from, owned for a worker.
+    fn overlay_launch(
+        &self,
+        cmd: &str,
+        (rows, cols): (u16, u16),
+        cwd: &std::path::Path,
+    ) -> overlay_start::OverlayLaunch {
+        overlay_start::OverlayLaunch {
+            cmd: cmd.to_string(),
+            rows,
+            cols,
+            cwd: cwd.to_path_buf(),
+            context_path: self.view.project().context_path.clone(),
+            project_env: self.state.active_project().env.pairs(),
+        }
     }
 
     pub(super) fn install_overlay_pty(&mut self, p: Pane) {

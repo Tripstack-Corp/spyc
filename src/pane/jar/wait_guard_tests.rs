@@ -14,7 +14,7 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 9] = [
+    const SOURCES: [&str; 10] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
         "src/app/capture_starts.rs",
@@ -23,6 +23,7 @@ mod checks {
         "src/app/jarless.rs",
         "src/app/jar_info.rs",
         "src/app/jarred_tasks.rs",
+        "src/app/pager_handler/overlay_start.rs",
         "crates/spyc-jar/src/client.rs",
     ];
 
@@ -37,7 +38,13 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 37] = [
+    const SHORTER: [(&str, &str, &str); 38] = [
+        (
+            "src/app/pager_handler/overlay_start.rs",
+            "OVERLAY_END_WAIT",
+            "a top overlay's stand-in, or an overlay closed before its program landed, \
+             ended off the loop: running out kills it, as closing means to",
+        ),
         (
             "src/pane/jar/attach.rs",
             "UPGRADE_WAIT",
