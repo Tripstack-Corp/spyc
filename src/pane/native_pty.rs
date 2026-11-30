@@ -333,14 +333,70 @@ const START_NOTICE_AFTER: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_secs(10)
 };
 
-/// Have the tab say so when a program [`spawn`] started as `pid`, on the
-/// PTY whose slave is `tty`, still hasn't started after
-/// [`START_NOTICE_AFTER`] and the tab hasn't closed (`closed`). Its helper
-/// calls `setsid` before anything else, so a `pid` that leads no session
-/// hasn't run any of it. On macOS that can be a new executable's first run
-/// waiting on the system's check of it, which can stall. The line goes to
-/// the PTY, where the program's own output would.
-pub(super) fn watch_start(pid: u32, tty: PathBuf, closed: std::sync::Arc<AtomicBool>) {
+/// What [`watch_start`] tells the loop of a start that stalled: a flag the
+/// loop takes, and the wake that has it look.
+#[derive(Default)]
+pub struct StartStall {
+    stalled: AtomicBool,
+    /// Set once the watch has looked, whatever it found.
+    looked: AtomicBool,
+    wake: std::sync::Mutex<Option<super::PaneWake>>,
+}
+
+impl StartStall {
+    /// Have `wake` called when the start is found stalled.
+    pub fn set_wake(&self, wake: super::PaneWake) {
+        *self
+            .wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(wake);
+    }
+
+    /// Whether the start was found stalled since the last look.
+    pub fn take(&self) -> bool {
+        self.stalled.swap(false, Ordering::AcqRel)
+    }
+
+    /// Whether the watch has looked yet, whatever it found.
+    pub fn looked(&self) -> bool {
+        self.looked.load(Ordering::Acquire)
+    }
+
+    /// The start is stalled: set the flag, and wake the loop to look.
+    pub fn tell(&self) {
+        self.stalled.store(true, Ordering::Release);
+        let wake = self
+            .wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+}
+
+/// What spyc says, in its own chrome (the flash and `:events`), of a
+/// program whose start has stalled: never in the program's output, which
+/// stays the program's alone.
+pub fn stall_words() -> String {
+    spyc_jar::pty::start_notice(START_NOTICE_AFTER.as_secs(), PTY_CHILD)
+        .trim()
+        .trim_start_matches("[spyc] ")
+        .to_string()
+}
+
+/// Tell `stall` when a program [`spawn`] started as `pid` still hasn't
+/// started after [`START_NOTICE_AFTER`] and its tab hasn't closed
+/// (`closed`). Its helper calls `setsid` before anything else, so a `pid`
+/// that leads no session hasn't run any of it. On macOS that can be a new
+/// executable's first run waiting on the system's check of it, which can
+/// stall. Nothing is written to the program's PTY.
+pub(super) fn watch_start(
+    pid: u32,
+    closed: std::sync::Arc<AtomicBool>,
+    stall: std::sync::Arc<StartStall>,
+) {
     let _ = std::thread::Builder::new()
         .name("pty-start-watch".into())
         .spawn(move || {
@@ -353,18 +409,10 @@ pub(super) fn watch_start(pid: u32, tty: PathBuf, closed: std::sync::Arc<AtomicB
             };
             let leads = spyc_jar::process::session_of(p)
                 .map_or(true, |sid| sid == p.as_raw_nonzero().get());
-            if leads || closed.load(Ordering::Acquire) {
-                return;
+            if !leads && !closed.load(Ordering::Acquire) {
+                stall.tell();
             }
-            let Ok(mut slave) = std::fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NOCTTY)
-                .open(&tty)
-            else {
-                return;
-            };
-            let notice = spyc_jar::pty::start_notice(START_NOTICE_AFTER.as_secs(), PTY_CHILD);
-            let _ = slave.write_all(notice.as_bytes());
+            stall.looked.store(true, Ordering::Release);
         });
 }
 
@@ -964,7 +1012,8 @@ mod tests {
     /// Run by [`a_tab_whose_start_stalls_says_so`] in a process of its own:
     /// spyc "starts" from a file that never gets as far as leading a
     /// session, as a helper whose exec macOS holds before its first
-    /// instruction does, and a tab starts. Prints what the tab said.
+    /// instruction does, and a tab starts. Prints whether the start was
+    /// told stalled before its program ended.
     #[test]
     #[ignore = "run in a process of its own: it sets where spyc started from"]
     fn started_through_a_helper_that_stalls() {
@@ -996,21 +1045,17 @@ mod tests {
         })
         .unwrap();
         let events = host.event_rx.take().unwrap();
-        let mut said = String::new();
+        let mut told = false;
         crate::patience::until(
-            "the tab to say its program hasn't started",
+            "the start to be told stalled",
             std::time::Duration::from_millis(10),
-            || match events.try_recv() {
-                Ok(PtyEvent::Bytes(bytes)) => {
-                    said.push_str(&String::from_utf8_lossy(&bytes));
-                    said.contains("hasn't started")
-                }
-                Ok(PtyEvent::Closed) | Err(std::sync::mpsc::TryRecvError::Disconnected) => true,
-                Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            || {
+                told = host.take_start_stall();
+                told || matches!(events.try_recv(), Ok(PtyEvent::Closed))
             },
         );
         host.shutdown(std::time::Duration::from_millis(500));
-        println!("the tab said: {said:?}");
+        println!("the start was told stalled: {told}");
     }
 
     /// Run by [`a_stalled_starts_notice_stays_out_of_its_output`] in a
@@ -1064,7 +1109,6 @@ mod tests {
     /// capture's or a task's), which would also count as the program having
     /// written something.
     #[test]
-    #[ignore = "red until fix/pty-stall-notice-chrome-1334"]
     fn a_stalled_starts_notice_stays_out_of_its_output() {
         let tmp = tempfile::tempdir().unwrap();
         let (passed, said) = in_a_process_sharing(
@@ -1079,8 +1123,8 @@ mod tests {
     }
 
     /// A tab whose program's start stalls before spyc's helper runs (macOS
-    /// holding the exec at its first instruction, say) says so, and why,
-    /// rather than sitting blank.
+    /// holding the exec at its first instruction, say) has the loop told, so
+    /// spyc says so in its own chrome rather than leaving the tab blank.
     #[test]
     fn a_tab_whose_start_stalls_says_so() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1089,17 +1133,23 @@ mod tests {
             "stalls",
             Some(tmp.path()),
         );
-        assert!(
-            passed && said.contains("hasn't started") && said.contains("helper"),
-            "{said}"
-        );
+        assert!(passed && said.contains("told stalled: true"), "{said}");
+    }
+
+    /// What the loop says of a stalled start is the notice's words, without
+    /// the PTY's line breaks or a `[spyc]` tag.
+    #[test]
+    fn the_stall_words_are_the_notices() {
+        let words = stall_words();
+        assert!(words.starts_with("This program hasn't started"), "{words}");
+        assert!(!words.contains('\r') && !words.contains('\n'), "{words:?}");
     }
 
     /// A program that has started, then says nothing for longer than
-    /// [`START_NOTICE_AFTER`], gets no word from spyc after it started: only
-    /// a helper that hasn't run does. A notice before the program's first
-    /// line was true when it came (a first run's check can outlast the bound),
-    /// so only one after it fails the test.
+    /// [`START_NOTICE_AFTER`], isn't told stalled: only a helper that hasn't
+    /// run is. A program whose first line was read before the watch looked
+    /// had run its helper by then. One whose line came after (a first run's
+    /// check can outlast the bound) may have been told so, truly.
     #[test]
     fn a_quiet_program_that_started_gets_no_notice() {
         use crate::pane::pty_host::{PtyEvent, PtyHost, PtySpec};
@@ -1126,15 +1176,20 @@ mod tests {
         .unwrap();
         let events = host.event_rx.take().unwrap();
         let mut said = String::new();
+        let mut began = None;
         while let Ok(PtyEvent::Bytes(bytes)) = events.recv() {
             said.push_str(&String::from_utf8_lossy(&bytes));
+            if began.is_none() && said.contains("quiet-begins") {
+                began = Some(host.start_watch_looked());
+            }
         }
+        let told = host.take_start_stall();
         host.shutdown(std::time::Duration::from_millis(500));
-        let began = said.find("quiet-begins");
-        let notice = said.rfind("hasn't started");
+        let ran_before_the_watch_looked = began == Some(false);
+        assert!(said.contains("done") && began.is_some(), "{said:?}");
         assert!(
-            said.contains("done") && began.is_some() && notice.is_none_or(|at| Some(at) < began),
-            "{said:?}"
+            !(told && ran_before_the_watch_looked),
+            "a program that had started was told stalled: {said:?}"
         );
     }
 

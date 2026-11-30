@@ -181,9 +181,13 @@ impl App {
         // A jar that ended this spyc's lease, with where the capture had read
         // it to: taken back, never reported as an exit (C6).
         let mut lapsed = None;
+        let mut stalled = None;
         if let Some(capture) = &mut self.runtime.pending_capture {
             // MVU Phase 3c: clear-before-read (paired with the reader CAS).
             capture.host.clear_wake_pending();
+            if capture.host.take_start_stall() {
+                stalled = Some(capture.title.clone());
+            }
             let mut got_data = false;
             let mut chunks: Vec<Vec<u8>> = Vec::new();
             let drain = capture.host.drain(|bytes| chunks.push(bytes.to_vec()));
@@ -276,11 +280,27 @@ impl App {
             self.runtime.pending_capture = Some(capture);
             redraw = true;
         }
+        if let Some(title) = stalled {
+            self.say_start_stalled(Some(&title));
+            redraw = true;
+        }
         if let Some(status) = exit {
             self.apply_exit_event(ExitEvent::CaptureExit { status });
             redraw = true; // the exit frame (✓/✗ title + [EOF]) must draw
         }
         redraw
+    }
+
+    /// Say in spyc's own chrome, the flash and `:events`, that `what`'s
+    /// program hasn't started (`crate::pane::stall_words`): never in its
+    /// output, which stays the program's. A tab's is said from the tab, whose
+    /// origin names it.
+    fn say_start_stalled(&mut self, what: Option<&str>) {
+        let words = crate::pane::stall_words();
+        self.state.flash_info(match what {
+            Some(what) => format!("{what}: {words}"),
+            None => words,
+        });
     }
 
     /// Drain every running background task into its buffer and harvest exit
@@ -297,10 +317,14 @@ impl App {
         // Tasks whose jar ended this spyc's lease: taken back, never
         // reported as an exit (C6).
         let mut lapsed = Vec::new();
+        let mut stalled = Vec::new();
         let mut divider_appeared = false;
         for task in &mut self.runtime.background_tasks.tasks {
             if !matches!(task.status, TaskStatus::Running) {
                 continue;
+            }
+            if task.host.take_start_stall() {
+                stalled.push(format!("task #{}", task.id));
             }
             // MVU Phase 3c: clear-before-read (paired with the reader CAS).
             task.host.clear_wake_pending();
@@ -346,7 +370,11 @@ impl App {
         for (id, status) in exited {
             self.apply_exit_event(ExitEvent::TaskExited { id, status });
         }
-        divider_appeared || finished_any
+        let told = !stalled.is_empty();
+        for what in stalled {
+            self.say_start_stalled(Some(&what));
+        }
+        divider_appeared || finished_any || told
     }
 
     /// If a task-viewer pager is open, refresh its content from the live task
@@ -521,6 +549,19 @@ impl App {
             self.noting_from(origin, |app| {
                 app.state.note_event(&format!("tab ended: {label}"));
             });
+        }
+        let mut stalled = Vec::new();
+        for (_, tabs) in self.runtime.every_tab_set_mut() {
+            for entry in tabs.tabs() {
+                if entry.pane.take_start_stall() {
+                    stalled.push(entry.info.id.clone());
+                }
+            }
+        }
+        for pane_id in stalled {
+            let origin = Some(self.tab_origin(&pane_id));
+            self.noting_from(origin, |app| app.say_start_stalled(None));
+            needs_draw = true;
         }
         (needs_draw, draw_reason)
     }
@@ -936,6 +977,49 @@ mod drain_tests {
             ));
             let flash = app.flash_text().unwrap_or_default();
             assert!(flash.starts_with("task #1: cat — exit 3 ("), "{flash}");
+        });
+    }
+
+    /// A capture whose start stalls says so in spyc's flash, and nothing of
+    /// it lands in the capture's output.
+    #[test]
+    fn a_stalled_capture_start_is_said_in_the_flash_not_its_output() {
+        with_app(|app| {
+            app.start_capture("cat", "cat", "cat");
+            app.runtime
+                .pending_capture
+                .as_ref()
+                .expect("a capture runs")
+                .host
+                .mark_start_stalled_for_test();
+            assert!(app.drain_pending_capture(), "the flash draws");
+            let flash = app.flash_text().unwrap_or_default();
+            assert!(flash.contains("hasn't started"), "{flash}");
+            let capture = app
+                .runtime
+                .pending_capture
+                .as_ref()
+                .expect("a capture runs");
+            let output = String::from_utf8_lossy(&capture.buffer).into_owned();
+            assert!(!output.contains("hasn't started"), "{output}");
+        });
+    }
+
+    /// A task whose start stalls says so in spyc's flash, naming the task.
+    #[test]
+    fn a_stalled_task_start_is_said_in_the_flash() {
+        with_app(|app| {
+            app.start_capture("cat", "cat", "cat");
+            app.background_capture();
+            app.runtime.background_tasks.tasks[0]
+                .host
+                .mark_start_stalled_for_test();
+            assert!(app.drain_background_tasks(), "the flash draws");
+            let flash = app.flash_text().unwrap_or_default();
+            assert!(
+                flash.starts_with("task #1: ") && flash.contains("hasn't started"),
+                "{flash}"
+            );
         });
     }
 
