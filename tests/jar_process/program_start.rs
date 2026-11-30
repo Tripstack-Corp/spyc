@@ -173,3 +173,43 @@ fn a_first_owner_is_welcomed_however_long_the_programs_start_takes() {
         );
     });
 }
+
+/// Round 7 of slice J's refuter, on #1473: the jar's start notice never
+/// lands among the program's own output. The watch found the program not
+/// started, and the program started and printed before the line was
+/// written: the line came after the program's first words. The watch stands
+/// between its finding and its write (`start-checked`) while the program
+/// runs and prints; let go, no notice may follow, which a line the program
+/// prints later, once the watch is done (`start-watched`), shows.
+#[test]
+#[ignore = "red until the notice is decided under the output's lock (fix/jar-start-notice-race-1473)"]
+fn a_start_notice_never_follows_the_programs_own_output() {
+    let pause = Pause::new(&["program-start", "start-checked", "start-watched"]);
+    let mut env = pause.env().to_vec();
+    env.push(("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("200")));
+    let mut jar = Jar::start_env(
+        &env,
+        &[],
+        &sh("stty -echo; echo running; read l; echo after-$l; exec sleep 100"),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let held = pause.reached("program-start");
+    let checked = pause.reached("start-checked");
+    drop(held);
+    let mut seen = read_until(&mut owner, true, |s| s.contains("running"));
+    drop(checked);
+    drop(pause.reached("start-watched"));
+    owner
+        .send(&Msg::Input {
+            bytes: b"x\n".to_vec(),
+        })
+        .expect("a line");
+    let more = read_until(&mut owner, true, |s| s.contains("after-x"));
+    seen.text.extend(&more.text);
+    let text = String::from_utf8_lossy(&seen.text);
+    assert!(
+        !text.contains("hasn't started"),
+        "the start notice landed among the program's output: {text:?}"
+    );
+}
