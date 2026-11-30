@@ -113,7 +113,6 @@ fn a_jar_starts_from_a_directory_since_deleted() {
 /// `SPYC_JAR_START_NOTICE_MS`): its owner reads the notice; let go, the
 /// program runs and prints.
 #[test]
-#[ignore = "red until #1473 (fix/jar-start-notice-1473)"]
 fn a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for() {
     let pause = Pause::new(&["program-start"]);
     let mut env = pause.env().to_vec();
