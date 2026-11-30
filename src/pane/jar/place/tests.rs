@@ -87,13 +87,10 @@ fn set_mode(dir: &Path, mode: u32) {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// Poll until `done` holds, or fail naming what never happened.
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let until = std::time::Instant::now() + Duration::from_secs(10);
-    while !done() {
-        assert!(std::time::Instant::now() < until, "never: {what}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+/// Poll until `done` holds; a clock never decides that it won't
+/// ([`crate::patience`]).
+fn eventually(what: &str, done: impl FnMut() -> bool) {
+    crate::patience::until(what, Duration::from_millis(20), done);
 }
 
 /// A jar's directory another user could have made, or could write in, holds

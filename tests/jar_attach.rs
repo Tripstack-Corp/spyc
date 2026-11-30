@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+#[path = "../src/patience.rs"]
+mod patience;
+
 const WAIT: Duration = Duration::from_secs(30);
 const TOKEN: &[u8] = b"attach-test-token-0123456789";
 
@@ -650,12 +653,9 @@ fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed(
     let held = jar.dir.path().join("go-held");
     let _ = std::fs::remove_file(&held);
     term.type_keys(b"seen\r");
-    let held_by = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new("the client to hold the keys it saw");
     while std::fs::symlink_metadata(&held).is_err() {
-        assert!(
-            Instant::now() < held_by,
-            "the client never held the keys it saw"
-        );
+        patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(20));
     }
     kill_process(pid, Signal::STOP).unwrap();

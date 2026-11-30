@@ -116,17 +116,12 @@ mod wake_tests {
     use crate::pane::engine::{Engine as EngineT, TerminalScreen as _};
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    fn wait_until(label: &str, mut cond: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if cond() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        panic!("timed out waiting for: {label}");
+    /// Poll until `cond` holds; a clock never decides that it won't
+    /// ([`crate::patience`]).
+    fn wait_until(label: &str, cond: impl FnMut() -> bool) {
+        crate::patience::until(label, Duration::from_millis(1), cond);
     }
 
     /// Spawn a worker fed by the returned `tx`; hand back the shared

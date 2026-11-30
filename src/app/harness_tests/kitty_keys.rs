@@ -14,18 +14,16 @@ fn contents(app: &App) -> String {
         .with_screen(crate::pane::engine::TerminalScreen::contents)
 }
 
+/// Land the pane's output until it shows `needle`, through
+/// [`crate::patience`].
 fn wait_for(app: &mut App, needle: &str) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut patience = crate::patience::Patience::new(format!("the pane to show {needle:?}"));
     loop {
         app.drain_pane_output();
         if contents(app).contains(needle) {
             return;
         }
-        assert!(
-            Instant::now() < deadline,
-            "never saw {needle:?}: {:?}",
-            contents(app)
-        );
+        patience.tick(|| format!("it shows {:?}", contents(app)));
         std::thread::sleep(Duration::from_millis(20));
     }
 }
