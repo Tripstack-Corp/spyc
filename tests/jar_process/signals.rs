@@ -67,9 +67,9 @@ fn a_signal_for_a_program_that_ended_meanwhile_goes_nowhere() {
     drop(at);
     owner.send(&Msg::Ping { n: 1474 }).expect("ping");
     let mut refused = false;
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the pong");
     loop {
-        assert!(Instant::now() < until, "no pong");
+        patience.tick(String::new);
         match owner.recv(Duration::from_millis(200)).expect("recv") {
             Some(Msg::Refused { reason: r, .. }) if r == reason::PROGRAM_EXITED => refused = true,
             Some(Msg::Pong { n: 1474 }) => break,

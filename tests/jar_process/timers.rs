@@ -99,10 +99,11 @@ fn pid_in(path: &Path) -> u32 {
         .expect("a pid")
 }
 
-/// Wait up to 2 s for `pid` to be gone; kill it if it isn't, and say so.
+/// Wait for `pid` to be gone, through [`Patience`]; kill it if it isn't,
+/// and say so.
 fn gone_soon(pid: u32) -> bool {
-    let until = Instant::now() + Duration::from_secs(2);
-    while running(pid) && Instant::now() < until {
+    let mut patience = Patience::new("a process to go");
+    while running(pid) && !patience.over() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let gone = !running(pid);
@@ -164,9 +165,9 @@ fn a_first_run_slower_than_a_parked_validation_still_upgrades() {
             binary: slow_first.display().to_string(),
         })
         .expect("upgrade");
-    let until = Instant::now() + Duration::from_secs(40);
+    let mut patience = Patience::new("the first run to get past 6 s");
     while !slept.exists() {
-        assert!(Instant::now() < until, "the first run never got past 6 s");
+        patience.tick(String::new);
         count_on(&mut owner, &mut seen, 1, "while the first run is paid");
     }
     count_on(&mut owner, &mut seen, 20, "with the first run past 6 s");
@@ -386,7 +387,7 @@ fn owner_cant_flush() -> Option<String> {
             }
             // Now it reads again: every answer still comes, and the
             // connection lives.
-            let _ = sock.set_read_timeout(Some(WAIT));
+            let _ = sock.set_read_timeout(Some(SETTLE_GUARD));
             loop {
                 match proto::read_msg(&mut sock) {
                     Ok(Some(Msg::Pong { n: 19_999 })) => return Ok(()),
@@ -551,9 +552,9 @@ fn a_holder_ends_when_the_jar_does() {
         .expect("upgrade");
     // Read on meanwhile, as an owner does: one that stops reading can't let
     // the jar park.
-    let until = Instant::now() + Duration::from_secs(60);
+    let mut patience = Patience::new("the new image to start");
     while !resuming.exists() {
-        assert!(Instant::now() < until, "the new image never started");
+        patience.tick(String::new);
         if let Ok(Some(m)) = owner.recv(Duration::from_millis(50)) {
             assert!(
                 !matches!(m, Msg::Refused { .. }),

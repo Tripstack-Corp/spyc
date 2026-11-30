@@ -163,9 +163,9 @@ fn a_validators_children_end_with_the_validation() {
         .map(|l| l.trim().parse().expect("a pid"))
         .collect();
     assert_eq!(children.len(), 2, "one child for each validation");
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the validators' children to go");
     while children.iter().any(|c| alive(*c)) {
-        if Instant::now() >= until {
+        if patience.over() {
             for c in &children {
                 let _ = Command::new("kill").arg(c.to_string()).status();
             }
