@@ -61,6 +61,32 @@ impl Client {
         Self::connect_waiting(socket, role, wait, wait.max(WELCOME_WAIT), token)
     }
 
+    /// [`Self::connect`], with the welcome waited for on this one connection
+    /// for as long as `waiting` says, asked again after each
+    /// [`WELCOME_WAIT`] of silence: a jar held for its first owner starts the
+    /// program before it welcomes, and a loaded machine may take a while to
+    /// start it (#1473). Never gives up the connection while `waiting`
+    /// holds: one given up on may already be the jar's owner, and a second
+    /// would be refused for it.
+    pub fn connect_while(
+        socket: &Path,
+        role: Role,
+        wait: Duration,
+        token: &[u8],
+        mut waiting: impl FnMut() -> bool,
+    ) -> anyhow::Result<(Self, Msg)> {
+        let mut client = Self::reach(socket, role, wait, token)?;
+        loop {
+            match client.recv(WELCOME_WAIT)? {
+                Some(w @ Msg::Welcome { .. }) => return Ok((client, w)),
+                Some(Msg::Refused { reason, why }) => return Err(Refusal { reason, why }.into()),
+                Some(other) => anyhow::bail!("expected a welcome, got {other:?}"),
+                None if waiting() => {}
+                None => anyhow::bail!("expected a welcome, got None"),
+            }
+        }
+    }
+
     /// [`Self::connect`], with the welcome waited for no longer than `wait`
     /// either: for a question whose asker can't wait, and asks again later.
     pub fn connect_within(
@@ -79,6 +105,17 @@ impl Client {
         welcome: Duration,
         token: &[u8],
     ) -> anyhow::Result<(Self, Msg)> {
+        let mut client = Self::reach(socket, role, wait, token)?;
+        match client.recv(welcome)? {
+            Some(w @ Msg::Welcome { .. }) => Ok((client, w)),
+            Some(Msg::Refused { reason, why }) => Err(Refusal { reason, why }.into()),
+            other => Err(anyhow::anyhow!("expected a welcome, got {other:?}")),
+        }
+    }
+
+    /// Connect to the jar at `socket`, retrying until `wait` passes so a jar
+    /// still starting is waited for, and say `hello` as `role`.
+    fn reach(socket: &Path, role: Role, wait: Duration, token: &[u8]) -> anyhow::Result<Self> {
         let until = Instant::now() + wait;
         let stream = loop {
             match UnixStream::connect(socket) {
@@ -89,7 +126,7 @@ impl Client {
                 Err(_) => std::thread::sleep(CONNECT_RETRY),
             }
         };
-        let mut client = Self {
+        let client = Self {
             read: std::io::BufReader::with_capacity(1 << 16, stream.try_clone()?),
             timeout: None,
             write: Arc::new(Mutex::new(stream)),
@@ -99,11 +136,7 @@ impl Client {
             role,
             token: token.to_vec(),
         })?;
-        match client.recv(welcome)? {
-            Some(w @ Msg::Welcome { .. }) => Ok((client, w)),
-            Some(Msg::Refused { reason, why }) => Err(Refusal { reason, why }.into()),
-            other => Err(anyhow::anyhow!("expected a welcome, got {other:?}")),
-        }
+        Ok(client)
     }
 
     pub fn send(&self, msg: &Msg) -> io::Result<()> {
