@@ -215,7 +215,11 @@ what it printed until a spyc reads it. With no spyc running, a capture that
 has printed more than its jar holds (4 MB) waits to print more until a spyc
 comes back, rather than lose the start of its output. After a crash,
 `spyc -r` brings back each capture or background task still in its jar as
-a background task, with what it printed meanwhile; `:fg` shows it.
+a background task, with what it printed meanwhile; `:fg` shows it. A
+capture running across `^d` or `:upgrade` comes back the same way, as a
+background task with the last 4 MB of its output: what it printed before
+that is in no file the new spyc reads. Without jars, `^d` is refused while
+a capture runs, as it is for a tab.
 
 - **^Z** while a `!` capture pager is open sends the task to the
   background, where spyc keeps capturing its output (the latest 1 MB of
