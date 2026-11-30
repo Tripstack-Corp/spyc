@@ -167,6 +167,8 @@ pub(crate) fn watch_start(master: &OwnedFd, pid: u32) {
         if leads {
             return;
         }
+        // Found not started, the line not yet written.
+        crate::pause::at("start-checked");
         if let Ok(mut tty) = std::fs::OpenOptions::new()
             .write(true)
             .custom_flags(i32::try_from(rustix::fs::OFlags::NOCTTY.bits()).unwrap_or(0))
@@ -175,6 +177,8 @@ pub(crate) fn watch_start(master: &OwnedFd, pid: u32) {
             use std::io::Write as _;
             let _ = tty.write_all(start_notice(after.as_secs(), "spyc-jar pty-child").as_bytes());
         }
+        // Done with the start.
+        crate::pause::at("start-watched");
     });
 }
 
