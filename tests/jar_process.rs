@@ -14,6 +14,9 @@ use spyc_jar::limits::UPGRADE_AT_MOST;
 use spyc_jar::proto::{Msg, Role, SNAPSHOT_VT, Snapshot};
 
 const WAIT: Duration = Duration::from_secs(10);
+/// How long a jar may take to bind its socket before the test reports it hung:
+/// far past a loaded machine's start, as it decides nothing else.
+const START_AT_MOST: Duration = Duration::from_secs(120);
 /// The name a test's jar is started under (its `argv[0]`), as spyc names a
 /// pane's jar for its program.
 const NAME: &str = "spyc-jar some-program";
@@ -171,12 +174,29 @@ impl Jar {
             .spawn()
             .expect("spawn the jar");
         std::fs::remove_file(&start_at).expect("remove the start");
-        Self {
+        let mut jar = Self {
             dir,
             socket,
             process,
             program: None,
             stderr,
+        };
+        jar.until_bound();
+        jar
+    }
+
+    /// Wait until the jar has bound its socket, or has ended: a test is never
+    /// handed a jar still starting, which a `describe`, reaching for only two
+    /// seconds, would take for none (#1476). One that ended is the test's to
+    /// read. [`START_AT_MOST`] only reports a jar that hangs before binding.
+    fn until_bound(&mut self) {
+        let until = Instant::now() + START_AT_MOST;
+        while !self.socket.exists() && self.process.try_wait().ok().flatten().is_none() {
+            assert!(
+                Instant::now() < until,
+                "the jar, still running, hadn't bound its socket in {START_AT_MOST:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
