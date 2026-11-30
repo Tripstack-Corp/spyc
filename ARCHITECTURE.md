@@ -1305,6 +1305,19 @@ setting alike: nothing decides what a build does by its version
   its socket's going to the process's exit. A debug build's
   `SPYC_JAR_END_GAP` holds an end in that gap until a socket check has run;
   `an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on` uses it.
+<!-- SPYC-TRAP: jar-signal-before-group -->
+- **A signal for the program reaches it in its first instant** (issue
+  #1343). The program starts as `spyc-jar pty-child`, which makes itself
+  the leader of a new session and process group before it `exec`s the
+  program, so for a moment after the jar knows its pid the program's group
+  doesn't exist, and a signal sent to it there was lost. Every signal the
+  jar sends its program's group goes through one function
+  (`jar/life.rs`, `signal_group`), which sends it to the pid when the
+  group isn't there yet: the jar's own child, unreaped, so never a
+  stranger's. `every_signal_for_the_programs_group_reaches_its_first_instant`
+  keeps other sends out, and a debug build's pause point `program-start`
+  lets `a_signal_sent_before_the_program_has_its_own_group_reaches_it` send
+  one there.
 - **Every jar starts from spyc's store of jar binaries** (decision L,
   `src/pane/jar/store.rs`): `<state>/jar-bin/<version>-<hash>/spyc-jar`,
   `<hash>` the first 12 hex digits of its SHA-256, copied
