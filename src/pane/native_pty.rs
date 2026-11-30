@@ -424,6 +424,7 @@ pub(super) fn watch_start(
 /// nothing for the tabs this spyc starts.
 #[cfg(not(test))]
 fn helper() -> anyhow::Result<PathBuf> {
+    not_while_held_back()?;
     if cfg!(target_os = "linux") {
         return Ok(PathBuf::from("/proc/self/exe"));
     }
@@ -455,22 +456,78 @@ fn on_the_loop() -> bool {
 /// makes the pin ([`ensure_pinned`]) and then starts it.
 #[cfg(not(test))]
 pub fn pin_ready() -> bool {
+    if held_back() {
+        return false;
+    }
     if cfg!(target_os = "linux") {
         return true;
     }
     ready(&PINNED).is_some()
 }
 
-/// Under test, a start's pin is made where it starts, as on a worker.
+/// Under test, a start's pin is made where it starts, as on a worker,
+/// unless a test holds it back ([`hold_back_the_pin`]).
 #[cfg(test)]
-pub const fn pin_ready() -> bool {
-    true
+pub fn pin_ready() -> bool {
+    !held_back()
 }
 
 /// Make the pin if it isn't there, on this thread, which must not be the
 /// loop's: a worker's, before it starts a tab.
 pub fn ensure_pinned() -> anyhow::Result<()> {
+    release_the_pin();
     helper().map(drop)
+}
+
+/// What a start on the loop says while the pin is being made again.
+const PINNING_AGAIN: &str = "spyc is pinning its own binary again, as the pin it made has gone or \
+                             changed; start this again in a moment";
+
+/// Under test only: the pin held back, as one being made again is, until
+/// a worker makes it ([`ensure_pinned`]). Tests drive a start's wait on it.
+#[cfg(test)]
+static HELD_BACK: AtomicBool = AtomicBool::new(false);
+
+/// Under test only: hold spyc's pin back, as if it were being made again,
+/// until a worker makes it. A start on the loop meanwhile finds it not
+/// ready.
+#[cfg(test)]
+pub fn hold_back_the_pin() {
+    HELD_BACK.store(true, Ordering::Release);
+}
+
+/// Whether the pin is held back ([`hold_back_the_pin`]).
+#[cfg(test)]
+fn held_back() -> bool {
+    HELD_BACK.load(Ordering::Acquire)
+}
+
+/// Outside tests nothing holds the pin back.
+#[cfg(not(test))]
+const fn held_back() -> bool {
+    false
+}
+
+/// The pin, held back, made: let it go.
+#[cfg(test)]
+fn release_the_pin() {
+    HELD_BACK.store(false, Ordering::Release);
+}
+
+/// Outside tests nothing holds the pin back.
+#[cfg(not(test))]
+const fn release_the_pin() {}
+
+/// On the loop, a pin held back is made on a thread of its own, and this
+/// start fails at once, as for a pin being made again.
+fn not_while_held_back() -> anyhow::Result<()> {
+    if held_back() && on_the_loop() {
+        let _ = std::thread::Builder::new()
+            .name("pin-spyc-again".into())
+            .spawn(release_the_pin);
+        bail!(PINNING_AGAIN);
+    }
+    Ok(())
 }
 
 /// A value made once, or why it couldn't be.
@@ -541,10 +598,7 @@ fn pinned_helper(
         .spawn(move || {
             let _ = pin_now(image, pinned, dir);
         });
-    anyhow::bail!(
-        "spyc is pinning its own binary again, as the pin it made has gone or changed; \
-         start this again in a moment"
-    )
+    anyhow::bail!(PINNING_AGAIN)
 }
 
 /// The pin's path when it stands and still is the image, without waiting
@@ -622,6 +676,7 @@ fn start_from_for_test(exe: &Path, cache: &Path) {
 /// `spyc-jar`, or the one [`start_from_for_test`] names.
 #[cfg(test)]
 fn helper() -> anyhow::Result<PathBuf> {
+    not_while_held_back()?;
     let started = STARTED_FROM
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
