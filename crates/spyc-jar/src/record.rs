@@ -1,0 +1,114 @@
+//! A jar's record of how it failed: `<socket>.log`, beside its socket.
+//!
+//! It is private to its user, so a tab that says its jar was lost, or a bug
+//! report, has something to read (review finding B2). spyc starts a jar with
+//! its standard error on `/dev/null`, and a jar outlives the spyc that
+//! started it, so the jar writes it itself.
+//!
+//! It holds why a jar ended other than well, and a panic in any of its
+//! threads, which ends the jar (code 101) rather than leave it half-alive:
+//! never the program's output. It is bounded: once it holds [`CAP`] bytes,
+//! its older half goes, whole lines at a time. A jar that ends well, its
+//! program's exit collected or its linger run out, removes it.
+
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+/// The most a log holds; past it, its older half goes.
+const CAP: u64 = 64 << 10;
+
+/// The log of the jar at `socket`: its path with `.log` added.
+pub fn path(socket: &Path) -> PathBuf {
+    let mut p = socket.as_os_str().to_owned();
+    p.push(".log");
+    p.into()
+}
+
+/// Keep the newer half of the log at `at`, from the first whole line on:
+/// written under a name of its own, then moved into place, so the log is
+/// never seen half-written.
+fn keep_newer_half(at: &Path) {
+    let Ok(text) = std::fs::read(at) else {
+        return;
+    };
+    let half = text.len() / 2;
+    let from = text[half..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(text.len(), |i| half + i + 1);
+    let mut fresh = at.as_os_str().to_owned();
+    fresh.push(".new");
+    let fresh = PathBuf::from(fresh);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&fresh)
+        .and_then(|mut f| f.write_all(&text[from..]));
+    if written.is_ok() {
+        let _ = std::fs::rename(&fresh, at);
+    } else {
+        let _ = std::fs::remove_file(&fresh);
+    }
+}
+
+/// Add `line` to the log of the jar at `socket`, with when and which
+/// process. A log that can't be written is left: it records a failure, and
+/// failing to record it fails nothing more.
+pub(crate) fn note(socket: &Path, line: &str) {
+    let at = path(socket);
+    if std::fs::metadata(&at).is_ok_and(|m| m.len() >= CAP) {
+        keep_newer_half(&at);
+    }
+    let Ok(mut log) = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .open(&at)
+    else {
+        return;
+    };
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let _ = writeln!(
+        log,
+        "{secs} spyc-jar {} pid {}: {line}",
+        crate::PACKAGE_VERSION,
+        std::process::id()
+    );
+}
+
+/// Remove the log of a jar that ended well.
+pub(crate) fn forget(socket: &Path) {
+    let _ = std::fs::remove_file(path(socket));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A log fed far past its cap stays within it, its newest lines kept
+    /// and its oldest gone, every line whole.
+    #[test]
+    fn a_full_log_keeps_its_newer_half() {
+        let dir = std::env::temp_dir().join(format!("spyc-jar-record-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let socket = dir.join("j.sock");
+        for n in 0..4000 {
+            note(&socket, &format!("line {n:05} {}", "x".repeat(40)));
+        }
+        let text = std::fs::read_to_string(path(&socket)).expect("the log");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.len() as u64 <= CAP, "{} bytes", text.len());
+        assert!(text.contains("line 03999 "), "the newest line was kept");
+        assert!(!text.contains("line 00000 "), "the oldest line went");
+        assert!(
+            text.lines()
+                .all(|l| l.contains("spyc-jar") && l.ends_with('x')),
+            "every line whole"
+        );
+    }
+}

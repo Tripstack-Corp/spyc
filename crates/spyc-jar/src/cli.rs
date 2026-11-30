@@ -118,14 +118,21 @@ fn run_jar() -> anyhow::Result<()> {
         std::process::exit(WIRE_NOT_SERVED);
     }
     crate::pause::prepare();
-    let mut cfg = parse(std::env::args().skip(1))?;
-    // Leave the session that started us, so closing that terminal or the end of
-    // the spyc that spawned us reaches neither the jar nor its program.
-    // A jar that can't leave its session would die with that terminal, which
-    // is the one thing it exists not to do, so it refuses to start rather than
-    // run in an indeterminate state. (`setsid` fails for a process group
-    // leader, such as a job a shell started with `&`.)
+    let cfg = parse(std::env::args().skip(1))?;
     let start = read_start()?;
+    let socket =
+        std::env::current_dir().map_or_else(|_| start.socket.clone(), |d| d.join(&start.socket));
+    // A start that fails once its socket is known is written beside it, in
+    // a directory that is this user's alone.
+    start_jar(cfg, start).inspect_err(|e| {
+        if socket.parent().is_some_and(|d| private_dir(d).is_ok()) {
+            crate::record::note(&socket, &format!("didn't start: {e:#}"));
+        }
+    })
+}
+
+/// Run a jar from its `start`, its flags in `cfg`.
+fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> {
     (cfg.socket, cfg.cwd, cfg.argv) = (start.socket, start.cwd, start.argv);
     // The jar works in `/` (review finding B6): the directory its starter
     // was in, a volume open in one of spyc's columns, can then be ejected
@@ -156,6 +163,12 @@ fn run_jar() -> anyhow::Result<()> {
     if let Some(linger) = start.exit_linger {
         cfg.linger_after_exit = linger;
     }
+    // Leave the session that started us, so closing that terminal or the end of
+    // the spyc that spawned us reaches neither the jar nor its program.
+    // A jar that can't leave its session would die with that terminal, which
+    // is the one thing it exists not to do, so it refuses to start rather than
+    // run in an indeterminate state. (`setsid` fails for a process group
+    // leader, such as a job a shell started with `&`.)
     rustix::process::setsid().context(
         "spyc-jar: can't start its own session (started as a process group leader?); refusing to run",
     )?;

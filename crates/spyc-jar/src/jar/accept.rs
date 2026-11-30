@@ -245,11 +245,9 @@ pub(super) fn serve(shared: &Arc<Shared>, sock: Arc<UnixStream>, ticket: u64) {
         && let Err(e) = shared.start_program(&st)
     {
         drop(st);
-        refuse(
-            reason::UNSPECIFIED,
-            format!("the program didn't start: {e:#}"),
-        );
-        super::end::end(&shared.cfg.socket, 1);
+        let why = format!("the program didn't start: {e:#}");
+        refuse(reason::UNSPECIFIED, why.clone());
+        super::end::end(&shared.cfg.socket, 1, &why);
     }
     if role == Role::Owner {
         st.info.retain(|(k, _)| k != crate::state::OWNER_LEFT);
