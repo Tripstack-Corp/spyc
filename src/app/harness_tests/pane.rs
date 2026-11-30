@@ -2348,7 +2348,6 @@ fn a_tab_closed_while_the_pin_is_held_back() {
 /// Refuter round 6, D1: a tab closed while it waits for spyc's pin never
 /// starts its program.
 #[test]
-#[ignore = "red until fix/pty-pin-wait-cancel-1334"]
 fn a_tab_closed_while_it_waits_for_the_pin_starts_nothing() {
     let said = with_the_pin_held_back("a_tab_closed_while_the_pin_is_held_back");
     assert!(
@@ -2391,7 +2390,6 @@ fn a_capture_closed_while_the_pin_is_held_back() {
 /// Refuter round 6, D1: a `!` capture closed while it waits for spyc's pin
 /// never starts its command.
 #[test]
-#[ignore = "red until fix/pty-pin-wait-cancel-1334"]
 fn a_capture_closed_while_it_waits_for_the_pin_starts_nothing() {
     let said = with_the_pin_held_back("a_capture_closed_while_the_pin_is_held_back");
     assert!(
@@ -2435,7 +2433,6 @@ fn an_overlay_started_while_the_pin_is_held_back() {
 /// Refuter round 6, D2: a top overlay started while spyc's pin is being made
 /// waits for it off the loop, then runs: it never fails for want of the pin.
 #[test]
-#[ignore = "red until fix/pty-pin-wait-cancel-1334"]
 fn an_overlay_waits_for_spycs_pin_off_the_loop() {
     let said = with_the_pin_held_back("an_overlay_started_while_the_pin_is_held_back");
     assert!(
@@ -2510,7 +2507,6 @@ fn a_restored_tab_started_while_the_pin_is_held_back() {
 /// jar no longer there waits for spyc's pin off the loop, as `spyc -r` at
 /// startup starts it, then runs: it never fails for want of the pin.
 #[test]
-#[ignore = "red until fix/pty-pin-wait-cancel-1334"]
 fn a_restored_tab_waits_for_spycs_pin_off_the_loop() {
     let said = with_the_pin_held_back("a_restored_tab_started_while_the_pin_is_held_back");
     assert!(
