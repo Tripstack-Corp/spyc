@@ -1456,14 +1456,15 @@ fn a_jar_whose_socket_was_deleted_binds_it_again() {
         &sh("sleep 1000"),
     );
     let owner = jar.connect(Role::Owner);
-    std::fs::remove_file(&jar.socket).expect("delete the socket");
-    std::fs::remove_file(spyc_jar::lock::path(&jar.socket)).expect("and its lock file");
-    std::fs::remove_dir(jar.socket.parent().expect("its directory")).expect("and its directory");
-    let back = (0..50).any(|_| {
-        std::thread::sleep(Duration::from_millis(100));
-        jar.socket.exists()
-    });
-    assert!(back, "the socket is back within 5 s");
+    // The directory goes in one step, its socket and lock file with it, as a
+    // logout's unmount takes `/run/user/UID`: deleted one by one, a socket
+    // check between the deletes put the socket back, and the directory
+    // wasn't empty (#1513).
+    let dir = jar.socket.parent().expect("its directory").to_path_buf();
+    let aside = dir.with_extension("gone");
+    std::fs::rename(&dir, &aside).expect("its directory goes");
+    eventually("the socket back", || jar.socket.exists());
+    std::fs::remove_dir_all(&aside).expect("clear what went");
     let mode = std::os::unix::fs::PermissionsExt::mode(
         &std::fs::metadata(jar.socket.parent().expect("dir"))
             .expect("stat")
