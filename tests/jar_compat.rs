@@ -20,10 +20,15 @@ use spyc_jar::client::Client;
 use spyc_jar::limits::{OWNER_DEADLINE, UPGRADE_AT_MOST};
 use spyc_jar::proto::{self, JarSignal, Msg, Role, SNAPSHOT_VT, Snapshot};
 
+#[path = "../src/patience.rs"]
+mod patience;
+
 /// How long the test waits for any answer but an upgrade's: the jar's own
 /// deadline for its owner. Out of an upgrade a jar answers well inside it,
 /// and its start holds the program that long for a first owner.
 const WAIT: Duration = OWNER_DEADLINE;
+/// How long one read for a frame waits before its wait's bound is looked at.
+const READ_POLL: Duration = Duration::from_millis(200);
 const TOKEN: &[u8] = b"jar-compat-token-0123456789";
 /// The variable naming a released jar; `scripts/jar_fixtures.py` sets it,
 /// and its test checks it names this one.
@@ -487,27 +492,45 @@ impl Owner {
         self.client.send_raw(&f).expect("a raw frame");
     }
 
+    /// Read until `want` takes a frame; a clock never decides that none will
+    /// ([`patience`]).
     fn until(&mut self, what: &str, want: impl FnMut(&Msg, &Seen) -> bool) {
-        self.until_within(WAIT, what, want);
+        let mut patience = patience::Patience::new(what);
+        self.read_until(what, want, |seen| {
+            patience.tick(|| {
+                format!(
+                    "heard {:?}, the program printed {:?}",
+                    seen.frames,
+                    seen.text()
+                )
+            });
+        });
     }
 
-    /// Read until `want` takes a frame, for at most `wait`.
-    fn until_within(
+    /// Read until `want` takes a frame, for at most `wait`: a time the jar
+    /// promises.
+    fn until_within(&mut self, wait: Duration, what: &str, want: impl FnMut(&Msg, &Seen) -> bool) {
+        let end = Instant::now() + wait;
+        self.read_until(what, want, |seen| {
+            assert!(
+                Instant::now() < end,
+                "no {what} within {wait:?}; heard {:?}, the program printed {:?}",
+                seen.frames,
+                seen.text()
+            );
+        });
+    }
+
+    /// Read until `want` takes a frame, `bound` called each time round.
+    fn read_until(
         &mut self,
-        wait: Duration,
         what: &str,
         mut want: impl FnMut(&Msg, &Seen) -> bool,
+        mut bound: impl FnMut(&Seen),
     ) {
-        let end = Instant::now() + wait;
         loop {
-            let left = end.saturating_duration_since(Instant::now());
-            assert!(
-                !left.is_zero(),
-                "no {what} within {wait:?}; heard {:?}, the program printed {:?}",
-                self.seen.frames,
-                self.seen.text()
-            );
-            let got = self.client.recv(left).unwrap_or_else(|e| {
+            bound(&self.seen);
+            let got = self.client.recv(READ_POLL).unwrap_or_else(|e| {
                 panic!(
                     "the connection ended waiting for {what}: {e:#}; heard {:?}, the program printed {:?}",
                     self.seen.frames,

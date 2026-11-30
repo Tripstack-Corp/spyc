@@ -87,26 +87,22 @@ fn screen(app: &mut App) -> String {
         .with_screen(crate::pane::engine::TerminalScreen::contents)
 }
 
-pub(super) fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + WAIT;
-    while !done() {
-        assert!(Instant::now() < until, "never: {what}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+/// Poll until `done` holds; a clock never decides that it won't
+/// ([`crate::patience`]).
+pub(super) fn eventually(what: &str, done: impl FnMut() -> bool) {
+    crate::patience::until(what, Duration::from_millis(20), done);
 }
 
+/// Land the pane's output until its screen shows `needle`, through
+/// [`crate::patience`].
 pub(super) fn shows(app: &mut App, needle: &str) {
-    let until = Instant::now() + WAIT;
+    let mut patience = crate::patience::Patience::new(format!("the screen to show {needle:?}"));
     loop {
         app.drain_pane_output();
         if screen(app).contains(needle) {
             return;
         }
-        assert!(
-            Instant::now() < until,
-            "never saw {needle:?}: {:?}",
-            screen(app)
-        );
+        patience.tick(|| format!("it shows {:?}", screen(app)));
         std::thread::sleep(Duration::from_millis(20));
     }
 }
