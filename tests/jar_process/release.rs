@@ -139,7 +139,6 @@ fn a_detached_owner_is_gone_once_its_connection_ends() {
 /// to write, lets the lease go. Let on, the line must not reach the
 /// program: a successor's line, which the program does get, comes alone.
 #[test]
-#[ignore = "red until a gone owner's message can't act (fix/jar-owner-acts-exact-1474)"]
 fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
     let out = tempfile::NamedTempFile::new().expect("a file for what the program reads");
     let program = format!(
