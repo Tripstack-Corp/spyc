@@ -1316,7 +1316,6 @@ fn squeezed(text: &str) -> String {
 /// the jars stop as the giver leaves them (`owner-leaving`), so the taker
 /// asks while each still names it.
 #[test]
-#[ignore = "red until #1549 and fix/attach-held-jar-1549"]
 fn an_attach_takes_back_tabs_whose_jars_still_name_the_giver() {
     let _turn = Turn::take();
     let world = World::pausing_at("owner-leaving");
