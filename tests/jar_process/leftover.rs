@@ -24,7 +24,6 @@ impl Drop for Leftover {
 /// it is read. On Linux nothing revokes the terminal, so a jar that waits for
 /// end-of-file waits for the leftover.
 #[test]
-#[ignore = "red until #1443 B5 (fix/jar-leftover-1443)"]
 fn a_program_that_leaves_a_process_on_its_terminal_is_reported_ended() {
     let mut jar = Jar::keeping_its_exit(&[], &sh("set -m; sleep 300 & echo \"bg=$!\"; exit 3"));
     let mut owner = jar.connect(Role::Owner);

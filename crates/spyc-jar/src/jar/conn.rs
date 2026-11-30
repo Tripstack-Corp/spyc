@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::accept::queue_for_program;
 use super::describe::describe;
-use super::life::deliver;
+use super::life::{deliver, deliver_to_leftovers};
 use super::{By, Conn, Shared, TICK, Who, readable};
 use crate::proto::{self, Msg, Role, reason};
 use crate::state::{Event, OWNER_LEFT, OwnerLeft, State};
@@ -324,11 +324,13 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
             drop(st);
             shared.wake();
         }
-        Msg::Signal { .. } if shared.lock().exit.is_some() => {
-            send(&Msg::Refused {
-                reason: reason::PROGRAM_EXITED,
-                why: "the program has ended".into(),
-            });
+        Msg::Signal { signal } if shared.lock().exit.is_some() => {
+            if !deliver_to_leftovers(shared, signal) {
+                send(&Msg::Refused {
+                    reason: reason::PROGRAM_EXITED,
+                    why: "the program has ended".into(),
+                });
+            }
         }
         Msg::Signal { signal } => deliver(shared, signal),
         // Handed back, a snapshot takes one byte more than it was stored in:

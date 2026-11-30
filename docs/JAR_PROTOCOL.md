@@ -680,7 +680,7 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   | 6 | the new binary is missing or rejected the handover; the jar runs on |
   | 7 | the upgrade failed after the new binary accepted: the jar runs on, or, when the new image took over and couldn't resume, holds its program and serves nothing else |
   | 8 | invalid: no `hello` first, a value out of range, or a kind a client doesn't send |
-  | 9 | a signal for a program that has ended |
+  | 9 | a signal for a program that has ended, with nothing left on its terminal |
 
 - **`unsupported`** (the kind, u8), the answer to a critical kind a jar
   doesn't know.
@@ -925,7 +925,11 @@ only for a change no capability can express.
   restored) reach the client.
 - **What a jar refuses at once** rather than store and fail on later: a
   `release` token under 16 bytes, a snapshot past what the program printed,
-  and a signal once the program has ended.
+  and a signal once the program has ended, unless a process it left still
+  holds its terminal: on Linux such a process keeps the terminal open, and
+  the signal goes to every process group of the program's session that
+  holds it. The program's `exited` is sent once it is reaped and its
+  terminal has nothing left to read, without waiting for end-of-file.
 
 | Kind | Name | Payload |
 |---|---|---|
