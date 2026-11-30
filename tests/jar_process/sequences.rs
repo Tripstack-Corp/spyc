@@ -255,9 +255,9 @@ fn no_sequence_takes_the_lease_without_the_token() {
     );
     let result = runner().run(&prop::collection::vec(attempt, 1..6), |attempts| {
         for (role, token, seq) in &attempts {
-            let got = Client::connect(&jar.socket, *role, WAIT, token);
+            let got = answered(&jar, *role, token);
             match (role, got) {
-                (Role::Lookup, Ok((mut c, _))) => settle(&mut c, seq),
+                (Role::Lookup, Ok(mut c)) => settle(&mut c, seq),
                 (Role::Lookup, Err(e)) => {
                     return Err(TestCaseError::fail(format!("a lookup refused: {e:#}")));
                 }
@@ -269,7 +269,7 @@ fn no_sequence_takes_the_lease_without_the_token() {
                 (_, Err(_)) => {}
             }
         }
-        let owner = connect_within(&jar, Role::Owner, TOKEN, WAIT);
+        let owner = answered(&jar, Role::Owner, TOKEN);
         prop_assert!(
             owner.is_ok(),
             "the token no longer takes the lease after {attempts:?}: {:?}",
