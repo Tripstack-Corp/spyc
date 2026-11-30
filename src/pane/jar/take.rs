@@ -738,4 +738,31 @@ mod tests {
         );
         assert_eq!(this_since_after(Some(since), Heard::Other, woke), None);
     }
+
+    /// R4-1, refuter round 3 (D2): a take-back learns its jar's pid from its
+    /// owner connection's peer, never from a lookup it would wait on, which
+    /// under load could leave the saved tab without it. Fails closed.
+    #[test]
+    #[ignore = "red until R4-1 D2 (the jar's pid from its connection): chain/slice-p"]
+    fn a_take_back_asks_its_jar_no_lookup_for_its_pid() {
+        let src = crate::guard_support::production_half(include_str!("take.rs"));
+        let body = |name: &str| -> String {
+            src.split(&format!("fn {name}("))
+                .nth(1)
+                .and_then(|b| b.split("\nfn ").next())
+                .unwrap_or_else(|| panic!("premise: {name} is there"))
+                .to_string()
+        };
+        for name in ["back_or_left", "try_once"] {
+            let body = body(name);
+            assert!(
+                !body.contains("describe(") && !body.contains("process_at("),
+                "{name} asks the jar a lookup: {body}"
+            );
+        }
+        assert!(
+            body("try_once").contains("peer_pid("),
+            "the jar's pid comes from the owner connection's peer"
+        );
+    }
 }
