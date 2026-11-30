@@ -189,9 +189,10 @@ fn link(image: &Image, at: &Path) -> Result<(), String> {
     }
 }
 
-/// Copy `image`'s bytes to `temp`, held under its shared lock, and link
-/// that as `at`: the pin, or `None` when another entry had the name first
-/// or a sweep took the copy, and the pin is tried again.
+/// Copy `image`'s bytes to `temp`, held under its shared lock (through a
+/// descriptor that can't write it, once written), and link that as `at`:
+/// the pin, or `None` when another entry had the name first or a sweep took
+/// the copy, and the pin is tried again.
 fn copy(image: &Image, temp: &Path, at: &Path) -> Result<Option<Pinned>, String> {
     unlink_unheld(temp);
     let mut file = OpenOptions::new()
@@ -215,16 +216,29 @@ fn copy(image: &Image, temp: &Path, at: &Path) -> Result<Option<Pinned>, String>
             .map_err(|e| format!("write {}: {e}", temp.display()))?;
         offset += read as u64;
     }
+    // Held from here on through a descriptor that can't write it: Linux
+    // won't run a file that one open for writing holds (ETXTBSY).
+    let held = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(temp)
+        .map_err(|e| format!("{}: {e}", temp.display()))?;
+    lock_shared(&held);
+    let id = id_of(&held.metadata().map_err(|e| e.to_string())?);
+    if id_of(&file.metadata().map_err(|e| e.to_string())?) != id {
+        // A sweep took the copy and another file has its name.
+        return Ok(None);
+    }
+    drop(file);
     let linked = std::fs::hard_link(temp, at);
     let _ = std::fs::remove_file(temp);
     match linked {
         Ok(()) => {
-            let id = id_of(&file.metadata().map_err(|e| e.to_string())?);
             let named = std::fs::symlink_metadata(at).map(|meta| id_of(&meta));
             Ok((named.ok() == Some(id)).then(|| Pinned {
                 path: at.to_path_buf(),
                 id,
-                _held: file,
+                _held: held,
             }))
         }
         Err(e) if matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => Ok(None),
@@ -479,7 +493,6 @@ mod tests {
     /// A copied pin runs: no descriptor that can write it stays open, which
     /// Linux refuses to run a file under (ETXTBSY).
     #[test]
-    #[ignore = "red until fix/pty-pin-copy-runs-1334"]
     fn a_copied_pin_can_be_run() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
