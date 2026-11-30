@@ -2823,3 +2823,35 @@ fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
     assert!(runs_by(Start::At(me.started), me.started));
     assert!(!runs_by(Start::At(me.started + 1), me.started));
 }
+
+/// R4-1, refuter round 3 (D1): a saved jar's pid now held by another user's
+/// process (pid 1, launchd or init) names no running jar: `kill(pid, 0)`
+/// answers `EPERM`, and on macOS its start can't be read. A restored tab
+/// whose socket has gone isn't held for it, said to be its jar.
+#[test]
+#[ignore = "red until R4-1 D1 (one judge of a saved process): chain/slice-p"]
+fn a_pid_another_user_holds_names_no_running_jar() {
+    let init = rustix::process::Pid::from_raw(1).unwrap();
+    // Where pid 1 is this user's own (as root, or in a container whose init
+    // runs as this user), there is no other user's pid to name.
+    if rustix::process::test_kill_process(init).is_ok() {
+        return;
+    }
+    assert_eq!(
+        rustix::process::test_kill_process(init),
+        Err(rustix::io::Errno::PERM),
+        "premise: pid 1 is another user's"
+    );
+    let started = match crate::proc_group::start_of(1) {
+        crate::proc_group::Start::At(t) => t,
+        _ => 1_700_000_000,
+    };
+    let p = JarProcess { pid: 1, started };
+    let dir = short_dir();
+    let gone = dir.path().join("gone.sock");
+    assert!(
+        held(Some(&gone), Some(p)).is_none(),
+        "a restored tab is held [detached] by another user's pid, said to be its jar"
+    );
+    assert_eq!(unreached(&gone, Some(p)), None);
+}
