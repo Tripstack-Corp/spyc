@@ -286,6 +286,50 @@ pub fn pty_child(args: &[OsString]) -> anyhow::Result<()> {
     Err(anyhow::anyhow!("{}: {err}", Path::new(program).display()))
 }
 
+/// How long a program's start may take before its tab says it hasn't
+/// started. A bound on the wait only: what the tab then says is what
+/// [`watch_start`] finds.
+const START_NOTICE_AFTER: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_secs(2)
+} else {
+    std::time::Duration::from_secs(10)
+};
+
+/// Have the tab say so when a program [`spawn`] started as `pid`, on the
+/// PTY whose slave is `tty`, still hasn't started after
+/// [`START_NOTICE_AFTER`] and the tab hasn't closed (`closed`). Its helper
+/// calls `setsid` before anything else, so a `pid` that leads no session
+/// hasn't run any of it. On macOS that can be a new executable's first run
+/// waiting on the system's check of it, which can stall. The line goes to
+/// the PTY, where the program's own output would.
+pub(super) fn watch_start(pid: u32, tty: PathBuf, closed: std::sync::Arc<AtomicBool>) {
+    let _ = std::thread::Builder::new()
+        .name("pty-start-watch".into())
+        .spawn(move || {
+            std::thread::sleep(START_NOTICE_AFTER);
+            let Some(p) = i32::try_from(pid)
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+            else {
+                return;
+            };
+            let leads = spyc_jar::process::session_of(p)
+                .map_or(true, |sid| sid == p.as_raw_nonzero().get());
+            if leads || closed.load(Ordering::Acquire) {
+                return;
+            }
+            let Ok(mut slave) = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOCTTY)
+                .open(&tty)
+            else {
+                return;
+            };
+            let notice = spyc_jar::pty::start_notice(START_NOTICE_AFTER.as_secs(), PTY_CHILD);
+            let _ = slave.write_all(notice.as_bytes());
+        });
+}
+
 /// The binary [`spawn`] starts the program through: the spyc that is
 /// running. On Linux `/proc/self/exe`, which is always the running image.
 /// Elsewhere the image [`pin_running_image`] opened at startup, as [`pin`]
@@ -838,7 +882,6 @@ mod tests {
     /// holding the exec at its first instruction, say) says so, and why,
     /// rather than sitting blank.
     #[test]
-    #[ignore = "red until fix/pty-start-stall-1334"]
     fn a_tab_whose_start_stalls_says_so() {
         let tmp = tempfile::tempdir().unwrap();
         let (passed, said) = in_a_process_sharing(
@@ -849,6 +892,49 @@ mod tests {
         assert!(
             passed && said.contains("hasn't started") && said.contains("helper"),
             "{said}"
+        );
+    }
+
+    /// A program that has started, then says nothing for longer than
+    /// [`START_NOTICE_AFTER`], gets no word from spyc after it started: only
+    /// a helper that hasn't run does. A notice before the program's first
+    /// line was true when it came (a first run's check can outlast the bound),
+    /// so only one after it fails the test.
+    #[test]
+    fn a_quiet_program_that_started_gets_no_notice() {
+        use crate::pane::pty_host::{PtyEvent, PtyHost, PtySpec};
+        let quiet = format!(
+            "echo quiet-begins; sleep {}; echo done",
+            START_NOTICE_AFTER.as_secs() + 1
+        );
+        let mut host = PtyHost::spawn(PtySpec {
+            command: &quiet,
+            rows: 24,
+            cols: 80,
+            cwd: Path::new("/"),
+            env: &[],
+            project_env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: None,
+            record: None,
+            record_process: None,
+        })
+        .unwrap();
+        let events = host.event_rx.take().unwrap();
+        let mut said = String::new();
+        while let Ok(PtyEvent::Bytes(bytes)) = events.recv() {
+            said.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        host.shutdown(std::time::Duration::from_millis(500));
+        let began = said.find("quiet-begins");
+        let notice = said.rfind("hasn't started");
+        assert!(
+            said.contains("done") && began.is_some() && notice.is_none_or(|at| Some(at) < began),
+            "{said:?}"
         );
     }
 
