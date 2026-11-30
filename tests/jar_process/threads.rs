@@ -60,7 +60,16 @@ fn tasks(jar: &Jar) -> usize {
 /// closed with nothing said: a lookup's hello to it, then its end.
 #[cfg(target_os = "linux")]
 fn assert_closed_unanswered(s: &mut UnixStream) {
-    s.write_all(&LOOKUP_HELLO).expect("hello");
+    match s.write_all(&LOOKUP_HELLO) {
+        Ok(()) => {}
+        // Closed before the hello came: the closing that is tested.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ) => {}
+        Err(e) => panic!("hello: {e}"),
+    }
     s.set_read_timeout(Some(WAIT)).expect("timeout");
     let mut answer = Vec::new();
     let read = s.read_to_end(&mut answer);
@@ -81,7 +90,6 @@ fn assert_closed_unanswered(s: &mut UnixStream) {
 /// Here the hello waits until the jar has closed the connection.
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "red until #1494 and fix/jar-test-closed-before-hello-1494"]
 fn a_connection_closed_before_its_hello_is_closed_unanswered() {
     let mut jar = Jar::start(&[], &sh("cat"));
     let mut owner = jar.connect(Role::Owner);
