@@ -36,6 +36,7 @@
 //! - [`describe`]: what the jar says about itself (R31).
 
 mod accept;
+pub(crate) use accept::peer_pid;
 mod conn;
 mod describe;
 mod end;
