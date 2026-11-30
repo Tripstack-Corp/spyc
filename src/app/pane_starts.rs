@@ -408,7 +408,10 @@ impl App {
             .and_then(|(_, tabs)| tabs.tabs_mut().iter_mut().find(|e| e.info.id == tab));
         if let Some(entry) = entry {
             // Its connection is over; ending the pane signals nothing.
-            let lapsed = std::mem::replace(&mut entry.pane, stand_in);
+            // What it held for its jar's answer goes on to the stand-in, and
+            // from it to the pane taken back.
+            let mut lapsed = std::mem::replace(&mut entry.pane, stand_in);
+            entry.pane.carry_held_input(lapsed.take_held_input());
             lapsed.shutdown_detached(END_WAIT);
         }
     }
@@ -552,6 +555,8 @@ impl App {
         }
         settle_landed_tab(&mut entry.info, &pane, started);
         super::project_move::land_carried_status(&mut entry.info, pane.adopted());
+        let mut pane = pane;
+        pane.carry_held_input(entry.pane.take_held_input());
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT);
         self.view.needs_full_repaint = true;
