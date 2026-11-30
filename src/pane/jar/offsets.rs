@@ -61,6 +61,18 @@ impl Offsets {
         jumped
     }
 
+    /// [`Self::at`], dropping nothing: for a look that mustn't move the runs
+    /// a later snapshot's offset is read from.
+    pub fn reached(&self, parsed: u64) -> u64 {
+        let run = self
+            .runs
+            .iter()
+            .rev()
+            .find(|r| r.handed <= parsed)
+            .unwrap_or(&self.runs[0]);
+        run.at + parsed.saturating_sub(run.handed)
+    }
+
     /// The jar offset just past the last of the first `parsed` bytes handed
     /// over. `parsed` only grows, so the runs before it are dropped.
     pub fn at(&mut self, parsed: u64) -> u64 {
@@ -72,5 +84,31 @@ impl Offsets {
         self.runs.drain(..last);
         let run = self.runs[0];
         run.at + parsed.saturating_sub(run.handed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Offsets;
+
+    /// `reached` reads what `at` does, and moves nothing `at` reads after.
+    #[test]
+    fn reached_reads_as_at_does_and_drops_nothing() {
+        let mut o = Offsets::new(100);
+        o.hand(100, 10);
+        o.hand(200, 5);
+        for parsed in [0, 4, 10, 11, 16] {
+            assert_eq!(o.reached(parsed), Offsets::at(&mut clone(&o), parsed));
+        }
+        assert_eq!(o.reached(16), 205);
+        assert_eq!(o.at(4), 104, "a later look at fewer bytes reads as before");
+    }
+
+    fn clone(o: &Offsets) -> Offsets {
+        Offsets {
+            runs: o.runs.clone(),
+            handed: o.handed,
+            expected: o.expected,
+        }
     }
 }

@@ -629,7 +629,6 @@ mod kitty_answer_tests {
     /// the legacy way until a jar busy for seconds answers. Here the jar
     /// never answers.
     #[test]
-    #[ignore = "red until a pending kitty answer is dropped past a replay that ends with the flags off"]
     fn a_kitty_answer_pending_past_a_replay_with_the_flags_off_is_dropped() {
         let (mut jar, host) = host_in_fake_jar(std::process::id());
         let wake: PaneWake = std::sync::Arc::new(|| {});

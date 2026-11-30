@@ -65,6 +65,33 @@ impl SnapshotSink {
         }
     }
 
+    /// Note, once the first `parsed` bytes reach the jar's head at take-back,
+    /// whether the kitty keyboard flags are on there. Whether they reach it.
+    fn note_replay_end(&self, parsed: u64, parser: &Mutex<PaneEngine>) -> bool {
+        let gate = &self.0.gate;
+        let reached = self
+            .0
+            .offsets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reached(parsed);
+        if reached < gate.head() {
+            return false;
+        }
+        let flags = parser
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .kitty_keyboard_flags();
+        gate.replay_ended(flags != 0);
+        true
+    }
+
+    /// Whether the pane has parsed up to the jar's head at take-back and found
+    /// the kitty keyboard flags off there.
+    pub fn replay_ended_with_flags_off(&self) -> bool {
+        self.0.gate.ended_with_flags_off()
+    }
+
     /// Whether the jar is behind on what was sent: a snapshot waits.
     fn backlogged(&self) -> bool {
         self.0.out.queued() > BACKLOG
@@ -78,6 +105,8 @@ pub struct Snapshotter {
     taken: u64,
     last_taken: Instant,
     last_bytes: Instant,
+    /// Whether the replay's end has been noted ([`SnapshotSink::note_replay_end`]).
+    replay_noted: bool,
 }
 
 impl Snapshotter {
@@ -89,6 +118,7 @@ impl Snapshotter {
             taken: 0,
             last_taken: now,
             last_bytes: now,
+            replay_noted: false,
         }
     }
 
@@ -101,6 +131,9 @@ impl Snapshotter {
     /// Take a snapshot if one is due. `settled` is false while the program
     /// holds a synchronized update open: the screen is mid-frame.
     pub fn tick(&mut self, parser: &Mutex<PaneEngine>, settled: bool) {
+        if !self.replay_noted {
+            self.replay_noted = self.sink.note_replay_end(self.parsed, parser);
+        }
         let since = self.last_taken.elapsed();
         let due = (self.last_bytes.elapsed() >= QUIET && since >= QUIET) || since >= WHILE_FLOWING;
         if self.parsed == self.taken || !settled || !due || self.sink.backlogged() {
