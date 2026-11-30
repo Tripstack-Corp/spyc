@@ -40,13 +40,10 @@ fn a_program_that_leaves_a_process_on_its_terminal_is_reported_ended() {
         .unwrap_or_else(|| panic!("no pid in {text:?}"));
     let _leftover = Leftover(bg);
     // Pinging as it waits, as spyc's owner does, so its lease holds.
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the program's exit while the leftover holds the terminal");
     let (mut exited, mut n) = (None, 0);
     while exited.is_none() {
-        assert!(
-            Instant::now() < until,
-            "no exited within {WAIT:?} while the leftover holds the terminal"
-        );
+        patience.tick(String::new);
         n += 1;
         owner.send(&Msg::Ping { n }).expect("ping");
         match owner.recv(Duration::from_millis(200)).expect("recv") {
@@ -76,8 +73,5 @@ fn a_program_that_leaves_a_process_on_its_terminal_is_reported_ended() {
         !running(bg)
     });
     owner.send(&Msg::AckExit).expect("collect the exit");
-    assert!(
-        jar.ended_within(WAIT),
-        "a capture's jar outlived its collected exit"
-    );
+    assert!(jar.ended(), "a capture's jar outlived its collected exit");
 }

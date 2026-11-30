@@ -47,24 +47,20 @@ fn a_connection_the_jar_has_no_room_for_waits_its_turn() {
     loop {
         let (socket, tx) = (jar.socket.clone(), tx.clone());
         std::thread::spawn(move || {
-            let got = Client::connect(&socket, Role::Reader, WAIT, TOKEN)
+            let got = answered_at(&socket, Role::Reader, TOKEN)
                 .map(|(c, _)| c)
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(Heard::Connected(got));
         });
-        match rx.recv_timeout(WAIT) {
-            Ok(Heard::Connected(Ok(c))) => welcomed.push(c),
-            Ok(Heard::Connected(Err(e))) => {
+        match received(&rx, "a welcome or a full jar") {
+            Heard::Connected(Ok(c)) => welcomed.push(c),
+            Heard::Connected(Err(e)) => {
                 panic!(
                     "a token holder was turned away after {}: {e}",
                     welcomed.len()
                 );
             }
-            Ok(Heard::Full) => break,
-            Err(e) => panic!(
-                "neither a welcome nor a full jar after {}: {e}",
-                welcomed.len()
-            ),
+            Heard::Full => break,
         }
     }
     std::fs::OpenOptions::new()
@@ -73,12 +69,11 @@ fn a_connection_the_jar_has_no_room_for_waits_its_turn() {
         .and_then(|mut go| go.write_all(b"!"))
         .expect("let the jar go");
     drop(welcomed.pop());
-    match rx.recv_timeout(WAIT) {
-        Ok(Heard::Connected(Ok(_))) => {}
-        Ok(Heard::Connected(Err(e))) => {
+    match received(&rx, "the held token holder's welcome") {
+        Heard::Connected(Ok(_)) => {}
+        Heard::Connected(Err(e)) => {
             panic!("the token holder that found the jar full was turned away: {e}");
         }
-        Ok(Heard::Full) => panic!("the held token holder was never welcomed"),
-        Err(e) => panic!("the held token holder was never welcomed: {e}"),
+        Heard::Full => panic!("the held token holder was never welcomed"),
     }
 }

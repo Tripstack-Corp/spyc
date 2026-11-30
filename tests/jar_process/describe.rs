@@ -31,9 +31,9 @@ fn a_describe_waiting_on_the_file_system_holds_up_nobody() {
     let asking = std::thread::spawn(move || spyc_jar::client::describe(&socket).map(|_| ()));
     let at = pause.reached("describe-reads");
     owner.send(&Msg::Ping { n: 1443 }).expect("ping");
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the owner's pong while a describe waits");
     let mut answered = false;
-    while !answered && Instant::now() < until {
+    while !answered && !patience.over() {
         answered = matches!(
             owner.recv(Duration::from_millis(200)),
             Ok(Some(Msg::Pong { n: 1443 }))
