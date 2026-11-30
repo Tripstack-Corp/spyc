@@ -1418,6 +1418,20 @@ setting alike: nothing decides what a build does by its version
   pause point `owner-closed` holds the reader just after the end, for
   `a_successor_is_welcomed_once_the_released_owners_connection_ends` and
   `a_detached_owner_is_gone_once_its_connection_ends`.
+<!-- SPYC-TRAP: jar-start-told-never-concluded -->
+- **A program slow to start is reported, never taken for failed** (issue
+  #1473). The jar starts its program through its own helper,
+  `spyc-jar pty-child`, which leads a session of its own before anything
+  else; on macOS a new executable's first run can wait on the system's check
+  of it, for seconds or minutes, and the tab sat blank with no word. Once
+  the program is started, a thread of the jar's (`pty::watch_start`) waits
+  10 s (`START_NOTICE_AFTER`), once, on no descriptor; if the program's pid
+  still leads no session, the jar writes a line to the PTY's slave, in the
+  words spyc uses for a program it starts itself (`pty::start_notice`), and
+  every owner reads it in the log. Nothing ends the program, its jar or its
+  tab on that clock, and the jar waits on. A debug build's
+  `SPYC_JAR_START_NOTICE_MS` brings the line sooner for
+  `a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for`.
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->
 - **A jar's wake takes its waiters' lock** (review finding B9). Each of a
   jar's waiting threads looks at what it waits for under a condition's lock

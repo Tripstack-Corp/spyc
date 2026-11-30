@@ -250,6 +250,7 @@ impl Shared {
         // The first owner is in, and its welcome waits on the program's start.
         crate::pause::at("program-spawn");
         let pid = crate::pty::start(&self.cfg, slave)?;
+        crate::pty::watch_start(&self.master, pid);
         self.child_pid.store(pid, Ordering::SeqCst);
         self.wake_held(st);
         Ok(())
@@ -441,6 +442,7 @@ pub fn run(cfg: Config, listener: UnixListener, token: Vec<u8>) -> anyhow::Resul
         (master, 0, Some(slave))
     } else {
         let (master, pid) = crate::pty::spawn(&cfg)?;
+        crate::pty::watch_start(&master, pid);
         (master, pid, None)
     };
     let state = State {
