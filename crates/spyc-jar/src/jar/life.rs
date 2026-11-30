@@ -319,7 +319,7 @@ pub(super) fn watch_start(shared: &Arc<Shared>, pid: u32, head: u64) {
         let Some(p) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
             return;
         };
-        if rustix::process::getsid(Some(p)).map_or(true, |sid| sid == p) {
+        if crate::process::session_of(p).is_none_or(|sid| sid == p.as_raw_nonzero().get()) {
             return;
         }
         // Found not started, the line not yet written.
