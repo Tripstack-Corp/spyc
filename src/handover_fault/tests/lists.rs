@@ -403,6 +403,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "makes spyc's pin at its start: a copy of its own image, in its cache",
     ),
     (
+        "src/pane/native_pty.rs",
+        "pinned_helper",
+        false,
+        "makes spyc's pin again, off the loop: a copy of its own image, in its cache",
+    ),
+    (
         "src/pane/pty_host.rs",
         "running",
         false,
@@ -522,6 +528,18 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "adopt",
         "wake",
         "a task's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
+    ),
+    (
+        "src/pane/native_pty.rs",
+        "pinned_helper",
+        "exe",
+        "finds spyc's running image (`current_exe`, or a test's own), before the thread starts: the thread only copies the image",
+    ),
+    (
+        "src/pane/native_pty.rs",
+        "pinned_helper",
+        "dir",
+        "names the directory for spyc's pins, before the thread starts: the thread gets the directory, not the code",
     ),
     (
         "src/pane/pty_host.rs",
