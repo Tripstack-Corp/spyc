@@ -247,6 +247,8 @@ impl Shared {
         else {
             return Ok(());
         };
+        // The first owner is in, and its welcome waits on the program's start.
+        crate::pause::at("program-spawn");
         let pid = crate::pty::start(&self.cfg, slave)?;
         self.child_pid.store(pid, Ordering::SeqCst);
         self.wake_held(st);
