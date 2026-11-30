@@ -10,12 +10,60 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 const WAIT: Duration = Duration::from_secs(30);
+
+/// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
+/// Linux), its sender dropped then. A process can exit with what it wrote
+/// still in its PTY, unread (#1493), and Linux's PTY doesn't hold the exit
+/// for it as macOS's does.
+fn read_to_the_end(read_out: &mpsc::Receiver<()>, tty: Option<&Path>) {
+    assert_ne!(
+        read_out.recv_timeout(WAIT),
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "spyc exited, and its terminal's reader didn't reach its end within {WAIT:?}; {}",
+        holding(tty)
+    );
+}
+
+/// Who has the PTY `tty` open, as evidence when its reader never reaches
+/// its end: read from `/proc` where there is one, from `lsof` elsewhere.
+fn holding(tty: Option<&Path>) -> String {
+    let Some(tty) = tty else {
+        return "its PTY's name unknown".to_string();
+    };
+    let pids: Vec<String> = if Path::new("/proc").is_dir() {
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|p| {
+                std::fs::read_dir(p.path().join("fd"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == tty))
+            })
+            .map(|p| p.file_name().to_string_lossy().into_owned())
+            .collect()
+    } else {
+        std::process::Command::new("lsof")
+            .arg("-t")
+            .arg(tty)
+            .output()
+            .map_or_default(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect()
+            })
+    };
+    format!("{} is open in pids {pids:?}", tty.display())
+}
 
 /// How long a slow terminal waits before each read.
 const SLOW: Duration = Duration::from_millis(500);
@@ -29,6 +77,10 @@ struct Spyc {
     /// Set, its terminal waits [`SLOW`] before each read, as a terminal
     /// slow to read does.
     slow: Arc<AtomicBool>,
+    /// Ends when its terminal's reader has read the PTY to its end.
+    read_out: mpsc::Receiver<()>,
+    /// Its PTY's name, to say who has it open.
+    tty: Option<PathBuf>,
     /// Where it logs its standard error, one file a run.
     stderr: PathBuf,
 }
@@ -89,6 +141,8 @@ impl Spyc {
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let slow = Arc::new(AtomicBool::new(false));
+        let (reading, read_out) = mpsc::channel::<()>();
+        let tty = pair.master.tty_name();
         let mut reader = pair.master.try_clone_reader().unwrap();
         {
             let (seen, keys, slow) = (Arc::clone(&seen), Arc::clone(&keys), Arc::clone(&slow));
@@ -96,6 +150,7 @@ impl Spyc {
             // its terminal being drained.
             std::thread::spawn(move || {
                 let _master = pair.master;
+                let _reading = reading;
                 let mut buf = [0u8; 8192];
                 loop {
                     if slow.load(Ordering::SeqCst) {
@@ -126,6 +181,8 @@ impl Spyc {
             seen,
             keys,
             slow,
+            read_out,
+            tty,
             stderr: dirs.state.join("spyc").join("stderr"),
         }
     }
@@ -174,9 +231,13 @@ impl Spyc {
         w.flush().unwrap();
     }
 
-    /// Whether it has exited.
+    /// Whether it has exited; once it has, all it printed has been read.
     fn exited(&mut self) -> bool {
-        self.child.try_wait().unwrap().is_some()
+        if self.child.try_wait().unwrap().is_none() {
+            return false;
+        }
+        read_to_the_end(&self.read_out, self.tty.as_deref());
+        true
     }
 
     /// What it printed after the last time it entered the alternate screen.
@@ -742,7 +803,6 @@ fn detach_plain(first: &mut Spyc, dirs: &Dirs, left: &mut Leftovers) -> (String,
 /// end, not the moment spyc exits, when its last bytes may still be in the
 /// PTY.
 #[test]
-#[ignore = "red until #1493 and fix/pty-drain-1493"]
 fn a_terminal_read_slowly_is_still_told_how_to_come_back() {
     let dirs = dirs();
     let mut left = Leftovers(Vec::new());
