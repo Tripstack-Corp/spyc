@@ -128,12 +128,21 @@ impl Snapshotter {
         self.last_bytes = Instant::now();
     }
 
+    /// Note the replay's end once the parsed bytes reach it
+    /// ([`SnapshotSink::note_replay_end`]). Whether it was noted just now,
+    /// for the worker to wake the loop: a pane holding what was typed for
+    /// its jar's answer may send it now.
+    pub fn note_replay(&mut self, parser: &Mutex<PaneEngine>) -> bool {
+        if self.replay_noted {
+            return false;
+        }
+        self.replay_noted = self.sink.note_replay_end(self.parsed, parser);
+        self.replay_noted
+    }
+
     /// Take a snapshot if one is due. `settled` is false while the program
     /// holds a synchronized update open: the screen is mid-frame.
     pub fn tick(&mut self, parser: &Mutex<PaneEngine>, settled: bool) {
-        if !self.replay_noted {
-            self.replay_noted = self.sink.note_replay_end(self.parsed, parser);
-        }
         let since = self.last_taken.elapsed();
         let due = (self.last_bytes.elapsed() >= QUIET && since >= QUIET) || since >= WHILE_FLOWING;
         if self.parsed == self.taken || !settled || !due || self.sink.backlogged() {

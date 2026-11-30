@@ -275,7 +275,13 @@ pub struct Adoption {
     /// `None` from a jar with none on, or too old to say, which leaves the
     /// pane to take the group in front, as before.
     pub kitty_owner: KittyOwnerAnswer,
+    /// How the asking thread wakes the loop once it has the answer, for the
+    /// pane to send what it held meanwhile: set when the pane is built.
+    pub kitty_wake: KittyWake,
 }
+
+/// The pane's wake, for the thread that asks its jar about the kitty flags.
+pub type KittyWake = std::sync::Arc<std::sync::OnceLock<crate::pane::PaneWake>>;
 
 /// Where the jar's answer to who owns the kitty keyboard flags lands. Closed
 /// with nothing sent: no answer.

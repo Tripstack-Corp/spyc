@@ -33,6 +33,7 @@ mod kitty;
 mod launch;
 pub mod launch_env;
 pub mod pty_host;
+mod send;
 
 /// The engine `Pane` runs.
 ///
@@ -131,6 +132,11 @@ pub struct Pane {
     /// A tab taken back from its jar: the jar's answer to who owns the flags
     /// in force, until it lands (`kitty::land_kitty_owner`).
     kitty_owner_asked: Option<crate::pane::jar::KittyOwnerAnswer>,
+    /// What was sent the program while the answer was awaited, in order
+    /// (`send::Held`).
+    held_input: Vec<send::Held>,
+    /// Why held input went by the program in front, for the event log.
+    kitty_note: Option<String>,
     /// A stand-in for a tab whose jar is starting or being taken back, which
     /// spyc replaces when the worker's pane lands (`app::pane_starts`).
     starting: bool,
@@ -200,6 +206,8 @@ impl Pane {
             output_dirty: false,
             kitty_owner: None,
             kitty_owner_asked: None,
+            held_input: Vec::new(),
+            kitty_note: None,
             scroll_offset: 0,
             scrolling: false,
             starting: false,
@@ -240,12 +248,14 @@ impl Pane {
     /// observe `PtyEvent::Closed`) no longer runs for `Pane`.
     pub fn drain_output(&mut self) -> bool {
         let gen_now = self.sync_output();
-        if gen_now == self.last_seen_gen {
-            return false;
+        let new = gen_now != self.last_seen_gen;
+        if new {
+            self.last_seen_gen = gen_now;
+            self.saw_output();
         }
-        self.last_seen_gen = gen_now;
-        self.saw_output();
-        true
+        // A taken-back tab's jar may have answered with no output since.
+        self.settle_kitty_answer();
+        new
     }
 
     /// [`Self::drain_output`] for every look but the loop's (a frame, the
@@ -319,32 +329,6 @@ impl Pane {
         // `set_size` is the engine's own resize; the seam does not expose it
         // because only the pane calls it.
         self.lock_parser().screen_mut().set_size(rows, cols);
-        Ok(())
-    }
-
-    /// Forward a crossterm key to the child as ANSI bytes.
-    pub fn send_key(&mut self, key: crossterm::event::KeyEvent) -> anyhow::Result<()> {
-        // One read, shared by the encoding and the trace below — a trace field
-        // disagreeing with the bytes it annotates would misdirect the next
-        // investigation rather than settle it.
-        let app_cursor = self.application_cursor();
-        let bytes = match self.kitty_key(key) {
-            Some(bytes) => bytes,
-            // Legacy keys have no release: sent, it would type the key again.
-            None if key.kind == crossterm::event::KeyEventKind::Release => return Ok(()),
-            None => input::encode_key(key, app_cursor),
-        };
-        if !bytes.is_empty() {
-            if crate::key_trace::is_enabled() {
-                crate::key_trace::log_tx(&format!(
-                    "send_key code={:?} mods={:?} bytes={} app_cursor={app_cursor}",
-                    key.code,
-                    key.modifiers,
-                    preview_bytes(&bytes),
-                ));
-            }
-            self.host.write_all(&bytes)?;
-        }
         Ok(())
     }
 
@@ -453,18 +437,6 @@ impl Pane {
             let mut host = self.take_host();
             host.shutdown(grace);
         });
-    }
-
-    /// Write arbitrary bytes to the child (e.g. paste, or send-selection).
-    pub fn send_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-        if crate::key_trace::is_enabled() {
-            crate::key_trace::log_tx(&format!(
-                "send_bytes len={} preview={}",
-                bytes.len(),
-                preview_bytes(bytes),
-            ));
-        }
-        self.host.write_all(bytes)
     }
 
     /// Deliver the payload of a confirmed file-pipe prompt through the same worker.
@@ -869,6 +841,9 @@ fn parser_worker(
             }
         }
         if let Some(s) = &mut opts.snapshots {
+            if s.note_replay(&parser) {
+                publish();
+            }
             s.tick(&parser, sync_opened.is_none());
         }
         if sync_opened.is_some_and(|t| t.elapsed() >= opts.sync_timeout) {
