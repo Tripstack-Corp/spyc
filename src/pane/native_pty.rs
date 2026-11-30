@@ -529,7 +529,9 @@ mod tests {
     }
 
     /// Start a tab's `echo pinned-ok` and print what it said, or why it
-    /// didn't start.
+    /// didn't start. The program waits for a line before it ends, and gets
+    /// it once its own line is read, so it can't end before anything has read
+    /// what it wrote.
     fn start_a_tab() {
         let (master, slave) = open(PtySize {
             rows: 24,
@@ -541,17 +543,25 @@ mod tests {
         let argv = [
             "/bin/sh".to_string(),
             "-c".to_string(),
-            "echo pinned-ok".to_string(),
+            "echo pinned-ok; read line".to_string(),
         ];
         match spawn(&slave, Path::new("/"), &argv, &[]) {
             Ok(mut child) => {
                 drop(slave);
+                let mut reader = master.try_clone_reader().unwrap();
                 let mut said = Vec::new();
-                master
-                    .try_clone_reader()
-                    .unwrap()
-                    .read_to_end(&mut said)
-                    .unwrap();
+                let mut buf = [0_u8; 256];
+                while !String::from_utf8_lossy(&said).contains("pinned-ok\r\n") {
+                    match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => said.extend_from_slice(&buf[..n]),
+                    }
+                }
+                // The line the program waits for, then end of input. What it
+                // writes until it ends is read too: a session's leader ends
+                // only once its terminal's output has been read.
+                drop(master.take_writer().map(|mut w| w.write_all(b"\n")));
+                let _ = reader.read_to_end(&mut said);
                 let _ = child.wait();
                 println!("program said: {:?}", String::from_utf8_lossy(&said));
             }
