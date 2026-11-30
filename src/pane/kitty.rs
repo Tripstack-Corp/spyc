@@ -12,18 +12,15 @@ impl Pane {
     }
 
     /// After output: a program that just pushed kitty keyboard flags owns them,
-    /// and with none in force nobody does. A tab taken back takes its jar's
-    /// answer only once the flags are on here, from the snapshot or the
-    /// replay: one taken while they were still off would be cleared before
-    /// they came.
+    /// and with none in force nobody does. A tab taken back has the owner its
+    /// jar names instead ([`Self::take_kitty_answer`]).
     pub(super) fn note_kitty_owner(&mut self) {
-        self.drop_moot_kitty_answer();
+        self.take_kitty_answer();
         if self.kitty_keyboard_flags() == 0 {
             self.kitty_owner = None;
             return;
         }
-        self.land_kitty_owner();
-        if self.kitty_owner.is_none() && self.kitty_owner_asked.is_none() {
+        if self.kitty_owner.is_none() && !self.kitty_answer_pending() {
             self.kitty_owner = self.foreground_pgrp();
         }
     }
@@ -52,48 +49,57 @@ impl Pane {
     #[cfg(test)]
     pub fn kitty_owner_pending(&mut self) -> bool {
         self.settle_kitty_answer();
-        self.kitty_owner_asked.is_some()
+        self.kitty_answer_pending()
     }
 
-    /// A tab taken back stops waiting for its jar's answer once the pane has
-    /// replayed to where the jar was and found the flags off there: they are
-    /// no one's, and a program that pushes them after owns them as any does.
-    pub(super) fn drop_moot_kitty_answer(&mut self) {
-        if self.kitty_owner_asked.is_some() && self.host.replay_ended_with_flags_off() {
-            self.kitty_owner_asked = None;
-        }
+    /// Whether a taken-back tab's keys wait on its jar's answer: one awaited,
+    /// or come but not yet applied to flags that are off until the replay
+    /// brings them.
+    pub(super) const fn kitty_answer_pending(&self) -> bool {
+        self.kitty_owner_asked.is_some() || self.kitty_owner_named.is_some()
     }
 
-    /// Take the jar's answer to who owns the flags, if it has come: a group
-    /// it names is the owner; none leaves the owner as the pane noted it. No
-    /// answer in the jar's own time (the asking thread gave up) is the same,
-    /// and said when it held up what was typed.
-    pub(super) fn land_kitty_owner(&mut self) {
+    /// The jar's answer to who owns the flags, taken whenever it has come and
+    /// applied once the flags are on here, from the snapshot or the replay: a
+    /// group it names is the owner; none, or no answer in the jar's own time
+    /// (the asking thread gave up, said when it held up what was typed),
+    /// leaves the owner as the pane notes it. Once the pane has replayed to
+    /// where the jar was, flags that are off make the answer moot: it is
+    /// dropped, and with it any wait, so no input is ever held past that.
+    pub(super) fn take_kitty_answer(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        let Some(answer) = &self.kitty_owner_asked else {
-            return;
-        };
-        match answer.try_recv() {
-            Ok(owner) => {
-                if owner.is_some() {
-                    self.kitty_owner = owner;
+        if let Some(answer) = &self.kitty_owner_asked {
+            match answer.try_recv() {
+                Ok(owner) => {
+                    self.kitty_owner_named = Some(Answer(owner));
+                    self.kitty_owner_asked = None;
                 }
-                self.kitty_owner_asked = None;
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.kitty_owner_asked = None;
-                if !self.held_input.is_empty() {
-                    self.kitty_note = Some(
-                        "its jar didn't say in time who turned the kitty keyboard flags on; \
-                         what was typed meanwhile went by the program in front"
-                            .into(),
-                    );
+                Err(TryRecvError::Disconnected) => {
+                    self.kitty_owner_named = Some(Answer(None));
+                    self.kitty_owner_asked = None;
+                    if !self.held_input.0.is_empty() {
+                        self.kitty_note = Some(
+                            "its jar didn't say in time who turned the kitty keyboard flags on; \
+                             what was typed meanwhile went by the program in front"
+                                .into(),
+                        );
+                    }
                 }
+                Err(TryRecvError::Empty) => {}
             }
-            Err(TryRecvError::Empty) => {}
+        }
+        let on = self.kitty_keyboard_flags() != 0;
+        if !on && self.host.replay_ended() {
+            self.kitty_owner_asked = None;
+            self.kitty_owner_named = None;
+        } else if on && let Some(Answer(Some(owner))) = self.kitty_owner_named.take() {
+            self.kitty_owner = Some(owner);
         }
     }
 }
+
+/// The jar's answer, come: the group it names, if any.
+pub(super) struct Answer(Option<u32>);
 
 /// How a key reaches a pane's program, by [`kitty_route`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

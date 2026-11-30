@@ -137,13 +137,12 @@ impl ReplayGate {
             .get_or_insert(on);
     }
 
-    /// Whether the pane has parsed up to the head and found the flags off.
-    pub(super) fn ended_with_flags_off(&self) -> bool {
-        *self
-            .ended_with_flags
+    /// Whether the pane has parsed up to the head.
+    pub(super) fn has_ended(&self) -> bool {
+        self.ended_with_flags
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            == Some(false)
+            .is_some()
     }
 
     pub(super) fn is_open(&self) -> bool {

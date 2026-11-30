@@ -761,7 +761,6 @@ mod kitty_answer_tests {
     /// answers, strands nothing: with the flags off, what is typed goes the
     /// legacy way at once, whatever the answer will say. Here it never comes.
     #[test]
-    #[ignore = "red until input is held only while the flags are on or the replay runs"]
     fn input_is_not_held_once_the_flags_go_off_past_the_replay() {
         let (mut jar, mut pane, _answer) = awaiting(own_group());
         jar.send(&Msg::Output {
@@ -786,7 +785,6 @@ mod kitty_answer_tests {
     /// A confirmed file-pipe sent while the answer is awaited keeps its place
     /// among what was typed before it.
     #[test]
-    #[ignore = "red until a confirmed pipe goes through the input held for the answer"]
     fn a_confirmed_pipe_keeps_its_place_among_held_input() {
         let agent = own_group();
         let (jar, mut pane, answer) = awaiting(agent);
@@ -803,6 +801,44 @@ mod kitty_answer_tests {
             order.map(|b| String::from_utf8_lossy(&b).into_owned()),
             ["x", "PIPE"],
             "the pipe went ahead of what was typed before it"
+        );
+    }
+
+    /// The owner's ruling on the refuter's decision: a tab taken back again
+    /// while it holds input for its jar's answer hands it on, through the
+    /// stand-in, to the pane taken back, ahead of what that pane holds, and
+    /// the stand-in sends none of it.
+    #[test]
+    fn input_held_when_a_tab_is_taken_back_again_reaches_the_next_pane_first() {
+        let agent = own_group();
+        let key = |c| {
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char(c),
+                crossterm::event::KeyModifiers::NONE,
+            )
+        };
+        let (_first_jar, mut first, _never) = awaiting(agent);
+        first.send_key(key('a')).unwrap();
+        let wake: PaneWake = std::sync::Arc::new(|| {});
+        let mut stand_in = Pane::standing_in(
+            crate::pane::jar::starting("taking it back", None, (24, 80)),
+            true,
+            (24, 80),
+            wake,
+        )
+        .unwrap();
+        stand_in.carry_held_input(first.take_held_input());
+        stand_in.drain_output();
+        let (jar, mut next, answer) = awaiting(agent);
+        next.send_key(key('b')).unwrap();
+        next.carry_held_input(stand_in.take_held_input());
+        answer.send(Some(agent)).unwrap();
+        next.drain_output();
+        let order = [sent(&jar), sent(&jar)];
+        assert_eq!(
+            order.map(|b| String::from_utf8_lossy(&b).into_owned()),
+            ["a", "b"],
+            "what the first pane held reached the next one first"
         );
     }
 }

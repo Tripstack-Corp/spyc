@@ -130,11 +130,13 @@ pub struct Pane {
     /// so a program that exits or stops hands the shell legacy keys.
     kitty_owner: Option<u32>,
     /// A tab taken back from its jar: the jar's answer to who owns the flags
-    /// in force, until it lands (`kitty::land_kitty_owner`).
+    /// in force, until it comes (`kitty::take_kitty_answer`).
     kitty_owner_asked: Option<crate::pane::jar::KittyOwnerAnswer>,
+    /// The jar's answer once it has come, until the flags are on to apply it.
+    kitty_owner_named: Option<kitty::Answer>,
     /// What was sent the program while the answer was awaited, in order
     /// (`send::Held`).
-    held_input: Vec<send::Held>,
+    held_input: send::HeldInput,
     /// Why held input went by the program in front, for the event log.
     kitty_note: Option<String>,
     /// A stand-in for a tab whose jar is starting or being taken back, which
@@ -206,7 +208,8 @@ impl Pane {
             output_dirty: false,
             kitty_owner: None,
             kitty_owner_asked: None,
-            held_input: Vec::new(),
+            kitty_owner_named: None,
+            held_input: send::HeldInput::default(),
             kitty_note: None,
             scroll_offset: 0,
             scrolling: false,
@@ -437,11 +440,6 @@ impl Pane {
             let mut host = self.take_host();
             host.shutdown(grace);
         });
-    }
-
-    /// Deliver the payload of a confirmed file-pipe prompt through the same worker.
-    pub(crate) fn send_confirmed_pipe(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
-        self.host.write_confirmed_pipe(bytes)
     }
 
     /// The visible-grid text of a selection, for a clipboard copy; see
