@@ -48,8 +48,48 @@ fn profile_file() -> Option<std::ffi::OsString> {
 fn eventually(what: &str, mut done: impl FnMut() -> bool, seen: impl Fn() -> String) {
     let until = Instant::now() + WAIT;
     while !done() {
+        if let Some(fired) = CHECKED.with(|c| c.borrow().as_deref().and_then(check_fired)) {
+            panic!("waiting for {what}: a run-time check fired: {fired}");
+        }
         assert!(Instant::now() < until, "never: {what}; {}", seen());
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+thread_local! {
+    /// The state directory of the case this thread runs, whose spycs no
+    /// run-time check may fire in: a wait stops and says so the moment one
+    /// does, rather than running out.
+    static CHECKED: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What a debug build's run-time check (`handover_fault`) said, in any
+/// spyc's log or crash report under `state`: a handover wrote with no
+/// point after it.
+fn check_fired(state: &Path) -> Option<String> {
+    ["spyc/stderr", "spyc/crash"]
+        .iter()
+        .flat_map(|d| {
+            std::fs::read_dir(state.join(d))
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .find_map(|text| {
+            text.lines()
+                .find(|l| {
+                    l.contains("spyc: a handover") || l.contains("with no fault point after it")
+                })
+                .map(str::to_string)
+        })
+}
+
+/// No run-time check fired in any spyc of the case: every write each
+/// handover made had its point after it.
+fn no_check_fired(world: &World, when: &str) {
+    if let Some(fired) = check_fired(&world.state()) {
+        panic!("{when}: a run-time check fired: {fired}");
     }
 }
 
@@ -868,6 +908,7 @@ impl Drop for Turn {
 fn run(case: &Case) {
     let _turn = Turn::take();
     let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(spyc).arg("--version").output();
@@ -880,9 +921,11 @@ fn run(case: &Case) {
         }
     };
     let when = case.fault().unwrap_or("the end of the handover");
+    no_check_fired(&world, when);
     nothing_lost(&world, &before, &format!("killed at {when}"));
     let _back = bring_back(&world, &before, case.back);
     nothing_lost(&world, &before, &format!("back after {when}"));
+    no_check_fired(&world, &format!("back after {when}"));
 }
 
 /// A background task in `a`, run as a capture and sent to the background
@@ -953,6 +996,15 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         std::os::unix::net::UnixListener::bind(socket).unwrap()
     });
     a.type_keys(b"\x04");
+    if case.fault().is_none() && matches!(case.handover, Handover::DetachRefused) {
+        // Refused, spyc stays with every tab, the session saved as its own
+        // again (`detach.kept`'s step run to its end).
+        a.wait_drawn("can't detach");
+        assert!(alive(a.pid()), "spyc left after a refused ^d; {}", a.tail());
+        let mut before = before;
+        before.owners.push(a.pid());
+        return (before, vec![a]);
+    }
     if case.fault().is_none() {
         assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     }
@@ -1032,6 +1084,29 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         terminal.type_keys(b":upgrade\r");
         before
     };
+    if case.fault().is_none() {
+        // Run to its end: the new spyc, `exec`ed in place with the same
+        // pid, says it started in the session's event log a second time.
+        let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
+        let log = world.state().join(format!("spyc/events/{name}.log"));
+        let started = format!("started, pid {own}");
+        eventually(
+            "the upgraded spyc starts in the session's jar",
+            || {
+                std::fs::read_to_string(&log)
+                    .is_ok_and(|text| text.matches(started.as_str()).count() >= 2)
+            },
+            || terminal.text(),
+        );
+        // The upgraded spyc takes every jar back; the test's own attached
+        // client goes first, so no `spyc attach` takes over (and signals) it.
+        drop(terminal);
+        let mut before = before;
+        let taken: Vec<PathBuf> = before.jars.keys().cloned().collect();
+        wait_owned(world, &taken, own);
+        before.owners.push(own);
+        return (before, Vec::new());
+    }
     eventually(
         &format!("the session's spyc dies at {}", case.point),
         || !alive(own),
@@ -1185,6 +1260,180 @@ fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) ->
     serde_json::from_slice(&reply).unwrap()
 }
 
+/// #1423 (the refuter's fourth round): the run-time check. A write in a
+/// handover with no fault point after it, however it is spelled, ends a
+/// debug build's spyc there and says which write and where.
+/// `SPYC_HANDOVER_FAULT=probe.unmarked-write` has `release_jars` save the
+/// session once more, with no point after it.
+#[test]
+fn a_write_with_no_point_after_it_ends_the_handover_and_says_so() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let (mut a, jars) = plain(
+        &world,
+        spyc,
+        ("ha", "alpha"),
+        Runs::Tabs,
+        Some("probe.unmarked-write"),
+    );
+    let _before = running(&world, &[(a.pid(), jars)]);
+    let pid = a.pid();
+    a.type_keys(b"\x04");
+    let status = a.exit();
+    assert!(
+        !status.success(),
+        "the handover went on past a write with no point after it; {}",
+        a.tail()
+    );
+    let said = || {
+        let log = std::fs::read_to_string(world.state().join(format!("spyc/stderr/{pid}.log")))
+            .unwrap_or_default();
+        format!("{}{log}", a.text())
+    };
+    eventually(
+        "spyc says which write had no point after it",
+        || said().contains("with no fault point after it"),
+        || a.tail(),
+    );
+}
+
+/// #1423 (the refuter's fifth round): a write on a worker a handover starts,
+/// with no fault point after it, is found as one on the handover's own
+/// thread is. `SPYC_HANDOVER_FAULT=probe.worker-write` has `:detach tab`'s
+/// session-jar worker save a session once more after its point.
+#[test]
+fn a_write_on_a_handovers_worker_with_no_point_after_it_is_found() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let (a, jars) = plain(
+        &world,
+        spyc,
+        ("ha", "alpha"),
+        Runs::Tabs,
+        Some("probe.worker-write"),
+    );
+    let _before = running(&world, &[(a.pid(), jars)]);
+    let pid = a.pid();
+    a.type_keys(b":detach tab 1\r");
+    let said = || {
+        std::fs::read_to_string(world.state().join(format!("spyc/stderr/{pid}.log")))
+            .unwrap_or_default()
+    };
+    eventually(
+        "spyc says the worker's write had no point after it",
+        || said().contains("with no fault point after it"),
+        || format!("its log: {:?}; {}", said(), a.tail()),
+    );
+}
+
+/// The refuter's sixth round on #1423: a spyc with no tabs of its own runs
+/// `:attach project` while a jar a crash left (its socket, lock and token)
+/// is old enough to sweep. Its first jar is one the take starts on a worker
+/// inside the handover's step; the jar sweep runs at a spyc's first jar, and
+/// its token forgets are no handover's writes. The take brings every tab back
+/// and no run-time check fires.
+#[test]
+fn a_stale_jar_swept_at_a_takes_first_jar_fires_no_check() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let (mut b, _) = plain(&world, spyc, ("hb", "beta"), Runs::Tabs, None);
+    let theirs = running(&world, &[(b.pid(), TABS)]);
+    b.type_keys(b"\x04");
+    assert!(b.exit().success(), "the ^d failed: {}", b.tail());
+    eventually(
+        "the session's jar runs",
+        || world.sessions().len() == 1,
+        String::new,
+    );
+    let socket = world.sessions().remove(0);
+    let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
+    let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
+    let jars: Vec<PathBuf> = theirs.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, own);
+
+    // A jar a crash left: its socket with nothing listening, its lock free,
+    // its token, all older than the sweep's age.
+    let stale = world.runtime().join("spyc/jars/00000000deadbeef.sock");
+    drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
+    let lock = spyc_jar::lock::path(&stale);
+    std::fs::write(&lock, b"").unwrap();
+    let token = world.state().join("spyc/jar-tokens/00000000deadbeef");
+    std::fs::create_dir_all(token.parent().unwrap()).unwrap();
+    std::fs::write(&token, b"stale-token").unwrap();
+    let long_ago = rustix::fs::Timestamps {
+        last_access: rustix::fs::Timespec {
+            tv_sec: 1_000_000_000,
+            tv_nsec: 0,
+        },
+        last_modification: rustix::fs::Timespec {
+            tv_sec: 1_000_000_000,
+            tv_nsec: 0,
+        },
+    };
+    for p in [&stale, &lock, &token] {
+        rustix::fs::utimensat(
+            rustix::fs::CWD,
+            p,
+            &long_ago,
+            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .unwrap();
+    }
+
+    let home = world.home("ha", 0);
+    let dir = world.project("alpha");
+    let a = Spyc::start(&world, spyc, (&home, &dir), &[], None);
+    a.wait_drawn("alpha-files.txt");
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    wait_owned(&world, &jars, a.pid());
+    no_check_fired(&world, "after the take");
+}
+
+/// The refuter's sixth round on #1423: `:detach project alpha` and at once a
+/// new tab in the project that stays. The tab's jar starts on its own worker,
+/// no step of the handover's, while the moved session's jar starts: its token
+/// is no handover's write, and no run-time check fires.
+#[test]
+fn a_tab_opened_while_a_moved_session_starts_fires_no_check() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let (a, jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let beta = world.project("beta");
+    a.type_keys(b" n\x15");
+    a.type_keys(format!("{}\r", beta.display()).as_bytes());
+    a.wait_drawn("beta-files.txt");
+    let _before = running(&world, &[(a.pid(), jars + TABS)]);
+    // The project in view is beta, which stays; alpha moves.
+    a.type_keys(b":detach project alpha\r");
+    // A tab running `cat`, which stays: an agent the test's PATH lacks
+    // would exit, and its jar with it, before the count is read.
+    a.type_keys(b"\x01c\x15cat\r");
+    eventually(
+        "the moved session's jar runs and the new tab's jar is spyc's",
+        || {
+            world.sessions().len() == 1
+                && world
+                    .jars()
+                    .iter()
+                    .filter(|j| pid_of(j, "owner_pid") == Some(a.pid()))
+                    .count()
+                    == TABS + 1
+        },
+        || a.tail(),
+    );
+    no_check_fired(&world, "after the move and the new tab");
+}
+
 /// One test per row of the table, each named for its case.
 macro_rules! cases {
     ($($(#[$attr:meta])* $name:ident: $handover:ident, $point:literal, $back:ident, $runs:ident;)*) => {
@@ -1239,6 +1488,8 @@ cases! {
     take_tabs_removed: AttachTabTaker, "take-tabs.removed", Restore, Tabs;
     // Controls: each handover run to its end, nothing killed.
     detach_done: Detach, "", Attach, Task;
+    detach_refused_done: DetachRefused, "", Restore, Tabs;
+    upgrade_done: Upgrade, "", Restore, Tabs;
     move_done: DetachProject, "", Attach, Task;
     move_tab_done: DetachTab, "", Attach, Tabs;
     attach_done: AttachProjectTaker, "", Restore, Tabs;

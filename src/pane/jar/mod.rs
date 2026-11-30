@@ -411,8 +411,10 @@ impl Signals {
 
     /// End the connection now, as a crash would, signalling nothing: what is
     /// still queued is never written, and the jar sees it close at once.
+    #[track_caller]
     pub fn sever(&self) {
         self.0.out.abort();
+        crate::handover_fault::wrote(crate::handover_fault::Wrote::Released);
     }
 
     /// Tell the jar what it holds (R18): each key whose value it hasn't
@@ -767,10 +769,16 @@ fn connect(
     })
 }
 
-/// Sweep the socket directory once per spyc, on its first jar: a spyc that
-/// never runs one never looks.
+/// Sweep the socket directory once per spyc, on its first jar started
+/// outside a step of a handover: a spyc that never runs one never looks. A
+/// sweep forgets ended jars' tokens, which no spyc reads, but inside a
+/// handover's step the run-time check would take them for the handover's
+/// writes (`handover_fault`), so it waits for the next jar.
 fn sweep_once(place: &Place) {
     static SWEPT: std::sync::Once = std::sync::Once::new();
+    if crate::handover_fault::in_step() {
+        return;
+    }
     SWEPT.call_once(|| {
         let n = place::sweep(place, place::SWEEP_AFTER);
         crate::spyc_debug!("jar sweep: {n} stale socket(s) removed");

@@ -10,10 +10,13 @@
 //! handovers, `^d`, `:upgrade`, `:detach project` and `:attach project`,
 //! and in `:detach tab` and `:attach tab`, which share their code. The
 //! writes are the session's files (its manifest, its jar's token, the jar
-//! itself started); a release ends this spyc's connection to a jar. They were
-//! found with
-//! `rg -n 'save_session_durably\(|autosave_session\(|remove_session\(|tokens::save\(|tokens::forget\(|forget_token\(|sever_jar\(|session::start\(' src/app/detach.rs src/app/project_move.rs src/pane/jar/session.rs`,
-//! and the guard below keeps every such call followed by a point:
+//! itself started); a release ends this spyc's connection to a jar. The guard
+//! below knows them by what they reach (#1423): it reads every function in
+//! `src/`, takes a write to be a change to a file where the sessions, tokens
+//! and session jars are kept, the session jar's start or a jar's connection
+//! ended (or a change to any file in a step of a handover, a function that
+//! names a point), follows each call to one, and keeps every such write or
+//! call in a handover followed by a point:
 //!
 //! - `^d` in a plain spyc, and `:upgrade` there: `detach.saved` (the session
 //!   saved as no running spyc's), `session.token-saved` (the session jar's
@@ -43,6 +46,23 @@
 //! `:name`, which is no handover; and a jar taken back, which writes nothing
 //! a crash could lose. `tests/handover_faults.rs` kills spyc at each point and checks that
 //! no jar is lost, no program starts twice, and the session comes back.
+//!
+//! A step of a handover starts a thread only through
+//! `app::landing::spawn_worker`, which gives the thread a step of its own; the
+//! static guard fails a step that calls anything else that starts one, itself
+//! or through the functions it calls. A thread pool inside another crate
+//! (the `ignore` crate's `build_parallel` walker, say) is out of the guard's
+//! reach beyond its known entry points, so a step walks no files and calls
+//! into no crate's pool. A listed starter that takes code to run names what
+//! that code does (`HANDED_WORK`).
+//!
+//! The guard can't type a value, so a method call it can't place is a write
+//! when a function by that name with a receiver reaches one through calls the
+//! guard resolves. A method that reaches a write only through a second such
+//! method call is out of the guard's reach, as are calls through stored values
+//! (function pointers, trait objects, closures kept in a struct). The run-time
+//! check covers only the handover's own thread and the workers it starts
+//! through `spawn_worker`.
 
 /// A point in a handover where a debug build may be made to crash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,11 +136,171 @@ fn asked(value: Option<&str>) -> Option<(String, usize)> {
     }
 }
 
-/// `point` is reached: in a debug build, end spyc here with `SIGKILL` when
-/// `SPYC_HANDOVER_FAULT` names it, the time it names.
+/// What a handover writes that a later spyc reads to find or take a session,
+/// or lets go, as a write tells [`wrote`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrote {
+    /// A session saved: its manifest.
+    Session,
+    /// A session's file removed.
+    SessionRemoved,
+    /// A session jar's token written.
+    Token,
+    /// A session jar's token forgotten.
+    TokenForgotten,
+    /// A session's name written beside its jar's socket.
+    Name,
+    /// A session's own jar started.
+    SessionJar,
+    /// A jar's connection ended: the jar let go.
+    Released,
+}
+
+/// The run-time half of the check (#1423): in a debug build, each step of a
+/// handover ([`step`]) tracks on its thread the write it made last
+/// ([`wrote`]) until a point clears it ([`reached`]). A write still pending
+/// at the next write, or when the outermost step ends, fails an assertion
+/// naming its kind and the line that made it, however the write was spelled.
+#[cfg(debug_assertions)]
+mod track {
+    use std::cell::Cell;
+    use std::panic::Location;
+
+    thread_local! {
+        /// How many steps of a handover are open on this thread.
+        pub(super) static DEPTH: Cell<u32> = const { Cell::new(0) };
+        /// The write made with no point after it yet, and where.
+        pub(super) static PENDING: Cell<Option<(super::Wrote, &'static Location<'static>)>> =
+            const { Cell::new(None) };
+    }
+}
+
+/// A step of a handover, open on this thread until it drops: a debug build
+/// checks that each write made meanwhile has a point after it.
+#[must_use = "a step is checked when it drops"]
+pub struct Step {
+    #[cfg(debug_assertions)]
+    opened: &'static std::panic::Location<'static>,
+}
+
+/// Open a step of a handover here (see [`Step`]).
+#[track_caller]
+pub fn step() -> Step {
+    step_at(std::panic::Location::caller())
+}
+
+/// [`step`], opened at `opened`: a worker's step names where the step
+/// that started it handed it the work (`app::landing::spawn_worker`).
+pub fn step_at(opened: &'static std::panic::Location<'static>) -> Step {
+    #[cfg(debug_assertions)]
+    {
+        track::DEPTH.with(|d| d.set(d.get() + 1));
+        Step { opened }
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = opened;
+        Step {}
+    }
+}
+
+impl Drop for Step {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            let depth = track::DEPTH.with(|d| {
+                let left = d.get().saturating_sub(1);
+                d.set(left);
+                left
+            });
+            if depth == 0
+                && let Some((kind, at)) = track::PENDING.with(std::cell::Cell::take)
+                && !std::thread::panicking()
+            {
+                fail(&format!(
+                    "a handover step (opened at {}) wrote {kind:?} at {at} with no fault point after it",
+                    self.opened
+                ));
+            }
+        }
+    }
+}
+
+/// A write a handover's later spyc reads, or a jar let go, `kind`: each of
+/// the primitives at the bottom of those calls says so. In a step of a
+/// handover, a debug build fails if the write before it has no point after
+/// it. On a thread with no step open it does nothing: steps are per thread,
+/// a worker a step starts through `app::landing::spawn_worker` gets one of
+/// its own, and the static guard reports a raw thread a step starts.
+#[track_caller]
+pub fn wrote(kind: Wrote) {
+    #[cfg(debug_assertions)]
+    {
+        let here = std::panic::Location::caller();
+        if track::DEPTH.with(std::cell::Cell::get) == 0 {
+            return;
+        }
+        if let Some((was, at)) = track::PENDING.with(|p| p.replace(Some((kind, here)))) {
+            fail(&format!(
+                "a handover wrote {was:?} at {at} with no fault point after it before it wrote \
+                 {kind:?} at {here}"
+            ));
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = kind;
+}
+
+/// The run-time check failed: say so on standard error, which is the run's
+/// log while spyc draws (a worker's panic is otherwise only noted), then
+/// panic.
+#[cfg(debug_assertions)]
+fn fail(message: &str) -> ! {
+    eprintln!("spyc: {message}");
+    panic!("{message}");
+}
+
+/// Whether a step of a handover is open on this thread: a worker it starts
+/// opens a step of its own (`app::landing::spawn_worker`), so the worker's
+/// writes are checked as the step's are.
+pub fn in_step() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        track::DEPTH.with(std::cell::Cell::get) > 0
+    }
+    #[cfg(not(debug_assertions))]
+    false
+}
+
+/// The write just made needs no point: what it wrote is undone or left for
+/// no spyc to read (a session jar that never came up, and its token).
+pub fn kept() {
+    #[cfg(debug_assertions)]
+    track::PENDING.with(|p| p.set(None));
+}
+
+/// Whether `SPYC_HANDOVER_FAULT` asks for the probe `name`
+/// (`probe.<name>`), in a debug build: a test's way to put a write with no
+/// point after it into a handover, which the run-time check must find.
+pub fn probe(name: &str) -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var(VAR).is_ok_and(|v| v.trim() == format!("probe.{name}"))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = name;
+        false
+    }
+}
+
+/// `point` is reached: the write before it has its point. In a debug build,
+/// end spyc here with `SIGKILL` when `SPYC_HANDOVER_FAULT` names it, the
+/// time it names.
 #[cfg(debug_assertions)]
 pub fn reached(point: Point) {
     use rustix::process::{Signal, getpid, kill_process};
+    track::PENDING.with(|p| p.set(None));
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static ASKED: OnceLock<Option<(String, usize)>> = OnceLock::new();
@@ -145,213 +325,4 @@ pub fn reached(point: Point) {
 pub const fn reached(_: Point) {}
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every point, as the enum lists them.
-    const ALL: [Point; 21] = [
-        Point::DetachSaved,
-        Point::SessionTokenSaved,
-        Point::DetachJarStarted,
-        Point::DetachReleased,
-        Point::DetachKept,
-        Point::UpgradeSaved,
-        Point::UpgradeReleased,
-        Point::MoveSaved,
-        Point::MoveReleased,
-        Point::MoveResaved,
-        Point::MoveJarStarted,
-        Point::MoveTabSaved,
-        Point::MoveTabReleased,
-        Point::MoveTabResaved,
-        Point::ReleaseSaved,
-        Point::ReleaseTokenForgotten,
-        Point::ReleaseReleased,
-        Point::TakeSaved,
-        Point::TakeRemoved,
-        Point::TakeTabsSaved,
-        Point::TakeTabsRemoved,
-    ];
-
-    /// The calls that write what a later spyc reads to find or take a
-    /// session (its manifest, its jar's token, its jar), or let a jar go.
-    const WRITES: &[&str] = &[
-        "save_session_durably(",
-        "save_session(",
-        "autosave_session(",
-        "remove_session(",
-        "tokens::save(",
-        "tokens::forget(",
-        "forget_token(",
-        "sever_jar(",
-        "session::start(",
-    ];
-
-    /// A write with no point after it, kept by its line, and why.
-    const KEPT: &[(&str, &str, &str)] = &[(
-        "src/pane/jar/session.rs",
-        "super::tokens::forget(place, &socket);",
-        "the session's jar didn't come up (it failed to spawn, exited, or wasn't \
-         live in time and was killed), so the handover stays where it is and \
-         the token goes with that jar",
-    )];
-
-    /// The handovers' code: two files whole, and the session jar's start.
-    fn sources() -> Vec<(&'static str, String)> {
-        let session = crate::guard_support::production_half(include_str!("pane/jar/session.rs"));
-        let start = session
-            .find("fn start_in(")
-            .expect("session.rs: no `start_in` to read");
-        let end = session[start..]
-            .find("\n}\n")
-            .map_or(session.len(), |e| start + e + 3);
-        vec![
-            (
-                "src/app/detach.rs",
-                crate::guard_support::production_half(include_str!("app/detach.rs")),
-            ),
-            (
-                "src/app/project_move.rs",
-                crate::guard_support::production_half(include_str!("app/project_move.rs")),
-            ),
-            ("src/pane/jar/session.rs", session[start..end].to_string()),
-        ]
-    }
-
-    /// The name a line that starts a function gives it.
-    fn starts_fn(line: &str) -> Option<&str> {
-        let mut t = line.trim_start();
-        for prefix in ["pub(super) ", "pub(crate) ", "pub ", "const "] {
-            t = t.strip_prefix(prefix).unwrap_or(t);
-        }
-        let rest = t.strip_prefix("fn ")?;
-        rest.split(['(', '<']).next()
-    }
-
-    /// Each write, by file, line and text, with no point after it before the
-    /// next write or the end of its function; and how many writes were read.
-    fn unmarked(file: &str, src: &str) -> (Vec<String>, usize) {
-        /// A write still waiting for its point, unless it is kept.
-        fn flag(file: &str, pending: &mut Option<(usize, String)>, found: &mut Vec<String>) {
-            if let Some((n, text)) = pending.take()
-                && !KEPT.iter().any(|(f, t, _)| *f == file && *t == text)
-            {
-                found.push(format!("{file}:{n}: {text}"));
-            }
-        }
-        let mut found = Vec::new();
-        let mut writes = 0;
-        let mut pending: Option<(usize, String)> = None;
-        for (i, line) in src.lines().enumerate() {
-            let t = line.trim();
-            if t.starts_with("//") {
-                continue;
-            }
-            if starts_fn(line).is_some() {
-                flag(file, &mut pending, &mut found);
-                continue;
-            }
-            if t.contains("handover_fault::reached(") {
-                pending = None;
-                continue;
-            }
-            if WRITES.iter().any(|w| t.contains(w)) {
-                writes += 1;
-                flag(file, &mut pending, &mut found);
-                pending = Some((i + 1, t.to_string()));
-            }
-        }
-        flag(file, &mut pending, &mut found);
-        (found, writes)
-    }
-
-    /// G2: every write and release in a handover is followed by a named
-    /// point, so a test can crash spyc just after it. Fails closed: it must
-    /// read the writes it knows are there, and every kept site must still
-    /// be one.
-    #[test]
-    fn every_handover_write_and_release_is_followed_by_a_fault_point() {
-        let mut offenders = Vec::new();
-        let mut writes = 0;
-        for (file, src) in sources() {
-            let (found, n) = unmarked(file, &src);
-            assert!(
-                n > 0,
-                "{file}: no write read; the guard reads the wrong text"
-            );
-            writes += n;
-            offenders.extend(found);
-        }
-        assert!(
-            writes >= 15,
-            "only {writes} writes read: the guard reads the wrong text"
-        );
-        assert!(
-            offenders.is_empty(),
-            "a handover writes or lets a jar go with no fault point after it \
-             (`handover_fault::reached`):\n{}",
-            offenders.join("\n")
-        );
-        for (file, text, why) in KEPT {
-            let src = sources()
-                .into_iter()
-                .find(|(f, _)| f == file)
-                .map_or_default(|(_, s)| s);
-            assert!(
-                src.lines().any(|l| l.trim() == *text),
-                "a kept site no longer matches: {file}: {text} ({why})"
-            );
-        }
-    }
-
-    /// G2: every point is reached somewhere in the handovers' code, and the
-    /// tests crash spyc at each one: a point nothing reaches, or no test
-    /// kills spyc at, proves nothing.
-    #[test]
-    fn every_fault_point_is_placed_and_has_a_case() {
-        let enum_body = include_str!("handover_fault.rs");
-        let at = enum_body.find("pub enum Point {").expect("the enum");
-        let variants = enum_body[at..]
-            .lines()
-            .skip(1)
-            .take_while(|l| l.trim() != "}")
-            .count();
-        assert_eq!(variants, ALL.len(), "`ALL` doesn't list every point");
-        let code: String = sources().into_iter().map(|(_, s)| s).collect();
-        let cases = include_str!("../tests/handover_faults.rs");
-        assert!(
-            cases.contains("#[test]"),
-            "no case read in tests/handover_faults.rs"
-        );
-        for point in ALL {
-            let variant = format!("Point::{point:?}");
-            assert!(
-                code.contains(&variant),
-                "{variant} is reached nowhere in the handovers"
-            );
-            let (whole, nth) = (
-                format!("\"{}\"", point.name()),
-                format!("\"{}:", point.name()),
-            );
-            assert!(
-                cases.contains(&whole) || cases.contains(&nth),
-                "no case in tests/handover_faults.rs kills spyc at {whole}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_variable_names_a_point_and_which_time() {
-        assert_eq!(
-            asked(Some("detach.saved")),
-            Some(("detach.saved".into(), 1))
-        );
-        assert_eq!(
-            asked(Some("move.released:2")),
-            Some(("move.released".into(), 2))
-        );
-        assert_eq!(asked(Some("move.released:0")), None);
-        assert_eq!(asked(Some("")), None);
-        assert_eq!(asked(None), None);
-    }
-}
+mod tests;
