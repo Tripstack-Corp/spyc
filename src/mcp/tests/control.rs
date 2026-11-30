@@ -327,6 +327,49 @@ fn what_spyc_attach_says_of_the_install_reaches_the_loop_first() {
     );
 }
 
+/// spyc/upgrade asks the loop once, the install facts carried in that one
+/// ask: no other ask before it, so its worst case stays within what spyc
+/// attach waits for its answer.
+#[test]
+#[ignore = "red until refute V R3-B2 (#1449), fix/handover-reads-1449"]
+fn an_upgrade_with_install_facts_asks_the_loop_once() {
+    let (_dir, socket) = jar_with_token(b"tok");
+    let named = json!({ "socket": socket }).to_string();
+    let reads = json!(crate::state::sessions::READS);
+    let this = crate::build_order::this_version();
+    let msg = json!({"jsonrpc":"2.0", "id":1, "method":"spyc/upgrade",
+                     "params":{"token":"tok", "installed": {"version": this, "reads": reads}}});
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = std::sync::Arc::clone(&heard);
+    let reply = answer_to(&msg, move |said| {
+        log.lock().unwrap().push(said.to_owned());
+        McpResponse::Ok {
+            message: if said.starts_with("Authorize") {
+                named.clone()
+            } else {
+                r#"{"upgrading": true}"#.into()
+            },
+        }
+    });
+    assert_eq!(reply["result"]["upgrading"], json!(true), "{reply}");
+    let asks: Vec<String> = heard
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| !c.starts_with("Authorize"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        asks.len(),
+        1,
+        "the upgrade took more than one ask of the loop: {asks:?}"
+    );
+    assert!(
+        asks[0].contains(this),
+        "the install facts weren't in the upgrade ask: {asks:?}"
+    );
+}
+
 /// A session jar of the test's own, at `<tmp>/spyc/sessions/T.sock` as spyc
 /// lays them out, that welcomes a connection whose token is `token` and
 /// refuses any other, as a jar does.
