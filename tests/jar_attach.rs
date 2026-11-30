@@ -461,7 +461,6 @@ impl Pauses {
 /// held parked (`upgrade-parked`) until then, and let go before the client
 /// asks again.
 #[test]
-#[ignore = "red until #1443 B11 (fix/jar-attach-park-1443)"]
 fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
     use rustix::process::{Pid, Signal, kill_process};
     use spyc_jar::client::Client;
