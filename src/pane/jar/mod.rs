@@ -137,21 +137,12 @@ pub fn held(record: Option<&Path>, process: Option<JarProcess>) -> Option<&Path>
     })
 }
 
-/// Whether the jar `process` names still runs: a process has its pid that
-/// started when it did, or one whose start can't be read, which can't be told
-/// from it (#1352) and so is never taken for gone.
+/// Whether the jar `process` names still runs, as the one judge of a saved
+/// process (`proc_group::saved`, which #1352's spycs share) says: this
+/// user's, alive, started when it did. Another user's process, or one whose
+/// start can't be read, is no jar of this user's.
 pub fn runs(process: JarProcess) -> bool {
-    runs_by(crate::proc_group::start_of(process.pid), process.started)
-}
-
-/// [`runs`], given what `start_of` read of the pid.
-const fn runs_by(start: crate::proc_group::Start, started: u64) -> bool {
-    use crate::proc_group::Start;
-    match start {
-        Start::Gone => false,
-        Start::Unreadable => true,
-        Start::At(secs) => secs == started,
-    }
+    crate::proc_group::saved(process.pid, process.started) == crate::proc_group::Saved::Ours
 }
 
 /// The jar `process` names, when it runs but can't be reached at `socket`:
