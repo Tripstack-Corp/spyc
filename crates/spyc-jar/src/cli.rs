@@ -127,6 +127,31 @@ fn run_jar() -> anyhow::Result<()> {
     // leader, such as a job a shell started with `&`.)
     let start = read_start()?;
     (cfg.socket, cfg.cwd, cfg.argv) = (start.socket, start.cwd, start.argv);
+    // The jar works in `/` (review finding B6): the directory its starter
+    // was in, a volume open in one of spyc's columns, can then be ejected
+    // while it runs. Its program still starts where it was started, and the
+    // socket's path still names the same file.
+    // Only a relative path needs the starter's directory, which may be gone
+    // by now (a column showing a directory something deleted): spyc names
+    // both absolutely, and a jar started without one runs its program in `/`.
+    let started_in = std::env::current_dir().ok();
+    if cfg.socket.is_relative() {
+        cfg.socket = started_in
+            .as_ref()
+            .context("a relative socket, and the starter's directory is gone")?
+            .join(&cfg.socket);
+    }
+    cfg.cwd = match cfg.cwd {
+        Some(dir) if dir.is_relative() => Some(
+            started_in
+                .as_ref()
+                .context("a relative directory, and the starter's directory is gone")?
+                .join(dir),
+        ),
+        Some(dir) => Some(dir),
+        None => started_in,
+    };
+    std::env::set_current_dir("/").context("work in /")?;
     (cfg.rows, cfg.cols, cfg.start_on_owner) = (start.rows, start.cols, start.hold);
     if let Some(linger) = start.exit_linger {
         cfg.linger_after_exit = linger;

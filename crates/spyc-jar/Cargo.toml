@@ -26,6 +26,9 @@ differ = []
 
 [dependencies]
 anyhow = "1"
+# A handler for SIGTTOU set without `unsafe`, so the program's `exec` resets
+# it to its default (review finding B6).
+signal-hook = "0.3"
 rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "event", "net", "stdio", "pipe"] }
 
 # A unix socket's peer (its user and pid): rustix reads it only on Linux.
