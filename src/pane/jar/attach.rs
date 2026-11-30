@@ -692,6 +692,40 @@ mod tests {
         });
     }
 
+    /// A session's spyc that reads the upgrade request and never answers
+    /// within the wait: `spyc attach` doesn't know whether it is upgrading,
+    /// so it says it got no answer, that the session may be upgrading and
+    /// what to do next, and doesn't attach (#1492). It never takes the
+    /// silence for a refusal.
+    #[test]
+    #[ignore = "red until #1492, fix/attach-no-answer-1492"]
+    fn no_answer_to_an_upgrade_is_said_and_never_attaches() {
+        use std::io::Read;
+        let dir = super::super::test_dir::TestDir::new("an");
+        crate::state::with_state_root(dir.path(), || {
+            let pid = 999_003;
+            let listener =
+                std::os::unix::net::UnixListener::bind(dir.path().join(format!("mcp-{pid}.sock")))
+                    .unwrap();
+            std::thread::spawn(move || {
+                let Ok((mut conn, _)) = listener.accept() else {
+                    return;
+                };
+                // Read what comes and answer nothing, until the client goes.
+                let mut buf = [0u8; 4096];
+                while conn.read(&mut buf).is_ok_and(|n| n > 0) {}
+            });
+            let said =
+                upgrade_first("CUMIN_TEST", pid, b"tok", false).map_err(|e| format!("{e:#}"));
+            assert!(
+                said.as_ref()
+                    .is_err_and(|why| why.contains("may be upgrading")
+                        && why.contains("spyc attach CUMIN_TEST")),
+                "silence wasn't said as no answer, with what to do next: {said:?}"
+            );
+        });
+    }
+
     /// A session's spyc that doesn't know the request answers "method not
     /// found", and `spyc attach` says that.
     #[test]
