@@ -430,19 +430,23 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
     }
 }
 
-/// Until a tab can open before its jar answers, one whose jar doesn't
-/// answer in time fails, says so, and runs nothing.
+/// A jar that never answers is waited for while it runs, never failed on
+/// time (#1473); one that ends without answering fails the tab, says so, and
+/// ran nothing.
 #[test]
-fn a_tab_whose_jar_doesnt_answer_fails_and_says_so() {
+fn a_tab_whose_jar_ends_without_answering_fails_and_says_so() {
     use std::os::unix::fs::PermissionsExt;
     let dir = short_dir();
     let silent = dir.path().join("silent-jar");
-    std::fs::write(&silent, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::write(&silent, "#!/bin/sh\nexec sleep 1\n").unwrap();
     std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755)).unwrap();
     let place = place_in(dir.path(), silent);
     let mark = dir.path().join("ran");
     let e = spawn_marking(&place, &mark).err().expect("the tab failed");
-    assert!(format!("{e:#}").contains("didn't answer within"), "{e:#}");
+    assert!(
+        format!("{e:#}").contains("ended before it answered"),
+        "{e:#}"
+    );
     assert!(!mark.exists(), "the program ran");
 }
 

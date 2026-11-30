@@ -674,11 +674,13 @@ fn jar_name(command: &str, shell: &str) -> String {
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
 ///
-/// Only reaching its socket is tried again, within `wait` (its hold):
+/// Its socket is waited for, and then its welcome on the one connection
+/// spyc makes, for as long as the jar runs and the tab wants it, however slow
+/// its program is to start: never failed on time alone (#1473). Only reaching
+/// the socket, once it is there, is tried again, within `wait` (its hold):
 /// once a hello is sent, the jar may take that connection as its owner, and
-/// another would be refused for it (#1473). Its welcome is waited for on
-/// that one connection for as long as the jar runs, however slow its
-/// program is to start; after [`START_NOTICE`], `watch`'s tab says so.
+/// another would be refused for it. After [`START_NOTICE`], `watch`'s tab
+/// says the program hasn't started; the jar's exit ends the wait at once.
 fn answer(
     jar: &mut std::process::Child,
     socket: &Path,
@@ -687,23 +689,8 @@ fn answer(
     watch: Option<&Watch>,
 ) -> anyhow::Result<(Client, Msg)> {
     let started = Instant::now();
-    let until = started + wait;
-    while socket.symlink_metadata().is_err() {
-        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
-            return Err(jar_ended(status));
-        }
-        anyhow::ensure!(
-            Instant::now() < until,
-            "the tab's jar didn't answer within {} s",
-            wait.as_secs()
-        );
-        std::thread::sleep(ANSWER_TRY);
-    }
     let mut told = false;
-    let reach = until
-        .saturating_duration_since(Instant::now())
-        .max(ANSWER_TRY);
-    let got = place::connect_while(socket, Role::Owner, reach, token, || {
+    let mut tell = || {
         if !told && started.elapsed() >= START_NOTICE {
             told = true;
             if let Some(w) = watch {
@@ -713,6 +700,20 @@ fn answer(
                 ));
             }
         }
+    };
+    while socket.symlink_metadata().is_err() {
+        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
+            return Err(jar_ended(status));
+        }
+        anyhow::ensure!(
+            watch.is_none_or(Watch::wanted),
+            "the tab closed while its jar started"
+        );
+        tell();
+        std::thread::sleep(ANSWER_TRY);
+    }
+    let got = place::connect_while(socket, Role::Owner, wait, token, || {
+        tell();
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
     });
