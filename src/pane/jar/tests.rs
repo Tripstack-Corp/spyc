@@ -874,8 +874,9 @@ fn every_way_to_end_a_jar_is_counted() {
 /// `jar/end.rs`, which holds the jar's address from its socket's going to
 /// the process's exit. Nothing else under `crates/spyc-jar/src/jar/` names a
 /// way to end a jar or remove its address ([`jar_enders`], which says what it
-/// can't see); the upgrade containment (`held.rs`, outside it) runs no socket
-/// check. Fails closed: `end.rs` must name its three.
+/// can't see). The upgrade containment (`held.rs`, outside it) runs socket
+/// checks too, so its socket and lock file go through `jar::leave`, and it
+/// names only its exit. Fails closed: `end.rs` must name its three.
 #[test]
 fn a_jar_ends_only_through_its_end() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src/jar");
@@ -891,9 +892,14 @@ fn a_jar_ends_only_through_its_end() {
             found.insert(name, n);
         }
     }
+    let held = dir.with_file_name("held.rs");
+    found.insert(
+        "held.rs".to_string(),
+        jar_enders(&std::fs::read_to_string(&held).unwrap()),
+    );
     assert_eq!(
         found,
-        [("end.rs".to_string(), 3)].into(),
+        [("end.rs".to_string(), 3), ("held.rs".to_string(), 1)].into(),
         "a jar that ends without holding its address can leave its socket behind"
     );
 }

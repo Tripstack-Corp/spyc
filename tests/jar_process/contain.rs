@@ -229,7 +229,6 @@ fn a_held_jar_ends_its_program_once_nobody_is_connected() {
 /// answers a lookup there; back-dated past any cleaner's age, both are
 /// freshened. (A debug build checks every 100 ms here.)
 #[test]
-#[ignore = "red until held mode checks its files (fix/jar-held-address-1425)"]
 fn a_held_jar_keeps_its_socket_and_lock_file() {
     use super::cleaner::{LONG_AGO, back_date, oldest_time};
     let mut h = held_by_env("error", &[("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100"))]);
