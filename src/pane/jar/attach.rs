@@ -92,8 +92,14 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
             &mut std::io::stderr(),
         )?
     {
-        // A refusal is said, and the terminal attaches to the session as it is.
-        if let Err(e) = upgrade_first(&chosen.name, program, &token, older) {
+        // A refusal is said, and the terminal attaches to the session as it
+        // is. No answer is not a refusal: said, and nothing attaches (#1492).
+        let heard = upgrade_first(&chosen.name, program, &token, older);
+        if let Err(e) = &heard {
+            if !attaches_after(&heard) {
+                eprintln!("spyc: {e:#}");
+                return Ok(());
+            }
             eprintln!(
                 "spyc: {} isn't upgrading: {e:#}; attaching as it is",
                 chosen.name
@@ -277,7 +283,16 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8], older: bool) -> anyhow::Res
             .map(|m| (m.ino(), m.ctime(), m.ctime_nsec()))
     };
     let before = made(&socket);
-    crate::mcp::ask_upgrade(pid, token, older)?;
+    crate::mcp::ask_upgrade(pid, token, older).map_err(|e| {
+        if e.is::<crate::mcp::NoAnswer>() {
+            e.context(format!(
+                "{name}'s spyc didn't answer the upgrade, so it may be upgrading; \
+                 run `spyc attach {name}` again in a moment"
+            ))
+        } else {
+            e
+        }
+    })?;
     let until = Instant::now() + UPGRADE_WAIT;
     loop {
         let now = made(&socket);
@@ -295,6 +310,16 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8], older: bool) -> anyhow::Res
         }
         std::thread::sleep(TAKEOVER_POLL);
     }
+}
+
+/// Whether `spyc attach` attaches after the upgrade it asked for went as
+/// `heard`: after it, and after a refusal, which is said; never after no
+/// answer, when the session may be upgrading (#1492).
+fn attaches_after(heard: &anyhow::Result<()>) -> bool {
+    heard
+        .as_ref()
+        .err()
+        .is_none_or(|e| !e.is::<crate::mcp::NoAnswer>())
 }
 
 /// Ask `question` on `output` and read the answer from `input`. With
@@ -675,7 +700,6 @@ mod tests {
     /// what to do next, and doesn't attach (#1492). It never takes the
     /// silence for a refusal.
     #[test]
-    #[ignore = "red until #1492, fix/attach-no-answer-1492"]
     fn no_answer_to_an_upgrade_is_said_and_never_attaches() {
         use std::io::Read;
         let dir = super::super::test_dir::TestDir::new("an");
@@ -692,8 +716,12 @@ mod tests {
                 let mut buf = [0u8; 4096];
                 while conn.read(&mut buf).is_ok_and(|n| n > 0) {}
             });
-            let said =
-                upgrade_first("CUMIN_TEST", pid, b"tok", false).map_err(|e| format!("{e:#}"));
+            let heard = upgrade_first("CUMIN_TEST", pid, b"tok", false);
+            assert!(
+                !attaches_after(&heard),
+                "spyc attach attached after no answer"
+            );
+            let said = heard.map_err(|e| format!("{e:#}"));
             assert!(
                 said.as_ref()
                     .is_err_and(|why| why.contains("may be upgrading")
@@ -701,6 +729,18 @@ mod tests {
                 "silence wasn't said as no answer, with what to do next: {said:?}"
             );
         });
+    }
+
+    /// A refusal, said in the answer, still attaches; only no answer doesn't.
+    #[test]
+    fn a_refusal_attaches_and_no_answer_does_not() {
+        assert!(attaches_after(&Ok(())));
+        assert!(attaches_after(&Err(anyhow::anyhow!(
+            "no newer spyc is installed"
+        ))));
+        let silent = anyhow::Error::new(crate::mcp::NoAnswer(std::time::Duration::ZERO))
+            .context("CUMIN_TEST's spyc didn't answer the upgrade");
+        assert!(!attaches_after(&Err(silent)));
     }
 
     /// A session's spyc that doesn't know the request answers "method not

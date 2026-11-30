@@ -289,7 +289,8 @@ upgrade it before you attach; when the session's spyc is the newer, it says the 
 older and asks `[y/N]`. When
 that spyc can't upgrade (no newer spyc where it runs from, a tab outside a jar, an install that
 can't read its session, or an older one you didn't agree to), `spyc attach` says why at once and
-attaches to it as it is.
+attaches to it as it is. If that spyc doesn't answer at all within 15 s, `spyc attach` can't tell
+whether it is upgrading: it says so and doesn't attach; run `spyc attach NAME` again in a moment.
 
 `^d`, `:upgrade`, `:detach project` and `:detach tab` give the session to the spyc installed,
 so each first asks that spyc which sessions it reads. While it answers, usually about a second,

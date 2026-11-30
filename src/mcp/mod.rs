@@ -129,7 +129,14 @@ pub fn ask_upgrade(pid: u32, token: &[u8], older: bool) -> anyhow::Result<()> {
         protocol::UPGRADE_METHOD,
         &params,
         UPGRADE_ANSWER_WAIT,
-    )?;
+    )
+    .map_err(|e| {
+        if waited_out(&e) {
+            anyhow::Error::new(NoAnswer(UPGRADE_ANSWER_WAIT))
+        } else {
+            e
+        }
+    })?;
     if reply["error"]["code"] == -32601 {
         anyhow::bail!("its spyc predates answering an upgrade: attach, then `:upgrade` in it");
     }
@@ -141,6 +148,31 @@ pub fn ask_upgrade(pid: u32, token: &[u8], older: bool) -> anyhow::Result<()> {
         "its spyc's answer names no upgrade: {reply}"
     );
     Ok(())
+}
+
+/// A spyc's answer that didn't come within the wait: nothing is known of
+/// what it would have said (#1492), so no caller takes it for a refusal.
+#[derive(Debug)]
+pub struct NoAnswer(pub std::time::Duration);
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no answer within {} s", self.0.as_secs())
+    }
+}
+
+impl std::error::Error for NoAnswer {}
+
+/// Whether `e` is a read that ran out of time.
+fn waited_out(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            )
+        })
+    })
 }
 
 /// How long `spyc attach` waits for a spyc's answer to an upgrade: the
