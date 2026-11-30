@@ -34,7 +34,10 @@ mod kitty;
 mod launch;
 pub mod launch_env;
 mod native_pty;
-pub use native_pty::{PTY_CHILD, pin_running_image, pty_child, stall_words};
+pub use native_pty::{
+    PTY_CHILD, ensure_pinned, mark_loop_thread, pin_ready, pin_running_image, pty_child,
+    stall_words,
+};
 pub mod pty_host;
 
 /// The engine `Pane` runs.
