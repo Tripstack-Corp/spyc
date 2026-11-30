@@ -140,14 +140,6 @@ fn repair(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Whether `path` is a regular file of this user's: what a token is.
-fn is_own_file(path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let uid = rustix::process::getuid().as_raw();
-    path.symlink_metadata()
-        .is_ok_and(|m| m.file_type().is_file() && m.uid() == uid)
-}
-
 /// What repairs said, for the loop to flash, and the directories already
 /// said, so each is said once.
 struct Notes {
@@ -191,13 +183,28 @@ pub(super) fn load(place: &Place, socket: &Path) -> Option<Vec<u8>> {
 }
 
 /// [`load`], from the tokens directory `dir`: only from this user's own
-/// regular file, never through a link.
+/// regular file, never through a link. The file is opened without following
+/// a link and without waiting, so a FIFO put at the path can't hold the read,
+/// and checked on the open handle, so what is read is what was checked.
 pub(super) fn load_in(dir: &Path, socket: &Path) -> Option<Vec<u8>> {
+    use rustix::fs::{FileType, Mode, OFlags};
+    use std::io::Read as _;
     let path = path_in(dir, socket)?;
-    if !is_own_file(&path) {
+    let fd = rustix::fs::open(
+        &path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let st = rustix::fs::fstat(&fd).ok()?;
+    if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile
+        || st.st_uid != rustix::process::getuid().as_raw()
+    {
         return None;
     }
-    spyc_jar::client::read_token_file(&path).ok()
+    let mut text = Vec::new();
+    std::fs::File::from(fd).read_to_end(&mut text).ok()?;
+    Some(text.trim_ascii().to_vec())
 }
 
 #[track_caller]
@@ -346,6 +353,21 @@ mod tests {
         let elsewhere = tmp.path().join("elsewhere");
         std::fs::write(&elsewhere, "forged").unwrap();
         std::os::unix::fs::symlink(&elsewhere, place.tokens.join("a1")).unwrap();
+        assert_eq!(super::load(&place, &place.sockets().join("a1.sock")), None);
+    }
+
+    /// A FIFO at a token's path gives no token, and taking it waits for no
+    /// writer: the read opens without waiting and checks what it opened.
+    #[test]
+    fn a_fifo_at_a_tokens_path_gives_no_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        std::fs::create_dir(&place.tokens).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(place.tokens.join("a1"))
+            .status()
+            .unwrap();
+        assert!(made.success());
         assert_eq!(super::load(&place, &place.sockets().join("a1.sock")), None);
     }
 
