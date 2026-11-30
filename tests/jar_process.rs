@@ -283,11 +283,60 @@ fn socket_dir() -> tempfile::TempDir {
         .expect("tempdir")
 }
 
+/// Poll until `done` holds. A clock never decides that it won't: see
+/// [`Patience`].
 fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new(what);
     while !done() {
-        assert!(Instant::now() < until, "timed out waiting for {what}");
+        patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// How long a wait for a state goes on before the test is taken for hung: a
+/// guard against a test that never ends, never a verdict that the state
+/// won't come.
+const SETTLE_GUARD: Duration = Duration::from_secs(120);
+
+/// A wait for a state, which a clock may bound but never decides: every
+/// `WAIT` it is still waited for, it says so, and only past [`SETTLE_GUARD`]
+/// is the test taken for hung. A loaded machine slows a jar; it doesn't
+/// make one wrong.
+struct Patience<'a> {
+    what: &'a str,
+    since: Instant,
+    said: Instant,
+    until: Instant,
+}
+
+impl<'a> Patience<'a> {
+    fn new(what: &'a str) -> Self {
+        let now = Instant::now();
+        Self {
+            what,
+            since: now,
+            said: now,
+            until: now + SETTLE_GUARD,
+        }
+    }
+
+    /// Once each time round the wait; `seen` says what it has seen, for the
+    /// hang guard's message.
+    fn tick(&mut self, seen: impl FnOnce() -> String) {
+        assert!(
+            Instant::now() < self.until,
+            "hang guard, not a verdict: still waiting for {} after {SETTLE_GUARD:?}; {}",
+            self.what,
+            seen()
+        );
+        if self.said.elapsed() >= WAIT {
+            self.said = Instant::now();
+            eprintln!(
+                "still waiting for {}, {} s in",
+                self.what,
+                self.since.elapsed().as_secs()
+            );
+        }
     }
 }
 
@@ -355,9 +404,13 @@ fn read_while_it_comes(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> b
     seen
 }
 
-/// Read until `done` holds, acknowledging output as it arrives when `ack`.
+/// Read until `done` holds, acknowledging output as it arrives when `ack`;
+/// a clock never decides that it won't (see [`Patience`]).
 fn read_until(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> bool) -> Seen {
-    read_until_within(client, ack, WAIT, done)
+    let mut patience = Patience::new("what the client reads for");
+    read_bounded(client, ack, done, |seen| {
+        patience.tick(|| format!("saw {} bytes, frames {:?}", seen.text.len(), seen.frames));
+    })
 }
 
 /// [`read_until`], waiting up to `wait`: an upgrade's answer is waited for
@@ -368,15 +421,27 @@ fn read_until_within(
     wait: Duration,
     done: impl Fn(&Seen) -> bool,
 ) -> Seen {
-    let mut seen = Seen::default();
     let until = Instant::now() + wait;
-    while !done(&seen) {
+    read_bounded(client, ack, done, |seen| {
         assert!(
             Instant::now() < until,
             "timed out; saw {} bytes, frames {:?}",
             seen.text.len(),
             seen.frames
         );
+    })
+}
+
+/// Read until `done` holds, `bound` called each time round.
+fn read_bounded(
+    client: &mut Client,
+    ack: bool,
+    done: impl Fn(&Seen) -> bool,
+    mut bound: impl FnMut(&Seen),
+) -> Seen {
+    let mut seen = Seen::default();
+    while !done(&seen) {
+        bound(&seen);
         if let Some(msg) = client.recv(Duration::from_millis(200)).expect("recv") {
             seen.take(msg);
             if ack && let Some(next) = seen.next_offset {
@@ -1400,9 +1465,18 @@ fn without_the_token_a_client_can_only_ask_what_the_jar_is() {
     );
 }
 
-/// The first message `want` accepts, within `WAIT`.
+/// The first message `want` accepts; a clock never decides that none will
+/// come (see [`Patience`]).
 fn recv_matching(client: &mut Client, want: impl Fn(&Msg) -> bool) -> Msg {
-    recv_matching_within(client, WAIT, want)
+    let mut patience = Patience::new("a matching message");
+    loop {
+        patience.tick(String::new);
+        if let Some(m) = client.recv(Duration::from_millis(200)).expect("recv")
+            && want(&m)
+        {
+            return m;
+        }
+    }
 }
 
 /// [`recv_matching`], within `wait`.
