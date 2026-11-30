@@ -2,18 +2,19 @@
 //! written to the PTY by a thread of its own.
 //!
 //! A program that stops reading its terminal fills the PTY's buffer, and a
-//! write to it waits. Here only this thread waits, polling so it can still
-//! park for an upgrade, and the owner's connection goes on being heard: its
-//! pings, its signals, its going (review finding 4). What the program hasn't
-//! taken belongs to the owner that sent it and goes with that owner, as a
-//! terminal's unsent keys go when the terminal closes.
+//! write to it waits. Here only this thread waits, on the PTY and the
+//! park's bell, so it can still park for an upgrade, and the owner's
+//! connection goes on being heard: its pings, its signals, its going (review
+//! finding 4). What the program hasn't taken belongs to the owner that sent
+//! it and goes with that owner, as a terminal's unsent keys go when the
+//! terminal closes, the chunk this thread holds included.
 
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
 use std::sync::PoisonError;
 
-use super::{Shared, TICK, Who, ready};
+use super::{Shared, Who, Woke, wait_for};
 use crate::proto;
 
 /// Bytes on their way to the PTY, and the connection that sent them.
@@ -82,7 +83,12 @@ pub(super) fn feed_pty(shared: &Shared, mut pty: File) {
                 // Looked at under the lock the upgrade's wake takes, so a
                 // park begun since the loop's look isn't missed.
                 if !shared.upgrading() {
-                    let _ = shared.inbox_cv.wait_timeout(inbox, TICK);
+                    drop(
+                        shared
+                            .inbox_cv
+                            .wait(inbox)
+                            .unwrap_or_else(PoisonError::into_inner),
+                    );
                 }
                 continue;
             }
@@ -92,7 +98,23 @@ pub(super) fn feed_pty(shared: &Shared, mut pty: File) {
             )
         };
         crate::threads::panic_if_asked("jar-input");
-        if !ready(&pty, rustix::event::PollFlags::OUT, TICK) {
+        // Holding a chunk, not yet written.
+        crate::pause::at("input-chunk");
+        // Until the program has room for it, or a park.
+        if wait_for(
+            &pty,
+            rustix::event::PollFlags::OUT,
+            &[&shared.park_bell],
+            None,
+        ) != Woke::Ready
+        {
+            continue;
+        }
+        // The chunk is written under the inbox's lock, and only while its
+        // owner is the inbox's: one that went while this thread waited took
+        // its input with it, the chunk too (the PTY's write doesn't block).
+        let mut inbox = shared.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        if inbox.dropped != dropped {
             continue;
         }
         let taken = match pty.write(&chunk) {
@@ -108,10 +130,7 @@ pub(super) fn feed_pty(shared: &Shared, mut pty: File) {
             // The program's side has closed: nothing will read it now.
             Err(_) => usize::MAX,
         };
-        let mut inbox = shared.inbox.lock().unwrap_or_else(PoisonError::into_inner);
-        if inbox.dropped == dropped {
-            let taken = taken.min(inbox.bytes.len());
-            inbox.bytes.drain(..taken);
-        }
+        let taken = taken.min(inbox.bytes.len());
+        inbox.bytes.drain(..taken);
     }
 }
