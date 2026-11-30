@@ -396,6 +396,10 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
 /// under that lock, sees the owner with its pid or no owner, never one
 /// connected with none.
 pub(super) fn release(shared: &Shared, id: u64) {
+    if shared.lock().owner == Some(id) {
+        // Its owner's connection has closed, and the jar hasn't yet said so.
+        crate::pause::at_once_ready("owner-leaving");
+    }
     let mut st = shared.lock();
     shared.conns().remove(&id);
     let was_owner = st.owner == Some(id);
