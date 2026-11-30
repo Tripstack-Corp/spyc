@@ -215,6 +215,8 @@ pub(super) fn spawn(
     cmd.stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
         .stderr(slave.try_clone()?);
+    #[cfg(test)]
+    SPAWNS.fetch_add(1, Ordering::AcqRel);
     cmd.spawn().with_context(|| format!("start {program}"))
 }
 
@@ -488,8 +490,60 @@ pub fn pin_ready() -> bool {
 /// Make the pin if it isn't there, on this thread, which must not be the
 /// loop's: a worker's, before it starts a tab.
 pub fn ensure_pinned() -> anyhow::Result<()> {
+    wait_at_the_gate();
     release_the_pin();
     helper().map(drop)
+}
+
+/// Under test only: a gate the pin's worker waits at, so a test can close a
+/// start while it waits ([`gate_the_pin`], [`open_the_pin_gate`]).
+#[cfg(test)]
+static GATE: (std::sync::Mutex<bool>, std::sync::Condvar) =
+    (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// Under test only: have the pin's worker wait until [`open_the_pin_gate`].
+#[cfg(test)]
+pub fn gate_the_pin() {
+    *GATE
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+}
+
+/// Under test only: let the pin's worker go on.
+#[cfg(test)]
+pub fn open_the_pin_gate() {
+    *GATE
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+    GATE.1.notify_all();
+}
+
+/// Wait at the test's gate, while it's shut: 30 s only bounds the wait.
+#[cfg(test)]
+fn wait_at_the_gate() {
+    let gate = GATE
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = GATE
+        .1
+        .wait_timeout_while(gate, std::time::Duration::from_secs(30), |shut| *shut);
+}
+
+/// Outside tests there is no gate.
+#[cfg(not(test))]
+const fn wait_at_the_gate() {}
+
+/// Under test only: how many programs [`spawn`] has started.
+#[cfg(test)]
+static SPAWNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Under test only: how many programs [`spawn`] has started in this process.
+#[cfg(test)]
+pub fn spawns_so_far() -> usize {
+    SPAWNS.load(Ordering::Acquire)
 }
 
 /// What a start on the loop says while the pin is being made again.
