@@ -242,7 +242,7 @@ pub(super) fn serve(shared: &Arc<Shared>, sock: Arc<UnixStream>, ticket: u64) {
     // Decision M: the program held for its first owner starts now, before
     // the welcome, which carries its pid.
     if role == Role::Owner
-        && let Err(e) = shared.start_program()
+        && let Err(e) = shared.start_program(&st)
     {
         drop(st);
         refuse(
@@ -278,8 +278,8 @@ pub(super) fn serve(shared: &Arc<Shared>, sock: Arc<UnixStream>, ticket: u64) {
             conn.queue(&msg);
         }
         tell_program_if_owned(shared, &st, &conn);
+        shared.wake_held(&st);
         drop(st);
-        shared.cv.notify_all();
         drop(ticket);
     }
     run_conn(shared, id, &conn);

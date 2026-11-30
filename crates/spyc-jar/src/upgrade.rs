@@ -169,8 +169,8 @@ fn run_upgrade(shared: &Shared, reply: &Conn, binary: &str) {
         };
         shared.upgrading.store(false, Ordering::SeqCst);
         shared.upgrade_claimed.store(false, Ordering::SeqCst);
-        shared.park_cv.notify_all();
-        shared.cv.notify_all();
+        shared.wake_parked();
+        shared.wake();
         reply.send(
             shared,
             &Msg::Refused {
@@ -249,8 +249,8 @@ fn try_run(
         crate::limits::stretched(crate::limits::Stretch::Validation, FIRST_VALIDATION),
     )?;
     shared.upgrading.store(true, Ordering::SeqCst);
-    shared.cv.notify_all();
-    shared.inbox_cv.notify_all();
+    shared.wake();
+    shared.wake_inbox();
     wait_parked(shared).map_err(busy)?;
     crate::pause::at("upgrade-parked");
     if shared.input_pending() {

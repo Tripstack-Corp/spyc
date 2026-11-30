@@ -39,16 +39,15 @@ impl Conn {
         }
         if self.queue(msg) {
             // The writer looks at its outbox under the state's lock, then
-            // waits on the jar's condition: taking that lock here means the
+            // waits on the jar's condition: `wake` takes that lock, so the
             // wake can't fall between the two.
-            drop(shared.lock());
-            shared.cv.notify_all();
+            shared.wake();
         }
     }
 
     /// Add `msg` to this connection's outbox without waking its writer, for
     /// a caller that holds the state's lock and wakes the writers
-    /// (`cv.notify_all()`) once it lets go. Never a lookup's, which has no
+    /// (`Shared::wake_held`). Never a lookup's, which has no
     /// writer. False when the outbox was full and the connection is closed.
     pub(crate) fn queue(&self, msg: &Msg) -> bool {
         debug_assert_ne!(self.role, Role::Lookup, "a lookup has no outbox");

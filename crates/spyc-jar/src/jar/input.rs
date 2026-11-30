@@ -44,7 +44,7 @@ impl Shared {
         inbox.from = id;
         inbox.bytes.extend(bytes);
         drop(inbox);
-        self.inbox_cv.notify_all();
+        self.wake_inbox();
         true
     }
 
@@ -79,7 +79,11 @@ pub(super) fn feed_pty(shared: &Shared, mut pty: File) {
         let (chunk, dropped): (Vec<u8>, u64) = {
             let inbox = shared.inbox.lock().unwrap_or_else(PoisonError::into_inner);
             if inbox.bytes.is_empty() {
-                let _ = shared.inbox_cv.wait_timeout(inbox, TICK);
+                // Looked at under the lock the upgrade's wake takes, so a
+                // park begun since the loop's look isn't missed.
+                if !shared.upgrading() {
+                    let _ = shared.inbox_cv.wait_timeout(inbox, TICK);
+                }
                 continue;
             }
             (
