@@ -782,6 +782,72 @@ mod tests {
         assert!(passed && said.contains("pinned-ok"), "{said}");
     }
 
+    /// Run by [`a_tab_whose_start_stalls_says_so`] in a process of its own:
+    /// spyc "starts" from a file that never gets as far as leading a
+    /// session, as a helper whose exec macOS holds before its first
+    /// instruction does, and a tab starts. Prints what the tab said within
+    /// 15 s, a bound that only bounds the wait.
+    #[test]
+    #[ignore = "run in a process of its own: it sets where spyc started from"]
+    fn started_through_a_helper_that_stalls() {
+        use crate::pane::pty_host::{PtyEvent, PtyHost, PtySpec};
+        let Some(shared) = std::env::var_os(SHARED) else {
+            return;
+        };
+        let shared = PathBuf::from(shared);
+        let exe = shared.join("stalls");
+        std::fs::write(&exe, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        start_from_for_test(&exe, &shared.join("pins"));
+        let mut host = PtyHost::spawn(PtySpec {
+            command: "echo started",
+            rows: 24,
+            cols: 80,
+            cwd: Path::new("/"),
+            env: &[],
+            project_env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: None,
+            record: None,
+        })
+        .unwrap();
+        let events = host.event_rx.take().unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let mut said = String::new();
+        while !said.contains("hasn't started") {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match events.recv_timeout(left) {
+                Ok(PtyEvent::Bytes(bytes)) => said.push_str(&String::from_utf8_lossy(&bytes)),
+                Ok(PtyEvent::Closed) | Err(_) => break,
+            }
+        }
+        host.shutdown(std::time::Duration::from_millis(500));
+        println!("the tab said within 15 s: {said:?}");
+    }
+
+    /// A tab whose program's start stalls before spyc's helper runs (macOS
+    /// holding the exec at its first instruction, say) says so, and why,
+    /// rather than sitting blank.
+    #[test]
+    #[ignore = "red until fix/pty-start-stall-1334"]
+    fn a_tab_whose_start_stalls_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (passed, said) = in_a_process_sharing(
+            "started_through_a_helper_that_stalls",
+            "stalls",
+            Some(tmp.path()),
+        );
+        assert!(
+            passed && said.contains("hasn't started") && said.contains("helper"),
+            "{said}"
+        );
+    }
+
     /// The helper's argument layout is frozen: `--pty-child RESOLVED ARGV0
     /// [ARGS…]`, which [`pty_child`] reads.
     #[test]
