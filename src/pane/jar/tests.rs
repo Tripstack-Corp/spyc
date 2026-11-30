@@ -2925,3 +2925,7 @@ fn a_discarded_jar_ends_with_its_program() {
     }
     assert!(!token_of(&place, &socket).exists(), "its token was kept");
 }
+
+// #1473: a program slow to start, its jar held at the program's spawn.
+#[path = "slow_start_tests.rs"]
+mod slow_start;
