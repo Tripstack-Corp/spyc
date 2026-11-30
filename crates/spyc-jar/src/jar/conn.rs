@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use super::accept::queue_for_program;
 use super::describe::describe;
-use super::life::{deliver, deliver_to_leftovers};
+use super::input::Queued;
+use super::life::{Sent, deliver_for};
 use super::{By, Conn, Shared, TICK, Who, Woke, wait_for};
 use crate::proto::{self, Msg, Role, reason};
 use crate::state::{Event, OWNER_LEFT, OwnerLeft, State};
@@ -306,20 +307,28 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
     Next::Read
 }
 
+/// The refusal for a message an owner sent once its lease had gone.
+fn not_the_owner() -> Msg {
+    Msg::Refused {
+        reason: reason::ROLE_NOT_PERMITTED,
+        why: "this connection no longer holds the jar".into(),
+    }
+}
+
 /// The messages only the owner may send: they reach the program.
 fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
     // Taken for the owner's, about to act.
     crate::pause::at("owner-acts");
     let send = |msg: &Msg| conn.send(shared, msg);
     match msg {
-        Msg::Input { bytes } | Msg::Reply { bytes } => {
-            if !shared.queue_input(id, &bytes) {
-                send(&Msg::Refused {
-                    reason: reason::INVALID,
-                    why: "the program isn't reading its input".into(),
-                });
-            }
-        }
+        Msg::Input { bytes } | Msg::Reply { bytes } => match shared.queue_input(id, &bytes) {
+            Queued::Yes => {}
+            Queued::Full => send(&Msg::Refused {
+                reason: reason::INVALID,
+                why: "the program isn't reading its input".into(),
+            }),
+            Queued::NotOwner => send(&not_the_owner()),
+        },
         Msg::Resize {
             rows,
             cols,
@@ -332,8 +341,13 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
                 ws_xpixel: px_w,
                 ws_ypixel: px_h,
             };
-            if rustix::termios::tcsetwinsize(&shared.master, size).is_ok() {
-                let mut st = shared.lock();
+            // Under the state's lock, and only while this connection holds
+            // the lease, as input and signals go.
+            let mut st = shared.lock();
+            if st.owner != Some(id) {
+                drop(st);
+                send(&not_the_owner());
+            } else if rustix::termios::tcsetwinsize(&shared.master, size).is_ok() {
                 st.rows = rows;
                 st.cols = cols;
                 let at = st.log.head;
@@ -348,15 +362,14 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
             drop(st);
             shared.wake();
         }
-        Msg::Signal { signal } if shared.lock().exit.is_some() => {
-            if !deliver_to_leftovers(shared, signal) {
-                send(&Msg::Refused {
-                    reason: reason::PROGRAM_EXITED,
-                    why: "the program has ended".into(),
-                });
-            }
-        }
-        Msg::Signal { signal } => deliver(shared, signal),
+        Msg::Signal { signal } => match deliver_for(shared, id, signal) {
+            Sent::Yes => {}
+            Sent::NoneLeft => send(&Msg::Refused {
+                reason: reason::PROGRAM_EXITED,
+                why: "the program has ended".into(),
+            }),
+            Sent::NotOwner => send(&not_the_owner()),
+        },
         // Handed back, a snapshot takes one byte more than it was stored in:
         // one that would come back over the limit is refused now, rather
         // than end the connection that fetches it.
