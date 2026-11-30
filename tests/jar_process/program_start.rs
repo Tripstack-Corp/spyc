@@ -182,7 +182,6 @@ fn a_first_owner_is_welcomed_however_long_the_programs_start_takes() {
 /// runs and prints; let go, no notice may follow, which a line the program
 /// prints later, once the watch is done (`start-watched`), shows.
 #[test]
-#[ignore = "red until the notice is decided under the output's lock (fix/jar-start-notice-race-1473)"]
 fn a_start_notice_never_follows_the_programs_own_output() {
     let pause = Pause::new(&["program-start", "start-checked", "start-watched"]);
     let mut env = pause.env().to_vec();

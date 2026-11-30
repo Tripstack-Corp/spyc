@@ -1424,12 +1424,15 @@ setting alike: nothing decides what a build does by its version
   `spyc-jar pty-child`, which leads a session of its own before anything
   else; on macOS a new executable's first run can wait on the system's check
   of it, for seconds or minutes, and the tab sat blank with no word. Once
-  the program is started, a thread of the jar's (`pty::watch_start`) waits
+  the program is started, a thread of the jar's (`life::watch_start`) waits
   10 s (`START_NOTICE_AFTER`), once, on no descriptor; if the program's pid
   still leads no session, the jar writes a line to the PTY's slave, in the
   words spyc uses for a program it starts itself (`pty::start_notice`), and
-  every owner reads it in the log. Nothing ends the program, its jar or its
-  tab on that clock, and the jar waits on. A debug build's
+  every owner reads it in the log. It decides under the state's lock, the
+  one the PTY pump logs under: no line once the program's exit is recorded
+  (its pid may be another's) or once anything has been read from the PTY
+  since the start. Nothing ends the program, its jar or its tab on that
+  clock, and the jar waits on. A debug build's
   `SPYC_JAR_START_NOTICE_MS` brings the line sooner for
   `a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for`.
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->

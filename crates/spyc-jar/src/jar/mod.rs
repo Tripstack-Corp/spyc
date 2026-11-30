@@ -237,23 +237,22 @@ impl Shared {
     }
 
     /// Start the program held for the first owner, under the state's lock,
-    /// `st`. Nothing to do once it has started.
-    pub(crate) fn start_program(&self, st: &MutexGuard<'_, State>) -> anyhow::Result<()> {
+    /// `st`: its pid, or `None` once it has started already.
+    pub(crate) fn start_program(&self, st: &MutexGuard<'_, State>) -> anyhow::Result<Option<u32>> {
         let Some(slave) = self
             .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
         else {
-            return Ok(());
+            return Ok(None);
         };
         // The first owner is in, and its welcome waits on the program's start.
         crate::pause::at("program-spawn");
         let pid = crate::pty::start(&self.cfg, slave)?;
-        crate::pty::watch_start(&self.master, pid);
         self.child_pid.store(pid, Ordering::SeqCst);
         self.wake_held(st);
-        Ok(())
+        Ok(Some(pid))
     }
 
     // SPYC-TRAP(jar-wake-takes-the-lock): a waiter looks at what it waits for
@@ -442,7 +441,6 @@ pub fn run(cfg: Config, listener: UnixListener, token: Vec<u8>) -> anyhow::Resul
         (master, 0, Some(slave))
     } else {
         let (master, pid) = crate::pty::spawn(&cfg)?;
-        crate::pty::watch_start(&master, pid);
         (master, pid, None)
     };
     let state = State {
@@ -469,27 +467,18 @@ pub fn run(cfg: Config, listener: UnixListener, token: Vec<u8>) -> anyhow::Resul
         token,
         info: Vec::new(),
     };
-    start(
+    let ready = prepare(
         cfg,
         state,
         (child_pid, pending),
         master,
         listener,
         Vec::new(),
-    )
-}
-
-/// Run a jar from `state`: a fresh one, or one taking over across `exec` with
-/// its connections in `conns`.
-pub(crate) fn start(
-    cfg: Config,
-    state: State,
-    child: (u32, Option<File>),
-    master: OwnedFd,
-    listener: UnixListener,
-    conns: Vec<(ConnState, UnixStream)>,
-) -> anyhow::Result<()> {
-    prepare(cfg, state, child, master, listener, conns)?.serve()
+    )?;
+    if child_pid != 0 {
+        life::watch_start(&ready.shared, child_pid, 0);
+    }
+    ready.serve()
 }
 
 /// A jar set up and not yet running: no thread started, so a new image that
@@ -501,7 +490,7 @@ pub(crate) struct Ready {
     conns: Vec<(u64, Arc<Conn>)>,
 }
 
-/// Set a jar up from `state`: everything [`start`] does that can fail, and
+/// Set a jar up from `state`: everything [`run`] or an upgrade's new image does that can fail, and
 /// nothing that starts a thread.
 pub(crate) fn prepare(
     cfg: Config,
