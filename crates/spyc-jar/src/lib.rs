@@ -22,8 +22,9 @@
 //! - `pause`: a debug build's pause points, for tests.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
 //!
-//! `tests/wire_v1.rs` pins version 1's bytes; the `jar_frame` and
-//! `jar_handover` fuzz targets hammer both parsers.
+//! `tests/wire_v1.rs` pins version 1's bytes; the `jar_frame`,
+//! `jar_handover`, `jar_start` and `jar_handover_lines` fuzz targets hammer
+//! every parser a jar has, and the encoders back to the same bytes.
 
 #![forbid(unsafe_code)]
 
@@ -47,3 +48,21 @@ pub mod store;
 mod threads;
 pub mod upgrade;
 mod validation;
+
+/// What the fuzz targets reach that the crate keeps to itself.
+#[doc(hidden)]
+pub mod fuzz {
+    pub use crate::upgrade::holder_of;
+    pub use crate::validation::proves;
+
+    /// Whether a decoded blob carries how long the jar has had no owner.
+    #[must_use]
+    pub const fn ownerless(h: &crate::handover::Handover) -> bool {
+        h.state.ownerless_since.is_some()
+    }
+
+    /// Clears it: it crosses as time elapsed, so two encodings differ in it.
+    pub const fn clear_ownerless(h: &mut crate::handover::Handover) {
+        h.state.ownerless_since = None;
+    }
+}
