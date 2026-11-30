@@ -1034,10 +1034,15 @@ The helper is always the running build. On Linux it is `/proc/self/exe`. On
 macOS spyc opens its own file as it starts (`native_pty::pin_running_image`)
 and pins that image in its cache (`$XDG_CACHE_HOME`, else `~/.cache`, then
 `spyc/self`), a directory only this user can write and no cleaner of
-`$TMPDIR` reaches: a hard link to the image's inode, else a copy read from
-the open file. Nothing runs to check it: a link is the image by `(dev, ino)`,
-a copy by its bytes, so two builds of one commit never share a pin, and no
-check reads a pipe that a child started meanwhile could hold. Each spyc holds
+`$TMPDIR` reaches: a copy read from the open file, a file of its own with one
+name, made read-only and synced before anything runs it. A hard link to the
+image's inode was its first form; on one Mac syspolicyd killed a start
+through one ("Malware rejection", unable to read the file at the path it had
+for it), and an install or a cleaner removes the names such an inode shares.
+Nothing runs to check the copy: it is the image by its bytes, so two builds of
+one commit never share a pin, and no check reads a pipe that a child started
+meanwhile could hold. Its first run pays macOS's first-run check, which a
+stalled start's notice covers. Each spyc holds
 a shared `flock` on its pin, and each pin sweeps the entries no spyc holds.
 Where the file system has no `flock`, nothing is locked and nothing swept;
 the identity check still keeps another build from running. An install that
