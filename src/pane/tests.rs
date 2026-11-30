@@ -602,7 +602,7 @@ mod kitty_answer_tests {
     use spyc_jar::proto::Msg;
 
     use crate::pane::engine::{Engine, TerminalScreen};
-    use crate::pane::jar::fake::host_in_fake_jar;
+    use crate::pane::jar::fake::{FakeJar, host_in_fake_jar};
     use crate::pane::{Pane, PaneEngine, PaneWake};
 
     fn shown(pane: &mut Pane, needle: &str) {
@@ -660,6 +660,88 @@ mod kitty_answer_tests {
             String::from_utf8_lossy(&sent),
             "\x1b[13;2u",
             "the program that pushed the flags got Shift+Enter the legacy way"
+        );
+    }
+
+    /// This process's group: one alive for as long as the test runs.
+    fn own_group() -> u32 {
+        u32::try_from(rustix::process::getpgrp().as_raw_nonzero().get()).unwrap()
+    }
+
+    /// A pane adopted from a fake jar that names `fg` as the group in front,
+    /// whose program pushed the kitty keyboard flags, waiting on its jar's
+    /// answer to who did: the answer's sender, which the test holds.
+    fn awaiting(fg: u32) -> (FakeJar, Pane, std::sync::mpsc::Sender<Option<u32>>) {
+        let (mut jar, host) = host_in_fake_jar(std::process::id());
+        let wake: PaneWake = std::sync::Arc::new(|| {});
+        let mut pane = Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake);
+        let (tx, answer) = std::sync::mpsc::channel();
+        pane.kitty_owner_asked = Some(answer);
+        jar.send(&Msg::Foreground { pgid: fg });
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: b"\x1b[>1upushed".to_vec(),
+        });
+        shown(&mut pane, "pushed");
+        crate::patience::until("the jar's foreground", Duration::from_millis(10), || {
+            pane.foreground_pgrp() == Some(fg)
+        });
+        (jar, pane, tx)
+    }
+
+    /// The bytes the jar is sent next.
+    fn sent(jar: &FakeJar) -> Vec<u8> {
+        loop {
+            if let Msg::Input { bytes } = jar.next() {
+                return bytes;
+            }
+        }
+    }
+
+    fn shift_enter() -> crossterm::event::KeyEvent {
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::SHIFT,
+        )
+    }
+
+    /// Decision A (G8h, #1448): what is typed while a tab taken back awaits
+    /// its jar's answer is held, and sent once the answer lands, each key
+    /// encoded by it. Shift+Enter typed in that window reaches the agent in
+    /// front that pushed the flags as `CSI 13;2u`, not as a plain Enter that
+    /// would submit its prompt.
+    #[test]
+    #[ignore = "red until keys typed while the jar's kitty answer is awaited are held for it"]
+    fn shift_enter_typed_while_the_answer_is_awaited_reaches_the_agent_by_its_flags() {
+        let agent = own_group();
+        let (jar, mut pane, answer) = awaiting(agent);
+        pane.send_key(shift_enter()).unwrap();
+        answer.send(Some(agent)).unwrap();
+        pane.drain_output();
+        assert_eq!(
+            String::from_utf8_lossy(&sent(&jar)),
+            "\x1b[13;2u",
+            "Shift+Enter typed while the answer was awaited went the legacy way"
+        );
+    }
+
+    /// Decision A's other side: the same Shift+Enter, held while the answer is
+    /// awaited, reaches a shell in front the legacy way once the answer names
+    /// a group that has gone (a job that left the flags on).
+    #[test]
+    fn shift_enter_held_for_the_answer_reaches_a_shell_the_legacy_way() {
+        let shell = own_group();
+        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        let job = gone.id();
+        gone.wait().unwrap();
+        let (jar, mut pane, answer) = awaiting(shell);
+        pane.send_key(shift_enter()).unwrap();
+        answer.send(Some(job)).unwrap();
+        pane.drain_output();
+        assert_eq!(
+            sent(&jar),
+            crate::pane::input::encode_key(shift_enter(), false),
+            "the shell in front was sent a kitty-encoded key"
         );
     }
 }
