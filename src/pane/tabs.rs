@@ -570,10 +570,12 @@ pub fn strip_exit_suffix(label: &str) -> String {
     // containing it is recovering display behaviour they likely
     // didn't intend anyway), and the suffix is always at the *end*
     // of the label.
-    if let Some((base, _)) = label.rsplit_once(" [exited ")
-        && label.ends_with(']')
-    {
-        return base.to_string();
+    for marker in [" [exited ", " [killed by "] {
+        if let Some((base, _)) = label.rsplit_once(marker)
+            && label.ends_with(']')
+        {
+            return base.to_string();
+        }
     }
     for lost in super::jar::Lost::ALL {
         if let Some(base) = label.strip_suffix(&format!(" [{}]", lost.label())) {
@@ -583,15 +585,19 @@ pub fn strip_exit_suffix(label: &str) -> String {
     label.to_string()
 }
 
-/// What a closed tab's label adds: `exited N`, or for a jarred program whose
-/// jar went or ended its lease, why there's no exit to show.
-fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
+/// What a closed tab's label adds: `exited N`, the signal that killed it
+/// (and whether it wrote anything first, `wrote`), or for a jarred program
+/// whose jar went or ended its lease, why there's no exit to show.
+fn exit_suffix(status: Option<&portable_pty::ExitStatus>, wrote: bool) -> String {
     let lost = super::jar::Lost::ALL
         .into_iter()
         .find(|l| status.and_then(portable_pty::ExitStatus::signal) == Some(l.label()));
     match (lost, status) {
         (Some(l), _) => l.label().to_string(),
-        (None, Some(s)) => format!("exited {}", s.exit_code()),
+        (None, Some(s)) => super::ending::killed_by(s).map_or_else(
+            || format!("exited {}", s.exit_code()),
+            |signal| super::ending::killed_words(signal, wrote),
+        ),
         (None, None) => "exited ?".to_string(),
     }
 }
@@ -833,7 +839,7 @@ impl PaneTabs {
             if entry.pane.is_closed() && strip_exit_suffix(&entry.info.label) == entry.info.label {
                 // Retry exit status harvest if drain_output missed it.
                 entry.pane.try_harvest_exit_status();
-                let suffix = exit_suffix(entry.pane.exit_status());
+                let suffix = exit_suffix(entry.pane.exit_status(), entry.pane.wrote());
                 entry.info.label = format!("{} [{suffix}]", entry.info.label);
                 marked.push((entry.info.id.clone(), entry.info.label.clone()));
             }
@@ -1132,7 +1138,7 @@ mod tests {
     fn a_tab_whose_jar_is_lost_or_held_says_so() {
         use crate::pane::jar::Lost;
         use portable_pty::ExitStatus;
-        let label = |s: Option<ExitStatus>| super::exit_suffix(s.as_ref());
+        let label = |s: Option<ExitStatus>| super::exit_suffix(s.as_ref(), true);
         assert_eq!(
             label(Some(ExitStatus::with_signal(Lost::Gone.label()))),
             "jar lost"
