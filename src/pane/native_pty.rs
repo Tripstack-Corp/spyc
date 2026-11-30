@@ -540,9 +540,10 @@ pub fn spawns_so_far() -> usize {
     SPAWNS.load(Ordering::Acquire)
 }
 
-/// What a start on the loop says while the pin is being made again.
-const PINNING_AGAIN: &str = "spyc is pinning its own binary again, as the pin it made has gone or \
-                             changed; start this again in a moment";
+/// What a start on the loop says while the pin is being made, at startup or
+/// again: only a start that didn't ask [`pin_ready`] first can meet it.
+const PINNING_AGAIN: &str =
+    "spyc's own binary isn't pinned yet, and is being pinned now; start this again in a moment";
 
 /// Under test only: the pin held back, as one being made again is, until
 /// a worker makes it ([`ensure_pinned`]). Tests drive a start's wait on it.
@@ -1434,7 +1435,7 @@ mod tests {
             true,
         );
         let said = format!("{:#}", on_the_loop.expect_err("no pin is made on the loop"));
-        assert!(said.contains("pinning its own binary again"), "{said}");
+        assert!(said.contains("isn't pinned yet"), "{said}");
         let mut again = None;
         crate::patience::until(
             "the pin, made again off the loop",
