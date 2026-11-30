@@ -527,11 +527,12 @@ fn take(
         })?;
     }
     // Asked once this spyc owns the jar: who turned the kitty flags on.
-    let kitty_owner = ask_kitty_owner(socket);
+    let (kitty_owner, kitty_wake) = ask_kitty_owner(socket);
     Ok(Jarred {
         adoption: Some(Adoption {
             snapshot,
             kitty_owner,
+            kitty_wake,
         }),
         ..jarred
     })
@@ -539,20 +540,26 @@ fn take(
 
 /// Ask the jar at `socket` which process group turned the kitty keyboard
 /// flags on, on a thread of its own: a jar busy for seconds (parked in an
-/// upgrade) holds nothing up, and its answer lands in the pane when it comes.
-/// A thread that can't start leaves the answer closed, which is none.
-fn ask_kitty_owner(socket: &Path) -> super::KittyOwnerAnswer {
+/// upgrade) holds nothing up, and its answer lands in the pane when it comes,
+/// the pane woken for it once it has one (the [`super::KittyWake`]). A jar
+/// that doesn't describe itself within its own bound, or a thread that can't
+/// start, leaves the answer closed with nothing sent: no answer.
+fn ask_kitty_owner(socket: &Path) -> (super::KittyOwnerAnswer, super::KittyWake) {
     let (tx, rx) = std::sync::mpsc::channel();
-    let socket = socket.to_path_buf();
+    let wake = super::KittyWake::default();
+    let (socket, woken) = (socket.to_path_buf(), std::sync::Arc::clone(&wake));
     let _ = std::thread::Builder::new()
         .name("jar-kitty-owner".into())
         .spawn(move || {
-            let owner = super::place::describe(&socket)
-                .ok()
-                .and_then(|fields| super::kitty_owner::kitty_owner_of(&fields));
-            let _ = tx.send(owner);
+            if let Ok(fields) = super::place::describe(&socket) {
+                let _ = tx.send(super::kitty_owner::kitty_owner_of(&fields));
+            }
+            drop(tx);
+            if let Some(wake) = woken.get() {
+                wake();
+            }
         });
-    rx
+    (rx, wake)
 }
 
 /// End the program the jar at `socket` holds, through the jar, and see the
