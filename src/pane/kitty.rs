@@ -31,15 +31,6 @@ impl Pane {
     /// `key` by the kitty keyboard protocol, when the program in the
     /// foreground pushed its flags (#1176); `None` sends it the legacy way.
     pub(super) fn kitty_key(&mut self, key: crossterm::event::KeyEvent) -> Option<Vec<u8>> {
-        self.drop_moot_kitty_answer();
-        if self.kitty_keyboard_flags() != 0 {
-            self.land_kitty_owner();
-        }
-        // Until a taken-back tab's jar says whose flags they are, keys go the
-        // legacy way, which a shell in front can read.
-        if self.kitty_owner_asked.is_some() {
-            return None;
-        }
         let flags = self.kitty_keyboard_flags();
         let fg = self.foreground_pgrp();
         let (route, owner) = kitty_route(flags, self.kitty_owner, fg, group_alive);
@@ -60,24 +51,24 @@ impl Pane {
     /// flags, its answer taken if it has come.
     #[cfg(test)]
     pub fn kitty_owner_pending(&mut self) -> bool {
-        if self.kitty_keyboard_flags() != 0 {
-            self.land_kitty_owner();
-        }
+        self.settle_kitty_answer();
         self.kitty_owner_asked.is_some()
     }
 
     /// A tab taken back stops waiting for its jar's answer once the pane has
     /// replayed to where the jar was and found the flags off there: they are
     /// no one's, and a program that pushes them after owns them as any does.
-    fn drop_moot_kitty_answer(&mut self) {
+    pub(super) fn drop_moot_kitty_answer(&mut self) {
         if self.kitty_owner_asked.is_some() && self.host.replay_ended_with_flags_off() {
             self.kitty_owner_asked = None;
         }
     }
 
     /// Take the jar's answer to who owns the flags, if it has come: a group
-    /// it names is the owner; none leaves the owner as the pane noted it.
-    fn land_kitty_owner(&mut self) {
+    /// it names is the owner; none leaves the owner as the pane noted it. No
+    /// answer in the jar's own time (the asking thread gave up) is the same,
+    /// and said when it held up what was typed.
+    pub(super) fn land_kitty_owner(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let Some(answer) = &self.kitty_owner_asked else {
             return;
@@ -89,7 +80,16 @@ impl Pane {
                 }
                 self.kitty_owner_asked = None;
             }
-            Err(TryRecvError::Disconnected) => self.kitty_owner_asked = None,
+            Err(TryRecvError::Disconnected) => {
+                self.kitty_owner_asked = None;
+                if !self.held_input.is_empty() {
+                    self.kitty_note = Some(
+                        "its jar didn't say in time who turned the kitty keyboard flags on; \
+                         what was typed meanwhile went by the program in front"
+                            .into(),
+                    );
+                }
+            }
             Err(TryRecvError::Empty) => {}
         }
     }
