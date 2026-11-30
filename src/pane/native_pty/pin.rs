@@ -476,6 +476,27 @@ mod tests {
         );
     }
 
+    /// A copied pin runs: no descriptor that can write it stays open, which
+    /// Linux refuses to run a file under (ETXTBSY).
+    #[test]
+    #[ignore = "red until fix/pty-pin-copy-runs-1334"]
+    fn a_copied_pin_can_be_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let script = image_file(tmp.path(), "spyc", "#!/bin/sh\necho copied-pin-ran\n");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let image = Image::open(&script).unwrap();
+        let pins = tmp.path().join("pins");
+        own(&pins).unwrap();
+        let pinned = pin_as(&image, &pins, How::Copy).unwrap();
+        let ran = std::process::Command::new(pinned.path().unwrap()).output();
+        assert!(
+            ran.as_ref()
+                .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("copied-pin-ran")),
+            "{ran:?}"
+        );
+    }
+
     /// A file replaced since spyc started is not the image: the pin is a
     /// copy of the image's bytes, read from the file spyc opened.
     #[test]
