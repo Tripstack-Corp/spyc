@@ -1219,6 +1219,35 @@ fn restarting_an_exited_tab_drops_the_exit_suffix() {
     });
 }
 
+/// A tab whose start stalls says so in spyc's flash and `:events`, naming
+/// the tab, never in the tab's terminal.
+#[test]
+fn a_stalled_tab_start_is_said_in_the_flash() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = App::test_app(dir);
+        app.open_pane_tab("cat");
+        app.runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .expect("tabs exist")
+            .active()
+            .mark_start_stalled_for_test();
+        app.drain_pane_output();
+        app.settle_events();
+        let flash = app.flash_text().unwrap_or_default();
+        let noted: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
+        assert!(flash.contains("This program hasn't started"), "{flash}");
+        assert!(
+            noted.iter().any(|e| e.contains("hasn't started")),
+            "{noted:?}"
+        );
+    });
+}
+
 /// A tab whose program a signal kills before it wrote anything says so, in
 /// its label and in `:events`: by which signal, and that nothing came.
 #[test]
