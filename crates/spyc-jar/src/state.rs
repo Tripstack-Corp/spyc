@@ -187,6 +187,13 @@ pub struct State {
 /// and an owner that connects clears it.
 pub const OWNER_LEFT: &str = "owner_left";
 
+/// The key of the pair naming who turned the kitty keyboard flags on.
+///
+/// The jar keeps it among the owner's (`State::info`): the process group in
+/// front when the flags in force went on (review G8h), absent when none are
+/// on or the jar hasn't seen them change.
+pub const KITTY_OWNER: &str = "kitty_owner";
+
 /// Why a jar's owner left, as [`OWNER_LEFT`] says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnerLeft {

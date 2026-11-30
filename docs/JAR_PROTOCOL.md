@@ -981,7 +981,13 @@ removes it), `owner`,
 jar sets `owner_left` as its owner leaves, before it closes the connection:
 `detached` when the program asked (`detach`), `silent` past the deadline
 (R21), else `closed`. An owner that connects clears it, so a client that sees
-its connection close can ask why.
+its connection close can ask why. The jar also keeps `kitty_owner`: the
+process group that was in front when the kitty keyboard flags in force went
+on, read from the program's output as libghostty-vt reads it (a stack per
+screen, pushed, popped and set), absent when none are on. A spyc taking the
+pane back reads it rather than take the group in front for their owner
+(review G8h). It crosses an upgrade as every pair does, and a new image keeps
+it until the program next changes its flags.
 
 **Not frozen:** the start's flags after `--wire`, which belong to the version
 it names (and the token of 16 bytes or more on standard input, which then
