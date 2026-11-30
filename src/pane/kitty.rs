@@ -17,6 +17,7 @@ impl Pane {
     /// replay: one taken while they were still off would be cleared before
     /// they came.
     pub(super) fn note_kitty_owner(&mut self) {
+        self.drop_moot_kitty_answer();
         if self.kitty_keyboard_flags() == 0 {
             self.kitty_owner = None;
             return;
@@ -30,6 +31,7 @@ impl Pane {
     /// `key` by the kitty keyboard protocol, when the program in the
     /// foreground pushed its flags (#1176); `None` sends it the legacy way.
     pub(super) fn kitty_key(&mut self, key: crossterm::event::KeyEvent) -> Option<Vec<u8>> {
+        self.drop_moot_kitty_answer();
         if self.kitty_keyboard_flags() != 0 {
             self.land_kitty_owner();
         }
@@ -62,6 +64,15 @@ impl Pane {
             self.land_kitty_owner();
         }
         self.kitty_owner_asked.is_some()
+    }
+
+    /// A tab taken back stops waiting for its jar's answer once the pane has
+    /// replayed to where the jar was and found the flags off there: they are
+    /// no one's, and a program that pushes them after owns them as any does.
+    fn drop_moot_kitty_answer(&mut self) {
+        if self.kitty_owner_asked.is_some() && self.host.replay_ended_with_flags_off() {
+            self.kitty_owner_asked = None;
+        }
     }
 
     /// Take the jar's answer to who owns the flags, if it has come: a group
