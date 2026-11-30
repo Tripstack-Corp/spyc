@@ -132,9 +132,10 @@ impl Pane {
         // A program taken back from its jar: its pane starts from the jar's
         // snapshot, and the replay brings it up to date; the jar says, when it
         // answers, who turned the kitty keyboard flags in force on.
-        let (snapshot, kitty_owner) = host
-            .take_adoption()
-            .map_or((None, None), |a| (a.snapshot, Some(a.kitty_owner)));
+        let (snapshot, kitty_owner) = host.take_adoption().map_or((None, None), |a| {
+            let _ = a.kitty_wake.set(std::sync::Arc::clone(&wake));
+            (a.snapshot, Some(a.kitty_owner))
+        });
         let parser = match snapshot {
             Some(snapshot) => jar::snapshots::engine_from(&snapshot, (rows, cols)),
             None => <PaneEngine as engine::Engine>::new(rows, cols, 10_000),
