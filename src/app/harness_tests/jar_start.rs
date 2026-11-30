@@ -852,3 +852,45 @@ fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
         );
     });
 }
+
+/// #1473: a tab whose program is slow to start (its jar held at the
+/// program's spawn, a debug build's pause point) says so on its screen once
+/// it has waited a while, and keeps waiting: once the program starts, the
+/// tab lands with it running, once.
+#[test]
+#[ignore = "red until #1473 (spyc's answer): fix/jar-answer-1473"]
+fn a_tab_whose_program_is_slow_to_start_says_so_and_keeps_waiting() {
+    let dir = short_dir();
+    let fifo = dir.path().join("program-spawn");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let held = script(
+        dir.path(),
+        "held-jar",
+        &format!(
+            "SPYC_JAR_PAUSE=program-spawn SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+            dir.path().display(),
+            built_jar().display()
+        ),
+    );
+    let mut app = jar_app(dir.path(), held, crate::pane::jar::place::HOLD);
+    let pid = dir.path().join("pid");
+    assert!(app.open_pane_tab_in(&noting_pid(&pid), dir.path()));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+    });
+    let holding = rx
+        .recv_timeout(crate::patience::HANG_GUARD)
+        .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
+    shows(&mut app, "hasn't started");
+    assert!(tabs(&mut app).active().starting(), "the tab still waits");
+    drop(holding);
+    land(&mut app);
+    assert_started_once(&mut app, dir.path(), &pid);
+}
