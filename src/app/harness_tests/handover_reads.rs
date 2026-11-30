@@ -508,7 +508,6 @@ fn a_detach_waiting_on_a_late_answer_is_refused_by_it() {
 /// its jar; a typed `:detach project` is refused from then on, so the
 /// deferred one must be too, or two saved sessions each hold xproj's jars.
 #[test]
-#[ignore = "red until refute V R3-B1 (#1449), fix/handover-reads-1449"]
 fn a_deferred_detach_project_after_a_deferred_handover_is_refused() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -576,7 +575,6 @@ fn a_deferred_detach_project_after_a_deferred_handover_is_refused() {
 /// A tab detach that runs once a handover has started is refused as a typed
 /// `:detach` is, whatever asked for it.
 #[test]
-#[ignore = "red until refute V R3-B1 (#1449), fix/handover-reads-1449"]
 fn a_tab_detach_during_a_handover_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {

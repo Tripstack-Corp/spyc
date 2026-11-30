@@ -48,9 +48,7 @@ use crate::state::sessions::{Held, MANIFEST_VERSION, Manifest, SavedLive};
 
 /// `:detach`, `:detach project [name]` and `:detach tab [N]`.
 pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
-    if app.runtime.handover_starting {
-        app.state
-            .flash_info("detach: the session's own jar is starting");
+    if app.refused_mid_handover() {
         return Vec::new();
     }
     match super::command_table::split_name_args(args.trim()) {
@@ -84,6 +82,10 @@ impl App {
 
     /// Detach project `id`, unless it is the only one open.
     pub(super) fn detach_project_id(&mut self, id: ProjectId) {
+        // Typed or waiting on the installed spyc, the same checks.
+        if self.refused_mid_handover() {
+            return;
+        }
         let label = self.state.label_of(id).unwrap_or_default();
         if self.state.open_projects().nth(1).is_none() {
             self.state.flash_error(
@@ -354,6 +356,10 @@ impl App {
     /// Detach the tab `pane` of the project in view, the tab asked for: an
     /// answer that lands later moves that one, wherever the user is.
     pub(super) fn detach_tab_pane(&mut self, pane: &str) {
+        // Typed or waiting on the installed spyc, the same checks.
+        if self.refused_mid_handover() {
+            return;
+        }
         let index = self
             .runtime
             .project()
