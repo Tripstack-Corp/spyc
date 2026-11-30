@@ -168,6 +168,8 @@ pub struct PtyHost {
     pub exit_status: Option<portable_pty::ExitStatus>,
     pub last_size: (u16, u16),
     pub debug_dump: bool,
+    /// Set by the reader once it has read anything the program wrote.
+    wrote: Arc<AtomicBool>,
     /// MVU Phase 3c: runtime-swappable wake slot the reader thread
     /// re-loads each iteration. `None` for a `Pane` (its parser worker
     /// wakes via its own `Wake`); `Some` for a main-loop-drained capture/
@@ -202,6 +204,9 @@ pub enum ExitOutcome {
     /// maps signal deaths to `success() == false`). Captures hardcode
     /// `"exit 0"` on `success`.
     Exited { code: u32, success: bool },
+    /// A signal killed the program: what that reads as
+    /// ([`super::ending::killed_words`]), never an exit code.
+    Killed(String),
     /// `wait()` returned `Err` — only the task path renders this
     /// (`"error: {msg}"` → `TaskStatus::Crashed`).
     Errored(String),
@@ -212,8 +217,11 @@ pub enum ExitOutcome {
 /// success mapping is unit-testable without spawning a subprocess (the
 /// reap itself just supplies the `try_wait`-cached status or one
 /// `wait()`).
-fn digest_exit(reaped: std::io::Result<portable_pty::ExitStatus>) -> ExitOutcome {
+fn digest_exit(reaped: std::io::Result<portable_pty::ExitStatus>, wrote: bool) -> ExitOutcome {
     match reaped {
+        Ok(status) if let Some(signal) = super::ending::killed_by(&status) => {
+            ExitOutcome::Killed(super::ending::killed_words(signal, wrote))
+        }
         Ok(status) => ExitOutcome::Exited {
             code: status.exit_code(),
             success: status.success(),
@@ -325,6 +333,11 @@ impl PtyHost {
         // Starts empty; a capture/task installs its wake via `set_wake`.
         let wake: Arc<Mutex<Option<Wake>>> = Arc::new(Mutex::new(None));
         let wake_reader = Arc::clone(&wake);
+        let wrote = Arc::new(AtomicBool::new(false));
+        let reader = Box::new(Noting {
+            reader,
+            wrote: Arc::clone(&wrote),
+        });
         thread::spawn(move || reader_loop(reader, &tx, &closed_flag, &wake_reader));
         Self {
             launch_env: None,
@@ -344,7 +357,13 @@ impl PtyHost {
             exit_status: None,
             last_size: size,
             debug_dump,
+            wrote,
         }
+    }
+
+    /// Whether anything the program wrote was read.
+    pub fn wrote(&self) -> bool {
+        self.wrote.load(Ordering::Acquire)
     }
 
     /// The post-rc record may not have arrived when spawn returns.
@@ -482,19 +501,19 @@ impl PtyHost {
     /// reaches an `exec`'d server (same PID) too.
     pub fn reap_exit(&mut self) -> ExitOutcome {
         if let Some(status) = self.exit_status.take() {
-            return digest_exit(Ok(status));
+            return digest_exit(Ok(status), self.wrote());
         }
         let deadline = std::time::Instant::now() + REAP_GRACE;
         loop {
             match self.child.try_wait() {
-                Ok(Some(status)) => return digest_exit(Ok(status)),
+                Ok(Some(status)) => return digest_exit(Ok(status), self.wrote()),
                 Ok(None) => {
                     if std::time::Instant::now() >= deadline {
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
-                Err(e) => return digest_exit(Err(e)),
+                Err(e) => return digest_exit(Err(e), self.wrote()),
             }
         }
         // Still alive past the grace — EOF did not mean exit. Force it so
@@ -507,7 +526,7 @@ impl PtyHost {
         }
         #[cfg(not(unix))]
         let _ = self.child.kill();
-        digest_exit(self.child.wait())
+        digest_exit(self.child.wait(), self.wrote())
     }
 
     /// Tell the pty about a new size. Coalesces redundant calls so
@@ -890,7 +909,28 @@ fn spawn_native(
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
     drop(slave);
-    Ok((Box::new(master), reader, input, Box::new(child)))
+    Ok((
+        Box::new(master),
+        reader,
+        input,
+        Box::new(super::native_pty::Program(child)),
+    ))
+}
+
+/// A program's output, noting once anything has been read from it.
+struct Noting {
+    reader: Box<dyn Read + Send>,
+    wrote: Arc<AtomicBool>,
+}
+
+impl Read for Noting {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.reader.read(buf)?;
+        if n > 0 {
+            self.wrote.store(true, Ordering::Release);
+        }
+        Ok(n)
+    }
 }
 
 /// Finish libnotify's one-time setup in this thread before
@@ -1288,12 +1328,13 @@ mod tests {
     /// dropped).
     #[test]
     fn digest_exit_clean() {
-        match digest_exit(Ok(portable_pty::ExitStatus::with_exit_code(0))) {
+        match digest_exit(Ok(portable_pty::ExitStatus::with_exit_code(0)), true) {
             ExitOutcome::Exited { code, success } => {
                 assert_eq!(code, 0);
                 assert!(success);
             }
             ExitOutcome::Errored(e) => panic!("expected clean exit, got error: {e}"),
+            ExitOutcome::Killed(w) => panic!("expected clean exit, got {w}"),
         }
     }
 
@@ -1302,33 +1343,50 @@ mod tests {
     /// `TaskStatus::Exited(code)`.
     #[test]
     fn digest_exit_nonzero() {
-        match digest_exit(Ok(portable_pty::ExitStatus::with_exit_code(3))) {
+        match digest_exit(Ok(portable_pty::ExitStatus::with_exit_code(3)), true) {
             ExitOutcome::Exited { code, success } => {
                 assert_eq!(code, 3);
                 assert!(!success);
             }
             ExitOutcome::Errored(e) => panic!("expected exit 3, got error: {e}"),
+            ExitOutcome::Killed(w) => panic!("expected exit 3, got {w}"),
         }
     }
 
-    /// A signal death is `success() == false` — so it takes the same
-    /// `"exit {code}"` / `TaskStatus::Exited` branch as a non-zero exit,
-    /// matching the pre-PR8 `s.success()` test.
+    /// A signal death whose status doesn't name the signal by number is
+    /// `success() == false` — so it takes the same `"exit {code}"` /
+    /// `TaskStatus::Exited` branch as a non-zero exit, matching the pre-PR8
+    /// `s.success()` test.
     #[test]
     fn digest_exit_signal_is_failure() {
-        match digest_exit(Ok(portable_pty::ExitStatus::with_signal("SIGKILL"))) {
+        match digest_exit(Ok(portable_pty::ExitStatus::with_signal("SIGKILL")), true) {
             ExitOutcome::Exited { success, .. } => assert!(!success),
             ExitOutcome::Errored(e) => panic!("expected exited (signal), got error: {e}"),
+            ExitOutcome::Killed(w) => panic!("expected exited (signal), got {w}"),
         }
+    }
+
+    /// A status naming the signal that killed the program digests to the
+    /// words for it, with whether the program wrote anything first.
+    #[test]
+    fn digest_exit_names_the_signal_that_killed() {
+        let killed =
+            |wrote| match digest_exit(Ok(portable_pty::ExitStatus::with_signal("signal 9")), wrote)
+            {
+                ExitOutcome::Killed(words) => words,
+                other => panic!("expected a kill, got {other:?}"),
+            };
+        assert_eq!(killed(true), "killed by SIGKILL");
+        assert_eq!(killed(false), "killed by SIGKILL before it wrote anything");
     }
 
     /// A `wait()` error digests to `Errored` (the task path's
     /// `TaskStatus::Crashed` / the capture path's `"error: {msg}"`).
     #[test]
     fn digest_exit_error() {
-        match digest_exit(Err(std::io::Error::other("boom"))) {
+        match digest_exit(Err(std::io::Error::other("boom")), true) {
             ExitOutcome::Errored(msg) => assert_eq!(msg, "boom"),
-            ExitOutcome::Exited { .. } => panic!("expected Errored"),
+            ExitOutcome::Exited { .. } | ExitOutcome::Killed(_) => panic!("expected Errored"),
         }
     }
 }
