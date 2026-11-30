@@ -143,6 +143,8 @@ impl App {
             // column — rebuild the one that actually changed.
             self.state.rebuild_rows_for(side);
         }
+        // The rows this walk lists are the ones a restored cursor waited for.
+        self.state.col_mut(side).restored_cursor = None;
         changed || had_pending
     }
 

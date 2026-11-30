@@ -80,9 +80,28 @@ pub struct Commander {
     /// deletion is then a real ghost, an untracked/ignored one simply gone).
     /// Dir-scoped — cleared on chdir.
     pub pending_ghosts: std::collections::HashSet<String>,
+    /// The file a restore put the cursor on, which each rebuild puts it back
+    /// on until the column's first git walk lands (`AppState::keep_restored_cursor`).
+    pub restored_cursor: Option<RestoredCursor>,
+}
+
+/// A restored cursor's file: its name in `dir`, and the row the cursor was
+/// left on, so a cursor the user has moved since is theirs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredCursor {
+    pub dir: PathBuf,
+    pub name: String,
+    pub at: usize,
 }
 
 impl Commander {
+    /// The file-ignore toggles a column starts with under `config`.
+    pub fn masks_for(config: &Config) -> IgnoreMasks {
+        let mut masks = IgnoreMasks::default();
+        masks.apply_config(&config.ignore_masks);
+        masks
+    }
+
     /// Build a fresh commander rooted at `dir`: read + sort the listing and
     /// seed masks from `config`, with empty picks/filter and the cursor at the
     /// top. `rows` is left empty — the caller runs `rebuild_rows()` once this
@@ -101,8 +120,7 @@ impl Commander {
     /// reads, as a project's columns are when the user switches to it.
     pub fn unread_at(dir: &Path, config: &Config) -> Self {
         let sort_order = crate::fs::listing::SortMode::Name;
-        let mut masks = IgnoreMasks::default();
-        masks.apply_config(&config.ignore_masks);
+        let masks = Self::masks_for(config);
         Self {
             listing: Listing::empty(dir.to_path_buf()),
             picks: Picks::new(),
@@ -123,6 +141,7 @@ impl Commander {
             harpoon: None,
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
+            restored_cursor: None,
         }
     }
 }
