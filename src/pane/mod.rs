@@ -129,6 +129,9 @@ pub struct Pane {
     /// it gets kitty-encoded keys (#1176). Noted at the drain after the push,
     /// so a program that exits or stops hands the shell legacy keys.
     kitty_owner: Option<u32>,
+    /// A tab taken back from its jar: the jar's answer to who owns the flags
+    /// in force, until it lands (`kitty::land_kitty_owner`).
+    kitty_owner_asked: Option<crate::pane::jar::KittyOwnerAnswer>,
     /// A stand-in for a tab whose jar is starting or being taken back, which
     /// spyc replaces when the worker's pane lands (`app::pane_starts`).
     starting: bool,
@@ -200,6 +203,7 @@ impl Pane {
             },
             output_dirty: false,
             kitty_owner: None,
+            kitty_owner_asked: None,
             scroll_offset: 0,
             scrolling: false,
             starting: false,

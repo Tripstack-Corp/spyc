@@ -373,6 +373,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "a tab's jar link: its thread reads the jar's frames and carries the program's bytes into the pane, and writes no file",
     ),
     (
+        "src/pane/jar/take.rs",
+        "ask_kitty_owner",
+        false,
+        "asks a jar to describe itself: it reads, and writes nothing",
+    ),
+    (
         "src/pane/jar/session.rs",
         "watch",
         false,
