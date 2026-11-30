@@ -416,14 +416,17 @@ impl<'a> By<'a> {
 impl Read for By<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let (sock, poll) = (self.sock, self.poll);
-        if self.began && !matches!(poll(sock, Duration::ZERO), Ok(true)) {
+        // A debug build's test point only: a release build's read polls once.
+        if cfg!(debug_assertions) && self.began && !matches!(poll(sock, Duration::ZERO), Ok(true)) {
             // Part of a frame read, and the rest still to come: no safe point.
             crate::pause::at("frame-waits");
         }
         ready_by(self.until, |left| poll(sock, left))?;
         let mut sock = self.sock;
         let read = sock.read(buf);
-        self.began |= matches!(read, Ok(n) if n > 0);
+        if cfg!(debug_assertions) {
+            self.began |= matches!(read, Ok(n) if n > 0);
+        }
         read
     }
 }
