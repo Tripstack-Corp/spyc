@@ -48,7 +48,6 @@ fn oldest_time(path: &Path) -> SystemTime {
 /// (`socket-check`), lets it go, and reads their times once it has finished
 /// that check (`socket-checked`): both must have left the back-dated time.
 #[test]
-#[ignore = "red until R2-1 (fix/jar-files-fresh-1425)"]
 fn a_jar_keeps_its_files_from_looking_old_to_a_cleaner() {
     let pause = Pause::new(&["socket-check", "socket-checked"]);
     let mut env = pause.env().to_vec();
