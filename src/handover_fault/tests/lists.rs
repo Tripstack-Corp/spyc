@@ -392,6 +392,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/pane/native_pty.rs",
+        "watch_start",
+        false,
+        "watches a program's start, to tell its tab when it stalls: it writes nothing",
+    ),
+    (
+        "src/pane/native_pty.rs",
         "pin_running_image",
         false,
         "makes spyc's pin at its start: a copy of its own image, in its cache",
@@ -952,6 +958,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/jar/store.rs",
         "sweep",
         "the store of spyc-jar binaries",
+    ),
+    (
+        "src/pane/native_pty.rs",
+        "watch_start",
+        "a stalled start's notice, written to the program's own terminal",
     ),
     (
         "src/pane/mod.rs",
