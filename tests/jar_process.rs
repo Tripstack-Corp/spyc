@@ -14,6 +14,9 @@ use spyc_jar::limits::UPGRADE_AT_MOST;
 use spyc_jar::proto::{Msg, Role, SNAPSHOT_VT, Snapshot};
 
 const WAIT: Duration = Duration::from_secs(10);
+/// How long a test waits for a jar that still runs before it is taken for
+/// hung: a guard against a test that never ends, never a verdict on a jar.
+const HANG_GUARD: Duration = Duration::from_secs(600);
 /// The name a test's jar is started under (its `argv[0]`), as spyc names a
 /// pane's jar for its program.
 const NAME: &str = "spyc-jar some-program";
@@ -181,15 +184,33 @@ impl Jar {
     }
 
     fn connect(&mut self, role: Role) -> Client {
-        let (client, welcome) = Client::connect(&self.socket, role, WAIT, TOKEN).expect("connect");
-        if let Msg::Welcome { child_pid, .. } = welcome {
-            self.program = Some(child_pid);
-        }
-        client
+        self.welcome(role).0
     }
 
+    /// Connect as `role`, its welcome waited for as long as the jar runs: a
+    /// jar starts its program before its first welcome, and a loaded machine
+    /// may take a while to (#1473). Every `WAIT` it is still waited for, it
+    /// says so; past `HANG_GUARD` a test is taken for hung.
     fn welcome(&mut self, role: Role) -> (Client, Msg) {
-        let (client, welcome) = Client::connect(&self.socket, role, WAIT, TOKEN).expect("connect");
+        let socket = self.socket.clone();
+        let process = &mut self.process;
+        let since = Instant::now();
+        let mut said = since;
+        let waiting = || {
+            if process.try_wait().ok().flatten().is_some() {
+                return false;
+            }
+            if said.elapsed() >= WAIT {
+                said = Instant::now();
+                eprintln!(
+                    "still waiting for the jar's welcome, {} s in",
+                    since.elapsed().as_secs()
+                );
+            }
+            since.elapsed() < HANG_GUARD
+        };
+        let (client, welcome) =
+            Client::connect_while(&socket, role, WAIT, TOKEN, waiting).expect("connect");
         if let Msg::Welcome { child_pid, .. } = welcome {
             self.program = Some(child_pid);
         }
