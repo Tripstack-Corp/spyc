@@ -43,6 +43,8 @@ mod merge_driver;
 mod notifications;
 mod pane;
 mod paths;
+#[cfg(test)]
+mod patience;
 mod proc_cwd;
 mod proc_group;
 mod project_id;

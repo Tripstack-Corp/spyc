@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 use spyc_jar::client::{Client, Sender};
 use spyc_jar::proto::{Msg, Role};
 
+#[path = "../src/patience.rs"]
+mod patience;
+
 const WAIT: Duration = Duration::from_secs(30);
 const TOKEN: &[u8] = b"session-jar-test-token-0123";
 /// What `:q` asks while quitting would end something.
@@ -302,16 +305,15 @@ impl Terminal {
             .unwrap();
     }
 
+    /// Wait until the terminal was sent `needle`; a clock never decides that it won't
+    /// ([`patience`]).
     fn wait_for(&self, what: &str, needle: &str) {
-        let until = Instant::now() + WAIT;
-        while !self.text().contains(needle) {
-            assert!(
-                Instant::now() < until,
-                "never: {what}; the terminal was sent:\n{:?}",
-                self.text()
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        patience::until_seen(
+            what,
+            Duration::from_millis(50),
+            || self.text().contains(needle),
+            || format!("the terminal was sent:\n{:?}", self.text()),
+        );
     }
 
     /// The terminal leaves: the jar's connection drops, as when a terminal
@@ -321,12 +323,10 @@ impl Terminal {
     }
 }
 
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + WAIT;
-    while !done() {
-        assert!(Instant::now() < until, "never: {what}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+/// Poll until `done` holds; a clock never decides that it won't
+/// ([`patience`]).
+fn eventually(what: &str, done: impl FnMut() -> bool) {
+    patience::until(what, Duration::from_millis(50), done);
 }
 
 /// Quit with `:q`, as the user would: spyc quits at once with nothing to
@@ -501,16 +501,15 @@ impl Attached {
         );
     }
 
+    /// Wait until the terminal showed `needle`; a clock never decides that it won't
+    /// ([`patience`]).
     fn wait_for(&self, what: &str, needle: &str) {
-        let until = Instant::now() + WAIT;
-        while !self.text().contains(needle) {
-            assert!(
-                Instant::now() < until,
-                "never: {what}; the terminal showed:\n{:?}",
-                self.text()
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        patience::until_seen(
+            what,
+            Duration::from_millis(50),
+            || self.text().contains(needle),
+            || format!("the terminal showed:\n{:?}", self.text()),
+        );
     }
 
     /// Wait for spyc to have drawn `name` on its screen: after the

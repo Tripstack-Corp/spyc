@@ -13,11 +13,14 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use spyc_jar::client::{Client, Sender};
 use spyc_jar::proto::{Msg, Role};
+
+#[path = "../src/patience.rs"]
+mod patience;
 
 /// The bound on every wait for a state. Only a bound: no wait concludes.
 const WAIT: Duration = Duration::from_secs(60);
@@ -43,15 +46,16 @@ fn profile_file() -> Option<std::ffi::OsString> {
     std::env::var_os("LLVM_PROFILE_FILE")
 }
 
-/// Wait for `done`, bounded by [`WAIT`]; `what` and `seen` say what
-/// didn't happen.
+/// Wait for `done`; `what` and `seen` say what was waited for. A run-time
+/// check that fires ends the wait at once; a clock never decides that `done`
+/// won't hold ([`patience`]).
 fn eventually(what: &str, mut done: impl FnMut() -> bool, seen: impl Fn() -> String) {
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(what);
     while !done() {
         if let Some(fired) = CHECKED.with(|c| c.borrow().as_deref().and_then(check_fired)) {
             panic!("waiting for {what}: a run-time check fired: {fired}");
         }
-        assert!(Instant::now() < until, "never: {what}; {}", seen());
+        patience.tick(&seen);
         std::thread::sleep(Duration::from_millis(50));
     }
 }
