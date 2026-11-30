@@ -308,6 +308,8 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
 
 /// The messages only the owner may send: they reach the program.
 fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
+    // Taken for the owner's, about to act.
+    crate::pause::at("owner-acts");
     let send = |msg: &Msg| conn.send(shared, msg);
     match msg {
         Msg::Input { bytes } | Msg::Reply { bytes } => {
