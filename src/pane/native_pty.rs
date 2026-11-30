@@ -703,11 +703,13 @@ mod tests {
         drop(master.take_writer().map(|mut w| w.write_all(b"\n")));
         let _ = reader.read_to_end(&mut said);
         let status = child.wait().ok();
-        let mut evidence = watchdog.join().unwrap_or_default();
+        let watched = watchdog.join().unwrap_or_default();
         let said = String::from_utf8_lossy(&said).into_owned();
-        if !said.contains(until) {
-            evidence.push_str(&security_log(since));
-        }
+        let evidence = if said.contains(until) {
+            watched.evidence
+        } else {
+            keep_evidence(pid, &watched, &security_log(since))
+        };
         Ok(Ran {
             said,
             status,
@@ -715,12 +717,72 @@ mod tests {
         })
     }
 
-    /// [`run_in_a_tab`]'s watchdog: the helper's stack when the start
-    /// stalls, and the kill at [`STALL_BOUND`].
-    fn watch_the_start(pid: u32, done: &std::sync::mpsc::Receiver<()>) -> String {
+    /// What [`watch_the_start`] saw of a start that stalled.
+    #[derive(Default)]
+    struct Watched {
+        /// Whether the helper had run by [`STALL_EVIDENCE_AFTER`] (the
+        /// program led a session of its own); `None` when it wasn't looked at.
+        helper_ran: Option<bool>,
+        /// The program's stack then (`sample`).
+        sample: String,
+        /// All of it, as text.
+        evidence: String,
+    }
+
+    /// The line that names a start's evidence, for a reader or a loop that
+    /// counts failures. Only a start whose proof is whole (the helper not
+    /// yet run, its stack at `_dyld_start`, and syspolicyd, amfid or
+    /// XProtect logging around the exec) is an exec stall: macOS's checks
+    /// holding spyc's binary, as on this Mac.
+    const EXEC_STALL: &str = "EXEC-STALL-EVIDENCE:";
+    /// The line for any other start that didn't say its line.
+    const START_FAILURE: &str = "START-FAILURE-EVIDENCE:";
+
+    /// Keep the evidence of a start that didn't say its line in a file of
+    /// its own, and name it in the line [`EXEC_STALL`] or [`START_FAILURE`]
+    /// begins: the evidence, that line first.
+    fn keep_evidence(pid: u32, watched: &Watched, log: &str) -> String {
+        let mut missing = Vec::new();
+        if watched.helper_ran != Some(false) {
+            missing.push("the helper not yet run");
+        }
+        if !watched.sample.contains("_dyld_start") {
+            missing.push("a stack at _dyld_start");
+        }
+        if !log
+            .lines()
+            .any(|l| l.contains("syspolicyd[") || l.contains("amfid[") || l.contains("XProtect"))
+        {
+            missing.push("syspolicyd, amfid or XProtect lines around the exec");
+        }
+        let body = format!("{}\n{log}", watched.evidence);
+        let dir = std::env::temp_dir().join("spyc-exec-stall-evidence");
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let path = dir.join(format!("{at}-{pid}.txt"));
+        let kept = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, &body));
+        let named = match kept {
+            Ok(()) => path.display().to_string(),
+            Err(e) => format!("(not kept: {e})"),
+        };
+        let line = if missing.is_empty() {
+            format!("{EXEC_STALL} {named}")
+        } else {
+            format!(
+                "{START_FAILURE} {named} (not an exec stall's proof; missing: {})",
+                missing.join(", ")
+            )
+        };
+        format!("{line}\n{body}")
+    }
+
+    /// [`run_in_a_tab`]'s watchdog: whether the helper has run and its
+    /// stack when the start stalls, and the kill at [`STALL_BOUND`].
+    fn watch_the_start(pid: u32, done: &std::sync::mpsc::Receiver<()>) -> Watched {
         use std::fmt::Write as _;
         if done.recv_timeout(STALL_EVIDENCE_AFTER).is_ok() {
-            return String::new();
+            return Watched::default();
         }
         let raw = i32::try_from(pid)
             .ok()
@@ -731,9 +793,10 @@ mod tests {
             if leads { "leads" } else { "doesn't lead" },
             if leads { "has" } else { "hasn't" },
         );
-        evidence.push_str(&shell(&format!(
+        let sample = shell(&format!(
             "sample {pid} 1 2>&1 | grep -E '^ +[0-9]+ ' | head -12"
-        )));
+        ));
+        evidence.push_str(&sample);
         if done
             .recv_timeout(STALL_BOUND.saturating_sub(STALL_EVIDENCE_AFTER))
             .is_err()
@@ -742,7 +805,11 @@ mod tests {
             let _ = writeln!(evidence, "no line by {STALL_BOUND:?}: pid {pid} killed");
             let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
         }
-        evidence
+        Watched {
+            helper_ran: Some(leads),
+            sample,
+            evidence,
+        }
     }
 
     /// What syspolicyd, amfid, XProtect and the kernel's code signing logged
@@ -757,6 +824,36 @@ mod tests {
              OR (process == \"kernel\" AND (eventMessage CONTAINS[c] \"code sign\" OR eventMessage CONTAINS[c] \"AMFI\"))' \
              2>&1 | tail -40"
         ))
+    }
+
+    /// Only a start with the whole proof is named an exec stall; any other is
+    /// a start failure, with what its proof is missing.
+    #[test]
+    fn only_a_start_with_the_whole_proof_is_an_exec_stall() {
+        let stalled = Watched {
+            helper_ran: Some(false),
+            sample: "807 _dyld_start  (in dyld) + 0\n".into(),
+            evidence: String::new(),
+        };
+        let log = "2026-11-29 21:36:09.489 Df syspolicyd[49534:1] GK performScan\n";
+        let kept = keep_evidence(1, &stalled, log);
+        assert!(kept.starts_with(EXEC_STALL), "{kept}");
+        let ran = Watched {
+            helper_ran: Some(true),
+            ..stalled
+        };
+        let kept = keep_evidence(1, &ran, log);
+        assert!(
+            kept.starts_with(START_FAILURE) && kept.contains("the helper not yet run"),
+            "{kept}"
+        );
+        let kept = keep_evidence(1, &Watched::default(), "");
+        assert!(
+            kept.starts_with(START_FAILURE)
+                && kept.contains("_dyld_start")
+                && kept.contains("syspolicyd"),
+            "{kept}"
+        );
     }
 
     /// What `script` printed, run by `/bin/sh`.
