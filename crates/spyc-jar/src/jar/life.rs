@@ -319,7 +319,7 @@ pub(super) fn watch_start(shared: &Arc<Shared>, pid: u32, head: u64) {
         let Some(p) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
             return;
         };
-        if rustix::process::getsid(Some(p)).map_or(true, |sid| sid == p) {
+        if crate::process::session_of(p).is_none_or(|sid| sid == p.as_raw_nonzero().get()) {
             return;
         }
         // Found not started, the line not yet written.
@@ -471,15 +471,24 @@ fn leftover_groups(shared: &Shared) -> Vec<Pid> {
         return groups;
     };
     for entry in procs.flatten() {
-        let Some(pid) = entry
+        // A process's own directory, named by its pid.
+        if entry
             .file_name()
             .to_str()
             .and_then(|n| n.parse::<i32>().ok())
-            .and_then(Pid::from_raw)
+            .is_none()
+        {
+            continue;
+        }
+        // Read from `/proc`, never asked of the kernel by pid: `getsid` and
+        // `getpgid` answer 0 for a kernel thread, which no `Pid` can hold.
+        let Some((group, sid)) = std::fs::read_to_string(entry.path().join("stat"))
+            .ok()
+            .and_then(|stat| group_and_session(&stat))
         else {
             continue;
         };
-        if rustix::process::getsid(Some(pid)).ok() != Some(session) {
+        if sid != session.as_raw_nonzero().get() {
             continue;
         }
         let holds = std::fs::read_dir(entry.path().join("fd")).is_ok_and(|fds| {
@@ -487,13 +496,24 @@ fn leftover_groups(shared: &Shared) -> Vec<Pid> {
                 .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|p| p == slave))
         });
         if holds
-            && let Ok(group) = rustix::process::getpgid(Some(pid))
+            && let Some(group) = Pid::from_raw(group)
             && !groups.contains(&group)
         {
             groups.push(group);
         }
     }
     groups
+}
+
+/// A process's group and session from its `/proc/PID/stat` line, read after
+/// the last `)`, since its name may hold any bytes.
+#[cfg(target_os = "linux")]
+fn group_and_session(stat: &str) -> Option<(i32, i32)> {
+    let mut fields = stat.get(stat.rfind(')')? + 1..)?.split_whitespace();
+    // State, parent, group, session.
+    let group = fields.nth(2)?.parse().ok()?;
+    let session = fields.next()?.parse().ok()?;
+    Some((group, session))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -552,5 +572,27 @@ fn signal_group(group: Pid, program: Option<Pid>, sig: rustix::process::Signal) 
     let sent = rustix::process::kill_process_group(group, sig);
     if sent == Err(rustix::io::Errno::SRCH) && Some(group) == program {
         let _ = rustix::process::kill_process(group, sig);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::group_and_session;
+
+    /// A process's group and session come from its `stat` line, a kernel
+    /// thread's 0s with them, never from a `getsid` whose 0 no `Pid` holds
+    /// (a debug build panicked on one; CI's Linux runners list kernel
+    /// threads in `/proc`). A name with spaces and parentheses is read past.
+    #[test]
+    fn a_stat_line_gives_its_group_and_session() {
+        assert_eq!(
+            group_and_session("2 (kthreadd) S 0 0 0 0 -1 2129984 0 0"),
+            Some((0, 0))
+        );
+        assert_eq!(
+            group_and_session("4242 (a (b) c) S 1 4242 4200 34816 4242 4194560"),
+            Some((4242, 4200))
+        );
+        assert_eq!(group_and_session("4242 (no end"), None);
     }
 }

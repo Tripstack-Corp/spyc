@@ -700,6 +700,9 @@ mod link_guard;
 mod module_doc_guard;
 
 #[cfg(test)]
+mod pid_guard;
+
+#[cfg(test)]
 mod size_guard;
 
 #[cfg(test)]
