@@ -607,7 +607,10 @@ mod kitty_answer_tests {
     use spyc_jar::proto::Msg;
 
     use crate::pane::engine::{Engine, TerminalScreen};
-    use crate::pane::jar::fake::{FakeJar, WAIT, host_in_fake_jar};
+    use crate::pane::jar::fake::{FakeJar, WAIT, host_in_fake_jar, host_in_fake_jar_at};
+
+    /// The length of the replay `awaiting` sends: the push and its marker.
+    const PUSHED_LEN: u64 = 11;
     use crate::pane::{Pane, PaneEngine, PaneWake};
 
     fn shown(pane: &mut Pane, needle: &str) {
@@ -677,7 +680,10 @@ mod kitty_answer_tests {
     /// whose program pushed the kitty keyboard flags, waiting on its jar's
     /// answer to who did: the answer's sender, which the test holds.
     fn awaiting(fg: u32) -> (FakeJar, Pane, std::sync::mpsc::Sender<Option<u32>>) {
-        let (mut jar, host) = host_in_fake_jar(std::process::id());
+        // The push is the replay: the jar's head is just past it.
+        let pushed = b"\x1b[>1upushed";
+        assert_eq!(pushed.len() as u64, PUSHED_LEN);
+        let (mut jar, host) = host_in_fake_jar_at(std::process::id(), PUSHED_LEN);
         let wake: PaneWake = std::sync::Arc::new(|| {});
         let mut pane = Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake);
         let (tx, answer) = std::sync::mpsc::channel();
@@ -685,7 +691,7 @@ mod kitty_answer_tests {
         jar.send(&Msg::Foreground { pgid: fg });
         jar.send(&Msg::Output {
             offset: 0,
-            bytes: b"\x1b[>1upushed".to_vec(),
+            bytes: pushed.to_vec(),
         });
         shown(&mut pane, "pushed");
         let until = Instant::now() + WAIT;
@@ -748,6 +754,55 @@ mod kitty_answer_tests {
             sent(&jar),
             crate::pane::input::encode_key(shift_enter(), false),
             "the shell in front was sent a kitty-encoded key"
+        );
+    }
+
+    /// A program that turns the flags off after the replay, before its jar
+    /// answers, strands nothing: with the flags off, what is typed goes the
+    /// legacy way at once, whatever the answer will say. Here it never comes.
+    #[test]
+    #[ignore = "red until input is held only while the flags are on or the replay runs"]
+    fn input_is_not_held_once_the_flags_go_off_past_the_replay() {
+        let (mut jar, mut pane, _answer) = awaiting(own_group());
+        jar.send(&Msg::Output {
+            offset: PUSHED_LEN,
+            bytes: b"\x1b[<upopped".to_vec(),
+        });
+        shown(&mut pane, "popped");
+        assert_eq!(
+            pane.kitty_keyboard_flags(),
+            0,
+            "the program popped its flags"
+        );
+        pane.send_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('a'),
+            crossterm::event::KeyModifiers::NONE,
+        ))
+        .unwrap();
+        pane.drain_output();
+        assert_eq!(sent(&jar), b"a", "the key reached the program");
+    }
+
+    /// A confirmed file-pipe sent while the answer is awaited keeps its place
+    /// among what was typed before it.
+    #[test]
+    #[ignore = "red until a confirmed pipe goes through the input held for the answer"]
+    fn a_confirmed_pipe_keeps_its_place_among_held_input() {
+        let agent = own_group();
+        let (jar, mut pane, answer) = awaiting(agent);
+        pane.send_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::NONE,
+        ))
+        .unwrap();
+        pane.send_confirmed_pipe(b"PIPE".to_vec()).unwrap();
+        answer.send(Some(agent)).unwrap();
+        pane.drain_output();
+        let order = [sent(&jar), sent(&jar)];
+        assert_eq!(
+            order.map(|b| String::from_utf8_lossy(&b).into_owned()),
+            ["x", "PIPE"],
+            "the pipe went ahead of what was typed before it"
         );
     }
 }
