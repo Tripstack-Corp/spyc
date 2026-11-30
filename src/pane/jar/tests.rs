@@ -606,22 +606,9 @@ fn a_binary_snapshot_carries_the_build_that_made_it() {
     assert_eq!(snapshots::unstamp(&foreign), None);
 }
 
-/// The `spyc-jar` this build made: in the profile's directory, which holds
-/// the test binary at some depth.
+/// The `spyc-jar` this build made ([`test_dir::built_jar`]).
 fn built_jar() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    warmed(
-        exe.ancestors()
-            .skip(1)
-            .map(|d| d.join("spyc-jar"))
-            .find(|j| j.is_file())
-            .unwrap_or_else(|| {
-                panic!(
-                    "no spyc-jar above {}: `cargo build --bin spyc-jar` (make test builds it)",
-                    exe.display()
-                )
-            }),
-    )
+    test_dir::built_jar()
 }
 
 /// A tab's program on a PTY of the real jar's, as `PtyHost` spawns it.
