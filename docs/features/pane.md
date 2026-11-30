@@ -237,7 +237,10 @@ clipboard writes. How it answers:
   bindings reach it as the program expects. Only the program that asked gets
   them: a shell it leaves behind, or one you `^z` back to, gets ordinary keys.
   A program that asks for key releases and repeats gets those too, when your
-  terminal speaks the protocol (Ghostty, kitty, WezTerm, foot, iTerm2).
+  terminal speaks the protocol (Ghostty, kitty, WezTerm, foot, iTerm2). Just
+  after a tab comes back from its jar, what you type waits until the jar says
+  which program asked (a few seconds at most, while the jar is busy), then
+  reaches it the right way.
 - **gf** jump to a file path referenced in pane output; **gF** also
   opens the pager at the referenced line. Scans the last 200 lines of
   output (including scrollback) so paths in large diffs are still found.

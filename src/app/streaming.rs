@@ -426,7 +426,14 @@ impl App {
                 // Clear the wake edge BEFORE the gen load (clear-before-read).
                 // SOLE clear site — see the fn doc.
                 entry.pane.clear_wake();
-                if entry.pane.drain_output() {
+                let drained = entry.pane.drain_output();
+                // What a tab taken back held for its jar's answer, sent by
+                // the program in front when none came.
+                if let Some(note) = entry.pane.take_kitty_note() {
+                    self.state
+                        .note_event(&format!("{}: {note}", entry.info.label));
+                }
+                if drained {
                     // Output stamp for EVERY tab (active + background) — the
                     // activity dot tracks live output, not just unseen output.
                     entry.info.last_output_at = Some(now);

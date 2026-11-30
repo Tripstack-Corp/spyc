@@ -132,6 +132,11 @@ pub struct Pane {
     /// A tab taken back from its jar: the jar's answer to who owns the flags
     /// in force, until it lands (`kitty::land_kitty_owner`).
     kitty_owner_asked: Option<crate::pane::jar::KittyOwnerAnswer>,
+    /// What was sent the program while the answer was awaited, in order
+    /// (`send::Held`).
+    held_input: Vec<send::Held>,
+    /// Why held input went by the program in front, for the event log.
+    kitty_note: Option<String>,
     /// A stand-in for a tab whose jar is starting or being taken back, which
     /// spyc replaces when the worker's pane lands (`app::pane_starts`).
     starting: bool,
@@ -204,6 +209,8 @@ impl Pane {
             output_dirty: false,
             kitty_owner: None,
             kitty_owner_asked: None,
+            held_input: Vec::new(),
+            kitty_note: None,
             scroll_offset: 0,
             scrolling: false,
             starting: false,
@@ -244,12 +251,14 @@ impl Pane {
     /// observe `PtyEvent::Closed`) no longer runs for `Pane`.
     pub fn drain_output(&mut self) -> bool {
         let gen_now = self.sync_output();
-        if gen_now == self.last_seen_gen {
-            return false;
+        let new = gen_now != self.last_seen_gen;
+        if new {
+            self.last_seen_gen = gen_now;
+            self.saw_output();
         }
-        self.last_seen_gen = gen_now;
-        self.saw_output();
-        true
+        // A taken-back tab's jar may have answered with no output since.
+        self.settle_kitty_answer();
+        new
     }
 
     /// [`Self::drain_output`] for every look but the loop's (a frame, the
@@ -866,6 +875,9 @@ fn parser_worker(
             }
         }
         if let Some(s) = &mut opts.snapshots {
+            if s.note_replay(&parser) {
+                publish();
+            }
             s.tick(&parser, sync_opened.is_none());
         }
         if sync_opened.is_some_and(|t| t.elapsed() >= opts.sync_timeout) {

@@ -1374,7 +1374,14 @@ fn a_restored_tab_takes_its_running_jar_back() {
     assert!(!text.contains("started-again"), "{text:?}");
     let mut second = second;
     second.send_bytes(b"typed\n").unwrap();
-    shows(&second, "typed");
+    // Held until the jar has said who turned the kitty flags on, which the
+    // loop's drain takes: drain as the loop would.
+    let mut waiting = crate::patience::Patience::new("typing to reach the program");
+    while !screen(&second).contains("typed") {
+        waiting.tick(|| format!("the screen: {:?}", screen(&second)));
+        second.drain_output();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     second.shutdown_reporting(END, || {});
 }
 
@@ -2076,7 +2083,14 @@ fn a_restored_tab_takes_back_a_jar_that_stalls_while_it_attaches() {
     assert_eq!(second.process_id(), program, "the same program");
     let mut second = second;
     second.send_bytes(b"typed\n").unwrap();
-    shows(&second, "typed");
+    // Held until the jar has said who turned the kitty flags on, which the
+    // loop's drain takes: drain as the loop would.
+    let mut waiting = crate::patience::Patience::new("typing to reach the program");
+    while !screen(&second).contains("typed") {
+        waiting.tick(|| format!("the screen: {:?}", screen(&second)));
+        second.drain_output();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(!screen(&second).contains("started-again"));
     second.shutdown_reporting(END, || {});
 }
