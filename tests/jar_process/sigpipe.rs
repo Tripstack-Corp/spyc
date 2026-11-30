@@ -106,7 +106,6 @@ fn a_validator_gone_mid_blob_does_not_end_a_jar_whose_exec_failed() {
 /// again once traced.
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "red until #1495 and fix/jar-test-trace-threads-1495"]
 fn the_tracer_takes_a_thread_it_already_traces() {
     let jar = Jar::start(&[], &sh("cat"));
     let pid = jar.process.id();
@@ -177,6 +176,7 @@ mod trace {
     use std::collections::BTreeSet;
     use std::time::Instant;
 
+    use nix::errno::Errno;
     use nix::sys::ptrace::{self, Event, Options};
     use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
     use nix::unistd::Pid;
@@ -261,12 +261,41 @@ mod trace {
         Err(format!("the jar started {started} processes, not a holder"))
     }
 
-    /// Trace every thread of process `pid`, and each one it starts.
+    /// Trace every thread of process `pid`, and each one it starts. Its
+    /// threads come and go as they are listed: one that a traced thread
+    /// starts is traced from its start (`PTRACE_O_TRACECLONE`), and Linux
+    /// refuses to trace a thread again, or one ending (`EPERM` for both). So
+    /// a thread already ours counts as traced, one ending is passed over, and
+    /// the list is read again until it names no thread left to trace (#1495).
     pub fn seize(pid: u32) -> Result<BTreeSet<Pid>, String> {
         let options = Options::PTRACE_O_TRACECLONE
             | Options::PTRACE_O_TRACEFORK
             | Options::PTRACE_O_TRACEVFORK;
         let mut threads = BTreeSet::new();
+        loop {
+            let mut found = false;
+            for tid in listed(pid)? {
+                if threads.contains(&tid) {
+                    continue;
+                }
+                match ptrace::seize(tid, options) {
+                    Ok(()) => {}
+                    Err(Errno::EPERM) if tracer_of(pid, tid) == Some(nix::unistd::gettid()) => {}
+                    Err(Errno::EPERM | Errno::ESRCH) if ending(pid, tid) => continue,
+                    Err(e) => return Err(format!("trace thread {tid}: {e}")),
+                }
+                threads.insert(tid);
+                found = true;
+            }
+            if !found {
+                return Ok(threads);
+            }
+        }
+    }
+
+    /// The threads `/proc` lists for process `pid`.
+    fn listed(pid: u32) -> Result<Vec<Pid>, String> {
+        let mut tids = Vec::new();
         for entry in std::fs::read_dir(format!("/proc/{pid}/task")).map_err(|e| e.to_string())? {
             let tid = entry
                 .map_err(|e| e.to_string())?
@@ -274,11 +303,32 @@ mod trace {
                 .to_string_lossy()
                 .parse::<i32>()
                 .map_err(|e| e.to_string())?;
-            let tid = Pid::from_raw(tid);
-            ptrace::seize(tid, options).map_err(|e| format!("trace thread {tid}: {e}"))?;
-            threads.insert(tid);
+            tids.push(Pid::from_raw(tid));
         }
-        Ok(threads)
+        Ok(tids)
+    }
+
+    /// The value of thread `tid`'s `/proc` status line `key`, while it has one.
+    fn status(pid: u32, tid: Pid, key: &str) -> Option<String> {
+        std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/status"))
+            .ok()?
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(|v| v.trim().to_string())
+    }
+
+    /// The thread tracing thread `tid`, if any.
+    fn tracer_of(pid: u32, tid: Pid) -> Option<Pid> {
+        status(pid, tid, "TracerPid:")?
+            .parse()
+            .ok()
+            .filter(|&n| n != 0)
+            .map(Pid::from_raw)
+    }
+
+    /// Whether thread `tid` has gone or is ending: a zombie or dead.
+    fn ending(pid: u32, tid: Pid) -> bool {
+        status(pid, tid, "State:").is_none_or(|s| s.starts_with('Z') || s.starts_with('X'))
     }
 
     /// The pid an event stop of `t` names.
