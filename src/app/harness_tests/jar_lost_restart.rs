@@ -1,0 +1,83 @@
+//! A tab whose jar was lost while its program, ignoring the hangup, ran on
+//! (#1582): `^a R` never starts the command a second time beside it.
+
+use super::jar_start::{built_jar, eventually, jar_app, jar_says, land, short_dir, tabs};
+use super::*;
+use std::path::Path;
+
+/// The pid of each start `dir/pid` has seen, in order.
+fn starts(dir: &Path) -> Vec<i32> {
+    std::fs::read_to_string(dir.join("pid"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect()
+}
+
+fn alive(pid: i32) -> bool {
+    rustix::process::Pid::from_raw(pid)
+        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+}
+
+/// Each start the test made is ended with it, however it ends.
+struct Starts<'a>(&'a Path);
+
+impl Drop for Starts<'_> {
+    fn drop(&mut self) {
+        for pid in starts(self.0) {
+            if let Some(p) = rustix::process::Pid::from_raw(pid) {
+                let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+            }
+        }
+    }
+}
+
+/// #1582: a jar killed while its program ignores the hangup leaves the
+/// program running and the tab `[jar lost]`; `^a R` there starts no second
+/// copy beside the first.
+#[test]
+#[ignore = "red until #1582: train/slice-p"]
+fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() {
+    let dir = short_dir();
+    let _ended = Starts(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = format!(
+            "sh -c 'trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null'",
+            dir.path().join("pid").display()
+        );
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        land(&mut app);
+        eventually("its program started", || !starts(dir.path()).is_empty());
+        let first = starts(dir.path())[0];
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(jar).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        // As the loop does: a connection that ended before the jar's lock
+        // let go reads as a lapsed lease, which a retake finds gone.
+        eventually("the tab reads [jar lost]", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            app.retake_lapsed_tabs();
+            app.apply_pane_starts();
+            tabs(&mut app).active_info().label.ends_with("[jar lost]")
+        });
+        assert!(alive(first), "premise: its program outlived its jar");
+        app.restart_active_tab();
+        if matches!(&app.state.mode, Mode::Prompting(_)) {
+            app.handle_key(key('y')).unwrap();
+        }
+        let first_text = first.to_string();
+        eventually("a second copy started, or the restart was refused", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 1
+                || app.flash_text().is_some_and(|f| f.contains(&first_text))
+        });
+        assert_eq!(starts(dir.path()), vec![first], "its program runs twice");
+        assert!(alive(first), "the program that outlived its jar was ended");
+    });
+}
