@@ -1399,6 +1399,23 @@ setting alike: nothing decides what a build does by its version
   of `PARKED_AT_MOST`), after which the new image holds the program. A debug build's
   `SPYC_JAR_HOLDER_FAULT=stop` stops a holder for
   `a_new_image_resumes_past_a_stopped_holder`.
+<!-- SPYC-TRAP: jar-owner-gone-before-its-end -->
+- **An owner's lease goes before its client sees its connection end**
+  (issue #1474, slice T's trace of a loaded flake). The jar ended an owner's
+  connection, then let its lease go, so a client that had seen the end could
+  still find the owner there: a successor connecting at once after a
+  release (R22) met "the jar already has an owner", and a lookup after a
+  program's detach read the owner `connected`, which spyc takes for an
+  owner present. Every end of an owner's connection the jar makes (its
+  reader's, a detach's, its writer's failure, a writer that couldn't start)
+  now lets the lease go first (`conn::release`), then ends the connection;
+  and an owner's connection whose lease has gone acts on nothing, since
+  another thread may let it go just before ending it. The one exception is
+  an outbox past its cap, closed by a caller that may hold the state's
+  lock: its reader lets the lease go as it sees the end. A debug build's
+  pause point `owner-closed` holds the reader just after the end, for
+  `a_successor_is_welcomed_once_the_released_owners_connection_ends` and
+  `a_detached_owner_is_gone_once_its_connection_ends`.
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->
 - **A jar's wake takes its waiters' lock** (review finding B9). Each of a
   jar's waiting threads looks at what it waits for under a condition's lock
