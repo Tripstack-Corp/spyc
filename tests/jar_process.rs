@@ -17,9 +17,6 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How long a jar may take to bind its socket before the test reports it hung:
 /// far past a loaded machine's start, as it decides nothing else.
 const START_AT_MOST: Duration = Duration::from_secs(120);
-/// How long a test waits for a jar that still runs before it is taken for
-/// hung: a guard against a test that never ends, never a verdict on a jar.
-const HANG_GUARD: Duration = Duration::from_secs(600);
 /// The name a test's jar is started under (its `argv[0]`), as spyc names a
 /// pane's jar for its program.
 const NAME: &str = "spyc-jar some-program";
@@ -209,26 +206,12 @@ impl Jar {
 
     /// Connect as `role`, its welcome waited for as long as the jar runs: a
     /// jar starts its program before its first welcome, and a loaded machine
-    /// may take a while to (#1473). Every `WAIT` it is still waited for, it
-    /// says so; past `HANG_GUARD` a test is taken for hung.
+    /// may take a while to (#1473). Waited for through [`Patience`].
     fn welcome(&mut self, role: Role) -> (Client, Msg) {
         let socket = self.socket.clone();
         let process = &mut self.process;
-        let since = Instant::now();
-        let mut said = since;
-        let waiting = || {
-            if process.try_wait().ok().flatten().is_some() {
-                return false;
-            }
-            if said.elapsed() >= WAIT {
-                said = Instant::now();
-                eprintln!(
-                    "still waiting for the jar's welcome, {} s in",
-                    since.elapsed().as_secs()
-                );
-            }
-            since.elapsed() < HANG_GUARD
-        };
+        let mut patience = Patience::new("the jar's welcome");
+        let waiting = || process.try_wait().ok().flatten().is_none() && !patience.over();
         let (client, welcome) =
             Client::connect_while(&socket, role, WAIT, TOKEN, waiting).expect("connect");
         if let Msg::Welcome { child_pid, .. } = welcome {
@@ -237,6 +220,19 @@ impl Jar {
         (client, welcome)
     }
 
+    /// Whether the jar ends: waited for through [`Patience`], so `true`, or
+    /// the hang guard fails the test.
+    fn ended(&mut self) -> bool {
+        let mut patience = Patience::new("the jar to end");
+        while self.process.try_wait().ok().flatten().is_none() {
+            patience.tick(String::new);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// Whether the jar ends within `wait`, a bound the jar promises (its
+    /// linger), or a window it must not end in.
     fn ended_within(&mut self, wait: Duration) -> bool {
         let until = Instant::now() + wait;
         while Instant::now() < until {
@@ -283,11 +279,99 @@ fn socket_dir() -> tempfile::TempDir {
         .expect("tempdir")
 }
 
+/// Poll until `done` holds. A clock never decides that it won't: see
+/// [`Patience`].
 fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new(what);
     while !done() {
-        assert!(Instant::now() < until, "timed out waiting for {what}");
+        patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// How long a wait for a state goes on before the test is taken for hung: a
+/// guard against a test that never ends, never a verdict that the state
+/// won't come.
+const SETTLE_GUARD: Duration = Duration::from_secs(120);
+
+/// A wait for a state, which a clock may bound but never decides: every
+/// `WAIT` it is still waited for, it says so, and only past [`SETTLE_GUARD`]
+/// is the test taken for hung. A loaded machine slows a jar; it doesn't
+/// make one wrong.
+struct Patience<'a> {
+    what: &'a str,
+    since: Instant,
+    said: Instant,
+    until: Instant,
+}
+
+impl<'a> Patience<'a> {
+    fn new(what: &'a str) -> Self {
+        let now = Instant::now();
+        Self {
+            what,
+            since: now,
+            said: now,
+            until: now + SETTLE_GUARD,
+        }
+    }
+
+    /// Once each time round the wait; `seen` says what it has seen, for the
+    /// hang guard's message.
+    fn tick(&mut self, seen: impl FnOnce() -> String) {
+        assert!(
+            !self.over(),
+            "hang guard, not a verdict: still waiting for {} after {SETTLE_GUARD:?}; {}",
+            self.what,
+            seen()
+        );
+    }
+
+    /// [`Patience::tick`] for a wait with something to do before it fails:
+    /// whether the hang guard has passed.
+    fn over(&mut self) -> bool {
+        self.say();
+        Instant::now() >= self.until
+    }
+
+    /// Progress: a wait bounded by each stretch without any starts again.
+    fn heard(&mut self) {
+        *self = Self::new(self.what);
+    }
+
+    fn say(&mut self) {
+        if self.said.elapsed() >= WAIT {
+            self.said = Instant::now();
+            eprintln!(
+                "still waiting for {}, {} s in",
+                self.what,
+                self.since.elapsed().as_secs()
+            );
+        }
+    }
+}
+
+/// The next frame on `client`, or how its connection ended: waited for
+/// through [`Patience`], so never `Ok(None)`.
+fn next_msg(client: &mut Client) -> anyhow::Result<Option<Msg>> {
+    let mut patience = Patience::new("the next frame");
+    loop {
+        match client.recv(Duration::from_millis(200)) {
+            Ok(None) => patience.tick(String::new),
+            other => return other,
+        }
+    }
+}
+
+/// What `rx` is sent next, waited for through [`Patience`].
+fn received<T>(rx: &std::sync::mpsc::Receiver<T>, what: &str) -> T {
+    let mut patience = Patience::new(what);
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(t) => return t,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => patience.tick(String::new),
+            Err(e) => panic!("{what}: {e}"),
+        }
     }
 }
 
@@ -336,16 +420,17 @@ impl Seen {
 /// loaded machine slows a long transfer, and only one that stops fails.
 fn read_while_it_comes(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> bool) -> Seen {
     let mut seen = Seen::default();
-    let mut heard = Instant::now();
+    let mut patience = Patience::new("more to read");
     while !done(&seen) {
-        assert!(
-            Instant::now() < heard + WAIT,
-            "nothing for {WAIT:?}; saw {} bytes, frames {:?}",
-            seen.text.len(),
-            seen.frames
-        );
+        patience.tick(|| {
+            format!(
+                "nothing new; saw {} bytes, frames {:?}",
+                seen.text.len(),
+                seen.frames
+            )
+        });
         if let Some(msg) = client.recv(Duration::from_millis(200)).expect("recv") {
-            heard = Instant::now();
+            patience.heard();
             seen.take(msg);
             if ack && let Some(next) = seen.next_offset {
                 client.send(&Msg::Ack { offset: next }).expect("ack");
@@ -355,9 +440,13 @@ fn read_while_it_comes(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> b
     seen
 }
 
-/// Read until `done` holds, acknowledging output as it arrives when `ack`.
+/// Read until `done` holds, acknowledging output as it arrives when `ack`;
+/// a clock never decides that it won't (see [`Patience`]).
 fn read_until(client: &mut Client, ack: bool, done: impl Fn(&Seen) -> bool) -> Seen {
-    read_until_within(client, ack, WAIT, done)
+    let mut patience = Patience::new("what the client reads for");
+    read_bounded(client, ack, done, |seen| {
+        patience.tick(|| format!("saw {} bytes, frames {:?}", seen.text.len(), seen.frames));
+    })
 }
 
 /// [`read_until`], waiting up to `wait`: an upgrade's answer is waited for
@@ -368,15 +457,27 @@ fn read_until_within(
     wait: Duration,
     done: impl Fn(&Seen) -> bool,
 ) -> Seen {
-    let mut seen = Seen::default();
     let until = Instant::now() + wait;
-    while !done(&seen) {
+    read_bounded(client, ack, done, |seen| {
         assert!(
             Instant::now() < until,
             "timed out; saw {} bytes, frames {:?}",
             seen.text.len(),
             seen.frames
         );
+    })
+}
+
+/// Read until `done` holds, `bound` called each time round.
+fn read_bounded(
+    client: &mut Client,
+    ack: bool,
+    done: impl Fn(&Seen) -> bool,
+    mut bound: impl FnMut(&Seen),
+) -> Seen {
+    let mut seen = Seen::default();
+    while !done(&seen) {
+        bound(&seen);
         if let Some(msg) = client.recv(Duration::from_millis(200)).expect("recv") {
             seen.take(msg);
             if ack && let Some(next) = seen.next_offset {
@@ -557,21 +658,18 @@ fn printed_in(log: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Poll `measure` until `enough` holds of what it reads. The wait bounds
-/// each stretch with no growth, never the whole: a loaded machine slows a
-/// program, and only one that stops short fails.
+/// Poll `measure` until `enough` holds of what it reads, each stretch with
+/// no growth waited through [`Patience`]: a loaded machine slows a program,
+/// and only one that stops for good fails.
 fn while_it_grows(what: &str, mut measure: impl FnMut() -> u64, enough: impl Fn(u64) -> bool) {
     let mut last = measure();
-    let mut grew = Instant::now();
+    let mut patience = Patience::new(what);
     while !enough(last) {
-        assert!(
-            Instant::now() < grew + WAIT,
-            "{what}: stopped at {last} for {WAIT:?}"
-        );
+        patience.tick(|| format!("stopped at {last}"));
         std::thread::sleep(Duration::from_millis(20));
         let now = measure();
         if now != last {
-            grew = Instant::now();
+            patience.heard();
             last = now;
         }
     }
@@ -717,7 +815,7 @@ fn a_stored_snapshot_is_handed_to_the_next_client() {
     });
     let mut next = jar.connect(Role::Reader);
     next.send(&Msg::FetchSnapshot).unwrap();
-    let reply = next.recv(WAIT).unwrap();
+    let reply = next_msg(&mut next).unwrap();
     assert_eq!(reply, Some(Msg::Snapshot(Some(snap))));
 }
 
@@ -728,7 +826,7 @@ fn a_silent_owner_loses_the_jar() {
     let mut jar = Jar::start(&["--deadline-ms", "300"], &["/bin/cat"]);
     let mut silent = jar.connect(Role::Owner);
     // It sends nothing, so the read ends only when the jar closes it.
-    let after = silent.recv(WAIT);
+    let after = next_msg(&mut silent);
     assert!(
         !matches!(after, Ok(None)),
         "the jar closed the silent owner's connection: {after:?}"
@@ -748,7 +846,7 @@ fn a_silent_owner_loses_the_jar() {
 fn one_owner_at_a_time_and_a_reader_cannot_type() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let _owner = jar.connect(Role::Owner);
-    let second = Client::connect(&jar.socket, Role::Owner, WAIT, TOKEN);
+    let second = answered_at(&jar.socket, Role::Owner, TOKEN);
     assert!(
         second.is_err(),
         "a second owner is refused while the first is live"
@@ -760,7 +858,7 @@ fn one_owner_at_a_time_and_a_reader_cannot_type() {
             bytes: b"x".to_vec(),
         })
         .unwrap();
-    let reply = reader.recv(WAIT).unwrap();
+    let reply = next_msg(&mut reader).unwrap();
     assert!(matches!(reply, Some(Msg::Refused { .. })), "{reply:?}");
 }
 
@@ -769,7 +867,7 @@ fn ping_is_answered() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Ping { n: 41 }).unwrap();
-    assert_eq!(owner.recv(WAIT).unwrap(), Some(Msg::Pong { n: 41 }));
+    assert_eq!(next_msg(&mut owner).unwrap(), Some(Msg::Pong { n: 41 }));
 }
 
 /// A `hello` names the highest version its client speaks, and the welcome the
@@ -793,7 +891,7 @@ fn a_newer_client_is_welcomed_at_version_1() {
         f
     };
     let mut s = std::os::unix::net::UnixStream::connect(&jar.socket).unwrap();
-    s.set_read_timeout(Some(WAIT)).unwrap();
+    s.set_read_timeout(Some(SETTLE_GUARD)).unwrap();
     s.write_all(&hello(2)).unwrap();
     let welcome = proto::read_msg(&mut s).unwrap();
     assert!(
@@ -806,7 +904,7 @@ fn a_newer_client_is_welcomed_at_version_1() {
     drop(s);
 
     let mut zero = std::os::unix::net::UnixStream::connect(&jar.socket).unwrap();
-    zero.set_read_timeout(Some(WAIT)).unwrap();
+    zero.set_read_timeout(Some(SETTLE_GUARD)).unwrap();
     zero.write_all(&hello(0)).unwrap();
     assert!(matches!(
         proto::read_msg(&mut zero).unwrap(),
@@ -838,7 +936,7 @@ fn the_foreground_process_group_is_reported_as_it_changes() {
         .unwrap();
     // The job prints nothing: the jar reads the group again at the owner's
     // next word, as spyc's owner pings while it has nothing to send.
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("a job's group to be reported");
     let mut n = 0;
     let mut job = Seen::default();
     while !job
@@ -846,11 +944,7 @@ fn the_foreground_process_group_is_reported_as_it_changes() {
         .iter()
         .any(|f| matches!(f, Msg::Foreground { pgid } if *pgid != child_pid))
     {
-        assert!(
-            Instant::now() < until,
-            "a job's group is never reported: {:?}",
-            job.frames
-        );
+        patience.tick(|| format!("frames {:?}", job.frames));
         n += 1;
         owner.send(&Msg::Ping { n }).unwrap();
         if let Some(m) = owner.recv(Duration::from_millis(200)).expect("recv") {
@@ -1001,15 +1095,17 @@ fn an_upgrade_keeps_the_program_its_pty_and_every_connection() {
         })
         .expect("input");
     let at = counts(&seen).last().copied().unwrap_or(0);
+    let mut patience = Patience::new("the program's count and its input after the upgrade");
     loop {
-        assert!(
-            Instant::now() < until + WAIT,
-            "the program went quiet: last count {:?}, got: {}, tail {:?}, frames {:?}",
-            counts(&seen).last(),
-            seen.contains("got=after"),
-            String::from_utf8_lossy(&seen.text[seen.text.len().saturating_sub(120)..]),
-            seen.frames
-        );
+        patience.tick(|| {
+            format!(
+                "last count {:?}, got: {}, tail {:?}, frames {:?}",
+                counts(&seen).last(),
+                seen.contains("got=after"),
+                String::from_utf8_lossy(&seen.text[seen.text.len().saturating_sub(120)..]),
+                seen.frames
+            )
+        });
         if let Some(m) = owner.recv(Duration::from_millis(200)).expect("recv") {
             seen.take(m);
             if let Some(next) = seen.next_offset {
@@ -1023,10 +1119,11 @@ fn an_upgrade_keeps_the_program_its_pty_and_every_connection() {
     assert_unbroken(&seen);
 
     // The reader's connection crossed too, and the listener takes new ones.
-    let r = reader_heard
-        .recv_timeout(WAIT)
-        .expect("the reader heard the upgrade the owner heard")
-        .unwrap_or_else(|e| panic!("{e}"));
+    let r = received(
+        &reader_heard,
+        "the reader to hear the upgrade the owner heard",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(r.first_offset, Some(0), "the reader replays from the start");
     let (_late, welcome) = jar.welcome(Role::Reader);
     assert!(matches!(welcome, Msg::Welcome { .. }));
@@ -1267,7 +1364,7 @@ fn a_jar_describes_itself_and_keeps_its_identity_across_an_upgrade() {
     );
 
     let next = next_binary(jar.dir.path());
-    let (mut asker, _) = Client::connect(&jar.socket, Role::Reader, WAIT, TOKEN).expect("connect");
+    let (mut asker, _) = answered_at(&jar.socket, Role::Reader, TOKEN).expect("connect");
     asker
         .send(&Msg::Upgrade {
             binary: next.display().to_string(),
@@ -1317,7 +1414,7 @@ fn a_released_jar_opens_only_to_its_new_token() {
     // The jar ends the connection at the release: past this, the Kill can
     // never be read.
     assert!(
-        first.recv(WAIT).is_err(),
+        next_msg(&mut first).is_err(),
         "the release ends the owner's connection"
     );
     let pid = jar
@@ -1335,13 +1432,13 @@ fn a_released_jar_opens_only_to_its_new_token() {
     let closed = (0..20).any(|_| reader.recv(Duration::from_millis(100)).is_err());
     assert!(closed, "a reader that came in on the old token is closed");
 
-    let old = Client::connect(&jar.socket, Role::Owner, WAIT, TOKEN);
+    let old = answered_at(&jar.socket, Role::Owner, TOKEN);
     assert!(
         old.is_err_and(|e| e.to_string().contains("wrong token")),
         "the old token opens nothing"
     );
-    let (next, welcome) = Client::connect(&jar.socket, Role::Owner, WAIT, b"successor-token-0001")
-        .expect("successor");
+    let (next, welcome) =
+        answered_at(&jar.socket, Role::Owner, b"successor-token-0001").expect("successor");
     assert!(matches!(welcome, Msg::Welcome { .. }));
     next.send(&Msg::SetInfo {
         key: "owner_mcp".into(),
@@ -1359,14 +1456,14 @@ fn without_the_token_a_client_can_only_ask_what_the_jar_is() {
     let _owner = jar.connect(Role::Owner);
     for role in [Role::Owner, Role::Reader] {
         for token in [&b""[..], b"test-token-0123456780", b"test-token-012345678"] {
-            let got = Client::connect(&jar.socket, role, WAIT, token);
+            let got = answered_at(&jar.socket, role, token);
             assert!(
                 got.is_err_and(|e| e.to_string().contains("wrong token")),
                 "{role:?} with {token:?}"
             );
         }
     }
-    let (mut lookup, _) = Client::connect(&jar.socket, Role::Lookup, WAIT, b"").expect("a lookup");
+    let (mut lookup, _) = answered_at(&jar.socket, Role::Lookup, b"").expect("a lookup");
     for msg in [
         Msg::Replay { from: 0 },
         Msg::FetchSnapshot,
@@ -1400,9 +1497,18 @@ fn without_the_token_a_client_can_only_ask_what_the_jar_is() {
     );
 }
 
-/// The first message `want` accepts, within `WAIT`.
+/// The first message `want` accepts; a clock never decides that none will
+/// come (see [`Patience`]).
 fn recv_matching(client: &mut Client, want: impl Fn(&Msg) -> bool) -> Msg {
-    recv_matching_within(client, WAIT, want)
+    let mut patience = Patience::new("a matching message");
+    loop {
+        patience.tick(String::new);
+        if let Some(m) = client.recv(Duration::from_millis(200)).expect("recv")
+            && want(&m)
+        {
+            return m;
+        }
+    }
 }
 
 /// [`recv_matching`], within `wait`.
@@ -1474,8 +1580,7 @@ fn a_jar_whose_socket_was_deleted_binds_it_again() {
     eventually("the lock held again", || {
         spyc_jar::lock::state(&jar.socket) == spyc_jar::lock::LockState::Held
     });
-    let (mut reader, _) =
-        Client::connect(&jar.socket, Role::Reader, WAIT, TOKEN).expect("a new connection");
+    let (mut reader, _) = answered_at(&jar.socket, Role::Reader, TOKEN).expect("a new connection");
     reader.send(&Msg::Ping { n: 7 }).expect("ping");
     assert!(matches!(
         recv_matching(&mut reader, |m| matches!(m, Msg::Pong { .. })),
@@ -1498,7 +1603,7 @@ fn a_released_jars_new_token_crosses_an_upgrade() {
     let next = next_binary(jar.dir.path());
     let mut reader = None;
     eventually("the new token to open the jar", || {
-        reader = Client::connect(&jar.socket, Role::Reader, WAIT, b"successor-token-0002").ok();
+        reader = answered_at(&jar.socket, Role::Reader, b"successor-token-0002").ok();
         reader.is_some()
     });
     let (mut upgrader, _) = reader.expect("a reader on the new token");
@@ -1511,13 +1616,12 @@ fn a_released_jars_new_token_crosses_an_upgrade() {
         matches!(m, Msg::Upgraded { .. } | Msg::Refused { .. })
     });
     assert!(matches!(done, Msg::Upgraded { .. }), "{done:?}");
-    let old = Client::connect(&jar.socket, Role::Owner, WAIT, TOKEN);
+    let old = answered_at(&jar.socket, Role::Owner, TOKEN);
     assert!(
         old.is_err_and(|e| e.to_string().contains("wrong token")),
         "the old token still opens nothing"
     );
-    Client::connect(&jar.socket, Role::Owner, WAIT, b"successor-token-0002")
-        .expect("the new one does");
+    answered_at(&jar.socket, Role::Owner, b"successor-token-0002").expect("the new one does");
 }
 
 // The reopened version 1, after the review of 2026-11-12.
@@ -1530,7 +1634,7 @@ fn refusal(r: anyhow::Result<Client>) -> u16 {
 }
 
 fn try_connect(jar: &Jar, role: Role, token: &[u8]) -> anyhow::Result<Client> {
-    Client::connect(&jar.socket, role, WAIT, token).map(|(c, _)| c)
+    answered_at(&jar.socket, role, token).map(|(c, _)| c)
 }
 
 /// Finding 2: a refusal says why, as a reason a client can act on.
@@ -1704,9 +1808,9 @@ fn the_program_hears_attaches_and_detaches_its_owner() {
     let mut seen = Seen::default();
     // The jar says why the lease ended: the program's detach, not the
     // owner's 10 s deadline, which would end it anyway.
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the owner to be detached");
     loop {
-        assert!(Instant::now() < until, "the owner was never detached");
+        patience.tick(String::new);
         match owner.recv(Duration::from_millis(200)) {
             Ok(Some(m)) => seen.take(m),
             Ok(None) => {}
@@ -1784,9 +1888,9 @@ fn a_programs_last_words_reach_a_slow_owner_before_it_is_detached() {
         .unwrap();
     std::thread::sleep(Duration::from_secs(2));
     let mut seen = Seen::default();
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the owner to be detached");
     loop {
-        assert!(Instant::now() < until, "the owner was never detached");
+        patience.tick(String::new);
         match owner.recv(Duration::from_millis(200)) {
             Ok(Some(m)) => {
                 seen.take(m);
@@ -1816,10 +1920,10 @@ fn a_lookup_is_answered_once_and_closed() {
     let mut lookup = try_connect(&jar, Role::Lookup, b"").unwrap();
     lookup.send(&Msg::Describe).unwrap();
     assert!(matches!(
-        lookup.recv(WAIT).unwrap(),
+        next_msg(&mut lookup).unwrap(),
         Some(Msg::Description { .. })
     ));
-    let after = lookup.recv(WAIT);
+    let after = next_msg(&mut lookup);
     assert!(
         after.is_err(),
         "the jar kept the lookup open after its answer: {after:?}"
@@ -2035,6 +2139,26 @@ fn connect_within(jar: &Jar, role: Role, token: &[u8], wait: Duration) -> anyhow
     Client::connect(&jar.socket, role, wait, token).map(|(c, _)| c)
 }
 
+/// Connect as `role` with `token`, the jar's answer (its welcome or its
+/// refusal) waited for while its socket is there, through [`Patience`]: a
+/// loaded machine can be slow to answer, and silence is neither.
+fn answered(jar: &Jar, role: Role, token: &[u8]) -> anyhow::Result<Client> {
+    answered_at(&jar.socket, role, token).map(|(c, _)| c)
+}
+
+/// [`answered`], at `socket`, with the jar's welcome.
+fn answered_at(
+    socket: &std::path::Path,
+    role: Role,
+    token: &[u8],
+) -> anyhow::Result<(Client, Msg)> {
+    let mut patience = Patience::new("the jar's answer");
+    // `WAIT` here is only how often the welcome is asked again.
+    Client::connect_while(socket, role, WAIT, token, || {
+        !patience.over() && socket.exists()
+    })
+}
+
 /// Ask on `client` for an upgrade to a copy of the jar's binary, and return
 /// the new build, or how the jar refused. Call it once a test: the copy is
 /// running afterwards.
@@ -2092,7 +2216,7 @@ fn raw_lookup(socket: &std::path::Path) -> UnixStream {
     });
     let mut s = connected.expect("connected");
     s.write_all(&LOOKUP_HELLO).expect("hello");
-    s.set_read_timeout(Some(WAIT)).expect("timeout");
+    s.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
     let welcome = spyc_jar::proto::read_msg(&mut s);
     assert!(
         matches!(welcome, Ok(Some(Msg::Welcome { .. }))),
@@ -2101,16 +2225,15 @@ fn raw_lookup(socket: &std::path::Path) -> UnixStream {
     s
 }
 
-/// A lookup's `describe`, or why there was none within `WAIT`, however the
-/// jar fails to answer.
+/// A lookup's `describe`, or why there was none, however the jar fails to
+/// answer: its answer waited for through [`Patience`].
 fn describe_within(socket: &std::path::Path) -> Result<Vec<(String, String)>, String> {
     let socket = socket.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(spyc_jar::client::describe(&socket).map_err(|e| format!("{e:#}")));
     });
-    rx.recv_timeout(WAIT)
-        .unwrap_or_else(|_| Err(format!("no answer within {WAIT:?}")))
+    received(&rx, "the jar's answer to a describe")
 }
 
 /// Whether process `pid` exists.
@@ -2188,16 +2311,13 @@ fn a_stalled_reader_does_not_freeze_a_release() {
     // The release is done when the jar ends the owner's connection: it is read
     // after every acknowledgement queued before it, so a successor that comes
     // sooner may still meet the old token.
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the release to end the owner's connection");
     while owner.recv(Duration::from_millis(200)).is_ok() {
-        assert!(
-            Instant::now() < until,
-            "the release never ended the owner's connection"
-        );
+        patience.tick(String::new);
     }
     let described = describe_within(&jar.socket);
     assert!(described.is_ok(), "a lookup is answered: {described:?}");
-    let next = connect_within(&jar, Role::Owner, NEXT_TOKEN, WAIT);
+    let next = answered(&jar, Role::Owner, NEXT_TOKEN);
     assert!(
         next.is_ok(),
         "the successor is welcomed: {next:?}",
@@ -2306,7 +2426,7 @@ fn tokenless_connections_cannot_exhaust_the_jars_descriptors() {
         let _ = s.write_all(&LOOKUP_HELLO);
         held.push(s);
     }
-    let reader = connect_within(&jar, Role::Reader, TOKEN, Duration::from_secs(2));
+    let reader = answered(&jar, Role::Reader, TOKEN);
     assert!(
         reader.is_ok(),
         "a token holder is welcomed: {:?}",
@@ -2384,9 +2504,9 @@ fn a_window_must_fit_inside_the_ring() {
         .take()
         .expect("stdin")
         .write_all(&start(&dir.path().join("j.sock"), None, &["/bin/cat"]).encode());
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the jar to refuse its options");
     let mut status = None;
-    while status.is_none() && Instant::now() < until {
+    while status.is_none() && !patience.over() {
         status = refused.try_wait().expect("try_wait");
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -2413,15 +2533,11 @@ fn a_window_must_fit_inside_the_ring() {
         .expect("go");
     // A live owner, slow to read: every byte arrives, contiguous.
     let mut seen = Seen::default();
-    let mut heard = Instant::now();
+    let mut patience = Patience::new("more of the program's output");
     while !seen.contains("END") {
-        assert!(
-            Instant::now() < heard + WAIT,
-            "nothing for {WAIT:?}; saw {} bytes",
-            seen.text.len()
-        );
+        patience.tick(|| format!("nothing new; saw {} bytes", seen.text.len()));
         if let Some(m) = owner.recv(Duration::from_millis(200)).expect("recv") {
-            heard = Instant::now();
+            patience.heard();
             seen.take(m);
             std::thread::sleep(Duration::from_millis(5));
             if let Some(next) = seen.next_offset {
@@ -2456,7 +2572,7 @@ fn a_pane_that_does_not_linger_survives_a_handover() {
         .expect("release");
     // The successor is another spyc, which takes a moment to arrive.
     std::thread::sleep(Duration::from_millis(500));
-    let next = connect_within(&jar, Role::Owner, NEXT_TOKEN, WAIT);
+    let next = answered(&jar, Role::Owner, NEXT_TOKEN);
     assert!(next.is_ok(), "the successor is welcomed: {:?}", next.err());
     assert!(running(pid), "the program runs on");
 }
@@ -2479,7 +2595,7 @@ fn an_exit_with_nobody_there_is_kept_from_the_exit() {
         ended || spyc_jar::client::describe(&jar.socket).is_ok_and(|f| field(&f, "exit") == "7")
     });
     assert!(!ended, "the jar ended as its program did");
-    let mut back = connect_within(&jar, Role::Owner, TOKEN, WAIT).expect("a new owner");
+    let mut back = answered(&jar, Role::Owner, TOKEN).expect("a new owner");
     back.send(&Msg::Replay { from: 0 }).expect("replay");
     let seen = read_until(&mut back, true, |s| {
         s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
@@ -2575,7 +2691,7 @@ fn a_reader_that_falls_behind_is_told_what_it_missed() {
     owner_done.store(true, Ordering::SeqCst);
     let (late, taken) = trickle.join().expect("the late reader");
     // Now it reads everything left, as frames from what it took so far.
-    late.set_read_timeout(Some(WAIT)).expect("timeout");
+    late.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
     let mut frames = std::io::Cursor::new(taken).chain(&late);
     let (mut next, mut gaps, mut tail) = (None::<u64>, 0, Vec::new());
     while !String::from_utf8_lossy(&tail).contains("END") {

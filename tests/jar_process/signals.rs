@@ -16,11 +16,18 @@ fn a_signal_sent_before_the_program_has_its_own_group_reaches_it() {
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     owner.send(&Msg::Signal { signal: 2 }).expect("terminate");
     owner.send(&Msg::Ping { n: 1343 }).expect("ping");
-    recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 1343 }));
-    drop(at);
-    let seen = read_until(&mut owner, true, |s| {
-        s.contains("started") || s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
+    // The program's end may come before the pong: what comes first is kept,
+    // not passed over.
+    let exited = |s: &Seen| s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }));
+    let first = read_until(&mut owner, true, |s| {
+        s.frames.contains(&Msg::Pong { n: 1343 })
     });
+    drop(at);
+    let seen = if exited(&first) {
+        first
+    } else {
+        read_until(&mut owner, true, |s| s.contains("started") || exited(s))
+    };
     assert!(
         !seen.contains("started"),
         "the program started after a terminate sent before it had its own group: the signal was lost"
@@ -67,9 +74,9 @@ fn a_signal_for_a_program_that_ended_meanwhile_goes_nowhere() {
     drop(at);
     owner.send(&Msg::Ping { n: 1474 }).expect("ping");
     let mut refused = false;
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the pong");
     loop {
-        assert!(Instant::now() < until, "no pong");
+        patience.tick(String::new);
         match owner.recv(Duration::from_millis(200)).expect("recv") {
             Some(Msg::Refused { reason: r, .. }) if r == reason::PROGRAM_EXITED => refused = true,
             Some(Msg::Pong { n: 1474 }) => break,

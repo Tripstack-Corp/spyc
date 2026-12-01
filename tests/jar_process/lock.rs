@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::fs::FlockOperation;
 use spyc_jar::proto::{Msg, Role};
@@ -47,13 +47,9 @@ fn lock_of(socket: &Path) -> Lock {
 }
 
 fn lock_becomes(socket: &Path, want: Lock, what: &str) {
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new(what);
     while lock_of(socket) != want {
-        assert!(
-            Instant::now() < until,
-            "{what}: the lock stayed {:?}",
-            lock_of(socket)
-        );
+        patience.tick(|| format!("the lock stayed {:?}", lock_of(socket)));
         std::thread::sleep(Duration::from_millis(20));
     }
 }

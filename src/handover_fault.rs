@@ -42,7 +42,7 @@
 //! release removes (none says where a program runs); the MCP socket
 //! `mcp::cleanup_socket` removes and the event log flushed and closed before
 //! a handover (neither says where a program runs or whose it is); a stale
-//! socket or name file `session::start` removes (a jar that has ended);
+//! socket or name `session::start` removes (a jar that has ended);
 //! `:name`, which is no handover; and a jar taken back, which writes nothing
 //! a crash could lose. `tests/handover_faults.rs` kills spyc at each point and checks that
 //! no jar is lost, no program starts twice, and the session comes back.
@@ -148,7 +148,7 @@ pub enum Wrote {
     Token,
     /// A session jar's token forgotten.
     TokenForgotten,
-    /// A session's name written beside its jar's socket.
+    /// A session's name written under spyc's state.
     Name,
     /// A session's own jar started.
     SessionJar,

@@ -91,7 +91,7 @@ fn a_successor_is_welcomed_once_the_released_owners_connection_ends() {
         })
         .expect("release");
     let at = pause.reached("owner-closed");
-    let next = connect_within(&jar, Role::Owner, NEXT_TOKEN, WAIT);
+    let next = answered(&jar, Role::Owner, NEXT_TOKEN);
     drop(at);
     assert!(
         next.is_ok(),

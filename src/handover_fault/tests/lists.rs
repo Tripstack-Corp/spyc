@@ -14,8 +14,8 @@ pub(super) const KEPT: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/session.rs",
-        "match std::fs::remove_file(name_file(&socket)) {",
-        "a stale name file beside that socket, gone with its jar",
+        "forget_name(&socket)?;",
+        "a stale name kept for that socket's address, gone with its jar",
     ),
     (
         "src/pane/jar/session.rs",
@@ -910,6 +910,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/jar/place.rs",
         "prepare",
         "makes the jars' directories, private: it writes no session, token or socket",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "forget_name",
+        "removes the name an ended session went by: in `session::start` before a new jar binds \
+         its address (in KEPT), and in the sweep, never inside a step of a handover",
     ),
     (
         "src/pane/jar/place.rs",

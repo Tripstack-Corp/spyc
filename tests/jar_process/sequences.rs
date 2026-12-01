@@ -86,14 +86,14 @@ fn settle(client: &mut Client, seq: &[Msg]) {
     if client.send(&Msg::Ping { n: u64::MAX }).is_err() {
         return;
     }
-    let until = Instant::now() + WAIT;
-    while Instant::now() < until {
+    let mut patience = Patience::new("the jar's answer to the ping");
+    loop {
+        patience.tick(|| format!("after {seq:?}"));
         match client.recv(Duration::from_millis(200)) {
             Ok(Some(Msg::Pong { n: u64::MAX })) | Err(_) => return,
             _ => {}
         }
     }
-    panic!("the jar never answered the ping after {seq:?}");
 }
 
 /// The program's output by offset, as an owner hears it, whatever it was
@@ -124,9 +124,9 @@ fn sentinel(owner: &mut Client, screen: &mut Screen, line: &str) {
             bytes: format!("{line}\n").into_bytes(),
         })
         .expect("sentinel");
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new(line);
     while !screen.contains(line.as_bytes()) {
-        assert!(Instant::now() < until, "the program never echoed {line}");
+        patience.tick(|| "the program's echo of the line".to_string());
         if let Some(m) = owner.recv(Duration::from_millis(200)).expect("recv") {
             screen.take(&m);
             if let Msg::Output { offset, bytes } = &m {
@@ -155,7 +155,7 @@ fn no_sequence_lets_a_reader_type() {
         // the reader connects again.
         let until = Instant::now() + UPGRADE_AT_MOST;
         let mut reader = loop {
-            match connect_within(&jar, Role::Reader, TOKEN, WAIT) {
+            match answered(&jar, Role::Reader, TOKEN) {
                 Ok(reader) => break reader,
                 Err(e) if Instant::now() >= until => {
                     return Err(TestCaseError::fail(format!(
@@ -255,9 +255,9 @@ fn no_sequence_takes_the_lease_without_the_token() {
     );
     let result = runner().run(&prop::collection::vec(attempt, 1..6), |attempts| {
         for (role, token, seq) in &attempts {
-            let got = Client::connect(&jar.socket, *role, WAIT, token);
+            let got = answered(&jar, *role, token);
             match (role, got) {
-                (Role::Lookup, Ok((mut c, _))) => settle(&mut c, seq),
+                (Role::Lookup, Ok(mut c)) => settle(&mut c, seq),
                 (Role::Lookup, Err(e)) => {
                     return Err(TestCaseError::fail(format!("a lookup refused: {e:#}")));
                 }
@@ -269,7 +269,7 @@ fn no_sequence_takes_the_lease_without_the_token() {
                 (_, Err(_)) => {}
             }
         }
-        let owner = connect_within(&jar, Role::Owner, TOKEN, WAIT);
+        let owner = answered(&jar, Role::Owner, TOKEN);
         prop_assert!(
             owner.is_ok(),
             "the token no longer takes the lease after {attempts:?}: {:?}",
@@ -322,9 +322,9 @@ fn no_sequence_answers_a_replayed_query() {
     // Once the queries are out, the terminal no longer echoes: what
     // comes back after them is what the program read.
     let mut screen = Screen::default();
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the program's queries");
     while !screen.contains(QUERIES) {
-        assert!(Instant::now() < until, "the program never asked");
+        patience.tick(String::new);
         if let Some(m) = owner.recv(Duration::from_millis(200)).expect("recv") {
             screen.take(&m);
         }
@@ -346,7 +346,7 @@ fn no_sequence_answers_a_replayed_query() {
                     settle(owner, &[Msg::Replay { from: *from }]);
                 }
                 Ask::ReaderReplay(from) => {
-                    let mut r = connect_within(&jar, Role::Reader, TOKEN, WAIT)
+                    let mut r = answered(&jar, Role::Reader, TOKEN)
                         .map_err(|e| TestCaseError::fail(format!("{e:#}")))?;
                     settle(&mut r, &[Msg::Replay { from: *from }]);
                 }
@@ -389,11 +389,11 @@ fn no_sequence_answers_a_replayed_query() {
 /// The owner, replaced: the old one goes, and a new one takes the lease
 /// once the jar has seen it go.
 fn reconnect_owner(jar: &Jar) -> Result<Client, String> {
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("a new owner to take the lease");
     loop {
-        match connect_within(jar, Role::Owner, TOKEN, Duration::from_millis(500)) {
+        match answered(jar, Role::Owner, TOKEN) {
             Ok(c) => return Ok(c),
-            Err(e) if Instant::now() >= until => return Err(format!("{e:#}")),
+            Err(e) if patience.over() => return Err(format!("{e:#}")),
             Err(_) => std::thread::sleep(Duration::from_millis(20)),
         }
     }

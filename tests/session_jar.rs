@@ -896,6 +896,10 @@ fn a_name_too_long_for_a_socket_is_refused_in_the_sessions_own_jar() {
         !session_socket(&dirs, NAME).with_extension("name").exists(),
         "the name was written beside the socket"
     );
+    assert!(
+        !dirs.state.join("spyc/session-names").join(NAME).exists(),
+        "the name was kept under spyc's state"
+    );
     quit_with_q(
         "spyc quits when told to",
         |typed| term.type_keys(typed),

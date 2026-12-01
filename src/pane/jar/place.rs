@@ -367,15 +367,15 @@ pub(super) const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_se
 
 /// Remove the sockets in `place` at least `age` old whose jars are gone, and
 /// their tokens and lock files (R32): the pane jars' and the sessions' (the
-/// 3.0 review, E7). How many.
+/// 3.0 review, E7), and the names gone sessions went by. How many.
 pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
     debug_assert!(
         !crate::handover_fault::in_step(),
         "the jar sweep runs inside a step of a handover"
     );
-    let swept =
-        sweep_dir(place, place.sockets(), age) + sweep_dir(place, &sessions_dir(&place.dirs), age);
-    swept + sweep_session_tokens(place)
+    let sessions = sessions_dir(&place.dirs);
+    let swept = sweep_dir(place, place.sockets(), age) + sweep_dir(place, &sessions, age);
+    swept + sweep_session_tokens(place) + super::session::sweep_names(&sessions)
 }
 
 /// Forget each session's token whose session is gone on evidence, though
@@ -417,6 +417,7 @@ fn sweep_dir(place: &Place, dir: &Path, age: std::time::Duration) -> usize {
         .inspect(|p| {
             super::tokens::forget(place, p);
             let _ = std::fs::remove_file(spyc_jar::lock::path(p));
+            let _ = super::session::forget_name(p);
         })
         .count()
 }
