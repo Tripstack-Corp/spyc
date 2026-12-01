@@ -803,7 +803,6 @@ fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
 /// it has waited a while, and keeps waiting: once the program starts, the
 /// tab lands with it running, once.
 #[test]
-#[ignore = "red until #1473 (spyc's answer): fix/jar-answer-1473"]
 fn a_tab_whose_program_is_slow_to_start_says_so_and_keeps_waiting() {
     let dir = short_dir();
     let fifo = dir.path().join("program-spawn");
