@@ -467,6 +467,31 @@ mod tests {
         );
     }
 
+    /// #1572: the name `:name` gives a session outlives the runtime
+    /// directory's cleanup. On macOS that directory is in `$TMPDIR`, whose
+    /// cleanup (`dirhelper`) removes a regular file nobody has read for three
+    /// days and leaves the socket; a session that ran that long without an
+    /// upgrade came back from one under its address, restoring nothing.
+    #[test]
+    #[ignore = "red until #1572"]
+    fn a_sessions_name_outlives_the_runtime_directorys_cleanup() {
+        let state = tempfile::tempdir().unwrap();
+        let runtime = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let socket = runtime.path().join("CORIANDER_CLOVE.sock");
+            let _jar = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            write_name(&socket, "GENERAL_WORK").unwrap();
+            for entry in std::fs::read_dir(runtime.path()).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    std::fs::remove_file(entry.path()).unwrap();
+                }
+            }
+            assert!(socket.exists(), "the cleanup leaves the socket");
+            assert_eq!(shown_name(&socket).as_deref(), Some("GENERAL_WORK"));
+        });
+    }
+
     #[test]
     fn a_session_name_fits_only_when_its_socket_can_be_bound() {
         let sessions = Path::new("/run/u/spyc/sessions");
