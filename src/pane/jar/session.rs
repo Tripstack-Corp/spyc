@@ -3,7 +3,7 @@
 //! kept apart by where it lives: `<runtime>/spyc/sessions/<SESSION_NAME>.sock`,
 //! beside the pane jars' directory, named by the session it started as. That
 //! name is its address and never changes; `:name` gives the session another
-//! to go by, kept beside the socket in `<ADDRESS>.name` ([`shown_name`]), and
+//! to go by, kept under spyc's state by its address ([`shown_name`]), and
 //! `spyc attach` finds the session by either.
 //!
 //! spyc is in its own jar when `SPYC_JAR_SOCKET` names a socket in that
@@ -60,6 +60,12 @@ impl OwnJar {
     /// session is called.
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// Keep the name an older spyc wrote beside the socket under spyc's
+    /// state (#1572), at spyc's start: never in a step of a handover.
+    pub fn keep_name_in_state(&self) {
+        keep_name_in_state(&self.socket);
     }
 
     /// Have the session go by `name`, its socket kept.
@@ -304,19 +310,41 @@ pub fn forget_token(socket: &Path) {
     }
 }
 
-/// The file beside a session's socket holding the name it goes by, once
-/// `:name` has given it one: `<ADDRESS>.name`.
+/// Where each session's name is kept, by its address: under spyc's state,
+/// as its jar's token is, and not beside its socket, where the runtime
+/// directory's cleanup reaches it (#1572: macOS's `dirhelper` removes a file
+/// in `$TMPDIR` nobody has read for three days).
+fn names_dir() -> Option<PathBuf> {
+    Some(crate::state::state_root()?.join("session-names"))
+}
+
+/// The file holding the name the session at `socket` goes by, once `:name`
+/// has given it one.
+fn name_path(socket: &Path) -> Option<PathBuf> {
+    Some(names_dir()?.join(socket.file_stem()?))
+}
+
+/// The file beside a session's socket where a spyc before #1572 kept its
+/// name, `<ADDRESS>.name`: read when spyc's state holds none.
 pub fn name_file(socket: &Path) -> PathBuf {
     socket.with_extension("name")
 }
 
-/// The name the session at `socket` goes by: its name file's, else its
+/// The name in `file`, as `:name` would spell it.
+fn read_name(file: &Path) -> Option<String> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|s| crate::state::session_names::normalize(s.trim()))
+}
+
+/// The name the session at `socket` goes by: the one kept for it under
+/// spyc's state, else the one an older spyc kept beside its socket, else its
 /// address. `None` for a path with no file name.
 pub fn shown_name(socket: &Path) -> Option<String> {
     let address = socket.file_stem()?.to_str()?.to_string();
-    let named = std::fs::read_to_string(name_file(socket))
-        .ok()
-        .and_then(|s| crate::state::session_names::normalize(s.trim()));
+    let named = name_path(socket)
+        .and_then(|file| read_name(&file))
+        .or_else(|| read_name(&name_file(socket)));
     Some(named.unwrap_or(address))
 }
 
@@ -324,13 +352,77 @@ pub fn shown_name(socket: &Path) -> Option<String> {
 /// place so no reader sees half of it.
 #[track_caller]
 pub fn write_name(socket: &Path, name: &str) -> anyhow::Result<()> {
-    let file = name_file(socket);
-    let part = socket.with_extension("name.part");
-    std::fs::write(&part, format!("{name}\n"))
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let (Some(dir), Some(file)) = (names_dir(), name_path(socket)) else {
+        anyhow::bail!("no state directory for the session's name");
+    };
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .with_context(|| format!("create {}", dir.display()))?;
+    // Hidden, so the sweep reads no address in it.
+    let mut part_name = std::ffi::OsString::from(".");
+    part_name.push(file.file_name().unwrap_or_default());
+    part_name.push(".part");
+    let part = dir.join(part_name);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&part)
+        .and_then(|mut f| f.write_all(format!("{name}\n").as_bytes()))
         .with_context(|| format!("write {}", part.display()))?;
     std::fs::rename(&part, &file).with_context(|| format!("write {}", file.display()))?;
+    // An older spyc's name beside the socket is this session's no longer.
+    let _ = std::fs::remove_file(name_file(socket));
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Name);
     Ok(())
+}
+
+/// Forget the name the session at `socket` went by, wherever it was kept.
+pub(super) fn forget_name(socket: &Path) -> anyhow::Result<()> {
+    for file in name_path(socket).into_iter().chain([name_file(socket)]) {
+        match std::fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("remove {}", file.display())),
+        }
+    }
+    Ok(())
+}
+
+/// Move the name an older spyc kept beside `socket` under spyc's state, so
+/// a session renamed before #1572 keeps its name past the runtime
+/// directory's cleanup. Nothing to do when spyc's state holds one already.
+fn keep_name_in_state(socket: &Path) {
+    if name_path(socket).is_none_or(|kept| kept.exists()) {
+        return;
+    }
+    let Some(name) = read_name(&name_file(socket)) else {
+        return;
+    };
+    if let Err(e) = write_name(socket, &name) {
+        crate::spyc_debug!("session name {name} stays beside its socket: {e:#}");
+    }
+}
+
+/// Forget the name of each session gone on evidence ([`gone_on_evidence`]),
+/// as its token is forgotten (`place::sweep`). How many.
+pub(super) fn sweep_names(sessions: &Path) -> usize {
+    let Some(entries) = names_dir().and_then(|dir| std::fs::read_dir(dir).ok()) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().to_str().map(String::from))
+        .filter(|address| !address.starts_with('.'))
+        .map(|address| sessions.join(format!("{address}.sock")))
+        .filter(|socket| gone_on_evidence(socket))
+        .filter(|socket| forget_name(socket).is_ok())
+        .count()
 }
 
 /// The own jar's watcher's wait between frames: it wakes on one, and the jar
@@ -382,13 +474,7 @@ pub(super) fn start_in(
         SocketState::Missing => {}
     }
     // A name the last session at this address went by isn't this one's.
-    match std::fs::remove_file(name_file(&socket)) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => {
-            return Err(e).with_context(|| format!("remove {}", name_file(&socket).display()));
-        }
-    }
+    forget_name(&socket)?;
     let token = super::tokens::new()?;
     super::tokens::save(place, &socket, &token)?;
     crate::handover_fault::reached(crate::handover_fault::Point::SessionTokenSaved);
@@ -447,24 +533,104 @@ mod tests {
 
     #[test]
     fn a_session_goes_by_its_name_file_else_its_address() {
+        let state = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("CORIANDER_CLOVE.sock");
-        assert_eq!(shown_name(&socket).as_deref(), Some("CORIANDER_CLOVE"));
-        write_name(&socket, "GENERAL_WORK").unwrap();
-        assert_eq!(shown_name(&socket).as_deref(), Some("GENERAL_WORK"));
-        assert!(socket.with_extension("name").exists());
-        assert!(
-            !socket.with_extension("name.part").exists(),
-            "renamed into place"
-        );
-        write_name(&socket, "GINGER").unwrap();
-        assert_eq!(shown_name(&socket).as_deref(), Some("GINGER"));
-        std::fs::write(name_file(&socket), " \n").unwrap();
-        assert_eq!(
-            shown_name(&socket).as_deref(),
-            Some("CORIANDER_CLOVE"),
-            "an empty name file names nothing"
-        );
+        crate::state::with_state_root(state.path(), || {
+            let socket = dir.path().join("CORIANDER_CLOVE.sock");
+            assert_eq!(shown_name(&socket).as_deref(), Some("CORIANDER_CLOVE"));
+            write_name(&socket, "GENERAL_WORK").unwrap();
+            assert_eq!(shown_name(&socket).as_deref(), Some("GENERAL_WORK"));
+            let kept = name_path(&socket).unwrap();
+            assert!(kept.exists());
+            assert!(
+                !kept.with_file_name(".CORIANDER_CLOVE.part").exists(),
+                "renamed into place"
+            );
+            write_name(&socket, "GINGER").unwrap();
+            assert_eq!(shown_name(&socket).as_deref(), Some("GINGER"));
+            std::fs::write(&kept, " \n").unwrap();
+            assert_eq!(
+                shown_name(&socket).as_deref(),
+                Some("CORIANDER_CLOVE"),
+                "an empty name file names nothing"
+            );
+        });
+    }
+
+    /// A session renamed by a spyc before #1572 has its name beside its
+    /// socket: it still goes by it, and once spyc links to its own jar the
+    /// name is kept under spyc's state, past the runtime directory's
+    /// cleanup. A name spyc's state holds already wins over the old file.
+    #[test]
+    fn a_name_an_older_spyc_kept_beside_the_socket_moves_under_spycs_state() {
+        let state = tempfile::tempdir().unwrap();
+        let runtime = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let socket = runtime.path().join("CORIANDER_CLOVE.sock");
+            std::fs::write(name_file(&socket), "GENERAL_WORK\n").unwrap();
+            assert_eq!(shown_name(&socket).as_deref(), Some("GENERAL_WORK"));
+            keep_name_in_state(&socket);
+            std::fs::remove_file(name_file(&socket)).ok();
+            assert_eq!(shown_name(&socket).as_deref(), Some("GENERAL_WORK"));
+
+            std::fs::write(name_file(&socket), "GINGER\n").unwrap();
+            keep_name_in_state(&socket);
+            assert_eq!(
+                shown_name(&socket).as_deref(),
+                Some("GENERAL_WORK"),
+                "the name kept in spyc's state is the one that counts"
+            );
+        });
+    }
+
+    /// Starting a session's jar forgets the name the last session at its
+    /// address went by, kept under spyc's state, before the jar is spawned:
+    /// the new session goes by its address. Here the jar's binary fails at
+    /// once, which ends the start early.
+    #[test]
+    fn a_session_started_at_an_address_goes_by_that_address() {
+        let state = tempfile::tempdir().unwrap();
+        let runtime = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let place = super::super::place::Place {
+                binary: PathBuf::from("/usr/bin/false"),
+                dirs: vec![
+                    runtime.path().join("spyc"),
+                    runtime.path().join("spyc").join("jars"),
+                ],
+                tokens: state.path().join("jar-tokens"),
+                hold: Duration::from_secs(5),
+                repaint_hold: Duration::from_secs(1),
+            };
+            let sessions = place.prepare_sessions().unwrap();
+            let socket = sessions.join("CORIANDER_CLOVE.sock");
+            write_name(&socket, "GENERAL_WORK").unwrap();
+            let started = start_in(
+                &place,
+                "CORIANDER_CLOVE",
+                vec!["/bin/true".into()],
+                runtime.path(),
+                (24, 80),
+            );
+            assert!(started.is_err(), "a jar that exits at once starts nothing");
+            assert_eq!(shown_name(&socket).as_deref(), Some("CORIANDER_CLOVE"));
+        });
+    }
+
+    /// A session jar started at an address takes none of the names a
+    /// session before it there went by, wherever they were kept.
+    #[test]
+    fn a_new_session_at_an_address_forgets_the_name_kept_for_it() {
+        let state = tempfile::tempdir().unwrap();
+        let runtime = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let socket = runtime.path().join("CORIANDER_CLOVE.sock");
+            write_name(&socket, "GENERAL_WORK").unwrap();
+            std::fs::write(name_file(&socket), "GINGER\n").unwrap();
+            forget_name(&socket).unwrap();
+            assert_eq!(shown_name(&socket).as_deref(), Some("CORIANDER_CLOVE"));
+            forget_name(&socket).unwrap();
+        });
     }
 
     /// #1572: the name `:name` gives a session outlives the runtime
@@ -473,7 +639,6 @@ mod tests {
     /// days and leaves the socket; a session that ran that long without an
     /// upgrade came back from one under its address, restoring nothing.
     #[test]
-    #[ignore = "red until #1572"]
     fn a_sessions_name_outlives_the_runtime_directorys_cleanup() {
         let state = tempfile::tempdir().unwrap();
         let runtime = tempfile::tempdir().unwrap();
