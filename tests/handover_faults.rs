@@ -98,6 +98,9 @@ fn no_check_fired(world: &World, when: &str) {
 /// with its program when the test ends, however it ended.
 struct World {
     root: PathBuf,
+    /// The jars' pause point every process here is started with
+    /// (`SPYC_JAR_PAUSE`), its FIFO in `p/`.
+    pausing: Option<&'static str>,
     _dir: tempfile::TempDir,
 }
 
@@ -118,7 +121,35 @@ impl World {
             std::fs::create_dir(&d).unwrap();
             std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
-        Self { root, _dir: dir }
+        Self {
+            root,
+            pausing: None,
+            _dir: dir,
+        }
+    }
+
+    /// A world whose jars stop at `point` once the test makes its FIFO
+    /// ([`Self::pause_fifo`]).
+    fn pausing_at(point: &'static str) -> Self {
+        let mut world = Self::new();
+        std::fs::create_dir(world.root.join("p")).unwrap();
+        world.pausing = Some(point);
+        world
+    }
+
+    /// Make the FIFO the jars stop at: from now, a jar that reaches the point
+    /// waits there for a byte the test writes to it.
+    fn pause_fifo(&self) -> PathBuf {
+        let fifo = self
+            .root
+            .join("p")
+            .join(self.pausing.expect("a pausing world"));
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {}", fifo.display());
+        fifo
     }
 
     fn state(&self) -> PathBuf {
@@ -192,6 +223,10 @@ impl World {
             ("TERM", "xterm-256color".into()),
         ];
         env.extend(profile_file().map(|f| ("LLVM_PROFILE_FILE", f)));
+        if let Some(point) = self.pausing {
+            env.push(("SPYC_JAR_PAUSE", point.into()));
+            env.push(("SPYC_JAR_PAUSE_DIR", at("p")));
+        }
         env
     }
 
@@ -690,7 +725,10 @@ fn wait_owned(world: &World, jars: &[PathBuf], owner: i32) {
         &format!("spyc {owner} takes back {jars:?}"),
         || jars.iter().all(|s| pid_of(s, "owner_pid") == Some(owner)),
         || {
-            let owners: Vec<_> = jars.iter().map(|s| described(s, "owner")).collect();
+            let owners: Vec<_> = jars
+                .iter()
+                .map(|s| (described(s, "owner"), described(s, "owner_pid")))
+                .collect();
             format!("owners {owners:?}; jars now {:?}", world.jars())
         },
     );
@@ -1315,6 +1353,68 @@ fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) ->
     let mut reply = vec![0; len];
     reader.read_exact(&mut reply).unwrap();
     serde_json::from_slice(&reply).unwrap()
+}
+
+/// `text` as words run together: its escape sequences and its spaces gone,
+/// so a line drawn a word at a time can be looked for.
+fn squeezed(text: &str) -> String {
+    let escape = regex::Regex::new(r"\x1b\[[0-9;?>=]*[ -/]*[@-~]").unwrap();
+    escape
+        .replace_all(text, "")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+/// #1549: an `:attach` takes back every tab whose jar still names the giving
+/// spyc as its owner when it asks. The giver has closed its connection but the
+/// jar hasn't said so yet; the taker waits on the jar's word that the giver
+/// has gone, never taking the giver for another spyc that owns the jar. Here
+/// the jars stop as the giver leaves them (`owner-leaving`), so the taker
+/// asks while each still names it.
+#[test]
+fn an_attach_takes_back_tabs_whose_jars_still_name_the_giver() {
+    let _turn = Turn::take();
+    let world = World::pausing_at("owner-leaving");
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let (mut b, _) = plain(&world, spyc, ("hb", "beta"), Runs::Tabs, None);
+    let theirs = running(&world, &[(b.pid(), TABS)]);
+    b.type_keys(b"\x04");
+    assert!(b.exit().success(), "the ^d failed: {}", b.tail());
+    eventually(
+        "the session's jar runs",
+        || world.sessions().len() == 1,
+        String::new,
+    );
+    let socket = world.sessions().remove(0);
+    let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
+    let giver = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
+    let jars: Vec<PathBuf> = theirs.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, giver);
+
+    let (a, _) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let fifo = world.pause_fifo();
+    a.type_keys(format!(":attach tab {name}\r").as_bytes());
+    // The taker has asked a jar that still names the giver: its tab says so,
+    // a word at a time.
+    let named = format!("(pid{giver})");
+    eventually(
+        "the taker's tab names the giver",
+        || squeezed(&a.text()).contains(&named),
+        || a.tail(),
+    );
+    // A byte for each jar that may wait there; the FIFO goes, so a jar that
+    // reaches the point later passes it.
+    let mut go = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fifo)
+        .unwrap();
+    go.write_all(&[0; TABS]).unwrap();
+    std::fs::remove_file(&fifo).unwrap();
+    drop(go);
+    wait_owned(&world, &jars, a.pid());
 }
 
 /// #1423 (the refuter's fourth round): the run-time check. A write in a

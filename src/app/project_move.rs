@@ -872,6 +872,9 @@ fn release(socket: &std::path::Path) -> Result<u64, String> {
         .ok_or("its jar names no spyc")?;
     let token =
         crate::pane::jar::session::token_of(socket).ok_or("no token is kept for it here")?;
+    // Its jars may still name it a moment after it answers: they are waited
+    // for, not taken for another spyc's (#1549).
+    crate::pane::jar::took_over_from(pid);
     crate::mcp::ask_release(pid, &token).map_err(|e| format!("{e:#}"))
 }
 
