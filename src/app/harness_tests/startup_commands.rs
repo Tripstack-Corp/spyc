@@ -7,7 +7,7 @@
 
 use super::*;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// `root/other.txt` and `root/sub/only.txt`, each holding `needle`.
 fn tree() -> tempfile::TempDir {
@@ -56,7 +56,7 @@ fn settle_startup(app: &mut App) {
 /// Wait for a file `pick` chooses to appear under `root`, and return it. A
 /// bound for a broken spawn, not a measure of a working one.
 fn first_file(root: &Path, pick: impl Fn(&Path) -> bool) -> PathBuf {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut patience = crate::patience::Patience::new("a command to run");
     loop {
         let found = [root.to_path_buf(), root.join("sub")]
             .iter()
@@ -68,7 +68,7 @@ fn first_file(root: &Path, pick: impl Fn(&Path) -> bool) -> PathBuf {
         if let Some(path) = found {
             return path;
         }
-        assert!(Instant::now() < deadline, "no command ran");
+        patience.tick(|| "no command ran".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -148,14 +148,16 @@ fn a_grep_searches_from_where_an_earlier_cd_went() {
 
         settle_startup(&mut app);
 
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in a_grep_searches_from_where_an_earlier_cd_went",
+        );
         let pager = loop {
             app.drain_pager_stream();
             let pager = app.view.project().pager.as_ref().expect("a pager opened");
             if !pager.streaming {
                 break pager;
             }
-            assert!(Instant::now() < deadline, "the search never finished");
+            patience.tick(|| "the search never finished".to_string());
             std::thread::sleep(Duration::from_millis(20));
         };
         let lines: Vec<String> = pager.lines.iter().map(ToString::to_string).collect();

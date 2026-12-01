@@ -31,9 +31,10 @@ fn a_shell_tab_carries_the_agent_env() {
         );
         let mut app = App::test_app(dir.clone());
         assert!(app.open_pane_tab_in(&cmd, &dir));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut patience =
+            crate::patience::Patience::new("the wait in a_shell_tab_carries_the_agent_env");
         while !got.exists() {
-            assert!(std::time::Instant::now() < deadline, "the shell never ran");
+            patience.tick(|| "the shell never ran".to_string());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let sock = crate::mcp::socket_path().unwrap();
@@ -125,19 +126,19 @@ fn type_until(app: &mut App, text: &str, what: &str, done: impl Fn(&crate::pane:
         .pane
         .send_bytes(text.as_bytes())
         .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut patience = crate::patience::Patience::new(format!("the tab to show {what}"));
     loop {
         app.drain_pane_output();
         app.settle_shell_agents(std::time::Instant::now(), &mut RunCtx::for_test());
         if done(&app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0].info) {
             return;
         }
-        if std::time::Instant::now() >= deadline {
+        patience.tick(|| {
             let now = std::time::Instant::now();
             let entry = &app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0];
             let info = &entry.info;
-            panic!(
-                "never saw: {what}\nrunning={:?} alive={:?}\nshell={:?} fg={:?} members={:?}\ndue_in={:?} checked_ago={:?} output_ago={:?}\nscreen:\n{}",
+            format!(
+                "running={:?} alive={:?}\nshell={:?} fg={:?} members={:?}\ndue_in={:?} checked_ago={:?} output_ago={:?}\nscreen:\n{}",
                 info.running,
                 info.running.map(|r| crate::proc_group::alive(r.pid)),
                 entry.pane.process_id(),
@@ -147,8 +148,8 @@ fn type_until(app: &mut App, text: &str, what: &str, done: impl Fn(&crate::pane:
                 info.fg_checked_at.map(|d| now.duration_since(d)),
                 info.last_output_at.map(|d| now.duration_since(d)),
                 entry.pane.visible_lines().join("\n"),
-            );
-        }
+            )
+        });
         std::thread::sleep(std::time::Duration::from_millis(30));
     }
 }

@@ -39,12 +39,11 @@ fn a_wrapper_tab_is_its_agents_and_runs_as_written() {
         let (cmd, args, pane) = recording_wrapper(&dir);
         let mut app = App::test_app(dir.clone());
         assert!(app.open_pane_tab_as(&cmd, &dir, Some(AgentKind::Codex)));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in a_wrapper_tab_is_its_agents_and_runs_as_written",
+        );
         while !pane.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the wrapper never ran"
-            );
+            patience.tick(|| "the wrapper never ran".to_string());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(

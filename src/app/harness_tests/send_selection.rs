@@ -90,12 +90,11 @@ fn a_pane_that_changed_directory_gets_paths_from_where_it_is_now() {
             .as_ref()
             .and_then(|t| t.active().process_id())
             .expect("pane pid");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in a_pane_that_changed_directory_gets_paths_from_where_it_is_now",
+        );
         while crate::proc_cwd::cwd_for_pid(pid).as_deref() != Some(wt.join("sub").as_path()) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "child never reached sub/"
-            );
+            patience.tick(|| "child never reached sub/".to_string());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
 

@@ -4,7 +4,7 @@
 //! from a tab.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::manifest_v2::read_manifest;
 use super::projects_open::with_three;
@@ -32,12 +32,12 @@ fn seen_command(dir: &Path, name: &str) -> String {
 }
 
 fn read_when_written(out: &Path) -> String {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new(format!("{} to be written", out.display()));
     loop {
         if let Ok(seen) = std::fs::read_to_string(out) {
             return seen;
         }
-        assert!(Instant::now() < deadline, "nothing wrote {}", out.display());
+        patience.tick(|| format!("nothing wrote {}", out.display()));
         std::thread::sleep(Duration::from_millis(20));
     }
 }

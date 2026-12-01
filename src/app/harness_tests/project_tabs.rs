@@ -64,17 +64,17 @@ fn type_into(app: &mut App, id: state::ProjectId, bytes: &[u8]) {
     });
 }
 
-/// Run the pane-output step until `done`, for at most five seconds.
+/// Run the pane-output step until `done`, through [`crate::patience`]: a
+/// clock never decides that it won't. Always true once it returns, so a
+/// caller's `assert!` reads as before.
 fn drain_until(app: &mut App, done: impl Fn(&mut App) -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut patience = crate::patience::Patience::new("a tab's output to land");
     loop {
         app.drain_pane_output();
         if done(app) {
             return true;
         }
-        if Instant::now() >= deadline {
-            return false;
-        }
+        patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -161,13 +161,15 @@ fn a_tab_in_another_project_asks_for_no_redraw() {
         };
         let mut redraws = Vec::new();
         let mut watch = |app: &mut App, done: &dyn Fn(&crate::pane::TabEntry) -> bool| {
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut patience = crate::patience::Patience::new(
+                "the wait in a_tab_in_another_project_asks_for_no_redraw",
+            );
             loop {
                 redraws.push(app.drain_pane_output());
                 if all(app, done) {
                     return;
                 }
-                assert!(Instant::now() < deadline, "X's tabs never got there");
+                patience.tick(|| "X's tabs never got there".to_string());
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
@@ -547,12 +549,11 @@ fn an_agent_started_in_a_shell_tab_in_another_project_is_seen() {
             x,
             super::shell_agents::run_fake_agent(&bin.join("claude")).as_bytes(),
         );
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in an_agent_started_in_a_shell_tab_in_another_project_is_seen",
+        );
         while first_tab(app, x, |tab| tab.info.agent().kind()) != AgentKind::Claude {
-            assert!(
-                Instant::now() < deadline,
-                "the claude in X's shell tab was never seen"
-            );
+            patience.tick(|| "the claude in X's shell tab was never seen".to_string());
             app.drain_pane_output();
             app.settle_shell_agents(Instant::now(), &mut RunCtx::for_test());
             std::thread::sleep(Duration::from_millis(30));

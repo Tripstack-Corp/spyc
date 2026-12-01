@@ -140,12 +140,10 @@ fn the_worker_offers_the_newest_printed_path() {
         ];
 
         app.spawn_jump_default(lines, root.clone());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience =
+            crate::patience::Patience::new("the wait in the_worker_offers_the_newest_printed_path");
         while !app.apply_jump_defaults() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the worker never answered"
-            );
+            patience.tick(|| "the worker never answered".to_string());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
 

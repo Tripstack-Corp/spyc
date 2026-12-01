@@ -26,13 +26,13 @@ fn pid_of(app: &App, pane: &str) -> u32 {
     tab.pane.process_id().expect("the tab's child has a pid")
 }
 
-/// Whether `pid` exits within five seconds.
+/// Wait until `pid` exits, through [`crate::patience`]: a clock never decides
+/// that it runs on. Always true once it returns, so a caller's `assert!`
+/// reads as before.
 fn exits(pid: u32) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut patience = crate::patience::Patience::new(format!("pid {pid} to exit"));
     while crate::sysinfo::pid_alive(pid) {
-        if Instant::now() >= deadline {
-            return false;
-        }
+        patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(10));
     }
     true

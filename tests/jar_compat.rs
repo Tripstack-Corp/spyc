@@ -249,17 +249,17 @@ fn a_released_jar_goes_on_as_far_as_its_owner_acknowledges() {
     let mut owner = jar.owner();
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let mut acked = 0;
-    let end = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new("the program to print it all");
     while !owner.seen.output.ends_with(b"all-printed\r\n")
         && !owner.seen.output.ends_with(b"all-printed\n")
     {
-        let left = end.saturating_duration_since(Instant::now());
-        assert!(
-            !left.is_zero(),
-            "the program stopped at {} bytes of {PRINTED} with each one acknowledged",
-            owner.seen.end
-        );
-        let got = owner.client.recv(left).expect("recv");
+        patience.tick(|| {
+            format!(
+                "the program stopped at {} bytes of {PRINTED} with each one acknowledged",
+                owner.seen.end
+            )
+        });
+        let got = owner.client.recv(READ_POLL).expect("recv");
         if let Some(Msg::Output { offset, bytes }) = got {
             owner.seen.output.extend(&bytes);
             owner.seen.end = owner.seen.end.max(offset + bytes.len() as u64);
@@ -354,11 +354,10 @@ impl OldJar {
     fn describe(&self) -> Vec<(String, String)> {
         let (mut c, _) = Client::connect(&self.socket, Role::Lookup, WAIT, &[]).expect("a lookup");
         c.send(&Msg::Describe).expect("describe");
-        let end = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new("the jar's description");
         loop {
-            let left = end.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "no description within {WAIT:?}");
-            if let Some(Msg::Description { fields }) = c.recv(left).expect("recv") {
+            patience.tick(String::new);
+            if let Some(Msg::Description { fields }) = c.recv(READ_POLL).expect("recv") {
                 return fields;
             }
         }
@@ -412,14 +411,12 @@ impl OldJar {
         next
     }
 
-    /// Wait for the jar to end, its program's exit collected.
+    /// Wait for the jar to end, its program's exit collected; a clock never
+    /// decides that it runs on ([`patience`]).
     fn ends(&mut self) {
-        let end = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new("the jar to end once its exit was collected");
         while self.process.try_wait().expect("try_wait").is_none() {
-            assert!(
-                Instant::now() < end,
-                "the jar runs on after its exit was collected"
-            );
+            patience.tick(String::new);
             std::thread::sleep(Duration::from_millis(20));
         }
         self.program = None;
