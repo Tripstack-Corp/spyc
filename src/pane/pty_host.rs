@@ -145,7 +145,7 @@ pub struct PtyHost {
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
     /// That jar as a process, and whether it couldn't be reached (R4-1).
-    jar_facts: super::jar::JarFacts,
+    pub jar_facts: super::jar::JarFacts,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
     adopted: bool,
@@ -813,6 +813,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         facts: super::jar::JarFacts {
             process: j.process,
             unreached: j.unreached,
+            program: j.program,
         },
     };
     Ok((Some(fields), (j.master, reader, input, j.child)))
