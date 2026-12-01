@@ -92,6 +92,7 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
         jar_socket: Some(socket.to_path_buf()),
         live: None,
         jar_process: None,
+        jar_program: None,
     }
 }
 
@@ -712,6 +713,7 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
             jar_socket: Some(unknown),
             live: None,
             jar_process: None,
+            jar_program: None,
         };
         assert!(app.spawn_pane_tab(
             &command,
