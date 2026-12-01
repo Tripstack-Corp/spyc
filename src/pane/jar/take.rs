@@ -10,10 +10,12 @@
 //! trust (the 3.0 review, E2) leaves the tab detached, its screen saying
 //! which.
 //!
-//! A spyc a `^d` started in the session's own jar is told which spyc it took
-//! the session from (`took_over_from`). That spyc lets its jars go only once
-//! this one runs, so a jar it still holds is waited for in the same way: on
-//! the jar's own word that it has gone, never taken for another spyc's.
+//! A spyc a `^d` started in the session's own jar, and one an `:attach` gives
+//! a session to, is told which spyc it took the session from
+//! (`took_over_from`). That spyc lets its jars go as it hands the session
+//! over, and a jar says so only once it has seen the connection close, so a
+//! jar that still names it is waited for in the same way: on the jar's own
+//! word that it has gone, never taken for another spyc's (#1549).
 //!
 //! A restart of a tab whose jar runs ends the program through the jar, and
 //! sees the jar go, before anything starts. A jar another spyc owns is never
@@ -64,14 +66,27 @@ fn by_pid(pid: Option<u32>) -> String {
     pid.map_or_else(String::new, |p| format!(" (pid {p})"))
 }
 
-/// The spyc this one took its session from, by a `^d`'s handover: set once,
-/// at the start.
-static TOOK_OVER_FROM: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+/// The spycs this one took a session from: by a `^d`'s handover, at the
+/// start, and by each `:attach`.
+static TOOK_OVER_FROM: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
-/// Say this spyc took its session from the spyc `pid`, whose jars it waits
+/// Say this spyc took a session from the spyc `pid`, whose jars it waits
 /// for as that spyc lets them go.
 pub fn took_over_from(pid: u32) {
-    let _ = TOOK_OVER_FROM.set(pid);
+    let mut from = TOOK_OVER_FROM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !from.contains(&pid) {
+        from.push(pid);
+    }
+}
+
+/// Whether this spyc took a session from the spyc `pid`.
+fn took_over_from_pid(pid: u32) -> bool {
+    TOOK_OVER_FROM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&pid)
 }
 
 /// Who owns a jar, as the jar says.
@@ -79,8 +94,8 @@ pub fn took_over_from(pid: u32) {
 enum Holder {
     /// A connection of this process: a tab's own, on its way out.
     This,
-    /// The spyc this one took its session from (`took_over_from`), which lets
-    /// its jars go once this one runs.
+    /// A spyc this one took a session from (`took_over_from`), which lets its
+    /// jars go as it hands the session over.
     Predecessor(u32),
     /// Another spyc, by the pid the jar gives.
     Other(Option<u32>),
@@ -108,7 +123,7 @@ fn holder(socket: &Path) -> Option<Holder> {
     };
     Some(match pid {
         p if p == std::process::id() => Holder::This,
-        p if TOOK_OVER_FROM.get() == Some(&p) => Holder::Predecessor(p),
+        p if took_over_from_pid(p) => Holder::Predecessor(p),
         _ => Holder::Other(Some(pid)),
     })
 }

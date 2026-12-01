@@ -98,3 +98,36 @@ pub fn at(name: &'static str) {
 
 #[cfg(not(debug_assertions))]
 pub const fn at(_: &'static str) {}
+
+/// Stop at the pause point `name` while the test has its FIFO made: a
+/// point the jar passes before the test wants it (an owner leaving at a
+/// `^d`, before the one at an `:attach`) passes freely. Each time it is
+/// reached then, the jar waits for one byte the test writes to the FIFO.
+/// It opens the FIFO to read and write, so the open never waits: a test
+/// that writes several jars' bytes at once can't leave one waiting on an
+/// open it missed.
+#[cfg(debug_assertions)]
+pub fn at_once_ready(name: &'static str) {
+    use std::io::Read;
+    use std::os::unix::fs::FileTypeExt;
+    let asked = std::env::var("SPYC_JAR_PAUSE").unwrap_or_default();
+    if !asked.split(',').any(|n| n.trim() == name) {
+        return;
+    }
+    let Some(dir) = std::env::var_os("SPYC_JAR_PAUSE_DIR") else {
+        return;
+    };
+    let Ok(mut fifo) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(std::path::Path::new(&dir).join(name))
+    else {
+        return;
+    };
+    if fifo.metadata().is_ok_and(|m| m.file_type().is_fifo()) {
+        let _ = fifo.read_exact(&mut [0u8; 1]);
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn at_once_ready(_: &'static str) {}
