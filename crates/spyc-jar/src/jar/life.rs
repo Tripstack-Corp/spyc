@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::sync::atomic::Ordering;
-use std::sync::{MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -273,6 +273,81 @@ fn next_deadline(shared: &Shared, st: &State, exited_at: Option<Instant>) -> Opt
     since
         .max(exited_at.unwrap_or(since))
         .checked_add(shared.cfg.linger_after_exit)
+}
+
+/// Tell the tab, in its PTY, when the program started as `pid` still hasn't
+/// started after the start notice's bound (#1473): its helper,
+/// `spyc-jar pty-child`, leads a session of its own before anything else, so
+/// a `pid` that leads none hasn't run a line of it, and on macOS a new
+/// executable's first run can wait on the system's check of it. The line goes
+/// to the PTY's slave, as the program's own output would, and every owner
+/// reads it in the log; nothing waits on it, and the jar waits on for the
+/// program. One wait, a `poll` of no descriptor, then the thread ends.
+///
+/// The line is decided under the state's lock, the one the PTY pump takes to
+/// log what it reads: it isn't written once the program's exit is recorded
+/// (its pid may be another process's by now), nor once anything has been
+/// read from the PTY since the program was started at `head` (the program
+/// has started, and the line would land among its output). Only bytes the
+/// program writes between that look and the line's write, still unread, can
+/// come before it.
+// SPYC-TRAP(jar-start-told-never-concluded): a slow start is reported, never
+// taken for a failed one; nothing ends the program or its tab on this clock.
+pub(super) fn watch_start(shared: &Arc<Shared>, pid: u32, head: u64) {
+    let Some(slave) = rustix::pty::ptsname(&shared.master, Vec::new())
+        .ok()
+        .and_then(|name| name.into_string().ok())
+        .map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let shared = Arc::clone(shared);
+    let _ = crate::threads::start("jar-start-watch", move || {
+        let after = crate::pty::start_notice_after();
+        let until = Instant::now() + after;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let ts = rustix::event::Timespec {
+                tv_sec: i64::try_from(left.as_secs()).unwrap_or(i64::MAX),
+                tv_nsec: i64::from(left.subsec_nanos()),
+            };
+            let _ = rustix::event::poll(&mut [], Some(&ts));
+        }
+        let Some(p) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+            return;
+        };
+        if rustix::process::getsid(Some(p)).map_or(true, |sid| sid == p) {
+            return;
+        }
+        // Found not started, the line not yet written.
+        crate::pause::at("start-checked");
+        let st = shared.lock();
+        if st.exit.is_none() && st.log.head == head {
+            write_start_notice(&slave, after);
+        }
+        drop(st);
+        // Done with the start.
+        crate::pause::at("start-watched");
+    });
+}
+
+/// Write the start notice to the PTY's slave at `slave`, without waiting:
+/// one the program's side can't take now is left unwritten.
+fn write_start_notice(slave: &std::path::Path, after: Duration) {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let flags = rustix::fs::OFlags::NOCTTY | rustix::fs::OFlags::NONBLOCK;
+    if let Ok(mut tty) = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(i32::try_from(flags.bits()).unwrap_or(0))
+        .open(slave)
+    {
+        let _ = tty
+            .write_all(crate::pty::start_notice(after.as_secs(), "spyc-jar pty-child").as_bytes());
+    }
 }
 
 /// R4: the PTY's foreground process group, read here because only the
