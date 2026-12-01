@@ -21,6 +21,8 @@
 //! - `threads`: every thread the crate starts, the OS's refusal an error.
 //! - `pause`: a debug build's pause points, for tests.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
+//! - [`process`]: what the jar asks about another process, a 0 the kernel
+//!   answers kept a number.
 //!
 //! `tests/wire_v1.rs` pins version 1's bytes; the `jar_frame`,
 //! `jar_handover`, `jar_start` and `jar_handover_lines` fuzz targets hammer
@@ -40,6 +42,7 @@ pub mod jar;
 pub mod limits;
 pub mod lock;
 mod pause;
+pub mod process;
 pub mod proto;
 pub mod pty;
 pub mod record;
