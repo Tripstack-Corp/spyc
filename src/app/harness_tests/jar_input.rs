@@ -17,13 +17,18 @@ const UNREAD: &str = "the program isn't reading its input";
 /// C4: a program that never reads its input, sent more than the jar's inbox
 /// holds a megabyte at a time (each write a full input queue refuses is made
 /// again, as a user would): the jar refuses some, and the tab says so in a
-/// full queue's words, with the jar's reason.
+/// full queue's words, with the jar's reason. The program holds its terminal
+/// raw: a canonical one discards a line past its limit rather than fill, so
+/// the jar's writes never wait and its inbox fills only as a race.
 #[test]
 fn input_a_jarred_program_never_reads_is_said_not_sent() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        assert!(app.open_pane_tab_in("sh -c 'printf ready; exec tail -f /dev/null'", dir.path()));
+        assert!(app.open_pane_tab_in(
+            "sh -c 'stty raw -echo; printf ready; exec tail -f /dev/null'",
+            dir.path()
+        ));
         land(&mut app);
         shows(&mut app, "ready");
         let chunk = vec![b'x'; 1 << 20];
