@@ -386,17 +386,26 @@ fn spawn_marking(place: &Place, mark: &Path) -> anyhow::Result<PtyHost> {
 /// With jars on, a tab's program runs in a jar or not at all: a jar that
 /// won't run (one that doesn't speak this wire version exits with 75) or
 /// isn't there fails the tab, says why, at once, and the program never runs.
-/// Either is no usable jar, which offers to run tabs without one.
+/// Either is no usable jar, which offers to run tabs without one. "At once"
+/// is timed from the refusing jar's run, which it marks as it ends: a loaded
+/// machine can take longer than that to start a new script at all.
 #[test]
 fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
     use std::os::unix::fs::PermissionsExt;
+    /// How often the test looks for the tab's answer and the jar's mark.
+    const LOOK: Duration = Duration::from_millis(50);
     let dir = short_dir();
     let refusing = dir.path().join("old-spyc-jar");
-    std::fs::write(&refusing, "#!/bin/sh\nexit 75\n").unwrap();
+    let ended = dir.path().join("jar-ended");
+    std::fs::write(
+        &refusing,
+        format!("#!/bin/sh\n: > '{}'\nexit 75\n", ended.display()),
+    )
+    .unwrap();
     std::fs::set_permissions(&refusing, std::fs::Permissions::from_mode(0o755)).unwrap();
-    for (binary, why) in [
-        (refusing, "doesn't speak wire version"),
-        (dir.path().join("missing"), "didn't start"),
+    for (binary, why, ran) in [
+        (refusing, "doesn't speak wire version", Some(ended)),
+        (dir.path().join("missing"), "didn't start", None),
     ] {
         // A jar that ended is seen at once: with an hour's hold, a tab that
         // waited for it to answer would still be waiting.
@@ -414,15 +423,23 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
                 );
             });
         }
-        let (e, unusable) = failed
-            .recv_timeout(WAIT)
-            .unwrap_or_else(|_| {
-                panic!(
-                    "{}: the tab waited on a jar that had ended",
-                    binary.display()
-                )
-            })
-            .unwrap_or_else(|| panic!("{}: the tab opened without a jar", binary.display()));
+        // A jar that never runs is no jar that ended: the clock starts once
+        // it has (a missing one can't run, so its clock starts at once).
+        let mut since = ran.is_none().then(Instant::now);
+        let (e, unusable) = loop {
+            if let Ok(got) = failed.recv_timeout(LOOK) {
+                break got;
+            }
+            if since.is_none() && ran.as_ref().is_some_and(|r| r.exists()) {
+                since = Some(Instant::now());
+            }
+            assert!(
+                since.is_none_or(|t| t.elapsed() < WAIT),
+                "{}: the tab waited on a jar that had ended",
+                binary.display()
+            );
+        }
+        .unwrap_or_else(|| panic!("{}: the tab opened without a jar", binary.display()));
         assert!(e.contains(why), "{}: {e}", binary.display());
         assert!(
             unusable,
