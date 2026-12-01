@@ -21,8 +21,8 @@
 //! and the terminal stays attached while the new spyc restores the session.
 //!
 //! `:name NEW` renames the session (`name_session`). In its own jar the
-//! socket, its address, stays; the name is written beside it
-//! (`pane::jar::session::write_name`), where `spyc attach` and a spyc
+//! socket, its address, stays; the name is kept under spyc's state by that
+//! address (`pane::jar::session::write_name`), where `spyc attach` and a spyc
 //! restarted in that jar read it. A name another running session goes by, or
 //! has for its address, is refused, so `spyc attach NAME` means one.
 

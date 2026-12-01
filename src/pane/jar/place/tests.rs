@@ -371,7 +371,8 @@ fn saved_session(name: &str, pid: u32, started: u64) {
 /// on evidence, though nothing is left of its jar to judge (the refuter on
 /// E7): a crash with nobody attached, or a logout or reboot that emptied the
 /// runtime directory. The evidence is the session's saved spyc, gone by its
-/// start time. One whose spyc runs, or with no saved session, keeps its token.
+/// start time. One whose spyc runs, or with no saved session, keeps its token,
+/// and so its name (#1572).
 #[test]
 fn a_gone_sessions_token_is_forgotten_though_its_jar_left_nothing() {
     let dir = super::super::test_dir::TestDir::new("pg");
@@ -393,22 +394,37 @@ fn a_gone_sessions_token_is_forgotten_though_its_jar_left_nothing() {
         saved_session("GONE_TEST", ended.id(), 1_000_000_000);
         saved_session("RUNNING_TEST", live.id(), started);
         for name in ["GONE_TEST", "RUNNING_TEST", "UNSAVED_TEST"] {
-            super::super::tokens::save(&place, &sessions.join(format!("{name}.sock")), &token)
-                .unwrap();
+            let socket = sessions.join(format!("{name}.sock"));
+            super::super::tokens::save(&place, &socket, &token).unwrap();
+            super::super::session::write_name(&socket, "RENAMED_TEST").unwrap();
         }
         sweep(&place, Duration::ZERO);
         let kept = |name: &str| {
             super::super::tokens::load(&place, &sessions.join(format!("{name}.sock"))).is_some()
+        };
+        let named = |name: &str| {
+            super::super::session::shown_name(&sessions.join(format!("{name}.sock"))).as_deref()
+                == Some("RENAMED_TEST")
         };
         let (gone, running, unsaved) = (
             kept("GONE_TEST"),
             kept("RUNNING_TEST"),
             kept("UNSAVED_TEST"),
         );
+        let names = (
+            named("GONE_TEST"),
+            named("RUNNING_TEST"),
+            named("UNSAVED_TEST"),
+        );
         let _ = live.kill();
         let _ = live.wait();
         assert!(!gone, "a gone session's token is kept");
         assert!(running, "a running session's token was forgotten");
         assert!(unsaved, "a token with no evidence either way was forgotten");
+        assert_eq!(
+            names,
+            (false, true, true),
+            "only a gone session's name is forgotten"
+        );
     });
 }
