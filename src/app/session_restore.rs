@@ -827,6 +827,7 @@ fn fresh_tab(tab: &SavedTab) -> SavedTab {
         claim_owner: String::new(),
         jar_socket: None,
         jar_process: None,
+        jar_program: None,
         ..tab.clone()
     }
 }
