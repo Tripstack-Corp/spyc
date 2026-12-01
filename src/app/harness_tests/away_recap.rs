@@ -8,7 +8,7 @@ use crate::agent::status_hook::{StatusHookEvent, read_payload};
 use crate::mcp_cmd::{McpCommand, McpResponse};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const SID: &str = "c1a0de00-0000-4000-8000-0000000a3a1e";
 
@@ -160,22 +160,17 @@ fn landed_recap(app: &mut App, ctx: &mut RunCtx) -> String {
     }
 }
 
-/// The flash once the recap lands, or the latest one after a few seconds:
-/// only for a test that wants no recap, which a clock can't show (#1564).
-/// The recap names the tab it's about, Claude's, tab 1: the rest is the
-/// recap's line.
-fn recap(app: &mut App, ctx: &mut RunCtx) -> Option<String> {
-    let end = Instant::now() + Duration::from_secs(5);
-    let place = format!("{} tab 1: ", app.state.active_project().label());
+/// The flash once every recap the loop started has landed and been drained
+/// (`AwayRecaps::out` at 0), which settles whether one flashes: for a
+/// test that wants none (#1564).
+fn settled_flash(app: &mut App, ctx: &mut RunCtx) -> Option<String> {
+    let mut patience = crate::patience::Patience::new("every recap started to land");
     loop {
         tick(app, ctx);
-        let flash = app.flash_text().map(String::from);
-        if flash.as_deref().is_some_and(|f| f.contains(" turn")) || Instant::now() > end {
-            return flash.map(|f| match f.strip_prefix(&place) {
-                Some(line) => line.to_string(),
-                None => panic!("the recap names its tab, {place:?}: {f}"),
-            });
+        if app.runtime.away_recaps.out == 0 {
+            return app.flash_text().map(String::from);
         }
+        patience.tick(|| format!("{} still out", app.runtime.away_recaps.out));
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -270,7 +265,7 @@ fn a_finish_seen_in_view_has_no_recap() {
         turn(&mut app, &mut ctx);
         show_tab(&mut app, &mut ctx, 1);
         show_tab(&mut app, &mut ctx, 0);
-        let recap = recap(&mut app, &mut ctx);
+        let recap = settled_flash(&mut app, &mut ctx);
         assert!(
             !recap.as_deref().is_some_and(|f| f.contains(" turn")),
             "{recap:?}"
@@ -320,8 +315,9 @@ fn a_recap_for_a_tab_left_again_is_dropped() {
         turn(&mut app, &mut ctx);
         assert!(unseen_done(&app), "premise: it finished out of view");
         show_tab(&mut app, &mut ctx, 0);
+        assert_eq!(app.runtime.away_recaps.out, 1, "premise: its recap started");
         show_tab(&mut app, &mut ctx, 1);
-        let recap = recap(&mut app, &mut ctx);
+        let recap = settled_flash(&mut app, &mut ctx);
         assert!(
             !recap.as_deref().is_some_and(|f| f.contains(" turn")),
             "{recap:?}"
