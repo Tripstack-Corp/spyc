@@ -85,7 +85,6 @@ fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() 
 /// was killed while its program, ignoring the hangup, ran on. The restore
 /// starts no second copy: the tab stays `[detached]`, naming what still runs.
 #[test]
-#[ignore = "red until #1582 (restore): train/slice-p"]
 fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
     let dir = short_dir();
     let _ended = Starts(dir.path());
