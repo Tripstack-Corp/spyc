@@ -29,13 +29,14 @@ const WAIT: Duration = Duration::from_secs(30);
 /// still in its PTY, unread (#1493), and Linux's PTY doesn't hold the exit
 /// for it as macOS's does.
 fn read_to_the_end(read_out: &mpsc::Receiver<()>, tty: Option<&Path>) {
-    assert_ne!(
-        read_out.recv_timeout(WAIT),
-        Err(mpsc::RecvTimeoutError::Timeout),
-        "spyc exited, and its terminal's reader didn't reach its end within {WAIT:?}; {}",
-        holding(tty)
-    );
+    let mut patience = patience::Patience::new("spyc's terminal's reader to reach its end");
+    while read_out.recv_timeout(READ_POLL) == Err(mpsc::RecvTimeoutError::Timeout) {
+        patience.tick(|| holding(tty));
+    }
 }
+
+/// How long one look for an event waits before the wait's patience is told.
+const READ_POLL: Duration = Duration::from_millis(200);
 
 /// Who has the PTY `tty` open, as evidence when its reader never reaches
 /// its end: read from `/proc` where there is one, from `lsof` elsewhere.
@@ -628,10 +629,17 @@ impl Proxy {
         self.stdin.flush().unwrap();
     }
 
-    /// The reply to a request, or `None` when the proxy ended without one.
+    /// The reply to a request, or `None` when the proxy ended without one:
+    /// its reader's end, never a clock (#1594).
     fn reply(&self) -> Option<serde_json::Value> {
-        let line = self.replies.recv_timeout(WAIT).ok()?;
-        Some(serde_json::from_str(&line).unwrap())
+        let mut patience = patience::Patience::new("the proxy's reply");
+        loop {
+            match self.replies.recv_timeout(READ_POLL) {
+                Ok(line) => return Some(serde_json::from_str(&line).unwrap()),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => patience.tick(String::new),
+            }
+        }
     }
 
     /// The pid of the spyc that answers `get_spyc_context` as request `id`.
