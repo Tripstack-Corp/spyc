@@ -994,9 +994,15 @@ fn the_event_log_says_why_a_terminal_left() {
     });
 }
 
-/// Wait until a pane jar's spyc is ready for a terminal to attach.
-fn ready_to_attach(jar: &Jar, _dirs: &Dirs) {
-    jar.wait_for_spyc();
+/// Wait until a pane jar's spyc is ready for a terminal to attach: its first
+/// frame, which shows the test's directory, is in the jar's log.
+fn ready_to_attach(jar: &Jar, dirs: &Dirs) {
+    patience::until_seen(
+        "spyc's first frame",
+        Duration::from_millis(50),
+        || jar.log_text().contains(&dirs.mark()),
+        || format!("spyc printed {:?}", jar.log_text()),
+    );
 }
 
 /// Issue #1563: a pane jar's spyc has drawn its first frame before a test's
@@ -1005,7 +1011,6 @@ fn ready_to_attach(jar: &Jar, _dirs: &Dirs) {
 /// then probes and waits for answers, then draws: printing anything isn't
 /// being ready.
 #[test]
-#[ignore = "red until #1563 and fix/pane-jar-spyc-drawn-1563"]
 fn a_pane_jars_spyc_has_drawn_before_a_terminal_attaches() {
     let dirs = Dirs::new();
     let jar = Jar::start(&dirs, dirs.runtime.join("spyc/jars/0123456789abcdef.sock"));
