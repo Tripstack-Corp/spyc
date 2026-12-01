@@ -13,7 +13,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossterm::event::{self, Event};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -207,7 +207,7 @@ fn run_on_a_fake_terminal(test: &str, answers: Answers) -> Report {
         })
     };
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut patience = crate::patience::Patience::new("the wait in run_on_a_fake_terminal");
     let conn = loop {
         match listener.accept() {
             Ok((conn, _)) => break conn,
@@ -219,7 +219,7 @@ fn run_on_a_fake_terminal(test: &str, answers: Answers) -> Report {
                         terminal.join().unwrap()
                     );
                 }
-                assert!(Instant::now() < deadline, "the copy never reported");
+                patience.tick(|| "the copy never reported".to_string());
                 std::thread::sleep(Duration::from_millis(10));
             }
             Err(e) => panic!("accept: {e}"),

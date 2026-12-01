@@ -12,14 +12,12 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 #[path = "../src/patience.rs"]
 mod patience;
-
-const WAIT: Duration = Duration::from_secs(30);
 
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
@@ -139,7 +137,7 @@ impl Drop for Shell {
 /// The shell's one child, spyc.
 fn job_of(shell: &Shell) -> String {
     let pid = shell.child.process_id().unwrap().to_string();
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new("the shell to start spyc");
     loop {
         let out = std::process::Command::new("pgrep")
             .args(["-P", &pid])
@@ -149,7 +147,7 @@ fn job_of(shell: &Shell) -> String {
         if !found.is_empty() {
             return found.lines().next().unwrap().to_string();
         }
-        assert!(Instant::now() < until, "the shell started nothing");
+        patience.tick(|| "the shell started nothing".to_string());
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -313,7 +311,9 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
     let job = job_of(&shell);
     let state = home.join("state");
     let mut jars = Jars(Vec::new());
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in a_short_stop_and_continue_leaves_every_jarred_tab_its_link",
+    );
     loop {
         jars.0 = saved_jar_sockets(&state);
         let owned = jars
@@ -324,11 +324,12 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
         if jars.0.len() == TABS && owned == TABS {
             break;
         }
-        assert!(
-            Instant::now() < until,
-            "never: spyc owns its {TABS} tabs' jars; it owns {owned} of {:?}",
-            jars.0
-        );
+        patience.tick(|| {
+            format!(
+                "never: spyc owns its {TABS} tabs' jars; it owns {owned} of {:?}",
+                jars.0
+            )
+        });
         std::thread::sleep(Duration::from_millis(50));
     }
 
@@ -341,18 +342,16 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
     let at = shell.printed();
     shell.type_keys(b"fg\n");
     shell.eventually("spyc redraws", at, |s| s.contains("marker-file.txt"));
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in a_short_stop_and_continue_leaves_every_jarred_tab_its_link",
+    );
     let owned = |jars: &Jars| {
         jars.0
             .iter()
             .all(|s| described(s, "owner_pid").as_deref() == Some(job.as_str()))
     };
     while !owned(&jars) {
-        assert!(
-            Instant::now() < until,
-            "a stop of spyc lost it a jar: {}",
-            debug_log(&state)
-        );
+        patience.tick(|| format!("a stop of spyc lost it a jar: {}", debug_log(&state)));
         std::thread::sleep(Duration::from_millis(50));
     }
     let ended: Vec<String> = debug_log(&state)

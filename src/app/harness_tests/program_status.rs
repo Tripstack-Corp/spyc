@@ -27,7 +27,7 @@ fn activity(app: &App) -> AgentActivity {
 /// Drain and settle until the tab shows `want`, returning every desktop ping's
 /// summary on the way.
 fn settle_until(app: &mut App, want: AgentActivity) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut patience = crate::patience::Patience::new(format!("the tab to show {want:?}"));
     let mut pings = Vec::new();
     loop {
         app.drain_pane_output();
@@ -45,11 +45,7 @@ fn settle_until(app: &mut App, want: AgentActivity) -> Vec<String> {
         if activity(app) == want {
             return pings;
         }
-        assert!(
-            Instant::now() < deadline,
-            "never {want:?}: {:?}",
-            activity(app)
-        );
+        patience.tick(|| format!("never {want:?}: {:?}", activity(app)));
         std::thread::sleep(Duration::from_millis(20));
     }
 }

@@ -59,9 +59,9 @@ fn spawn(app: &App, effects: Vec<Effect>) {
 
 /// Wait for the worker's result, then drain it as the loop does.
 fn land(app: &mut App) -> Vec<Effect> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("the file op to finish");
     while app.runtime.file_results.is_empty() {
-        assert!(Instant::now() < deadline, "the file op never finished");
+        patience.tick(|| "the file op never finished".to_string());
         std::thread::sleep(Duration::from_millis(5));
     }
     let (_, effects) = app.apply_file_outcomes();
@@ -226,7 +226,7 @@ fn run_archive_ops(app: &App, effects: Vec<Effect>) {
 /// for anything still on a worker, and drain again until nothing is pending.
 fn settle_archive(app: &mut App) -> Vec<Effect> {
     let mut rest = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("the archive work to settle");
     loop {
         let (_, effects) = app.apply_archive_outcomes();
         let (ops, others): (Vec<Effect>, Vec<Effect>) = effects
@@ -241,7 +241,7 @@ fn settle_archive(app: &mut App) -> Vec<Effect> {
                 return rest;
             }
         }
-        assert!(Instant::now() < deadline, "the archive work never settled");
+        patience.tick(|| "the archive work never settled".to_string());
     }
 }
 
@@ -354,18 +354,17 @@ fn written(zip: &Path) -> ArchiveOutcome {
     }
 }
 
-/// Drain archive outcomes until `done`, for at most five seconds: a re-read
-/// that a landing starts itself runs on a worker.
+/// Drain archive outcomes until `done`, through [`crate::patience`]: a
+/// re-read that a landing starts itself runs on a worker. Always true once it
+/// returns, so a caller's `assert!` reads as before.
 fn land_until(app: &mut App, done: impl Fn(&App) -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut patience = crate::patience::Patience::new("the archive's re-read to land");
     loop {
         settle_archive(app);
         if done(app) {
             return true;
         }
-        if Instant::now() >= deadline {
-            return false;
-        }
+        patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -1038,9 +1037,10 @@ fn an_image_worker_started_in_x_lands_in_x() {
         let app = &mut t.app;
         app.spawn_image_work(|_| ImageOutcome::Failed("boom".into()));
         app.make_active(t.y);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut patience =
+            crate::patience::Patience::new("the wait in an_image_worker_started_in_x_lands_in_x");
         while app.runtime.image_results.is_empty() {
-            assert!(Instant::now() < deadline, "the image worker never finished");
+            patience.tick(|| "the image worker never finished".to_string());
             std::thread::sleep(Duration::from_millis(5));
         }
         app.apply_image_outcomes();
@@ -1155,13 +1155,13 @@ fn kick_lua(app: &mut App, config: &Path, name: &str, body: &str) {
 
 /// Wait for the script to finish, then drain it as the loop does.
 fn finish_lua(app: &mut App, rx: &std::sync::mpsc::Receiver<Message>) -> Vec<Effect> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("the script to finish");
     loop {
         let (landed, effects) = app.handle_lua_done();
         if landed {
             return effects;
         }
-        assert!(Instant::now() < deadline, "the script never finished");
+        patience.tick(|| "the script never finished".to_string());
         let _ = rx.recv_timeout(Duration::from_millis(50));
     }
 }
@@ -1272,7 +1272,17 @@ fn changed_repo(dir: &Path) {
     std::fs::write(dir.join("one.txt"), "one\nmore\n").unwrap();
 }
 
-/// Drain the git view until it mounts, for at most `limit`.
+/// Drain the git view until it mounts, through [`crate::patience`].
+fn mount_git_view_waiting(app: &mut App) {
+    let mut patience = crate::patience::Patience::new("the git view to mount");
+    while !app.drain_pending_git_view() {
+        patience.tick(String::new);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Drain the git view until it mounts, for at most `limit`: only for a test
+/// that wants it never to mount, which a clock can't show (#1564).
 fn mount_git_view(app: &mut App, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     loop {
@@ -1306,10 +1316,8 @@ fn a_git_view_opened_in_x_mounts_in_xs_pager() {
         mount_git_view(app, Duration::from_secs(1));
         assert!(app.view.project().pager.is_none(), "X's diff mounted in Y");
         app.make_active(t.x);
-        assert!(
-            mount_git_view(app, Duration::from_secs(10)),
-            "X's diff mounts once X is in view"
-        );
+        // X's diff mounts once X is in view.
+        mount_git_view_waiting(app);
         let pager = app.view.project().pager.as_ref().expect("X's pager");
         assert_eq!(pager.title, "git diff one.txt");
     });

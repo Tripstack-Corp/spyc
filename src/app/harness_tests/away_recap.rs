@@ -141,7 +141,27 @@ fn show_tab(app: &mut App, ctx: &mut RunCtx, index: usize) {
     tick(app, ctx);
 }
 
-/// The flash once the recap lands, or the latest one after a few seconds.
+/// The recap's line once it lands, through [`crate::patience`]: a clock never
+/// decides that it won't. The recap names the tab it's about, Claude's, tab
+/// 1: the rest is the recap's line.
+fn landed_recap(app: &mut App, ctx: &mut RunCtx) -> String {
+    let place = format!("{} tab 1: ", app.state.active_project().label());
+    let mut patience = crate::patience::Patience::new("the recap to land");
+    loop {
+        tick(app, ctx);
+        if let Some(flash) = app.flash_text().filter(|f| f.contains(" turn")) {
+            return match flash.strip_prefix(&place) {
+                Some(line) => line.to_string(),
+                None => panic!("the recap names its tab, {place:?}: {flash}"),
+            };
+        }
+        patience.tick(|| format!("the flash is {:?}", app.flash_text()));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The flash once the recap lands, or the latest one after a few seconds:
+/// only for a test that wants no recap, which a clock can't show (#1564).
 /// The recap names the tab it's about, Claude's, tab 1: the rest is the
 /// recap's line.
 fn recap(app: &mut App, ctx: &mut RunCtx) -> Option<String> {
@@ -193,7 +213,7 @@ fn coming_back_to_a_tab_that_finished_out_of_view_recaps_it() {
         assert!(unseen_done(&app), "premise: it finished out of view");
         show_tab(&mut app, &mut ctx, 0);
 
-        let recap = recap(&mut app, &mut ctx).unwrap_or_default();
+        let recap = landed_recap(&mut app, &mut ctx);
         assert!(
             recap.starts_with("1 turn · 3 tools (Edit 2, Bash 1) · 1 file changed · done "),
             "{recap}"
@@ -226,7 +246,7 @@ fn every_turn_finished_out_of_view_counts() {
         turn(&mut app, &mut ctx);
         assert!(unseen_done(&app), "premise: it finished out of view");
         show_tab(&mut app, &mut ctx, 0);
-        let recap = recap(&mut app, &mut ctx).unwrap_or_default();
+        let recap = landed_recap(&mut app, &mut ctx);
         assert!(recap.starts_with("2 turns · "), "{recap}");
     });
 }
@@ -272,7 +292,7 @@ fn each_absence_recaps_its_own_turns() {
             show_tab(&mut app, &mut ctx, 1);
             turn(&mut app, &mut ctx);
             show_tab(&mut app, &mut ctx, 0);
-            let recap = recap(&mut app, &mut ctx).unwrap_or_default();
+            let recap = landed_recap(&mut app, &mut ctx);
             assert!(recap.starts_with("1 turn · "), "{recap}");
             app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
                 .unwrap();

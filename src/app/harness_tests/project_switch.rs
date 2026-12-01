@@ -45,18 +45,16 @@ fn with_two(test: impl FnOnce(&mut Two)) {
     });
 }
 
-/// Poll `done` for at most five seconds.
-fn within_5s(app: &mut App, mut done: impl FnMut(&mut App) -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if done(app) {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
+/// Poll `done` until it holds, through [`crate::patience`]: a clock never
+/// decides that it won't. Always true once it returns, so a caller's
+/// `assert!` reads as before.
+fn until_landed(app: &mut App, mut done: impl FnMut(&mut App) -> bool) -> bool {
+    let mut patience = crate::patience::Patience::new("a project's work to land");
+    while !done(app) {
+        patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(10));
     }
+    true
 }
 
 /// Whether the project in view lists `name` in `side`'s column, in both its
@@ -143,7 +141,7 @@ fn text_of(view: Option<&PagerView>) -> Vec<String> {
 /// Drain the project in view's streams until its pager (or, with `scroll`,
 /// its scroll pager) holds `line`.
 fn drained_into(app: &mut App, scroll: bool, line: &str) -> bool {
-    within_5s(app, |app| {
+    until_landed(app, |app| {
         app.drain_pager_stream();
         let view = if scroll {
             app.view.project().scroll_pager.as_ref()
@@ -230,7 +228,7 @@ fn a_transcript_parked_in_y_survives_a_tab_closing_in_x() {
 /// most five seconds: a switch reads the arriving project's directories on a
 /// worker.
 fn relisted(app: &mut App, side: Side, name: &str) -> bool {
-    within_5s(app, |app| {
+    until_landed(app, |app| {
         let _ = app.apply_file_outcomes();
         listed(app, side, name)
     })
@@ -274,7 +272,7 @@ fn a_listing_read_before_the_trip_never_replaces_the_one_after() {
         let app = &mut t.app;
         app.spawn_listing_refresh();
         assert!(
-            within_5s(app, |app| !app.runtime.file_results.is_empty()),
+            until_landed(app, |app| !app.runtime.file_results.is_empty()),
             "X's read never landed"
         );
         std::fs::write(t.x_home.join("fresh.txt"), "x").unwrap();
@@ -376,7 +374,7 @@ fn xs_preview_shows_a_save_made_while_away() {
         std::fs::write(&doc, "new\n").unwrap();
         app.switch_project(t.x);
         assert!(
-            within_5s(app, |app| {
+            until_landed(app, |app| {
                 app.apply_preview_reloads();
                 text_of(app.view.project().right_pager.as_ref())
                     .iter()

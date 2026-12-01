@@ -9,14 +9,10 @@ use super::jar_start::{built_jar, eventually, jar_app, jar_says, land, short_dir
 use super::*;
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A test's program is ended before the test is: a pane's jar outlives it.
 const END: Duration = Duration::from_millis(500);
-
-/// The bound on a retake's wait for a silent jar to have outlasted one
-/// welcome (`ADOPT_WAIT`, 20 s, plus a welcome's own wait): a bound only.
-const PAST_A_WELCOME: Duration = Duration::from_secs(60);
 
 /// A program that adds its pid to `dir/pid` each time it starts, then
 /// echoes what's typed.
@@ -292,17 +288,16 @@ fn a_tab_whose_jar_is_silent_past_one_welcome_is_taken_back_once_it_answers() {
         // The premise: silent past the one welcome a retake used to wait for.
         // The retake shows it (its stand-in says the jar hasn't answered), or
         // ends on it (its pane lands).
-        let until = Instant::now() + PAST_A_WELCOME;
+        let mut patience = crate::patience::Patience::new(
+            "the wait in a_tab_whose_jar_is_silent_past_one_welcome_is_taken_back_once_it_answers",
+        );
         loop {
             if app.runtime.pane_starts.wait(Duration::from_millis(50))
                 || screen(&mut app).contains("hasn't answered")
             {
                 break;
             }
-            assert!(
-                Instant::now() < until,
-                "never: the retake waited out a welcome"
-            );
+            patience.tick(|| "never: the retake waited out a welcome".to_string());
         }
         kill_process(jar, Signal::CONT).unwrap();
         eventually("the tab was taken back once its jar answered", || {
@@ -669,12 +664,11 @@ fn a_detached_tabs_restart_whose_token_went_after_the_question_starts_nothing_an
         std::fs::remove_file(token_of(&app, &socket)).unwrap();
         app.handle_key(key('y')).unwrap();
         // Past the restart's own wait for the jar to end (`END_HELD_WAIT`).
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in a_detached_tabs_restart_whose_token_went_after_the_question_starts_nothing_and_says_why",
+        );
         while !screen(&mut app).contains("no token") {
-            assert!(
-                std::time::Instant::now() < until,
-                "never: the tab says it has no token for its jar"
-            );
+            patience.tick(|| "never: the tab says it has no token for its jar".to_string());
             app.apply_pane_starts();
             app.drain_pane_output();
             std::thread::sleep(std::time::Duration::from_millis(20));

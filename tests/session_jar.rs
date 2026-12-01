@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use spyc_jar::client::{Client, Sender};
 use spyc_jar::proto::{Msg, Role};
@@ -363,14 +363,14 @@ fn quit_with_q(
     mut quit: impl FnMut() -> bool,
 ) {
     type_keys(b":q\r");
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(what);
     let mut answered = false;
     while !quit() {
         if !answered && asked() {
             type_keys(b"y");
             answered = true;
         }
-        assert!(Instant::now() < until, "never: {what}");
+        patience.tick(|| format!("never: {what}"));
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -540,7 +540,7 @@ impl Attached {
     /// alternate screen, so a mention before it (a list, a message) isn't
     /// taken for the frame.
     fn wait_drawn(&self, name: &str) {
-        let until = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new(format!("spyc to draw {name}"));
         loop {
             let text = self.text();
             if text
@@ -549,10 +549,7 @@ impl Attached {
             {
                 return;
             }
-            assert!(
-                Instant::now() < until,
-                "never drew {name}; the terminal showed:\n{text:?}"
-            );
+            patience.tick(|| format!("never drew {name}; the terminal showed:\n{text:?}"));
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -565,17 +562,13 @@ impl Attached {
 
     /// Wait for it to exit, and say how.
     fn exit(&mut self) -> portable_pty::ExitStatus {
-        let until = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new("spyc to exit");
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 self.read_to_the_end();
                 return status;
             }
-            assert!(
-                Instant::now() < until,
-                "never exited; the terminal showed:\n{:?}",
-                self.text()
-            );
+            patience.tick(|| format!("never exited; the terminal showed:\n{:?}", self.text()));
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -953,16 +946,18 @@ fn the_event_log_says_why_a_terminal_left() {
             .collect::<Vec<_>>()
     };
     let next_detach = |seen: usize| {
-        let until = Instant::now() + WAIT;
+        let mut patience =
+            patience::Patience::new("the wait in the_event_log_says_why_a_terminal_left");
         loop {
             if let Some(line) = detaches().get(seen) {
                 return line.clone();
             }
-            assert!(
-                Instant::now() < until,
-                "no detach noted after {seen}: {:?}",
-                std::fs::read_to_string(&log)
-            );
+            patience.tick(|| {
+                format!(
+                    "no detach noted after {seen}: {:?}",
+                    std::fs::read_to_string(&log)
+                )
+            });
             std::thread::sleep(Duration::from_millis(50));
         }
     };
@@ -1150,7 +1145,9 @@ fn spyc_attach_refuses_a_sessions_directory_open_to_others() {
     first.wait_drawn(NAME);
     open_to_others(&dirs.runtime.join("spyc/sessions"));
     let mut term = Attached::start(&dirs, &["attach", NAME]);
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in spyc_attach_refuses_a_sessions_directory_open_to_others",
+    );
     let status = loop {
         if let Some(ended) = first.child.try_wait().unwrap() {
             panic!(
@@ -1163,11 +1160,7 @@ fn spyc_attach_refuses_a_sessions_directory_open_to_others() {
             term.read_to_the_end();
             break status;
         }
-        assert!(
-            Instant::now() < until,
-            "the second attach never ended: {:?}",
-            term.text()
-        );
+        patience.tick(|| format!("the second attach never ended: {:?}", term.text()));
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(!status.success(), "{:?}", term.text());

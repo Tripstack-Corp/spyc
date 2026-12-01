@@ -313,12 +313,11 @@ fn ctrl_c_with_another_job_in_the_foreground_asks_the_jar_alone() {
         let mut app = app_in(tmp.path());
         let mut jar = jarred_capture(&mut app, program.pid());
         jar.send(&Msg::Foreground { pgid: job.pid() });
-        let deadline = std::time::Instant::now() + WAIT;
+        let mut patience = crate::patience::Patience::new(
+            "the wait in ctrl_c_with_another_job_in_the_foreground_asks_the_jar_alone",
+        );
         while capture_host(&mut app).foreground_pgrp() != Some(job.pid()) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the jar's foreground never reached the host"
-            );
+            patience.tick(|| "the jar's foreground never reached the host".to_string());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
 
@@ -349,12 +348,11 @@ fn ctrl_backslash_in_a_jarred_capture_kills_through_its_jar() {
         let mut app = app_in(tmp.path());
         let mut jar = jarred_capture(&mut app, program.pid());
         jar.send(&Msg::Foreground { pgid: job.pid() });
-        let deadline = std::time::Instant::now() + WAIT;
+        let mut patience = crate::patience::Patience::new(
+            "the wait in ctrl_backslash_in_a_jarred_capture_kills_through_its_jar",
+        );
         while capture_host(&mut app).foreground_pgrp() != Some(job.pid()) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the jar's foreground never reached the host"
-            );
+            patience.tick(|| "the jar's foreground never reached the host".to_string());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
 
@@ -381,12 +379,10 @@ fn a_host_whose_jar_has_gone_signals_no_number() {
     let mut other = Bystander::new();
     let (jar, host) = host_in_fake_jar(other.pid());
     jar.hang_up();
-    let until = std::time::Instant::now() + WAIT;
+    let mut patience =
+        crate::patience::Patience::new("the wait in a_host_whose_jar_has_gone_signals_no_number");
     while host.signal(JarSignal::Stop).is_ok() {
-        assert!(
-            std::time::Instant::now() < until,
-            "the jar's going was never seen"
-        );
+        patience.tick(|| "the jar's going was never seen".to_string());
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let _ = host.signal_foreground(JarSignal::Kill);

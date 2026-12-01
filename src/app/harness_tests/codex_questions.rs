@@ -25,7 +25,7 @@ fn add_pane(app: &mut App, dir: &std::path::Path) {
 }
 
 fn wait_screen(app: &mut App, expected: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new(format!("the screen to show {expected}"));
     loop {
         let pane = app
             .runtime
@@ -39,7 +39,7 @@ fn wait_screen(app: &mut App, expected: &str) {
         if visible.contains(expected) {
             return;
         }
-        assert!(Instant::now() < deadline, "missing {expected}: {visible}");
+        patience.tick(|| format!("missing {expected}: {visible}"));
         std::thread::sleep(Duration::from_millis(5));
     }
 }

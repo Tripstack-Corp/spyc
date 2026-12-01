@@ -8,7 +8,7 @@
 
 use super::*;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Puts the process cwd back where it found it, even when an assertion fails.
 struct CwdGuard(Option<PathBuf>);
@@ -84,17 +84,14 @@ pub(super) fn run(app: &mut App, effects: Vec<Effect>) {
 /// Wait until process `pid` runs in `dir`. A bound for a broken spawn, not a
 /// measure of a working one: a child is in its directory before it execs.
 pub(super) fn wait_until_in(pid: u32, dir: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut patience =
+        crate::patience::Patience::new(format!("the child to run in {}", dir.display()));
     loop {
         let cwd = crate::proc_cwd::cwd_for_pid(pid);
         if cwd.as_deref() == Some(dir) {
             return;
         }
-        assert!(
-            Instant::now() < deadline,
-            "the child runs in {cwd:?}, not {}",
-            dir.display()
-        );
+        patience.tick(|| format!("the child runs in {cwd:?}, not {}", dir.display()));
         std::thread::sleep(Duration::from_millis(20));
     }
 }

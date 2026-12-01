@@ -39,7 +39,7 @@ fn replay(app: &mut App, root: &std::path::Path, label: &str) {
         crate::pane::tabs::TabEntry::new(pane, info),
     ));
     let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("the fixture to reach the pane");
     loop {
         tabs.active_mut().drain_output();
         if tabs
@@ -50,10 +50,7 @@ fn replay(app: &mut App, root: &std::path::Path, label: &str) {
         {
             break;
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "fixture never reached the pane"
-        );
+        patience.tick(|| "fixture never reached the pane".to_string());
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
@@ -99,9 +96,10 @@ fn codex_jump_suggests_the_printed_path() {
         replay(&mut app, &root, "codex");
         let effects = app.handle_key(key('J')).unwrap();
         execute_text_effects(&mut app, effects);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience =
+            crate::patience::Patience::new("the wait in codex_jump_suggests_the_printed_path");
         while !app.apply_jump_defaults() {
-            assert!(std::time::Instant::now() < deadline);
+            patience.tick(String::new);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let Mode::Prompting(prompt) = &app.state.mode else {
@@ -262,7 +260,7 @@ fn replay_agy(app: &mut App, root: &std::path::Path) {
         crate::pane::tabs::TabEntry::new(pane, info),
     ));
     let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("the fixture to reach the pane");
     loop {
         tabs.active_mut().drain_output();
         if tabs
@@ -273,10 +271,7 @@ fn replay_agy(app: &mut App, root: &std::path::Path) {
         {
             break;
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "fixture never reached the pane"
-        );
+        patience.tick(|| "fixture never reached the pane".to_string());
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
@@ -371,7 +366,8 @@ fn agy_jump_suggests_the_printed_path() {
             crate::pane::tabs::TabEntry::new(pane, info),
         ));
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience =
+            crate::patience::Patience::new("the wait in agy_jump_suggests_the_printed_path");
         loop {
             tabs.active_mut().drain_output();
             if tabs
@@ -382,18 +378,16 @@ fn agy_jump_suggests_the_printed_path() {
             {
                 break;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "fixture never reached the pane"
-            );
+            patience.tick(|| "fixture never reached the pane".to_string());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
 
         let effects = app.handle_key(key('J')).unwrap();
         execute_text_effects(&mut app, effects);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience =
+            crate::patience::Patience::new("the wait in agy_jump_suggests_the_printed_path");
         while !app.apply_jump_defaults() {
-            assert!(std::time::Instant::now() < deadline);
+            patience.tick(String::new);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let Mode::Prompting(prompt) = &app.state.mode else {
