@@ -60,14 +60,26 @@ impl Shared {
         }
     }
 
-    /// Whether input is still on its way: an upgrade can't carry it.
-    pub(crate) fn input_pending(&self) -> bool {
-        !self
-            .inbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .bytes
-            .is_empty()
+    /// With every thread parked for an upgrade, write what the program
+    /// takes at once of the inbox, and say whether any is still on its way:
+    /// an upgrade can't carry it. Input that reached the jar as it parked,
+    /// after the input's writer had, is the program's to read, not a reason
+    /// to refuse an upgrade while the program reads.
+    pub(crate) fn input_left_after_writing(&self) -> bool {
+        let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        while !inbox.bytes.is_empty() {
+            let chunk: Vec<u8> = inbox.bytes.iter().take(CHUNK).copied().collect();
+            // The PTY doesn't block: full, it takes nothing.
+            match rustix::io::write(&self.master, &chunk) {
+                Ok(n) if n > 0 => {
+                    let n = n.min(inbox.bytes.len());
+                    inbox.bytes.drain(..n);
+                }
+                Err(rustix::io::Errno::INTR) => {}
+                _ => break,
+            }
+        }
+        !inbox.bytes.is_empty()
     }
 }
 
