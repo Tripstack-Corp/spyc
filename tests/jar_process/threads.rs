@@ -70,7 +70,7 @@ fn assert_closed_unanswered(s: &mut UnixStream) {
             ) => {}
         Err(e) => panic!("hello: {e}"),
     }
-    s.set_read_timeout(Some(WAIT)).expect("timeout");
+    s.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
     let mut answer = Vec::new();
     let read = s.read_to_end(&mut answer);
     let closed = match &read {
@@ -96,7 +96,7 @@ fn a_connection_closed_before_its_hello_is_closed_unanswered() {
     {
         let _refused = NoThreads::on(&jar);
         let mut s = UnixStream::connect(&jar.socket).expect("connect");
-        s.set_read_timeout(Some(WAIT)).expect("timeout");
+        s.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
         let end = s.read(&mut [0; 1]);
         assert!(
             matches!(end, Ok(0)),
