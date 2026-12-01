@@ -40,15 +40,15 @@ live in the dependency graph.
 
 ## Vendored targets
 
-Five, not four. The release matrix is macOS arm64/x86_64 and musl
-aarch64/x86_64 — but **CI's Lint and Tests jobs run on `ubuntu-latest`, whose
-host target is `x86_64-unknown-linux-gnu` and is not a release artifact.** A
-four-archive set fails the gate on the PR that adds it.
+Four, not three. The release matrix is macOS arm64 (spyc no longer builds
+for Intel Macs) and musl aarch64/x86_64 — but **CI's Lint and Tests jobs run
+on `ubuntu-latest`, whose host target is `x86_64-unknown-linux-gnu` and is
+not a release artifact.** A three-archive set fails the gate on the PR that
+adds it.
 
 | target | why |
 |---|---|
 | `aarch64-apple-darwin` | release; the dev machine; CI's macOS lint host |
-| `x86_64-apple-darwin` | release |
 | `x86_64-unknown-linux-musl` | release (static) |
 | `aarch64-unknown-linux-musl` | release (static) |
 | `x86_64-unknown-linux-gnu` | **CI test/lint host only** |
@@ -66,7 +66,7 @@ make vendor-ghostty-container    # from a Mac: the same, in a podman/docker cont
 **Build on Linux.** On a macOS host ghostty's build compiles the darwin targets
 against the installed Xcode SDK, so those archives would follow whatever Xcode
 is installed. From Linux it uses zig's bundled Darwin headers, which the pinned
-zig fixes, and any Linux host, arm64 or x86_64, builds the same five archives.
+zig fixes, and any Linux host, arm64 or x86_64, builds the same four archives.
 `make vendor-ghostty` refuses to run anywhere else.
 
 Use [ziglang.org's build](https://ziglang.org/download/) of that version, which
@@ -120,7 +120,7 @@ comes from the platform's C library on every target.
 `scripts/test_vendored_archives.py` checks the committed archives, and
 `scripts/check-libsystem-binding.sh` a macOS binary.
 
-Zig cross-compiles all five from one host. The recipe uses `ReleaseSmall`,
+Zig cross-compiles all four from one host. The recipe uses `ReleaseSmall`,
 which is the size lever; it does **not** strip, because at `ReleaseSmall` the
 archives carry no debug sections and a strip step measurably changes nothing.
 (An earlier version of this recipe did strip, and on Linux the step was a silent

@@ -49,7 +49,7 @@ class ReleaseShipsSpycJar(unittest.TestCase):
                     with tarfile.open(tarball) as t:
                         names = set(t.getnames())
                     self.assertTrue({"spyc", "spyc-jar"} <= names, f"{tarball.name}: {sorted(names)}")
-        self.assertEqual(tarballs, 3, "macOS universal and both Linux tarballs")
+        self.assertEqual(tarballs, 3, "macOS arm64 and both Linux tarballs")
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "needs dpkg-deb")
     def test_the_deb_installs_spyc_jar_beside_spyc(self):

@@ -33,7 +33,7 @@ def dry_run(target, ci):
 class ReleaseTargetsReadTheBuildDirectory(unittest.TestCase):
     def test_each_release_target_reads_the_binaries_where_make_built_them(self):
         for ci in (False, True):
-            for target in ("release-macos-universal", "dist", "deb-x86", "deb-arm"):
+            for target in ("release-macos", "dist", "deb-x86", "deb-arm"):
                 with self.subTest(target=target, ci=ci):
                     r = dry_run(target, ci)
                     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

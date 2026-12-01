@@ -45,7 +45,9 @@ def fixture_tags(releases):
 def asset(tag, system, machine):
     """The release tarball that holds this machine's `spyc-jar`."""
     if system == "Darwin":
-        return f"spyc-{tag}-macos-universal.tar.gz"
+        if machine not in ("arm64", "aarch64"):
+            raise SystemExit(f"no release tarball for Intel Macs ({machine}): spyc no longer ships one")
+        return f"spyc-{tag}-macos-aarch64.tar.gz"
     arch = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(machine)
     if system == "Linux" and arch:
         return f"spyc-{tag}-linux-{arch}.tar.gz"

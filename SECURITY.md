@@ -335,8 +335,8 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`. Operator
 mechanics live in `docs/RELEASE_ENGINEERING.md` §8–9; this section
 covers only the security-relevant chain.
 
-**Build.** macOS universal (`arm64` + `x86_64` lipo) on
-`macos-latest`; static musl `x86_64` and `aarch64` on `ubuntu-latest`
+**Build.** macOS Apple Silicon (`arm64` only — spyc no longer builds for
+Intel Macs) on `macos-latest`; static musl `x86_64` and `aarch64` on `ubuntu-latest`
 via `cargo-zigbuild` with a pinned Zig. The workflows call the same
 `make` targets used locally, so CI and local builds don't drift.
 `SHA256SUMS` is generated over all three tarballs.
@@ -414,7 +414,7 @@ What we do about it:
   carries a SHA-256 per archive, and the build script recomputes and compares
   before emitting a single link flag. A mismatch fails the build with both
   hashes printed. Verified by tampering with a byte, not by assuming.
-* **Reproducible by anyone.** `make vendor-ghostty` rebuilds all five on Linux
+* **Reproducible by anyone.** `make vendor-ghostty` rebuilds all four on Linux
   from the pinned source with a pinned Zig version (ziglang.org's build of it)
   and LLVM 20's `llvm-objcopy`,
   re-archived deterministically with one documented edit (`compiler_rt.o`

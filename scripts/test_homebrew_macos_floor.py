@@ -32,11 +32,11 @@ class Spyc < Formula
 
   on_macos do
     on_arm do
-      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-universal.tar.gz"
+      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-aarch64.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000001"
     end
     on_intel do
-      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-universal.tar.gz"
+      url "https://example.invalid/v#{version}/spyc-v#{version}-macos-aarch64.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000001"
     end
   end
@@ -78,7 +78,7 @@ def write_sums(d):
     """A SHA256SUMS naming each of 2.5.0's tarballs."""
     Path(d, "SHA256SUMS").write_text(
         "".join(f"{c * 64}  spyc-v2.5.0-{name}.tar.gz\n"
-                for c, name in [("a", "macos-universal"), ("b", "linux-x86_64"),
+                for c, name in [("a", "macos-aarch64"), ("b", "linux-x86_64"),
                                 ("c", "linux-aarch64")]), encoding="utf-8")
 
 
@@ -102,7 +102,7 @@ class HomebrewMacosFloor(unittest.TestCase):
             formula.write_text(FORMULA, encoding="utf-8")
             Path(d, "SHA256SUMS").write_text(
                 "".join(f"{c * 64}  spyc-v2.5.0-{name}.tar.gz\n"
-                        for c, name in [("a", "macos-universal"), ("b", "linux-x86_64"),
+                        for c, name in [("a", "macos-aarch64"), ("b", "linux-x86_64"),
                                         ("c", "linux-aarch64")]), encoding="utf-8")
             for run in (1, 2):
                 r = subprocess.run(["bash", "-c", script], cwd=d, env={"MACOS_MIN": macos, "PATH": "/usr/bin:/bin"},
@@ -110,7 +110,15 @@ class HomebrewMacosFloor(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, f"run {run}: {r.stdout}{r.stderr}")
                 out = formula.read_text(encoding="utf-8")
                 self.assertEqual(out.count("depends_on macos:"), 1, f"run {run}")
-                self.assertIn(f"  on_macos do\n    depends_on macos: :{macos}\n    on_arm do\n", out)
+                self.assertEqual(out.count("depends_on arch: :arm64"), 1, f"run {run}")
+                self.assertIn(
+                    f"  on_macos do\n    depends_on macos: :{macos}\n    depends_on arch: :arm64\n    on_arm do\n",
+                    out)
+                # spyc ships no Intel macOS tarball: the rewrite drops on_macos's
+                # on_intel block, but on_linux's own on_intel (the x86_64 build)
+                # is a different block and must survive.
+                self.assertNotIn("on_intel do", out.split("on_linux do")[0])
+                self.assertIn("on_linux do\n    on_intel do\n", out)
                 self.assertIn('  version "2.5.0"', out)
             self.assertIn('depends_on "rust" => :build', out)
 
@@ -152,7 +160,7 @@ class HomebrewMacosFloor(unittest.TestCase):
                                                       encoding="utf-8")
             Path(d, "SHA256SUMS").write_text(
                 "".join(f"{c * 64}  spyc-v2.5.0-{name}.tar.gz\n"
-                        for c, name in [("a", "macos-universal"), ("b", "linux-x86_64"),
+                        for c, name in [("a", "macos-aarch64"), ("b", "linux-x86_64"),
                                         ("c", "linux-aarch64")]), encoding="utf-8")
             r = subprocess.run(["bash", "-c", script], cwd=d, env={"MACOS_MIN": macos, "PATH": "/usr/bin:/bin"},
                                capture_output=True, text=True)

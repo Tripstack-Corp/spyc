@@ -17,9 +17,10 @@ repository = "https://github.com/Tripstack-Corp/spyc"
 # first, then spyc**. See docs/RELEASE_ENGINEERING.md.
 #
 # The two crates package separately, which is why the archives fit: this one
-# carries the five vendored archives (~3.8 MiB gzipped) and spyc's own crate
-# stays at ~1.6 MiB, so each is independently well under crates.io's 10 MiB cap
-# rather than sharing one budget.
+# carries the four vendored archives (~3.6 MiB gzipped — spyc no longer
+# vendors `x86_64-apple-darwin`) and spyc's own crate stays at ~1.6 MiB, so
+# each is independently well under crates.io's 10 MiB cap rather than sharing
+# one budget.
 include = [
     "src/**/*.rs",
     "tools/**/*.rs",

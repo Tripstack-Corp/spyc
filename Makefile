@@ -4,7 +4,7 @@
 #   brew install zig
 #   cargo install --locked cargo-zigbuild --version 0.24.0
 #   rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-#   rustup target add x86_64-apple-darwin aarch64-apple-darwin
+#   rustup target add aarch64-apple-darwin
 #
 # Quick reference:
 #   make              — debug build (fast, for development)
@@ -414,25 +414,14 @@ release-macos-arm: target-cap ## macOS Apple Silicon (aarch64)
 	cargo build $(RELEASE_FLAGS) --target aarch64-apple-darwin
 	@echo "→ $(TARGET_DIR)/aarch64-apple-darwin/release/$(BINARY)"
 
-.PHONY: release-macos-x86
-release-macos-x86: target-cap ## macOS Intel (x86_64)
-	cargo build $(RELEASE_FLAGS) --target x86_64-apple-darwin
-	@echo "→ $(TARGET_DIR)/x86_64-apple-darwin/release/$(BINARY)"
-
-.PHONY: release-macos-universal
-release-macos-universal: release-macos-arm release-macos-x86 ## macOS Universal binary (arm64 + x86_64)
+.PHONY: release-macos
+release-macos: release-macos-arm ## macOS Apple Silicon tarball (aarch64 only; Intel is not supported)
 	@mkdir -p $(DIST_DIR)
-	lipo -create \
-		$(TARGET_DIR)/aarch64-apple-darwin/release/$(BINARY) \
-		$(TARGET_DIR)/x86_64-apple-darwin/release/$(BINARY) \
-		-output $(DIST_DIR)/$(BINARY)-macos-universal
-	lipo -create \
-		$(TARGET_DIR)/aarch64-apple-darwin/release/$(JAR) \
-		$(TARGET_DIR)/x86_64-apple-darwin/release/$(JAR) \
-		-output $(DIST_DIR)/$(JAR)-macos-universal
-	@echo "→ $(DIST_DIR)/$(BINARY)-macos-universal, $(DIST_DIR)/$(JAR)-macos-universal"
-	@ls -lh $(DIST_DIR)/$(BINARY)-macos-universal
-	@file $(DIST_DIR)/$(BINARY)-macos-universal
+	install -m 0755 $(TARGET_DIR)/aarch64-apple-darwin/release/$(BINARY) $(DIST_DIR)/$(BINARY)-macos-aarch64
+	install -m 0755 $(TARGET_DIR)/aarch64-apple-darwin/release/$(JAR) $(DIST_DIR)/$(JAR)-macos-aarch64
+	@echo "→ $(DIST_DIR)/$(BINARY)-macos-aarch64, $(DIST_DIR)/$(JAR)-macos-aarch64"
+	@ls -lh $(DIST_DIR)/$(BINARY)-macos-aarch64
+	@file $(DIST_DIR)/$(BINARY)-macos-aarch64
 
 # --- Linux (static, musl) ---
 
@@ -477,7 +466,7 @@ release-linux-arm: target-cap zigbuild-check ## Linux aarch64 (static, musl)
 # ---------- Distribution -----------------------------------------------------
 
 .PHONY: dist
-dist: release-macos-universal release-linux-x86 release-linux-arm ## Build all platforms → dist/
+dist: release-macos release-linux-x86 release-linux-arm ## Build all platforms → dist/
 	@mkdir -p $(DIST_DIR)
 	cp $(TARGET_DIR)/x86_64-unknown-linux-musl/release/$(BINARY) \
 		$(DIST_DIR)/$(BINARY)-linux-x86_64
@@ -502,10 +491,10 @@ SIZE_HOST := $(shell uname -s)-$(shell uname -m)
 .PHONY: size-check
 size-check: ## Build this machine's release binaries and hold each to its size budget
 ifneq ($(filter Darwin-%,$(SIZE_HOST)),)
-	@$(MAKE) --no-print-directory release-macos-universal
+	@$(MAKE) --no-print-directory release-macos
 	scripts/binary-size.sh \
-		spyc-macos-universal=$(DIST_DIR)/$(BINARY)-macos-universal \
-		spyc-jar-macos-universal=$(DIST_DIR)/$(JAR)-macos-universal
+		spyc-macos-aarch64=$(DIST_DIR)/$(BINARY)-macos-aarch64 \
+		spyc-jar-macos-aarch64=$(DIST_DIR)/$(JAR)-macos-aarch64
 else ifeq ($(SIZE_HOST),Linux-x86_64)
 	@$(MAKE) --no-print-directory release-linux-x86
 	scripts/binary-size.sh \
@@ -670,7 +659,7 @@ doctor: ## Check build prerequisites
 	@echo "  Installed targets:"
 	@rustup target list --installed 2>/dev/null | sed 's/^/    /' || echo "    (rustup not available)"
 	@echo ""
-	@NEED_TARGETS="x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-apple-darwin aarch64-apple-darwin"; \
+	@NEED_TARGETS="x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin"; \
 	INSTALLED=$$(rustup target list --installed 2>/dev/null); \
 	MISSING=""; \
 	for t in $$NEED_TARGETS; do \

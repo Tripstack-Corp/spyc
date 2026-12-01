@@ -32,17 +32,11 @@ build-linux-arm:
     cargo build --release --target aarch64-unknown-linux-musl
     @echo "==> target/aarch64-unknown-linux-musl/release/spyc"
 
-# macOS universal binary (x86_64 + aarch64 fat).
-build-macos-universal:
-    rustup target add x86_64-apple-darwin aarch64-apple-darwin
-    cargo build --release --target x86_64-apple-darwin
+# macOS Apple Silicon (aarch64). Intel Macs are not supported.
+build-macos-arm:
+    rustup target add aarch64-apple-darwin
     cargo build --release --target aarch64-apple-darwin
-    mkdir -p target/universal-apple-darwin/release
-    lipo -create \
-        target/x86_64-apple-darwin/release/spyc \
-        target/aarch64-apple-darwin/release/spyc \
-        -output target/universal-apple-darwin/release/spyc
-    @echo "==> target/universal-apple-darwin/release/spyc"
+    @echo "==> target/aarch64-apple-darwin/release/spyc"
 
 # Build everything Linux and macOS release artifacts.
-release-all: build-linux-x86 build-linux-arm build-macos-universal
+release-all: build-linux-x86 build-linux-arm build-macos-arm
