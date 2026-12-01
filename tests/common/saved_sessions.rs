@@ -1,0 +1,19 @@
+//! The sessions a spyc under test has saved, as spyc reads them: shared by
+//! the integration tests that read a session's file.
+
+use std::path::{Path, PathBuf};
+
+/// The saved sessions in the state directory `state`: the `.json` files of
+/// `spyc/sessions`, as spyc's `load_manifests` reads them. A save's
+/// temporary (`write_atomic`'s `.tmp…`) isn't a saved session yet: read, it
+/// can be partial, and a listing that names it can miss the file it is
+/// renamed to (#1591).
+pub fn saved_session_files(state: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(state.join("spyc").join("sessions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect()
+}

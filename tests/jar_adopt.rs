@@ -15,6 +15,10 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+#[path = "common/saved_sessions.rs"]
+mod saved_sessions;
+use saved_sessions::saved_session_files;
+
 const WAIT: Duration = Duration::from_secs(30);
 
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
@@ -442,9 +446,7 @@ fn as_claude_tab(state: &Path, socket: &Path) {
             _ => {}
         }
     }
-    let sessions = state.join("spyc").join("sessions");
-    for entry in std::fs::read_dir(sessions).unwrap() {
-        let path = entry.unwrap().path();
+    for path in saved_session_files(state) {
         let mut v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         mark(&mut v, &socket.display().to_string());
@@ -454,11 +456,9 @@ fn as_claude_tab(state: &Path, socket: &Path) {
 
 /// The `jar_socket` a saved session records, once one does.
 fn saved_jar_socket(state: &Path) -> Option<PathBuf> {
-    let sessions = state.join("spyc").join("sessions");
-    std::fs::read_dir(sessions)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+    saved_session_files(state)
+        .into_iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
         .find_map(|text| {
             let at = text.find("\"jar_socket\"")?;
             let rest = &text[at + "\"jar_socket\"".len()..];
@@ -473,7 +473,6 @@ fn saved_jar_socket(state: &Path) -> Option<PathBuf> {
 /// renamed, a listing taken before can name neither it nor the session's
 /// file, and the tab's jar is read as unrecorded.
 #[test]
-#[ignore = "red until #1591 and fix/adopt-saved-jar-1591"]
 fn a_session_mid_save_is_not_read_as_saved() {
     let state = tempfile::tempdir().unwrap();
     let sessions = state.path().join("spyc").join("sessions");
@@ -484,6 +483,12 @@ fn a_session_mid_save_is_not_read_as_saved() {
     )
     .unwrap();
     assert_eq!(saved_jar_socket(state.path()), None);
+    std::fs::write(sessions.join(".tmpPiD999"), r#"{"pid": 4242, "jar"#).unwrap();
+    assert!(saved_pids(state.path()).is_empty(), "no saved session yet");
+    assert!(
+        saved_jar_sockets(state.path()).is_empty(),
+        "no saved session yet"
+    );
     std::fs::write(sessions.join("7.json"), r#"{"jar_socket": "/tmp/j.sock"}"#).unwrap();
     assert_eq!(
         saved_jar_socket(state.path()),
@@ -1053,11 +1058,9 @@ fn stayed(first: &mut Spyc, dirs: &Dirs, tab_socket: &Path, agent: i32, refused:
 /// The `pid` each session file in `state` names, `None` for one saved as no
 /// running spyc's.
 fn saved_pids(state: &Path) -> Vec<Option<i64>> {
-    std::fs::read_dir(state.join("spyc").join("sessions"))
+    saved_session_files(state)
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|path| std::fs::read_to_string(path).ok())
         .filter_map(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .map(|v| v["pid"].as_i64())
         .collect()
@@ -1078,11 +1081,9 @@ fn saved_jar_sockets(state: &Path) -> Vec<String> {
         }
     }
     let mut found = Vec::new();
-    for text in std::fs::read_dir(state.join("spyc").join("sessions"))
+    for text in saved_session_files(state)
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|path| std::fs::read_to_string(path).ok())
     {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
             collect(&v, &mut found);
@@ -1777,11 +1778,9 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
             > dumped
     });
     let named = format!("\"name\": \"{name}\"");
-    let left_behind: Vec<_> = std::fs::read_dir(dirs.state.join("spyc/sessions"))
-        .unwrap()
-        .flatten()
-        .filter(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains(&named)))
-        .map(|e| e.path())
+    let left_behind: Vec<_> = saved_session_files(&dirs.state)
+        .into_iter()
+        .filter(|path| std::fs::read_to_string(path).is_ok_and(|t| t.contains(&named)))
         .collect();
     assert!(
         left_behind.is_empty(),
@@ -1912,11 +1911,9 @@ fn detach_tab_moves_one_tab_into_a_session_and_attach_tab_brings_it_back() {
         "the claim stayed behind: {scopes}"
     );
     let named = format!("\"name\": \"{name}\"");
-    let left_behind: Vec<_> = std::fs::read_dir(dirs.state.join("spyc/sessions"))
-        .unwrap()
-        .flatten()
-        .filter(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains(&named)))
-        .map(|e| e.path())
+    let left_behind: Vec<_> = saved_session_files(&dirs.state)
+        .into_iter()
+        .filter(|path| std::fs::read_to_string(path).is_ok_and(|t| t.contains(&named)))
         .collect();
     assert!(
         left_behind.is_empty(),
@@ -2594,9 +2591,14 @@ fn the_event_log_follows_a_session_through_a_handover_and_a_quit() {
     panic!("the session's log, not in order: {text}");
 }
 
-/// The tab's jar, as the saved session records it.
+/// The tab's jar, as the saved session records it, once it does.
 fn tab_jar(dirs: &Dirs) -> PathBuf {
-    saved_jar_socket(&dirs.state).expect("the session records the tab's jar")
+    let mut socket = None;
+    eventually("the session records the tab's jar", || {
+        socket = saved_jar_socket(&dirs.state);
+        socket.is_some()
+    });
+    socket.expect("the wait saw it")
 }
 
 /// S2b: a spyc stopped past its jars' deadline loses their leases; resumed, it
@@ -2837,11 +2839,9 @@ fn spyc_jars_lists_each_jar_by_its_tab_and_owner() {
 
 /// The jar socket of the first capture or task a saved session records.
 fn saved_task_socket(state: &Path) -> Option<PathBuf> {
-    let sessions = state.join("spyc").join("sessions");
-    std::fs::read_dir(sessions)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+    saved_session_files(state)
+        .into_iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
         .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .find_map(|v| Some(PathBuf::from(v["tasks"][0]["jar_socket"].as_str()?)))
 }
