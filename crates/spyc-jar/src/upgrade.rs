@@ -255,9 +255,11 @@ fn try_run(
     shared.park_bell.ring();
     shared.wake();
     shared.wake_inbox();
+    // Parking begun: the bell rung, nothing yet waited for.
+    crate::pause::at("upgrade-rang");
     wait_parked(shared).map_err(busy)?;
     crate::pause::at("upgrade-parked");
-    if shared.input_pending() {
+    if shared.input_left_after_writing() {
         return Err(busy(anyhow!(
             "the program hasn't read the input it was sent"
         )));
