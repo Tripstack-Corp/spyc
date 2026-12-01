@@ -1,0 +1,57 @@
+//! Why a new jar's start failed before the jar welcomed spyc (C11, #1473):
+//! a jar that ended after spyc's hello reached it may have started the
+//! tab's program, so its tab reads `[jar lost]`; one that ended before, or
+//! that doesn't speak this wire version, started nothing.
+
+use super::NoUsableJar;
+
+/// A new jar that ended after spyc's hello reached it, before it welcomed
+/// spyc (C11): it may have started the tab's program, so its tab reads
+/// `[jar lost]`, never that nothing was started. Its exit status, once
+/// collected: its connection closing after the hello counts as its end, and
+/// can come first.
+#[derive(Debug)]
+pub struct Unwelcomed(pub Option<std::process::ExitStatus>);
+
+impl std::fmt::Display for Unwelcomed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let status = self.0.map_or_else(String::new, |s| format!(" ({s})"));
+        write!(
+            f,
+            "the tab's jar ended before it welcomed spyc{status}, and any program it had \
+             started with it"
+        )
+    }
+}
+
+/// Whether `e`, from a start's wait for its welcome, is the jar's connection
+/// closing after the hello was sent: a read that met its end. A connect that
+/// never reached the jar (no hello sent) and a refusal are neither.
+pub(super) fn closed_after_hello(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<spyc_jar::client::Refusal>().is_none()
+        && e.chain().any(|cause| {
+            cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                matches!(
+                    io.kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::BrokenPipe
+                )
+            })
+        })
+}
+
+impl std::error::Error for Unwelcomed {}
+
+/// Why a tab's jar that ended with `status` before it welcomed spyc failed
+/// the tab: one that doesn't speak this wire version is no usable jar.
+pub(super) fn jar_ended(status: std::process::ExitStatus) -> anyhow::Error {
+    if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) {
+        return NoUsableJar(format!(
+            "the tab's jar doesn't speak wire version {}",
+            spyc_jar::proto::VERSION
+        ))
+        .into();
+    }
+    anyhow::anyhow!("the tab's jar ended before it answered: {status}")
+}

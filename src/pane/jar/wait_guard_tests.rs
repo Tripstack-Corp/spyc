@@ -37,7 +37,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 36] = [
+    const SHORTER: [(&str, &str, &str); 37] = [
         (
             "src/pane/jar/attach.rs",
             "UPGRADE_WAIT",
@@ -82,6 +82,12 @@ mod checks {
             "src/pane/jar/mod.rs",
             "ANSWER_TRY",
             "each try to reach a starting jar, within the start's hold, not a wait",
+        ),
+        (
+            "src/pane/jar/mod.rs",
+            "START_NOTICE",
+            "when a starting tab says its program hasn't started; the wait goes on, decided by \
+             the jar's exit, never by it",
         ),
         (
             "src/pane/jar/mod.rs",

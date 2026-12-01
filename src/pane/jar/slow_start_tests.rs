@@ -38,7 +38,6 @@ mod checks {
     /// loaded machine holds it) runs in its jar, and its tab waits for it on the
     /// one connection spyc made: the tab isn't failed, nor its jar ended.
     #[test]
-    #[ignore = "red until #1473 (spyc's answer): fix/jar-answer-1473"]
     fn a_program_slow_to_start_runs_and_its_tab_waits_for_it() {
         let dir = short_dir();
         let place = place_in(dir.path(), jar_held_at_program_spawn(dir.path()));
@@ -82,7 +81,6 @@ mod checks {
     /// exit is collected, and the close counts. Twelve times, as the race
     /// between the two isn't one a single run shows.
     #[test]
-    #[ignore = "red until C11 (a close after the hello is the jar ending): fix/jar-answer-1473"]
     fn a_jar_killed_after_the_hello_is_unwelcomed_every_time() {
         use std::os::unix::fs::PermissionsExt;
         let mut said = Vec::new();
@@ -133,5 +131,24 @@ mod checks {
             });
         }
         assert!(said.iter().all(|s| s == "unwelcomed"), "{said:#?}");
+    }
+
+    /// C11: only a read that met the connection's end counts as a jar ending
+    /// after its hello: a connect that never reached it, and a refusal, are
+    /// what they were.
+    #[test]
+    fn only_a_close_after_the_hello_is_the_jar_ending() {
+        let closed = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+        assert!(super::super::super::closed_after_hello(&closed));
+        let reset = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::ConnectionReset))
+            .context("start a jar");
+        assert!(super::super::super::closed_after_hello(&reset));
+        let no_hello = anyhow::anyhow!("connect /x.sock: Connection refused (os error 61)");
+        assert!(!super::super::super::closed_after_hello(&no_hello));
+        let refused = anyhow::Error::from(spyc_jar::client::Refusal {
+            reason: spyc_jar::proto::reason::OWNER_PRESENT,
+            why: "the jar already has an owner".into(),
+        });
+        assert!(!super::super::super::closed_after_hello(&refused));
     }
 }
