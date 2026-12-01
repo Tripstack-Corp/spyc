@@ -292,11 +292,15 @@ const HOLD_LOOK: Duration = Duration::from_millis(10);
 
 /// In a debug build, keys from the terminal wait to be relayed until the
 /// file `SPYC_ATTACH_HOLD_INPUT` names exists, so a test can hold them across
-/// a reconnect (#1459); going on, it makes that name with `-passed` added.
-/// A release build reads no environment for it.
+/// a reconnect (#1459); waiting, it makes that name with `-held` added, and
+/// going on, with `-passed` (#1588). A release build reads no environment
+/// for it.
 #[cfg(debug_assertions)]
 fn held_input() {
     if let Some(go) = std::env::var_os("SPYC_ATTACH_HOLD_INPUT") {
+        let mut held = go.clone();
+        held.push("-held");
+        let _ = std::fs::write(held, "");
         while std::fs::symlink_metadata(&go).is_err() {
             std::thread::sleep(HOLD_LOOK);
         }
