@@ -140,6 +140,17 @@ pub fn take_reader_result(read_err: &Receiver<std::io::Error>) -> Result<()> {
     }
 }
 
+/// Whether a watcher event of `kind` can be a path arriving: made, or renamed
+/// into place. A rescan, a metadata change or an unknown kind is not; macOS
+/// sends a rescan for every watched folder when it drops events.
+const fn is_arrival(kind: notify::EventKind) -> bool {
+    matches!(
+        kind,
+        notify::EventKind::Create(_)
+            | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+    )
+}
+
 /// True when `path` is at the listing level — the dir itself (macOS FSEvents
 /// coalesces intra-dir changes onto it) or a direct child. Such paths bypass
 /// the gitignore-excludes drop so the cwd the user is viewing stays an
@@ -276,7 +287,10 @@ impl App {
             // The project files' directory appearing in spyc's watched config
             // dir: resend the config dirs, so the worker watches it now, and
             // read whatever was written into it before that.
-            if ev.paths.iter().any(|p| Some(p) == projects_dir.as_ref()) {
+            if is_arrival(ev.kind)
+                && let Some(dir) = projects_dir.as_ref().filter(|d| ev.paths.contains(d))
+                && dir.is_dir()
+            {
                 ctx.watched_config.clear();
                 needs_reload = true;
             }
@@ -667,7 +681,6 @@ mod tests {
     /// macOS sends a rescan on every watched folder when it drops events under
     /// load, and each one reloaded every open project.
     #[test]
-    #[ignore = "red: any event on the projects folder reads it as just made and reloads"]
     fn an_event_on_the_watched_projects_folder_does_not_reload_config() {
         use notify::event::{MetadataKind, ModifyKind};
         assert!(!projects_dir_event_reloads(notify::EventKind::Other));
