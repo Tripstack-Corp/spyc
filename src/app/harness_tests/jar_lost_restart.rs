@@ -36,7 +36,6 @@ impl Drop for Starts<'_> {
 /// program running and the tab `[jar lost]`; `^a R` there starts no second
 /// copy beside the first.
 #[test]
-#[ignore = "red until #1582: train/slice-p"]
 fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() {
     let dir = short_dir();
     let _ended = Starts(dir.path());

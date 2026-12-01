@@ -646,6 +646,7 @@ pub(super) fn stand_in(
         adoption: None,
         process: None,
         unreached: false,
+        program: None,
     };
     (jarred, watch)
 }

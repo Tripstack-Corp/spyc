@@ -339,6 +339,10 @@ pub struct Jarred {
     /// A detached tab's whose jar runs but couldn't be reached: `^a R`
     /// takes it back once it can be (R4-1).
     pub unreached: bool,
+    /// The program the jar runs, as a process: what a restart looks for once
+    /// the jar is lost, since a program that ignores the hangup outlives it
+    /// (#1582).
+    pub program: Option<JarProcess>,
 }
 
 /// What a pane knows of its jar as a process (R4-1): which it is, and
@@ -348,6 +352,7 @@ pub struct Jarred {
 pub struct JarFacts {
     pub process: Option<JarProcess>,
     pub unreached: bool,
+    pub program: Option<JarProcess>,
 }
 
 impl JarFacts {
@@ -355,6 +360,7 @@ impl JarFacts {
     pub const NONE: Self = Self {
         process: None,
         unreached: false,
+        program: None,
     };
 }
 
@@ -912,6 +918,9 @@ fn connect(
     (rows, cols): (u16, u16),
     repaint_hold: Duration,
 ) -> anyhow::Result<Jarred> {
+    // Read before the replay starts: a repaint's sizes go out as it arrives,
+    // and a pane that lands late leaves the jar to read them together.
+    let program = process_of(from.pid);
     let (rx, out) = client.split_queued(PING_EVERY, WRITE_STALL)?;
     out.send(&Msg::Replay { from: from.replay })?;
     // R30a: the jar names its owner's MCP socket to the pane's proxy and hooks,
@@ -970,6 +979,7 @@ fn connect(
         adoption: None,
         process: None,
         unreached: false,
+        program,
     })
 }
 
