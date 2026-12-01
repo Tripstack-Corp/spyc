@@ -891,7 +891,6 @@ fn a_new_image_resumes_past_a_stopped_holder() {
 /// (`upgrade-rang`), so it reaches the inbox after the input's writer has
 /// parked.
 #[test]
-#[ignore = "red until an upgrade writes what the program takes before it refuses"]
 fn input_typed_as_the_jar_parks_reaches_the_program_and_the_upgrade_goes_ahead() {
     let pause = Pause::new(&["input-queues", "upgrade-rang"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &sh("exec cat"));
