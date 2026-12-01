@@ -74,4 +74,64 @@ mod checks {
             host.shutdown(END);
         }
     }
+
+    /// C11 after #1473 (the refuter's rebase probe): a jar killed after spyc's
+    /// hello reached it (held at its program's spawn, which it may have
+    /// started) fails its tab as a jar that ended unwelcomed, so the tab reads
+    /// `[jar lost]`, never `[not started]`: its connection closes before its
+    /// exit is collected, and the close counts. Twelve times, as the race
+    /// between the two isn't one a single run shows.
+    #[test]
+    #[ignore = "red until C11 (a close after the hello is the jar ending): fix/jar-answer-1473"]
+    fn a_jar_killed_after_the_hello_is_unwelcomed_every_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut said = Vec::new();
+        for _ in 0..12 {
+            let dir = short_dir();
+            let held_jar = jar_held_at_program_spawn(dir.path());
+            let wrapper = dir.path().join("pid-jar");
+            std::fs::write(
+                &wrapper,
+                format!(
+                    "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
+                    dir.path().join("jarpid").display(),
+                    held_jar.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let place = place_in(dir.path(), wrapper);
+            let mark = dir.path().join("ran");
+            let started = std::thread::spawn(move || spawn_marking(&place, &mark));
+            let fifo = dir.path().join("program-spawn");
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+            });
+            let held = rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("premise: the jar stopped at its program's spawn");
+            let pid: i32 = std::fs::read_to_string(dir.path().join("jarpid"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            rustix::process::kill_process(
+                rustix::process::Pid::from_raw(pid).unwrap(),
+                rustix::process::Signal::KILL,
+            )
+            .unwrap();
+            let got = started.join().unwrap();
+            drop(held);
+            said.push(match got {
+                Ok(mut host) => {
+                    host.shutdown(END);
+                    "landed".to_string()
+                }
+                Err(e) if e.downcast_ref::<Unwelcomed>().is_some() => "unwelcomed".to_string(),
+                Err(e) => format!("other: {e:#}"),
+            });
+        }
+        assert!(said.iter().all(|s| s == "unwelcomed"), "{said:#?}");
+    }
 }
