@@ -362,6 +362,7 @@ fn a_restored_tab_whose_jar_is_stopped_is_taken_back_once_it_answers() {
             jar_socket: Some(socket),
             live: None,
             jar_process: None,
+            jar_program: None,
         };
         assert!(app.spawn_pane_tab(
             &program,
@@ -769,6 +770,7 @@ fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
             jar_socket: Some(socket),
             live: None,
             jar_process: None,
+            jar_program: None,
         };
         app.spawn_pane_tab(
             &program,

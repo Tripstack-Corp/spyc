@@ -127,6 +127,12 @@ pub struct SavedTab {
     /// gone. Absent on older saves, which an older spyc ignores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jar_process: Option<JarProcess>,
+    /// The program that jar ran, as a process: a restore whose jar has gone
+    /// looks for what of it still runs, since a program that ignores the
+    /// hangup outlives its jar (#1582). Absent on older saves, which an older
+    /// spyc ignores; a restore then starts the tab as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jar_program: Option<JarProcess>,
     /// What the tab's agent last reported, saved only when its project moves
     /// to a session of its own (`:detach project`): an agent blocked on a
     /// prompt reports nothing more until it's answered, so the spyc that

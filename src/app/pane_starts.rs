@@ -290,6 +290,14 @@ impl App {
         // SPYC-TRAP(jar-never-twice): the jar the record names, asked before
         // any program starts.
         let held = jar::held(record.socket(), record.process()).map(Path::to_path_buf);
+        // #1582: a restored tab whose jar has gone while what its program
+        // left still runs is left [detached], naming it.
+        let size = (launch.rows, launch.cols);
+        if held.is_none()
+            && let Some(left) = restored_beside_survivors(record, size)
+        {
+            return Pane::standing_in(left, false, size, wake);
+        }
         let owned = JarredLaunch::from(&launch);
         let taking = match (jarred, held, record) {
             (false, None, _) => {
@@ -306,7 +314,6 @@ impl App {
             // C1: with jars off, a restored tab whose jar runs is left to it.
             (false, Some(socket), Record::Restoring(_) | Record::None) => {
                 let why = self.left_in_its_jar(jars, &socket);
-                let size = (launch.rows, launch.cols);
                 let left = jar::detached(&socket, &why, size).or_process(record.process());
                 return Pane::standing_in(left, false, size, wake);
             }
@@ -553,6 +560,37 @@ impl App {
     }
 }
 
+/// What still runs of the program `program` names, whose jar is gone, as
+/// pids (#1582); `None` when nothing does (`proc_group::left_of`).
+fn survivors(program: jar::JarProcess) -> Option<String> {
+    let left = crate::proc_group::left_of(program.pid, program.started);
+    (!left.is_empty()).then(|| {
+        left.iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// A restored tab's stand-in when its jar has gone while what its program
+/// left still runs (#1582): `[detached]`, naming it, nothing started.
+/// `None` for a record without the program's facts (an older save, which
+/// starts as before) or with nothing left of it.
+fn restored_beside_survivors(record: Record, size: (u16, u16)) -> Option<jar::Jarred> {
+    let saved = record.restoring()?;
+    let program = saved.jar_program?;
+    let socket = saved.jar_socket.as_deref()?;
+    let pids = survivors(program)?;
+    let why = format!(
+        "This tab's program outlived its jar and still runs (pid {pids}), so it wasn't \
+         started again.\n^a R starts it once that has ended (kill {pids}); ^a x closes the tab \
+         and leaves it running."
+    );
+    let mut left = jar::detached(socket, &why, size).or_process(saved.jar_process);
+    left.program = Some(program);
+    Some(left)
+}
+
 /// The stand-in for a tab whose start failed with `e`, labelled by what
 /// its jar at `socket` says now: a jar that may still hold the program
 /// leaves the tab `[detached]`, never `[jar lost]` or `[not started]`,
@@ -709,24 +747,19 @@ impl App {
     /// the tab. A pid now another process's is never named (`left_of`).
     fn left_by_a_lost_jar(&self, idx: usize) -> Option<String> {
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
-        let lost = entry
-            .pane
-            .exit_status()
-            .and_then(portable_pty::ExitStatus::signal)
-            == Some(jar::Lost::Gone.label());
-        let program = entry.pane.host.jar_facts.program.filter(|_| lost)?;
-        let left = crate::proc_group::left_of(program.pid, program.started);
-        let pids = left
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(" ");
-        (!left.is_empty()).then(|| {
-            format!(
-                "restart: this tab's program outlived its lost jar and still runs (pid {pids}); \
-                 nothing was started. End it (kill {pids}), or close the tab to keep it"
-            )
-        })
+        let facts = entry.pane.host.jar_facts;
+        let away = entry.pane.detached()
+            || entry
+                .pane
+                .exit_status()
+                .and_then(portable_pty::ExitStatus::signal)
+                == Some(jar::Lost::Gone.label());
+        let gone = jar::held(entry.pane.jar_socket(), facts.process).is_none();
+        let pids = survivors(facts.program.filter(|_| away && gone)?)?;
+        Some(format!(
+            "restart: this tab's program outlived its lost jar and still runs (pid {pids}); \
+             nothing was started. End it (kill {pids}), or close the tab to keep it"
+        ))
     }
 
     /// Why `^a R` can't end the program the jar at `socket` holds, if it
