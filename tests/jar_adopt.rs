@@ -468,6 +468,29 @@ fn saved_jar_socket(state: &Path) -> Option<PathBuf> {
         })
 }
 
+/// Issue #1591: a session's file mid-save (`write_atomic`'s temporary, not
+/// yet renamed into place) isn't read as the saved session: once it is
+/// renamed, a listing taken before can name neither it nor the session's
+/// file, and the tab's jar is read as unrecorded.
+#[test]
+#[ignore = "red until #1591 and fix/adopt-saved-jar-1591"]
+fn a_session_mid_save_is_not_read_as_saved() {
+    let state = tempfile::tempdir().unwrap();
+    let sessions = state.path().join("spyc").join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(
+        sessions.join(".tmpAbC123"),
+        r#"{"jar_socket": "/tmp/j.sock"}"#,
+    )
+    .unwrap();
+    assert_eq!(saved_jar_socket(state.path()), None);
+    std::fs::write(sessions.join("7.json"), r#"{"jar_socket": "/tmp/j.sock"}"#).unwrap();
+    assert_eq!(
+        saved_jar_socket(state.path()),
+        Some(PathBuf::from("/tmp/j.sock"))
+    );
+}
+
 fn described(socket: &Path, key: &str) -> Option<String> {
     spyc_jar::client::describe(socket)
         .ok()?
