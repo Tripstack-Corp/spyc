@@ -619,7 +619,10 @@ fn keys_read_as_the_client_attaches_again_never_reach_the_new_connection() {
 /// lock held, so a resize goes out and a second drop attaches again with
 /// nothing typed (#1459, the refuter's second drop). The debug hold keeps the
 /// keys seen until the jar has the new connection and its new size, then says
-/// it has let them go.
+/// it has let them go. The client sees keys, and holds them, before it is
+/// dropped: keys typed only while it is stopped race the reconnect, which
+/// drops what waits before the client's input can see it, and then nothing is
+/// held to let go (#1588).
 #[test]
 fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed() {
     use rustix::process::{Pid, Signal, kill_process};
@@ -644,6 +647,17 @@ fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed(
             std::thread::sleep(Duration::from_millis(50));
         }
     };
+    let held = jar.dir.path().join("go-held");
+    let _ = std::fs::remove_file(&held);
+    term.type_keys(b"seen\r");
+    let held_by = Instant::now() + WAIT;
+    while std::fs::symlink_metadata(&held).is_err() {
+        assert!(
+            Instant::now() < held_by,
+            "the client never held the keys it saw"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     kill_process(pid, Signal::STOP).unwrap();
     dropped(&jar);
     term.type_keys(b"blind\r");
@@ -665,6 +679,14 @@ fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed(
         assert!(Instant::now() < until, "the client never let its keys go");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // What the client held was typed under the connection it lost: once a
+    // line typed now has come back, none of the held ones has.
+    term.type_until_shown("after");
+    assert!(
+        !term.shown().contains("got=seen") && !term.shown().contains("got=blind"),
+        "keys held across the drop reached the program: {}",
+        term.shown()
+    );
     // Dropped again, nothing typed.
     kill_process(pid, Signal::STOP).unwrap();
     dropped(&jar);
