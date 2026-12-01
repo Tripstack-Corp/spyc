@@ -1410,7 +1410,9 @@ setting alike: nothing decides what a build does by its version
   reader's, a detach's, its writer's failure, a writer that couldn't start)
   now lets the lease go first (`conn::release`), then ends the connection;
   and an owner's connection whose lease has gone acts on nothing, since
-  another thread may let it go just before ending it. The one exception is
+  another thread may let it go just before ending it: its input, signals and
+  resizes reach the program only while it holds the lease, looked at under
+  the state's lock held through the act (`queue_input`, `life::deliver_for`). The one exception is
   an outbox past its cap, closed by a caller that may hold the state's
   lock: its reader lets the lease go as it sees the end. A debug build's
   pause point `owner-closed` holds the reader just after the end, for

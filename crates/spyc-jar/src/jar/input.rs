@@ -35,20 +35,29 @@ const INBOX_CAP: usize = proto::MAX_FRAME;
 const CHUNK: usize = 4096;
 
 impl Shared {
-    /// Queue `bytes` from connection `id` for the program. False when the
-    /// program has left more than [`INBOX_CAP`] unread.
-    pub(crate) fn queue_input(&self, id: u64, bytes: &[u8]) -> bool {
+    /// Queue `bytes` from owner `id` for the program, while `id` holds the
+    /// lease: looked at under the state's lock, which is held while the bytes
+    /// are queued, so an owner let go meanwhile by another thread queues
+    /// nothing, and one let go after has its bytes dropped with it
+    /// (`conn::release`). The state's lock, then the inbox's, as `release`
+    /// takes them; nothing takes them the other way.
+    pub(crate) fn queue_input(&self, id: u64, bytes: &[u8]) -> Queued {
         // An owner's input, not yet in the inbox.
         crate::pause::at("input-queues");
+        let st = self.lock();
+        if st.owner != Some(id) {
+            return Queued::NotOwner;
+        }
         let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
         if inbox.bytes.len() > INBOX_CAP {
-            return false;
+            return Queued::Full;
         }
         inbox.from = id;
         inbox.bytes.extend(bytes);
         drop(inbox);
+        drop(st);
         self.wake_inbox();
-        true
+        Queued::Yes
     }
 
     /// Forget what connection `id` sent that the program never took.
@@ -81,6 +90,16 @@ impl Shared {
         }
         !inbox.bytes.is_empty()
     }
+}
+
+/// What became of input an owner sent ([`Shared::queue_input`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Queued {
+    Yes,
+    /// The program has left more than [`INBOX_CAP`] unread.
+    Full,
+    /// Its connection no longer holds the lease.
+    NotOwner,
 }
 
 /// Write the inbox to the PTY as the program makes room, parking for an
