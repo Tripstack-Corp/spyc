@@ -366,6 +366,53 @@ mod tests {
         );
     }
 
+    /// #1582: once the saved program has gone, its id may name an unrelated
+    /// group: one whose leader took the pid after a reboot or a reuse, then
+    /// exited. Only what the program could have left is counted: nothing when
+    /// the machine booted after the program started, nothing that started
+    /// before it, and still a survivor of the same boot started after it.
+    #[test]
+    #[ignore = "red until #1582 (reused id): train/slice-p"]
+    fn a_reused_ids_orphaned_group_is_no_programs_but_its_own_survivor_is() {
+        use std::io::BufRead;
+        let mut leader = std::process::Command::new("sh")
+            .args(["-c", "sleep 60 & echo $!; exit 0"])
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("a leader starts");
+        let pgid = leader.id();
+        let leader_started = match super::start_of(pgid) {
+            super::Start::At(t) => t,
+            other => panic!("premise: the leader's start reads: {other:?}"),
+        };
+        let mut line = String::new();
+        std::io::BufReader::new(leader.stdout.take().expect("piped"))
+            .read_line(&mut line)
+            .expect("the leader names its member");
+        let member: u32 = line.trim().parse().expect("a pid");
+        let _ = leader.wait();
+        let member_started = match super::start_of(member) {
+            super::Start::At(t) => t,
+            other => panic!("premise: the member's start reads: {other:?}"),
+        };
+        let before_boot = super::left_of(pgid, 1_000_000_000);
+        let after_member = super::left_of(pgid, member_started + 100);
+        let same_boot = super::left_of(pgid, leader_started);
+        if let Some(p) = rustix::process::Pid::from_raw(i32::try_from(pgid).unwrap()) {
+            let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+        }
+        assert!(
+            before_boot.is_empty(),
+            "a program saved before this boot names its id's group now: {before_boot:?}"
+        );
+        assert!(
+            after_member.is_empty(),
+            "a process older than the program is counted as left by it: {after_member:?}"
+        );
+        assert_eq!(same_boot, vec![member], "its own survivor isn't found");
+    }
+
     /// #1352's premise: this user can read the start of any live process of
     /// theirs, a stopped one included, so a pid whose start can't be read is
     /// no spyc of theirs.
