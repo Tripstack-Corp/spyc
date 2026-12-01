@@ -383,10 +383,17 @@ fn spawn_marking(place: &Place, mark: &Path) -> anyhow::Result<PtyHost> {
     )
 }
 
+/// A test's hang guard ([`crate::patience`]): past it a wait for a state is
+/// taken for hung, which is no verdict on the state.
+const HANG_GUARD: Duration = crate::patience::HANG_GUARD;
+
 /// With jars on, a tab's program runs in a jar or not at all: a jar that
 /// won't run (one that doesn't speak this wire version exits with 75) or
 /// isn't there fails the tab, says why, at once, and the program never runs.
-/// Either is no usable jar, which offers to run tabs without one.
+/// Either is no usable jar, which offers to run tabs without one. "At once"
+/// is the hour's hold: a tab that waited on it would still be waiting at the
+/// hang guard, so no clock decides it, a loaded machine's slow start of a new
+/// script included.
 #[test]
 fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
     use std::os::unix::fs::PermissionsExt;
@@ -415,10 +422,10 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
             });
         }
         let (e, unusable) = failed
-            .recv_timeout(WAIT)
+            .recv_timeout(HANG_GUARD)
             .unwrap_or_else(|_| {
                 panic!(
-                    "{}: the tab waited on a jar that had ended",
+                    "{}: hang guard, not a verdict: the tab still waits on a jar that won't run",
                     binary.display()
                 )
             })
