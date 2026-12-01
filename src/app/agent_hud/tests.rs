@@ -131,7 +131,7 @@ fn paint(app: &mut App, width: u16, height: u16) -> (crate::app::FrameLayout, Ve
 }
 
 fn wait_screen(app: &mut App, text: &str) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new(format!("the child to paint {text}"));
     while !app
         .runtime
         .project()
@@ -142,7 +142,7 @@ fn wait_screen(app: &mut App, text: &str) {
         .with_screen(|s| s.contents().contains(text))
     {
         app.drain_pane_output();
-        assert!(Instant::now() < end, "child never painted {text}");
+        patience.tick(|| format!("child never painted {text}"));
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -274,7 +274,9 @@ fn agent_hud_real_loop_rebinds_same_cwd_homes_and_stops_without_a_consumer() {
             .as_mut()
             .unwrap()
             .push(closing);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in agent_hud_real_loop_rebinds_same_cwd_homes_and_stops_without_a_consumer",
+        );
         while !app
             .runtime
             .project()
@@ -285,7 +287,7 @@ fn agent_hud_real_loop_rebinds_same_cwd_homes_and_stops_without_a_consumer() {
             .is_closed()
         {
             app.drain_pane_output();
-            assert!(Instant::now() < deadline);
+            patience.tick(String::new);
             std::thread::sleep(Duration::from_millis(10));
         }
         tick(&mut app, &mut ctx);
@@ -590,9 +592,11 @@ fn agent_hud_collector_has_no_idle_reads_and_cancels_pending_startup() {
     });
     let (tx, rx) = mpsc::channel();
     let mut collector = collector::Collector::start(binding.clone(), Some(tx));
-    let end = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new(
+        "the wait in agent_hud_collector_has_no_idle_reads_and_cancels_pending_startup",
+    );
     while collector.take().is_none_or(|u| codex_request(&u).is_none()) {
-        assert!(Instant::now() < end);
+        patience.tick(String::new);
         rx.recv_timeout(Duration::from_secs(1)).unwrap();
     }
     while rx.recv_timeout(Duration::from_millis(50)).is_ok() {}
@@ -656,9 +660,11 @@ fn agent_hud_typing_and_paste_reach_the_child_unchanged() {
             );
             let (mut terminal, fg) = terminal_and_foreground();
             app.run_effects(effects, &mut terminal, &fg);
-            let end = Instant::now() + Duration::from_secs(10);
+            let mut patience = crate::patience::Patience::new(
+                "the wait in agent_hud_typing_and_paste_reach_the_child_unchanged",
+            );
             while std::fs::read(&got).ok().is_none_or(|b| b.len() < 7) {
-                assert!(Instant::now() < end);
+                patience.tick(String::new);
                 std::thread::sleep(Duration::from_millis(10));
             }
             assert_eq!(std::fs::read(got).unwrap(), b"jhello\r");
@@ -881,7 +887,7 @@ fn wait_hud_row(
     what: &str,
     holds: impl Fn(&str) -> bool,
 ) -> Vec<String> {
-    let end = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new(format!("HUD row {row} to show {what}"));
     loop {
         tick(app, ctx);
         let rect = app
@@ -896,10 +902,7 @@ fn wait_hud_row(
         if lines.get(row).is_some_and(|line| holds(line)) {
             return lines;
         }
-        assert!(
-            Instant::now() < end,
-            "HUD row {row} never showed {what}: {lines:?}"
-        );
+        patience.tick(|| format!("HUD row {row} never showed {what}: {lines:?}"));
         std::thread::sleep(Duration::from_millis(10));
     }
 }

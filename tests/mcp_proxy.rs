@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+#[path = "../src/patience.rs"]
+mod patience;
+
 const SHARED_DAEMON: &[&str] = &["codex", "app-server", "--managed-daemon"];
 
 /// Run `spyc --mcp` in `cwd` under a parent whose argv is `parent_args`, as
@@ -89,7 +92,7 @@ fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
     stdin
         .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut patience = patience::Patience::new("the proxy to reach a spyc");
     let (reached, stream): (Reached, UnixStream) = loop {
         if let Ok((stream, _)) = inherited.accept() {
             break (Reached::Inherited, stream);
@@ -97,7 +100,7 @@ fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
         if let Ok((stream, _)) = discovered.accept() {
             break (Reached::Discovered, stream);
         }
-        assert!(Instant::now() < deadline, "the proxy reached no spyc");
+        patience.tick(|| "the proxy reached no spyc".to_string());
         std::thread::sleep(Duration::from_millis(10));
     };
     // macOS hands an accepted socket its listener's non-blocking flag.

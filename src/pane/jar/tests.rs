@@ -564,9 +564,11 @@ fn a_sweep_removes_only_old_sockets_whose_lock_is_free() {
     tokens::save(&place, &unknown, b"t").unwrap();
     // A child another test forks meanwhile holds a copy of the listener until
     // it `exec`s.
-    let until = Instant::now() + WAIT;
+    let mut patience = crate::patience::Patience::new(
+        "the wait in a_sweep_removes_only_old_sockets_whose_lock_is_free",
+    );
     while socket_state(&dead) != SocketState::Stale {
-        assert!(Instant::now() < until, "premise: nothing answers");
+        patience.tick(|| "premise: nothing answers".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
 
@@ -660,12 +662,10 @@ fn a_program_runs_in_a_real_jar_and_ends_with_it() {
     host.write_all(b"hi\n").unwrap();
     read_until(&host, "got:hi");
     assert_eq!(recorded_exit(&mut host).exit_code(), 3);
-    let until = Instant::now() + WAIT;
+    let mut patience =
+        crate::patience::Patience::new("the wait in a_program_runs_in_a_real_jar_and_ends_with_it");
     while socket.exists() {
-        assert!(
-            Instant::now() < until,
-            "the jar outlived its acknowledged exit"
-        );
+        patience.tick(|| "the jar outlived its acknowledged exit".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -739,10 +739,6 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     assert!(restarted.jarred(), "a restart gets a jar");
     restarted.shutdown(END);
 }
-
-/// How long an ended program's jar takes to go, at most, here: its exit
-/// acked, then a debug build's end held for a socket check, every 2 s.
-const JAR_GOES: Duration = Duration::from_secs(30);
 
 /// How many ways `src` names to end a jar or take its address away: a path
 /// that names `exit`, `_exit` or `abort` (`std::process`'s, `libc`'s),
@@ -925,9 +921,11 @@ fn an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on() {
 
     // As a tab's restart does: the kill, and the jar ends.
     first.child.kill().unwrap();
-    let until = Instant::now() + JAR_GOES;
+    let mut patience = crate::patience::Patience::new(
+        "the wait in an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on",
+    );
     while socket_state(&socket) == SocketState::Live {
-        assert!(Instant::now() < until, "never: the jar went");
+        patience.tick(|| "never: the jar went".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     let left = socket_state(&socket);
@@ -1008,12 +1006,12 @@ fn a_jar_that_never_reports_an_exit_cannot_hold_a_shutdown() {
 /// takes to record it. Never `wait()`, whose bound (`EXIT_WAIT`) is how long
 /// a quit waits for an exit, not how long one takes to arrive.
 fn recorded_exit(host: &mut PtyHost) -> portable_pty::ExitStatus {
-    let until = Instant::now() + Duration::from_secs(30);
+    let mut patience = crate::patience::Patience::new("the connection to record an exit");
     loop {
         if let Some(status) = host.child.try_wait().unwrap() {
             return status;
         }
-        assert!(Instant::now() < until, "the connection recorded no exit");
+        patience.tick(|| "the connection recorded no exit".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -1077,7 +1075,8 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
             .find(|(k, _)| k == key)
             .map_or_else(String::new, |(_, v)| v.clone())
     };
-    let until = Instant::now() + WAIT;
+    let mut patience =
+        crate::patience::Patience::new("the wait in a_quiet_pane_leaves_both_snapshots_in_its_jar");
     loop {
         let fields = spyc_jar::client::describe(&socket).unwrap();
         let printed = field(&fields, "log")
@@ -1090,12 +1089,13 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
         if field(&fields, "snapshots") == want {
             break;
         }
-        assert!(
-            Instant::now() < until,
-            "snapshots {:?}, log {:?}",
-            field(&fields, "snapshots"),
-            field(&fields, "log")
-        );
+        patience.tick(|| {
+            format!(
+                "snapshots {:?}, log {:?}",
+                field(&fields, "snapshots"),
+                field(&fields, "log")
+            )
+        });
         std::thread::sleep(Duration::from_millis(100));
     }
     let mut pane = pane;
@@ -1190,20 +1190,16 @@ fn screen(pane: &crate::pane::Pane) -> String {
 
 /// Wait until the pane's screen holds `needle`.
 fn shows(pane: &crate::pane::Pane, needle: &str) {
-    let until = Instant::now() + WAIT;
+    let mut patience = crate::patience::Patience::new(format!("{needle:?} to show"));
     while !screen(pane).contains(needle) {
-        assert!(
-            Instant::now() < until,
-            "{needle:?} never showed: {:?}",
-            screen(pane)
-        );
+        patience.tick(|| format!("{needle:?} never showed: {:?}", screen(pane)));
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
 /// Wait until the jar at `socket` holds both snapshot forms at its head.
 fn snapshotted(socket: &Path) {
-    let until = Instant::now() + WAIT;
+    let mut patience = crate::patience::Patience::new("both snapshots at the head");
     loop {
         let fields = spyc_jar::client::describe(socket).unwrap();
         let get = |k: &str| {
@@ -1221,7 +1217,7 @@ fn snapshotted(socket: &Path) {
         if get("snapshots") == format!("1@{printed} 2@{printed}") {
             return;
         }
-        assert!(Instant::now() < until, "snapshots {:?}", get("snapshots"));
+        patience.tick(|| format!("snapshots {:?}", get("snapshots")));
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -1396,10 +1392,12 @@ fn a_restored_tab_whose_jar_wont_take_it_is_detached_and_starts_nothing() {
     assert!(!mark.exists(), "the program was started twice");
     assert_eq!(socket_state(&socket), SocketState::Live, "the jar runs on");
     let mut held = held;
-    let until = Instant::now() + WAIT;
+    let mut patience = crate::patience::Patience::new(
+        "the wait in a_restored_tab_whose_jar_wont_take_it_is_detached_and_starts_nothing",
+    );
     while !held.is_closed() {
         held.drain_output();
-        assert!(Instant::now() < until, "a detached tab never closed");
+        patience.tick(|| "a detached tab never closed".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     let status = held.exit_status().map(portable_pty::ExitStatus::signal);
@@ -1941,13 +1939,15 @@ fn a_restored_tab_takes_back_a_jar_that_stalls_while_it_attaches() {
     ]);
     first.host.sever_jar();
     drop(first);
-    let until = Instant::now() + WAIT;
+    let mut patience = crate::patience::Patience::new(
+        "the wait in a_restored_tab_takes_back_a_jar_that_stalls_while_it_attaches",
+    );
     while !spyc_jar::client::describe(&socket)
         .unwrap()
         .iter()
         .any(|(k, v)| k == "owner" && v.starts_with("none"))
     {
-        assert!(Instant::now() < until, "premise: the jar saw its owner go");
+        patience.tick(|| "premise: the jar saw its owner go".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
 
@@ -2811,12 +2811,14 @@ fn left_by_a_crash(place: &Place, dir: &Path) -> (PathBuf, u32) {
         ("project", "work"),
         ("project_home", "/home/work"),
     ]);
-    let until = Instant::now() + WAIT;
+    let mut patience = crate::patience::Patience::new(
+        "the crashed tab's jar to be told, then to hear its owner go",
+    );
     while !spyc_jar::client::describe(&socket).is_ok_and(|f| {
         f.iter()
             .any(|(k, v)| k == "project_home" && v == "/home/work")
     }) {
-        assert!(Instant::now() < until, "the jar was never told");
+        patience.tick(|| "the jar was never told".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     host.sever_jar();
@@ -2825,7 +2827,7 @@ fn left_by_a_crash(place: &Place, dir: &Path) -> (PathBuf, u32) {
     while !spyc_jar::client::describe(&socket)
         .is_ok_and(|f| f.iter().any(|(k, v)| k == "owner" && v.starts_with("none")))
     {
-        assert!(Instant::now() < until, "the jar never heard its owner go");
+        patience.tick(|| "the jar never heard its owner go".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     (socket, program)
@@ -2851,20 +2853,19 @@ fn jars_no_spyc_owns_are_found_by_what_they_hold() {
     let owned_socket = owned.jar_socket().unwrap().to_path_buf();
     owned.shutdown(Duration::from_secs(2));
     drop(owned);
-    let until = Instant::now() + WAIT;
+    let mut patience =
+        crate::patience::Patience::new("the wait in jars_no_spyc_owns_are_found_by_what_they_hold");
     while owned_socket.exists() {
-        assert!(
-            Instant::now() < until,
-            "the owned jar ran on after its tab closed"
-        );
+        patience.tick(|| "the owned jar ran on after its tab closed".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
 
     let (socket, program) = left_by_a_crash(&place, dir.path());
     let mut found = Vec::new();
-    let until = Instant::now() + WAIT;
+    let mut patience =
+        crate::patience::Patience::new("the wait in jars_no_spyc_owns_are_found_by_what_they_hold");
     while found.is_empty() {
-        assert!(Instant::now() < until, "the orphan was never found");
+        patience.tick(|| "the orphan was never found".to_string());
         found = orphans::find(Some(place.clone()));
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -2891,9 +2892,10 @@ fn jars_no_spyc_owns_are_found_by_what_they_hold() {
     );
     std::fs::write(&token, kept).unwrap();
     orphans::discard(Some(place), &socket).unwrap();
-    let until = Instant::now() + WAIT;
+    let mut patience =
+        crate::patience::Patience::new("the wait in jars_no_spyc_owns_are_found_by_what_they_hold");
     while running(program) {
-        assert!(Instant::now() < until, "the discarded jar's program ran on");
+        patience.tick(|| "the discarded jar's program ran on".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -2906,9 +2908,10 @@ fn a_discarded_jar_ends_with_its_program() {
     let place = place_in(dir.path(), built_jar());
     let (socket, program) = left_by_a_crash(&place, dir.path());
     orphans::discard(Some(place.clone()), &socket).unwrap();
-    let until = Instant::now() + WAIT;
+    let mut patience =
+        crate::patience::Patience::new("the wait in a_discarded_jar_ends_with_its_program");
     while running(program) || socket.exists() {
-        assert!(Instant::now() < until, "the jar or its program ran on");
+        patience.tick(|| "the jar or its program ran on".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!token_of(&place, &socket).exists(), "its token was kept");

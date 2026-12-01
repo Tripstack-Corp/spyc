@@ -4,7 +4,7 @@
 
 use super::*;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A program that changes into the directory it is given and waits there, as
 /// a shell does after `cd`. One script beside the test binary, named by a hash
@@ -56,12 +56,13 @@ fn read_saved(state_root: &Path, id: u64) -> crate::state::sessions::Manifest {
 /// Wait until every tab's process has moved to `to`. A bound for a broken
 /// spawn, not a measure of a working one.
 fn wait_until_moved(app: &App, to: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut patience =
+        crate::patience::Patience::new(format!("every tab to move to {}", to.display()));
     let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
     for tab in tabs.tabs() {
         let pid = tab.pane.process_id().expect("the tab's process runs");
         while crate::proc_cwd::cwd_for_pid(pid).as_deref() != Some(to) {
-            assert!(Instant::now() < deadline, "{} never moved", tab.info.label);
+            patience.tick(|| format!("{} never moved", tab.info.label));
             std::thread::sleep(Duration::from_millis(20));
         }
     }

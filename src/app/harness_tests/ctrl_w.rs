@@ -72,7 +72,7 @@ fn raw_reader(dir: &Path) -> App {
     let mut app = App::test_app(dir.to_path_buf());
     assert!(app.open_pane_tab_in(&format!("/bin/sh '{}'", script.display()), dir));
     app.set_pane_focus(true);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("the reader to start");
     loop {
         let pane = tabs(&mut app).active_mut();
         pane.drain_output();
@@ -83,7 +83,7 @@ fn raw_reader(dir: &Path) -> App {
         {
             return app;
         }
-        assert!(Instant::now() < deadline, "the reader never started");
+        patience.tick(|| "the reader never started".to_string());
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -95,13 +95,13 @@ fn sent(app: &mut App, dir: &Path, keys: &[KeyEvent]) -> Vec<u8> {
     let before = std::fs::read(&got).unwrap_or_default();
     press(app, keys);
     tabs(app).active_mut().send_bytes(b"#").expect("the marker");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("the marker");
     loop {
         let bytes = std::fs::read(&got).unwrap_or_default();
         if bytes.len() > before.len() && bytes.ends_with(b"#") {
             return bytes[before.len()..bytes.len() - 1].to_vec();
         }
-        assert!(Instant::now() < deadline, "the marker never arrived");
+        patience.tick(|| "the marker never arrived".to_string());
         std::thread::sleep(Duration::from_millis(10));
     }
 }

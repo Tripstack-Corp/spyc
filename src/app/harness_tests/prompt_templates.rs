@@ -163,29 +163,27 @@ fn a_child_that_asked_for_bracketed_paste_gets_one_paste() {
         );
         let cmd = format!("sh -c {}", crate::shell::shell_quote(&script));
         assert!(app.open_pane_tab_in(&cmd, &root));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new("the child to enable bracketed paste");
         loop {
             let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
             tabs.active_mut().drain_output();
             if tabs.active().bracketed_paste_enabled() {
                 break;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "child never enabled bracketed paste"
-            );
+            patience.tick(String::new);
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
 
         let effects = app.apply_user(&BoundAction::Prompt("two".into())).unwrap();
         deliver(&mut app, effects);
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new("the paste's end to reach the child");
         let text = loop {
             let text = std::fs::read_to_string(&got).unwrap_or_default();
-            if text.contains("\u{1b}[201~") || std::time::Instant::now() > deadline {
+            if text.contains("\u{1b}[201~") {
                 break text;
             }
+            patience.tick(|| format!("it has {text:?}"));
             app.runtime
                 .project_mut()
                 .pane_tabs

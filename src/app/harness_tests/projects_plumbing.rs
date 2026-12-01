@@ -414,16 +414,13 @@ fn land_init_lua(
 ) {
     std::fs::create_dir_all(config).unwrap();
     crate::state::with_config_root(config, || run(app));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("init.lua to finish");
     loop {
         let (landed, _) = app.handle_lua_done();
         if landed {
             return;
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "init.lua never finished"
-        );
+        patience.tick(|| "init.lua never finished".to_string());
         let _ = rx.recv_timeout(std::time::Duration::from_millis(50));
     }
 }

@@ -6,7 +6,7 @@ use super::*;
 use crate::app::mermaid_ops::MermaidMode;
 use serde_json::json;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const CLAUDE_SID: &str = "c1a0de00-0000-4000-8000-00000000d1a6";
 const CODEX_SID: &str = "019e8b21-9e7c-7553-a118-d1cdada7d1a6";
@@ -82,7 +82,7 @@ fn claude_assistant(text: &str) -> serde_json::Value {
 /// `^a v`, then the loop's drain until the transcript lands.
 fn open_scrollback(app: &mut App) {
     app.apply(&Action::PaneScrollEnter).unwrap();
-    let end = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("the transcript to land");
     loop {
         app.drain_pager_stream();
         match app.view.project().scroll_pager.as_ref() {
@@ -90,7 +90,7 @@ fn open_scrollback(app: &mut App) {
             None => panic!("no transcript mounted: {:?}", app.flash_text()),
             Some(_) => {}
         }
-        assert!(Instant::now() < end, "the transcript never landed");
+        patience.tick(|| "the transcript never landed".to_string());
         std::thread::sleep(Duration::from_millis(10));
     }
     // A frame, as the loop draws one: it parks the view at the newest turn and

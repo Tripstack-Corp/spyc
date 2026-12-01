@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 use spyc_jar::client::Client;
 use spyc_jar::proto::{self, Msg, Role, reason};
 
+#[path = "../src/patience.rs"]
+mod patience;
+
 const WAIT: Duration = Duration::from_secs(60);
 const TOKEN: &[u8] = b"differ-test-token-0123456789";
 
@@ -114,13 +117,9 @@ fn echoes(client: &mut Client, line: &str) {
         .unwrap();
     let want = format!("got={line}");
     let mut text = Vec::new();
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(format!("got={line}"));
     while !String::from_utf8_lossy(&text).contains(&want) {
-        assert!(
-            Instant::now() < until,
-            "no {want}: {:?}",
-            String::from_utf8_lossy(&text)
-        );
+        patience.tick(|| format!("no {want}: {:?}", String::from_utf8_lossy(&text)));
         if let Some(Msg::Output { offset, bytes }) =
             client.recv(Duration::from_millis(100)).unwrap()
         {

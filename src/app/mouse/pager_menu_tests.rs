@@ -235,9 +235,11 @@ fn the_capture_menu_closes_when_the_command_exits() {
         // `^D` ends `cat`'s input, and it exits.
         let capture = app.runtime.pending_capture.as_mut().expect("the capture");
         capture.host.write_all(b"\x04").unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in the_capture_menu_closes_when_the_command_exits",
+        );
         while app.runtime.pending_capture.is_some() {
-            assert!(std::time::Instant::now() < deadline, "`cat` never exited");
+            patience.tick(|| "`cat` never exited".to_string());
             app.drain_pending_capture();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
