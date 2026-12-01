@@ -57,6 +57,58 @@ fn tasks(jar: &Jar) -> usize {
 }
 
 /// A connection that arrives while the jar can't have a thread for it is
+/// closed with nothing said: a lookup's hello to it, then its end.
+#[cfg(target_os = "linux")]
+fn assert_closed_unanswered(s: &mut UnixStream) {
+    match s.write_all(&LOOKUP_HELLO) {
+        Ok(()) => {}
+        // Closed before the hello came: the closing that is tested.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ) => {}
+        Err(e) => panic!("hello: {e}"),
+    }
+    s.set_read_timeout(Some(WAIT)).expect("timeout");
+    let mut answer = Vec::new();
+    let read = s.read_to_end(&mut answer);
+    let closed = match &read {
+        Ok(_) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+    };
+    assert!(
+        closed && answer.is_empty(),
+        "a connection the jar has no thread for is closed unanswered: {read:?}, {} bytes",
+        answer.len()
+    );
+}
+
+/// The jar closes a connection it has no thread for as it accepts it, so a
+/// client's hello can come after the close and fail: that is the closing, not
+/// a fault (issue #1494, where a loaded run failed with `hello: BrokenPipe`).
+/// Here the hello waits until the jar has closed the connection.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_connection_closed_before_its_hello_is_closed_unanswered() {
+    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut owner = jar.connect(Role::Owner);
+    {
+        let _refused = NoThreads::on(&jar);
+        let mut s = UnixStream::connect(&jar.socket).expect("connect");
+        s.set_read_timeout(Some(WAIT)).expect("timeout");
+        let end = s.read(&mut [0; 1]);
+        assert!(
+            matches!(end, Ok(0)),
+            "the jar closes a connection it has no thread for: {end:?}"
+        );
+        assert_closed_unanswered(&mut s);
+    }
+    owner.send(&Msg::Ping { n: 8 }).expect("ping");
+    recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 8 }));
+}
+
+/// A connection that arrives while the jar can't have a thread for it is
 /// closed unanswered, and the jar serves on: the acceptor used to panic,
 /// ending the jar and its program.
 #[cfg(target_os = "linux")]
@@ -67,19 +119,7 @@ fn a_connection_the_jar_has_no_thread_for_is_closed_and_the_jar_serves_on() {
     {
         let _refused = NoThreads::on(&jar);
         let mut s = UnixStream::connect(&jar.socket).expect("connect");
-        s.write_all(&LOOKUP_HELLO).expect("hello");
-        s.set_read_timeout(Some(WAIT)).expect("timeout");
-        let mut answer = Vec::new();
-        let read = s.read_to_end(&mut answer);
-        let closed = match &read {
-            Ok(_) => true,
-            Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
-        };
-        assert!(
-            closed && answer.is_empty(),
-            "a connection the jar has no thread for is closed unanswered: {read:?}, {} bytes",
-            answer.len()
-        );
+        assert_closed_unanswered(&mut s);
     }
     let described = describe_within(&jar.socket);
     assert!(
