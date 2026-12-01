@@ -37,3 +37,47 @@ fn a_signal_sent_before_the_program_has_its_own_group_reaches_it() {
         "the program ended by the terminate: {exited:?}"
     );
 }
+
+/// Round 7 of slice J's refuter, a later note: an owner's signal never goes
+/// to a program that ended after the jar looked. `deliver_for` looked at the
+/// exit, then took the state's lock to send; an exit recorded between the
+/// two sent the signal to the reaped program's pid, which another process
+/// may have taken by then. The jar stands between the look and the lock
+/// (`signal-looked`) while the program ends; let go, the signal must be
+/// refused as for an ended program, and sent nowhere.
+#[test]
+fn a_signal_for_a_program_that_ended_meanwhile_goes_nowhere() {
+    use spyc_jar::proto::reason;
+    let marks = tempfile::tempdir().expect("tempdir");
+    let go = marks.path().join("go");
+    let program = format!(
+        "trap '' TERM; while [ ! -e {go} ]; do sleep 0.05; done; echo bye",
+        go = go.display()
+    );
+    let pause = Pause::new(&["signal-looked"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &sh(&program));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner.send(&Msg::Signal { signal: 2 }).expect("terminate");
+    let at = pause.reached("signal-looked");
+    std::fs::write(&go, "").expect("let the program end");
+    read_until(&mut owner, true, |s| {
+        s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
+    });
+    drop(at);
+    owner.send(&Msg::Ping { n: 1474 }).expect("ping");
+    let mut refused = false;
+    let until = Instant::now() + WAIT;
+    loop {
+        assert!(Instant::now() < until, "no pong");
+        match owner.recv(Duration::from_millis(200)).expect("recv") {
+            Some(Msg::Refused { reason: r, .. }) if r == reason::PROGRAM_EXITED => refused = true,
+            Some(Msg::Pong { n: 1474 }) => break,
+            _ => {}
+        }
+    }
+    assert!(
+        refused,
+        "a signal for a program that ended after the jar looked was sent, not refused"
+    );
+}
