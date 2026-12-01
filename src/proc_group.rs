@@ -257,10 +257,110 @@ fn group_pids(_pgid: u32) -> Vec<u32> {
     Vec::new()
 }
 
+/// Every process in session `sid`, as its leader's pid. A session read as 0
+/// (a kernel thread's, or one outside this pid namespace) is no session
+/// `sid` names.
+#[cfg(target_os = "macos")]
+fn session_pids(sid: u32) -> Vec<u32> {
+    use libproc::processes::{ProcFilter, pids_by_type};
+    let Ok(sid) = i32::try_from(sid) else {
+        return Vec::new();
+    };
+    pids_by_type(ProcFilter::All)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|pid| {
+            i32::try_from(*pid)
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+                .and_then(spyc_jar::process::session_of)
+                .is_some_and(|s| s != 0 && s == sid)
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn session_pids(sid: u32) -> Vec<u32> {
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| stat_session(*pid) == Some(sid))
+        .collect()
+}
+
+/// The session in `/proc/<pid>/stat`, counted as [`stat_group`] counts: the
+/// field after the group.
+#[cfg(target_os = "linux")]
+fn stat_session(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(3)?.parse().ok()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn session_pids(_sid: u32) -> Vec<u32> {
+    Vec::new()
+}
+
+/// What still runs of a program that led its own session and group, saved as
+/// `pid` started at `started` (#1582): every process in that session or
+/// group, the program too while it is the one saved. Nothing when the pid is
+/// another process's now (a later one, another user's, or one whose start
+/// can't be read): a session or group id isn't reused while a process of
+/// it lives, so once the program has gone its id still names what it left.
+pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
+    let gone = matches!(start_of(pid), Start::Gone);
+    if !gone && saved(pid, started) != Saved::Ours {
+        return Vec::new();
+    }
+    let mut left: Vec<u32> = group_pids(pid)
+        .into_iter()
+        .chain(session_pids(pid))
+        .filter(|p| *p != std::process::id())
+        .collect();
+    left.sort_unstable();
+    left.dedup();
+    left
+}
+
 #[cfg(test)]
 mod tests {
     use super::{alive, has_ancestor, members, own_start_secs, started_epoch_secs};
     use std::os::unix::process::CommandExt;
+
+    /// #1582: what still runs of a program that leads its own group is found
+    /// while it runs, never once its pid names a later process, and nothing
+    /// once it has gone.
+    #[test]
+    fn what_a_program_left_is_found_but_never_a_later_process_of_its_pid() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exec tail -f /dev/null"])
+            .process_group(0)
+            .spawn()
+            .expect("a child starts");
+        let pid = child.id();
+        let started = match super::start_of(pid) {
+            super::Start::At(t) => t,
+            other => panic!("premise: the child's start reads: {other:?}"),
+        };
+        assert_eq!(
+            super::left_of(pid, started),
+            vec![pid],
+            "the program itself"
+        );
+        assert!(
+            super::left_of(pid, started + super::START_SLACK_SECS + 1).is_empty(),
+            "a later process given the pid is no program's"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            super::left_of(pid, started).is_empty(),
+            "nothing once it has gone"
+        );
+    }
 
     /// #1352's premise: this user can read the start of any live process of
     /// theirs, a stopped one included, so a pid whose start can't be read is
