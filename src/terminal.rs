@@ -141,7 +141,52 @@ impl crossterm::Command for DisableWheelReporting {
 /// things that change this state run outside `App` and cannot reach its fields:
 /// [`restore_terminal`] and the **panic hook**, which restores the terminal when
 /// a panic on the UI thread ends the TUI ([`panic_ends_the_tui`]).
+///
+/// Every reader and writer runs on the UI thread: the writers take the `Tui`
+/// the UI thread owns, the panic hook writes only for a panic on that thread,
+/// and the readers are `App`'s. So a test build gives each thread its own
+/// (libtest runs each test on a thread of its own), and one test driving the
+/// loop can't turn another's capture off (#1460). Reached only through
+/// [`record_mouse_capture`] and [`mouse_capture_is_on`], which a debug build
+/// checks are called from one thread.
+#[cfg(not(test))]
 static MOUSE_CAPTURE_ON: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static MOUSE_CAPTURE_ON: AtomicBool = const { AtomicBool::new(false) };
+}
+
+/// Record whether the terminal is in mouse reporting.
+#[cfg(not(test))]
+fn record_mouse_capture(on: bool) {
+    on_the_flags_thread();
+    MOUSE_CAPTURE_ON.store(on, Ordering::Relaxed);
+}
+
+/// In a debug build, that the flag is reached from one thread only, the one
+/// that reached it first (the UI thread): the test build's per-thread flag
+/// rests on it, and a debug `spyc` the integration tests run fails on a
+/// reader or writer anywhere else. A release build checks nothing.
+#[cfg(not(test))]
+fn on_the_flags_thread() {
+    #[cfg(debug_assertions)]
+    {
+        static FIRST: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+        let here = std::thread::current().id();
+        assert_eq!(
+            *FIRST.get_or_init(|| here),
+            here,
+            "the mouse-capture flag reached off the thread that first reached it"
+        );
+    }
+}
+
+/// Record whether this test's terminal is in mouse reporting.
+#[cfg(test)]
+fn record_mouse_capture(on: bool) {
+    MOUSE_CAPTURE_ON.with(|c| c.store(on, Ordering::Relaxed));
+}
 
 /// Whether the real terminal replied to the kitty keyboard-enhancement query
 /// `setup_terminal` makes once at startup. Cached so `suspend_tui`/`resume_tui`
@@ -151,8 +196,16 @@ static KEYBOARD_ENHANCEMENT_SUPPORTED: AtomicBool = AtomicBool::new(false);
 
 /// Read the terminal's actual mouse-reporting state. The `settle_mouse_mode`
 /// reconcile compares this against what the user asked for.
+#[cfg(not(test))]
 pub fn mouse_capture_is_on() -> bool {
+    on_the_flags_thread();
     MOUSE_CAPTURE_ON.load(Ordering::Relaxed)
+}
+
+/// This test's terminal's mouse-reporting state.
+#[cfg(test)]
+pub fn mouse_capture_is_on() -> bool {
+    MOUSE_CAPTURE_ON.with(|c| c.load(Ordering::Relaxed))
 }
 
 /// Whether the terminal took the kitty keyboard flag at startup, so a
@@ -167,13 +220,16 @@ pub fn keyboard_enhancement_supported() -> bool {
 /// of which a test can drive (they need a real `Tui`).
 #[cfg(test)]
 pub fn set_mouse_capture_for_test(on: bool) {
-    MOUSE_CAPTURE_ON.store(on, Ordering::Relaxed);
+    record_mouse_capture(on);
 }
 
-/// Serialize the tests that drive [`MOUSE_CAPTURE_ON`].
+/// Serialize the tests that drive the mouse. [`MOUSE_CAPTURE_ON`] is each
+/// test's own in a test build; the terminal's other flags those tests reach
+/// (`KEYBOARD_ENHANCEMENT_SUPPORTED`, `KEY_EVENT_TYPES_ON`) are
+/// process-wide.
 ///
-/// It's process-global and `cargo test` runs tests on parallel threads, so
-/// without this they clobber each other's setup — an intermittent failure that
+/// `cargo test` runs tests on parallel threads, so without this they
+/// clobber each other's setup — an intermittent failure that
 /// depends on scheduling, which is the worst kind to chase (see the CI-only gix
 /// index-lock flake for the same lesson). Recovers from a poisoned lock so one
 /// failing test doesn't cascade into every other test in the group.
@@ -450,7 +506,7 @@ fn stash_restore() {
 /// mode again (`reattach`).
 pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
     use std::io::Write as _;
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     let out = terminal.backend_mut();
     out.write_all(terminal_restore_seq().as_bytes())?;
@@ -512,7 +568,7 @@ fn crossterm_tty() -> io::Result<std::os::fd::OwnedFd> {
 pub fn continued(terminal: &mut Tui) -> Result<()> {
     disable_raw_mode()?;
     enable_raw_mode()?;
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     let _ = execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags);
     execute!(
@@ -543,7 +599,7 @@ pub fn continued(terminal: &mut Tui) -> Result<()> {
 /// both probes read the terminal's replies. The image protocol it found is
 /// returned, `None` when its probe couldn't be written.
 pub fn reattach(terminal: &mut Tui) -> Result<Option<ratatui_image::picker::Picker>> {
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     enable_raw_mode()?;
     execute!(
@@ -575,7 +631,7 @@ pub fn restore_terminal(terminal: &mut Tui) -> Result<()> {
     let out = terminal.backend_mut();
     out.write_all(terminal_restore_seq().as_bytes())?;
     out.flush()?;
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     terminal.show_cursor()?;
     Ok(())
@@ -609,7 +665,7 @@ pub fn restore_on_panic() {
     let _ = out.write_all(terminal_restore_seq().as_bytes());
     let _ = out.flush();
     // The flags follow the terminal, as `restore_terminal`'s do.
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
 }
 
@@ -631,7 +687,7 @@ pub fn set_mouse_capture(terminal: &mut Tui, capture: bool) -> Result<()> {
     // Record only on success: a failed write leaves the terminal in its previous
     // mode, and claiming otherwise is what makes the reconcile go quiet on a
     // state it never reached.
-    MOUSE_CAPTURE_ON.store(capture, Ordering::Relaxed);
+    record_mouse_capture(capture);
     Ok(())
 }
 
@@ -705,7 +761,7 @@ pub fn suspend_tui(terminal: &mut Tui) -> Result<()> {
     )?;
     // The child owns the mouse now. Clearing this is what makes
     // `settle_mouse_mode` reclaim it on the next iteration after we resume.
-    MOUSE_CAPTURE_ON.store(false, Ordering::Relaxed);
+    record_mouse_capture(false);
     terminal.show_cursor()?;
     Ok(())
 }
@@ -1344,6 +1400,223 @@ mod panic_tests {
         assert!(
             !on_a_worker,
             "a worker's panic must leave the terminal alone"
+        );
+    }
+}
+
+#[cfg(test)]
+mod capture_per_test_tests {
+    use super::{mouse_capture_is_on, set_mouse_capture_for_test};
+
+    /// A test's mouse-capture state is its own. libtest runs tests on parallel
+    /// threads, and one that drives the loop records the state its own test
+    /// terminal took, while spyc drops another test's mouse events whenever
+    /// capture reads off (#1460: the HUD double-click test, its capture turned
+    /// off by a test that ran the loop without the lock).
+    #[test]
+    fn another_tests_mouse_capture_never_reaches_this_one() {
+        let _lock = crate::mouse_test_lock();
+        set_mouse_capture_for_test(true);
+        std::thread::spawn(|| set_mouse_capture_for_test(false))
+            .join()
+            .unwrap();
+        let seen = mouse_capture_is_on();
+        set_mouse_capture_for_test(false);
+        assert!(seen, "another test's terminal state reached this one");
+    }
+
+    /// Where `MOUSE_CAPTURE_ON` is named in `src`, the file `path`: the
+    /// function each use is in (a method as `a method, name`), `its
+    /// definition` for the `static` and the `thread_local!` that declare it,
+    /// or `outside any function`. A use inside a macro's tokens counts.
+    fn capture_flag_uses(path: &str, src: &str) -> Vec<String> {
+        use syn::visit::Visit;
+        const NAME: &str = "MOUSE_CAPTURE_ON";
+        struct Uses {
+            path: String,
+            within: Option<String>,
+            found: Vec<String>,
+        }
+        impl Uses {
+            fn note(&mut self, what: Option<&str>) {
+                let at = what
+                    .map(str::to_string)
+                    .or_else(|| self.within.clone())
+                    .unwrap_or_else(|| "outside any function".into());
+                self.found.push(format!("{}: {at}", self.path));
+            }
+            fn tokens(&mut self, tokens: proc_macro2::TokenStream, what: Option<&str>) {
+                for token in tokens {
+                    match token {
+                        proc_macro2::TokenTree::Ident(i) if i == NAME => self.note(what),
+                        proc_macro2::TokenTree::Group(g) => self.tokens(g.stream(), what),
+                        _ => {}
+                    }
+                }
+            }
+            fn inside(&mut self, name: String, visit: impl FnOnce(&mut Self)) {
+                let outer = self.within.replace(name);
+                visit(self);
+                self.within = outer;
+            }
+        }
+        impl<'a> Visit<'a> for Uses {
+            fn visit_item_fn(&mut self, f: &'a syn::ItemFn) {
+                self.inside(f.sig.ident.to_string(), |s| syn::visit::visit_item_fn(s, f));
+            }
+            fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) {
+                self.inside(format!("a method, {}", f.sig.ident), |s| {
+                    syn::visit::visit_impl_item_fn(s, f);
+                });
+            }
+            fn visit_trait_item_fn(&mut self, f: &'a syn::TraitItemFn) {
+                self.inside(format!("a method, {}", f.sig.ident), |s| {
+                    syn::visit::visit_trait_item_fn(s, f);
+                });
+            }
+            fn visit_item_static(&mut self, s: &'a syn::ItemStatic) {
+                if s.ident == NAME && self.within.is_none() {
+                    self.note(Some("its definition"));
+                    self.visit_expr(&s.expr);
+                } else {
+                    syn::visit::visit_item_static(self, s);
+                }
+            }
+            fn visit_macro(&mut self, m: &'a syn::Macro) {
+                let defines = m.path.is_ident("thread_local") && self.within.is_none();
+                self.tokens(m.tokens.clone(), defines.then_some("its definition"));
+            }
+            fn visit_ident(&mut self, i: &'a proc_macro2::Ident) {
+                if i == NAME {
+                    self.note(None);
+                }
+            }
+        }
+        let file = syn::parse_file(src).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let mut uses = Uses {
+            path: path.to_string(),
+            within: None,
+            found: Vec::new(),
+        };
+        uses.visit_file(&file);
+        uses.found
+    }
+
+    /// The guard's reading: each way to reach the flag is found where it is,
+    /// the refuter's three among them (#1460, R3-1).
+    #[test]
+    fn every_reach_of_the_capture_flag_is_found() {
+        for (path, src, want) in [
+            (
+                "src/terminal.rs",
+                "fn f() { MOUSE_CAPTURE_ON.store(true, Ordering::SeqCst); }",
+                "src/terminal.rs: f",
+            ),
+            (
+                "src/terminal.rs",
+                "impl Command for HideMousePointer { fn write_ansi(&self) { \
+                 MOUSE_CAPTURE_ON.store(false, Ordering::SeqCst); } }",
+                "src/terminal.rs: a method, write_ansi",
+            ),
+            (
+                "src/terminal.rs",
+                "fn keyboard_enhancement_supported() -> bool { \
+                 debug_assert!(MOUSE_CAPTURE_ON.load(Ordering::SeqCst) || true); true }",
+                "src/terminal.rs: keyboard_enhancement_supported",
+            ),
+            (
+                "src/terminal/image_probe.rs",
+                "fn f() { super::MOUSE_CAPTURE_ON.store(true, Ordering::SeqCst); }",
+                "src/terminal/image_probe.rs: f",
+            ),
+            (
+                "src/terminal.rs",
+                "static PEEK: fn() -> bool = || MOUSE_CAPTURE_ON.load(Ordering::SeqCst);",
+                "src/terminal.rs: outside any function",
+            ),
+            (
+                "src/terminal.rs",
+                "static MOUSE_CAPTURE_ON: AtomicBool = AtomicBool::new(false);",
+                "src/terminal.rs: its definition",
+            ),
+            (
+                "src/terminal.rs",
+                "thread_local! { static MOUSE_CAPTURE_ON: AtomicBool = const { AtomicBool::new(false) }; }",
+                "src/terminal.rs: its definition",
+            ),
+        ] {
+            assert_eq!(
+                capture_flag_uses(path, src),
+                vec![want.to_string()],
+                "{src}"
+            );
+        }
+    }
+
+    /// Every access of the capture flag goes through its two helpers, which
+    /// give each test its own; one direct access would make it process-wide in
+    /// tests again (#1460). The static is private to terminal.rs, but its child
+    /// modules reach it too, so every file under `src` that names it is read.
+    /// Fails closed: it must read the code, find the two definitions, and find
+    /// both helpers' accesses.
+    #[test]
+    fn the_capture_flag_is_reached_only_through_its_helpers() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut dirs = vec![root.join("src")];
+        let (mut scanned, mut found) = (0, Vec::new());
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|x| x != "rs") {
+                    continue;
+                }
+                scanned += 1;
+                let text = std::fs::read_to_string(&path).unwrap();
+                if text.contains("MOUSE_CAPTURE_ON") {
+                    let rel = path.strip_prefix(root).unwrap().display().to_string();
+                    found.extend(capture_flag_uses(&rel, &text));
+                }
+            }
+        }
+        assert!(
+            scanned > 100,
+            "premise: the scan reads the code ({scanned} files)"
+        );
+        let named = |what: &str| {
+            found
+                .iter()
+                .filter(|f| *f == &format!("src/terminal.rs: {what}"))
+                .count()
+        };
+        assert_eq!(
+            named("its definition"),
+            2,
+            "the static and the thread_local!: {found:?}"
+        );
+        for helper in ["record_mouse_capture", "mouse_capture_is_on"] {
+            assert!(
+                named(helper) > 0,
+                "premise: the scan finds {helper}'s access: {found:?}"
+            );
+        }
+        let elsewhere: Vec<_> = found
+            .iter()
+            .filter(|f| {
+                !matches!(
+                    f.as_str(),
+                    "src/terminal.rs: its definition"
+                        | "src/terminal.rs: record_mouse_capture"
+                        | "src/terminal.rs: mouse_capture_is_on"
+                )
+            })
+            .collect();
+        assert!(
+            elsewhere.is_empty(),
+            "MOUSE_CAPTURE_ON reached outside its helpers: {elsewhere:?}"
         );
     }
 }
