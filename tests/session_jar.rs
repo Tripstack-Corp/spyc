@@ -205,6 +205,30 @@ impl Jar {
                 .is_some_and(|log| !log.contains(" 0 printed"))
         });
     }
+
+    /// What spyc has printed so far: the jar's log from its start to its head,
+    /// read as a reader.
+    fn log_text(&self) -> String {
+        let (mut client, welcome) =
+            Client::connect(&self.socket, Role::Reader, WAIT, TOKEN).unwrap();
+        let Msg::Welcome { head, .. } = welcome else {
+            panic!("expected a welcome, got {welcome:?}");
+        };
+        client.send(&Msg::Replay { from: 0 }).unwrap();
+        let mut seen = Vec::new();
+        let mut end = 0;
+        let mut patience = patience::Patience::new("the jar's log up to its head");
+        while end < head {
+            patience.tick(|| format!("read to {end} of {head}"));
+            if let Some(Msg::Output { offset, bytes }) =
+                client.recv(Duration::from_millis(200)).unwrap()
+            {
+                end = offset + bytes.len() as u64;
+                seen.extend(bytes);
+            }
+        }
+        String::from_utf8_lossy(&seen).into_owned()
+    }
 }
 
 impl Drop for Jar {
@@ -966,11 +990,34 @@ fn the_event_log_says_why_a_terminal_left() {
     });
 }
 
+/// Wait until a pane jar's spyc is ready for a terminal to attach.
+fn ready_to_attach(jar: &Jar, _dirs: &Dirs) {
+    jar.wait_for_spyc();
+}
+
+/// Issue #1563: a pane jar's spyc has drawn its first frame before a test's
+/// terminal attaches, so its setup (its probes, the keyboard push) went to the
+/// jar's log, not to that terminal. A plain spyc prints its alternate screen,
+/// then probes and waits for answers, then draws: printing anything isn't
+/// being ready.
+#[test]
+#[ignore = "red until #1563 and fix/pane-jar-spyc-drawn-1563"]
+fn a_pane_jars_spyc_has_drawn_before_a_terminal_attaches() {
+    let dirs = Dirs::new();
+    let jar = Jar::start(&dirs, dirs.runtime.join("spyc/jars/0123456789abcdef.sock"));
+    ready_to_attach(&jar, &dirs);
+    let printed = jar.log_text();
+    assert!(
+        printed.contains(&dirs.mark()),
+        "a terminal would attach before spyc drew: {printed:?}"
+    );
+}
+
 #[test]
 fn a_spyc_in_a_panes_jar_takes_it_for_a_panes_not_its_own() {
     let dirs = Dirs::new();
     let jar = Jar::start(&dirs, dirs.runtime.join("spyc/jars/0123456789abcdef.sock"));
-    jar.wait_for_spyc();
+    ready_to_attach(&jar, &dirs);
 
     let terminal = Terminal::attach(&jar, (30, 100), KITTY);
     // A plain spyc redraws for the new size, setting nothing up again.
