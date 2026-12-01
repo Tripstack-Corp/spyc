@@ -347,12 +347,17 @@ pub(super) enum Sent {
 /// lock, which no file-system read is made under (review finding B8).
 pub(super) fn deliver_for(shared: &Shared, id: u64, signal: i32) -> Sent {
     let exited = shared.lock().exit.is_some();
+    // Looked at the exit, the state's lock not yet taken again.
+    crate::pause::at("signal-looked");
     let left = exited.then(|| leftover_groups(shared));
     let st = shared.lock();
     if st.owner != Some(id) {
         return Sent::NotOwner;
     }
     let sent = match left {
+        // The program ended after the look: what it left wasn't read, and its
+        // pid may be another process's by now, so nothing is sent.
+        None if st.exit.is_some() => Sent::NoneLeft,
         Some(groups) if st.exit.is_some() => match JarSignal::from_wire(signal).map(as_signal) {
             Some(sig) if !groups.is_empty() => {
                 for group in &groups {
