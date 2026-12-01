@@ -38,6 +38,8 @@ impl Shared {
     /// Queue `bytes` from connection `id` for the program. False when the
     /// program has left more than [`INBOX_CAP`] unread.
     pub(crate) fn queue_input(&self, id: u64, bytes: &[u8]) -> bool {
+        // An owner's input, not yet in the inbox.
+        crate::pause::at("input-queues");
         let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
         if inbox.bytes.len() > INBOX_CAP {
             return false;

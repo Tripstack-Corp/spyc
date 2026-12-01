@@ -881,3 +881,44 @@ fn a_new_image_resumes_past_a_stopped_holder() {
         "a stopped holder",
     );
 }
+
+/// An upgrade asked as the owner types goes ahead, and the program gets what
+/// was typed. Input that reached the jar as it parked was left in its inbox,
+/// unwritten, and the upgrade was refused as busy though the program reads:
+/// a loaded CI run refused every upgrade
+/// `sequences::no_sequence_lets_a_reader_type` asked so (run 46634333859).
+/// The owner's line is held (`input-queues`) until the jar has begun to park
+/// (`upgrade-rang`), so it reaches the inbox after the input's writer has
+/// parked.
+#[test]
+#[ignore = "red until an upgrade writes what the program takes before it refuses"]
+fn input_typed_as_the_jar_parks_reaches_the_program_and_the_upgrade_goes_ahead() {
+    let pause = Pause::new(&["input-queues", "upgrade-rang"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &sh("exec cat"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner
+        .send(&Msg::Input {
+            bytes: b"typed-as-it-parks\n".to_vec(),
+        })
+        .expect("input");
+    let acts = pause.reached("input-queues");
+    let mut asker = jar.connect(Role::Reader);
+    let next = next_binary(jar.dir.path());
+    asker
+        .send(&Msg::Upgrade {
+            binary: next.display().to_string(),
+        })
+        .expect("upgrade");
+    let rang = pause.reached_within("upgrade-rang", UPGRADE_AT_MOST);
+    drop(acts);
+    drop(rang);
+    let answer = recv_matching_within(&mut asker, UPGRADE_AT_MOST, |m| {
+        matches!(m, Msg::Upgraded { .. } | Msg::Refused { .. })
+    });
+    assert!(
+        matches!(answer, Msg::Upgraded { .. }),
+        "an upgrade asked as the owner typed goes ahead: {answer:?}"
+    );
+    read_until(&mut owner, true, |s| s.contains("typed-as-it-parks"));
+}
