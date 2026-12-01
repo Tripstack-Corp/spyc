@@ -16,11 +16,18 @@ fn a_signal_sent_before_the_program_has_its_own_group_reaches_it() {
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     owner.send(&Msg::Signal { signal: 2 }).expect("terminate");
     owner.send(&Msg::Ping { n: 1343 }).expect("ping");
-    recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 1343 }));
-    drop(at);
-    let seen = read_until(&mut owner, true, |s| {
-        s.contains("started") || s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
+    // The program's end may come before the pong: what comes first is kept,
+    // not passed over.
+    let exited = |s: &Seen| s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }));
+    let first = read_until(&mut owner, true, |s| {
+        s.frames.contains(&Msg::Pong { n: 1343 })
     });
+    drop(at);
+    let seen = if exited(&first) {
+        first
+    } else {
+        read_until(&mut owner, true, |s| s.contains("started") || exited(s))
+    };
     assert!(
         !seen.contains("started"),
         "the program started after a terminate sent before it had its own group: the signal was lost"
