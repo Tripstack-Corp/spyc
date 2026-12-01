@@ -10,6 +10,10 @@
 //!   name for it, its argv and its start time.
 //!
 //! Empty on any failure (the group is gone, permission denied).
+//!
+//! [`left_of`] finds what a lost jar's program left running (#1582) by its
+//! session and group: a descendant that called `setsid` to leave both isn't
+//! found, so a restart can start beside it.
 
 /// One process in a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
