@@ -80,3 +80,65 @@ fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() 
         assert!(alive(first), "the program that outlived its jar was ended");
     });
 }
+
+/// #1582 at `spyc -r` (the refuter's probe): spyc crashed, then the tab's jar
+/// was killed while its program, ignoring the hangup, ran on. The restore
+/// starts no second copy: the tab stays `[detached]`, naming what still runs.
+#[test]
+#[ignore = "red until #1582 (restore): train/slice-p"]
+fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
+    let dir = short_dir();
+    let _ended = Starts(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = format!(
+            "sh -c 'trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null'",
+            dir.path().join("pid").display()
+        );
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        land(&mut app);
+        eventually("its program started", || !starts(dir.path()).is_empty());
+        let first = starts(dir.path())[0];
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let mut saved = app.build_manifest();
+        saved.pid = None;
+        saved.process_started = None;
+        crate::state::sessions::save_session(&saved).unwrap();
+        // spyc crashes, its tab's connection with it; then the jar is killed.
+        let gone = app.runtime.project_mut().pane_tabs.take().unwrap();
+        gone.active().host.sever_jar();
+        drop(gone);
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(jar).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        eventually("the jar has gone", || !alive(jar));
+        assert!(alive(first), "premise: its program outlived its jar");
+        let newest = crate::state::sessions::load_manifests()
+            .into_iter()
+            .max_by_key(|m| m.epoch_secs)
+            .expect("premise: the saved session");
+        app.restore_session(&newest);
+        let first_text = first.to_string();
+        eventually(
+            "a second copy started, or the tab named what still runs",
+            || {
+                app.apply_pane_starts();
+                app.drain_pane_output();
+                let shown = tabs(&mut app)
+                    .active()
+                    .with_screen(crate::pane::engine::TerminalScreen::contents);
+                starts(dir.path()).len() > 1 || shown.contains(&first_text)
+            },
+        );
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "its program runs twice after spyc -r"
+        );
+        assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
+        assert!(alive(first), "the program that outlived its jar was ended");
+    });
+}
