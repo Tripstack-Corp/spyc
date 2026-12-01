@@ -67,8 +67,24 @@ pub(super) fn terminal_and_foreground() -> (crate::Tui, ForegroundExec) {
 }
 
 /// Run `fx` as the loop does, then drain what the workers land until `done`,
-/// for five seconds at most. Whether `done` came true.
+/// through [`crate::patience`]: a clock never decides that it won't. Always
+/// true once it returns, so a caller's `assert!` reads as before.
 fn land(app: &mut App, fx: Vec<Effect>, done: impl Fn(&App) -> bool) -> bool {
+    let (mut terminal, fg) = terminal_and_foreground();
+    app.run_effects(fx, &mut terminal, &fg);
+    let mut ctx = RunCtx::for_test();
+    let mut patience = crate::patience::Patience::new("the workers' results to land");
+    while !done(app) {
+        patience.tick(String::new);
+        app.drain_landed_work(&mut ctx, &mut terminal, &fg);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+/// [`land`], for five seconds at most: whether `done` came true. Only for a
+/// test that wants `done` never to come, which a clock can't show (#1564).
+fn land_within_5s(app: &mut App, fx: Vec<Effect>, done: impl Fn(&App) -> bool) -> bool {
     let (mut terminal, fg) = terminal_and_foreground();
     app.run_effects(fx, &mut terminal, &fg);
     let mut ctx = RunCtx::for_test();
@@ -445,7 +461,7 @@ fn a_read_that_lands_after_another_menu_opened_is_dropped() {
         let entry_menu = |app: &App| menu_title(app).is_some_and(|t| t.starts_with("notes.txt"));
         assert!(entry_menu(&app), "premise: {:?}", menu_title(&app));
 
-        let replaced = land(&mut app, fx, |app| !entry_menu(app));
+        let replaced = land_within_5s(&mut app, fx, |app| !entry_menu(app));
 
         assert!(!replaced, "the read replaced it: {:?}", menu_title(&app));
     });

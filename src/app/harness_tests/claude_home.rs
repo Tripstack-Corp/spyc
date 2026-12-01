@@ -13,7 +13,7 @@ use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use serde_json::json;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The conversation the tab runs, filed under the home its hook reports.
 const SID: &str = "c1a0de00-0000-4000-8000-0000000000b0";
@@ -115,7 +115,7 @@ fn hook_reports(app: &mut App, args: serde_json::Value) {
 fn scrollback(app: &mut App) -> String {
     app.close_pane_scroll_pager();
     app.apply(&Action::PaneScrollEnter).unwrap();
-    let end = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new("the transcript to land");
     loop {
         app.drain_pager_stream();
         match app.view.project().scroll_pager.as_ref() {
@@ -130,7 +130,7 @@ fn scrollback(app: &mut App) -> String {
             None => return app.flash_text().unwrap_or_default().to_string(),
             Some(_) => {}
         }
-        assert!(Instant::now() < end, "the transcript never landed");
+        patience.tick(|| "the transcript never landed".to_string());
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -168,7 +168,8 @@ pub(super) fn tick(app: &mut App, ctx: &mut RunCtx) {
 /// under `home`.
 fn wait_hud_reads(app: &mut App, home: &Path) {
     let mut ctx = RunCtx::for_test();
-    let end = Instant::now() + Duration::from_secs(10);
+    let mut patience =
+        crate::patience::Patience::new(format!("the HUD to read {}", home.display()));
     loop {
         tick(app, &mut ctx);
         let bound = match &app.state.active_project().pane.agent_hud.binding {
@@ -181,11 +182,7 @@ fn wait_hud_reads(app: &mut App, home: &Path) {
         if bound.as_deref() == Some(home) && read == Some(Availability::Available) {
             return;
         }
-        assert!(
-            Instant::now() < end,
-            "the HUD bound {bound:?} ({read:?}), not {}",
-            home.display()
-        );
+        patience.tick(|| format!("the HUD bound {bound:?} ({read:?}), not {}", home.display()));
         std::thread::sleep(Duration::from_millis(10));
     }
 }

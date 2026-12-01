@@ -691,12 +691,11 @@ fn a_captured_dot_slash_percent_runs_the_selected_script() {
         app.state.rebuild_rows();
         app.run_captured_shell("./%", "./%");
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in a_captured_dot_slash_percent_runs_the_selected_script",
+        );
         while !marker.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "./% never ran the script"
-            );
+            patience.tick(|| "./% never ran the script".to_string());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     });

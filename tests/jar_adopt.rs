@@ -2506,12 +2506,11 @@ fn a_flash_is_in_the_sessions_event_log_and_outlives_spyc() {
     });
     first.type_keys(b":whoami\r");
     let mut seen = String::new();
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in a_flash_is_in_the_sessions_event_log_and_outlives_spyc",
+    );
     while !seen.contains('@') {
-        assert!(
-            Instant::now() < until,
-            "`-f` never printed the new flash: {seen}"
-        );
+        patience.tick(|| format!("`-f` never printed the new flash: {seen}"));
         if let Ok(chunk) = more.recv_timeout(Duration::from_millis(100)) {
             seen.push_str(&chunk);
         }

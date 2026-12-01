@@ -65,16 +65,15 @@ fn a_lua_request_landing_while_the_sessions_jar_starts_is_dropped() {
         crate::state::with_config_root(&config, || app.apply_lua_binding("narrow"));
         // `^d`'s handover under way: its session jar starting.
         app.runtime.handover_starting = true;
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in a_lua_request_landing_while_the_sessions_jar_starts_is_dropped",
+        );
         let effects = loop {
             let (landed, effects) = app.handle_lua_done();
             if landed {
                 break effects;
             }
-            assert!(
-                std::time::Instant::now() < until,
-                "the script never finished"
-            );
+            patience.tick(|| "the script never finished".to_string());
             let _ = rx.recv_timeout(std::time::Duration::from_millis(50));
         };
         assert!(effects.is_empty(), "the script's request ran: {effects:?}");
