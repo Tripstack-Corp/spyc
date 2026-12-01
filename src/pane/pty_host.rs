@@ -144,7 +144,7 @@ pub struct PtyHost {
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
     /// That jar as a process, and whether it couldn't be reached (R4-1).
-    jar_facts: super::jar::JarFacts,
+    pub jar_facts: super::jar::JarFacts,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
     adopted: bool,
@@ -300,11 +300,6 @@ impl PtyHost {
     /// detached tab).
     pub fn jar_socket(&self) -> Option<&Path> {
         self.jar_socket.as_deref()
-    }
-
-    /// What this spyc knows of that jar as a process (R4-1).
-    pub const fn jar_facts(&self) -> super::jar::JarFacts {
-        self.jar_facts
     }
 
     /// The program's jar, to ask of it what takes a while (an upgrade) off the
@@ -888,6 +883,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         facts: super::jar::JarFacts {
             process: j.process,
             unreached: j.unreached,
+            program: j.program,
         },
     };
     Ok((Some(fields), (j.master, reader, input, j.child)))
