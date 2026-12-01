@@ -387,6 +387,28 @@ impl App {
         });
     }
 
+    /// Whether project `project`'s git view worker has answered, its answer
+    /// left for the next drain: what settles, for a test, that nothing more
+    /// will come of it in another project (#1564).
+    #[cfg(test)]
+    pub(crate) fn git_view_worker_answered(&mut self, project: super::state::ProjectId) -> bool {
+        self.in_project(project, |app| {
+            let Some(pending) = app.runtime.project_mut().pending_git_view.as_mut() else {
+                return false;
+            };
+            match pending.rx.try_recv() {
+                Ok(payload) => {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let _ = tx.send(payload);
+                    pending.rx = rx;
+                    true
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => true,
+            }
+        })
+    }
+
     /// Poll the active project's in-flight git-view (if any); another
     /// project's waits until that project is in view. On a non-empty model,
     /// mount the overlay now and render it; on an empty result, flash "no
