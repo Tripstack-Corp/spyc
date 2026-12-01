@@ -114,7 +114,6 @@ fn a_project_that_cant_be_saved_stays_where_it_is() {
 /// detach is refused before anything is saved. It used to read
 /// `XDG_RUNTIME_DIR`, and so failed this file's tests wherever that is long.
 #[test]
-#[ignore = "red until #1567 and fix/detach-sessions-dir-1567"]
 fn a_detach_names_its_session_for_the_sessions_directory_spyc_runs_with() {
     with_two(|app, [x, _], _, state| {
         app.runtime.sessions_dir = Some(PathBuf::from("/tmp").join("d".repeat(120)));
