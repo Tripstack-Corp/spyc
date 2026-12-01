@@ -85,7 +85,7 @@ impl App {
                 .flash_error(format!("can't detach {label}: {what}"));
             return;
         }
-        let name = match unused_session_name() {
+        let name = match unused_session_name(self.runtime.sessions_dir.as_deref()) {
             Ok(name) => name,
             Err(e) => {
                 self.state
@@ -342,7 +342,7 @@ impl App {
                 info.claim_owner.clone(),
             )
         };
-        let name = match unused_session_name() {
+        let name = match unused_session_name(self.runtime.sessions_dir.as_deref()) {
             Ok(name) => name,
             Err(e) => {
                 self.state
@@ -514,9 +514,20 @@ pub(super) struct Released {
 }
 
 impl App {
+    /// The sessions running in the directory spyc runs with
+    /// (`Runtime::sessions_dir`); none in the test harness, which has none, so
+    /// a test never reads the user's own (#1567).
+    fn running_sessions(&self) -> Vec<crate::pane::jar::attach::Running> {
+        self.runtime
+            .sessions_dir
+            .as_deref()
+            .map_or_default(crate::pane::jar::attach::running)
+    }
+
     /// `:attach`: the other sessions running, each with its projects.
     fn list_sessions(&mut self) {
-        let others: Vec<_> = crate::pane::jar::attach::running_here()
+        let others: Vec<_> = self
+            .running_sessions()
             .into_iter()
             .filter(|r| !self.is_this_session(r))
             .collect();
@@ -597,7 +608,8 @@ impl App {
     /// when it isn't.
     fn session_to_take(&mut self, name: &str, taking: Taking) -> Option<(String, PathBuf)> {
         let word = taking.word();
-        let session = crate::pane::jar::attach::running_here()
+        let session = self
+            .running_sessions()
             .into_iter()
             .find(|r| r.name == name || r.address == name);
         let own = self.state.session_name.as_deref() == Some(name)
@@ -878,22 +890,27 @@ fn release(socket: &std::path::Path) -> Result<u64, String> {
     crate::mcp::ask_release(pid, &token).map_err(|e| format!("{e:#}"))
 }
 
-/// A session name no running session and no saved one has, whose jar's
-/// socket can be bound; an error when none can.
-fn unused_session_name() -> anyhow::Result<String> {
-    let sessions = crate::pane::jar::place::this_users_sessions();
-    let name = unused_name();
-    crate::pane::jar::session::socket_in(&sessions, &name)?;
+/// A session name no running session in `sessions` and no saved one has,
+/// whose jar's socket there can be bound; an error when none can. `sessions`
+/// is the directory spyc runs with (`Runtime::sessions_dir`), never one read
+/// from the environment here: the test harness has none, and checks saved
+/// sessions alone (#1567).
+fn unused_session_name(sessions: Option<&std::path::Path>) -> anyhow::Result<String> {
+    let name = unused_name(sessions);
+    if let Some(sessions) = sessions {
+        crate::pane::jar::session::socket_in(sessions, &name)?;
+    }
     Ok(name)
 }
 
-/// A session name no running session and no saved one has.
-fn unused_name() -> String {
+/// A session name no running session in `sessions` and no saved one has.
+fn unused_name(sessions: Option<&std::path::Path>) -> String {
     let saved: HashSet<String> = crate::state::sessions::load_manifests()
         .into_iter()
         .map(|m| m.name)
         .collect();
-    let running: HashSet<String> = crate::pane::jar::attach::running_here()
+    let running: HashSet<String> = sessions
+        .map_or_default(crate::pane::jar::attach::running)
         .into_iter()
         .flat_map(|r| [r.name, r.address])
         .collect();
