@@ -624,6 +624,59 @@ mod tests {
         });
     }
 
+    /// Whether one watcher event of `kind` on the projects folder, which
+    /// exists, has spyc read its config again.
+    fn projects_dir_event_reloads(kind: notify::EventKind) -> bool {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, config, work) = (
+            tmp.path().join("home"),
+            tmp.path().join("config"),
+            tmp.path().join("work"),
+        );
+        for dir in [&home, &config.join("projects"), &work] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            crate::state::with_config_root(&config, || {
+                crate::config::with_home_root(&home, || {
+                    let mut app = App::test_app(work);
+                    assert!(app.state.flash.is_none(), "a flash before the event");
+                    let mut ctx = RunCtx::for_test();
+                    ctx.fs_pending
+                        .push(notify::Event::new(kind).add_path(config.join("projects")));
+                    app.ingest_fs_and_maybe_refresh(std::time::Instant::now(), &mut ctx);
+                    app.state
+                        .flash
+                        .as_ref()
+                        .is_some_and(|f| f.text.contains("reloaded"))
+                })
+            })
+        })
+    }
+
+    /// The projects folder appearing is read at once: a file written into it
+    /// before its watch began has no event of its own.
+    #[test]
+    fn the_projects_folder_appearing_reloads_config() {
+        assert!(projects_dir_event_reloads(notify::EventKind::Create(
+            notify::event::CreateKind::Folder
+        )));
+    }
+
+    /// An event on the projects folder that is not its arrival reads nothing:
+    /// macOS sends a rescan on every watched folder when it drops events under
+    /// load, and each one reloaded every open project.
+    #[test]
+    #[ignore = "red: any event on the projects folder reads it as just made and reloads"]
+    fn an_event_on_the_watched_projects_folder_does_not_reload_config() {
+        use notify::event::{MetadataKind, ModifyKind};
+        assert!(!projects_dir_event_reloads(notify::EventKind::Other));
+        assert!(!projects_dir_event_reloads(notify::EventKind::Modify(
+            ModifyKind::Metadata(MetadataKind::Any)
+        )));
+        assert!(!projects_dir_event_reloads(notify::EventKind::Any));
+    }
+
     #[test]
     fn capture_tick_off_when_idle() {
         let tmp = tempfile::tempdir().unwrap();
