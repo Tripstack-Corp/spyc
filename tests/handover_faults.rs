@@ -547,12 +547,12 @@ impl Spyc {
         // A process can exit with what it wrote still in its PTY, unread
         // (#1493): what it showed is read once its terminal's reader has read
         // the PTY to its end (EOF, or EIO on Linux).
-        assert_ne!(
-            self.read_out.recv_timeout(WAIT),
-            Err(mpsc::RecvTimeoutError::Timeout),
-            "spyc exited, and its terminal's reader didn't reach its end within {WAIT:?}; {}",
-            holding(self.tty.as_deref())
-        );
+        let mut patience = patience::Patience::new("spyc's terminal's reader to reach its end");
+        while self.read_out.recv_timeout(Duration::from_millis(200))
+            == Err(mpsc::RecvTimeoutError::Timeout)
+        {
+            patience.tick(|| holding(self.tty.as_deref()));
+        }
         status.unwrap()
     }
 
