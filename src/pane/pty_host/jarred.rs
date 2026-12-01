@@ -13,11 +13,6 @@ impl PtyHost {
         self.jar_socket.as_deref()
     }
 
-    /// What this spyc knows of that jar as a process (R4-1).
-    pub const fn jar_facts(&self) -> crate::pane::jar::JarFacts {
-        self.jar_facts
-    }
-
     /// The program's jar, to ask of it what takes a while (an upgrade) off the
     /// loop; `None` without one.
     pub fn jar_signals(&self) -> Option<crate::pane::jar::Signals> {
