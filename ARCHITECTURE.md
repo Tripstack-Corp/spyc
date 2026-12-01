@@ -1100,9 +1100,10 @@ accept it. spyc therefore counts a jar as its own only when the socket is in
 the sessions directory, `<runtime>/spyc/sessions/<ADDRESS>.sock`, and the
 jar accepts it as its program. The address is the name the session started
 as and never changes, since the jar holds its socket's path for its life;
-`:name` writes the name the session goes by beside it, `<ADDRESS>.name`,
-which `spyc attach` matches as well as the address and a spyc restarted in
-the jar reads back. Getting this wrong fails silently: a spyc in a
+`:name` keeps the name the session goes by under spyc's state,
+`session-names/<ADDRESS>`, not beside the socket, where macOS's `$TMPDIR`
+cleanup removes it after three days unread (#1572). `spyc attach` matches
+it as well as the address, and a spyc restarted in the jar reads it back. Getting this wrong fails silently: a spyc in a
 pane would set the pane's terminal up again whenever its spyc attached to that
 pane, and take the pane jar's name for its session's.
 

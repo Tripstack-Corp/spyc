@@ -123,14 +123,10 @@ fn a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for() {
     let at = pause.reached("program-start");
     // The owner pings, as spyc's does, so only a missing notice ends the wait.
     let mut seen = Seen::default();
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the owner to be told the program hasn't started");
     let mut n = 0;
     while !seen.contains("hasn't started") {
-        assert!(
-            Instant::now() < until,
-            "the owner wasn't told the program hasn't started: {:?}",
-            String::from_utf8_lossy(&seen.text)
-        );
+        patience.tick(|| format!("{:?}", String::from_utf8_lossy(&seen.text)));
         n += 1;
         owner.send(&Msg::Ping { n }).expect("ping");
         if let Some(m) = owner.recv(Duration::from_millis(500)).expect("recv") {

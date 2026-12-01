@@ -60,16 +60,12 @@ fn an_owner_that_pings_keeps_its_lease_while_it_stops_reading() {
         std::thread::sleep(deadline / 5);
     }
     let mut seen = Seen::default();
-    let mut heard = Instant::now();
+    let mut patience = Patience::new("more of the program's count");
     while counts(&seen).last().is_none_or(|n| *n < 50_000) {
-        assert!(
-            Instant::now() < heard + WAIT,
-            "nothing for {WAIT:?}; saw {} bytes",
-            seen.text.len()
-        );
+        patience.tick(|| format!("nothing new; saw {} bytes", seen.text.len()));
         let msg = rx.recv(Duration::from_millis(200));
         if matches!(msg, Ok(Some(_))) {
-            heard = Instant::now();
+            patience.heard();
         }
         let msg = msg.unwrap_or_else(|e| {
             panic!(

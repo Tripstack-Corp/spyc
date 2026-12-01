@@ -22,7 +22,7 @@ fn a_jar_never_binds_its_socket_again_in_a_directory_open_to_others() {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).expect("open it");
     std::fs::remove_file(&jar.socket).expect("delete the socket");
     let said = || std::fs::read_to_string(jar.stderr.path()).unwrap_or_default();
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the jar to say why it doesn't listen again");
     loop {
         assert!(
             !jar.socket.exists(),
@@ -31,11 +31,7 @@ fn a_jar_never_binds_its_socket_again_in_a_directory_open_to_others() {
         if said().contains("open to others") {
             break;
         }
-        assert!(
-            Instant::now() < until,
-            "the jar never said why it doesn't listen again: {:?}",
-            said()
-        );
+        patience.tick(|| format!("{:?}", said()));
         std::thread::sleep(Duration::from_millis(20));
     }
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("close it");

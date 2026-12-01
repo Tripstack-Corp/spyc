@@ -92,14 +92,15 @@ pub fn held_until(go: &std::path::Path) -> String {
 /// last one `seen` holds: the program runs and the jar serves it.
 pub fn count_on(owner: &mut Client, seen: &mut Seen, more: u64, what: &str) {
     let from = counts(seen).last().copied().unwrap_or(0);
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new(what);
     while counts(seen).last().is_none_or(|n| *n < from + more) {
-        assert!(
-            Instant::now() < until,
-            "{what}: the count stopped at {:?}, frames {:?}",
-            counts(seen).last(),
-            seen.frames
-        );
+        patience.tick(|| {
+            format!(
+                "the count stopped at {:?}, frames {:?}",
+                counts(seen).last(),
+                seen.frames
+            )
+        });
         if let Some(m) = owner.recv(Duration::from_millis(200)).expect("recv") {
             seen.take(m);
             if let Some(next) = seen.next_offset {
@@ -124,13 +125,14 @@ pub fn assert_program_survives(jar: &mut Jar, owner: Client, what: &str) {
         })
         .unwrap_or_else(|e| panic!("{what}: the jar is gone: {e}"));
     let mut seen = Seen::default();
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new(what);
     while !seen.contains("got=survived") {
-        assert!(
-            Instant::now() < until,
-            "{what}: the program didn't survive; tail {:?}",
-            String::from_utf8_lossy(&seen.text[seen.text.len().saturating_sub(120)..])
-        );
+        patience.tick(|| {
+            format!(
+                "the program's echo; tail {:?}",
+                String::from_utf8_lossy(&seen.text[seen.text.len().saturating_sub(120)..])
+            )
+        });
         match owner.recv(Duration::from_millis(200)) {
             Ok(Some(Msg::Output { offset, bytes })) => {
                 seen.text.extend(&bytes);
@@ -302,8 +304,8 @@ fn a_validator_past_its_deadline_is_ended_with_its_children() {
         .expect("a pid");
     let pid = rustix::process::Pid::from_raw(child).expect("a pid");
     let gone = || rustix::process::test_kill_process(pid).is_err();
-    let until = Instant::now() + Duration::from_secs(2);
-    while !gone() && Instant::now() < until {
+    let mut patience = Patience::new("the validator's child to go");
+    while !gone() && !patience.over() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let alive = !gone();
@@ -781,7 +783,7 @@ fn a_jar_no_owner_comes_for_ends_having_started_nothing() {
         &[],
         &sh(&format!("touch {}; exec cat", mark.display())),
     );
-    assert!(jar.ended_within(WAIT), "the jar waited on for an owner");
+    assert!(jar.ended(), "the jar waited on for an owner");
     assert!(!mark.exists(), "the program started with no owner");
     assert!(!jar.socket.exists(), "its socket was left behind");
 }

@@ -123,8 +123,8 @@ fn assert_held(h: &mut Held, what: &str) {
 /// The holder goes at once.
 fn assert_holder_gone(h: &Held, what: &str) {
     assert_failed(h, what);
-    let until = Instant::now() + Duration::from_secs(3);
-    while running(h.holder) && Instant::now() < until {
+    let mut patience = Patience::new("the holder to go");
+    while running(h.holder) && !patience.over() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(
@@ -213,10 +213,7 @@ fn a_held_jar_ends_with_its_program() {
     let mut h = held_by("error");
     assert_failed(&h, "held");
     std::fs::write(&h.stop, "").expect("stop the program");
-    assert!(
-        h.jar.ended_within(WAIT),
-        "the held jar outlived its program"
-    );
+    assert!(h.jar.ended(), "the held jar outlived its program");
     assert!(!h.jar.socket.exists(), "the held jar left its socket");
 }
 
@@ -230,10 +227,7 @@ fn a_held_jar_ends_its_program_once_nobody_is_connected() {
     let Held { mut jar, owner, .. } = h;
     let program = jar.program.expect("the program's pid");
     drop(owner);
-    assert!(
-        jar.ended_within(WAIT),
-        "the held jar outlived its last connection"
-    );
+    assert!(jar.ended(), "the held jar outlived its last connection");
     eventually("the program's end", || !running(program));
 }
 
@@ -287,10 +281,10 @@ fn a_held_jar_bound_again_keeps_one_acceptor() {
         let fields = describe_within(&socket).expect("a lookup at the socket bound again");
         assert!(!field(&fields, "held").is_empty(), "{fields:?}");
     }
-    let until = Instant::now() + WAIT;
+    let mut patience = Patience::new("the held jar's descriptors to close");
     // At most as many as before: a lookup's descriptor the jar was still
     // closing as `before` was read may have been counted then.
-    while open_fds(pid) > before && Instant::now() < until {
+    while open_fds(pid) > before && !patience.over() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let after = open_fds(pid);

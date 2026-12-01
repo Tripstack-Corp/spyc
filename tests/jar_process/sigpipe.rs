@@ -107,7 +107,16 @@ fn a_validator_gone_mid_blob_does_not_end_a_jar_whose_exec_failed() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_tracer_takes_a_thread_it_already_traces() {
-    let jar = Jar::start(&[], &sh("cat"));
+    // The start watch outlives the test (a debug build's bound on it), so
+    // no thread ends between the two looks.
+    let jar = Jar::start_env(
+        &[("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("600000"))],
+        &[],
+        &sh("cat"),
+    );
+    // Traced once it answers: a jar answers only from its accept loop, which
+    // runs once every thread of its has started (#1491).
+    describe_within(&jar.socket).expect("the jar answers");
     let pid = jar.process.id();
     // Tracing ends with the thread that traces.
     let traced = std::thread::spawn(move || {
@@ -140,10 +149,7 @@ fn a_holder_gone_before_its_handshake_does_not_end_a_jar_whose_exec_failed() {
     let pid = jar.process.id();
     let (ready, traced) = std::sync::mpsc::channel();
     let tracer = std::thread::spawn(move || trace::hold_back_the_holder(pid, &ready));
-    traced
-        .recv_timeout(WAIT)
-        .expect("the jar traced")
-        .expect("tracing the jar");
+    received(&traced, "the jar to be traced").expect("tracing the jar");
     owner
         .send(&Msg::Upgrade {
             binary: quick.display().to_string(),
@@ -174,14 +180,13 @@ fn a_holder_gone_before_its_handshake_does_not_end_a_jar_whose_exec_failed() {
 #[cfg(target_os = "linux")]
 mod trace {
     use std::collections::BTreeSet;
-    use std::time::Instant;
 
     use nix::errno::Errno;
     use nix::sys::ptrace::{self, Event, Options};
     use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
     use nix::unistd::Pid;
 
-    use super::WAIT;
+    use super::Patience;
 
     /// Trace every thread of jar `jar`, say so on `ready`, and let the jar
     /// run until it starts its third process from now: an upgrade's first
@@ -201,8 +206,8 @@ mod trace {
         let mut threads = traced?;
         let mut children = BTreeSet::new();
         let mut started = 0;
-        let until = Instant::now() + WAIT;
-        while Instant::now() < until {
+        let mut patience = Patience::new("the jar's upgrade to start its holder");
+        while !patience.over() {
             let mut quiet = true;
             let mut all = threads.clone();
             all.extend(children.iter().copied());
@@ -342,20 +347,20 @@ mod trace {
     /// Let child `child`, traced from its start and stopped there, run on
     /// untraced, and wait until it has gone.
     fn let_go_until_gone(child: Pid) -> Result<(), String> {
-        let until = Instant::now() + WAIT;
+        let mut patience = Patience::new("the holder to stop at its start, then go");
         loop {
             match waitpid(child, Some(WaitPidFlag::WNOHANG | WaitPidFlag::__WALL)) {
                 Ok(WaitStatus::StillAlive) => {}
                 Ok(_) => break,
                 Err(e) => return Err(format!("the holder's first stop: {e}")),
             }
-            if Instant::now() >= until {
+            if patience.over() {
                 return Err("the holder never stopped at its start".into());
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         ptrace::detach(child, None).map_err(|e| format!("let the holder go: {e}"))?;
-        while Instant::now() < until {
+        while !patience.over() {
             let state = std::fs::read_to_string(format!("/proc/{child}/stat")).unwrap_or_default();
             // A zombie or nothing: its descriptors are closed either way.
             let after_name = state.rsplit_once(')').map_or("", |(_, rest)| rest);
