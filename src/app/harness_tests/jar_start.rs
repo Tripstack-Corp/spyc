@@ -20,16 +20,9 @@ pub(super) fn short_dir() -> crate::pane::jar::test_dir::TestDir {
     crate::pane::jar::test_dir::TestDir::new("js")
 }
 
-/// The `spyc-jar` this build made.
+/// The `spyc-jar` this build made ([`crate::pane::jar::test_dir::built_jar`]).
 pub(super) fn built_jar() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    crate::pane::jar::warmed(
-        exe.ancestors()
-            .skip(1)
-            .map(|d| d.join("spyc-jar"))
-            .find(|j| j.is_file())
-            .expect("a built spyc-jar: make test builds it"),
-    )
+    crate::pane::jar::test_dir::built_jar()
 }
 
 /// An executable shell script at `dir/name`.

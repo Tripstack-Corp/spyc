@@ -214,7 +214,7 @@ fn copy_hashing(from: &mut impl Read, to: &mut impl Write) -> anyhow::Result<Str
 const BUILD_INFO_MAX: u64 = 4096;
 
 /// What `binary build-info` says it is: its commit and build time.
-fn build_info(binary: &Path) -> anyhow::Result<(String, String)> {
+pub(super) fn build_info(binary: &Path) -> anyhow::Result<(String, String)> {
     // A file, never a pipe: a pipe's end could wait on a child another
     // thread spawned (`crate::child_io`).
     let (mut said, theirs) = crate::child_io::output().context("a file for build-info")?;

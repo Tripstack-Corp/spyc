@@ -6,6 +6,89 @@
 
 use std::path::{Path, PathBuf};
 
+/// The `spyc-jar` this build made, in the profile's directory, which holds
+/// the test binary at some depth.
+pub fn built_jar() -> PathBuf {
+    let exe = std::env::current_exe().expect("the test binary's path");
+    let found = exe
+        .ancestors()
+        .skip(1)
+        .map(|d| d.join("spyc-jar"))
+        .find(|j| j.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "no spyc-jar above {}: `cargo build --bin spyc-jar` (make test builds it)",
+                exe.display()
+            )
+        });
+    super::warmed(this_builds(found).unwrap_or_else(|why| panic!("{why}")))
+}
+
+/// `binary`, when it is this build's `spyc-jar`: its `build-info` names this
+/// build's commit (`store::OURS`), and it is no older than the jar's sources.
+/// Its build time can't be compared: a test built apart from it has its own
+/// (`cargo test --lib`, or a worktree, where `build.rs` runs every time).
+/// Anything else is refused, saying what it is and how to build this one's
+/// (#1477).
+pub fn this_builds(binary: PathBuf) -> Result<PathBuf, String> {
+    let build = "`cargo build --bin spyc-jar` (make test builds it)";
+    let (said, _) = super::store::build_info(&binary).map_err(|e| format!("{e:#}"))?;
+    let commit = super::store::OURS.commit;
+    if said != commit {
+        return Err(format!(
+            "{} is another commit's spyc-jar (it says {said:?}; this build is {commit:?}): {build}",
+            binary.display()
+        ));
+    }
+    let built = modified(&binary)?;
+    let sources = jar_sources();
+    if !sources.iter().any(|s| s.ends_with("spyc-jar.rs")) {
+        return Err(format!(
+            "found none of the jar's sources to compare {} with",
+            binary.display()
+        ));
+    }
+    for source in sources {
+        if modified(&source)? > built {
+            return Err(format!(
+                "{} is older than {}: {build}",
+                binary.display(),
+                source.display()
+            ));
+        }
+    }
+    Ok(binary)
+}
+
+/// When `path` was last written.
+fn modified(path: &Path) -> Result<std::time::SystemTime, String> {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The files a `spyc-jar` is built from: the jar's crate and its binary's
+/// `main`.
+fn jar_sources() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = vec![
+        root.join("crates/spyc-jar/Cargo.toml"),
+        root.join("src/bin/spyc-jar.rs"),
+    ];
+    let mut dirs = vec![root.join("crates/spyc-jar/src")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
 /// A directory under `/tmp`, short enough for a socket's path on macOS.
 pub struct TestDir(tempfile::TempDir);
 
@@ -155,5 +238,43 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+#[cfg(test)]
+mod checks {
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A `spyc-jar` left by another build is refused, saying how to build
+    /// this one's: the jar tests would otherwise drive an old jar and fail for
+    /// a reason that isn't in the tree (#1477). Another build is another
+    /// commit's, or one older than the jar's sources.
+    #[test]
+    fn a_spyc_jar_another_build_left_is_refused() {
+        let dir = super::TestDir::new("bj");
+        let stand_in = |name: &str, commit: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(
+                &path,
+                format!("#!/bin/sh\necho '{commit}'\necho '1970-01-01 00:00:00 UTC'\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let why = super::this_builds(stand_in("other", "0000000"))
+            .expect_err("another commit's spyc-jar was taken");
+        assert!(why.contains("cargo build --bin spyc-jar"), "{why}");
+        let old = stand_in("old", super::super::store::OURS.commit);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        let why = super::this_builds(old).expect_err("a spyc-jar older than its sources was taken");
+        assert!(why.contains("cargo build --bin spyc-jar"), "{why}");
+        // This build's own passes (`built_jar` panics on one that doesn't).
+        super::built_jar();
     }
 }
