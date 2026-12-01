@@ -4,25 +4,33 @@
 //! A test that waits for a state polls it through `crate::patience`, which
 //! fails only at a hang guard, or waits on an event. What this counts, in test
 //! code only, is every reading of the clock: `Instant::now()` and
-//! `.elapsed()`. A deadline verdict needs one, whatever its shape: `assert!(
-//! Instant::now() < until)`, `let now = Instant::now(); assert!(now < until)`,
-//! `start.elapsed().as_secs() < 5`, `end.saturating_duration_since(
-//! Instant::now())`. Not every reading is a verdict (an event's time handed to
-//! the code under test, a bound the code promises, such as an upgrade's
-//! `UPGRADE_AT_MOST`), so the count is a ratchet, not a ban, as `size_guard`
-//! is: each file that held some when the guard landed is pinned at its count,
-//! and from there the count only falls. A file without a pin that gains one
-//! fails; a pinned file that gains one fails; a pinned file that has fewer
-//! fails until its pin follows it down, and one with none left until its pin
-//! is deleted.
+//! `.elapsed()`. Most deadline verdicts read it in the test itself:
+//! `assert!(Instant::now() < until)`, `let now = Instant::now(); assert!(now <
+//! until)`, `start.elapsed().as_secs() < 5`,
+//! `end.saturating_duration_since(Instant::now())`. Not every reading is a
+//! verdict (an event's time handed to the code under test, a bound the code
+//! promises, such as an upgrade's `UPGRADE_AT_MOST`), so the count is a
+//! ratchet, not a ban, as `size_guard` is: each file that held some when the
+//! guard landed is pinned at its count, and from there the count only falls.
+//! A file without a pin that gains one fails; a pinned file that gains one
+//! fails; a pinned file that has fewer fails until its pin follows it down,
+//! and one with none left until its pin is deleted.
 //!
-//! What it can't see, being a text count: the clock read under another name
-//! (`use std::time::Instant as Clock; Clock::now()`, `SystemTime::now()`), a
-//! `recv_timeout` or a socket's read timeout read as "nothing came", a reading
-//! moved into a helper of production code the test calls, and test code in a
-//! file that is neither named as a test module (`size_guard::is_test_module`)
-//! nor inside a `#[cfg(test)] mod` (`guard_support::production_half`). Those
-//! need reading.
+//! What it can't see, being a text count, needs reading:
+//!
+//! - a sleep then an assertion (`sleep(500ms); assert!(happened())`), which
+//!   reads no clock; sleeps aren't counted, since a poll loop sleeps between
+//!   looks;
+//! - the clock read under another name (`use std::time::Instant as Clock;
+//!   Clock::now()`, `SystemTime::now()`) or taken as a function value (`let
+//!   clock = Instant::now; clock()`);
+//! - Instants compared in a function they were passed to (`fn late(now:
+//!   Instant, until: Instant) -> bool { now > until }`);
+//! - a `recv_timeout` or a socket's read timeout read as "nothing came";
+//! - a reading moved into a helper of production code the test calls;
+//! - test code in a file that is neither named as a test module
+//!   (`size_guard::is_test_module`) nor inside a `#[cfg(test)] mod`
+//!   (`guard_support::production_half`).
 
 use crate::size_guard::{is_test_module, rust_sources};
 use std::path::Path;
@@ -38,7 +46,7 @@ const EXEMPT: &[&str] = &[
     "tests/jar_process/fixed_waits.rs",
 ];
 
-/// Each file with deadline comparisons in its tests when the guard landed,
+/// Each file with clock readings in its tests when the guard landed,
 /// sorted, at its count then. An entry only moves down, then out.
 const PINS: &[(&str, usize)] = &[
     ("crates/spyc-jar/src/client.rs", 2),
@@ -261,7 +269,7 @@ fn only_test_code_is_counted() {
 }
 
 #[test]
-fn every_shape_of_a_deadline_verdict_reads_the_clock() {
+fn a_deadline_verdict_that_reads_the_clock_is_counted() {
     for verdict in [
         "assert!(Instant::now() < until, \"never\");",
         "let now = Instant::now(); assert!(now < until, \"never\");",
