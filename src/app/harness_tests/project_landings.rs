@@ -7,7 +7,7 @@
 //! is the order a background landing takes once switching exists.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 use crate::app::View;
@@ -1281,21 +1281,6 @@ fn mount_git_view_waiting(app: &mut App) {
     }
 }
 
-/// Drain the git view until it mounts, for at most `limit`: only for a test
-/// that wants it never to mount, which a clock can't show (#1564).
-fn mount_git_view(app: &mut App, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    loop {
-        if app.drain_pending_git_view() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 /// A diff opened in X, built after the user moved to Y. It mounts in X's
 /// pager when X is next in view, and never in Y's.
 #[test]
@@ -1312,8 +1297,13 @@ fn a_git_view_opened_in_x_mounts_in_xs_pager() {
             "git diff one.txt".into(),
         );
         app.make_active(t.y);
-        // Long enough for the worker to finish: in Y nothing may mount.
-        mount_git_view(app, Duration::from_secs(1));
+        // X's worker has answered: from then on nothing of it can mount in Y.
+        let mut patience = crate::patience::Patience::new("X's git view worker to answer");
+        while !app.git_view_worker_answered(t.x) {
+            patience.tick(String::new);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!app.drain_pending_git_view(), "X's diff mounted in Y");
         assert!(app.view.project().pager.is_none(), "X's diff mounted in Y");
         app.make_active(t.x);
         // X's diff mounts once X is in view.
