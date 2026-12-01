@@ -1100,9 +1100,10 @@ accept it. spyc therefore counts a jar as its own only when the socket is in
 the sessions directory, `<runtime>/spyc/sessions/<ADDRESS>.sock`, and the
 jar accepts it as its program. The address is the name the session started
 as and never changes, since the jar holds its socket's path for its life;
-`:name` writes the name the session goes by beside it, `<ADDRESS>.name`,
-which `spyc attach` matches as well as the address and a spyc restarted in
-the jar reads back. Getting this wrong fails silently: a spyc in a
+`:name` keeps the name the session goes by under spyc's state,
+`session-names/<ADDRESS>`, not beside the socket, where macOS's `$TMPDIR`
+cleanup removes it after three days unread (#1572). `spyc attach` matches
+it as well as the address, and a spyc restarted in the jar reads it back. Getting this wrong fails silently: a spyc in a
 pane would set the pane's terminal up again whenever its spyc attached to that
 pane, and take the pane jar's name for its session's.
 
@@ -1399,6 +1400,42 @@ setting alike: nothing decides what a build does by its version
   of `PARKED_AT_MOST`), after which the new image holds the program. A debug build's
   `SPYC_JAR_HOLDER_FAULT=stop` stops a holder for
   `a_new_image_resumes_past_a_stopped_holder`.
+<!-- SPYC-TRAP: jar-owner-gone-before-its-end -->
+- **An owner's lease goes before its client sees its connection end**
+  (issue #1474, slice T's trace of a loaded flake). The jar ended an owner's
+  connection, then let its lease go, so a client that had seen the end could
+  still find the owner there: a successor connecting at once after a
+  release (R22) met "the jar already has an owner", and a lookup after a
+  program's detach read the owner `connected`, which spyc takes for an
+  owner present. Every end of an owner's connection the jar makes (its
+  reader's, a detach's, its writer's failure, a writer that couldn't start)
+  now lets the lease go first (`conn::release`), then ends the connection;
+  and an owner's connection whose lease has gone acts on nothing, since
+  another thread may let it go just before ending it: its input, signals and
+  resizes reach the program only while it holds the lease, looked at under
+  the state's lock held through the act (`queue_input`, `life::deliver_for`). The one exception is
+  an outbox past its cap, closed by a caller that may hold the state's
+  lock: its reader lets the lease go as it sees the end. A debug build's
+  pause point `owner-closed` holds the reader just after the end, for
+  `a_successor_is_welcomed_once_the_released_owners_connection_ends` and
+  `a_detached_owner_is_gone_once_its_connection_ends`.
+<!-- SPYC-TRAP: jar-start-told-never-concluded -->
+- **A program slow to start is reported, never taken for failed** (issue
+  #1473). The jar starts its program through its own helper,
+  `spyc-jar pty-child`, which leads a session of its own before anything
+  else; on macOS a new executable's first run can wait on the system's check
+  of it, for seconds or minutes, and the tab sat blank with no word. Once
+  the program is started, a thread of the jar's (`life::watch_start`) waits
+  10 s (`START_NOTICE_AFTER`), once, on no descriptor; if the program's pid
+  still leads no session, the jar writes a line to the PTY's slave, in the
+  words spyc uses for a program it starts itself (`pty::start_notice`), and
+  every owner reads it in the log. It decides under the state's lock, the
+  one the PTY pump logs under: no line once the program's exit is recorded
+  (its pid may be another's) or once anything has been read from the PTY
+  since the start. Nothing ends the program, its jar or its tab on that
+  clock, and the jar waits on. A debug build's
+  `SPYC_JAR_START_NOTICE_MS` brings the line sooner for
+  `a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for`.
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->
 - **A jar's wake takes its waiters' lock** (review finding B9). Each of a
   jar's waiting threads looks at what it waits for under a condition's lock

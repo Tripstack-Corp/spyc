@@ -31,9 +31,11 @@ anyhow = "1"
 signal-hook = "0.3"
 rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "event", "net", "stdio", "pipe"] }
 
-# A unix socket's peer (its user and pid): rustix reads it only on Linux.
-[target.'cfg(target_os = "macos")'.dependencies]
-nix = { version = "0.32", default-features = false, features = ["socket", "user"] }
+# A unix socket's peer (its user and pid), and another process's session:
+# nix reads each as a plain number, where rustix makes a `Pid` of a 0 the
+# kernel answers (`src/process.rs`).
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+nix = { version = "0.32", default-features = false, features = ["process", "socket", "user"] }
 
 [lints.rust]
 # The jar holds a live PTY for a program spyc no longer owns; `#![forbid]` in

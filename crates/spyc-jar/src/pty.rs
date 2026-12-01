@@ -84,6 +84,45 @@ fn default_ttou() {
     let _ = signal_hook::flag::register(signal_hook::consts::SIGTTOU, flag);
 }
 
+/// How long a program's start may take before its tab is told it hasn't
+/// started: a bound on the wait only, as spyc's own for a program it starts
+/// without a jar. What the tab is then told is what [`watch_start`] finds.
+const START_NOTICE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// [`START_NOTICE_AFTER`], or in a debug build `SPYC_JAR_START_NOTICE_MS`,
+/// for a test that holds a program's start. A release build reads no
+/// environment for it.
+#[cfg(debug_assertions)]
+pub(crate) fn start_notice_after() -> std::time::Duration {
+    std::env::var("SPYC_JAR_START_NOTICE_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(START_NOTICE_AFTER, std::time::Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) const fn start_notice_after() -> std::time::Duration {
+    START_NOTICE_AFTER
+}
+
+/// What a tab is told of a program that hasn't started after `secs`.
+///
+/// Its helper is named `helper`. spyc says the same of a program it starts
+/// itself, so a tab says it with a jar or without. Only macOS checks a new
+/// executable before its first run, so only there does the line say so.
+#[must_use]
+pub fn start_notice(secs: u64, helper: &str) -> String {
+    let why = if cfg!(target_os = "macos") {
+        " macOS may still be checking spyc's binary before its first run."
+    } else {
+        ""
+    };
+    format!(
+        "\r\n[spyc] This program hasn't started after {secs} s: spyc's helper, which \
+         starts it ({helper} …), hasn't run yet.{why} spyc keeps waiting for it.\r\n"
+    )
+}
+
 /// `spyc-jar pty-child -- PROGRAM [ARGS…]`, with the PTY's slave on standard
 /// input, output and error: a new session, the PTY as its controlling
 /// terminal, then the program in this process's place.

@@ -711,6 +711,11 @@ mod tests {
 
     #[test]
     fn a_name_is_taken_by_another_live_session_by_its_name_or_address() {
+        let state = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), named_elsewhere_by_name_or_address);
+    }
+
+    fn named_elsewhere_by_name_or_address() {
         use std::os::unix::fs::DirBuilderExt;
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("spyc").join("sessions");

@@ -104,3 +104,107 @@ fn a_jar_starts_from_a_directory_since_deleted() {
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     read_until(&mut owner, true, |s| s.contains("started-in-"));
 }
+
+/// #1473, the jar's half: a program whose start stalls after the jar has
+/// started it (macOS checking a new executable can hold its helper before
+/// it runs a line) gets its tab told, rather than a blank screen, and the
+/// jar waits on for it. The helper stands before it leads a session of its
+/// own (`program-start`) past the jar's bound, here 200 ms (a debug build's
+/// `SPYC_JAR_START_NOTICE_MS`): its owner reads the notice; let go, the
+/// program runs and prints.
+#[test]
+fn a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for() {
+    let pause = Pause::new(&["program-start"]);
+    let mut env = pause.env().to_vec();
+    env.push(("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("200")));
+    let mut jar = Jar::start_env(&env, &[], &sh("echo running; exec sleep 100"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let at = pause.reached("program-start");
+    // The owner pings, as spyc's does, so only a missing notice ends the wait.
+    let mut seen = Seen::default();
+    let mut patience = Patience::new("the owner to be told the program hasn't started");
+    let mut n = 0;
+    while !seen.contains("hasn't started") {
+        patience.tick(|| format!("{:?}", String::from_utf8_lossy(&seen.text)));
+        n += 1;
+        owner.send(&Msg::Ping { n }).expect("ping");
+        if let Some(m) = owner.recv(Duration::from_millis(500)).expect("recv") {
+            seen.take(m);
+            if let Some(next) = seen.next_offset {
+                owner.send(&Msg::Ack { offset: next }).expect("ack");
+            }
+        }
+    }
+    assert!(
+        seen.contains("[spyc] This program hasn't started after")
+            && seen.contains("spyc keeps waiting for it."),
+        "the owner was told the program hasn't started: {:?}",
+        String::from_utf8_lossy(&seen.text)
+    );
+    drop(at);
+    read_until(&mut owner, true, |s| s.contains("running"));
+}
+
+/// #1473, the tests' half: a jar held for its first owner starts the program
+/// as that owner comes, before its welcome, and a loaded machine can take
+/// longer than the welcome wait to start it. The test harness waits for the
+/// welcome as long as the jar runs, so a slow start never fails a test that
+/// isn't about it. The program's start is held (`program-spawn`) for 12 s,
+/// past the 10 s the harness once gave the welcome.
+#[test]
+fn a_first_owner_is_welcomed_however_long_the_programs_start_takes() {
+    let pause = Pause::new(&["program-spawn"]);
+    let mut jar = Jar::spawn(None, &pause.env(), Some(30_000), &[], &["/bin/cat"]);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let at = pause.reached("program-spawn");
+            std::thread::sleep(Duration::from_secs(12));
+            drop(at);
+        });
+        let (_owner, welcome) = jar.welcome(Role::Owner);
+        assert!(
+            matches!(welcome, Msg::Welcome { child_pid, .. } if child_pid != 0),
+            "{welcome:?}"
+        );
+    });
+}
+
+/// Round 7 of slice J's refuter, on #1473: the jar's start notice never
+/// lands among the program's own output. The watch found the program not
+/// started, and the program started and printed before the line was
+/// written: the line came after the program's first words. The watch stands
+/// between its finding and its write (`start-checked`) while the program
+/// runs and prints; let go, no notice may follow, which a line the program
+/// prints later, once the watch is done (`start-watched`), shows.
+#[test]
+fn a_start_notice_never_follows_the_programs_own_output() {
+    let pause = Pause::new(&["program-start", "start-checked", "start-watched"]);
+    let mut env = pause.env().to_vec();
+    env.push(("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("200")));
+    let mut jar = Jar::start_env(
+        &env,
+        &[],
+        &sh("stty -echo; echo running; read l; echo after-$l; exec sleep 100"),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let held = pause.reached("program-start");
+    let checked = pause.reached("start-checked");
+    drop(held);
+    let mut seen = read_until(&mut owner, true, |s| s.contains("running"));
+    drop(checked);
+    drop(pause.reached("start-watched"));
+    owner
+        .send(&Msg::Input {
+            bytes: b"x\n".to_vec(),
+        })
+        .expect("a line");
+    let more = read_until(&mut owner, true, |s| s.contains("after-x"));
+    seen.text.extend(&more.text);
+    let text = String::from_utf8_lossy(&seen.text);
+    assert!(
+        !text.contains("hasn't started"),
+        "the start notice landed among the program's output: {text:?}"
+    );
+}

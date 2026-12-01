@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::sync::atomic::Ordering;
-use std::sync::{MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -275,6 +275,81 @@ fn next_deadline(shared: &Shared, st: &State, exited_at: Option<Instant>) -> Opt
         .checked_add(shared.cfg.linger_after_exit)
 }
 
+/// Tell the tab, in its PTY, when the program started as `pid` still hasn't
+/// started after the start notice's bound (#1473): its helper,
+/// `spyc-jar pty-child`, leads a session of its own before anything else, so
+/// a `pid` that leads none hasn't run a line of it, and on macOS a new
+/// executable's first run can wait on the system's check of it. The line goes
+/// to the PTY's slave, as the program's own output would, and every owner
+/// reads it in the log; nothing waits on it, and the jar waits on for the
+/// program. One wait, a `poll` of no descriptor, then the thread ends.
+///
+/// The line is decided under the state's lock, the one the PTY pump takes to
+/// log what it reads: it isn't written once the program's exit is recorded
+/// (its pid may be another process's by now), nor once anything has been
+/// read from the PTY since the program was started at `head` (the program
+/// has started, and the line would land among its output). Only bytes the
+/// program writes between that look and the line's write, still unread, can
+/// come before it.
+// SPYC-TRAP(jar-start-told-never-concluded): a slow start is reported, never
+// taken for a failed one; nothing ends the program or its tab on this clock.
+pub(super) fn watch_start(shared: &Arc<Shared>, pid: u32, head: u64) {
+    let Some(slave) = rustix::pty::ptsname(&shared.master, Vec::new())
+        .ok()
+        .and_then(|name| name.into_string().ok())
+        .map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let shared = Arc::clone(shared);
+    let _ = crate::threads::start("jar-start-watch", move || {
+        let after = crate::pty::start_notice_after();
+        let until = Instant::now() + after;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let ts = rustix::event::Timespec {
+                tv_sec: i64::try_from(left.as_secs()).unwrap_or(i64::MAX),
+                tv_nsec: i64::from(left.subsec_nanos()),
+            };
+            let _ = rustix::event::poll(&mut [], Some(&ts));
+        }
+        let Some(p) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+            return;
+        };
+        if crate::process::session_of(p).is_none_or(|sid| sid == p.as_raw_nonzero().get()) {
+            return;
+        }
+        // Found not started, the line not yet written.
+        crate::pause::at("start-checked");
+        let st = shared.lock();
+        if st.exit.is_none() && st.log.head == head {
+            write_start_notice(&slave, after);
+        }
+        drop(st);
+        // Done with the start.
+        crate::pause::at("start-watched");
+    });
+}
+
+/// Write the start notice to the PTY's slave at `slave`, without waiting:
+/// one the program's side can't take now is left unwritten.
+fn write_start_notice(slave: &std::path::Path, after: Duration) {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let flags = rustix::fs::OFlags::NOCTTY | rustix::fs::OFlags::NONBLOCK;
+    if let Ok(mut tty) = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(i32::try_from(flags.bits()).unwrap_or(0))
+        .open(slave)
+    {
+        let _ = tty
+            .write_all(crate::pty::start_notice(after.as_secs(), "spyc-jar pty-child").as_bytes());
+    }
+}
+
 /// R4: the PTY's foreground process group, read here because only the
 /// master's holder can, and the writers woken when it changed.
 pub(super) fn read_foreground(shared: &Shared, st: &mut MutexGuard<'_, State>) {
@@ -325,20 +400,55 @@ fn end_program(shared: &Shared) {
     shared.lock().exit_acked = true;
 }
 
-/// Deliver an owner's `signal`, sent after the program ended, to what it
-/// left on its terminal (review finding B5): every process group of the
-/// program's session that holds the PTY's slave, so never a stranger's, even
-/// had the program's pid been taken again. Whether there was one to send it
-/// to: Linux only, as macOS revokes a terminal whose session leader has gone.
-pub(super) fn deliver_to_leftovers(shared: &Shared, signal: i32) -> bool {
-    let Some(sig) = JarSignal::from_wire(signal).map(as_signal) else {
-        return false;
-    };
-    let groups = leftover_groups(shared);
-    for group in &groups {
-        signal_group(*group, None, sig);
+/// What became of a signal an owner sent ([`deliver_for`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sent {
+    Yes,
+    /// The program has ended, and nothing it left holds its terminal.
+    NoneLeft,
+    /// Its connection no longer holds the lease.
+    NotOwner,
+}
+
+/// Deliver owner `id`'s `signal`, while `id` holds the lease: looked at
+/// under the state's lock, which is held while the signal goes, so an owner
+/// let go meanwhile by another thread sends nothing.
+///
+/// Once the program has ended, the signal goes to what it left on its
+/// terminal (review finding B5): every process group of the program's session
+/// that holds the PTY's slave, so never a stranger's, even had the program's
+/// pid been taken again; Linux only, as macOS revokes a terminal whose session
+/// leader has gone. Those groups are read from `/proc` before the state's
+/// lock, which no file-system read is made under (review finding B8).
+pub(super) fn deliver_for(shared: &Shared, id: u64, signal: i32) -> Sent {
+    let exited = shared.lock().exit.is_some();
+    // Looked at the exit, the state's lock not yet taken again.
+    crate::pause::at("signal-looked");
+    let left = exited.then(|| leftover_groups(shared));
+    let st = shared.lock();
+    if st.owner != Some(id) {
+        return Sent::NotOwner;
     }
-    !groups.is_empty()
+    let sent = match left {
+        // The program ended after the look: what it left wasn't read, and its
+        // pid may be another process's by now, so nothing is sent.
+        None if st.exit.is_some() => Sent::NoneLeft,
+        Some(groups) if st.exit.is_some() => match JarSignal::from_wire(signal).map(as_signal) {
+            Some(sig) if !groups.is_empty() => {
+                for group in &groups {
+                    signal_group(*group, None, sig);
+                }
+                Sent::Yes
+            }
+            _ => Sent::NoneLeft,
+        },
+        _ => {
+            deliver(shared, signal);
+            Sent::Yes
+        }
+    };
+    drop(st);
+    sent
 }
 
 /// The process groups of the program's session holding the PTY's slave.
@@ -431,7 +541,7 @@ const fn as_signal(which: JarSignal) -> rustix::process::Signal {
 /// both, so a job that ignores its shell's hangup doesn't outlive it. The
 /// foreground group is read from the PTY, which only this jar holds, so it
 /// is always one of the program's session, never a stranger's.
-pub(super) fn deliver(shared: &Shared, signal: i32) {
+fn deliver(shared: &Shared, signal: i32) {
     let Some(which) = JarSignal::from_wire(signal) else {
         return;
     };

@@ -70,7 +70,7 @@ fn assert_closed_unanswered(s: &mut UnixStream) {
             ) => {}
         Err(e) => panic!("hello: {e}"),
     }
-    s.set_read_timeout(Some(WAIT)).expect("timeout");
+    s.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
     let mut answer = Vec::new();
     let read = s.read_to_end(&mut answer);
     let closed = match &read {
@@ -96,7 +96,7 @@ fn a_connection_closed_before_its_hello_is_closed_unanswered() {
     {
         let _refused = NoThreads::on(&jar);
         let mut s = UnixStream::connect(&jar.socket).expect("connect");
-        s.set_read_timeout(Some(WAIT)).expect("timeout");
+        s.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
         let end = s.read(&mut [0; 1]);
         assert!(
             matches!(end, Ok(0)),
@@ -137,7 +137,13 @@ fn a_connection_the_jar_has_no_thread_for_is_closed_and_the_jar_serves_on() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_owner_the_jar_has_no_writer_for_leaves_the_lease_to_the_next() {
-    let jar = Jar::start(&[], &sh("cat"));
+    // Its start watch done at once (a debug build's bound on it), so that
+    // thread has come and gone before the count.
+    let jar = Jar::start_env(
+        &[("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("0"))],
+        &[],
+        &sh("cat"),
+    );
     // A jar not held for its owner runs its acceptor and four threads: the
     // PTY's reader and writer, the program's waiter and the reaper.
     let idle = 5;

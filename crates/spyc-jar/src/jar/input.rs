@@ -35,18 +35,29 @@ const INBOX_CAP: usize = proto::MAX_FRAME;
 const CHUNK: usize = 4096;
 
 impl Shared {
-    /// Queue `bytes` from connection `id` for the program. False when the
-    /// program has left more than [`INBOX_CAP`] unread.
-    pub(crate) fn queue_input(&self, id: u64, bytes: &[u8]) -> bool {
+    /// Queue `bytes` from owner `id` for the program, while `id` holds the
+    /// lease: looked at under the state's lock, which is held while the bytes
+    /// are queued, so an owner let go meanwhile by another thread queues
+    /// nothing, and one let go after has its bytes dropped with it
+    /// (`conn::release`). The state's lock, then the inbox's, as `release`
+    /// takes them; nothing takes them the other way.
+    pub(crate) fn queue_input(&self, id: u64, bytes: &[u8]) -> Queued {
+        // An owner's input, not yet in the inbox.
+        crate::pause::at("input-queues");
+        let st = self.lock();
+        if st.owner != Some(id) {
+            return Queued::NotOwner;
+        }
         let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
         if inbox.bytes.len() > INBOX_CAP {
-            return false;
+            return Queued::Full;
         }
         inbox.from = id;
         inbox.bytes.extend(bytes);
         drop(inbox);
+        drop(st);
         self.wake_inbox();
-        true
+        Queued::Yes
     }
 
     /// Forget what connection `id` sent that the program never took.
@@ -58,15 +69,37 @@ impl Shared {
         }
     }
 
-    /// Whether input is still on its way: an upgrade can't carry it.
-    pub(crate) fn input_pending(&self) -> bool {
-        !self
-            .inbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .bytes
-            .is_empty()
+    /// With every thread parked for an upgrade, write what the program
+    /// takes at once of the inbox, and say whether any is still on its way:
+    /// an upgrade can't carry it. Input that reached the jar as it parked,
+    /// after the input's writer had, is the program's to read, not a reason
+    /// to refuse an upgrade while the program reads.
+    pub(crate) fn input_left_after_writing(&self) -> bool {
+        let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        while !inbox.bytes.is_empty() {
+            let chunk: Vec<u8> = inbox.bytes.iter().take(CHUNK).copied().collect();
+            // The PTY doesn't block: full, it takes nothing.
+            match rustix::io::write(&self.master, &chunk) {
+                Ok(n) if n > 0 => {
+                    let n = n.min(inbox.bytes.len());
+                    inbox.bytes.drain(..n);
+                }
+                Err(rustix::io::Errno::INTR) => {}
+                _ => break,
+            }
+        }
+        !inbox.bytes.is_empty()
     }
+}
+
+/// What became of input an owner sent ([`Shared::queue_input`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Queued {
+    Yes,
+    /// The program has left more than [`INBOX_CAP`] unread.
+    Full,
+    /// Its connection no longer holds the lease.
+    NotOwner,
 }
 
 /// Write the inbox to the PTY as the program makes room, parking for an

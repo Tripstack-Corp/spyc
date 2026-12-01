@@ -75,10 +75,21 @@ pub(super) fn let_go(shared: &Shared, ticket: u64) {
         .retain(|(t, _)| *t != ticket);
 }
 
+/// The credentials the kernel recorded for the other end of `stream` when
+/// it connected, read by nix as plain numbers: rustix makes a `Pid` of
+/// their pid, which is 0 for a peer outside the jar's pid namespace.
+#[cfg(target_os = "linux")]
+fn peer_creds(stream: &UnixStream) -> std::io::Result<nix::sys::socket::UnixCredentials> {
+    Ok(nix::sys::socket::getsockopt(
+        stream,
+        nix::sys::socket::sockopt::PeerCredentials,
+    )?)
+}
+
 /// R26: the user at the other end of `stream`.
 #[cfg(target_os = "linux")]
 fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
-    Ok(rustix::net::sockopt::socket_peercred(stream)?.uid.as_raw())
+    Ok(peer_creds(stream)?.uid())
 }
 
 /// R26: the user at the other end of `stream`.
@@ -104,8 +115,14 @@ pub fn peer_is(stream: &UnixStream, uid: u32) -> bool {
 /// it connected.
 #[cfg(target_os = "linux")]
 fn peer_pid(stream: &UnixStream) -> std::io::Result<u32> {
-    let pid = rustix::net::sockopt::socket_peercred(stream)?.pid;
-    Ok(pid.as_raw_nonzero().get().unsigned_abs())
+    Ok(pid_of(&peer_creds(stream)?))
+}
+
+/// The pid in a peer's credentials; 0, for a peer outside the jar's pid
+/// namespace, is a peer whose pid can't be known, as when it can't be read.
+#[cfg(target_os = "linux")]
+fn pid_of(creds: &nix::sys::socket::UnixCredentials) -> u32 {
+    u32::try_from(creds.pid()).unwrap_or(0)
 }
 
 /// The process at the other end of `stream`, as the kernel recorded it when
@@ -241,13 +258,17 @@ pub(super) fn serve(shared: &Arc<Shared>, sock: Arc<UnixStream>, ticket: u64) {
     st.next_conn += 1;
     // Decision M: the program held for its first owner starts now, before
     // the welcome, which carries its pid.
-    if role == Role::Owner
-        && let Err(e) = shared.start_program(&st)
-    {
-        drop(st);
-        let why = format!("the program didn't start: {e:#}");
-        refuse(reason::UNSPECIFIED, why.clone());
-        super::end::end(&shared.cfg.socket, 1, &why);
+    if role == Role::Owner {
+        match shared.start_program(&st) {
+            Ok(Some(pid)) => super::life::watch_start(shared, pid, st.log.head),
+            Ok(None) => {}
+            Err(e) => {
+                drop(st);
+                let why = format!("the program didn't start: {e:#}");
+                refuse(reason::UNSPECIFIED, why.clone());
+                super::end::end(&shared.cfg.socket, 1, &why);
+            }
+        }
     }
     if role == Role::Owner {
         st.info.retain(|(k, _)| k != crate::state::OWNER_LEFT);
@@ -363,6 +384,26 @@ mod tests {
         let me = rustix::process::geteuid().as_raw();
         assert!(peer_is(&a, me), "this process's own socket is this user's");
         assert!(!peer_is(&a, me.wrapping_add(1)), "and no other user's");
+    }
+
+    #[test]
+    fn a_peer_is_known_by_its_pid() {
+        let (a, _b) = UnixStream::pair().expect("socketpair");
+        assert_eq!(peer_pid(&a).expect("a peer's pid"), std::process::id());
+    }
+
+    /// Linux records pid 0 for a peer outside the jar's pid namespace: it
+    /// reads as a pid that can't be known, and the user beside it as given.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_peer_outside_the_pid_namespace_has_no_known_pid() {
+        let creds = nix::sys::socket::UnixCredentials::from(nix::libc::ucred {
+            pid: 0,
+            uid: 1000,
+            gid: 1000,
+        });
+        assert_eq!(pid_of(&creds), 0);
+        assert_eq!(creds.uid(), 1000);
     }
 
     /// A directory under `/tmp` (a socket's path is short), removed when

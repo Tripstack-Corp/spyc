@@ -237,20 +237,22 @@ impl Shared {
     }
 
     /// Start the program held for the first owner, under the state's lock,
-    /// `st`. Nothing to do once it has started.
-    pub(crate) fn start_program(&self, st: &MutexGuard<'_, State>) -> anyhow::Result<()> {
+    /// `st`: its pid, or `None` once it has started already.
+    pub(crate) fn start_program(&self, st: &MutexGuard<'_, State>) -> anyhow::Result<Option<u32>> {
         let Some(slave) = self
             .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
         else {
-            return Ok(());
+            return Ok(None);
         };
+        // The first owner is in, and its welcome waits on the program's start.
+        crate::pause::at("program-spawn");
         let pid = crate::pty::start(&self.cfg, slave)?;
         self.child_pid.store(pid, Ordering::SeqCst);
         self.wake_held(st);
-        Ok(())
+        Ok(Some(pid))
     }
 
     // SPYC-TRAP(jar-wake-takes-the-lock): a waiter looks at what it waits for
@@ -386,6 +388,8 @@ pub(super) struct By<'a> {
     until: Instant,
     /// How the socket is polled: [`poll_once`], or a test's.
     poll: Poll,
+    /// Some of the frame has been read.
+    began: bool,
 }
 
 /// A poll of a socket for reading, up to a wait.
@@ -406,6 +410,7 @@ impl<'a> By<'a> {
             sock,
             until,
             poll: poll_in,
+            began: false,
         }
     }
 }
@@ -413,9 +418,18 @@ impl<'a> By<'a> {
 impl Read for By<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let (sock, poll) = (self.sock, self.poll);
+        // A debug build's test point only: a release build's read polls once.
+        if cfg!(debug_assertions) && self.began && !matches!(poll(sock, Duration::ZERO), Ok(true)) {
+            // Part of a frame read, and the rest still to come: no safe point.
+            crate::pause::at("frame-waits");
+        }
         ready_by(self.until, |left| poll(sock, left))?;
         let mut sock = self.sock;
-        sock.read(buf)
+        let read = sock.read(buf);
+        if cfg!(debug_assertions) {
+            self.began |= matches!(read, Ok(n) if n > 0);
+        }
+        read
     }
 }
 
@@ -453,27 +467,18 @@ pub fn run(cfg: Config, listener: UnixListener, token: Vec<u8>) -> anyhow::Resul
         token,
         info: Vec::new(),
     };
-    start(
+    let ready = prepare(
         cfg,
         state,
         (child_pid, pending),
         master,
         listener,
         Vec::new(),
-    )
-}
-
-/// Run a jar from `state`: a fresh one, or one taking over across `exec` with
-/// its connections in `conns`.
-pub(crate) fn start(
-    cfg: Config,
-    state: State,
-    child: (u32, Option<File>),
-    master: OwnedFd,
-    listener: UnixListener,
-    conns: Vec<(ConnState, UnixStream)>,
-) -> anyhow::Result<()> {
-    prepare(cfg, state, child, master, listener, conns)?.serve()
+    )?;
+    if child_pid != 0 {
+        life::watch_start(&ready.shared, child_pid, 0);
+    }
+    ready.serve()
 }
 
 /// A jar set up and not yet running: no thread started, so a new image that
@@ -485,7 +490,7 @@ pub(crate) struct Ready {
     conns: Vec<(u64, Arc<Conn>)>,
 }
 
-/// Set a jar up from `state`: everything [`start`] does that can fail, and
+/// Set a jar up from `state`: everything [`run`] or an upgrade's new image does that can fail, and
 /// nothing that starts a thread.
 pub(crate) fn prepare(
     cfg: Config,

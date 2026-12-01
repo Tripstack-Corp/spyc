@@ -522,6 +522,9 @@ pub fn run() -> Result<()> {
         &std::env::current_dir().unwrap_or_default(),
     );
     let (mut terminal, own_jar, probe) = take_terminal()?;
+    if let Some(jar) = &own_jar {
+        jar.keep_name_in_state();
+    }
     let stderr_log = stderr_capture::start();
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
     app.set_cwd_file(cwd_file);
@@ -698,6 +701,9 @@ mod link_guard;
 
 #[cfg(test)]
 mod module_doc_guard;
+
+#[cfg(test)]
+mod pid_guard;
 
 #[cfg(test)]
 mod size_guard;

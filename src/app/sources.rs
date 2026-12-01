@@ -140,6 +140,17 @@ pub fn take_reader_result(read_err: &Receiver<std::io::Error>) -> Result<()> {
     }
 }
 
+/// Whether a watcher event of `kind` can be a path arriving: made, or renamed
+/// into place. A rescan, a metadata change or an unknown kind is not; macOS
+/// sends a rescan for every watched folder when it drops events.
+const fn is_arrival(kind: notify::EventKind) -> bool {
+    matches!(
+        kind,
+        notify::EventKind::Create(_)
+            | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+    )
+}
+
 /// True when `path` is at the listing level — the dir itself (macOS FSEvents
 /// coalesces intra-dir changes onto it) or a direct child. Such paths bypass
 /// the gitignore-excludes drop so the cwd the user is viewing stays an
@@ -276,7 +287,10 @@ impl App {
             // The project files' directory appearing in spyc's watched config
             // dir: resend the config dirs, so the worker watches it now, and
             // read whatever was written into it before that.
-            if ev.paths.iter().any(|p| Some(p) == projects_dir.as_ref()) {
+            if is_arrival(ev.kind)
+                && let Some(dir) = projects_dir.as_ref().filter(|d| ev.paths.contains(d))
+                && dir.is_dir()
+            {
                 ctx.watched_config.clear();
                 needs_reload = true;
             }
@@ -622,6 +636,58 @@ mod tests {
             assert_eq!(first, Some(base));
             assert!(!needs_reload); // not a config path
         });
+    }
+
+    /// Whether one watcher event of `kind` on the projects folder, which
+    /// exists, has spyc read its config again.
+    fn projects_dir_event_reloads(kind: notify::EventKind) -> bool {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, config, work) = (
+            tmp.path().join("home"),
+            tmp.path().join("config"),
+            tmp.path().join("work"),
+        );
+        for dir in [&home, &config.join("projects"), &work] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            crate::state::with_config_root(&config, || {
+                crate::config::with_home_root(&home, || {
+                    let mut app = App::test_app(work);
+                    assert!(app.state.flash.is_none(), "a flash before the event");
+                    let mut ctx = RunCtx::for_test();
+                    ctx.fs_pending
+                        .push(notify::Event::new(kind).add_path(config.join("projects")));
+                    app.ingest_fs_and_maybe_refresh(std::time::Instant::now(), &mut ctx);
+                    app.state
+                        .flash
+                        .as_ref()
+                        .is_some_and(|f| f.text.contains("reloaded"))
+                })
+            })
+        })
+    }
+
+    /// The projects folder appearing is read at once: a file written into it
+    /// before its watch began has no event of its own.
+    #[test]
+    fn the_projects_folder_appearing_reloads_config() {
+        assert!(projects_dir_event_reloads(notify::EventKind::Create(
+            notify::event::CreateKind::Folder
+        )));
+    }
+
+    /// An event on the projects folder that is not its arrival reads nothing:
+    /// macOS sends a rescan on every watched folder when it drops events under
+    /// load, and each one reloaded every open project.
+    #[test]
+    fn an_event_on_the_watched_projects_folder_does_not_reload_config() {
+        use notify::event::{MetadataKind, ModifyKind};
+        assert!(!projects_dir_event_reloads(notify::EventKind::Other));
+        assert!(!projects_dir_event_reloads(notify::EventKind::Modify(
+            ModifyKind::Metadata(MetadataKind::Any)
+        )));
+        assert!(!projects_dir_event_reloads(notify::EventKind::Any));
     }
 
     #[test]

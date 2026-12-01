@@ -17,7 +17,12 @@
 //!   `Instant::now() - t`, `duration_since(`);
 //! - **a fixed window**: a loop `while Instant::now() < w` where `w` was set
 //!   to `Instant::now()` plus a literal duration, and nothing in the loop
-//!   leaves it early: a stretch of time whose end decides what was seen.
+//!   leaves it early: a stretch of time whose end decides what was seen;
+//! - **a deadline** (`tests/jar_process` only): any use of `WAIT`, and any
+//!   `Instant::now() +` but a bound the jar promises (a name ending in
+//!   `_AT_MOST`). A wait there goes through `Patience`, which says so every
+//!   `WAIT` and fails only at its hang guard, or `received`, `next_msg`,
+//!   `answered` and the other helpers built on it.
 //!
 //! What it can't see, being a line scan: a wait or a clock inside a helper
 //! the test calls; a comparison spread over lines it doesn't join (a
@@ -203,6 +208,7 @@ enum Shape {
     SleepThenAssert,
     ClockVerdict,
     FixedWindow,
+    Deadline,
 }
 
 /// A site kept on purpose: its file, its function, its shape, the text of
@@ -235,11 +241,78 @@ const fn kept(
     }
 }
 
+const PATIENCE: &str =
+    "Patience's own clock: how often a wait says it still waits, which decides nothing";
+const PROMISED: &str = "a bound its caller names, one the jar promises: an upgrade's UPGRADE_AT_MOST, a linger, or a window the jar must not end in";
 const PAST_LINGER: &str = "past the jar's own linger, to show an owned jar doesn't end: the jar reports no linger it isn't running";
 const ABSENCE: &str = "an absence nothing reports: no state says a thing won't happen, and load can only make the check easier, not red";
 
 /// The sites that keep a fixed wait, each by name, and why.
 const KEPT: &[Kept] = &[
+    kept(
+        "tests/jar_process.rs",
+        "welcome",
+        Shape::Deadline,
+        "Client::connect_while(&socket, role, WAIT, TOKEN, waiting).expect(\"connect\");",
+        1,
+        PATIENCE,
+    ),
+    kept(
+        "tests/jar_process.rs",
+        "answered_at",
+        Shape::Deadline,
+        "Client::connect_while(socket, role, WAIT, token, || {",
+        1,
+        PATIENCE,
+    ),
+    kept(
+        "tests/jar_process.rs",
+        "say",
+        Shape::Deadline,
+        "if self.said.elapsed() >= WAIT {",
+        1,
+        PATIENCE,
+    ),
+    kept(
+        "tests/jar_process.rs",
+        "ended_within",
+        Shape::Deadline,
+        "let until = Instant::now() + wait;",
+        1,
+        PROMISED,
+    ),
+    kept(
+        "tests/jar_process.rs",
+        "read_until_within",
+        Shape::Deadline,
+        "let until = Instant::now() + wait;",
+        1,
+        PROMISED,
+    ),
+    kept(
+        "tests/jar_process.rs",
+        "recv_matching_within",
+        Shape::Deadline,
+        "let until = Instant::now() + wait;",
+        1,
+        PROMISED,
+    ),
+    kept(
+        "tests/jar_process/upgrade.rs",
+        "trickling_reader",
+        Shape::Deadline,
+        "let _ = sock.set_read_timeout(Some(WAIT));",
+        1,
+        "a reader the jar carried stays open and goes quiet once it has its upgraded: an absence nothing reports",
+    ),
+    kept(
+        "tests/jar_process/ownership.rs",
+        "an_owner_that_pings_keeps_its_lease_while_it_stops_reading",
+        Shape::Deadline,
+        "let until = Instant::now() + deadline * 4;",
+        1,
+        "four of the owner's deadlines of pinging: the span is the case",
+    ),
     kept(
         "tests/jar_process.rs",
         "a_finite_linger_ends_the_program_once_its_owner_has_gone",
@@ -454,6 +527,14 @@ fn statement(lines: &[&str], at: usize) -> String {
     s
 }
 
+/// Whether `s` holds `word` as a whole word.
+fn has_word(s: &str, word: &str) -> bool {
+    s.match_indices(word).any(|(at, _)| {
+        let w = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        !w(s[..at].chars().next_back()) && !w(s[at + word.len()..].chars().next())
+    })
+}
+
 /// A wait's own bound, which is how a bounded wait fails, not a verdict.
 fn is_wait_bound(s: &str) -> bool {
     ["Instant::now() <", "Instant::now() >"]
@@ -519,7 +600,9 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
                     }
                     break;
                 }
-                if is_sleep(next.trim()) {
+                // A sleep, or a wait through `Patience`: what follows waited
+                // for a state.
+                if is_sleep(next.trim()) || next.contains("patience.") {
                     break;
                 }
                 if is_assertion(next.trim()) {
@@ -576,6 +659,12 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
             {
                 found.push((function.clone(), Shape::ClockVerdict, t.to_string(), i + 1));
             }
+        }
+        if src.path.starts_with("tests/jar_process")
+            && !t.starts_with("const WAIT")
+            && (has_word(t, "WAIT") || (t.contains("Instant::now() +") && !t.contains("_AT_MOST")))
+        {
+            found.push((function.clone(), Shape::Deadline, t.to_string(), i + 1));
         }
         if let Some(rest) = t.strip_prefix("while Instant::now() < ")
             && let Some(w) = rest.strip_suffix(" {")

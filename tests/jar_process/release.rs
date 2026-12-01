@@ -73,3 +73,108 @@ fn a_gone_owners_input_never_reaches_the_program() {
         got.len()
     );
 }
+
+/// Issue #1474: an owner that has handed the jar on (R22) is gone once its
+/// connection ends, so a successor that connects as soon as it sees the end
+/// is welcomed. The jar ended the connection, then let the lease go, and a
+/// successor in between met "the jar already has an owner". The jar's
+/// reader stands just after the end (`owner-closed`) while the successor
+/// connects.
+#[test]
+fn a_successor_is_welcomed_once_the_released_owners_connection_ends() {
+    let pause = Pause::new(&["owner-closed"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
+    let owner = jar.connect(Role::Owner);
+    owner
+        .send(&Msg::Release {
+            token: NEXT_TOKEN.to_vec(),
+        })
+        .expect("release");
+    let at = pause.reached("owner-closed");
+    let next = answered(&jar, Role::Owner, NEXT_TOKEN);
+    drop(at);
+    assert!(
+        next.is_ok(),
+        "the successor is welcomed once the release has ended the owner's connection: {:?}",
+        next.err()
+    );
+}
+
+/// Issue #1474, the program's detach: an owner the jar has ended for its
+/// program (`detach`) is gone once its connection ends. Another thread
+/// ended the connection, and the lease went only when the connection's
+/// reader saw the end, so a lookup in between read the owner still
+/// `connected`, which spyc takes for an owner present.
+#[test]
+fn a_detached_owner_is_gone_once_its_connection_ends() {
+    let pause = Pause::new(&["owner-closed"]);
+    let mut jar = Jar::start_env(
+        &pause.env(),
+        &[],
+        &[env!("CARGO_BIN_EXE_spyc-jar"), "program-events"],
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("program: attached"));
+    owner
+        .send(&Msg::Input {
+            bytes: b"detach\n".to_vec(),
+        })
+        .expect("ask the program to detach");
+    let at = pause.reached("owner-closed");
+    let fields = describe_within(&jar.socket).expect("a describe as the connection ends");
+    drop(at);
+    let owner_is = field(&fields, "owner");
+    assert!(
+        owner_is.starts_with("none"),
+        "the owner reads {owner_is:?} once its connection has ended"
+    );
+}
+
+/// Round 7 of slice J's refuter, on #1474: an owner's message the jar has
+/// taken for the owner's never acts once the lease has gone, even when
+/// another thread let it go between the jar's look and the act. The owner
+/// sends a line; the jar's reader stands just before acting on it
+/// (`owner-acts`) while the owner's connection goes and its writer, failing
+/// to write, lets the lease go. Let on, the line must not reach the
+/// program: a successor's line, which the program does get, comes alone.
+#[test]
+fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
+    let out = tempfile::NamedTempFile::new().expect("a file for what the program reads");
+    let program = format!(
+        "stty -echo; (while :; do echo tick; sleep 0.1; done) & exec cat > {}",
+        out.path().display()
+    );
+    let pause = Pause::new(&["owner-acts", "owner-closed"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &sh(&program));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    // Unacknowledged: an acknowledgement is an owner's message too, and the
+    // line must be the first the jar takes for the owner's.
+    read_until(&mut owner, false, |s| s.contains("tick"));
+    owner
+        .send(&Msg::Input {
+            bytes: b"late\n".to_vec(),
+        })
+        .expect("a line");
+    let at = pause.reached("owner-acts");
+    drop(owner);
+    eventually("the gone owner's lease let go", || {
+        field(&describe_within(&jar.socket).unwrap_or_default(), "owner").starts_with("none")
+    });
+    drop(at);
+    drop(pause.reached("owner-closed"));
+    let successor = jar.connect(Role::Owner);
+    successor
+        .send(&Msg::Input {
+            bytes: b"next\n".to_vec(),
+        })
+        .expect("the successor's line");
+    let read = || std::fs::read_to_string(out.path()).unwrap_or_default();
+    eventually("the successor's line read", || read().contains("next"));
+    assert!(
+        !read().contains("late"),
+        "a line taken before its owner went reached the program: {:?}",
+        read()
+    );
+}

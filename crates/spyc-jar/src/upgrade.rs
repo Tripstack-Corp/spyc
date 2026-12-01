@@ -249,13 +249,17 @@ fn try_run(
         shared.cfg.instance,
         crate::limits::stretched(crate::limits::Stretch::Validation, FIRST_VALIDATION),
     )?;
+    // The first run is done, and nothing has parked yet.
+    crate::pause::at("upgrade-validated");
     shared.upgrading.store(true, Ordering::SeqCst);
     shared.park_bell.ring();
     shared.wake();
     shared.wake_inbox();
+    // Parking begun: the bell rung, nothing yet waited for.
+    crate::pause::at("upgrade-rang");
     wait_parked(shared).map_err(busy)?;
     crate::pause::at("upgrade-parked");
-    if shared.input_pending() {
+    if shared.input_left_after_writing() {
         return Err(busy(anyhow!(
             "the program hasn't read the input it was sent"
         )));
