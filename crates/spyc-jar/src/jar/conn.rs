@@ -224,6 +224,20 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
     if matches!(msg, Msg::AckExit) {
         // Read, its connection's lease not yet looked at.
         crate::pause::at("exit-ack-heard");
+        // The exit is acknowledged by the owner's connection it was sent to,
+        // though the lease went before this was read: a client that acks and
+        // closes can have its lease let go by this connection's writer, whose
+        // next write fails on the close, and the exit would linger unacked
+        // (#1602). Never once another owner holds the lease.
+        if conn.role == Role::Owner && conn.exit_sent.load(Ordering::SeqCst) {
+            let mut st = shared.lock();
+            if st.owner.is_none_or(|o| o == id) {
+                st.exit_acked = true;
+                drop(st);
+                shared.wake();
+                return Next::Read;
+            }
+        }
     }
     let owner = conn.role == Role::Owner && shared.lock().owner == Some(id);
     let lookup = conn.role == Role::Lookup;
