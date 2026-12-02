@@ -70,10 +70,14 @@ fn marking(ran: &Path) -> String {
     format!("sh -c 'echo once >> {}; exec cat'", ran.display())
 }
 
-/// What `ran` holds once the program noted its start: a terminal echoes
-/// what's typed before the program behind it has read anything.
+/// What `ran` holds once the program noted its start, a whole line: a
+/// terminal echoes what's typed before the program behind it has read
+/// anything. `echo >>` makes the file before it writes the line, so the file
+/// existing isn't the note (#1616).
 fn ran_once(ran: &Path) -> String {
-    eventually("the program noted its start", || ran.exists());
+    eventually("the program noted its start", || {
+        std::fs::read_to_string(ran).is_ok_and(|s| s.ends_with('\n'))
+    });
     std::fs::read_to_string(ran).unwrap()
 }
 
