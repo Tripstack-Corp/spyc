@@ -137,9 +137,15 @@ fn session_spyc(socket: &Path) -> Option<(u32, u64)> {
 }
 
 /// Whether the process `spyc` names has gone: no process at its pid, or
-/// another, started at another time. An upgrade in place keeps both.
+/// another, started at another time, as the one judge of a saved process
+/// says (`proc_group::saved`, with its slack). A live one of this user's
+/// whose start can't be read just now hasn't. An upgrade in place keeps both.
 fn gone((pid, started): (u32, u64)) -> bool {
-    crate::proc_group::started_epoch_secs(pid) != Some(started)
+    use crate::proc_group::Saved;
+    matches!(
+        crate::proc_group::saved(pid, started),
+        Saved::Gone | Saved::NotOurs
+    )
 }
 
 /// Why this shell runs inside spyc, read from its environment: what
