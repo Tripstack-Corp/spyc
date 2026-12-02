@@ -398,9 +398,10 @@ enum Unanswered {
 }
 
 /// What `failed` brings, waited for no more than [`WAIT`] past the mark at
-/// `ran` (past the start when `ran` is `None`: a jar that can't run), nor
-/// past `guard` in all. A jar that hasn't run is no jar that ended, so
-/// before its mark only the guard ends the wait.
+/// `ran`, nor past `guard` in all. A jar that hasn't run is no jar that
+/// ended, so before its mark only the guard ends the wait; with no run to
+/// mark (`ran` is `None`: a jar that can't run) only an answer or the
+/// guard ends it.
 fn answer_after_its_run<T>(
     failed: &mpsc::Receiver<T>,
     ran: Option<&std::path::Path>,
@@ -409,7 +410,7 @@ fn answer_after_its_run<T>(
     /// How often the answer and the mark are looked for.
     const LOOK: Duration = Duration::from_millis(50);
     let began = Instant::now();
-    let mut since = ran.is_none().then(Instant::now);
+    let mut since = None;
     loop {
         if let Ok(got) = failed.recv_timeout(LOOK) {
             return Ok(got);
@@ -443,7 +444,6 @@ fn a_wait_on_a_jar_that_never_runs_ends_at_its_hang_guard() {
 /// to time from, so no clock fails its tab: an answer later than [`WAIT`]
 /// is still taken, under the hang guard only.
 #[test]
-#[ignore = "red until #1582 (missing jar): train/slice-p"]
 fn a_wait_with_no_run_to_mark_takes_a_late_answer() {
     let (answer, failed) = mpsc::channel();
     std::thread::spawn(move || {
@@ -458,7 +458,9 @@ fn a_wait_with_no_run_to_mark_takes_a_late_answer() {
 /// isn't there fails the tab, says why, at once, and the program never runs.
 /// Either is no usable jar, which offers to run tabs without one. "At once"
 /// is timed from the refusing jar's run, which it marks as it ends: a loaded
-/// machine can take longer than that to start a new script at all.
+/// machine can take longer than that to start a new script at all. A
+/// missing jar has no run to mark and fails as its start does: only the
+/// hang guard bounds its wait.
 #[test]
 fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
     use std::os::unix::fs::PermissionsExt;
