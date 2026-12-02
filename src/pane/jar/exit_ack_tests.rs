@@ -164,7 +164,6 @@ mod checks {
     /// and the lease let go by that writer meanwhile. The ack still ends the
     /// jar.
     #[test]
-    #[ignore = "red until #1602 (ack before its exit's record): train/slice-p"]
     fn an_exit_acknowledged_before_its_sending_is_recorded_ends_the_jar() {
         let dir = short_dir();
         let place = place_in(

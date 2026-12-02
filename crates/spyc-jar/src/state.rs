@@ -165,6 +165,12 @@ pub struct State {
     /// The program's exit: its code, and whether a signal ended it.
     pub exit: Option<(i32, bool)>,
     pub exit_acked: bool,
+    /// The owner's connection the exit was sent to, until another owner
+    /// takes the lease: an ack from it is taken once its lease has gone, as
+    /// its writer can let the lease go on a failed write before its reader
+    /// reads the ack (#1602). Not in a handover's blob: an upgrade carries
+    /// only the owner's live connection, which gives it back (`prepare`).
+    pub exit_sent_to: Option<u64>,
     pub pty_eof: bool,
     pub rows: u16,
     pub cols: u16,
