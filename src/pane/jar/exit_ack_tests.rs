@@ -153,7 +153,26 @@ mod checks {
         // The reader takes the ping, then stops at the acknowledgement, which
         // it reads after its writer let the lease go.
         let held = stopped_at(&ack_heard);
-        waited_for("the lease to go", || ownerless(&socket));
+        let began = Instant::now();
+        let mut dumped = false;
+        waited_for("the lease to go", || {
+            if !dumped && began.elapsed() > Duration::from_secs(15) {
+                dumped = true;
+                let jar = spyc_jar::client::describe(&socket)
+                    .ok()
+                    .and_then(|f| f.into_iter().find(|(k, _)| k == "pid").map(|(_, v)| v))
+                    .unwrap_or_default();
+                let script = format!(
+                    "J={jar}; echo DIAG jar $J test $PPID; for peer in $(lsof -nP -a -U -p $J 2>/dev/null | awk 'NR>1 {{print $NF}}' | sed -n 's/^->//p'); do echo DIAG peer $peer; lsof -nP -U 2>/dev/null | awk -v a=$peer '$6 == a {{print \"DIAG holder\", $0}}'; done"
+                );
+                let out = std::process::Command::new("sh")
+                    .args(["-c", &script])
+                    .output()
+                    .unwrap();
+                eprintln!("{}", String::from_utf8_lossy(&out.stdout));
+            }
+            ownerless(&socket)
+        });
         drop(held);
         waited_for("the acknowledged jar to end", || !socket.exists());
     }
