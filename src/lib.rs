@@ -43,6 +43,8 @@ mod merge_driver;
 mod notifications;
 mod pane;
 mod paths;
+#[cfg(test)]
+mod patience;
 mod proc_cwd;
 mod proc_group;
 mod project_id;
@@ -692,6 +694,9 @@ mod cwd_file_option_tests {
         assert!(help.contains("SPYC_CWD_FILE"), "{help}");
     }
 }
+
+#[cfg(test)]
+mod deadline_guard;
 
 #[cfg(test)]
 mod fn_size_guard;

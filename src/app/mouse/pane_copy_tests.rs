@@ -37,10 +37,12 @@ dd bs=1 count=1 >/dev/null 2>&1
     app
 }
 
+/// Land the pane's output until the PTY has painted `text`, through
+/// [`crate::patience`].
 fn wait_for(app: &mut App, text: &str) {
     use crate::pane::engine::TerminalScreen as _;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
+    let mut patience = crate::patience::Patience::new(format!("the PTY to paint {text:?}"));
+    loop {
         let found = app
             .runtime
             .project()
@@ -53,9 +55,9 @@ fn wait_for(app: &mut App, text: &str) {
         if found {
             return;
         }
+        patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(10));
     }
-    panic!("PTY never painted {text:?}");
 }
 
 fn render(app: &mut App) -> (Rect, String) {

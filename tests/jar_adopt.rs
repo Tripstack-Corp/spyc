@@ -19,6 +19,9 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 mod saved_sessions;
 use saved_sessions::saved_session_files;
 
+#[path = "../src/patience.rs"]
+mod patience;
+
 const WAIT: Duration = Duration::from_secs(30);
 
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
@@ -200,29 +203,26 @@ impl Spyc {
         i32::try_from(self.child.process_id().unwrap()).unwrap()
     }
 
-    /// [`eventually`], saying what this spyc last drew when it never does.
-    fn eventually(&self, what: &str, mut done: impl FnMut() -> bool) {
-        let until = Instant::now() + WAIT;
-        while !done() {
-            if Instant::now() >= until {
-                let seen = String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned();
-                let at = seen.len().saturating_sub(3000);
-                let at = (at..seen.len())
-                    .find(|&i| seen.is_char_boundary(i))
-                    .unwrap_or(0);
-                let logs: String = std::fs::read_dir(&self.stderr)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
-                    .collect();
-                panic!(
-                    "never: {what}; spyc's standard error:\n{logs}\nspyc last drew:\n{}",
-                    &seen[at..]
-                );
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+    /// [`eventually`], saying what this spyc last drew if the hang guard ends
+    /// the wait ([`patience`]).
+    fn eventually(&self, what: &str, done: impl FnMut() -> bool) {
+        patience::until_seen(what, Duration::from_millis(50), done, || {
+            let seen = String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned();
+            let at = seen.len().saturating_sub(3000);
+            let at = (at..seen.len())
+                .find(|&i| seen.is_char_boundary(i))
+                .unwrap_or(0);
+            let logs: String = std::fs::read_dir(&self.stderr)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+                .collect();
+            format!(
+                "spyc's standard error:\n{logs}\nspyc last drew:\n{}",
+                &seen[at..]
+            )
+        });
     }
 
     fn shows(&self, needle: &str) -> bool {
@@ -306,12 +306,10 @@ fn alive(pid: i32) -> bool {
         .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
 }
 
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + WAIT;
-    while !done() {
-        assert!(Instant::now() < until, "never: {what}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+/// Poll until `done` holds; a clock never decides that it won't
+/// ([`patience`]).
+fn eventually(what: &str, done: impl FnMut() -> bool) {
+    patience::until(what, Duration::from_millis(50), done);
 }
 
 /// The instrumented build's `LLVM_PROFILE_FILE`, kept through each spawned
