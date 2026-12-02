@@ -1456,6 +1456,24 @@ setting alike: nothing decides what a build does by its version
   clock, and the jar waits on. A debug build's
   `SPYC_JAR_START_NOTICE_MS` brings the line sooner for
   `a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for`.
+<!-- SPYC-TRAP: jar-program-fds -->
+- **A jar starts its program only while it makes no descriptor** (#1614).
+  On macOS std makes a socket close-on-exec a moment after making it, so a
+  program started in that moment holds the socket for its life: a
+  connection whose client never sees it close, or the jar's listening
+  socket, which would go on taking connections at a dead jar's path. A jar
+  held for its first owner starts the program in the owner's connection
+  thread while the acceptor runs, so the acceptor's accept and its rebind of
+  the socket, and the program's start, each hold `Shared::fds`. It's the
+  last lock taken: the acceptor holds the listener's lock as it takes it and
+  the owner's hello holds the state's, and neither takes another lock or
+  waits on anything while holding it, so neither waits on the other. spyc
+  starts a jar itself with `posix_spawn` and `POSIX_SPAWN_CLOEXEC_DEFAULT`
+  (`spyc_jar::spawn`), which hands it nothing else of spyc's. A known gap:
+  an upgrade's first validation runs its validator while the acceptor runs,
+  and the validator, gone once it answers, can hold a connection taken in
+  that moment until then.
+  `a_program_never_starts_while_its_jar_takes_a_connection` holds it.
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->
 - **A jar's wake takes its waiters' lock** (review finding B9). Each of a
   jar's waiting threads looks at what it waits for under a condition's lock
