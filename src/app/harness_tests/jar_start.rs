@@ -548,6 +548,29 @@ fn with_no_usable_jar_a_tab_runs_without_one_once_the_user_says_so() {
     });
 }
 
+/// #1611: the offer says running without jars is deprecated, and goes in 3.1.
+#[test]
+#[ignore = "red until the jarless offer says it is deprecated (#1611)"]
+fn the_offer_to_run_without_jars_says_it_is_deprecated() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let missing = dir.path().join("missing").join("spyc-jar");
+        let mut app = jar_app(dir.path(), missing, crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        land(&mut app);
+        let Mode::Prompting(p) = &app.state.mode else {
+            panic!("spyc offers to run tabs without jars");
+        };
+        assert!(matches!(p.kind, PromptKind::JarlessFallback));
+        assert!(
+            p.prefix.contains("deprecated") && p.prefix.contains("3.1"),
+            "{}",
+            p.prefix
+        );
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::empty())).unwrap();
+    });
+}
+
 /// Declined, a tab with no usable jar stays `[not started]`, its program
 /// never run, and spyc doesn't ask again this session.
 #[test]
