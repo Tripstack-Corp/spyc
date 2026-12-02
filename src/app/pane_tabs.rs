@@ -510,83 +510,6 @@ impl App {
         }
     }
 
-    /// `:hooks on!`, once claude is wired: **restart the claude tab `tab_id`**
-    /// (fresh env + hooks present from launch) and auto-`/resume` its
-    /// conversation. The forceful escape hatch for when a live reload doesn't
-    /// take. Reuses the session-restore `/resume` injection; falls back to a
-    /// fresh claude + "type /resume" when the live session id can't be
-    /// resolved. A tab that closed while the install ran restarts nothing.
-    pub(super) fn restart_claude_tab(&mut self, tab_id: &str) {
-        let tabs = self.runtime.project().pane_tabs.as_ref();
-        let Some(tab_idx) = tabs.and_then(|t| t.tabs().iter().position(|e| e.info.id == tab_id))
-        else {
-            return;
-        };
-        let Some((cmd, cwd, kind, in_shell, wraps, claude)) = self
-            .runtime
-            .project()
-            .pane_tabs
-            .as_ref()
-            .and_then(|t| t.tabs().get(tab_idx))
-            .map(|entry| {
-                let info = &entry.info;
-                (
-                    info.command.clone(),
-                    info.cwd.clone(),
-                    info.agent().kind(),
-                    info.launched_agent().kind() != info.agent().kind(),
-                    info.wraps_agent(),
-                    self.claude_home_lookup(entry),
-                )
-            })
-        else {
-            return;
-        };
-        if kind != crate::state::sessions::AgentKind::Claude {
-            return;
-        }
-        // Restarting the tab would restart its shell, not claude, and type
-        // `/resume` into that. Claude reloads its hooks live.
-        if in_shell {
-            self.state.flash_info(
-                "claude runs in a shell here, so it isn't restarted; it picks the hooks up on its next turn",
-            );
-            return;
-        }
-
-        // Resolve the live session id (newest claude jsonl for this cwd) so we
-        // can auto-`/resume`. Strip any `--resume` from the command so we
-        // relaunch clean and drive the recovery via the stdin dance (claude's
-        // `--resume` flag crashes at mount — same reason restore avoids it).
-        let sid = claude
-            .resolve()
-            .and_then(|home| crate::state::sessions::most_recent_jsonl_for_cwd(&home, &cwd));
-        let resumed = sid.is_some();
-        let cmd_fresh = if wraps {
-            cmd
-        } else {
-            crate::agent::resume::command_without_resume(&cmd)
-        };
-
-        if self.refuses_restart_beside_its_jar(tab_idx) {
-            return;
-        }
-        if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
-            && let Some(entry) = tabs.tabs_mut().get_mut(tab_idx)
-        {
-            entry.pane.try_kill();
-        }
-        if self.spawn_agent_into_tab(tab_idx, &cmd_fresh, &cwd, sid) {
-            self.state.active_project_mut().focus = state::Focus::Pane;
-            if resumed {
-                self.state.flash_info("restarting claude + resuming…");
-            } else {
-                self.state
-                    .flash_info("fresh claude (no session found; type /resume)");
-            }
-        }
-    }
-
     /// `^z` toggle for the active bottom pane: suspend it with `SIGSTOP` or
     /// resume it with `SIGCONT`. spyc manages the suspend itself (rather than
     /// forwarding `^z` for the child to self-suspend — a raw-mode TUI has
@@ -770,10 +693,8 @@ impl App {
         }
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
-            self.state.mode = Mode::Prompting(Prompt::simple(
-                PromptKind::RestartPane,
-                format!("restart running tab '{label}'? [y/N] "),
-            ));
+            let question = self.restart_question(&label);
+            self.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RestartPane, question));
             return;
         }
         self.restart_active_tab_now();
@@ -810,6 +731,13 @@ impl App {
         let cwd = info.cwd.clone();
         let label = info.label.clone();
         let owner = info.claim_owner.clone();
+        let restart = match self.restart_of(idx) {
+            Ok(restart) => restart,
+            Err(why) => {
+                self.state.flash_info(format!("restart: {why}"));
+                return;
+            }
+        };
         let replaced = self.held_jar_of(idx);
         // Kill the outgoing child before its replacement spawns, so two agents
         // never briefly share the cwd; `replace_at` reaps the rest of the tree.
@@ -825,7 +753,7 @@ impl App {
         // A failed spawn leaves the existing tab in place — keep
         // `open_pane_tab_into`'s error flash rather than claiming success.
         let record = Record::replacing(replaced.as_ref());
-        if !self.open_pane_tab_into(&cmd, &cwd, TabSlot::Replace(idx), record) {
+        if !self.open_pane_tab_into(&restart.command, &cwd, TabSlot::Replace(idx), record) {
             return;
         }
         if let Some(entry) = self
@@ -841,11 +769,21 @@ impl App {
             // `mark_exited` skips any label already carrying one, so restoring
             // it verbatim leaves a live tab tagged "exited 0" for good.
             entry.info.label = crate::pane::tabs::strip_exit_suffix(&label);
+            if let Some(sid) = restart.claude_resume.clone() {
+                super::pane_restart::hand_back(entry, sid);
+            }
+            // An agent back in its conversation still holds its scope claims,
+            // so it keeps their owner, as a restore does.
+            if restart.resumes {
+                entry.info.claim_owner.clone_from(&owner);
+            }
         }
-        // The replacement carries a fresh `claim_owner`, so the old child's P2
-        // scope claims can never be released by it — drop them now (mirrors
-        // `close_active_tab_now`) instead of orphaning them in the registry.
-        self.state.scope_registry.retain(|c| c.owner != owner);
+        // Otherwise the replacement carries a fresh `claim_owner`, so the old
+        // child's P2 scope claims can never be released by it — drop them now
+        // (mirrors `close_active_tab_now`) instead of orphaning them.
+        if !restart.resumes {
+            self.state.scope_registry.retain(|c| c.owner != owner);
+        }
         // Reclaim the replaced tab's parked scrollback stream, if it had one.
         self.prune_orphaned_pager_streams();
         let origin = self
@@ -857,7 +795,7 @@ impl App {
             .map(|entry| entry.info.id.clone())
             .map(|id| self.tab_origin(&id));
         self.noting_from(origin, |app| {
-            app.state.flash_info(format!("pane: restarted {cmd}"));
+            app.state.flash_info(restart.note(&cmd));
         });
     }
 

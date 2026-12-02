@@ -592,15 +592,10 @@ pub fn claude_jsonl_path(
     None
 }
 
-/// Find the most-recently-modified JSONL under `<home>/projects/<slug>/`.
-/// Returns the session ID (filename stem). This is the same conversation
-/// the no-arg `claude --resume` picker would surface first for this cwd.
-pub fn most_recent_jsonl_for_cwd(home: &std::path::Path, cwd: &std::path::Path) -> Option<String> {
-    newest_jsonl_for_cwd(home, cwd).map(|(_, id)| id)
-}
-
-/// [`most_recent_jsonl_for_cwd`], if that transcript was last written at or
-/// after `since` (epoch secs).
+/// The session ID (filename stem) of the most-recently-modified JSONL under
+/// `<home>/projects/<slug>/`, the conversation the no-arg `claude --resume`
+/// picker would surface first for this cwd, if it was last written at or after
+/// `since` (epoch secs).
 pub fn most_recent_jsonl_for_cwd_since(
     home: &std::path::Path,
     cwd: &std::path::Path,

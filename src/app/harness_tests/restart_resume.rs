@@ -48,7 +48,6 @@ fn claude_on(app: &mut App, dir: &Path, sid: &str) {
 /// never the newest one there, and claude starts with no `--resume` (its flag
 /// crashes at mount) and is handed the conversation by `/resume`.
 #[test]
-#[ignore = "red until ^a R resumes an agent's conversation (#1608)"]
 fn two_claude_tabs_in_one_directory_each_restart_into_their_own_conversation() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
@@ -108,10 +107,54 @@ fn a_claude_tab_never_restarts_into_another_tabs_conversation() {
     });
 }
 
+/// Tabs in earlier projects, in switcher order, claim their conversations
+/// first, as a save gives them out: a tab in a later project pinned to one an
+/// earlier project's tab runs starts fresh.
+#[test]
+fn an_earlier_projects_tab_keeps_its_conversation() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let other = dir.join("other");
+        std::fs::create_dir(&other).unwrap();
+        let home = dir.join("claude-home");
+        conversation(&home, &dir, MINE, "the first project's tab", false);
+        conversation(
+            &home,
+            &other,
+            MINE,
+            "the same conversation, seen from other",
+            false,
+        );
+        with_rc_home(&dir, "", || {
+            let mut app = app_with_default(&dir, &home);
+            claude_on(&mut app, &dir, MINE);
+            let config = app.state.active_project().config.clone();
+            app.open_project(&other);
+            let project = app.state.active_project_mut();
+            project.config = config;
+            project.pane.agent_hud.claude_home = Some(home.clone());
+            let _ = std::fs::remove_file(other.join("claude.argv"));
+            let pane = claude_tab(&mut app, &other);
+            hook_reports(
+                &mut app,
+                json!({"status": "idle", "pane_id": pane, "session_id": MINE}),
+            );
+            std::fs::remove_file(other.join("claude.argv")).unwrap();
+            app.restart_active_tab_now();
+            agent_argv(&other, "claude");
+            assert_eq!(
+                resumes(&app, 0),
+                None,
+                "the later project's tab takes nothing"
+            );
+        });
+    });
+}
+
 /// A Claude tab with no conversation yet starts fresh, types nothing, and
 /// says why.
 #[test]
-#[ignore = "red until ^a R resumes an agent's conversation (#1608)"]
 fn a_claude_tab_with_no_conversation_restarts_fresh_and_says_so() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
@@ -136,7 +179,6 @@ fn a_claude_tab_with_no_conversation_restarts_fresh_and_says_so() {
 
 /// The confirm for a running agent's tab says what `y` does to it.
 #[test]
-#[ignore = "red until ^a R resumes an agent's conversation (#1608)"]
 fn the_confirm_for_a_running_claude_tab_says_it_resumes() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
@@ -157,40 +199,200 @@ fn the_confirm_for_a_running_claude_tab_says_it_resumes() {
     });
 }
 
-/// `:hooks on!` restarts a Claude tab into its own conversation too, not the
-/// newest in its directory.
+/// `:hooks on!` restarts a Claude tab, whose hooks weren't wired so nothing
+/// pinned its conversation, into the conversation claude records it running,
+/// not the newest in its directory, and pins it.
 #[test]
-#[ignore = "red until ^a R resumes an agent's conversation (#1608)"]
 fn the_hooks_restart_resumes_the_tabs_own_conversation() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let home = dir.join("claude-home");
-        conversation(&home, &dir, MINE, "the tab's conversation", false);
+        conversation(&home, &dir, MINE, "the tab's conversation", true);
         conversation(&home, &dir, THEIRS, "a newer one beside it", false);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &home);
-            claude_on(&mut app, &dir, MINE);
-            let id = app
+            let id = claude_tab(&mut app, &dir);
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+            app.restart_claude_tab(&id);
+            agent_argv(&dir, "claude");
+            assert_eq!(resumes(&app, 0).as_deref(), Some(MINE));
+            let info = app
                 .runtime
                 .project()
                 .pane_tabs
                 .as_ref()
                 .unwrap()
-                .active_info()
-                .id
-                .clone();
+                .active_info();
+            assert_eq!(
+                info.live_session_id.as_deref(),
+                Some(MINE),
+                "the restart pins it"
+            );
+        });
+    });
+}
+
+/// Two Claude tabs started together, neither pinned: the save gives the one
+/// conversation claude records running to the first, so only the first
+/// resumes it.
+#[test]
+fn two_unpinned_claude_tabs_give_one_conversation_to_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let home = dir.join("claude-home");
+        conversation(&home, &dir, MINE, "one conversation", true);
+        with_rc_home(&dir, "", || {
+            let mut app = app_with_default(&dir, &home);
+            claude_tab(&mut app, &dir);
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
-            app.restart_claude_tab(&id);
+            claude_tab(&mut app, &dir);
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+            app.restart_active_tab_now();
+            agent_argv(&dir, "claude");
+            assert_eq!(resumes(&app, 1), None, "the second tab takes nothing");
+            switch_to(&mut app, 0);
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+            app.restart_active_tab_now();
+            agent_argv(&dir, "claude");
+            assert_eq!(
+                resumes(&app, 0).as_deref(),
+                Some(MINE),
+                "the first keeps it"
+            );
+        });
+    });
+}
+
+/// Two tabs pinned to one conversation (a `/resume` typed in the second):
+/// it is the first's, as a save records it, and the second starts fresh.
+#[test]
+fn a_conversation_two_tabs_are_pinned_to_restarts_in_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let home = dir.join("claude-home");
+        conversation(&home, &dir, MINE, "one conversation", false);
+        with_rc_home(&dir, "", || {
+            let mut app = app_with_default(&dir, &home);
+            claude_on(&mut app, &dir, MINE);
+            claude_on(&mut app, &dir, MINE);
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+            app.restart_active_tab_now();
+            agent_argv(&dir, "claude");
+            assert_eq!(resumes(&app, 1), None, "the second tab takes nothing");
+            switch_to(&mut app, 0);
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+            app.restart_active_tab_now();
             agent_argv(&dir, "claude");
             assert_eq!(resumes(&app, 0).as_deref(), Some(MINE));
         });
     });
 }
 
+/// The confirm warns that an agent at work loses its turn.
+#[test]
+fn the_confirm_for_a_working_claude_tab_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let home = dir.join("claude-home");
+        conversation(&home, &dir, MINE, "the tab's conversation", false);
+        with_rc_home(&dir, "", || {
+            let mut app = app_with_default(&dir, &home);
+            claude_on(&mut app, &dir, MINE);
+            app.runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .unwrap()
+                .active_info_mut()
+                .activity = crate::pane::tabs::AgentActivity::Working;
+            app.restart_active_tab();
+            let Mode::Prompting(p) = &app.state.mode else {
+                panic!("a running tab's restart asks first");
+            };
+            assert!(p.prefix.contains("is working"), "{}", p.prefix);
+        });
+    });
+}
+
+/// A Claude tab back in its conversation keeps the scope claims it made.
+#[test]
+fn a_resumed_tab_keeps_its_scope_claims() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let home = dir.join("claude-home");
+        conversation(&home, &dir, MINE, "the tab's conversation", false);
+        with_rc_home(&dir, "", || {
+            let mut app = app_with_default(&dir, &home);
+            claude_on(&mut app, &dir, MINE);
+            let owner = app
+                .runtime
+                .project()
+                .pane_tabs
+                .as_ref()
+                .unwrap()
+                .active_info()
+                .claim_owner
+                .clone();
+            app.state
+                .scope_registry
+                .push(crate::state::scope_registry::ScopeClaim {
+                    id: 1,
+                    owner: owner.clone(),
+                    owner_label: "claude".into(),
+                    paths: vec!["src/x.rs".into()],
+                    intent: crate::state::scope_registry::ScopeIntent::Editing,
+                    pr: None,
+                    note: None,
+                    claimed_at_secs: 0,
+                });
+            std::fs::remove_file(dir.join("claude.argv")).unwrap();
+            app.restart_active_tab_now();
+            agent_argv(&dir, "claude");
+            let info = app
+                .runtime
+                .project()
+                .pane_tabs
+                .as_ref()
+                .unwrap()
+                .active_info();
+            assert_eq!(info.claim_owner, owner);
+            assert_eq!(app.state.scope_registry.len(), 1, "the claim stays");
+        });
+    });
+}
+
+/// A codex tab whose home isn't known, as one left by a jar that failed to
+/// start, still starts again when the jarless fallback restarts it: fresh,
+/// in its own command, as before.
+#[test]
+fn a_codex_tab_with_no_known_home_still_restarts_fresh() {
+    use super::codex_home::launch;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let cwd = tmp.path().canonicalize().unwrap();
+        let mut app = App::test_app(cwd.clone());
+        launch(&mut app, &cwd, &cwd.join("custom"));
+        app.runtime
+            .project_mut()
+            .pane_tabs
+            .as_mut()
+            .unwrap()
+            .active_info_mut()
+            .codex_home = None;
+        app.restart_tab_now(0);
+        assert_eq!(agent_argv(&cwd, "codex"), ["--no-daemon"]);
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.contains("fresh"), "{flash}");
+    });
+}
+
 /// A codex tab restarts as `codex resume <its rollout>`, in its own home.
 #[test]
-#[ignore = "red until ^a R resumes an agent's conversation (#1608)"]
 fn a_codex_tab_restarts_into_its_rollout() {
     use super::codex_home::{SID, launch, rollout};
     let tmp = tempfile::tempdir().unwrap();
