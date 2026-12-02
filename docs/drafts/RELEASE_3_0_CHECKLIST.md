@@ -26,7 +26,7 @@ The steps from today's `main` to the `v3.0.0` tag. The owner's rule: no `v3.0.0-
 
 - [ ] The soak ends with no open blocker.
 - [ ] `make release-prep VERSION=3.0.0`, its PR, then `make release-tag VERSION=3.0.0`.
-- [ ] The release notes say what 3.0 changes for a user: jars on by default, sessions that outlive spyc, and no Intel Mac build.
+- [ ] The release notes say what 3.0 changes for a user: jars on by default, sessions that outlive spyc, no Intel Mac build, and that running tabs without jars is deprecated and goes in 3.1 (#1612).
 
 ## After 3.0.0 (not blockers)
 

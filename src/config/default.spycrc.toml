@@ -112,7 +112,8 @@
 # on keeps its jar until it closes, and if spyc dies, `spyc -r` takes the
 # running program back. false is spyc without jars: every program ends with
 # spyc. With no usable spyc-jar, spyc says to check its installation and
-# offers to run tabs without jars for that session.
+# offers to run tabs without jars for that session. Running without jars is
+# deprecated, and goes in 3.1.
 # jars = true
 #   Keep a copy of each image you paste into an agent pane, so `^a g` can show
 #   it before you send. An agent reads the system clipboard itself on its paste

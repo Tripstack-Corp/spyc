@@ -336,6 +336,15 @@ impl Config {
             && let Some(b) = file.jars
         {
             self.pane.jars = b;
+            // Once, however many of your files say it, and not once a later
+            // one turns jars back on.
+            let said = |w: &String| w == crate::pane::jar::JARLESS_DEPRECATED;
+            if !b && !self.warnings.iter().any(said) {
+                self.warnings
+                    .push(crate::pane::jar::JARLESS_DEPRECATED.into());
+            } else if b {
+                self.warnings.retain(|w| !said(w));
+            }
         }
     }
 

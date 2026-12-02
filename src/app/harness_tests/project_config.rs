@@ -892,3 +892,29 @@ fn project_name_leaves_a_file_an_editor_may_hold() {
         });
     });
 }
+
+/// #1611: running tabs without jars is deprecated, said at start and by the
+/// reload that first turns jars off, not over every later reload's own note.
+#[test]
+fn a_reload_says_jars_off_is_deprecated_only_when_it_is_new() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jarless = || {
+            let mut config = crate::config::Config::default();
+            config
+                .warnings
+                .push(crate::pane::jar::JARLESS_DEPRECATED.into());
+            config
+        };
+        app.adopt_config(jarless());
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(flash.contains("deprecated"), "the first says it: {flash}");
+        app.adopt_config(jarless());
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            flash.contains("reloaded"),
+            "a later one says its own: {flash}"
+        );
+    });
+}
