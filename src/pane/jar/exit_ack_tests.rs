@@ -148,7 +148,9 @@ mod checks {
         let mut rest = last.to_vec();
         rest.extend(proto::encode(&Msg::AckExit));
         owner.send_raw(&rest).unwrap();
-        drop(owner);
+        // Shut down, not only dropped: a process spawned meanwhile may hold a
+        // copy of the socket (macOS sets close-on-exec after `socket()`).
+        owner.drop_connection();
         drop(held);
         // The reader takes the ping, then stops at the acknowledgement, which
         // it reads after its writer let the lease go.
@@ -179,7 +181,9 @@ mod checks {
         // A ping answered after the connection closes lets the lease go.
         owner.send(&Msg::Ping { n: 1 }).unwrap();
         owner.send(&Msg::AckExit).unwrap();
-        drop(owner);
+        // Shut down, not only dropped: a process spawned meanwhile may hold a
+        // copy of the socket (macOS sets close-on-exec after `socket()`).
+        owner.drop_connection();
         let reader = stopped_at(&ack_decides);
         drop(writer);
         waited_for("the lease to go", || ownerless(&socket));
