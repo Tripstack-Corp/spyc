@@ -555,7 +555,6 @@ fn a_restored_tab_whose_jar_lost_its_socket_file_is_not_started_again() {
 /// minute; the jar is held stopped past the restart's 20-second wait, as a
 /// check that far off leaves it.
 #[test]
-#[ignore = "red until #1638: the restart spends its 20 s connecting to the missing socket, and starts nothing"]
 fn restarting_a_tab_whose_jar_lost_its_socket_file_waits_for_it_to_come_back() {
     use rustix::process::{Pid, Signal, kill_process};
     use std::os::unix::fs::PermissionsExt;

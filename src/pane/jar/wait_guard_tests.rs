@@ -27,9 +27,10 @@ mod checks {
     ];
 
     /// Waits asserted to outlast a parked jar, in `src/pane/jar/mod.rs`.
-    const OUTWAITS: [(&str, &str); 5] = [
+    const OUTWAITS: [(&str, &str); 6] = [
         ("src/pane/jar/mod.rs", "ADOPT_WAIT"),
         ("src/pane/jar/mod.rs", "END_HELD_WAIT"),
+        ("src/pane/jar/mod.rs", "REBIND_WAIT"),
         ("src/pane/jar/session.rs", "LINK_WAIT"),
         ("src/pane/jar/attach.rs", "TAKEOVER_WAIT"),
         ("src/pane/jar/mod.rs", "WRITE_STALL"),
