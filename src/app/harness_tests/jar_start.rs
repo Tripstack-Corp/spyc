@@ -111,12 +111,12 @@ pub(super) fn shows(app: &mut App, needle: &str) {
     }
 }
 
-/// Land the tab's pane as the loop's drain does.
+/// Land the tab's pane as the loop's drain does, through [`crate::patience`].
 pub(super) fn land(app: &mut App) {
-    assert!(
-        app.runtime.pane_starts.wait(WAIT + WAIT),
-        "the tab's pane never landed"
-    );
+    let mut patience = crate::patience::Patience::new("the tab's pane to land");
+    while !app.runtime.pane_starts.wait(Duration::from_millis(50)) {
+        patience.tick(|| "no pane has landed".to_string());
+    }
     assert!(app.apply_pane_starts());
 }
 
