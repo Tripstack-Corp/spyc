@@ -439,6 +439,20 @@ fn a_wait_on_a_jar_that_never_runs_ends_at_its_hang_guard() {
     );
 }
 
+/// #1582's follow-up: a jar that can't run (a missing binary) has no run
+/// to time from, so no clock fails its tab: an answer later than [`WAIT`]
+/// is still taken, under the hang guard only.
+#[test]
+#[ignore = "red until #1582 (missing jar): train/slice-p"]
+fn a_wait_with_no_run_to_mark_takes_a_late_answer() {
+    let (answer, failed) = mpsc::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(WAIT + Duration::from_millis(200));
+        let _ = answer.send(());
+    });
+    assert_eq!(answer_after_its_run(&failed, None, HANG_GUARD), Ok(()));
+}
+
 /// With jars on, a tab's program runs in a jar or not at all: a jar that
 /// won't run (one that doesn't speak this wire version exits with 75) or
 /// isn't there fails the tab, says why, at once, and the program never runs.
