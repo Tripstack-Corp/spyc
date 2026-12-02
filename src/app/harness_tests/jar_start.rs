@@ -65,25 +65,30 @@ pub(super) fn jar_app(dir: &Path, binary: PathBuf, hold: Duration) -> App {
     app
 }
 
-/// A program that notes each start in `ran`, then echoes what's typed.
-fn marking(ran: &Path) -> String {
-    format!("sh -c 'echo once >> {}; exec cat'", ran.display())
-}
-
-/// End the tab, its program with it, then what `noted` holds once every jar
-/// under `dir` has ended ([`every_jar_ended`]), no note read half written
-/// (#1616). A second start whose jar is up by then is noted too, though it
-/// came after the first's note. One whose jar hadn't begun is past what a test
-/// sees without a clock deciding that none will come.
-fn noted_once_ended(app: &mut App, dir: &Path, noted: &Path) -> String {
+/// End the tab, its program with it, and assert that `noted` holds its pid,
+/// once: the only start. Its own pid, so an earlier start's note can't pass
+/// for its note, and it waits for the whole line (#1616).
+///
+/// The read waits on every jar under `dir` ending ([`every_jar_ended`]), so a
+/// second start whose jar had bound its socket by then is noted too, though
+/// it came after the tab's. One whose jar hadn't bound it, or a second
+/// jarless start, which has no jar to settle on, is past what a test sees
+/// without a clock deciding that none will come.
+fn assert_started_once(app: &mut App, dir: &Path, noted: &Path) {
+    let own = tabs(app)
+        .active()
+        .process_id()
+        .expect("the tab's program runs");
+    let line = format!("{own}\n");
     // A terminal echoes what's typed before the program behind it has read
     // anything: what it shows doesn't say the program noted its start yet.
-    eventually("the program noted its start", || {
-        std::fs::read_to_string(noted).is_ok_and(|s| s.ends_with('\n'))
+    eventually("the tab's program noted its start", || {
+        std::fs::read_to_string(noted).is_ok_and(|s| s.split_inclusive('\n').any(|l| l == line))
     });
     end(app);
     every_jar_ended(dir, noted);
-    std::fs::read_to_string(noted).unwrap_or_default()
+    let started = std::fs::read_to_string(noted).unwrap_or_default();
+    assert_eq!(started, line, "started once, as {own}");
 }
 
 /// A program that notes its pid in `pid`, a line a start, then echoes what's
@@ -215,7 +220,7 @@ fn a_tab_whose_jar_is_slow_to_start_shows_it_starting_then_goes_live() {
         );
         let ran = dir.path().join("ran");
         // The jar waits for `go`, which only this thread makes, after this.
-        assert!(app.open_pane_tab_in(&marking(&ran), dir.path()));
+        assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
         eventually("the jar began", || dir.path().join("began").exists());
         assert!(tabs(&mut app).active().starting(), "the tab is starting");
         shows(&mut app, "Starting this tab's jar");
@@ -237,7 +242,7 @@ fn a_tab_whose_jar_is_slow_to_start_shows_it_starting_then_goes_live() {
         );
         type_into(&mut app, b"typed\r");
         shows(&mut app, "typed");
-        assert_eq!(noted_once_ended(&mut app, dir.path(), &ran), "once\n");
+        assert_started_once(&mut app, dir.path(), &ran);
     });
 }
 
@@ -286,7 +291,7 @@ fn a_tab_whose_jar_never_answers_fails_having_run_nothing_and_starts_again() {
         );
         let mut app = jar_app(dir.path(), silent_until, Duration::from_secs(2));
         let ran = dir.path().join("ran");
-        assert!(app.open_pane_tab_in(&marking(&ran), dir.path()));
+        assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
         land(&mut app);
         shows(&mut app, "didn't answer");
         eventually("the tab ended", || {
@@ -308,7 +313,7 @@ fn a_tab_whose_jar_never_answers_fails_having_run_nothing_and_starts_again() {
         // Never a word the failure's own text holds ("^a R starts it again").
         type_into(&mut app, b"restarted\r");
         shows(&mut app, "restarted");
-        assert_eq!(noted_once_ended(&mut app, dir.path(), &ran), "once\n");
+        assert_started_once(&mut app, dir.path(), &ran);
     });
 }
 
@@ -418,8 +423,7 @@ fn a_restored_tab_whose_jar_is_stopped_is_taken_back_once_it_answers() {
         );
         type_into(&mut app, b"typed\r");
         shows(&mut app, "typed");
-        let started = noted_once_ended(&mut app, dir.path(), &pid);
-        assert_eq!(started.lines().count(), 1, "started once: {started}");
+        assert_started_once(&mut app, dir.path(), &pid);
     });
 }
 
@@ -560,7 +564,7 @@ fn with_no_usable_jar_a_tab_runs_without_one_once_the_user_says_so() {
         let missing = dir.path().join("missing").join("spyc-jar");
         let mut app = jar_app(dir.path(), missing, crate::pane::jar::place::HOLD);
         let ran = dir.path().join("ran");
-        assert!(app.open_pane_tab_in(&marking(&ran), dir.path()));
+        assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
         land(&mut app);
         shows(&mut app, "installation");
         assert!(offering(&app), "spyc offers to run tabs without jars");
@@ -572,7 +576,7 @@ fn with_no_usable_jar_a_tab_runs_without_one_once_the_user_says_so() {
         assert!(tabs(&mut app).active().jar_socket().is_none(), "no jar");
         type_into(&mut app, b"typed\r");
         shows(&mut app, "typed");
-        assert_eq!(noted_once_ended(&mut app, dir.path(), &ran), "once\n");
+        assert_started_once(&mut app, dir.path(), &ran);
 
         assert!(app.open_pane_tab_in("cat", dir.path()));
         assert!(!tabs(&mut app).active().starting(), "a later tab, unasked");
@@ -590,7 +594,7 @@ fn with_no_usable_jar_declined_tabs_stay_not_started_and_it_asks_once() {
         let missing = dir.path().join("missing").join("spyc-jar");
         let mut app = jar_app(dir.path(), missing, crate::pane::jar::place::HOLD);
         let ran = dir.path().join("ran");
-        assert!(app.open_pane_tab_in(&marking(&ran), dir.path()));
+        assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
         land(&mut app);
         assert!(offering(&app), "spyc offers to run tabs without jars");
         app.handle_key(key('x')).unwrap();
@@ -611,7 +615,7 @@ fn with_no_usable_jar_declined_tabs_stay_not_started_and_it_asks_once() {
                 .ends_with("[not started]")
         });
 
-        assert!(app.open_pane_tab_in(&marking(&ran), dir.path()));
+        assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
         land(&mut app);
         assert!(!offering(&app), "asked once a session");
         assert!(!ran.exists(), "no program ran");
