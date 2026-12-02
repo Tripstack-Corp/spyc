@@ -505,9 +505,15 @@ impl Pauses {
         std::thread::spawn(move || {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
         });
-        rx.recv_timeout(WAIT)
-            .unwrap_or_else(|_| panic!("nothing reached its pause at {name}"))
-            .unwrap()
+        let mut patience =
+            patience::Patience::new(format!("a process to reach its pause at {name}"));
+        loop {
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(opened) => return opened.unwrap(),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => patience.tick(String::new),
+                Err(e) => panic!("the pause's opener ended: {e}"),
+            }
+        }
     }
 }
 
