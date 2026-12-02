@@ -2956,3 +2956,41 @@ pub(super) fn waited_for(what: &str, mut done: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// #1602 probe (scratch branch only): what a discarded jar left, and when.
+#[test]
+fn probe_1602_discard() {
+    let dir = short_dir();
+    let place = place_in(dir.path(), built_jar());
+    let (socket, program) = left_by_a_crash(&place, dir.path());
+    let jar_pid: i32 = spyc_jar::client::describe(&socket)
+        .ok()
+        .and_then(|f| f.into_iter().find(|(k, _)| k == "pid").and_then(|(_, v)| v.parse().ok()))
+        .unwrap_or(0);
+    let t0 = Instant::now();
+    orphans::discard(Some(place.clone()), &socket).unwrap();
+    let discarded = t0.elapsed();
+    let t1 = Instant::now();
+    let mut at5 = None;
+    while running(program) || socket.exists() {
+        if at5.is_none() && t1.elapsed() >= WAIT {
+            let fields = spyc_jar::client::describe(&socket).map(|f| {
+                f.into_iter()
+                    .filter(|(k, _)| ["exit", "owner", "exit_linger", "program_pid", "pid"].contains(&k.as_str()))
+                    .collect::<Vec<_>>()
+            });
+            let stat = std::fs::read_to_string(format!("/proc/{program}/stat")).unwrap_or_default();
+            let jstat = std::fs::read_to_string(format!("/proc/{jar_pid}/stat")).unwrap_or_default();
+            at5 = Some(format!(
+                "program running {} socket {} fields {fields:?} program stat {stat:?} jar {jar_pid} stat {jstat:?}",
+                running(program),
+                socket.exists()
+            ));
+        }
+        assert!(t1.elapsed() < Duration::from_secs(90), "PROBE never ended: {at5:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if let Some(at5) = at5 {
+        panic!("PROBE slow: discard took {discarded:?}, ended after {:?}; at 5 s: {at5}", t1.elapsed());
+    }
+}
