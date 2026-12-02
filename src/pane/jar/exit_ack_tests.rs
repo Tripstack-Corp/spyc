@@ -63,7 +63,6 @@ mod checks {
     /// connection. The jar's exit lingers an hour unacknowledged, so only the
     /// acknowledgement ends it.
     #[test]
-    #[ignore = "red until #1602: train/slice-p"]
     fn an_exit_acknowledged_as_its_lease_goes_ends_the_jar() {
         let dir = short_dir();
         let place = place_in(dir.path(), paused_jar(dir.path()));
