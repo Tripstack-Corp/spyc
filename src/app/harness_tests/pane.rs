@@ -386,8 +386,8 @@ pub(super) fn agent_pane_with_capture(app: &mut App, dir: &std::path::Path) {
     tabs.active_mut()
         .send_bytes(feed.as_bytes())
         .expect("write to the pty");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while std::time::Instant::now() < deadline {
+    let mut patience = crate::patience::Patience::new("the pane to capture some scrollback");
+    loop {
         tabs.active_mut().drain_output();
         if tabs
             .active_mut()
@@ -396,9 +396,9 @@ pub(super) fn agent_pane_with_capture(app: &mut App, dir: &std::path::Path) {
         {
             return;
         }
+        patience.tick(|| format!("it shows {:?}", tabs.active().visible_lines()));
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    panic!("the pane never captured any scrollback");
 }
 
 /// **`T` flips a scrollback between the terminal capture and the agent's
@@ -2006,8 +2006,12 @@ fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
                 }
             }
 
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while std::time::Instant::now() < deadline && !got.exists() {
+            // Until the stand-in has recorded what it read: a loaded machine
+            // starts it late, and a clock never decides that it read nothing
+            // (#1609).
+            let mut patience =
+                crate::patience::Patience::new("the stand-in agent to record what it read");
+            while !got.exists() {
                 app.runtime
                     .project_mut()
                     .pane_tabs
@@ -2015,10 +2019,31 @@ fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
                     .expect("a pane tab")
                     .active_mut()
                     .drain_output();
+                patience.tick(|| {
+                    let shown = app
+                        .runtime
+                        .project()
+                        .pane_tabs
+                        .as_ref()
+                        .map(|tabs| tabs.active().visible_lines());
+                    format!(
+                        "the consent prompt is {}; the agent's pane shows {shown:?}",
+                        if matches!(
+                            app.state.mode,
+                            Mode::Prompting(Prompt {
+                                kind: PromptKind::HookConsent { .. },
+                                ..
+                            })
+                        ) {
+                            "still up, taking the keys"
+                        } else {
+                            "gone"
+                        }
+                    )
+                });
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            let received =
-                std::fs::read_to_string(&got).unwrap_or_else(|_| "<child never read>".into());
+            let received = std::fs::read_to_string(&got).unwrap();
 
             assert_eq!(
                 received, typed,
@@ -2070,12 +2095,12 @@ fn a_new_tab_command_expands_percent_from_the_tabs_directory() {
         type_line(&mut app, work.to_str().unwrap());
 
         let got = work.join("got.txt");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::time::Instant::now() < deadline
-            && std::fs::read_to_string(&got).map_or(true, |s| !s.ends_with('\n'))
-        {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        crate::patience::until_seen(
+            "the tab's command to write its whole line",
+            std::time::Duration::from_millis(20),
+            || std::fs::read_to_string(&got).is_ok_and(|s| s.ends_with('\n')),
+            || format!("got.txt holds {:?}", std::fs::read_to_string(&got).ok()),
+        );
         assert_eq!(
             std::fs::read_to_string(&got).ok().as_deref(),
             Some("sub/notes.txt\n")
