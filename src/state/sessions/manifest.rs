@@ -34,18 +34,21 @@ const BEFORE_JARS: u32 = 2;
 /// lock of the session jar the manifest names says, when it has one whose
 /// lock can be read (#1352): a process not this user's runs while that lock
 /// is held, and isn't otherwise, since a spyc writes only this user's
-/// manifests.
+/// manifests. A live one of this user's whose start can't be read just now
+/// runs unless that lock is free: nothing else can say it isn't the spyc.
 const fn running_on(
     saved: crate::proc_group::Saved,
     lock: Option<spyc_jar::lock::LockState>,
 ) -> bool {
     use crate::proc_group::Saved;
+    use spyc_jar::lock::LockState;
     matches!(
         (saved, lock),
         (Saved::Ours, _)
+            | (Saved::NotOurs, Some(LockState::Held))
             | (
-                Saved::NotOurs | Saved::Unconfirmed,
-                Some(spyc_jar::lock::LockState::Held)
+                Saved::Unconfirmed,
+                None | Some(LockState::Held | LockState::Unknown)
             )
     )
 }
@@ -181,11 +184,12 @@ impl Manifest {
     /// asks, so the start time has to match too. This spyc's own file isn't
     /// another's.
     ///
-    /// A start time that can't be read (#1352) is no time at all. Then the
-    /// lock of the session jar going by this file's name decides: held, that
-    /// session's spyc runs; free, it doesn't. With no such lock to read (a
-    /// plain spyc has none), it is no spyc of this user's: this user can read
-    /// the start of any live process of theirs, a stopped one included.
+    /// Another user's process at the pid (#1352) has no start to compare.
+    /// Then the lock of the session jar going by this file's name decides:
+    /// held, that session's spyc runs; free, it doesn't; with no such lock
+    /// to read (a plain spyc has none), it is no spyc of this user's. A live
+    /// process of this user's whose start can't be read just now runs unless
+    /// that lock is free.
     pub fn running(&self) -> bool {
         let own = crate::pane::jar::session::own_session();
         self.running_in(
@@ -725,8 +729,9 @@ mod tests {
         assert!(!m.running(), "this spyc's own file");
     }
 
-    /// #1352: an unreadable start time is no running spyc, and a readable
-    /// one is decided by the slack.
+    /// #1352: a readable start time is decided by the slack; a live
+    /// process of this user's whose start can't be read just now, with no
+    /// lock to say otherwise, is taken for the spyc (the refuter's M2).
     #[test]
     fn an_unreadable_start_time_is_no_running_spyc() {
         use crate::proc_group::{START_SLACK_SECS, Signalable::Yes, Start, judge};
@@ -734,7 +739,7 @@ mod tests {
         assert!(!running(Start::Gone, 1_000));
         assert!(running(Start::At(1_001), 1_000));
         assert!(!running(Start::At(1_000 + START_SLACK_SECS + 1), 1_000));
-        assert!(!running(Start::Unreadable, 1));
+        assert!(running(Start::Unreadable, 1));
     }
 
     /// #1352: a start time that can't be read is unknown, never a time. macOS
@@ -767,9 +772,10 @@ mod tests {
 
     /// #1352's done-when: a start time that can't be read is unknown, and the
     /// lock of the session jar the manifest names decides: held, its spyc
-    /// runs; free, it doesn't. With no lock to read, a pid whose start this
-    /// user can't read is no spyc of theirs. A start that reads is decided by
-    /// it, whatever a lock says.
+    /// runs; free, it doesn't. With no lock to read, or one that says
+    /// nothing, a live process of this user's runs (the refuter's M2), and
+    /// another user's doesn't. A start that reads is decided by it, whatever
+    /// a lock says.
     #[test]
     fn an_unreadable_start_time_is_decided_by_the_session_jars_lock() {
         use crate::proc_group::{START_SLACK_SECS, Signalable, Start, judge};
@@ -777,8 +783,8 @@ mod tests {
         let on = |start, started, lock| running_on(judge(Signalable::Yes, start, started), lock);
         assert!(on(Start::Unreadable, 1, Some(LockState::Held)));
         assert!(!on(Start::Unreadable, 1, Some(LockState::Free)));
-        assert!(!on(Start::Unreadable, 1, Some(LockState::Unknown)));
-        assert!(!on(Start::Unreadable, 1, None));
+        assert!(on(Start::Unreadable, 1, Some(LockState::Unknown)));
+        assert!(on(Start::Unreadable, 1, None));
         assert!(!on(Start::Gone, 1, Some(LockState::Held)));
         assert!(on(Start::At(1), 1, Some(LockState::Free)));
         assert!(!on(
