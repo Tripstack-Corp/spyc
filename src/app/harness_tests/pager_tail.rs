@@ -8,11 +8,21 @@ use super::*;
 use crate::ui::pager::PagerView;
 use ratatui::text::Line;
 
-/// One rendered frame of `app` at its terminal size, as the loop draws one.
-fn draw(app: &mut App) {
+/// One rendered frame of `app` at its terminal size, as the loop draws one:
+/// its rows, joined.
+fn draw(app: &mut App) -> String {
     let (w, h) = app.view.term_size;
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
+    let buf = terminal.backend().buffer();
+    (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol()))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn pager(app: &App) -> &PagerView {
@@ -20,7 +30,6 @@ fn pager(app: &App) -> &PagerView {
 }
 
 #[test]
-#[ignore = "red until a pager's tail is settled in its first frame"]
 fn a_pager_opened_at_its_tail_shows_it_in_the_first_frame_and_k_moves_one_line() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
@@ -31,14 +40,32 @@ fn a_pager_opened_at_its_tail_shows_it_in_the_first_frame_and_k_moves_one_line()
         view.scroll_to_bottom_auto();
         app.set_pager(view);
 
-        draw(&mut app);
+        let frame = draw(&mut app);
         let h = pager(&app).last_viewport_h.get();
         assert!(h > 40, "the pager is taller than the 40-row guess: {h}");
         let shown = pager(&app).scroll;
-        assert_eq!(shown, pager(&app).scroll_max(h), "the first frame shows the tail");
+        assert_eq!(
+            shown,
+            pager(&app).scroll_max(h),
+            "the first frame shows the tail"
+        );
+        let top = format!(" line {} ", shown + 1);
+        let above = format!(" line {shown} ");
+        assert!(
+            frame.contains(&top) && frame.contains(" line 400 "),
+            "{frame}"
+        );
+        assert!(
+            !frame.contains(&above),
+            "nothing above the tail's page is drawn: {frame}"
+        );
 
         app.handle_pager_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::empty()));
-        assert_eq!(pager(&app).scroll, shown - 1, "k moves up one line from what was shown");
+        assert_eq!(
+            pager(&app).scroll,
+            shown - 1,
+            "k moves up one line from what was shown"
+        );
         app.handle_pager_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::empty()));
         assert_eq!(pager(&app).scroll, shown, "and j back down one");
     });
