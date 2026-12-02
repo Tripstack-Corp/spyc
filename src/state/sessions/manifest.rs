@@ -42,7 +42,11 @@ const fn running_on(
     use crate::proc_group::Saved;
     matches!(
         (saved, lock),
-        (Saved::Ours, _) | (Saved::NotOurs, Some(spyc_jar::lock::LockState::Held))
+        (Saved::Ours, _)
+            | (
+                Saved::NotOurs | Saved::Unconfirmed,
+                Some(spyc_jar::lock::LockState::Held)
+            )
     )
 }
 
@@ -154,8 +158,13 @@ pub fn another_spyc_runs(pid: Option<u32>, started: Option<u64>) -> bool {
     let (Some(pid), Some(started)) = (pid, started) else {
         return false;
     };
+    // A live spyc of this user's whose start can't be read just now is taken
+    // for one: no lock can be read here to say otherwise.
     pid != std::process::id()
-        && crate::proc_group::saved(pid, started) == crate::proc_group::Saved::Ours
+        && matches!(
+            crate::proc_group::saved(pid, started),
+            crate::proc_group::Saved::Ours | crate::proc_group::Saved::Unconfirmed
+        )
 }
 
 impl Manifest {
@@ -197,7 +206,9 @@ impl Manifest {
         }
         let saved = crate::proc_group::saved(pid, started);
         let lock = match saved {
-            Saved::NotOurs => crate::pane::jar::session::lock_named(sessions, &self.name, own),
+            Saved::NotOurs | Saved::Unconfirmed => {
+                crate::pane::jar::session::lock_named(sessions, &self.name, own)
+            }
             Saved::Ours | Saved::Gone => None,
         };
         running_on(saved, lock)
