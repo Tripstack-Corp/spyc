@@ -406,8 +406,10 @@ fn writes_here(func: &Func, line: &str) -> bool {
     if file == "src/pane/jar/session.rs" && (fs || line.contains(".spawn()")) {
         return true;
     }
-    if matches!(file, "src/pane/jar/mod.rs" | "src/pane/pty_host.rs")
-        && (line.contains(".sever()") || line.contains("out.abort()"))
+    if matches!(
+        file,
+        "src/pane/jar/mod.rs" | "src/pane/pty_host.rs" | "src/pane/pty_host/jarred.rs"
+    ) && (line.contains(".sever()") || line.contains("out.abort()"))
     {
         return true;
     }
@@ -1308,7 +1310,7 @@ fn every_handover_write_and_release_is_followed_by_a_fault_point() {
         ("src/pane/jar/tokens.rs", "forget"),
         ("src/pane/jar/session.rs", "start"),
         ("src/pane/jar/session.rs", "write_name"),
-        ("src/pane/pty_host.rs", "sever_jar"),
+        ("src/pane/pty_host/jarred.rs", "sever_jar"),
     ] {
         assert!(
             reach
