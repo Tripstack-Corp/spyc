@@ -1,0 +1,139 @@
+//! #1602: an exit is acknowledged by the connection it was sent to, though
+//! that connection's lease went before the acknowledgement was read. A jar's
+//! writer lets the lease go when a write to its closed connection fails, and
+//! a discard closes its connection right after it acknowledges the exit.
+
+// A module of its own, which the jar's source scans read as a test's.
+#[cfg(test)]
+mod checks {
+    use super::super::*;
+
+    /// A `spyc-jar` in `dir` that stops at the debug pause points
+    /// `frame-waits` and `exit-ack-heard` once a FIFO of that name is there.
+    fn paused_jar(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let jar = dir.join("paused-jar");
+        std::fs::write(
+            &jar,
+            format!(
+                "#!/bin/sh\nSPYC_JAR_PAUSE=frame-waits,exit-ack-heard SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+                dir.display(),
+                built_jar().display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&jar, std::fs::Permissions::from_mode(0o755)).unwrap();
+        jar
+    }
+
+    /// The FIFO at `dir/name` for the jar to stop at.
+    fn pause_point(dir: &Path, name: &str) -> PathBuf {
+        let fifo = dir.join(name);
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fifo
+    }
+
+    /// The jar stopped at `fifo`'s point: open for writing, which waits for the
+    /// jar to open it there, under the hang guard. Dropping it lets the jar go on.
+    fn stopped_at(fifo: &Path) -> std::fs::File {
+        let (tx, rx) = mpsc::channel();
+        let fifo = fifo.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+        });
+        rx.recv_timeout(HANG_GUARD)
+            .expect("hang guard, not a verdict: the jar never reached its pause point")
+            .unwrap()
+    }
+
+    /// Whether the jar at `socket` says it has no owner.
+    fn ownerless(socket: &Path) -> bool {
+        spyc_jar::client::describe(socket)
+            .is_ok_and(|f| f.iter().any(|(k, v)| k == "owner" && v.starts_with("none")))
+    }
+
+    /// #1602: a discard's acknowledgement of the exit ends the jar though the
+    /// jar's writer let the lease go first, on an answer it wrote to the closed
+    /// connection. The jar's exit lingers an hour unacknowledged, so only the
+    /// acknowledgement ends it.
+    #[test]
+    #[ignore = "red until #1602: train/slice-p"]
+    fn an_exit_acknowledged_as_its_lease_goes_ends_the_jar() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), paused_jar(dir.path()));
+        let host = PtyHost::spawn(crate::pane::pty_host::PtySpec {
+            project_env: &[],
+            command: "exec cat",
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: Some(Spec {
+                place: place.clone(),
+                name: "acked-as-it-goes".into(),
+                adopt: None,
+                adopt_process: None,
+                retake: false,
+                replay_from: None,
+                exit_linger: Some(Duration::from_secs(3600)),
+                watch: None,
+            }),
+            record: None,
+            record_process: None,
+        })
+        .unwrap();
+        let socket = host.jar_socket().unwrap().to_path_buf();
+        host.sever_jar();
+        std::mem::forget(host);
+        waited_for("the jar to hear its owner go", || ownerless(&socket));
+        let token = tokens::load(&place, &socket).expect("its token");
+        let (mut owner, welcome) = place::connect(&socket, Role::Owner, WAIT, &token).unwrap();
+        let head = match welcome {
+            Msg::Welcome { head, .. } => head,
+            _ => 0,
+        };
+        owner.send(&Msg::Replay { from: head }).unwrap();
+        owner
+            .send(&Msg::Signal {
+                signal: JarSignal::Hangup as i32,
+            })
+            .unwrap();
+        waited_for("the program's exit", || {
+            matches!(
+                owner.recv(Duration::from_millis(20)),
+                Ok(Some(Msg::Exited { .. }))
+            )
+        });
+        // The reader stops partway through a ping...
+        let ack_heard = pause_point(dir.path(), "exit-ack-heard");
+        let frame_waits = pause_point(dir.path(), "frame-waits");
+        let ping = proto::encode(&Msg::Ping { n: 1 });
+        let (head_of, last) = ping.split_at(ping.len() - 1);
+        owner.send_raw(head_of).unwrap();
+        let held = stopped_at(&frame_waits);
+        // ...while the rest of it and the acknowledgement go, and the connection
+        // closes: the ping's answer, written after, finds it closed.
+        let mut rest = last.to_vec();
+        rest.extend(proto::encode(&Msg::AckExit));
+        owner.send_raw(&rest).unwrap();
+        drop(owner);
+        drop(held);
+        // The reader takes the ping, then stops at the acknowledgement, which
+        // it reads after its writer let the lease go.
+        let held = stopped_at(&ack_heard);
+        waited_for("the lease to go", || ownerless(&socket));
+        drop(held);
+        waited_for("the acknowledged jar to end", || !socket.exists());
+    }
+}
