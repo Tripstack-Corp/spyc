@@ -2859,8 +2859,9 @@ fn a_discarded_jar_ends_with_its_program() {
 
 /// R4-1: a record that names its jar's process holds a socket with neither
 /// its file nor its lock while that process runs, and only then: as the one
-/// judge of a saved process says, another user's process, or one whose start
-/// this user can't read, is no jar of theirs (D1).
+/// judge of a saved process says, another user's process is no jar of
+/// theirs (D1), and a live one of theirs whose start can't be read just now
+/// is held.
 #[test]
 fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
     use crate::proc_group::Start;
@@ -2888,9 +2889,10 @@ fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
     use crate::proc_group::{Saved, Signalable, judge};
     let ours = |signalable, start| judge(signalable, start, me.started) == Saved::Ours;
     assert!(!ours(Signalable::Yes, Start::Gone), "a pid no process has");
-    assert!(
-        !ours(Signalable::Yes, Start::Unreadable),
-        "a start this user can't read is no process of theirs"
+    assert_eq!(
+        judge(Signalable::Yes, Start::Unreadable, me.started),
+        Saved::Unconfirmed,
+        "a live process of this user's whose start can't be read just now"
     );
     assert!(
         !ours(Signalable::NotPermitted, Start::At(me.started)),
