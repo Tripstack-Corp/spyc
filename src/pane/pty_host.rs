@@ -863,11 +863,36 @@ fn spawn_native(
     // cannot strand a running child. No child input exists at this point.
     let reader = pair.master.try_clone_reader()?;
     let input = InputWriter::new(pair.master.take_writer()?)?;
+    #[cfg(target_os = "macos")]
+    settle_libnotify_before_fork();
     let child = pair.slave.spawn_command(cmd)?;
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
     drop(pair.slave);
     Ok((pair.master, reader, input, child))
+}
+
+/// Finish libnotify's one-time setup in this thread before
+/// [`spawn_native`] forks (#1610).
+///
+/// portable_pty forks, since its `pre_exec` needs a fork. In the child,
+/// macOS's fork handler `_notify_fork_child` takes libnotify's globals
+/// through an `os_once` gate. If the fork lands while another thread is in
+/// that gate's first pass, the child finds the gate held by a thread it
+/// doesn't have, aborts ("os_once_t is corrupt", "crashed on child side of
+/// fork pre-exec") and dies of `SIGKILL` before it runs anything.
+/// `notify_is_valid_token` passes the same gate here and waits out a first
+/// pass in progress, so the fork copies it finished. It goes with the
+/// jarless path that forks (#1612).
+#[cfg(target_os = "macos")]
+fn settle_libnotify_before_fork() {
+    unsafe extern "C" {
+        fn notify_is_valid_token(val: std::ffi::c_int) -> bool;
+    }
+    // SAFETY: `notify_is_valid_token` is libSystem's `<notify.h>` call: it
+    // takes any int, passes no pointer, and only looks the token up in
+    // libnotify's own table under libnotify's own lock.
+    let _ = unsafe { notify_is_valid_token(0) };
 }
 
 /// Reader thread: pump bytes from the pty master into the channel
