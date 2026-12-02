@@ -538,6 +538,7 @@ mod manifest_v2;
 mod mcp;
 mod never_twice;
 mod pager_click_away;
+mod pager_tail;
 mod pane;
 mod pane_fork;
 mod path_clicks;
