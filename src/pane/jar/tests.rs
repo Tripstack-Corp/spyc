@@ -2771,23 +2771,19 @@ fn left_by_a_crash(place: &Place, dir: &Path) -> (PathBuf, u32) {
         ("project", "work"),
         ("project_home", "/home/work"),
     ]);
-    let until = Instant::now() + WAIT;
-    while !spyc_jar::client::describe(&socket).is_ok_and(|f| {
-        f.iter()
-            .any(|(k, v)| k == "project_home" && v == "/home/work")
-    }) {
-        assert!(Instant::now() < until, "the jar was never told");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    waited_for("the jar to be told", || {
+        spyc_jar::client::describe(&socket).is_ok_and(|f| {
+            f.iter()
+                .any(|(k, v)| k == "project_home" && v == "/home/work")
+        })
+    });
     host.sever_jar();
     std::mem::forget(host);
     // The jar hears its owner went in its own time; until then it refuses one.
-    while !spyc_jar::client::describe(&socket)
-        .is_ok_and(|f| f.iter().any(|(k, v)| k == "owner" && v.starts_with("none")))
-    {
-        assert!(Instant::now() < until, "the jar never heard its owner go");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    waited_for("the jar to hear its owner go", || {
+        spyc_jar::client::describe(&socket)
+            .is_ok_and(|f| f.iter().any(|(k, v)| k == "owner" && v.starts_with("none")))
+    });
     (socket, program)
 }
 
@@ -2811,23 +2807,16 @@ fn jars_no_spyc_owns_are_found_by_what_they_hold() {
     let owned_socket = owned.jar_socket().unwrap().to_path_buf();
     owned.shutdown(Duration::from_secs(2));
     drop(owned);
-    let until = Instant::now() + WAIT;
-    while owned_socket.exists() {
-        assert!(
-            Instant::now() < until,
-            "the owned jar ran on after its tab closed"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    waited_for("the owned jar to end after its tab closed", || {
+        !owned_socket.exists()
+    });
 
     let (socket, program) = left_by_a_crash(&place, dir.path());
     let mut found = Vec::new();
-    let until = Instant::now() + WAIT;
-    while found.is_empty() {
-        assert!(Instant::now() < until, "the orphan was never found");
+    waited_for("the orphan to be found", || {
         found = orphans::find(Some(place.clone()));
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        !found.is_empty()
+    });
     assert_eq!(found.len(), 1, "{found:?}");
     let orphan = &found[0];
     assert_eq!(orphan.socket, socket);
@@ -2851,11 +2840,7 @@ fn jars_no_spyc_owns_are_found_by_what_they_hold() {
     );
     std::fs::write(&token, kept).unwrap();
     orphans::discard(Some(place), &socket).unwrap();
-    let until = Instant::now() + WAIT;
-    while running(program) {
-        assert!(Instant::now() < until, "the discarded jar's program ran on");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    waited_for("the discarded jar's program to end", || !running(program));
 }
 
 /// S2c: a discarded jar ends, its program with it, its socket and token
@@ -2866,11 +2851,9 @@ fn a_discarded_jar_ends_with_its_program() {
     let place = place_in(dir.path(), built_jar());
     let (socket, program) = left_by_a_crash(&place, dir.path());
     orphans::discard(Some(place.clone()), &socket).unwrap();
-    let until = Instant::now() + WAIT;
-    while running(program) || socket.exists() {
-        assert!(Instant::now() < until, "the jar or its program ran on");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    waited_for("the discarded jar and its program to end", || {
+        !running(program) && !socket.exists()
+    });
     assert!(!token_of(&place, &socket).exists(), "its token was kept");
 }
 
