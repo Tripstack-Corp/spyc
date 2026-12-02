@@ -16,6 +16,10 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+#[path = "common/saved_sessions.rs"]
+mod saved_sessions;
+use saved_sessions::saved_session_files;
+
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The queries spyc makes of its terminal, and what this one answers.
@@ -214,12 +218,8 @@ fn saved_jar_sockets(state: &Path) -> Vec<PathBuf> {
         }
     }
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(state.join("spyc").join("sessions"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        if let Ok(v) = std::fs::read_to_string(entry.path())
+    for path in saved_session_files(state) {
+        if let Ok(v) = std::fs::read_to_string(path)
             .map_err(|_| ())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|_| ()))
         {
