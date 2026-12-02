@@ -576,10 +576,18 @@ const COMMAND_SAID: usize = 40;
 /// (#1582); `None` when nothing does (`proc_group::left_of`).
 fn survivors(program: jar::JarProcess) -> Option<Survivors> {
     let left = crate::proc_group::left_of(program.pid, program.started);
-    if left.is_empty() {
-        return None;
-    }
-    let named = crate::proc_group::commands(&left)
+    (!left.is_empty()).then(|| say_survivors(crate::proc_group::commands(&left)))
+}
+
+/// How survivors are said: each pid with its command (`None` for one gone
+/// since its look), cut to [`COMMAND_SAID`].
+fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
+    let pids = left
+        .iter()
+        .map(|(pid, _)| pid.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let named = left
         .into_iter()
         .map(|(pid, command)| match command {
             Some(command) if command.chars().count() > COMMAND_SAID => {
@@ -591,12 +599,16 @@ fn survivors(program: jar::JarProcess) -> Option<Survivors> {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let pids = left
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(" ");
-    Some(Survivors { named, pids })
+    Survivors { named, pids }
+}
+
+/// The flash of a restart refused beside `left` (#1582).
+fn refusal(left: &Survivors) -> String {
+    let Survivors { named, pids } = left;
+    format!(
+        "restart: this tab's program outlived its lost jar and still runs ({named}); \
+         nothing was started. End it (kill {pids}), or close the tab to keep it"
+    )
 }
 
 /// A restored tab's stand-in when its jar has gone while what its program
@@ -784,11 +796,7 @@ impl App {
                 .and_then(portable_pty::ExitStatus::signal)
                 == Some(jar::Lost::Gone.label());
         let gone = jar::held(entry.pane.jar_socket(), facts.process).is_none();
-        let Survivors { named, pids } = survivors(facts.program.filter(|_| away && gone)?)?;
-        Some(format!(
-            "restart: this tab's program outlived its lost jar and still runs ({named}); \
-             nothing was started. End it (kill {pids}), or close the tab to keep it"
-        ))
+        survivors(facts.program.filter(|_| away && gone)?).map(|left| refusal(&left))
     }
 
     /// Why `^a R` can't end the program the jar at `socket` holds, if it
@@ -893,6 +901,38 @@ pub(super) fn note_codex_launch(
 
 #[cfg(test)]
 mod tests {
+    /// #1582: the refusal's flash is one clipped row, so the `kill` that
+    /// ends what still runs comes before the names, and at most three are
+    /// named, the rest counted; every pid is still in the `kill`.
+    #[test]
+    #[ignore = "red until #1582 (refusal row): train/slice-p"]
+    fn a_refusal_says_its_kill_first_and_names_at_most_three() {
+        let left: Vec<(u32, Option<String>)> = (1..=5)
+            .map(|pid| (pid, Some(format!("job {pid}"))))
+            .collect();
+        let said = super::say_survivors(left);
+        assert_eq!(said.pids, "1 2 3 4 5");
+        assert_eq!(
+            said.named,
+            "pid 1: job 1, pid 2: job 2, pid 3: job 3 and 2 more"
+        );
+        let flash = super::refusal(&said);
+        let kill = flash.find("kill 1 2 3 4 5").expect("the kill is said");
+        assert!(
+            kill < flash.find("pid 1").expect("the names are said"),
+            "{flash}"
+        );
+    }
+
+    /// #1582: a survivor's command reaches a restored tab's screen as text,
+    /// so its control characters (a newline, an escape) are said as spaces.
+    #[test]
+    #[ignore = "red until #1582 (control characters): train/slice-p"]
+    fn a_survivors_control_characters_are_said_as_spaces() {
+        let said = super::say_survivors(vec![(7, Some("sh -c 'a\nb\u{1b}]0;x\u{7}'".into()))]);
+        assert_eq!(said.named, "pid 7: sh -c 'a b ]0;x '");
+    }
+
     /// P1: a retake closes the tab's old connection before it asks for the
     /// lease, so the jar it asks has let that connection go or is letting it.
     /// No test can see the order from outside (the worker's request and the
