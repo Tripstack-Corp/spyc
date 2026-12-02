@@ -535,6 +535,24 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    /// The start_of refuter's m1: a live spyc whose start can't be read just
+    /// now hasn't gone, so `spyc attach` keeps its session's token rather
+    /// than forget it.
+    #[test]
+    #[ignore = "red until attach's gone check reads an unread start as not gone: train/slice-p"]
+    fn a_live_spyc_whose_start_cant_be_read_isnt_gone() {
+        let me = std::process::id();
+        let started =
+            crate::proc_group::started_epoch_secs(me).expect("premise: this process's start reads");
+        crate::proc_group::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
+        let judged = gone((me, started));
+        crate::proc_group::READ_FAILS.set(None);
+        assert!(
+            !judged,
+            "a live spyc read as gone: its session's token forgotten"
+        );
+    }
+
     /// The refuter's finding on D3's fix: a session whose jar ended while
     /// `spyc attach` asked which to take says so, rather than that it can't
     /// tell which terminal is attached.
