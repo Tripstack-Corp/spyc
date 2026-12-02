@@ -2006,8 +2006,12 @@ fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
                 }
             }
 
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while std::time::Instant::now() < deadline && !got.exists() {
+            // Until the stand-in has recorded what it read: a loaded machine
+            // starts it late, and a clock never decides that it read nothing
+            // (#1609).
+            let mut patience =
+                crate::patience::Patience::new("the stand-in agent to record what it read");
+            while !got.exists() {
                 app.runtime
                     .project_mut()
                     .pane_tabs
@@ -2015,10 +2019,10 @@ fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
                     .expect("a pane tab")
                     .active_mut()
                     .drain_output();
+                patience.tick(String::new);
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            let received =
-                std::fs::read_to_string(&got).unwrap_or_else(|_| "<child never read>".into());
+            let received = std::fs::read_to_string(&got).unwrap();
 
             assert_eq!(
                 received, typed,
