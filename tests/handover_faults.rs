@@ -27,13 +27,15 @@ const READ_POLL: Duration = Duration::from_millis(200);
 
 /// Connect to the jar at `socket` as `role`, as long as it takes to reach it
 /// and be welcomed: only the hang guard bounds it, never a verdict (#1594).
-/// A refusal is the jar's answer, and fails at once.
+/// Reaching it and its welcome each get half of `HANG_GUARD`, so the whole
+/// wait is the hang guard's. A refusal is the jar's answer, and fails at once.
 fn connect_jar(socket: &Path, role: Role, token: &[u8]) -> (Client, Msg) {
-    Client::connect(socket, role, patience::HANG_GUARD, token).unwrap_or_else(|e| {
+    Client::connect(socket, role, patience::HANG_GUARD / 2, token).unwrap_or_else(|e| {
         let refused = e.downcast_ref::<spyc_jar::client::Refusal>().is_some();
         assert!(!refused, "the jar at {} refused: {e:#}", socket.display());
         panic!(
-            "no welcome from the jar at {} (a hang guard, not a verdict, bounds this at {:?}): {e:#}",
+            "no welcome from the jar at {} (a hang guard, not a verdict, bounds reaching it \
+             and its welcome at {:?} together): {e:#}",
             socket.display(),
             patience::HANG_GUARD
         )

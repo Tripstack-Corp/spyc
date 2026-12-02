@@ -17,8 +17,12 @@ use std::time::Duration;
 use spyc_jar::client::Client;
 use spyc_jar::proto::{self, Msg, Role};
 
-/// How long each test's read waits: far past what the test takes.
-const READ_WAIT: Duration = Duration::from_secs(20);
+#[path = "../src/patience.rs"]
+mod patience;
+
+/// How long the read under test may wait: only the hang guard, so a loaded
+/// machine slows the frame it waits for without failing the test (#1594).
+const READ_WAIT: Duration = patience::HANG_GUARD;
 
 /// A jar's end of one connection: it welcomes the client, then sends a
 /// ping once told. Its socket, its directory, and the telling.
@@ -55,9 +59,16 @@ fn quiet_jar() -> (PathBuf, tempfile::TempDir, mpsc::Sender<()>) {
     (socket, dir, tell)
 }
 
+/// Connect as the owner, under the hang guard alone: reaching the jar and its
+/// welcome each get half of it (#1594).
 fn connect(socket: &std::path::Path) -> Client {
-    Client::connect(socket, Role::Owner, Duration::from_secs(10), b"token")
-        .unwrap()
+    Client::connect(socket, Role::Owner, patience::HANG_GUARD / 2, b"token")
+        .unwrap_or_else(|e| {
+            panic!(
+                "no welcome (a hang guard, not a verdict, bounds this at {:?}): {e:#}",
+                patience::HANG_GUARD
+            )
+        })
         .0
 }
 
@@ -94,8 +105,14 @@ fn a_read_a_handled_signal_interrupts_goes_on_waiting() {
         "premise: a signal was handled"
     );
     tell.send(()).unwrap();
+    let read = reader.join().unwrap();
+    assert_ne!(
+        read,
+        Ok(None),
+        "hang guard, not a verdict: the read had no frame within {READ_WAIT:?}"
+    );
     assert_eq!(
-        reader.join().unwrap(),
+        read,
         Ok(Some(Msg::Ping { n: 1 })),
         "an interrupted read ended the connection"
     );
@@ -125,8 +142,14 @@ fn a_read_through_a_stop_and_continue_goes_on_waiting() {
         assert!(status.success(), "premise: stopped and continued");
     }
     tell.send(()).unwrap();
+    let read = reader.join().unwrap();
+    assert_ne!(
+        read,
+        Ok(None),
+        "hang guard, not a verdict: the read had no frame within {READ_WAIT:?}"
+    );
     assert_eq!(
-        reader.join().unwrap(),
+        read,
         Ok(Some(Msg::Ping { n: 1 })),
         "an interrupted read ended the connection"
     );

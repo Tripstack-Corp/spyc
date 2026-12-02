@@ -105,9 +105,8 @@ fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
     };
     // macOS hands an accepted socket its listener's non-blocking flag.
     stream.set_nonblocking(false).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
-        .unwrap();
+    // Only the hang guard bounds the read: a slow proxy is waited for (#1594).
+    stream.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
     let mut reader = BufReader::new(stream);
     let mut length = None;
     loop {

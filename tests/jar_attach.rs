@@ -17,8 +17,30 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 #[path = "../src/patience.rs"]
 mod patience;
 
-const WAIT: Duration = Duration::from_secs(30);
 const TOKEN: &[u8] = b"attach-test-token-0123456789";
+
+/// Connect to the jar at `socket` as `role`, as long as it takes to reach it
+/// and be welcomed: only the hang guard bounds it, never a verdict (#1594).
+/// Reaching it and its welcome each get half of `HANG_GUARD`, so the whole
+/// wait is the hang guard's. A refusal is the jar's answer, and fails at once.
+fn connect_jar(
+    socket: &std::path::Path,
+    role: spyc_jar::proto::Role,
+    token: &[u8],
+) -> (spyc_jar::client::Client, spyc_jar::proto::Msg) {
+    spyc_jar::client::Client::connect(socket, role, patience::HANG_GUARD / 2, token).unwrap_or_else(
+        |e| {
+            let refused = e.downcast_ref::<spyc_jar::client::Refusal>().is_some();
+            assert!(!refused, "the jar at {} refused: {e:#}", socket.display());
+            panic!(
+                "no welcome from the jar at {} (a hang guard, not a verdict, bounds reaching it \
+             and its welcome at {:?} together): {e:#}",
+                socket.display(),
+                patience::HANG_GUARD
+            )
+        },
+    )
+}
 
 /// A jar running a program that answers each line, ended with the test.
 struct Jar {
@@ -180,7 +202,6 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
 /// connects clears it.
 #[test]
 fn a_jar_says_why_its_owner_left() {
-    use spyc_jar::client::Client;
     use spyc_jar::proto::Role;
     let jar = Jar::start_with(&["--deadline-ms", "1000"]);
     let owner_gone = |what: &str| {
@@ -195,11 +216,11 @@ fn a_jar_says_why_its_owner_left() {
     };
 
     // Connected, then nothing more.
-    let (silent, _) = Client::connect(&jar.socket, Role::Owner, WAIT, TOKEN).unwrap();
+    let (silent, _) = connect_jar(&jar.socket, Role::Owner, TOKEN);
     assert_eq!(owner_gone("silent"), "silent");
     drop(silent);
 
-    let (closing, _) = Client::connect(&jar.socket, Role::Owner, WAIT, TOKEN).unwrap();
+    let (closing, _) = connect_jar(&jar.socket, Role::Owner, TOKEN);
     assert_eq!(
         jar.described("owner_left"),
         None,
@@ -505,9 +526,15 @@ impl Pauses {
         std::thread::spawn(move || {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
         });
-        rx.recv_timeout(WAIT)
-            .unwrap_or_else(|_| panic!("nothing reached its pause at {name}"))
-            .unwrap()
+        let mut patience =
+            patience::Patience::new(format!("a process to reach its pause at {name}"));
+        loop {
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(opened) => return opened.unwrap(),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => patience.tick(String::new),
+                Err(e) => panic!("the pause's opener ended: {e}"),
+            }
+        }
     }
 }
 
@@ -520,7 +547,6 @@ impl Pauses {
 #[test]
 fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
     use rustix::process::{Pid, Signal, kill_process};
-    use spyc_jar::client::Client;
     use spyc_jar::proto::{Msg, Role};
     let pauses = Pauses::new(&["upgrade-parked", "describe-unanswered"]);
     let jar = Jar::start_env(
@@ -538,7 +564,7 @@ fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
         patience.tick(|| "the jar never dropped the stopped client".to_string());
         std::thread::sleep(Duration::from_millis(50));
     }
-    let (reader, _) = Client::connect(&jar.socket, Role::Reader, WAIT, TOKEN).unwrap();
+    let (reader, _) = connect_jar(&jar.socket, Role::Reader, TOKEN);
     reader
         .send(&Msg::Upgrade {
             binary: env!("CARGO_BIN_EXE_spyc-jar").into(),
