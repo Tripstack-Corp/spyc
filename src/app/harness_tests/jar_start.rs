@@ -70,15 +70,62 @@ fn marking(ran: &Path) -> String {
     format!("sh -c 'echo once >> {}; exec cat'", ran.display())
 }
 
-/// What `ran` holds once the program noted its start, a whole line: a
-/// terminal echoes what's typed before the program behind it has read
-/// anything. `echo >>` makes the file before it writes the line, so the file
-/// existing isn't the note (#1616).
-fn ran_once(ran: &Path) -> String {
+/// End the tab, its program with it, then what `noted` holds once every jar
+/// under `dir` has ended ([`every_jar_ended`]), no note read half written
+/// (#1616). A second start whose jar is up by then is noted too, though it
+/// came after the first's note. One whose jar hadn't begun is past what a test
+/// sees without a clock deciding that none will come.
+fn noted_once_ended(app: &mut App, dir: &Path, noted: &Path) -> String {
+    // A terminal echoes what's typed before the program behind it has read
+    // anything: what it shows doesn't say the program noted its start yet.
     eventually("the program noted its start", || {
-        std::fs::read_to_string(ran).is_ok_and(|s| s.ends_with('\n'))
+        std::fs::read_to_string(noted).is_ok_and(|s| s.ends_with('\n'))
     });
-    std::fs::read_to_string(ran).unwrap()
+    end(app);
+    every_jar_ended(dir, noted);
+    std::fs::read_to_string(noted).unwrap_or_default()
+}
+
+/// A program that notes its pid in `pid`, a line a start, then echoes what's
+/// typed.
+fn noting_pid(pid: &Path) -> String {
+    format!("sh -c 'echo $$ >> {}; exec cat'", pid.display())
+}
+
+/// Wait until no jar under `dir` is live, none if none ever bound its
+/// socket, or until `noted` holds a second start: a jar ends only once its
+/// program has, so every start those jars made is noted by then.
+fn every_jar_ended(dir: &Path, noted: &Path) {
+    let jars = dir.join("spyc").join("jars");
+    let mut patience =
+        crate::patience::Patience::new("the tab's jars to end, and their programs with them");
+    loop {
+        let note = std::fs::read_to_string(noted).unwrap_or_default();
+        let live = live_jars(&jars);
+        if live == 0 || note.lines().count() > 1 {
+            return;
+        }
+        patience.tick(|| {
+            format!(
+                "{live} jar(s) still live; {} holds {note:?}",
+                noted.display()
+            )
+        });
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// How many jars under `jars` are live.
+fn live_jars(jars: &Path) -> usize {
+    std::fs::read_dir(jars).map_or(0, |d| {
+        d.filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|x| x == "sock"))
+            .filter(|e| {
+                crate::pane::jar::place::socket_state(&e.path())
+                    == crate::pane::jar::place::SocketState::Live
+            })
+            .count()
+    })
 }
 
 pub(super) fn tabs(app: &mut App) -> &mut crate::pane::PaneTabs {
@@ -190,8 +237,7 @@ fn a_tab_whose_jar_is_slow_to_start_shows_it_starting_then_goes_live() {
         );
         type_into(&mut app, b"typed\r");
         shows(&mut app, "typed");
-        assert_eq!(ran_once(&ran), "once\n");
-        end(&mut app);
+        assert_eq!(noted_once_ended(&mut app, dir.path(), &ran), "once\n");
     });
 }
 
@@ -262,8 +308,7 @@ fn a_tab_whose_jar_never_answers_fails_having_run_nothing_and_starts_again() {
         // Never a word the failure's own text holds ("^a R starts it again").
         type_into(&mut app, b"restarted\r");
         shows(&mut app, "restarted");
-        assert_eq!(ran_once(&ran), "once\n");
-        end(&mut app);
+        assert_eq!(noted_once_ended(&mut app, dir.path(), &ran), "once\n");
     });
 }
 
@@ -282,28 +327,16 @@ fn a_tab_closed_while_it_starts_leaves_nothing_running() {
             crate::pane::jar::place::HOLD,
         );
         let pid = dir.path().join("pid");
-        let program = format!("sh -c 'echo $$ > {}; exec cat'", pid.display());
+        let program = noting_pid(&pid);
         assert!(app.open_pane_tab_in(&program, dir.path()));
         eventually("the jar began", || dir.path().join("began").exists());
         assert!(!tabs(&mut app).remove_at(0), "the only tab closed");
         app.runtime.project_mut().pane_tabs = None;
         std::fs::write(dir.path().join("go"), "").unwrap();
         land(&mut app);
-        let jars = dir.path().join("spyc").join("jars");
-        eventually("the tab's jar ended, and its program with it", || {
-            std::fs::read_dir(&jars).is_ok_and(|d| {
-                d.filter_map(Result::ok)
-                    .filter(|e| e.path().extension().is_some_and(|x| x == "sock"))
-                    .all(|e| {
-                        crate::pane::jar::place::socket_state(&e.path())
-                            != crate::pane::jar::place::SocketState::Live
-                    })
-            })
-        });
-        if let Some(pid) = std::fs::read_to_string(&pid)
-            .ok()
-            .and_then(|p| p.trim().parse::<i32>().ok())
-        {
+        every_jar_ended(dir.path(), &pid);
+        let noted = std::fs::read_to_string(&pid).unwrap_or_default();
+        for pid in noted.lines().filter_map(|p| p.trim().parse::<i32>().ok()) {
             assert!(
                 rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap())
                     .is_err(),
@@ -323,7 +356,7 @@ fn a_restored_tab_whose_jar_is_stopped_is_taken_back_once_it_answers() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let pid = dir.path().join("pid");
-        let program = format!("sh -c 'echo $$ > {}; exec cat'", pid.display());
+        let program = noting_pid(&pid);
         assert!(app.open_pane_tab_in(&program, dir.path()));
         land(&mut app);
         eventually("its program noted its pid", || {
@@ -385,9 +418,8 @@ fn a_restored_tab_whose_jar_is_stopped_is_taken_back_once_it_answers() {
         );
         type_into(&mut app, b"typed\r");
         shows(&mut app, "typed");
-        let started = std::fs::read_to_string(&pid).unwrap();
+        let started = noted_once_ended(&mut app, dir.path(), &pid);
         assert_eq!(started.lines().count(), 1, "started once: {started}");
-        end(&mut app);
     });
 }
 
@@ -395,17 +427,14 @@ fn a_restored_tab_whose_jar_is_stopped_is_taken_back_once_it_answers() {
 /// its program's pid.
 pub(super) fn live_tab(app: &mut App, dir: &Path) -> i32 {
     let pid = dir.join("pid");
-    let program = format!("sh -c 'echo $$ > {}; exec cat'", pid.display());
-    assert!(app.open_pane_tab_in(&program, dir));
+    assert!(app.open_pane_tab_in(&noting_pid(&pid), dir));
     land(app);
     eventually("its program noted its pid", || {
         std::fs::read_to_string(&pid).is_ok_and(|p| p.ends_with('\n'))
     });
-    std::fs::read_to_string(&pid)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap()
+    let noted = std::fs::read_to_string(&pid).unwrap();
+    assert_eq!(noted.lines().count(), 1, "started once: {noted}");
+    noted.trim().parse().unwrap()
 }
 
 /// End the tab's connection as its jar does a lapsed lease, and wait until
@@ -504,6 +533,7 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
             tabs(&mut app).mark_exited();
             tabs(&mut app).active_info().label.ends_with("[jar lost]")
         });
+        every_jar_ended(dir.path(), &dir.path().join("pid"));
         assert_eq!(
             std::fs::read_to_string(dir.path().join("pid"))
                 .unwrap()
@@ -542,8 +572,7 @@ fn with_no_usable_jar_a_tab_runs_without_one_once_the_user_says_so() {
         assert!(tabs(&mut app).active().jar_socket().is_none(), "no jar");
         type_into(&mut app, b"typed\r");
         shows(&mut app, "typed");
-        assert_eq!(ran_once(&ran), "once\n");
-        end(&mut app);
+        assert_eq!(noted_once_ended(&mut app, dir.path(), &ran), "once\n");
 
         assert!(app.open_pane_tab_in("cat", dir.path()));
         assert!(!tabs(&mut app).active().starting(), "a later tab, unasked");
@@ -729,7 +758,7 @@ fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let pid = dir.path().join("pid");
-        let program = format!("sh -c 'echo $$ >> {}; exec cat'", pid.display());
+        let program = noting_pid(&pid);
         assert!(app.open_pane_tab_in(&program, dir.path()));
         land(&mut app);
         eventually("its program noted its pid", || {
