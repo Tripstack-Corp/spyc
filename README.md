@@ -51,6 +51,9 @@ default (Codex, Antigravity and zot are first-class too), in practice anything.
 They share focus through a screen-style `^a` chord prefix. The pane is a real
 terminal emulator, [libghostty-vt](https://github.com/ghostty-org/ghostty) (the
 core of Ghostty), so an agent draws just as it would in your own terminal.
+spyc runs each agent's own program, signed in however you signed it in, and
+never uses or passes on your agent login: see
+[spyc and your agent subscription](docs/HARNESS.md#spyc-and-your-agent-subscription).
 
 One spyc holds several [projects](docs/features/projects.md#projects), each
 with its own columns, tabs and agents: `Space n` opens one, `Space j` moves
