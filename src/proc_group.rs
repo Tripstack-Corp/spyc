@@ -175,10 +175,21 @@ pub fn start_of(pid: u32) -> Start {
         true,
         ProcessRefreshKind::nothing(),
     );
-    match sys.process(pid) {
+    #[cfg(test)]
+    let process = sys.process(pid).filter(|_| READ_FAILS.get().is_none());
+    #[cfg(not(test))]
+    let process = sys.process(pid);
+    match process {
         None => Start::Gone,
         Some(process) => start_secs(process).map_or(Start::Unreadable, Start::At),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's failure of every start read on this thread, as the `errno`
+    /// it fails with: a live process misread, as load made one (#1602).
+    pub static READ_FAILS: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
 }
 
 /// `process`'s start time, `None` when it can't be read: `sysinfo` says 0
@@ -484,6 +495,31 @@ mod tests {
         assert!(!left_by(started - 50, started, Start::At(started - S - 1)));
         assert!(!left_by(started - 50, started, Start::Unreadable));
         assert!(!left_by(started - 50, started, Start::Gone));
+    }
+
+    /// Under load a live process's start read as gone, about once in 20000
+    /// reads: `sysinfo` drops a process whose path or arguments it can't
+    /// read. A live process of this user's whose start read fails is never
+    /// taken for gone, nor for another's, and a jar it names is held.
+    #[test]
+    #[ignore = "red until start_of reads a live process as gone: train/slice-p"]
+    fn a_live_process_whose_start_read_fails_is_never_taken_for_gone() {
+        let me = std::process::id();
+        let started = match super::start_of(me) {
+            super::Start::At(t) => t,
+            other => panic!("premise: this process's start reads: {other:?}"),
+        };
+        super::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
+        let read = super::start_of(me);
+        let judged = super::saved(me, started);
+        let held = crate::pane::jar::runs(crate::pane::jar::JarProcess { pid: me, started });
+        super::READ_FAILS.set(None);
+        assert_ne!(read, super::Start::Gone, "a live process read as gone");
+        assert!(
+            !matches!(judged, super::Saved::Gone | super::Saved::NotOurs),
+            "a live process of this user's judged {judged:?}"
+        );
+        assert!(held, "a jar a live process is, misread, isn't held");
     }
 
     /// #1352's premise: this user can read the start of any live process of
