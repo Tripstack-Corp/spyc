@@ -250,7 +250,17 @@ fn foreground_command(
     subshell: bool,
     place: ChildPlace,
 ) -> std::process::Command {
-    let mut cmd = std::process::Command::new(program);
+    // std forks, rather than spawn, a bare name whose `PATH` the environment
+    // changes; a fork's child can die in macOS's fork handler (#1610). Found
+    // here on that `PATH`, the program is a path, and its start is a spawn.
+    let found = on_path(program, place.env, place.cwd);
+    let mut cmd =
+        std::process::Command::new(found.as_deref().unwrap_or(std::path::Path::new(program)));
+    #[cfg(unix)]
+    if found.is_some() {
+        use std::os::unix::process::CommandExt;
+        cmd.arg0(program);
+    }
     cmd.args(args);
     cmd.envs(place.env.iter().map(|(k, v)| (k, v)));
     if let Some(dir) = place.cwd {
@@ -271,6 +281,35 @@ fn foreground_command(
         cmd.env("SPYC_SUBSHELL", "1");
     }
     cmd
+}
+
+/// `program` on the `PATH` that `env` sets, as an `exec` looks for it, its
+/// directory made absolute against `cwd` (spyc's own if `None`). `None`
+/// when `program` has a `/`, `env` sets no `PATH`, or no directory on it
+/// holds `program` as a file one may run: then std looks, as it did.
+fn on_path(
+    program: &str,
+    env: &[(String, String)],
+    cwd: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    if program.contains('/') {
+        return None;
+    }
+    let path = env.iter().rev().find(|(k, _)| k == "PATH")?.1.as_str();
+    let base = cwd.map_or_else(std::env::current_dir, |c| Ok(c.to_path_buf()));
+    path.split(':')
+        .map(|dir| std::path::Path::new(if dir.is_empty() { "." } else { dir }).join(program))
+        .filter_map(|p| {
+            if p.is_absolute() {
+                Some(p)
+            } else {
+                base.as_ref().ok().map(|b| b.join(p))
+            }
+        })
+        .find(|p| {
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
 }
 
 /// Hand the tty to `cmd`, optionally pausing for a keypress afterwards so the
@@ -602,6 +641,82 @@ mod reader_tests {
             modifiers: KeyModifiers::NONE,
         };
         assert!(!reader_forwards(&Event::Mouse(moved)), "buttonless motion");
+    }
+}
+
+#[cfg(test)]
+mod foreground_path_tests {
+    use super::{ChildPlace, foreground_command};
+
+    /// An executable `name` in `dir`.
+    fn tool(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// A bare name with a `PATH` from `:setenv` is started by its path, so
+    /// std spawns it rather than forks (#1610), and the first directory that
+    /// holds it as a program wins.
+    #[test]
+    fn a_bare_name_on_a_setenv_path_starts_by_its_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (first, second) = (tmp.path().join("first"), tmp.path().join("second"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(first.join("tool"), "not a program").unwrap();
+        let want = tool(&second, "tool");
+        let path = format!("{}:{}", first.display(), second.display());
+        let env = [("PATH".to_string(), path)];
+        let cmd = foreground_command(
+            "tool",
+            &["arg".to_string()],
+            false,
+            ChildPlace {
+                cwd: None,
+                env: &env,
+            },
+        );
+        assert_eq!(cmd.get_program(), want.as_os_str());
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["arg"]);
+    }
+
+    /// A relative directory on that `PATH` is the child's: under its
+    /// directory, made absolute.
+    #[test]
+    fn a_relative_directory_on_the_path_is_under_the_childs_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("bin")).unwrap();
+        let want = tool(&tmp.path().join("bin"), "tool");
+        let env = [("PATH".to_string(), "bin".to_string())];
+        let cmd = foreground_command(
+            "tool",
+            &[],
+            false,
+            ChildPlace {
+                cwd: Some(tmp.path()),
+                env: &env,
+            },
+        );
+        assert_eq!(cmd.get_program(), want.as_os_str());
+    }
+
+    /// A path, a name with no `PATH` set, and a name on no directory of it
+    /// are left as they were given.
+    #[test]
+    fn a_path_or_a_name_not_found_is_left_as_given() {
+        let tmp = tempfile::tempdir().unwrap();
+        let with_path = [("PATH".to_string(), tmp.path().display().to_string())];
+        for (program, env) in [
+            ("/bin/sh", &with_path[..]),
+            ("sh", &[][..]),
+            ("missing", &with_path[..]),
+        ] {
+            let cmd = foreground_command(program, &[], false, ChildPlace { cwd: None, env });
+            assert_eq!(cmd.get_program(), program, "{program}");
+        }
     }
 }
 
