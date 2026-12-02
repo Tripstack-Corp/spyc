@@ -528,6 +528,7 @@ mod focused_column;
 mod handover;
 mod history_editor;
 mod jar_captures;
+mod jar_fds;
 mod jar_input;
 mod jar_lapse;
 mod jar_lost_restart;
