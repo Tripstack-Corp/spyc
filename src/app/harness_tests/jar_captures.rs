@@ -5,17 +5,20 @@
 //! jars; one sent to the background while its jar starts gets its jar in its
 //! task, and one closed meanwhile leaves nothing running.
 
-use super::jar_start::{
-    WAIT, built_jar, eventually, gated_jar, jar_app, jar_says, offering, short_dir,
-};
+use super::jar_start::{built_jar, eventually, gated_jar, jar_app, jar_says, offering, short_dir};
 use super::*;
 
-/// Land the capture's host as the loop's drain does.
+/// Land the capture's host as the loop's drain does, through
+/// [`crate::patience`].
 fn land(app: &mut App) {
-    assert!(
-        app.runtime.capture_starts.wait(WAIT + WAIT),
-        "the capture's host never landed"
-    );
+    let mut patience = crate::patience::Patience::new("the capture's host to land");
+    while !app
+        .runtime
+        .capture_starts
+        .wait(std::time::Duration::from_millis(50))
+    {
+        patience.tick(|| "no host has landed".to_string());
+    }
     assert!(app.apply_capture_starts());
 }
 
@@ -350,6 +353,22 @@ fn alive(pid: u32) -> bool {
         .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
 }
 
+/// The test's own job, read from its own output: killed if the test fails
+/// while it still runs, so it doesn't run on under the rest of the suite.
+/// Never once the job has ended, when its pid may be anyone's.
+struct EndIfOutlived(u32);
+
+impl Drop for EndIfOutlived {
+    fn drop(&mut self) {
+        if std::thread::panicking() && alive(self.0) {
+            let _ = rustix::process::kill_process(
+                rustix::process::Pid::from_raw(i32::try_from(self.0).unwrap()).unwrap(),
+                rustix::process::Signal::KILL,
+            );
+        }
+    }
+}
+
 /// `^C` in a capture in a jar interrupts its command where the capture's
 /// shell runs it as a job of its own, in raw mode, as a real `^C` does
 /// (the refuter on E3: the byte was read as data, `GOT3`).
@@ -393,19 +412,12 @@ fn ctrl_backslash_kills_a_job_that_ignores_hangup() {
                 .handle_key(KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL))
                 .unwrap();
             run_capture_effects(&mut app, fx);
-            let until = std::time::Instant::now() + WAIT;
-            while alive(pid) && std::time::Instant::now() < until {
+            let _job = EndIfOutlived(pid);
+            let mut patience = crate::patience::Patience::new("the job to end at ^\\");
+            while alive(pid) {
+                patience.tick(|| format!("the job (pid {pid}) still runs"));
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            let outlived = alive(pid);
-            if outlived {
-                // The test's own job, read from its own output a moment ago.
-                let _ = rustix::process::kill_process(
-                    rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap(),
-                    rustix::process::Signal::KILL,
-                );
-            }
-            assert!(!outlived, "the job outlived ^\\ (pid {pid})");
         });
     });
 }
@@ -422,7 +434,7 @@ fn a_capture_runs_on_in_its_jar_across_a_handover() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let started = dir.path().join("capture.pid");
         app.start_capture(
-            &format!("echo $$ > '{}'; exec cat", started.display()),
+            &format!("echo $$ >> '{}'; exec cat", started.display()),
             "cap",
             "cap",
         );
@@ -438,10 +450,13 @@ fn a_capture_runs_on_in_its_jar_across_a_handover() {
         eventually("the capture's program starts", || {
             program = std::fs::read_to_string(&started)
                 .ok()
-                .and_then(|s| s.trim().parse::<i32>().ok());
+                .filter(|s| s.ends_with('\n'))
+                .and_then(|s| s.lines().next()?.parse::<i32>().ok());
             program.is_some()
         });
         let program = program.unwrap();
+        let noted = std::fs::read_to_string(&started).unwrap();
+        assert_eq!(noted.lines().count(), 1, "started once: {noted}");
         app.state.session_name = Some("ANISE".into());
         let saved = app
             .save_released(crate::handover_fault::Point::DetachSaved)

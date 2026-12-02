@@ -2,9 +2,7 @@
 //! review): spyc stays with its tabs, each still linked to its jar, none let
 //! go before the start has landed.
 
-use super::jar_start::{
-    WAIT, built_jar, jar_app, live_tab, script, short_dir, shows, tabs, type_into,
-};
+use super::jar_start::{built_jar, jar_app, live_tab, script, short_dir, shows, tabs, type_into};
 use super::*;
 
 /// The session's jar fails to start: the tab still carries what's typed to
@@ -24,10 +22,14 @@ fn a_handover_whose_jar_fails_to_start_leaves_each_tab_linked() {
             .expect("jar_app gives the app a place")
             .binary = failing;
         app.prepare_handover();
-        assert!(
-            app.runtime.handover_starts.wait(WAIT + WAIT),
-            "the session jar's start never landed"
-        );
+        let mut patience = crate::patience::Patience::new("the session jar's start to land");
+        while !app
+            .runtime
+            .handover_starts
+            .wait(std::time::Duration::from_millis(50))
+        {
+            patience.tick(|| "no start has landed".to_string());
+        }
         app.apply_handover_starts();
         assert!(!app.state.should_quit, "spyc left its loop");
         assert!(!app.runtime.released, "the session was let go");
