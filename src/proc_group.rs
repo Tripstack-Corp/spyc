@@ -750,4 +750,30 @@ mod tests {
             .arg(sleeper.to_string())
             .status();
     }
+
+    /// Scratch probe: does a live process's own start ever misread?
+    #[test]
+    fn probe_own_start_misreads() {
+        let me = std::process::id();
+        let first = match super::start_of(me) {
+            super::Start::At(t) => t,
+            o => panic!("{o:?}"),
+        };
+        let (mut gone, mut unreadable, mut other) = (0, 0, 0);
+        for _ in 0..20000 {
+            match super::start_of(me) {
+                super::Start::At(t) if t == first => {}
+                super::Start::At(t) => {
+                    other += 1;
+                    eprintln!("PROBE other {t} vs {first}");
+                }
+                super::Start::Gone => gone += 1,
+                super::Start::Unreadable => unreadable += 1,
+            }
+        }
+        assert!(
+            gone + unreadable + other == 0,
+            "PROBE gone {gone} unreadable {unreadable} other {other}"
+        );
+    }
 }
