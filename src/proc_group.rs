@@ -13,8 +13,11 @@
 //!
 //! [`left_of`] finds what a lost jar's program left running (#1582) by its
 //! session and group: a descendant that called `setsid` to leave both isn't
-//! found, so a restart can start beside it. Only a process of the program's
-//! boot that started after it counts, since a later group can carry its id.
+//! found, so a restart can start beside it. Once the program has gone, only
+//! a process of the program's boot that started no earlier than it counts
+//! ([`left_by`]). A later group of the same boot whose leader reused the
+//! program's pid still counts, so a restart can refuse when nothing of the
+//! program is left.
 
 /// One process in a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
