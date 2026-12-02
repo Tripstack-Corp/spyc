@@ -528,6 +528,8 @@ mod focused_column;
 mod handover;
 mod history_editor;
 mod jar_captures;
+// macOS only: Linux makes each descriptor close-on-exec as it makes it.
+#[cfg(target_os = "macos")]
 mod jar_fds;
 mod jar_input;
 mod jar_lapse;

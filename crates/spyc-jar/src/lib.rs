@@ -22,7 +22,8 @@
 //! - `pause`: a debug build's pause points, for tests.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
 //! - [`process`]: what the jar asks about another process, a 0 the kernel
-//!   answers kept a number.
+//!   answers kept a number; [`spawn`]: a child started with only the
+//!   descriptors it's handed (#1614).
 //!
 //! `tests/wire_v1.rs` pins version 1's bytes; the `jar_frame`,
 //! `jar_handover`, `jar_start` and `jar_handover_lines` fuzz targets hammer
@@ -46,6 +47,7 @@ pub mod process;
 pub mod proto;
 pub mod pty;
 pub mod record;
+pub mod spawn;
 pub mod state;
 pub mod store;
 mod threads;

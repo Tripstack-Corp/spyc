@@ -510,7 +510,6 @@ pub(super) fn start_in(
     (rows, cols): (u16, u16),
 ) -> anyhow::Result<PathBuf> {
     use super::place::{SocketState, socket_state};
-    use std::os::unix::process::CommandExt;
     let socket = socket_in(&place.prepare_sessions()?, name)?;
     match socket_state(&socket) {
         SocketState::Live => anyhow::bail!("{name} already runs in a jar of its own"),
@@ -543,12 +542,11 @@ pub(super) fn start_in(
     // input, never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).
     let input = crate::child_io::input(&start.encode()).context("hand the jar its start")?;
-    let mut jar = std::process::Command::new(&place.binary)
+    // Only its start, of spyc's descriptors (#1614).
+    let mut jar = spyc_jar::spawn::Spawn::new(&place.binary)
         .arg0(format!("spyc-jar {name}"))
         .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
-        .stdin(std::process::Stdio::from(input))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdin(input)
         .spawn()
         .with_context(|| format!("start {}", place.binary.display()))?;
     // Its point is the caller's (`detach.jar-started`, `move.jar-started`),

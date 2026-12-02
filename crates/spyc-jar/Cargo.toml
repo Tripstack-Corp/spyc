@@ -33,9 +33,10 @@ rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "ev
 
 # A unix socket's peer (its user and pid), and another process's session:
 # nix reads each as a plain number, where rustix makes a `Pid` of a 0 the
-# kernel answers (`src/process.rs`).
+# kernel answers (`src/process.rs`). And macOS's `posix_spawn`, whose child
+# gets only the descriptors it's handed (`src/spawn.rs`, #1614).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-nix = { version = "0.32", default-features = false, features = ["process", "socket", "user"] }
+nix = { version = "0.32", default-features = false, features = ["process", "signal", "socket", "user"] }
 
 [lints.rust]
 # The jar holds a live PTY for a program spyc no longer owns; `#![forbid]` in

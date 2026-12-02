@@ -13,7 +13,7 @@ mod checks {
         use std::os::unix::fs::PermissionsExt;
         let fifo = dir.join("program-spawn");
         assert!(
-            Command::new("mkfifo")
+            std::process::Command::new("mkfifo")
                 .arg(&fifo)
                 .status()
                 .unwrap()

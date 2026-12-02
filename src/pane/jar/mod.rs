@@ -80,9 +80,7 @@ mod tests;
 mod wait_guard_tests;
 
 use std::io::Write;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -223,10 +221,10 @@ pub fn warmed(binary: PathBuf) -> PathBuf {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if !warmed.contains(&binary) {
-        let _ = Command::new(&binary)
+        let _ = std::process::Command::new(&binary)
             .arg("build-info")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .status();
         warmed.push(binary.clone());
     }
@@ -729,15 +727,16 @@ pub fn spawn(
             return Err(e).context("hand the tab's jar its start");
         }
     };
-    let mut cmd = Command::new(&place.binary);
     // What `ps` shows: the program's name and the wire version. Everything
-    // else goes on its standard input.
-    cmd.arg0(jar_name(command, argv.first().map_or("", String::as_str)))
-        .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
-        .envs(env.iter().map(|(k, v)| (k, v)))
-        .stdin(Stdio::from(input))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    // else goes on its standard input. Only that, of spyc's descriptors
+    // (#1614).
+    let cmd = env.iter().fold(
+        spyc_jar::spawn::Spawn::new(&place.binary)
+            .arg0(jar_name(command, argv.first().map_or("", String::as_str)))
+            .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
+            .stdin(input),
+        |cmd, (k, v)| cmd.env(k, v),
+    );
     let mut jar = match cmd.spawn() {
         Ok(jar) => jar,
         Err(e) => {
@@ -798,7 +797,7 @@ fn set_last_record_aside(socket: &Path, watch: Option<&Watch>) {
 /// with its record (#1427). That line doesn't count as the record shown: the
 /// user may never open `:stderr`, so the record stays until a tab's note or
 /// `spyc --jars` names it.
-fn reap(mut jar: std::process::Child, socket: PathBuf) -> Option<JarProcess> {
+fn reap(mut jar: spyc_jar::spawn::Child, socket: PathBuf) -> Option<JarProcess> {
     let process = process_of(jar.id());
     std::thread::spawn(move || {
         if let Ok(status) = jar.wait()
@@ -879,7 +878,7 @@ fn jar_name(command: &str, shell: &str) -> String {
 /// another would be refused for it. After [`START_NOTICE`], `watch`'s tab
 /// says the program hasn't started; the jar's exit ends the wait at once.
 fn answer(
-    jar: &mut std::process::Child,
+    jar: &mut spyc_jar::spawn::Child,
     socket: &Path,
     token: &[u8],
     wait: Duration,
