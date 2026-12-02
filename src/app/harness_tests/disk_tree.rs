@@ -4,7 +4,7 @@
 use super::*;
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Press each of `keys`, running what each asks for as the loop would.
 fn press(app: &mut App, keys: &str) {
@@ -27,14 +27,14 @@ fn cursor_to(app: &mut App, name: &str) {
 
 /// The pager's title and text once the walk has finished.
 fn walked(app: &mut App) -> (String, String) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut patience = crate::patience::Patience::new("the walk to finish");
     loop {
         app.drain_pager_stream();
         let pager = app.view.project().pager.as_ref().expect("a pager is open");
         if !pager.streaming {
             return shown(app);
         }
-        assert!(Instant::now() < deadline, "the walk never finished");
+        patience.tick(|| "the walk never finished".to_string());
         std::thread::sleep(Duration::from_millis(10));
     }
 }

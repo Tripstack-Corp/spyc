@@ -1087,9 +1087,11 @@ fn an_edit_saved_while_a_closed_projects_write_ran_is_kept_pending() {
                 .get(&archive)
                 .is_some_and(|m| m.index.entries.iter().all(|e| e.inner != "src/main.rs"))
         };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in an_edit_saved_while_a_closed_projects_write_ran_is_kept_pending",
+        );
         while !reread(&app) {
-            assert!(std::time::Instant::now() < deadline, "never read again");
+            patience.tick(|| "never read again".to_string());
             app.apply_archive_outcomes();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
@@ -1232,12 +1234,11 @@ fn an_edit_to_a_big_tarball_is_noticed_as_it_is_saved() {
             mount.staging_path(mount.index.get("file-7.txt").unwrap())
         };
         std::fs::write(&staged, b"edited\n").unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in an_edit_to_a_big_tarball_is_noticed_as_it_is_saved",
+        );
         while !app.settle_archive_edits() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the edit was never noticed"
-            );
+            patience.tick(|| "the edit was never noticed".to_string());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(
@@ -1355,7 +1356,9 @@ fn a_member_spyc_extracts_is_not_an_edit_when_the_watch_sees_it_first() {
             })
             .collect();
         assert_eq!(outcomes.len(), 1, "no extraction started");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in a_member_spyc_extracts_is_not_an_edit_when_the_watch_sees_it_first",
+        );
         loop {
             app.note_staging_edits();
             let named = app
@@ -1366,10 +1369,7 @@ fn a_member_spyc_extracts_is_not_an_edit_when_the_watch_sees_it_first() {
             if named {
                 break;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the watch never named the extracted member"
-            );
+            patience.tick(|| "the watch never named the extracted member".to_string());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(

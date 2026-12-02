@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
@@ -85,9 +85,9 @@ impl Jar {
                 .encode(),
             )
             .unwrap();
-        let until = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new("the jar to answer");
         while spyc_jar::client::describe(&socket).is_err() {
-            assert!(Instant::now() < until, "the jar never answered");
+            patience.tick(|| "the jar never answered".to_string());
             std::thread::sleep(Duration::from_millis(20));
         }
         Self {
@@ -149,25 +149,19 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
         });
     }
     let shown = || String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
-    let until = Instant::now() + WAIT;
+    let mut patience =
+        patience::Patience::new("the wait in keys_typed_before_the_client_attaches_are_dropped");
     while jar.described("owner_pid") != client.process_id().map(|p| p.to_string()) {
-        assert!(
-            Instant::now() < until,
-            "the client never attached: {}",
-            shown()
-        );
+        patience.tick(|| format!("the client never attached: {}", shown()));
         std::thread::sleep(Duration::from_millis(20));
     }
 
     // The jar names its owner as the client connects, a moment before the
     // client relays keys: type until the program answers.
-    let until = Instant::now() + WAIT;
+    let mut patience =
+        patience::Patience::new("the wait in keys_typed_before_the_client_attaches_are_dropped");
     while !shown().contains("got=late") {
-        assert!(
-            Instant::now() < until,
-            "keys typed now never arrived: {}",
-            shown()
-        );
+        patience.tick(|| format!("keys typed now never arrived: {}", shown()));
         keys.write_all(b"late\r").unwrap();
         keys.flush().unwrap();
         std::thread::sleep(Duration::from_millis(250));
@@ -190,12 +184,12 @@ fn a_jar_says_why_its_owner_left() {
     use spyc_jar::proto::Role;
     let jar = Jar::start_with(&["--deadline-ms", "1000"]);
     let owner_gone = |what: &str| {
-        let until = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new("the wait in a_jar_says_why_its_owner_left");
         loop {
             if let Some(why) = jar.described("owner_left") {
                 return why;
             }
-            assert!(Instant::now() < until, "{what}: the owner never left");
+            patience.tick(|| format!("{what}: the owner never left"));
             std::thread::sleep(Duration::from_millis(20));
         }
     };
@@ -321,13 +315,14 @@ impl Attached {
     /// typed before then go nowhere.
     fn type_until_shown(&mut self, line: &str) {
         let answer = format!("got={line}");
-        let until = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new(format!("the program to answer {line}"));
         while !self.shown().contains(&answer) {
-            assert!(
-                Instant::now() < until,
-                "never shown: {answer}; the terminal showed: {}",
-                self.shown()
-            );
+            patience.tick(|| {
+                format!(
+                    "never shown: {answer}; the terminal showed: {}",
+                    self.shown()
+                )
+            });
             self.type_keys(format!("{line}\r").as_bytes());
             std::thread::sleep(Duration::from_millis(250));
         }
@@ -335,26 +330,23 @@ impl Attached {
 
     /// Wait for the jar to have this client as its owner.
     fn wait_attached(&self, jar: &Jar) {
-        let until = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new("the client to attach");
         while jar.described("owner_pid") != Some(self.pid().to_string()) {
-            assert!(
-                Instant::now() < until,
-                "the client never attached: {}",
-                self.shown()
-            );
+            patience.tick(|| format!("the client never attached: {}", self.shown()));
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
     fn wait_shown(&self, needle: &str) {
-        let until = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new(format!("{needle} shown"));
         while !self.shown().contains(needle) {
             let shown = self.shown();
-            assert!(
-                Instant::now() < until,
-                "never shown: {needle}; the terminal showed: {}",
-                &shown[shown.len().saturating_sub(2000)..]
-            );
+            patience.tick(|| {
+                format!(
+                    "never shown: {needle}; the terminal showed: {}",
+                    &shown[shown.len().saturating_sub(2000)..]
+                )
+            });
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -416,9 +408,11 @@ fn a_paste_holding_the_detach_byte_reaches_the_program_whole() {
     term.type_keys(paste);
     let read = || std::fs::read(&got).unwrap_or_default();
     let has = |bytes: &[u8], needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in a_paste_holding_the_detach_byte_reaches_the_program_whole",
+    );
     while !has(&read(), b"paste-b\x1b[201~") && term.running() {
-        assert!(Instant::now() < until, "the paste's end never arrived");
+        patience.tick(|| "the paste's end never arrived".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(
@@ -432,9 +426,11 @@ fn a_paste_holding_the_detach_byte_reaches_the_program_whole() {
         String::from_utf8_lossy(&read())
     );
     term.type_keys(b"\x1c");
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in a_paste_holding_the_detach_byte_reaches_the_program_whole",
+    );
     while term.running() {
-        assert!(Instant::now() < until, "`^\\` alone never detached");
+        patience.tick(|| "`^\\` alone never detached".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     term.wait_shown("[detached]");
@@ -451,12 +447,10 @@ fn a_client_stopped_past_the_deadline_attaches_again() {
     let mut term = Attached::start(&jar);
     let pid = Pid::from_raw(i32::try_from(term.pid()).unwrap()).unwrap();
     kill_process(pid, Signal::STOP).unwrap();
-    let until = Instant::now() + WAIT;
+    let mut patience =
+        patience::Patience::new("the wait in a_client_stopped_past_the_deadline_attaches_again");
     while jar.described("owner_left").as_deref() != Some("silent") {
-        assert!(
-            Instant::now() < until,
-            "the jar never dropped the stopped client"
-        );
+        patience.tick(|| "the jar never dropped the stopped client".to_string());
         std::thread::sleep(Duration::from_millis(50));
     }
     term.type_keys(b"blind\r");
@@ -537,12 +531,11 @@ fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
     let mut term = Attached::start_env(&jar, &pauses.env("describe-unanswered"));
     let pid = Pid::from_raw(i32::try_from(term.pid()).unwrap()).unwrap();
     kill_process(pid, Signal::STOP).unwrap();
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends",
+    );
     while jar.described("owner_left").as_deref() != Some("silent") {
-        assert!(
-            Instant::now() < until,
-            "the jar never dropped the stopped client"
-        );
+        patience.tick(|| "the jar never dropped the stopped client".to_string());
         std::thread::sleep(Duration::from_millis(50));
     }
     let (reader, _) = Client::connect(&jar.socket, Role::Reader, WAIT, TOKEN).unwrap();
@@ -556,18 +549,16 @@ fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
     let unanswered = pauses.reached("describe-unanswered");
     drop(parked);
     drop(unanswered);
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends",
+    );
     while jar.described("owner_pid") != Some(term.pid().to_string()) {
         assert!(
             term.running(),
             "the client gave up on its parked jar: {:?}",
             term.shown()
         );
-        assert!(
-            Instant::now() < until,
-            "the client never attached again: {:?}",
-            term.shown()
-        );
+        patience.tick(|| format!("the client never attached again: {:?}", term.shown()));
         std::thread::sleep(Duration::from_millis(50));
     }
     term.type_until_shown("back");
@@ -589,12 +580,11 @@ fn keys_read_as_the_client_attaches_again_never_reach_the_new_connection() {
     std::fs::remove_file(&go).unwrap();
     let pid = Pid::from_raw(i32::try_from(term.pid()).unwrap()).unwrap();
     kill_process(pid, Signal::STOP).unwrap();
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in keys_read_as_the_client_attaches_again_never_reach_the_new_connection",
+    );
     while jar.described("owner_left").as_deref() != Some("silent") {
-        assert!(
-            Instant::now() < until,
-            "the jar never dropped the stopped client"
-        );
+        patience.tick(|| "the jar never dropped the stopped client".to_string());
         std::thread::sleep(Duration::from_millis(50));
     }
     term.type_keys(b"blind\r");
@@ -604,7 +594,7 @@ fn keys_read_as_the_client_attaches_again_never_reach_the_new_connection() {
             .is_some_and(|o| o.starts_with("connected"))
     };
     while !connected(&jar) {
-        assert!(Instant::now() < until, "the client never attached again");
+        patience.tick(|| "the client never attached again".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     std::fs::write(&go, "").unwrap();
@@ -641,12 +631,11 @@ fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed(
             .is_some_and(|o| o.starts_with("connected"))
     };
     let dropped = |jar: &Jar| {
-        let until = Instant::now() + WAIT;
+        let mut patience = patience::Patience::new(
+            "the wait in a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed",
+        );
         while connected(jar) || jar.described("owner_left").as_deref() != Some("silent") {
-            assert!(
-                Instant::now() < until,
-                "the jar never dropped the stopped client"
-            );
+            patience.tick(|| "the jar never dropped the stopped client".to_string());
             std::thread::sleep(Duration::from_millis(50));
         }
     };
@@ -664,19 +653,22 @@ fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed(
     kill_process(pid, Signal::CONT).unwrap();
     // The new connection set up: it carries the window's new size.
     term.resize(30, 90);
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed",
+    );
     while jar.described("size").as_deref() != Some("30x90") {
-        assert!(
-            Instant::now() < until,
-            "the client never attached again with its new size: {:?}",
-            jar.described("size")
-        );
+        patience.tick(|| {
+            format!(
+                "the client never attached again with its new size: {:?}",
+                jar.described("size")
+            )
+        });
         std::thread::sleep(Duration::from_millis(20));
     }
     let _ = std::fs::remove_file(&passed);
     std::fs::write(&go, "").unwrap();
     while std::fs::symlink_metadata(&passed).is_err() {
-        assert!(Instant::now() < until, "the client never let its keys go");
+        patience.tick(|| "the client never let its keys go".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     // What the client held was typed under the connection it lost: once a
@@ -691,22 +683,26 @@ fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed(
     kill_process(pid, Signal::STOP).unwrap();
     dropped(&jar);
     kill_process(pid, Signal::CONT).unwrap();
-    let until = Instant::now() + WAIT;
+    let mut patience = patience::Patience::new(
+        "the wait in a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed",
+    );
     while !connected(&jar) {
-        assert!(
-            Instant::now() < until,
-            "the client never attached again with nothing typed: {}",
-            term.shown()
-        );
+        patience.tick(|| {
+            format!(
+                "the client never attached again with nothing typed: {}",
+                term.shown()
+            )
+        });
         std::thread::sleep(Duration::from_millis(20));
     }
     term.resize(20, 70);
     while jar.described("size").as_deref() != Some("20x70") {
-        assert!(
-            Instant::now() < until,
-            "a resize never reached the jar: {:?}",
-            jar.described("size")
-        );
+        patience.tick(|| {
+            format!(
+                "a resize never reached the jar: {:?}",
+                jar.described("size")
+            )
+        });
         std::thread::sleep(Duration::from_millis(20));
     }
 }

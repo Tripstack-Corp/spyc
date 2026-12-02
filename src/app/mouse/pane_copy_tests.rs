@@ -643,7 +643,9 @@ fn a_released_highlight_does_not_move_to_different_live_text() {
             .unwrap();
         // Let the parser repaint before the application lands its output wake.
         // The render must validate the old band under the same lock as the grid.
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut patience = crate::patience::Patience::new(
+            "the wait in a_released_highlight_does_not_move_to_different_live_text",
+        );
         loop {
             use crate::pane::engine::TerminalScreen as _;
             if app
@@ -657,10 +659,7 @@ fn a_released_highlight_does_not_move_to_different_live_text() {
             {
                 break;
             }
-            assert!(
-                Instant::now() < deadline,
-                "PTY did not repaint after release"
-            );
+            patience.tick(|| "PTY did not repaint after release".to_string());
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(

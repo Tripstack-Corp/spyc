@@ -814,7 +814,7 @@ fn agy_spinner_below_an_answered_dialog_is_not_a_live_approval() {
 
 /// Pumps the first tab until its screen contains `expected`.
 fn wait_screen(app: &mut App, expected: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut patience = crate::patience::Patience::new(format!("the screen to show {expected}"));
     loop {
         let pane = &mut app
             .runtime
@@ -829,10 +829,7 @@ fn wait_screen(app: &mut App, expected: &str) {
         if visible.contains(expected) {
             break;
         }
-        assert!(
-            Instant::now() < deadline,
-            "screen did not contain {expected}: {visible}"
-        );
+        patience.tick(|| format!("screen did not contain {expected}: {visible}"));
         std::thread::sleep(Duration::from_millis(5));
     }
 }

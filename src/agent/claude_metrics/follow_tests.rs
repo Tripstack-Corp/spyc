@@ -229,17 +229,16 @@ fn the_watch_wakes_on_append_and_is_silent_at_idle() {
     // Idle starts once the append's own events are spent: a backend may report
     // one write more than once, and that is not work at idle.
     let mut before = subscription.work();
-    let settle = std::time::Instant::now() + Duration::from_secs(5);
+    let mut patience = crate::patience::Patience::new(
+        "the wait in the_watch_wakes_on_append_and_is_silent_at_idle",
+    );
     loop {
         std::thread::sleep(Duration::from_millis(100));
         let now = subscription.work();
         if now == before {
             break;
         }
-        assert!(
-            std::time::Instant::now() < settle,
-            "the watch never went idle"
-        );
+        patience.tick(|| "the watch never went idle".to_string());
         before = now;
     }
     assert_eq!(

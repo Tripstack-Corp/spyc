@@ -12,6 +12,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+#[path = "../src/patience.rs"]
+mod patience;
+
 /// macOS scans a new executable on its first run; spend that outside any wait.
 fn warm_binary() {
     static WARM: std::sync::Once = std::sync::Once::new();
@@ -207,16 +210,15 @@ fn a_pane_forwards_the_projection_to_the_spyc_that_owns_its_jar_now() {
             value: now.to_str().unwrap().into(),
         })
         .unwrap();
-    let until = std::time::Instant::now() + Duration::from_secs(30);
+    let mut patience = patience::Patience::new(
+        "the wait in a_pane_forwards_the_projection_to_the_spyc_that_owns_its_jar_now",
+    );
     while !spyc_jar::client::describe(&jar_socket)
         .unwrap_or_default()
         .iter()
         .any(|(k, v)| k == "owner_mcp" && !v.is_empty())
     {
-        assert!(
-            std::time::Instant::now() < until,
-            "the jar never stored its owner"
-        );
+        patience.tick(|| "the jar never stored its owner".to_string());
         std::thread::sleep(Duration::from_millis(20));
     }
     let server = receive_one(&now);

@@ -8,7 +8,7 @@
 //! reads the developer's `~/.spycrc.toml`.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 use crossterm::event::KeyCode;
@@ -79,13 +79,13 @@ fn project_at(app: &App, home: &Path) -> Option<state::ProjectId> {
 }
 
 /// Land the file ops in flight (the arriving project's columns are re-read on
-/// the worker), for at most five seconds.
+/// the worker) until `done`, through [`crate::patience`]. Always true once it
+/// returns, so a caller's `assert!` reads as before.
 fn land_relist(app: &mut App, done: impl Fn(&App) -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut patience =
+        crate::patience::Patience::new("the arriving project's columns to be re-read");
     while !done(app) {
-        if Instant::now() >= deadline {
-            return false;
-        }
+        patience.tick(String::new);
         app.apply_file_outcomes();
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -307,9 +307,10 @@ fn a_lua_map_binds_in_a_project_opened_later() {
             let _ = tx.send(Message::Wake(Wake::Lua));
         }));
         crate::state::with_config_root(&config, || app.reload_init_lua(false));
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut patience =
+            crate::patience::Patience::new("the wait in a_lua_map_binds_in_a_project_opened_later");
         while !app.handle_lua_done().0 {
-            assert!(Instant::now() < deadline, "init.lua never finished");
+            patience.tick(|| "init.lua never finished".to_string());
             let _ = rx.recv_timeout(Duration::from_millis(50));
         }
         open(app, &t.z_home);
