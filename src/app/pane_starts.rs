@@ -595,7 +595,7 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     let mut named = left
         .into_iter()
         .take(NAMED_AT_MOST)
-        .map(|(pid, command)| match command {
+        .map(|(pid, command)| match command.map(spaced) {
             Some(command) if command.chars().count() > COMMAND_SAID => {
                 let cut: String = command.chars().take(COMMAND_SAID - 1).collect();
                 format!("pid {pid}: {cut}…")
@@ -609,6 +609,15 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
         named = format!("{named} and {more} more");
     }
     Survivors { named, pids }
+}
+
+/// `command` with each control character a space: it goes as text onto a
+/// restored tab's screen, where a newline or an escape would be read as one.
+fn spaced(command: String) -> String {
+    command
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// The flash of a restart refused beside `left` (#1582): one row, clipped,
@@ -936,7 +945,6 @@ mod tests {
     /// #1582: a survivor's command reaches a restored tab's screen as text,
     /// so its control characters (a newline, an escape) are said as spaces.
     #[test]
-    #[ignore = "red until #1582 (control characters): train/slice-p"]
     fn a_survivors_control_characters_are_said_as_spaces() {
         let said = super::say_survivors(vec![(7, Some("sh -c 'a\nb\u{1b}]0;x\u{7}'".into()))]);
         assert_eq!(said.named, "pid 7: sh -c 'a b ]0;x '");
