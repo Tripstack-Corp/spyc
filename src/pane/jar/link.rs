@@ -290,14 +290,22 @@ impl Read for JarReader {
     }
 }
 
-/// Input, as `Input` frames.
+/// The most input one `Input` frame carries: well under the jar's frame
+/// limit, so a confirmed pipe of any size goes as frames in order (C5). A
+/// pipe is a bracketed paste, so the split changes nothing the program reads.
+const INPUT_CHUNK: usize = 1 << 20;
+const _: () = assert!(INPUT_CHUNK < spyc_jar::proto::MAX_FRAME / 2);
+
+/// Input, as `Input` frames of at most [`INPUT_CHUNK`] bytes each.
 struct JarWriter(Arc<Link>);
 
 impl Write for JarWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.out.send(&Msg::Input {
-            bytes: buf.to_vec(),
-        })?;
+        for chunk in buf.chunks(INPUT_CHUNK) {
+            self.0.out.send(&Msg::Input {
+                bytes: chunk.to_vec(),
+            })?;
+        }
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
