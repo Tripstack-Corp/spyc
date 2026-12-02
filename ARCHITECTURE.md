@@ -1426,9 +1426,15 @@ setting alike: nothing decides what a build does by its version
   and an owner's connection whose lease has gone acts on nothing, since
   another thread may let it go just before ending it: its input, signals and
   resizes reach the program only while it holds the lease, looked at under
-  the state's lock held through the act (`queue_input`, `life::deliver_for`). The one exception is
+  the state's lock held through the act (`queue_input`, `life::deliver_for`). An exception is
   an outbox past its cap, closed by a caller that may hold the state's
-  lock: its reader lets the lease go as it sees the end. A debug build's
+  lock: its reader lets the lease go as it sees the end. The other is an
+  ack of the exit (#1602): the connection's writer can let the lease go on
+  a failed write to a client that acked and closed before its reader reads
+  the ack, so the owner's connection the exit was sent to
+  (`State::exit_sent_to`, recorded under the state's lock before any
+  failed write) acks it while no other owner has taken the lease, decided
+  under one look at the lock. A debug build's
   pause point `owner-closed` holds the reader just after the end, for
   `a_successor_is_welcomed_once_the_released_owners_connection_ends` and
   `a_detached_owner_is_gone_once_its_connection_ends`.
