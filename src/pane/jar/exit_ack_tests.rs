@@ -122,12 +122,9 @@ mod checks {
         });
     }
 
-    /// #1602: a discard's acknowledgement of the exit ends the jar though the
-    /// jar's writer let the lease go first, on an answer it wrote to the closed
-    /// connection. The jar's exit lingers an hour unacknowledged, so only the
-    /// acknowledgement ends it.
-    #[test]
-    fn an_exit_acknowledged_as_its_lease_goes_ends_the_jar() {
+    /// A discard's acknowledgement of the exit, read after the jar's writer let
+    /// the lease go on an answer it wrote to the closed connection.
+    fn acked_as_its_lease_goes() {
         let dir = short_dir();
         let place = place_in(
             dir.path(),
@@ -148,8 +145,6 @@ mod checks {
         let mut rest = last.to_vec();
         rest.extend(proto::encode(&Msg::AckExit));
         owner.send_raw(&rest).unwrap();
-        // Shut down, not only dropped: a process spawned meanwhile may hold a
-        // copy of the socket (macOS sets close-on-exec after `socket()`).
         owner.drop_connection();
         drop(held);
         // The reader takes the ping, then stops at the acknowledgement, which
@@ -160,13 +155,11 @@ mod checks {
         waited_for("the acknowledged jar to end", || !socket.exists());
     }
 
-    /// #1602, the refuter's second round: the exit acknowledged before the
-    /// jar's writer has recorded that it sent it (stopped between the write
-    /// and the record), the reader stopped just before it decides on the ack,
-    /// and the lease let go by that writer meanwhile. The ack still ends the
-    /// jar.
-    #[test]
-    fn an_exit_acknowledged_before_its_sending_is_recorded_ends_the_jar() {
+    /// The exit acknowledged before the jar's writer has recorded that it sent
+    /// it (stopped between the write and the record), the reader stopped just
+    /// before it decides on the ack, and the lease let go by that writer
+    /// meanwhile.
+    fn acked_before_its_record() {
         let dir = short_dir();
         let place = place_in(
             dir.path(),
@@ -181,13 +174,68 @@ mod checks {
         // A ping answered after the connection closes lets the lease go.
         owner.send(&Msg::Ping { n: 1 }).unwrap();
         owner.send(&Msg::AckExit).unwrap();
-        // Shut down, not only dropped: a process spawned meanwhile may hold a
-        // copy of the socket (macOS sets close-on-exec after `socket()`).
         owner.drop_connection();
         let reader = stopped_at(&ack_decides);
         drop(writer);
         waited_for("the lease to go", || ownerless(&socket));
         drop(reader);
         waited_for("the acknowledged jar to end", || !socket.exists());
+    }
+
+    /// Run in a process of its own by the tests below: the case
+    /// `JAR_TEST_EXIT_ACK` names. Each needs its client's connection to end
+    /// when the test closes it, and on macOS a process another test spawns
+    /// between `socket()` and its close-on-exec takes a copy that keeps it
+    /// open (`std` sets close-on-exec there after `socket()`).
+    #[test]
+    #[ignore = "run in a process of its own: a process another test spawns can keep its connection open"]
+    fn an_exit_ack_alone() {
+        match std::env::var("JAR_TEST_EXIT_ACK").as_deref() {
+            Ok("as-its-lease-goes") => acked_as_its_lease_goes(),
+            Ok("before-its-record") => acked_before_its_record(),
+            Ok(other) => panic!("no case {other:?} here"),
+            Err(_) => {}
+        }
+    }
+
+    /// Run [`an_exit_ack_alone`] for `case`: whether it passed, and what it
+    /// printed.
+    fn alone(case: &str) -> (bool, String) {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "pane::jar::tests::exit_ack::checks::an_exit_ack_alone",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("JAR_TEST_EXIT_ACK", case)
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (said.contains("1 passed"), said)
+    }
+
+    /// #1602: a discard's acknowledgement of the exit ends the jar though the
+    /// jar's writer let the lease go first, on an answer it wrote to the closed
+    /// connection. The jar's exit lingers an hour unacknowledged, so only the
+    /// acknowledgement ends it.
+    #[test]
+    fn an_exit_acknowledged_as_its_lease_goes_ends_the_jar() {
+        let (passed, said) = alone("as-its-lease-goes");
+        assert!(passed, "{said}");
+    }
+
+    /// #1602, the refuter's second round: an ack read before the jar's writer
+    /// recorded the exit's sending, the lease let go by that writer before the
+    /// reader decides, still ends the jar.
+    #[test]
+    fn an_exit_acknowledged_before_its_sending_is_recorded_ends_the_jar() {
+        let (passed, said) = alone("before-its-record");
+        assert!(passed, "{said}");
     }
 }
