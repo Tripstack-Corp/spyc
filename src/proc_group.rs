@@ -595,6 +595,30 @@ mod tests {
         assert_eq!(start_from(Ok(42)), Start::At(42));
     }
 
+    /// The refuter's M1: a live program of this user's whose start can't be
+    /// read just now (a `su` reads `EPERM`) is no program gone, so it is
+    /// counted among what it left running: a restart beside it is refused.
+    #[test]
+    #[ignore = "red until left_of counts an unconfirmed program: train/slice-p"]
+    fn a_program_whose_start_cant_be_read_is_counted_as_left() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exec tail -f /dev/null"])
+            .process_group(0)
+            .spawn()
+            .expect("a child starts");
+        let pid = child.id();
+        let started = match super::start_of(pid) {
+            super::Start::At(t) => t,
+            other => panic!("premise: the child's start reads: {other:?}"),
+        };
+        super::READ_FAILS.set(Some(rustix::io::Errno::PERM.raw_os_error()));
+        let left = super::left_of(pid, started);
+        super::READ_FAILS.set(None);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(left, vec![pid], "a live program misread isn't counted");
+    }
+
     /// #1352's premise: this user can read the start of any live process of
     /// theirs, a stopped one included, so a pid whose start can't be read is
     /// no spyc of theirs.
