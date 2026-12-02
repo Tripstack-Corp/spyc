@@ -317,24 +317,8 @@ mod checks {
 
     /// Every (file, name) of a time constant under `sources` in `root`.
     fn found(root: &Path, sources: &[&str]) -> BTreeSet<(String, String)> {
-        let mut files = Vec::new();
-        for source in sources {
-            let path = root.join(source);
-            if path.is_dir() {
-                for entry in std::fs::read_dir(&path).unwrap() {
-                    let file = entry.unwrap().path();
-                    let name = file.file_name().unwrap().to_string_lossy().into_owned();
-                    let test =
-                        name.ends_with("tests.rs") || name == "fake.rs" || name == "test_dir.rs";
-                    if file.extension().is_some_and(|x| x == "rs") && !test {
-                        files.push(format!("{source}/{name}"));
-                    }
-                }
-            } else {
-                files.push((*source).to_string());
-            }
-        }
-        files
+        read(root, sources)
+            .0
             .into_iter()
             .flat_map(|file| {
                 let src = std::fs::read_to_string(root.join(&file)).unwrap();
@@ -343,6 +327,35 @@ mod checks {
                     .map(move |name| (file.clone(), name))
             })
             .collect()
+    }
+
+    /// The production files `sources` name under `root`, a directory's at
+    /// every depth, and the directories walked.
+    fn read(root: &Path, sources: &[&str]) -> (Vec<String>, Vec<String>) {
+        let (mut files, mut walked) = (Vec::new(), Vec::new());
+        for source in sources {
+            if !root.join(source).is_dir() {
+                files.push((*source).to_string());
+                continue;
+            }
+            let mut dirs = vec![(*source).to_string()];
+            while let Some(dir) = dirs.pop() {
+                for entry in std::fs::read_dir(root.join(&dir)).unwrap() {
+                    let path = entry.unwrap().path();
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    let rel = format!("{dir}/{name}");
+                    let test =
+                        name.ends_with("tests.rs") || name == "fake.rs" || name == "test_dir.rs";
+                    if path.is_dir() {
+                        dirs.push(rel);
+                    } else if path.extension().is_some_and(|x| x == "rs") && !test {
+                        files.push(rel);
+                    }
+                }
+                walked.push(dir);
+            }
+        }
+        (files, walked)
     }
 
     /// The listed ones, by file and name.
@@ -359,6 +372,14 @@ mod checks {
     fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let found = found(root, &SOURCES);
+        // Fails closed: the scan walks a source directory's subdirectories.
+        assert!(
+            read(root, &SOURCES)
+                .1
+                .iter()
+                .any(|d| d == "src/pane/jar/place"),
+            "the scan never walked src/pane/jar/place"
+        );
         // Fails closed: the scan reaches every source, the app's included.
         for (file, name) in [
             ("src/pane/jar/mod.rs", "WRITE_STALL"),
@@ -502,6 +523,24 @@ mod checks {
             scan("planted", planted).ends,
             [("ends".to_string(), true)],
             "an inline wait on a pane's end, after the tests"
+        );
+    }
+
+    /// A production file in a subdirectory of a source directory the guard
+    /// reads whole is read too (the refuter's round-2 probe).
+    #[test]
+    fn a_wait_in_a_subdirectory_is_seen() {
+        let dir = super::super::test_dir::TestDir::new("jwp");
+        std::fs::create_dir_all(dir.path().join("src/pane/jar/sub")).unwrap();
+        std::fs::write(
+            dir.path().join("src/pane/jar/sub/new.rs"),
+            "const NESTED_WAIT: Duration = Duration::from_secs(9);\n",
+        )
+        .unwrap();
+        let seen = found(dir.path(), &["src/pane/jar"]);
+        assert!(
+            seen.iter().any(|(_, n)| n == "NESTED_WAIT"),
+            "a wait in src/pane/jar/sub/ went unseen: {seen:?}"
         );
     }
 }
