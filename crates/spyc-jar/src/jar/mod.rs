@@ -707,6 +707,8 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
         if woke != Woke::Ready {
             continue;
         }
+        // A test stops here, the connection about to be taken (#1614).
+        crate::pause::at_once_ready("accepting");
         let accepted = room.accept(&listener);
         drop(listener);
         let Some(accepted) = accepted else {
