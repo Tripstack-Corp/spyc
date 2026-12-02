@@ -13,9 +13,11 @@
 //!
 //! [`left_of`] finds what a lost jar's program left running (#1582) by its
 //! session and group: a descendant that called `setsid` to leave both isn't
-//! found, so a restart can start beside it. Once the program has gone, only
-//! a process of the program's boot that started no earlier than it counts
-//! ([`left_by`]). A later group of the same boot whose leader reused the
+//! found, so a restart can start beside it. While the program runs and after,
+//! a process counts only when the machine booted no later than the program
+//! started and the process started no earlier than it, each within
+//! [`START_SLACK_SECS`]; a boot time that can't be read lets every process
+//! pass ([`left_by`]). A later group of the same boot whose leader reused the
 //! program's pid still counts, so a restart can refuse when nothing of the
 //! program is left.
 
@@ -349,8 +351,10 @@ fn session_pids(_sid: u32) -> Vec<u32> {
 /// another process's now (a later one, another user's, or one whose start
 /// can't be read): a session or group id isn't reused while a process of
 /// it lives, so once the program has gone its id still names what it left.
-/// Its id can also name a later group whose leader took the pid and exited,
-/// so only what [`left_by`] the program counts.
+/// Its id can also name a later group whose leader took the pid and exited:
+/// one from an earlier boot, or one that started before the program, isn't
+/// counted ([`left_by`]), but one of the same boot is, so a restart can
+/// refuse when nothing of the program is left.
 pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
     let gone = matches!(start_of(pid), Start::Gone);
     if !gone && saved(pid, started) != Saved::Ours {
@@ -368,11 +372,12 @@ pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
     left
 }
 
-/// Whether a process that carries a gone program's session or group id, and
-/// started at `start`, can be one it left: the machine booted (at `boot`, 0
-/// when unread) no later than the program started at `started`, and the
-/// process started no earlier, each within [`START_SLACK_SECS`]. A later
-/// group of the same boot whose leader reused the pid still passes.
+/// Whether a process that carries a program's session or group id, and
+/// started at `start`, can be one it left, while the program runs or after:
+/// the machine booted (at `boot`, 0 when unread, which passes) no later than
+/// the program started at `started`, and the process started no earlier,
+/// each within [`START_SLACK_SECS`]. A later group of the same boot whose
+/// leader reused the pid still passes.
 pub const fn left_by(boot: u64, started: u64, start: Start) -> bool {
     match start {
         Start::At(at) => {
