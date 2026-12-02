@@ -221,6 +221,10 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
     let send = |msg: &Msg| conn.send(shared, msg);
     // An owner's connection whose lease has gone (another thread let it go
     // just before ending it) acts on nothing.
+    if matches!(msg, Msg::AckExit) {
+        // Read, its connection's lease not yet looked at.
+        crate::pause::at("exit-ack-heard");
+    }
     let owner = conn.role == Role::Owner && shared.lock().owner == Some(id);
     let lookup = conn.role == Role::Lookup;
     let program = conn.role == Role::Program;

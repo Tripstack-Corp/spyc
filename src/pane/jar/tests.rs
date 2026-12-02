@@ -2954,3 +2954,20 @@ fn a_pid_another_user_holds_names_no_running_jar() {
 // #1473: a program slow to start, its jar held at the program's spawn.
 #[path = "slow_start_tests.rs"]
 mod slow_start;
+
+// #1602: an exit acknowledged as its connection's lease goes.
+#[path = "exit_ack_tests.rs"]
+mod exit_ack;
+
+/// Poll `done` until it holds, failing only past [`HANG_GUARD`], which ends a
+/// test that would hang and is no verdict on `what` it waited for.
+pub(super) fn waited_for(what: &str, mut done: impl FnMut() -> bool) {
+    let began = Instant::now();
+    while !done() {
+        assert!(
+            began.elapsed() < HANG_GUARD,
+            "hang guard, not a verdict: still waiting for {what} after {HANG_GUARD:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
