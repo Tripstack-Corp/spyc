@@ -52,8 +52,8 @@ mod checks {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
         });
         let held = rx
-            .recv_timeout(Duration::from_secs(20))
-            .expect("premise: the jar stopped at its program's spawn");
+            .recv_timeout(HANG_GUARD)
+            .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
         // Held past a welcome's wait (`WELCOME_WAIT`, 5 s), the start waits on.
         let held_until = Instant::now() + Duration::from_secs(7);
         while Instant::now() < held_until && !started.is_finished() {
@@ -67,11 +67,7 @@ mod checks {
         drop(held);
         let host = started.join().unwrap();
         assert!(host.is_ok(), "the tab failed: {:?}", host.as_ref().err());
-        let until = Instant::now() + Duration::from_secs(20);
-        while !mark.exists() {
-            assert!(Instant::now() < until, "its program never ran");
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        waited_for("its program to run", || mark.exists());
         if let Ok(mut host) = host {
             host.shutdown(END);
         }
@@ -110,8 +106,8 @@ mod checks {
                 let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
             });
             let held = rx
-                .recv_timeout(Duration::from_secs(20))
-                .expect("premise: the jar stopped at its program's spawn");
+                .recv_timeout(HANG_GUARD)
+                .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
             let pid: i32 = std::fs::read_to_string(dir.path().join("jarpid"))
                 .unwrap()
                 .trim()
@@ -201,11 +197,7 @@ mod checks {
         std::fs::write(dir.path().join("go"), "").unwrap();
         let host = started.join().unwrap();
         assert!(host.is_ok(), "the tab failed: {:?}", host.as_ref().err());
-        let until = Instant::now() + Duration::from_secs(20);
-        while !mark.exists() {
-            assert!(Instant::now() < until, "its program never ran");
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        waited_for("its program to run", || mark.exists());
         if let Ok(mut host) = host {
             host.shutdown(END);
         }
@@ -247,8 +239,8 @@ mod checks {
             let _ = htx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
         });
         let held = hrx
-            .recv_timeout(Duration::from_secs(20))
-            .expect("premise: the jar stopped at its program's spawn");
+            .recv_timeout(HANG_GUARD)
+            .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
         let pid: i32 = std::fs::read_to_string(dir.path().join("jarpid"))
             .unwrap()
             .trim()
@@ -260,8 +252,8 @@ mod checks {
         )
         .unwrap();
         let got = rx
-            .recv_timeout(Duration::from_secs(30))
-            .expect("the tab still waits on a jar that died");
+            .recv_timeout(HANG_GUARD)
+            .expect("hang guard, not a verdict: the tab still waits on a jar that died");
         drop(held);
         assert!(got.is_err(), "a tab whose jar died landed: {got:?}");
         assert!(!mark.exists(), "its program ran");
