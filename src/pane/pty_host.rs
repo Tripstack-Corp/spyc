@@ -29,6 +29,7 @@ use spyc_jar::proto::JarSignal;
 use super::PaneWake;
 
 mod input_writer;
+mod jarred;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
 pub use input_writer::{NOT_SENT, ReplyWriter};
@@ -289,64 +290,6 @@ impl PtyHost {
         self.jar_socket = jar.socket;
         self.adopted = jar.adoption.is_some();
         self.adoption = jar.adoption;
-    }
-
-    /// The jar's socket, when the program runs in one (or did, for a
-    /// detached tab).
-    pub fn jar_socket(&self) -> Option<&Path> {
-        self.jar_socket.as_deref()
-    }
-
-    /// The program's jar, to ask of it what takes a while (an upgrade) off the
-    /// loop; `None` without one.
-    pub fn jar_signals(&self) -> Option<super::jar::Signals> {
-        self.jar.clone()
-    }
-
-    /// The jar and the offset this host had read it to, when the jar ended
-    /// this spyc's lease while its program runs on (decision G, C6): what a
-    /// capture or task takes it back from. `None` for an exit, or no jar.
-    pub fn lapsed_lease(&mut self) -> Option<(std::path::PathBuf, u64)> {
-        let jar = self.jar.as_ref()?;
-        let status = self.child.try_wait().ok().flatten()?;
-        if status.signal() != Some(super::jar::Lost::Held.label()) {
-            return None;
-        }
-        Some((self.jar_socket.clone()?, jar.reached()))
-    }
-
-    /// What the program's jar refused of this connection since last asked,
-    /// for the user to hear (C4); nothing without a jar.
-    pub fn take_jar_notes(&self) -> Vec<String> {
-        self.jar
-            .as_ref()
-            .map_or_default(super::jar::Signals::take_notes)
-    }
-
-    /// Tell the program's jar what it holds (R18); nothing without one.
-    pub fn tell_jar(&self, info: &[(&str, &str)]) {
-        if let Some(jar) = &self.jar {
-            jar.tell(info);
-        }
-    }
-
-    /// Whether the program was taken back from its jar rather than started.
-    pub const fn adopted(&self) -> bool {
-        self.adopted
-    }
-
-    /// End the jar's connection as a crash of spyc would: the program and
-    /// its jar run on.
-    #[track_caller]
-    pub(crate) fn sever_jar(&self) {
-        if let Some(jar) = &self.jar {
-            jar.sever();
-        }
-    }
-
-    /// Whether the tab's jar runs on for another spyc, and nothing runs here.
-    pub const fn detached(&self) -> bool {
-        self.jar_socket.is_some() && self.jar.is_none()
     }
 
     /// The adoption's snapshot, once: the pane's engine starts from it.
