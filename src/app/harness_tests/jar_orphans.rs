@@ -4,7 +4,7 @@
 //! this spyc holds is never offered, and the look is made once.
 
 use super::jar_start::{
-    WAIT, built_jar, end, eventually, jar_app, jar_says, land, live_tab, short_dir, tabs,
+    built_jar, end, eventually, jar_app, jar_says, land, live_tab, short_dir, tabs,
 };
 use super::*;
 use std::path::Path;
@@ -32,13 +32,17 @@ fn left_by_a_crash(dir: &Path) -> (i32, std::path::PathBuf) {
 }
 
 /// Look for jars no spyc owns, as the loop does once startup settles, and
-/// land what it finds.
+/// land what it finds, through [`crate::patience`].
 fn look(app: &mut App) {
     assert!(app.settle_orphan_jars(), "the look starts");
-    assert!(
-        app.runtime.orphan_results.wait(WAIT + WAIT),
-        "the look never landed"
-    );
+    let mut patience = crate::patience::Patience::new("the look to land");
+    while !app
+        .runtime
+        .orphan_results
+        .wait(std::time::Duration::from_millis(50))
+    {
+        patience.tick(|| "no look has landed".to_string());
+    }
     app.apply_orphan_jars();
 }
 
