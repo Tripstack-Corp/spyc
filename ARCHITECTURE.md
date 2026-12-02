@@ -1463,16 +1463,22 @@ setting alike: nothing decides what a build does by its version
   connection whose client never sees it close, or the jar's listening
   socket, which would go on taking connections at a dead jar's path. A jar
   held for its first owner starts the program in the owner's connection
-  thread while the acceptor runs, so the acceptor's accept and its rebind of
-  the socket, and the program's start, each hold `Shared::fds`. It's the
-  last lock taken: the acceptor holds the listener's lock as it takes it and
-  the owner's hello holds the state's, and neither takes another lock or
-  waits on anything while holding it, so neither waits on the other. spyc
-  starts a jar itself with `posix_spawn` and `POSIX_SPAWN_CLOEXEC_DEFAULT`
-  (`spyc_jar::spawn`), which hands it nothing else of spyc's. A known gap:
-  an upgrade's first validation runs its validator while the acceptor runs,
-  and the validator, gone once it answers, can hold a connection taken in
-  that moment until then.
+  thread while the acceptor runs, so the acceptor's accept, the socket
+  check's bind of the socket and the program's start each hold
+  `Shared::fds`, on every system. It's the last lock taken: the acceptor
+  holds the listener's lock as it takes it, the socket check the jar's
+  address (`end::ADDRESS`) and the owner's hello the state's, and nothing
+  is taken or waited on while it's held, so no two of them wait on each
+  other through it. spyc starts a jar itself with `posix_spawn` and
+  `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS (`spyc_jar::spawn`), which hands
+  it nothing else of spyc's; on Linux, with std's `Command`, its sockets
+  close-on-exec from the first. Known gaps: an upgrade's first validation
+  runs its validator while the acceptor runs, and the validator, gone once
+  it answers, can hold a connection taken in that moment until then. And on
+  Linux portable-pty's `openpty` marks a PTY close-on-exec only after
+  making it (`pty_host::spawn_native`), so a jar spyc starts in that
+  moment can inherit a jarless tab's PTY; it goes with the jarless path
+  (#1612).
   `a_program_never_starts_while_its_jar_takes_a_connection` holds it.
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->
 - **A jar's wake takes its waiters' lock** (review finding B9). Each of a
