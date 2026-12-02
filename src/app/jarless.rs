@@ -91,8 +91,8 @@ impl App {
             format!(
                 "Tabs can't run in jars: no usable spyc-jar ({}). Check spyc's installation: \
                  spyc-jar belongs beside spyc. Run this session's tabs without jars? Their \
-                 programs then end when spyc does; `[pane] jars = false` runs every session \
-                 that way.",
+                 programs then end when spyc does. Running without jars is deprecated, and \
+                 goes in 3.1.",
                 jarless.why
             ),
         ));
@@ -122,9 +122,10 @@ impl App {
             KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                 self.runtime.jarless.asked = true;
                 self.runtime.jarless.waiting.clear();
-                self.state.flash_info(
-                    "pane: tabs need a usable spyc-jar; `[pane] jars = false` runs them without one",
-                );
+                self.state
+                    .flash_info(
+                        "pane: tabs need a usable spyc-jar; `[pane] jars = false` (deprecated) runs them without one",
+                    );
             }
             _ => self.state.mode = prompt,
         }

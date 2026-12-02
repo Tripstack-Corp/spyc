@@ -189,8 +189,14 @@ impl App {
         // the rc file reverts the group to defaults on reload.
         let mut masks = IgnoreMasks::default();
         masks.apply_config(&new_config.ignore_masks);
-        let warnings = new_config.warnings.clone();
+        let mut warnings = new_config.warnings.clone();
         let before = &self.state.active_project().config;
+        // Running without jars is deprecated: said once, not over every
+        // reload's own note while the config in force already said it.
+        let deprecated = crate::pane::jar::JARLESS_DEPRECATED;
+        if before.warnings.iter().any(|w| w == deprecated) {
+            warnings.retain(|w| w != deprecated);
+        }
         let (before_hud, same_masks) = (
             before.pane.agent_hud,
             before.ignore_masks == new_config.ignore_masks,

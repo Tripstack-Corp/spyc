@@ -550,7 +550,6 @@ fn with_no_usable_jar_a_tab_runs_without_one_once_the_user_says_so() {
 
 /// #1611: the offer says running without jars is deprecated, and goes in 3.1.
 #[test]
-#[ignore = "red until the jarless offer says it is deprecated (#1611)"]
 fn the_offer_to_run_without_jars_says_it_is_deprecated() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -567,7 +566,8 @@ fn the_offer_to_run_without_jars_says_it_is_deprecated() {
             "{}",
             p.prefix
         );
-        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::empty())).unwrap();
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()))
+            .unwrap();
     });
 }
 

@@ -2175,7 +2175,6 @@ dir = "#222222"
     /// #1611: running tabs without jars is deprecated in 3.0 and goes in 3.1,
     /// so a file that turns jars off is told, and one that turns them on isn't.
     #[test]
-    #[ignore = "red until jars = false is said to be deprecated (#1611)"]
     fn turning_jars_off_is_said_to_be_deprecated() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home.toml");
@@ -2191,5 +2190,10 @@ dir = "#222222"
         assert!(deprecated("[pane]\njars = false\n"), "jars = false is told");
         assert!(!deprecated("[pane]\njars = true\n"), "jars = true isn't");
         assert!(!deprecated("[pane]\n"), "nor a file that doesn't say");
+        std::fs::write(&project, "[pane]\njars = false\n").unwrap();
+        assert!(
+            !deprecated("[pane]\n"),
+            "nor a repo's file, which can't turn jars off"
+        );
     }
 }

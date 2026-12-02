@@ -342,8 +342,9 @@ whose jar can't start says why and ends `[not started]`, and `^a R` starts
 it again. When no `spyc-jar`
 beside spyc is usable, spyc says to check its installation and offers, once
 a session, to run tabs without jars. `[pane] jars = false` runs every tab
-without one. A tab sent to the background as a task (`:pane-to-task`) keeps
-its jar. A spyc that starts and finds jars no spyc owns, left by a crash
+without one. Running without jars is deprecated in 3.0 and goes in 3.1, and
+spyc says so when your config turns jars off and when it offers. A tab sent
+to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash
 that no `spyc -r` took back, names them in a pop-up: `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
 `Y` (shift-y) does, and `Esc` leaves them running. Keys spyc had read

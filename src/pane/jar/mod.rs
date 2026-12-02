@@ -139,6 +139,12 @@ pub fn no_usable_jar(e: &anyhow::Error) -> Option<&str> {
     e.downcast_ref::<NoUsableJar>().map(|n| n.0.as_str())
 }
 
+/// The warning for a file of your own that turns jars off: running tabs
+/// without jars is deprecated in 3.0 and goes in 3.1 (#1611, #1612). Said when
+/// spyc starts, and by a reload only when the config in force didn't say it.
+pub const JARLESS_DEPRECATED: &str = "[pane] jars = false: running tabs without jars is deprecated, and \
+     goes in 3.1; remove the line to run them in jars";
+
 /// Whether tabs run in jars when no file of the user's says: yes, but not in
 /// a unit test, whose tabs would start jars in the user's own runtime
 /// directory. A test that wants jars turns them on, in a place of its own.
