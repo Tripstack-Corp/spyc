@@ -228,7 +228,6 @@ fn read_at(fifo: &std::path::Path) -> Option<std::fs::File> {
 /// starts the program: the start waits for it (`program-waits-for-fds`), and
 /// no welcome comes first.
 #[test]
-#[ignore = "red until a jar's program waits for an accept to end (#1614)"]
 fn a_program_never_starts_while_its_jar_takes_a_connection() {
     let pause = Pause::new(&["program-spawn", "program-waits-for-fds"]);
     let names = PathBuf::from("program-spawn,program-waits-for-fds,accepting");
