@@ -122,7 +122,7 @@ const PINS: &[(&str, usize)] = &[
     ("src/pane/tests.rs", 2),
     ("src/proc_group.rs", 2),
     ("src/terminal/image_probe.rs", 2),
-    ("tests/jar_adopt.rs", 10),
+    ("tests/jar_adopt.rs", 8),
     ("tests/jar_compat.rs", 2),
     ("tests/jar_differ.rs", 4),
     ("tests/jar_process.rs", 26),
