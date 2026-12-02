@@ -84,26 +84,23 @@ fn the_users_statusline_runs_once_on_the_same_input() {
     assert_eq!(code, 0);
 }
 
-/// The one request a spyc listening at `sock` receives, once one arrives within
-/// a generous wait: `None` when none does.
-fn receive_one(sock: &std::path::Path) -> std::thread::JoinHandle<Option<String>> {
+/// The one request a spyc listening at `sock` receives, once one arrives: a
+/// clock never decides that none will, and only the hang guard bounds the
+/// wait (#1594).
+fn receive_one(sock: &std::path::Path) -> std::thread::JoinHandle<String> {
     let listener = UnixListener::bind(sock).unwrap();
     listener.set_nonblocking(true).unwrap();
     std::thread::spawn(move || {
-        let until = std::time::Instant::now() + Duration::from_secs(30);
+        let mut patience = patience::Patience::new("a request to the spyc");
         let stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(_) if std::time::Instant::now() < until => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(_) => return None,
+            if let Ok((stream, _)) = listener.accept() {
+                break stream;
             }
+            patience.tick(String::new);
+            std::thread::sleep(Duration::from_millis(20));
         };
         stream.set_nonblocking(false).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(30)))
-            .unwrap();
+        stream.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut length = 0;
         loop {
@@ -123,7 +120,7 @@ fn receive_one(sock: &std::path::Path) -> std::thread::JoinHandle<Option<String>
         // The forwarder stops waiting at its timeout, and a loaded runner
         // can get here later than that: the reply is not what's under test.
         let _ = write!(writer, "Content-Length: {}\r\n\r\n{reply}", reply.len());
-        Some(String::from_utf8(body).unwrap())
+        String::from_utf8(body).unwrap()
     })
 }
 
@@ -145,7 +142,7 @@ fn a_pane_forwards_the_projection_to_its_spyc() {
         ],
     );
     assert_eq!((out.as_str(), code), ("ok", 0));
-    let body = server.join().unwrap().expect("the projection reached spyc");
+    let body = server.join().expect("the projection reached spyc");
     assert!(!body.contains("SENTINEL"), "{body}");
     let sent: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(sent["method"], "spyc/statusline");
@@ -202,7 +199,7 @@ fn a_pane_forwards_the_projection_to_the_spyc_that_owns_its_jar_now() {
         .unwrap();
     let ended = Ends(jar);
     let (owner, _) =
-        Client::connect(&jar_socket, Role::Owner, Duration::from_secs(30), token).unwrap();
+        Client::connect(&jar_socket, Role::Owner, patience::HANG_GUARD, token).unwrap();
     let now = dir.path().join("now.sock");
     owner
         .send(&Msg::SetInfo {
@@ -234,7 +231,6 @@ fn a_pane_forwards_the_projection_to_the_spyc_that_owns_its_jar_now() {
     assert_eq!((out.as_str(), code), ("ok", 0));
     let body = server
         .join()
-        .unwrap()
         .expect("the projection reached the spyc that owns the jar now");
     let sent: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(sent["params"]["pane_id"], "pane-9");

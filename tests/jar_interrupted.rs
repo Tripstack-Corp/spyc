@@ -17,8 +17,12 @@ use std::time::Duration;
 use spyc_jar::client::Client;
 use spyc_jar::proto::{self, Msg, Role};
 
-/// How long each test's read waits: far past what the test takes.
-const READ_WAIT: Duration = Duration::from_secs(20);
+#[path = "../src/patience.rs"]
+mod patience;
+
+/// How long the read under test may wait: only the hang guard, so a loaded
+/// machine slows the frame it waits for without failing the test (#1594).
+const READ_WAIT: Duration = patience::HANG_GUARD;
 
 /// A jar's end of one connection: it welcomes the client, then sends a
 /// ping once told. Its socket, its directory, and the telling.

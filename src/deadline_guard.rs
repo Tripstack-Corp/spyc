@@ -134,7 +134,6 @@ const PINS: &[(&str, usize)] = &[
     ("tests/mcp_proxy.rs", 2),
     ("tests/pane_roundtrip.rs", 2),
     ("tests/status_hook_reporter.rs", 6),
-    ("tests/statusline_wrapper.rs", 2),
 ];
 
 /// The clock readings in `text`.
