@@ -19,7 +19,23 @@ use spyc_jar::proto::{Msg, Role};
 #[path = "../src/patience.rs"]
 mod patience;
 
-const WAIT: Duration = Duration::from_secs(30);
+/// How long one look for an event waits before the wait's patience is told.
+const READ_POLL: Duration = Duration::from_millis(200);
+
+/// Connect to the jar at `socket` as `role`, as long as it takes to reach it
+/// and be welcomed: only the hang guard bounds it, never a verdict (#1594).
+/// A refusal is the jar's answer, and fails at once.
+fn connect_jar(socket: &Path, role: Role, token: &[u8]) -> (Client, Msg) {
+    Client::connect(socket, role, patience::HANG_GUARD, token).unwrap_or_else(|e| {
+        let refused = e.downcast_ref::<spyc_jar::client::Refusal>().is_some();
+        assert!(!refused, "the jar at {} refused: {e:#}", socket.display());
+        panic!(
+            "no welcome from the jar at {} (a hang guard, not a verdict, bounds this at {:?}): {e:#}",
+            socket.display(),
+            patience::HANG_GUARD
+        )
+    })
+}
 const TOKEN: &[u8] = b"session-jar-test-token-0123";
 /// What `:q` asks while quitting would end something.
 const QUIT_ASKS: &str = "quit anyway? [y/N]";
@@ -209,8 +225,7 @@ impl Jar {
     /// What spyc has printed so far: the jar's log from its start to its head,
     /// read as a reader.
     fn log_text(&self) -> String {
-        let (mut client, welcome) =
-            Client::connect(&self.socket, Role::Reader, WAIT, TOKEN).unwrap();
+        let (mut client, welcome) = connect_jar(&self.socket, Role::Reader, TOKEN);
         let Msg::Welcome { head, .. } = welcome else {
             panic!("expected a welcome, got {welcome:?}");
         };
@@ -267,7 +282,7 @@ impl Terminal {
         (rows, cols): (u16, u16),
         answers: &'static [(&'static [u8], &'static [u8])],
     ) -> Self {
-        let (client, welcome) = Client::connect(&jar.socket, Role::Owner, WAIT, TOKEN).unwrap();
+        let (client, welcome) = connect_jar(&jar.socket, Role::Owner, TOKEN);
         let Msg::Welcome { head, .. } = welcome else {
             panic!("expected a welcome, got {welcome:?}");
         };
@@ -518,9 +533,7 @@ impl Attached {
     /// still in its PTY, unread (#1493).
     fn read_to_the_end(&self) {
         let mut patience = patience::Patience::new("spyc's terminal's reader to reach its end");
-        while self.read_out.recv_timeout(Duration::from_millis(200))
-            == Err(mpsc::RecvTimeoutError::Timeout)
-        {
+        while self.read_out.recv_timeout(READ_POLL) == Err(mpsc::RecvTimeoutError::Timeout) {
             patience.tick(|| holding(self.tty.as_deref()));
         }
     }
@@ -1238,7 +1251,7 @@ fn ask_spyc(
         stream.is_some()
     });
     let mut stream = stream.expect("connected");
-    stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
     let mut msg = serde_json::json!({ "jsonrpc": "2.0", "method": method, "params": params });
     if request {
         msg["id"] = serde_json::json!(1);
@@ -1252,7 +1265,12 @@ fn ask_spyc(
     let mut len = 0;
     loop {
         let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
+        reader.read_line(&mut line).unwrap_or_else(|e| {
+            panic!(
+                "spyc's reply, read under the hang guard ({:?}, not a verdict): {e}",
+                patience::HANG_GUARD
+            )
+        });
         let line = line.trim();
         if line.is_empty() {
             break;
@@ -1262,7 +1280,12 @@ fn ask_spyc(
         }
     }
     let mut reply = vec![0; len];
-    reader.read_exact(&mut reply).unwrap();
+    reader.read_exact(&mut reply).unwrap_or_else(|e| {
+        panic!(
+            "spyc's reply, read under the hang guard ({:?}, not a verdict): {e}",
+            patience::HANG_GUARD
+        )
+    });
     Some(serde_json::from_slice(&reply).unwrap())
 }
 

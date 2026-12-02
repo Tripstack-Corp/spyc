@@ -22,8 +22,6 @@ use saved_sessions::saved_session_files;
 #[path = "../src/patience.rs"]
 mod patience;
 
-const WAIT: Duration = Duration::from_secs(30);
-
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
 /// Linux), its sender dropped then. A process can exit with what it wrote
 /// still in its PTY, unread (#1493), and Linux's PTY doesn't hold the exit
@@ -584,7 +582,7 @@ fn spyc_r_after_a_kill_takes_the_running_program_back() {
 
 /// An agent's MCP proxy, `spyc --mcp`, run with the environment spyc gave the
 /// agent in its tab: requests go in on its standard input, and each reply is
-/// read from its output within the test's wait.
+/// read from its output as it comes.
 struct Proxy {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
@@ -631,13 +629,21 @@ impl Proxy {
 
     /// The reply to a request, or `None` when the proxy ended without one:
     /// its reader's end, never a clock (#1594).
-    fn reply(&self) -> Option<serde_json::Value> {
+    fn reply(&mut self) -> Option<serde_json::Value> {
         let mut patience = patience::Patience::new("the proxy's reply");
         loop {
             match self.replies.recv_timeout(READ_POLL) {
                 Ok(line) => return Some(serde_json::from_str(&line).unwrap()),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => patience.tick(String::new),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let pid = self.child.id();
+                    let state = match self.child.try_wait() {
+                        Ok(None) => "running".to_string(),
+                        Ok(Some(status)) => format!("ended: {status}"),
+                        Err(e) => format!("unknown: {e}"),
+                    };
+                    patience.tick(|| format!("the proxy, pid {pid}, is {state}"));
+                }
             }
         }
     }
@@ -2584,16 +2590,17 @@ fn the_event_log_follows_a_session_through_a_handover_and_a_quit() {
             None => false,
         })
     };
-    let until = Instant::now() + WAIT;
-    let mut text = String::new();
-    while Instant::now() < until {
-        text = std::fs::read_to_string(&log).unwrap_or_default();
-        if in_order(&text) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("the session's log, not in order: {text}");
+    patience::until_seen(
+        "the session's log, in order",
+        Duration::from_millis(50),
+        || in_order(&std::fs::read_to_string(&log).unwrap_or_default()),
+        || {
+            format!(
+                "it says {:?}",
+                std::fs::read_to_string(&log).unwrap_or_default()
+            )
+        },
+    );
 }
 
 /// The tab's jar, as the saved session records it, once it does.
