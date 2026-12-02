@@ -284,15 +284,15 @@ fn foreground_command(
 }
 
 /// `program` on the `PATH` that `env` sets, as an `exec` looks for it, its
-/// directory made absolute against `cwd` (spyc's own if `None`). `None`
-/// when `program` has a `/`, `env` sets no `PATH`, or no directory on it
-/// holds `program` as a file one may run: then std looks, as it did.
+/// directory made absolute against `cwd` (spyc's own if `None`): the first
+/// file there that this user may run (`access(X_OK)`), as `execvp` passes
+/// over one it can't. `None` when `program` has a `/`, `env` sets no
+/// `PATH`, or no directory on it holds one: then std looks, as it did.
 fn on_path(
     program: &str,
     env: &[(String, String)],
     cwd: Option<&std::path::Path>,
 ) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     if program.contains('/') {
         return None;
     }
@@ -308,7 +308,8 @@ fn on_path(
             }
         })
         .find(|p| {
-            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            std::fs::metadata(p).is_ok_and(|m| m.is_file())
+                && rustix::fs::access(p, rustix::fs::Access::EXEC_OK).is_ok()
         })
 }
 
@@ -681,6 +682,59 @@ mod foreground_path_tests {
         );
         assert_eq!(cmd.get_program(), want.as_os_str());
         assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["arg"]);
+    }
+
+    /// The name the program was asked by stays its `argv[0]`: a program that
+    /// reads it (a shell, a multi-call binary) sees what it would have.
+    #[test]
+    fn the_program_keeps_its_name_as_argv0() {
+        let tmp = tempfile::tempdir().unwrap();
+        tool(tmp.path(), "tool");
+        let env = [("PATH".to_string(), tmp.path().display().to_string())];
+        let cmd = foreground_command(
+            "tool",
+            &["arg".to_string()],
+            false,
+            ChildPlace {
+                cwd: None,
+                env: &env,
+            },
+        );
+        // std shows a program that isn't its `argv[0]` as `[program] argv0`.
+        let shown = format!("{cmd:?}");
+        assert!(shown.ends_with(r#"] "tool" "arg""#), "{shown}");
+    }
+
+    /// What `execvp` passes over is passed over: a directory with the
+    /// program's name, and a file only others may run.
+    #[test]
+    fn a_directory_or_a_file_this_user_cant_run_is_passed_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = ["named", "others", "ours"].map(|d| tmp.path().join(d));
+        for dir in &dirs {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::create_dir_all(dirs[0].join("tool")).unwrap();
+        let others = tool(&dirs[1], "tool");
+        std::fs::set_permissions(&others, std::fs::Permissions::from_mode(0o611)).unwrap();
+        let want = tool(&dirs[2], "tool");
+        let path = dirs
+            .iter()
+            .map(|d| d.display().to_string())
+            .collect::<Vec<_>>()
+            .join(":");
+        let env = [("PATH".to_string(), path)];
+        let cmd = foreground_command(
+            "tool",
+            &[],
+            false,
+            ChildPlace {
+                cwd: None,
+                env: &env,
+            },
+        );
+        assert_eq!(cmd.get_program(), want.as_os_str());
     }
 
     /// A relative directory on that `PATH` is the child's: under its
