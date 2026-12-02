@@ -108,6 +108,23 @@ fn a_project_that_cant_be_saved_stays_where_it_is() {
     });
 }
 
+/// Issue #1567: a detach checks its new session's socket in the sessions
+/// directory spyc runs with (`Runtime::sessions_dir`, which `:name` uses),
+/// never one the environment names: here one too long for a socket, so the
+/// detach is refused before anything is saved. It used to read
+/// `XDG_RUNTIME_DIR`, and so failed this file's tests wherever that is long.
+#[test]
+fn a_detach_names_its_session_for_the_sessions_directory_spyc_runs_with() {
+    with_two(|app, [x, _], _, state| {
+        app.runtime.sessions_dir = Some(PathBuf::from("/tmp").join("d".repeat(120)));
+        app.detach_project("");
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(flash.contains("too long a session name"), "{flash}");
+        assert_eq!(app.state.active, x, "the user was moved off it");
+        assert_eq!(saved_files(state), 0, "nothing is saved");
+    });
+}
+
 /// The moved project's session: that project alone, no running spyc's, with
 /// its tabs' last reports and their claims, and none of another project's.
 #[test]
