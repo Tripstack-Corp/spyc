@@ -273,6 +273,7 @@ pub(super) fn serve(shared: &Arc<Shared>, sock: Arc<UnixStream>, ticket: u64) {
     if role == Role::Owner {
         st.info.retain(|(k, _)| k != crate::state::OWNER_LEFT);
         st.owner = Some(id);
+        st.exit_sent_to = None;
         st.had_owner = true;
         st.ownerless_since = None;
         st.acked = st.log.base.max(st.acked.min(st.log.head));
@@ -449,6 +450,7 @@ mod tests {
             snapshots: Vec::new(),
             exit: None,
             exit_acked: false,
+            exit_sent_to: None,
             pty_eof: false,
             rows: cfg.rows,
             cols: cfg.cols,
