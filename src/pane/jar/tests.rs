@@ -383,6 +383,59 @@ fn spawn_marking(place: &Place, mark: &Path) -> anyhow::Result<PtyHost> {
     )
 }
 
+/// The hang guard of [`answer_after_its_run`] in a test: it ends a wait
+/// that would otherwise hang, and is no verdict on what was waited for.
+const HANG_GUARD: Duration = Duration::from_secs(120);
+
+/// Why [`answer_after_its_run`] stopped waiting without an answer.
+#[derive(Debug, PartialEq, Eq)]
+enum Unanswered {
+    /// The jar marked its run and nothing came [`WAIT`] after: the verdict.
+    AfterItsRun,
+    /// Nothing came and the jar never marked its run within the guard: an
+    /// end to a test that would hang, not a verdict on the tab.
+    Guard,
+}
+
+/// What `failed` brings, waited for no more than [`WAIT`] past the mark at
+/// `ran` (past the start when `ran` is `None`: a jar that can't run), nor
+/// past `guard` in all. A jar that hasn't run is no jar that ended, so
+/// before its mark only the guard ends the wait.
+fn answer_after_its_run<T>(
+    failed: &mpsc::Receiver<T>,
+    ran: Option<&std::path::Path>,
+    _guard: Duration,
+) -> Result<T, Unanswered> {
+    /// How often the answer and the mark are looked for.
+    const LOOK: Duration = Duration::from_millis(50);
+    let mut since = ran.is_none().then(Instant::now);
+    loop {
+        if let Ok(got) = failed.recv_timeout(LOOK) {
+            return Ok(got);
+        }
+        if since.is_none() && ran.is_some_and(std::path::Path::exists) {
+            since = Some(Instant::now());
+        }
+        if since.is_some_and(|t| t.elapsed() >= WAIT) {
+            return Err(Unanswered::AfterItsRun);
+        }
+    }
+}
+
+/// #1582's follow-up: a jar that never runs ends the wait at the hang
+/// guard, said as no verdict, rather than hang the test.
+#[test]
+#[ignore = "red until #1582 (hang guard): train/slice-p"]
+fn a_wait_on_a_jar_that_never_runs_ends_at_its_hang_guard() {
+    let dir = short_dir();
+    let (_kept, failed) = mpsc::channel::<()>();
+    let never = dir.path().join("never-ran");
+    assert_eq!(
+        answer_after_its_run(&failed, Some(&never), Duration::from_millis(300)),
+        Err(Unanswered::Guard)
+    );
+}
+
 /// With jars on, a tab's program runs in a jar or not at all: a jar that
 /// won't run (one that doesn't speak this wire version exits with 75) or
 /// isn't there fails the tab, says why, at once, and the program never runs.
@@ -392,8 +445,6 @@ fn spawn_marking(place: &Place, mark: &Path) -> anyhow::Result<PtyHost> {
 #[test]
 fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
     use std::os::unix::fs::PermissionsExt;
-    /// How often the test looks for the tab's answer and the jar's mark.
-    const LOOK: Duration = Duration::from_millis(50);
     let dir = short_dir();
     let refusing = dir.path().join("old-spyc-jar");
     let ended = dir.path().join("jar-ended");
@@ -423,21 +474,19 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
                 );
             });
         }
-        // A jar that never runs is no jar that ended: the clock starts once
-        // it has (a missing one can't run, so its clock starts at once).
-        let mut since = ran.is_none().then(Instant::now);
-        let (e, unusable) = loop {
-            if let Ok(got) = failed.recv_timeout(LOOK) {
-                break got;
+        let (e, unusable) = match answer_after_its_run(&failed, ran.as_deref(), HANG_GUARD) {
+            Ok(got) => got,
+            Err(Unanswered::AfterItsRun) => {
+                panic!(
+                    "{}: the tab waited on a jar that had ended",
+                    binary.display()
+                )
             }
-            if since.is_none() && ran.as_ref().is_some_and(|r| r.exists()) {
-                since = Some(Instant::now());
-            }
-            assert!(
-                since.is_none_or(|t| t.elapsed() < WAIT),
-                "{}: the tab waited on a jar that had ended",
+            Err(Unanswered::Guard) => panic!(
+                "{}: hang guard: the jar neither ran nor was answered within {HANG_GUARD:?}, \
+                 which ends the test and says nothing of the tab",
                 binary.display()
-            );
+            ),
         }
         .unwrap_or_else(|| panic!("{}: the tab opened without a jar", binary.display()));
         assert!(e.contains(why), "{}: {e}", binary.display());
