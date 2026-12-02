@@ -238,6 +238,8 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
                 return Next::Read;
             }
         }
+        // About to decide on the ack by the lease.
+        crate::pause::at("ack-decides");
     }
     let owner = conn.role == Role::Owner && shared.lock().owner == Some(id);
     let lookup = conn.role == Role::Lookup;
@@ -497,6 +499,8 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
             continue;
         };
         if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
+            // Written, not yet recorded as sent.
+            crate::pause::at("exit-written");
             conn.exit_sent.store(true, Ordering::SeqCst);
         }
         let mut c = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
