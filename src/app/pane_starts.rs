@@ -560,16 +560,43 @@ impl App {
     }
 }
 
-/// What still runs of the program `program` names, whose jar is gone, as
-/// pids (#1582); `None` when nothing does (`proc_group::left_of`).
-fn survivors(program: jar::JarProcess) -> Option<String> {
+/// What still runs of a program whose jar is gone (#1582).
+struct Survivors {
+    /// Each pid with what it runs, so the user can tell their own work from
+    /// an unrelated process.
+    named: String,
+    /// The pids alone, for a `kill` to copy.
+    pids: String,
+}
+
+/// The most of a survivor's command line said, in characters.
+const COMMAND_SAID: usize = 40;
+
+/// What still runs of the program `program` names, whose jar is gone
+/// (#1582); `None` when nothing does (`proc_group::left_of`).
+fn survivors(program: jar::JarProcess) -> Option<Survivors> {
     let left = crate::proc_group::left_of(program.pid, program.started);
-    (!left.is_empty()).then(|| {
-        left.iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(" ")
-    })
+    if left.is_empty() {
+        return None;
+    }
+    let named = crate::proc_group::commands(&left)
+        .into_iter()
+        .map(|(pid, command)| match command {
+            Some(command) if command.chars().count() > COMMAND_SAID => {
+                let cut: String = command.chars().take(COMMAND_SAID - 1).collect();
+                format!("pid {pid}: {cut}…")
+            }
+            Some(command) => format!("pid {pid}: {command}"),
+            None => format!("pid {pid}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let pids = left
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(Survivors { named, pids })
 }
 
 /// A restored tab's stand-in when its jar has gone while what its program
@@ -580,11 +607,11 @@ fn restored_beside_survivors(record: Record, size: (u16, u16)) -> Option<jar::Ja
     let saved = record.restoring()?;
     let program = saved.jar_program?;
     let socket = saved.jar_socket.as_deref()?;
-    let pids = survivors(program)?;
+    let Survivors { named, pids } = survivors(program)?;
     let why = format!(
-        "This tab's program outlived its jar and still runs (pid {pids}), so it wasn't \
-         started again.\n^a R starts it once that has ended (kill {pids}); ^a x closes the tab \
-         and leaves it running."
+        "This tab's program outlived its jar and still runs ({named}), so it wasn't started \
+         again.\n^a R starts it once that has ended (kill {pids}); ^a x closes the tab and \
+         leaves it running."
     );
     let mut left = jar::detached(socket, &why, size).or_process(saved.jar_process);
     left.program = Some(program);
@@ -755,9 +782,9 @@ impl App {
                 .and_then(portable_pty::ExitStatus::signal)
                 == Some(jar::Lost::Gone.label());
         let gone = jar::held(entry.pane.jar_socket(), facts.process).is_none();
-        let pids = survivors(facts.program.filter(|_| away && gone)?)?;
+        let Survivors { named, pids } = survivors(facts.program.filter(|_| away && gone)?)?;
         Some(format!(
-            "restart: this tab's program outlived its lost jar and still runs (pid {pids}); \
+            "restart: this tab's program outlived its lost jar and still runs ({named}); \
              nothing was started. End it (kill {pids}), or close the tab to keep it"
         ))
     }

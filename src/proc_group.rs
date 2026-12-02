@@ -59,6 +59,37 @@ pub fn members(pgid: u32) -> Vec<Member> {
         .collect()
 }
 
+/// What each of `pids` runs, as its argv joined by spaces (its name when
+/// its argv can't be read), in `pids`' order; `None` for one gone since.
+pub fn commands(pids: &[u32]) -> Vec<(u32, Option<String>)> {
+    use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let wanted: Vec<Pid> = pids.iter().copied().map(Pid::from_u32).collect();
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&wanted),
+        true,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    wanted
+        .iter()
+        .map(|pid| {
+            let command = sys.process(*pid).map(|process| {
+                let argv: Vec<String> = process
+                    .cmd()
+                    .iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect();
+                if argv.is_empty() {
+                    process.name().to_string_lossy().into_owned()
+                } else {
+                    argv.join(" ")
+                }
+            });
+            (pid.as_u32(), command)
+        })
+        .collect()
+}
+
 /// Whether `pid` or any process above it matches `matches`, given each one's
 /// pid and argv. Walks parents until the root, or a process that can't be read.
 pub fn has_ancestor(pid: u32, matches: impl Fn(u32, &[String]) -> bool) -> bool {

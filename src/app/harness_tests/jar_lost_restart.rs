@@ -77,6 +77,11 @@ fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() 
                 || app.flash_text().is_some_and(|f| f.contains(&first_text))
         });
         assert_eq!(starts(dir.path()), vec![first], "its program runs twice");
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            flash.contains(&format!("{first}: tail -f /dev/null")),
+            "the refusal names the pid without its command: {flash:?}"
+        );
         assert!(alive(first), "the program that outlived its jar was ended");
     });
 }
@@ -138,6 +143,15 @@ fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
             "its program runs twice after spyc -r"
         );
         assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
+        let shown: String = tabs(&mut app)
+            .active()
+            .with_screen(crate::pane::engine::TerminalScreen::contents)
+            .split_whitespace()
+            .collect();
+        assert!(
+            shown.contains(&format!("{first}:tail-f/dev/null")),
+            "the note names the pid without its command: {shown:?}"
+        );
         assert!(alive(first), "the program that outlived its jar was ended");
     });
 }
