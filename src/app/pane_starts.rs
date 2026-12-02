@@ -572,6 +572,9 @@ struct Survivors {
 /// The most of a survivor's command line said, in characters.
 const COMMAND_SAID: usize = 40;
 
+/// The most survivors named; the rest are counted.
+const NAMED_AT_MOST: usize = 3;
+
 /// What still runs of the program `program` names, whose jar is gone
 /// (#1582); `None` when nothing does (`proc_group::left_of`).
 fn survivors(program: jar::JarProcess) -> Option<Survivors> {
@@ -580,15 +583,18 @@ fn survivors(program: jar::JarProcess) -> Option<Survivors> {
 }
 
 /// How survivors are said: each pid with its command (`None` for one gone
-/// since its look), cut to [`COMMAND_SAID`].
+/// since its look), cut to [`COMMAND_SAID`], the first [`NAMED_AT_MOST`]
+/// named and the rest counted; every pid goes in the `kill`.
 fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     let pids = left
         .iter()
         .map(|(pid, _)| pid.to_string())
         .collect::<Vec<_>>()
         .join(" ");
-    let named = left
+    let more = left.len().saturating_sub(NAMED_AT_MOST);
+    let mut named = left
         .into_iter()
+        .take(NAMED_AT_MOST)
         .map(|(pid, command)| match command {
             Some(command) if command.chars().count() > COMMAND_SAID => {
                 let cut: String = command.chars().take(COMMAND_SAID - 1).collect();
@@ -599,15 +605,19 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
         })
         .collect::<Vec<_>>()
         .join(", ");
+    if more > 0 {
+        named = format!("{named} and {more} more");
+    }
     Survivors { named, pids }
 }
 
-/// The flash of a restart refused beside `left` (#1582).
+/// The flash of a restart refused beside `left` (#1582): one row, clipped,
+/// so the `kill` that ends what still runs comes first.
 fn refusal(left: &Survivors) -> String {
     let Survivors { named, pids } = left;
     format!(
-        "restart: this tab's program outlived its lost jar and still runs ({named}); \
-         nothing was started. End it (kill {pids}), or close the tab to keep it"
+        "restart: nothing was started; kill {pids} ends what outlived this tab's lost jar \
+         ({named}), or close the tab to keep it"
     )
 }
 
@@ -905,7 +915,6 @@ mod tests {
     /// ends what still runs comes before the names, and at most three are
     /// named, the rest counted; every pid is still in the `kill`.
     #[test]
-    #[ignore = "red until #1582 (refusal row): train/slice-p"]
     fn a_refusal_says_its_kill_first_and_names_at_most_three() {
         let left: Vec<(u32, Option<String>)> = (1..=5)
             .map(|pid| (pid, Some(format!("job {pid}"))))
