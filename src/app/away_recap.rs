@@ -49,6 +49,15 @@ struct Job {
     transcript: Option<(PathBuf, String)>,
 }
 
+/// Recaps on their way to the loop: where each worker lands one, and how
+/// many are out, started and not yet drained by `apply_away_recaps`. Whether
+/// one will flash is settled when none is out.
+#[derive(Default)]
+pub(super) struct AwayRecaps {
+    pub(super) landed: super::landing::Landing<Recap>,
+    pub(super) out: usize,
+}
+
 /// A recap for the tab `pane_id`, ready to flash.
 pub(super) struct Recap {
     pane_id: String,
@@ -58,7 +67,7 @@ pub(super) struct Recap {
 impl App {
     /// `Effect::AwayRecap`'s executor half: the tab's cwd and transcript, then
     /// a detached worker that lands its recap on `runtime.away_recaps`.
-    pub(super) fn start_away_recap(&self, absence: Absence) {
+    pub(super) fn start_away_recap(&mut self, absence: Absence) {
         let Absence {
             pane_id,
             turns,
@@ -95,7 +104,9 @@ impl App {
         let results = self
             .runtime
             .away_recaps
+            .landed
             .sender(self.runtime.pane_wake_tx.clone(), Wake::AwayRecap);
+        self.runtime.away_recaps.out += 1;
         std::thread::spawn(move || {
             let _ = results.send(job.run());
         });
@@ -105,7 +116,9 @@ impl App {
     /// view. Whether one was flashed.
     pub(super) fn apply_away_recaps(&mut self) -> bool {
         let mut shown = false;
-        for recap in self.runtime.away_recaps.drain() {
+        let landed = self.runtime.away_recaps.landed.drain();
+        self.runtime.away_recaps.out = self.runtime.away_recaps.out.saturating_sub(landed.len());
+        for recap in landed {
             let in_view = self.in_view_tab().and_then(|index| {
                 let tabs = self.runtime.project().pane_tabs.as_ref()?;
                 tabs.tabs().get(index).map(|entry| entry.info.id.clone())

@@ -12,7 +12,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const MAKEFILE: &str = "\
 .PHONY: build test nap
@@ -82,21 +82,18 @@ fn land(app: &mut App, fx: Vec<Effect>, done: impl Fn(&App) -> bool) -> bool {
     true
 }
 
-/// [`land`], for five seconds at most: whether `done` came true. Only for a
-/// test that wants `done` never to come, which a clock can't show (#1564).
-fn land_within_5s(app: &mut App, fx: Vec<Effect>, done: impl Fn(&App) -> bool) -> bool {
+/// Run `fx` as the loop does, wait until the Makefile read it starts has
+/// landed, then drain it: what settles whether the read changes the menu, for
+/// a test that wants it not to (#1564).
+fn land_the_read(app: &mut App, fx: Vec<Effect>) {
     let (mut terminal, fg) = terminal_and_foreground();
     app.run_effects(fx, &mut terminal, &fg);
-    let mut ctx = RunCtx::for_test();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !done(app) {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        app.drain_landed_work(&mut ctx, &mut terminal, &fg);
-        std::thread::sleep(Duration::from_millis(10));
+    let mut patience = crate::patience::Patience::new("the Makefile read to land");
+    while app.runtime.make_results.is_empty() {
+        patience.tick(String::new);
+        std::thread::sleep(Duration::from_millis(5));
     }
-    true
+    app.drain_landed_work(&mut RunCtx::for_test(), &mut terminal, &fg);
 }
 
 fn menu_title(app: &App) -> Option<String> {
@@ -461,9 +458,13 @@ fn a_read_that_lands_after_another_menu_opened_is_dropped() {
         let entry_menu = |app: &App| menu_title(app).is_some_and(|t| t.starts_with("notes.txt"));
         assert!(entry_menu(&app), "premise: {:?}", menu_title(&app));
 
-        let replaced = land_within_5s(&mut app, fx, |app| !entry_menu(app));
+        land_the_read(&mut app, fx);
 
-        assert!(!replaced, "the read replaced it: {:?}", menu_title(&app));
+        assert!(
+            entry_menu(&app),
+            "the read replaced it: {:?}",
+            menu_title(&app)
+        );
     });
 }
 
