@@ -404,10 +404,11 @@ enum Unanswered {
 fn answer_after_its_run<T>(
     failed: &mpsc::Receiver<T>,
     ran: Option<&std::path::Path>,
-    _guard: Duration,
+    guard: Duration,
 ) -> Result<T, Unanswered> {
     /// How often the answer and the mark are looked for.
     const LOOK: Duration = Duration::from_millis(50);
+    let began = Instant::now();
     let mut since = ran.is_none().then(Instant::now);
     loop {
         if let Ok(got) = failed.recv_timeout(LOOK) {
@@ -419,13 +420,15 @@ fn answer_after_its_run<T>(
         if since.is_some_and(|t| t.elapsed() >= WAIT) {
             return Err(Unanswered::AfterItsRun);
         }
+        if since.is_none() && began.elapsed() >= guard {
+            return Err(Unanswered::Guard);
+        }
     }
 }
 
 /// #1582's follow-up: a jar that never runs ends the wait at the hang
 /// guard, said as no verdict, rather than hang the test.
 #[test]
-#[ignore = "red until #1582 (hang guard): train/slice-p"]
 fn a_wait_on_a_jar_that_never_runs_ends_at_its_hang_guard() {
     let dir = short_dir();
     let (_kept, failed) = mpsc::channel::<()>();
