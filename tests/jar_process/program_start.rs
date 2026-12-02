@@ -208,3 +208,79 @@ fn a_start_notice_never_follows_the_programs_own_output() {
         "the start notice landed among the program's output: {text:?}"
     );
 }
+
+/// Whether some process has `fifo` open to read: then a writer opens it
+/// without waiting, and that writer, kept, is what lets the jar go on.
+fn read_at(fifo: &std::path::Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).expect("O_NONBLOCK"))
+        .open(fifo)
+        .ok()
+}
+
+/// #1614: a jar held for its first owner starts the program only while it
+/// takes no connection. On macOS a connection the jar has just taken isn't
+/// close-on-exec for a moment, and a program started in that moment would
+/// hold it for its life, its client never seeing it close. The jar takes a
+/// second connection and stops there (`accepting`) while the owner's hello
+/// starts the program: the start waits for it (`program-waits-for-fds`), and
+/// no welcome comes first.
+#[test]
+#[ignore = "red until a jar's program waits for an accept to end (#1614)"]
+fn a_program_never_starts_while_its_jar_takes_a_connection() {
+    let pause = Pause::new(&["program-spawn", "program-waits-for-fds"]);
+    let names = PathBuf::from("program-spawn,program-waits-for-fds,accepting");
+    let env = [
+        ("SPYC_JAR_PAUSE", names.as_path()),
+        ("SPYC_JAR_PAUSE_DIR", pause.dir.path()),
+    ];
+    let mut jar = Jar::spawn(None, &env, Some(30_000), &[], &["/bin/cat"]);
+    let socket = jar.socket.clone();
+    let accepting = pause.dir.path().join("accepting");
+    let waits = pause.dir.path().join("program-waits-for-fds");
+    let welcomed = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let owner = s.spawn(|| {
+            let answered = jar.welcome(Role::Owner);
+            welcomed.store(true, Ordering::SeqCst);
+            answered
+        });
+        let spawning = pause.reached("program-spawn");
+        // Made now, so the owner's own connection was taken without a stop.
+        let made = Command::new("mkfifo")
+            .arg(&accepting)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success(), "mkfifo accepting");
+        let _second = UnixStream::connect(&socket).expect("a second connection");
+        let mut taking = None;
+        eventually("the jar taking the second connection", || {
+            taking = read_at(&accepting);
+            taking.is_some()
+        });
+        drop(spawning);
+        let mut waited = None;
+        eventually("the program's start to wait, or a welcome", || {
+            waited = read_at(&waits);
+            waited.is_some() || welcomed.load(Ordering::SeqCst)
+        });
+        let started_first = waited.is_none();
+        taking
+            .expect("the acceptor's FIFO")
+            .write_all(b"!")
+            .expect("let the acceptor go");
+        std::fs::remove_file(&accepting).expect("remove the acceptor's FIFO");
+        drop(waited);
+        let (_client, welcome) = owner.join().expect("the owner's thread");
+        assert!(
+            !started_first,
+            "the program started while the jar took a connection"
+        );
+        assert!(
+            matches!(welcome, Msg::Welcome { child_pid, .. } if child_pid != 0),
+            "{welcome:?}"
+        );
+    });
+}
