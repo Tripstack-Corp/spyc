@@ -220,26 +220,27 @@ enum Next {
 fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
     let send = |msg: &Msg| conn.send(shared, msg);
     // An owner's connection whose lease has gone (another thread let it go
-    // just before ending it) acts on nothing.
-    if matches!(msg, Msg::AckExit) {
+    // just before ending it) acts on nothing, but for an ack of the exit it
+    // was sent.
+    if matches!(msg, Msg::AckExit) && conn.role == Role::Owner {
         // Read, its connection's lease not yet looked at.
         crate::pause::at("exit-ack-heard");
-        // The exit is acknowledged by the owner's connection it was sent to,
-        // though the lease went before this was read: a client that acks and
-        // closes can have its lease let go by this connection's writer, whose
-        // next write fails on the close, and the exit would linger unacked
-        // (#1602). Never once another owner holds the lease.
-        if conn.role == Role::Owner && conn.exit_sent.load(Ordering::SeqCst) {
-            let mut st = shared.lock();
-            if st.owner.is_none_or(|o| o == id) {
-                st.exit_acked = true;
-                drop(st);
-                shared.wake();
-                return Next::Read;
-            }
-        }
         // About to decide on the ack by the lease.
         crate::pause::at("ack-decides");
+        // One look under the state's lock (#1602): the owner acks, and so
+        // does the connection the exit was sent to once its lease has gone,
+        // which its writer can let go on a failed write to a client that
+        // acked and closed; never once another owner has taken the lease.
+        let mut st = shared.lock();
+        if st.owner == Some(id) || (st.owner.is_none() && st.exit_sent_to == Some(id)) {
+            st.exit_acked = true;
+            drop(st);
+            shared.wake();
+        } else {
+            drop(st);
+            send(&not_the_owner());
+        }
+        return Next::Read;
     }
     let owner = conn.role == Role::Owner && shared.lock().owner == Some(id);
     let lookup = conn.role == Role::Lookup;
@@ -502,6 +503,13 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
             // Written, not yet recorded as sent.
             crate::pause::at("exit-written");
             conn.exit_sent.store(true, Ordering::SeqCst);
+            // Before any failed write lets this lease go, under the lock its
+            // reader decides an ack under (`State::exit_sent_to`).
+            let mut st = shared.lock();
+            if conn.role == Role::Owner && st.owner == Some(id) {
+                st.exit_sent_to = Some(id);
+            }
+            drop(st);
         }
         let mut c = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
         if c.is_some_and(|(seq, _)| seq <= next.0) {
