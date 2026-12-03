@@ -26,12 +26,18 @@ fn activity(app: &App) -> AgentActivity {
 
 /// Drain and settle until the tab shows `want`, returning every desktop ping's
 /// summary on the way.
+/// The clock, read in this one place for every look these tests hand the code
+/// under test; no test here decides anything by it.
+fn now() -> Instant {
+    Instant::now()
+}
+
 fn settle_until(app: &mut App, want: AgentActivity) -> Vec<String> {
     let mut patience = crate::patience::Patience::new(format!("the tab to show {want:?}"));
     let mut pings = Vec::new();
     loop {
         app.drain_pane_output();
-        let (_, effects) = app.settle_agent_activity(Instant::now(), &mut RunCtx::for_test());
+        let (_, effects) = app.settle_agent_activity(now(), &mut RunCtx::for_test());
         pings.extend(effects.iter().filter_map(|fx| match fx {
             Effect::Notify {
                 system: Some((summary, _)),
@@ -88,5 +94,46 @@ fn a_shell_tab_shows_a_reported_error_and_pings() {
 
         enter(&mut app);
         settle_until(&mut app, AgentActivity::Unknown);
+    });
+}
+
+/// A report that lands while a frame is being drawn is still taken: the
+/// frame's drain of every tab (`prepare_panes`) must not use up the loop's
+/// look at that output, or the tab keeps its old state until the program
+/// prints again. The script reports, prints a marker and goes quiet; only the
+/// frame's drain runs until the marker is on screen, then the loop's once.
+#[test]
+fn a_report_seen_first_by_the_frames_drain_still_lands() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = reporting_tab(
+            &dir,
+            r"\033]7501;state=blocked:kind=permission:app=deploy\033\\reported",
+        );
+        let mut waiting = crate::patience::Patience::new("the marker on screen");
+        loop {
+            app.runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .unwrap()
+                .drain_all();
+            let screen = app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
+                .pane
+                .with_screen(crate::pane::engine::TerminalScreen::contents);
+            if screen.contains("reported") {
+                break;
+            }
+            waiting.tick(|| format!("the screen: {screen:?}"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app.drain_pane_output();
+        app.settle_agent_activity(now(), &mut RunCtx::for_test());
+        assert_eq!(
+            activity(&app),
+            AgentActivity::Blocked,
+            "the report the frame's drain saw first was never taken"
+        );
     });
 }
