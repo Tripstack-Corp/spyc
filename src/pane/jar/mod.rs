@@ -65,6 +65,8 @@ mod input_tests;
 #[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
+mod place_end_tests;
+#[cfg(test)]
 mod record_tests;
 #[cfg(test)]
 mod repaint_tests;
