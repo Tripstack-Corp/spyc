@@ -1610,8 +1610,13 @@ that.
   pane's link is severed before it's ended, so ending it signals nothing.
 - **A gap makes the program repaint** (R12c, finding 9; `jar::repaint`).
   When the pane's stream jumps past bytes the jar dropped, the reader thread
-  gives the program its size a row off, holds it 100 ms, then gives the
-  pane's size back, as the pane has it then. Sent back to back, the two
+  gives the program its size a row off, holds it 100 ms from the jar's
+  `Resized` frame saying the PTY took that size, then gives the pane's size
+  back, as the pane has it then. Timed from spyc's send, the hold let a
+  jar whose owner's frames queued behind a stall read both sizes together
+  (#1497). A `Resized` from before the size went out (a replayed one)
+  doesn't count, and another gap while it is awaited, which may have
+  dropped it, starts the hold too. Sent back to back, the two
   sizes reached a Node program on macOS as one unchanged size, in 40 of 40
   trials, and nothing was redrawn; held, it saw the size a row off in 40 of
   40, idle, busy or printing. The hold isn't cut short when output arrives:

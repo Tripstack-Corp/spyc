@@ -340,8 +340,9 @@ fn next_resize(jar: &FakeJar) -> (u16, u16) {
 }
 
 /// R12c, finding 9: past a gap the program is given its size a row off,
-/// held, then the pane's size: the pane's as it is when the hold ends, a
-/// resize meanwhile included. Output without a gap moves nothing.
+/// held from the jar's word that its PTY took it, then the pane's size: the
+/// pane's as it is when the hold ends, a resize meanwhile included. Output
+/// without a gap moves nothing.
 #[test]
 fn a_gap_holds_the_size_a_row_off_then_gives_the_panes_back() {
     let (mut jar, mut host) = host_in_fake_jar(std::process::id());
@@ -354,6 +355,11 @@ fn a_gap_holds_the_size_a_row_off_then_gives_the_panes_back() {
     assert_eq!(next_resize(&jar), (23, 80), "a row off, at the gap");
     host.resize(30, 100).unwrap();
     assert_eq!(next_resize(&jar), (30, 100), "the pane's resize");
+    jar.send(&Msg::Resized {
+        offset: 52,
+        rows: 23,
+        cols: 80,
+    });
     assert_eq!(
         next_resize(&jar),
         (30, 100),
@@ -362,6 +368,11 @@ fn a_gap_holds_the_size_a_row_off_then_gives_the_panes_back() {
     jar.send(&output(52, b"ef"));
     jar.send(&output(90, b"gh"));
     assert_eq!(next_resize(&jar), (29, 100), "a later gap holds again");
+    jar.send(&Msg::Resized {
+        offset: 92,
+        rows: 29,
+        cols: 100,
+    });
     assert_eq!(next_resize(&jar), (30, 100));
 }
 

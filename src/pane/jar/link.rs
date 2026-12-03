@@ -118,6 +118,11 @@ impl ReplayGate {
         }
     }
 
+    /// The jar's head when this spyc took over; 0 with nothing to replay.
+    pub(super) fn live_from(&self) -> u64 {
+        self.live_from.unwrap_or(0)
+    }
+
     /// Where in a frame of the jar's bytes `offset..end` the replay ends: the
     /// count of its bytes before the head, or 0 when the frame doesn't
     /// span it.
@@ -281,10 +286,8 @@ pub(super) fn read_frames(
                 if jumped && bytes.send(vec![RESYNC]).is_err() {
                     break;
                 }
-                if jumped
-                    && let Some((rows, cols)) = repaint.start(link.rows_cols(), Instant::now())
-                {
-                    link.resize_pty(rows, cols);
+                if jumped {
+                    after_gap(link, &mut repaint, end);
                 }
                 // C7: the replay's end and live output can come in one frame
                 // (the jar coalesces them); split there, so the parser never
@@ -309,6 +312,9 @@ pub(super) fn read_frames(
                 break;
             }
             Ok(Some(Msg::Foreground { pgid })) => link.fg.store(pgid, Ordering::Relaxed),
+            Ok(Some(Msg::Resized { offset, rows, cols })) => {
+                repaint.applied((rows, cols), offset, Instant::now());
+            }
             Ok(Some(Msg::Upgraded { build })) => {
                 link.answer_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
@@ -344,6 +350,17 @@ pub(super) fn read_frames(
     // one still mustn't leave a `wait` hanging.
     link.set_exit(ExitStatus::with_signal(Lost::Gone.label()));
     link.answer_upgrade(super::UpgradeAnswer::Lost);
+}
+
+/// Output that jumped past bytes the jar dropped, handed over up to `end`:
+/// a repaint starts, or one awaiting the jar's word holds from now. The
+/// jar's word counts from `end`, or from its head when this spyc took over,
+/// so a word replayed from before doesn't (#1497).
+fn after_gap(link: &Link, repaint: &mut Repaint, end: u64) {
+    match repaint.start(link.rows_cols(), end.max(link.gate.live_from())) {
+        Some((rows, cols)) => link.resize_pty(rows, cols),
+        None => repaint.gap(Instant::now()),
+    }
 }
 
 /// What a tab whose jar is gone says of the record the jar left (#1427):
