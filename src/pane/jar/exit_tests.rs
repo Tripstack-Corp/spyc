@@ -10,6 +10,10 @@ use syn::visit::Visit;
 use spyc_jar::cli::WIRE_NOT_SERVED;
 use spyc_jar::upgrade::HOLDER_BUSY;
 
+/// `jar::end`'s status for a panicking jar thread, which the guard reads by
+/// name in `jar/end.rs`: `panicked_is_101` checks the file still sets it so.
+const PANICKED: i32 = 101;
+
 /// What a file's `use` items call `std::process` and its `exit`, and the
 /// jar's `end` module and its `end`; and the functions the file defines.
 #[derive(Default)]
@@ -151,6 +155,13 @@ impl Scan {
                         return;
                     }
                     Some("WIRE_NOT_SERVED") => Ok(WIRE_NOT_SERVED),
+                    // jar::end's panic status, in its own file only;
+                    // `panicked_is_101` pins the value.
+                    Some("PANICKED")
+                        if a.path.segments.len() == 1 && self.file.ends_with("jar/end.rs") =>
+                    {
+                        Ok(PANICKED)
+                    }
                     _ => Err(format!("a status named {}", last.unwrap_or_default())),
                 }
             }
@@ -232,8 +243,8 @@ fn scan(file: &str, text: &str) -> Scan {
 /// call of `process::exit` (`std::process` under any name a `use` gives
 /// it) or of `exit` under any name a `use` of `std::process::exit`, or a
 /// glob of `std::process`, gives it. Its status must be a literal,
-/// `HOLDER_BUSY` or `WIRE_NOT_SERVED`; an exit whose status it can't read
-/// fails it. `jar::end::end(socket, code)`, which exits with `code`, is read
+/// `HOLDER_BUSY`, `WIRE_NOT_SERVED`, or `PANICKED` in `jar/end.rs` (pinned at
+/// 101 by `panicked_is_101`); an exit whose status it can't read fails it. `jar::end::end(socket, code)`, which exits with `code`, is read
 /// at each of its calls, by its path, by a name a `use` gives it or through a
 /// name a `use` gives its module, and its own `exit(code)` is the one exit
 /// whose status may be a variable. A call named `end` it can place neither as
@@ -305,6 +316,35 @@ fn the_holders_busy_status_is_no_other_exit_of_the_jar() {
     assert!(
         same.is_empty(),
         "the holder's busy status {HOLDER_BUSY} is also given by: {same:?}"
+    );
+}
+
+/// `PANICKED` is read only in `jar/end.rs`, and only as a bare name; that
+/// file still sets it to the value the guard reads it as.
+#[test]
+fn panicked_is_101() {
+    let end = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src/jar/end.rs"),
+    )
+    .unwrap();
+    assert!(
+        end.contains("pub const PANICKED: i32 = 101;"),
+        "jar/end.rs no longer sets PANICKED to {PANICKED}"
+    );
+    let read = |file: &str, src: &str| -> Vec<Result<i32, String>> {
+        scan(file, src).exits.into_iter().map(|(s, _)| s).collect()
+    };
+    let call = "fn f() { std::process::exit(PANICKED); std::process::exit(x::PANICKED); }";
+    assert_eq!(
+        read("crates/spyc-jar/src/jar/end.rs", call),
+        [Ok(PANICKED), Err("a status named PANICKED".into())]
+    );
+    assert_eq!(
+        read("crates/spyc-jar/src/jar/conn.rs", call),
+        [
+            Err("a status named PANICKED".into()),
+            Err("a status named PANICKED".into())
+        ]
     );
 }
 
