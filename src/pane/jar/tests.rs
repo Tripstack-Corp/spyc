@@ -1051,8 +1051,59 @@ fn recorded_exit(host: &mut PtyHost) -> portable_pty::ExitStatus {
         if let Some(status) = host.child.try_wait().unwrap() {
             return status;
         }
-        patience.tick(|| "the connection recorded no exit".to_string());
+        patience.tick(|| {
+            format!(
+                "the connection recorded no exit; its readers:\n{}",
+                reader_threads()
+            )
+        });
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What this process's `jar-reader` threads are doing, for a hang guard to
+/// say (#1461): each one's kernel wait and system call on Linux, its stack
+/// from `sample` on macOS. Read only once a wait has failed.
+fn reader_threads() -> String {
+    if cfg!(target_os = "linux") {
+        let tasks = std::fs::read_dir("/proc/self/task").into_iter().flatten();
+        let readers: Vec<String> = tasks
+            .flatten()
+            .filter_map(|t| {
+                let read = |f: &str| std::fs::read_to_string(t.path().join(f)).unwrap_or_default();
+                (read("comm").trim() == "jar-reader").then(|| {
+                    format!(
+                        "{}: wchan {}, syscall {}",
+                        t.file_name().to_string_lossy(),
+                        read("wchan").trim(),
+                        read("syscall").trim()
+                    )
+                })
+            })
+            .collect();
+        readers.join("\n")
+    } else {
+        let pid = std::process::id().to_string();
+        // Its report read from a file of the test's own, which then goes.
+        let report = std::env::temp_dir().join(format!("spyc-readers-{pid}.txt"));
+        let _ = std::process::Command::new("sample")
+            .args([pid.as_str(), "1", "-file"])
+            .arg(&report)
+            .output();
+        let out = std::fs::read_to_string(&report).unwrap_or_default();
+        let _ = std::fs::remove_file(&report);
+        // Each reader's stack to the next thread's, its lines cut short.
+        let mut kept: Vec<String> = Vec::new();
+        let mut in_reader = false;
+        for line in out.lines() {
+            if line.contains("Thread_") {
+                in_reader = line.contains("jar-reader");
+            }
+            if in_reader && kept.len() < 1000 {
+                kept.push(line.chars().take(160).collect());
+            }
+        }
+        kept.join("\n")
     }
 }
 
