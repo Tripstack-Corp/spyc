@@ -109,16 +109,17 @@ check-ci: ## `check` ending in an unmissable verdict line — safe to pipe
 		exit $$status; \
 	fi
 
-# The gate's count of `#[ignore]`d tests, read from the source so no test
-# binary is missed, naming the ones landed red: each waits for the PR that
-# fixes its finding to lift it.
+# The gate's count of ignored tests, read from the source so no test binary is
+# missed, naming the ones landed red: each waits for the PR that fixes its
+# finding to lift it. A Rust test is ignored with `#[ignore]`, a test of the
+# scripts' with `@unittest.skip(`; landed red, either says "red until".
 .PHONY: ignored-tests
 ignored-tests: ## Count the ignored tests, naming those landed red
-	@total=$$(git grep -h -E '^[[:space:]]*#\[ignore' -- '*.rs' | wc -l | tr -d ' '); \
-	red=$$(git grep -h -E '^[[:space:]]*#\[ignore = "red until' -- '*.rs' | wc -l | tr -d ' '); \
+	@total=$$(git grep -h -E '^[[:space:]]*(#\[ignore|@unittest\.skip\()' -- '*.rs' 'scripts/*.py' | wc -l | tr -d ' '); \
+	red=$$(git grep -h -E '^[[:space:]]*(#\[ignore = |@unittest\.skip\()"red until' -- '*.rs' 'scripts/*.py' | wc -l | tr -d ' '); \
 	echo "ignored tests: $$total, $$red of them red until a fix"; \
-	git grep -h -E '^[[:space:]]*#\[ignore = "red until' -- '*.rs' \
-		| sed -E 's/^[[:space:]]*#\[ignore = "(.*)"\]/  - \1/'
+	git grep -h -E '^[[:space:]]*(#\[ignore = |@unittest\.skip\()"red until' -- '*.rs' 'scripts/*.py' \
+		| sed -E 's/^[[:space:]]*(#\[ignore = |@unittest\.skip\()"(.*)"[])]/  - \2/'
 
 # `--locked` on test/lint/build forbids implicit Cargo.lock changes —
 # CI and dev builds use the committed lockfile or fail loudly.

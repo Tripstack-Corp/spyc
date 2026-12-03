@@ -1,0 +1,50 @@
+# `make test` on a macOS runner (F3 of the pre-3.0 review). The jar's
+# macOS-only paths (the upgrade's holder, getpeereid and LOCAL_PEERPID,
+# SO_NOSIGPIPE, sockets under $TMPDIR) are tested nowhere else in CI. macOS
+# runners are often short (see macos.yml), so this runs where those paths can
+# change rather than on every PR: a PR that changes the jar's crate, spyc's
+# half of it (src/pane/jar) or the jar's tests, every version tag, so each rc
+# and release is tested on macOS, and by hand (`gh workflow run macos-test.yml
+# --ref <branch>`). `ci_platform_guard` checks the paths cover every jar test
+# file. No rust-cache: the repo's Actions cache sits near its 10 GB limit.
+name: macOS tests
+
+on:
+  pull_request:
+    paths:
+      - "crates/spyc-jar/**"
+      - "src/pane/jar/**"
+      - "tests/jar_*.rs"
+      - "tests/jar_process/**"
+      - "tests/session_jar.rs"
+      - "tests/handover_faults.rs"
+      - .github/workflows/macos-test.yml
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# A newer push to the same ref cancels the in-flight run.
+concurrency:
+  group: macos-test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: full
+
+jobs:
+  test-macos:
+    name: Tests macOS (make test)
+    # Apple silicon: spyc-vt-sys needs its vendored `aarch64-apple-darwin` archive.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain + C compiler
+        run: rustc --version && cc --version
+      - name: Tests
+        run: make test

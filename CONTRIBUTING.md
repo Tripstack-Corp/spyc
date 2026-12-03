@@ -378,10 +378,11 @@ spyc still ships the git merge driver (`src/merge_driver.rs`) that
 resolves it, for release branches where patch bumps resume: it keeps the
 higher semver on rebase, so a merge-train rebase only stops on a *real*
 conflict. The driver is installed into the repo's git config the first
-time you launch spyc in the repo (idempotent); to set it up without
-launching, the `.gitattributes` driver name is `spyc-semver`. After a
-driver-assisted rebase, run `cargo build` once so `Cargo.lock` (which
-uses `merge=ours`) picks up the resolved version.
+time you launch spyc in a repo whose `.gitattributes` names it, as spyc's
+own does (idempotent); spyc writes no merge driver into any other repo. To
+set it up without launching, the `.gitattributes` driver name is
+`spyc-semver`. After a driver-assisted rebase, run `cargo build` once so
+`Cargo.lock` picks up the resolved version.
 
 Note the driver parses plain `MAJOR.MINOR.PATCH` only. A conflict against
 a `-CURRENT` line is declined and surfaces as a real conflict — correct,
@@ -389,6 +390,12 @@ because a version-line conflict on CURRENT means something unexpected
 happened and wants a human.
 
 ## Git traps
+
+**A conflict in `Cargo.lock` is settled by cargo, not by hand.** The lock merges as text (no `merge=ours`: that kept one side's lock whole and dropped the other's entries without a conflict, #1363). When two branches' lock changes overlap, start from `main`'s lock and redo the branch's own change on it with cargo, so neither side's is lost:
+
+1. Take `main`'s side. In a rebase onto `main`, `--ours` is `main` and `--theirs` the branch's commit: `git checkout --ours Cargo.lock`. When merging `main` into the branch, it's the other way round: `git checkout --theirs Cargo.lock`.
+2. Redo the branch's own lock change: `cargo update -p <crate>` for a bump the branch made, or `cargo metadata --offline --format-version 1 >/dev/null` after its `Cargo.toml` edits, which adds what the merged manifests need and keeps every version `main` pins.
+3. Check it: `git diff main -- Cargo.lock` shows the branch's own change and nothing else, and `cargo build --locked` passes. Then `git add Cargo.lock` and continue.
 
 **Never `git reset FETCH_HEAD`.** A bare `git fetch` writes *every* fetched branch into `FETCH_HEAD`; `reset` consumes only the **first line**, which is alphabetical — and every line is marked `not-for-merge`, which `reset` ignores. In this repo's worktree-per-PR layout that means a session on `feat/x` resets to whatever `ci/…` or `docs/…` branch someone else pushed. Name the ref instead — `git fetch origin <branch> && git reset origin/<branch>` — or use `gh pr update-branch <N>`, which is server-side and races nothing local. (`FETCH_HEAD` is per-worktree, so the file is yours; the *content* is whatever your last bare fetch pulled.)
 
@@ -401,8 +408,10 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the quality gate on every PR
 adds a coverage gate on merges to `main`. The macOS lint job exists because
 clippy compiles out code behind another OS's `cfg`: Linux CI never sees
 `cfg(target_os = "macos")` code, and a Mac never sees `cfg(target_os = "linux")`
-code (`make lint-linux` checks that before a push). All jobs must pass before
-merge. CI pins the toolchain via `rust-toolchain.toml`, so it matches your local
+code (`make lint-linux` checks that before a push). `make test` runs on macOS too
+(`.github/workflows/macos-test.yml`), on every version tag and on a PR that
+changes the jar or its tests: the jar's macOS-only paths are tested nowhere
+else in CI. All jobs must pass before merge. CI pins the toolchain via `rust-toolchain.toml`, so it matches your local
 `make check`.
 
 **The lint job also lints the workflows themselves** (`make lint-workflows`:
@@ -466,7 +475,7 @@ fresh release on purpose, `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE=0 cargo update
 lint`** (`[lints.cargo] unused_dependencies = "deny"`); it can't see
 `[dev-dependencies]`.
 
-**Never pipe the gate.** `make check 2>&1 | tail -20` reports the *pager's* exit status, so a failed gate reads as green — this shipped a broken `fmt-check` to CI once. A pipeline's status is its last command's in every shell, so no target can fix it: run `make check` unpiped, use `set -o pipefail`, or run **`make check-ci`**, which ends in `=== GATE: PASS ===` / `=== GATE: FAIL ===` so the verdict survives a tail even though the exit code does not. Just above the verdict, `make ignored-tests` counts the `#[ignore]`d tests from the source and names the ones landed red (`#[ignore = "red until …"]`), each waiting for the PR that fixes its finding to lift it.
+**Never pipe the gate.** `make check 2>&1 | tail -20` reports the *pager's* exit status, so a failed gate reads as green — this shipped a broken `fmt-check` to CI once. A pipeline's status is its last command's in every shell, so no target can fix it: run `make check` unpiped, use `set -o pipefail`, or run **`make check-ci`**, which ends in `=== GATE: PASS ===` / `=== GATE: FAIL ===` so the verdict survives a tail even though the exit code does not. Just above the verdict, `make ignored-tests` counts the ignored tests from the source, `#[ignore]` in Rust and `@unittest.skip(` in `scripts/`, and names the ones landed red (`#[ignore = "red until …"]`, `@unittest.skip("red until …")`), each waiting for the PR that fixes its finding to lift it.
 
 ## Cross-compilation
 
