@@ -323,6 +323,8 @@ impl App {
     /// [`Self::settle_autosave`] when the debounce window elapses.
     pub(super) fn autosave_session(&mut self) -> bool {
         if self.session_out_of_hand() {
+            // jar_adopt's autosave-during-^d test waits for this line.
+            crate::spyc_debug!("autosave held: the session is out of this spyc's hands");
             return false;
         }
         let manifest = self.build_manifest();
