@@ -458,6 +458,7 @@ pub fn run(cfg: Config, listener: UnixListener, token: Vec<u8>) -> anyhow::Resul
         snapshots: Vec::new(),
         exit: None,
         exit_acked: false,
+        exit_sent_to: None,
         pty_eof: false,
         rows: cfg.rows,
         cols: cfg.cols,
@@ -495,12 +496,19 @@ pub(crate) struct Ready {
 /// nothing that starts a thread.
 pub(crate) fn prepare(
     cfg: Config,
-    state: State,
+    mut state: State,
     (child_pid, pending): (u32, Option<File>),
     master: OwnedFd,
     listener: UnixListener,
     conns: Vec<(ConnState, UnixStream)>,
 ) -> anyhow::Result<Ready> {
+    // An upgrade carries the owner's live connection: the exit went to it if
+    // it was sent one (`State::exit_sent_to`).
+    state.exit_sent_to = conns
+        .iter()
+        .map(|(cs, _)| cs)
+        .find(|cs| cs.role == Role::Owner && cs.exit_sent && state.owner == Some(cs.id))
+        .map(|cs| cs.id);
     // Neither the PTY's reader nor its writer may block on it: each polls,
     // and a write the program has no room for waits its turn.
     let flags = rustix::fs::fcntl_getfl(&master).context("the PTY's flags")?;
