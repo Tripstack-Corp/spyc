@@ -63,6 +63,8 @@ mod guard_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
+mod last_jar_tests;
+#[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
 mod record_tests;
