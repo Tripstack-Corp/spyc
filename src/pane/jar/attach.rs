@@ -137,9 +137,15 @@ fn session_spyc(socket: &Path) -> Option<(u32, u64)> {
 }
 
 /// Whether the process `spyc` names has gone: no process at its pid, or
-/// another, started at another time. An upgrade in place keeps both.
+/// another, started at another time, as the one judge of a saved process
+/// says (`proc_group::saved`, with its slack). A live one of this user's
+/// whose start can't be read just now hasn't. An upgrade in place keeps both.
 fn gone((pid, started): (u32, u64)) -> bool {
-    crate::proc_group::started_epoch_secs(pid) != Some(started)
+    use crate::proc_group::Saved;
+    matches!(
+        crate::proc_group::saved(pid, started),
+        Saved::Gone | Saved::NotOurs
+    )
 }
 
 /// Why this shell runs inside spyc, read from its environment: what
@@ -534,6 +540,23 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The start_of refuter's m1: a live spyc whose start can't be read just
+    /// now hasn't gone, so `spyc attach` keeps its session's token rather
+    /// than forget it.
+    #[test]
+    fn a_live_spyc_whose_start_cant_be_read_isnt_gone() {
+        let me = std::process::id();
+        let started =
+            crate::proc_group::started_epoch_secs(me).expect("premise: this process's start reads");
+        crate::proc_group::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
+        let judged = gone((me, started));
+        crate::proc_group::READ_FAILS.set(None);
+        assert!(
+            !judged,
+            "a live spyc read as gone: its session's token forgotten"
+        );
+    }
 
     /// The refuter's finding on D3's fix: a session whose jar ended while
     /// `spyc attach` asked which to take says so, rather than that it can't
