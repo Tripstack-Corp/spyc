@@ -2,7 +2,7 @@
 //! A2): the guard that keeps the holder's busy status apart from every
 //! other exit of `spyc-jar`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use syn::visit::Visit;
@@ -11,7 +11,8 @@ use spyc_jar::cli::WIRE_NOT_SERVED;
 use spyc_jar::upgrade::HOLDER_BUSY;
 
 /// What a file's `use` items call `std::process` and its `exit`, and the
-/// jar's `end` module and its `end`; and the functions the file defines.
+/// jar's `end` module and its `end`; the functions the file defines, and
+/// its integer constants set to a literal.
 #[derive(Default)]
 struct Names {
     process: HashSet<String>,
@@ -19,6 +20,7 @@ struct Names {
     end: HashSet<String>,
     end_module: HashSet<String>,
     defined: HashSet<String>,
+    consts: HashMap<String, i32>,
 }
 
 impl Names {
@@ -78,6 +80,17 @@ impl<'ast> Visit<'ast> for Names {
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         self.defined.insert(item.sig.ident.to_string());
         syn::visit::visit_item_fn(self, item);
+    }
+
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        if let syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(i),
+            ..
+        }) = &*item.expr
+            && let Ok(value) = i.base10_parse::<i32>()
+        {
+            self.consts.insert(item.ident.to_string(), value);
+        }
     }
 }
 
@@ -151,7 +164,9 @@ impl Scan {
                         return;
                     }
                     Some("WIRE_NOT_SERVED") => Ok(WIRE_NOT_SERVED),
-                    _ => Err(format!("a status named {}", last.unwrap_or_default())),
+                    name => name
+                        .and_then(|n| self.names.consts.get(n).copied())
+                        .ok_or_else(|| format!("a status named {}", name.unwrap_or_default())),
                 }
             }
             _ => Err("a status that is neither a literal nor a name".into()),
@@ -232,7 +247,8 @@ fn scan(file: &str, text: &str) -> Scan {
 /// call of `process::exit` (`std::process` under any name a `use` gives
 /// it) or of `exit` under any name a `use` of `std::process::exit`, or a
 /// glob of `std::process`, gives it. Its status must be a literal,
-/// `HOLDER_BUSY` or `WIRE_NOT_SERVED`; an exit whose status it can't read
+/// `HOLDER_BUSY`, `WIRE_NOT_SERVED` or a constant of the file's own set to a
+/// literal (`jar::end`'s `PANICKED`); an exit whose status it can't read
 /// fails it. `jar::end::end(socket, code)`, which exits with `code`, is read
 /// at each of its calls, by its path, by a name a `use` gives it or through a
 /// name a `use` gives its module, and its own `exit(code)` is the one exit
@@ -310,6 +326,18 @@ fn the_holders_busy_status_is_no_other_exit_of_the_jar() {
 
 /// `jar::end::end` is read at each call, however a `use` names it; a
 /// function of the same name that isn't the jar's end is not (#1378).
+/// A status named by a constant of the file's own is read as its value; a
+/// name the file gives no value fails the guard.
+#[test]
+fn a_status_named_by_a_constant_of_its_file_is_read() {
+    let s = scan(
+        "x.rs",
+        "const GONE: i32 = 101;\nfn f() { std::process::exit(GONE); std::process::exit(ELSEWHERE); }\n",
+    );
+    let got: Vec<_> = s.exits.iter().map(|(status, _)| status.clone()).collect();
+    assert_eq!(got, [Ok(101), Err("a status named ELSEWHERE".into())]);
+}
+
 #[test]
 fn an_end_named_by_a_use_is_read_at_its_call() {
     for src in [
