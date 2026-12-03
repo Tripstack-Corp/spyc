@@ -345,9 +345,11 @@ it again. A program slow to start (macOS checking a new binary before its
 first run, a loaded machine) is waited for as long as its jar runs: after
 10 s the tab says it hasn't started yet, and it opens once it has. A
 program that ignores the hangup can outlive its jar: `^a R` on that
-`[jar lost]` tab then starts nothing and names what still runs, each pid
-with its command, for you to end or keep; `spyc -r` leaves such a tab
-`[detached]` with the same note. When no
+`[jar lost]` tab then starts nothing and says so in one line: first the
+`kill` that ends what still runs, listing every pid, then up to three of
+them with their commands and "and N more" for the rest, for you to end or
+keep (closing the tab keeps them). `spyc -r` leaves such a tab `[detached]`
+with a note naming them the same way. When no
 `spyc-jar`
 beside spyc is usable, spyc says to check its installation and offers, once
 a session, to run tabs without jars. When spyc's own copy of `spyc-jar` can't

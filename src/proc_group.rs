@@ -16,8 +16,8 @@
 //! found, so a restart can start beside it. While the program runs and after,
 //! a process counts only when the machine booted no later than the program
 //! started and the process started no earlier than it, each within
-//! [`START_SLACK_SECS`]; a boot time that can't be read lets every process
-//! pass ([`left_by`]). A later group of the same boot whose leader reused the
+//! [`START_SLACK_SECS`]; a boot time that can't be read passes the boot
+//! check, and the start check still applies ([`left_by`]). A later group of the same boot whose leader reused the
 //! program's pid still counts, so a restart can refuse when nothing of the
 //! program is left.
 
