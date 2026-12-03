@@ -9,8 +9,8 @@
 pub fn split_assignments(command: &str) -> (&str, &str) {
     let start = program_start(command);
     (
-        command[..start].trim_matches(BLANKS),
-        command[start..].trim_matches(BLANKS),
+        command[..start].trim_matches(ENDS),
+        command[start..].trim_matches(ENDS),
     )
 }
 
@@ -41,10 +41,14 @@ pub fn without_values(command: &str) -> String {
 /// space among it, is part of the word, as the shell reads it.
 const BLANKS: [char; 2] = [' ', '\t'];
 
+/// What ends the program word, and is trimmed off either end: a blank, or a
+/// newline, which ends the shell's command line.
+const ENDS: [char; 3] = [' ', '\t', '\n'];
+
 /// The word naming the program `command` runs, past any leading assignments.
 pub fn program_word(command: &str) -> Option<&str> {
     command[program_start(command)..]
-        .split(BLANKS)
+        .split(ENDS)
         .find(|word| !word.is_empty())
 }
 
@@ -144,6 +148,12 @@ mod tests {
         ] {
             assert_eq!(split_assignments(cmd), ("", cmd.trim()), "{cmd}");
         }
+    }
+
+    /// A newline ends the program word, as it ends the shell's command line.
+    #[test]
+    fn a_newline_ends_the_program_word() {
+        assert_eq!(program_word("claude\n--resume x"), Some("claude"));
     }
 
     /// Only a space or a tab ends a shell word: a no-break space, which
