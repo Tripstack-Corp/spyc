@@ -1249,9 +1249,9 @@ fn starter_calls(func: &Func, me: usize, idx: &Index, starters: &HashSet<usize>)
 }
 
 /// Each line of the step `func` that starts, or may start, a thread other
-/// than through `spawn_worker`: the session jar's `Command::spawn` in
+/// than through `spawn_worker`: the session jar's process start in
 /// `session::start_in` alone is kept, matched by its receiver, the
-/// `std::process::Command::new` its statement starts with.
+/// `spyc_jar::spawn::Spawn::new` its statement starts with.
 fn thread_starts(func: &Func) -> Vec<String> {
     let start = regex::Regex::new(THREAD_STARTS).unwrap();
     let mut found = Vec::new();
@@ -1267,7 +1267,7 @@ fn thread_starts(func: &Func) -> Vec<String> {
                 .iter()
                 .rev()
                 .take_while(|(_, _, b, _)| !b.ends_with(';'))
-                .any(|(_, _, b, _)| b.contains("std::process::Command::new("));
+                .any(|(_, _, b, _)| b.contains("spyc_jar::spawn::Spawn::new("));
         if !command {
             found.push(format!(
                 "{}:{n}: {line}: a step of a handover starts a thread here, which no \
