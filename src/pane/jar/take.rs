@@ -556,11 +556,17 @@ pub fn end_held(
             return Ok(());
         }
         if let Some(jar) = super::unreached(socket, process) {
-            anyhow::bail!(
+            // A jar ending takes its socket and lock file away before its
+            // process exits: that end is waited out, as any jar's is, within
+            // the restart's wait. One that outlasts it can't be reached.
+            anyhow::ensure!(
+                Instant::now() < until,
                 "its jar still runs (pid {}) but can't be reached at {}; nothing was started",
                 jar.pid,
                 socket.display()
             );
+            std::thread::sleep(LET_GO_POLL);
+            continue;
         }
         let left = until.saturating_duration_since(Instant::now());
         let Some(token) = tokens::load(place, socket) else {

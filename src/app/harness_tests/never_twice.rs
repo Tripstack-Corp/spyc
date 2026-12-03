@@ -726,7 +726,6 @@ fn a_live_tabs_restart_whose_token_went_after_the_question_ends_then_starts() {
 /// (CI's run of #1669). The jar is held there, a debug pause point, while the
 /// restart looks; once it goes, the tab starts again, once.
 #[test]
-#[ignore = "red until a restart waits out its jar's end: train/slice-p-final"]
 fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
     let dir = short_dir();
     let fifo = dir.path().join("files-gone");
