@@ -165,24 +165,90 @@ pub enum Start {
     At(u64),
 }
 
-/// When process `pid` started, as far as it can be read.
+/// When process `pid` started, as far as it can be read. Read from the
+/// system directly (macOS's `proc_bsdinfo`, Linux's `/proc/<pid>/stat`):
+/// `sysinfo` drops a live process whose path or arguments it can't read,
+/// which load makes happen, and a live jar read as gone could be started
+/// beside (#1602's probe).
 pub fn start_of(pid: u32) -> Start {
-    use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-    let pid = Pid::from_u32(pid);
-    let mut sys = System::new();
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[pid]),
-        true,
-        ProcessRefreshKind::nothing(),
-    );
-    match sys.process(pid) {
-        None => Start::Gone,
-        Some(process) => start_secs(process).map_or(Start::Unreadable, Start::At),
+    #[cfg(test)]
+    if let Some(errno) = READ_FAILS.get() {
+        return start_from(Err(errno));
+    }
+    start_from(read_start(pid))
+}
+
+/// What a read of a process's start says: the second it started, since the
+/// epoch (0 is none), or the `errno` the read failed with. Only `ESRCH`, no
+/// such process, is a process gone; any other failure is a start unread.
+const fn start_from(read: Result<u64, i32>) -> Start {
+    match read {
+        Ok(0) => Start::Unreadable,
+        Ok(secs) => Start::At(secs),
+        Err(errno) if errno == rustix::io::Errno::SRCH.raw_os_error() => Start::Gone,
+        Err(_) => Start::Unreadable,
     }
 }
 
+/// `pid`'s start, or the `errno` its read failed with.
+#[cfg(target_os = "macos")]
+fn read_start(pid: u32) -> Result<u64, i32> {
+    let pid = i32::try_from(pid).map_err(|_| rustix::io::Errno::SRCH.raw_os_error())?;
+    libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0)
+        .map(|info| info.pbi_start_tvsec)
+        .map_err(|why| errno_in(&why))
+}
+
+/// The `errno` a `libproc` error names ("…, errno = N, …"), 0 when it names
+/// none.
+#[cfg(target_os = "macos")]
+fn errno_in(why: &str) -> i32 {
+    why.split("errno = ")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// `pid`'s start, or the `errno` its read failed with: a zombie has
+/// ended, as macOS says of one, so it reads as no such process.
+#[cfg(target_os = "linux")]
+fn read_start(pid: u32) -> Result<u64, i32> {
+    let srch = rustix::io::Errno::SRCH.raw_os_error();
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            srch
+        } else {
+            e.raw_os_error().unwrap_or(0)
+        }
+    })?;
+    // `comm` is parenthesized and may hold anything: count from the last `)`.
+    let rest = &stat[stat.rfind(')').ok_or(0)? + 1..];
+    let mut fields = rest.split_whitespace();
+    if fields.next() == Some("Z") {
+        return Err(srch);
+    }
+    // The 22nd field, `starttime`: clock ticks after boot.
+    let ticks: u64 = fields.nth(18).and_then(|t| t.parse().ok()).ok_or(0)?;
+    let per_second = rustix::param::clock_ticks_per_second();
+    Ok(sysinfo_crate::System::boot_time() + ticks.checked_div(per_second).ok_or(0)?)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const fn read_start(_pid: u32) -> Result<u64, i32> {
+    Err(0)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's failure of every start read on this thread, as the `errno`
+    /// it fails with: a live process misread, as load made one (#1602).
+    pub static READ_FAILS: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
 /// `process`'s start time, `None` when it can't be read: `sysinfo` says 0
-/// then, which is no time a process started. The one place spyc reads it.
+/// then, which is no time a process started. The one place spyc reads
+/// `sysinfo`'s (a group's members); [`start_of`] reads the system's.
 fn start_secs(process: &sysinfo_crate::Process) -> Option<u64> {
     Some(process.start_time()).filter(|secs| *secs != 0)
 }
@@ -199,10 +265,12 @@ pub enum Saved {
     Ours,
     /// No process has the pid, or a later one does.
     Gone,
-    /// A process of another user's (`kill(pid, 0)` answers `EPERM`), or one
-    /// whose start can't be read: no process of this user's, who can read the
-    /// start of any live process of theirs, a stopped one included.
+    /// A process of another user's (`kill(pid, 0)` answers `EPERM`).
     NotOurs,
+    /// This user's and alive, but its start can't be read just now: it may
+    /// be the one saved. Taken for it wherever a second copy could start
+    /// beside it (#1602's probe).
+    Unconfirmed,
 }
 
 /// What `kill(pid, 0)` answers of a pid.
@@ -238,7 +306,8 @@ pub fn saved(pid: u32, started: u64) -> Saved {
 /// [`saved`], given what `kill(pid, 0)` answered and what `start_of` read.
 pub const fn judge(signalable: Signalable, start: Start, started: u64) -> Saved {
     match (signalable, start) {
-        (Signalable::NotPermitted, _) | (Signalable::Yes, Start::Unreadable) => Saved::NotOurs,
+        (Signalable::NotPermitted, _) => Saved::NotOurs,
+        (Signalable::Yes, Start::Unreadable) => Saved::Unconfirmed,
         (Signalable::Yes, Start::At(now)) if now.abs_diff(started) <= START_SLACK_SECS => {
             Saved::Ours
         }
@@ -357,7 +426,7 @@ fn session_pids(_sid: u32) -> Vec<u32> {
 /// refuse when nothing of the program is left.
 pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
     let gone = matches!(start_of(pid), Start::Gone);
-    if !gone && saved(pid, started) != Saved::Ours {
+    if !gone && !matches!(saved(pid, started), Saved::Ours | Saved::Unconfirmed) {
         return Vec::new();
     }
     let boot = sysinfo_crate::System::boot_time();
@@ -484,6 +553,46 @@ mod tests {
         assert!(!left_by(started - 50, started, Start::At(started - S - 1)));
         assert!(!left_by(started - 50, started, Start::Unreadable));
         assert!(!left_by(started - 50, started, Start::Gone));
+    }
+
+    /// Under load a live process's start read as gone, about once in 20000
+    /// reads: `sysinfo` drops a process whose path or arguments it can't
+    /// read. A live process of this user's whose start read fails is never
+    /// taken for gone, nor for another's, and a jar it names is held.
+    #[test]
+    fn a_live_process_whose_start_read_fails_is_never_taken_for_gone() {
+        let me = std::process::id();
+        let started = match super::start_of(me) {
+            super::Start::At(t) => t,
+            other => panic!("premise: this process's start reads: {other:?}"),
+        };
+        super::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
+        let read = super::start_of(me);
+        let judged = super::saved(me, started);
+        let held = crate::pane::jar::runs(crate::pane::jar::JarProcess { pid: me, started });
+        super::READ_FAILS.set(None);
+        assert_ne!(read, super::Start::Gone, "a live process read as gone");
+        assert!(
+            !matches!(judged, super::Saved::Gone | super::Saved::NotOurs),
+            "a live process of this user's judged {judged:?}"
+        );
+        assert!(held, "a jar a live process is, misread, isn't held");
+    }
+
+    /// Only no such process is a process gone: any other failed read is a
+    /// start unread, and a start of 0 is none.
+    #[test]
+    fn only_no_such_process_reads_as_gone() {
+        use super::{Start, start_from};
+        let srch = rustix::io::Errno::SRCH.raw_os_error();
+        assert_eq!(start_from(Err(srch)), Start::Gone);
+        assert_eq!(
+            start_from(Err(rustix::io::Errno::PERM.raw_os_error())),
+            Start::Unreadable
+        );
+        assert_eq!(start_from(Err(0)), Start::Unreadable);
+        assert_eq!(start_from(Ok(0)), Start::Unreadable);
+        assert_eq!(start_from(Ok(42)), Start::At(42));
     }
 
     /// #1352's premise: this user can read the start of any live process of
