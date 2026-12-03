@@ -84,4 +84,67 @@ mod checks {
             "the tab didn't say where its jar's record is: {screen:?}"
         );
     }
+
+    /// #1427, the refuter's round-2 probe: a restored tab whose jar failed
+    /// while no spyc ran starts a new jar at the same socket. The old record
+    /// was never shown, and the new jar ends well, removing its own record.
+    /// What the old one said is still kept beside the socket.
+    #[test]
+    fn a_new_jar_ending_well_keeps_the_old_unshown_record() {
+        let dir = TestDir::new("jrp");
+        let place = Place {
+            binary: built_jar(),
+            dirs: vec![
+                dir.path().join("spyc"),
+                dir.path().join("spyc").join("jars"),
+            ],
+            tokens: dir.path().join("tokens"),
+            hold: HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        place.prepare().unwrap();
+        let socket = place.socket("0123456789abcdef");
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "old jar: thread jar-input panicked\n").unwrap();
+        let spec = super::super::spec_for(Some(place), "0123456789abcdef", None).unwrap();
+        let mut host = PtyHost::spawn(PtySpec {
+            project_env: &[],
+            command: "printf ready; exit 0",
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: Some(spec),
+            record: None,
+        })
+        .unwrap();
+        let rx = host.event_rx.take().unwrap();
+        loop {
+            match rx.recv_timeout(crate::patience::HANG_GUARD) {
+                Ok(PtyEvent::Closed) => break,
+                Ok(_) => {}
+                Err(e) => panic!("hang guard, not a verdict: the tab never ended: {e}"),
+            }
+        }
+        let _ = host.reap_exit();
+        crate::patience::until(
+            "premise: the new jar to end",
+            Duration::from_millis(50),
+            || !socket.exists(),
+        );
+        let kept = std::fs::read_dir(socket.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .any(|text| text.contains("old jar: thread jar-input panicked"));
+        assert!(
+            kept,
+            "the old jar's unshown record went with the new jar's good end"
+        );
+    }
 }
