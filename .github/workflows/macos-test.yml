@@ -3,7 +3,9 @@
 # SO_NOSIGPIPE, sockets under $TMPDIR) are tested nowhere else in CI. macOS
 # runners are often short (see macos.yml), so this runs where those paths can
 # change rather than on every PR: a PR that changes the jar's crate, spyc's
-# half of it (src/pane/jar) or the jar's tests, every version tag, so each rc
+# half of it (src/pane/jar, the jar's app modules and `spyc-jar`'s entry
+# point), the jar's tests and their patience, or the dependencies (a rustix
+# bump reaches the macOS-only socket code), every version tag, so each rc
 # and release is tested on macOS, and by hand (`gh workflow run macos-test.yml
 # --ref <branch>`). `ci_platform_guard` checks the paths cover every jar test
 # file. No rust-cache: the repo's Actions cache sits near its 10 GB limit.
@@ -14,6 +16,14 @@ on:
     paths:
       - "crates/spyc-jar/**"
       - "src/pane/jar/**"
+      - "src/bin/spyc-jar.rs"
+      - "src/app/*jar*.rs"
+      - "src/app/detach.rs"
+      - "src/app/harness_tests/*jar*.rs"
+      - "src/app/harness_tests/handover.rs"
+      - "src/patience.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "tests/jar_*.rs"
       - "tests/jar_process/**"
       - "tests/session_jar.rs"
