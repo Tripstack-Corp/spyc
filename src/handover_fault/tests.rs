@@ -396,6 +396,7 @@ fn writes_here(func: &Func, line: &str) -> bool {
         "File::create(",
         "OpenOptions::new()",
         "write_atomic(",
+        "write_atomic_with_permissions(",
         "write_durable(",
     ];
     let fs = FS.iter().any(|w| line.contains(w));
