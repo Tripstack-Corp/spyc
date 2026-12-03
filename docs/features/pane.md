@@ -382,7 +382,9 @@ token for it, and where nothing can tell whether it runs. With `[pane] jars = fa
 leaves a tab whose jar still runs `[detached]` rather than start it a second time. When a cleaner
 of `$TMPDIR` has removed a running jar's socket file, the jar puts it back within a minute: `^a R`
 waits for it, saying so on the tab's screen, and gives up after a little over a minute without
-starting anything.
+starting anything. A jar that still runs with neither its socket nor its lock file (a jar ending
+removes both just before it goes) is waited on the same way, for a restart's usual while; one that
+outlasts it can't be reached, and `^a R` starts nothing.
 
 A live tab whose jar answers nothing for a few seconds (stopped, or starved) reads
 `[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab
