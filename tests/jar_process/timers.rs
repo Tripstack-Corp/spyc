@@ -32,7 +32,11 @@ pub fn on_call(counter: &Path, n: u32, then: &str) -> String {
 
 /// A jar running [`counter`], its owner having seen the count start.
 pub fn counting() -> (Jar, Client, Seen) {
-    let mut jar = Jar::start(&[], &counter());
+    counting_in(Jar::start(&[], &counter()))
+}
+
+/// [`counting`], in `jar`, which runs [`counter`].
+fn counting_in(mut jar: Jar) -> (Jar, Client, Seen) {
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let seen = read_while_it_comes(&mut owner, true, |s| {
@@ -142,9 +146,20 @@ pub fn open_fds(pid: u32) -> usize {
 /// may (a cold file under load, a jar with no store) is paid with the
 /// program still served: the upgrade goes ahead, and the program counts on
 /// while that first run is past a parked validation's 5 s and still going.
+///
+/// The first run is held until the test has seen the count go on, which a
+/// loaded machine can stretch past the first validation's 30 s backstop
+/// (#1472), so that backstop is an hour here (a debug build's
+/// `SPYC_JAR_STRETCH`): this tests the first run paid while the program is
+/// served, not the backstop.
 #[test]
 fn a_first_run_slower_than_a_parked_validation_still_upgrades() {
-    let (mut jar, mut owner, mut seen) = counting();
+    let stretch: &Path = "validation".as_ref();
+    let (mut jar, mut owner, mut seen) = counting_in(Jar::start_env(
+        &[("SPYC_JAR_STRETCH", stretch)],
+        &[],
+        &counter(),
+    ));
     let calls = jar.dir.path().join("validations");
     let slept = jar.dir.path().join("first-run-slept");
     let go = jar.dir.path().join("go");

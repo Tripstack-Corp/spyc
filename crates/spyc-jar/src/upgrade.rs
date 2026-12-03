@@ -102,6 +102,9 @@ pub(crate) const PARK_DEADLINE: Duration = Duration::from_secs(3);
 pub(crate) const FIRST_VALIDATION: Duration = Duration::from_secs(30);
 /// The second runs parked, on a binary whose first run is paid: short.
 pub(crate) const PARKED_VALIDATION: Duration = Duration::from_secs(5);
+// A first run slower than a parked validation may be is still paid while the
+// program is served; the test of that stretches the first run's backstop.
+const _: () = assert!(FIRST_VALIDATION.as_millis() > PARKED_VALIDATION.as_millis());
 /// How long a validator's output may trail its exit.
 pub(crate) const OUTPUT_GRACE: Duration = Duration::from_secs(1);
 
