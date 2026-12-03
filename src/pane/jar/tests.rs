@@ -87,6 +87,15 @@ fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
 /// [`host_in_fake_jar`], its terminal's replies held back by `gate` as an
 /// adoption's are.
 pub(super) fn host_in_fake_jar_gated(pid: u32, gate: ReplayGate) -> (FakeJar, PtyHost) {
+    host_in_fake_jar_with(pid, gate, Duration::from_secs(2))
+}
+
+/// [`host_in_fake_jar_gated`], a repaint after a gap holding for `repaint_hold`.
+pub(super) fn host_in_fake_jar_with(
+    pid: u32,
+    gate: ReplayGate,
+    repaint_hold: Duration,
+) -> (FakeJar, PtyHost) {
     let dir = short_dir();
     let socket = dir.path().join("fake.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -128,7 +137,7 @@ pub(super) fn host_in_fake_jar_gated(pid: u32, gate: ReplayGate) -> (FakeJar, Pt
         offsets: offsets::Offsets::new(0),
         gate,
     };
-    let jarred = connect(client, fresh, &socket, (24, 80), Duration::from_secs(2)).unwrap();
+    let jarred = connect(client, fresh, &socket, (24, 80), repaint_hold).unwrap();
     let host = PtyHost::around_jar(jarred, (24, 80)).unwrap();
     let to_owner = conn_rx.recv_timeout(WAIT).unwrap();
     let jar = FakeJar {
