@@ -123,22 +123,51 @@ fn gone_soon(pid: u32) -> bool {
 
 /// The descriptors process `pid` has open.
 pub fn open_fds(pid: u32) -> usize {
+    fds(pid).len()
+}
+
+/// The descriptors process `pid` has open, each as its number and what it
+/// is, for a failure to name the one too many (#1471).
+fn fds(pid: u32) -> Vec<String> {
     if cfg!(target_os = "linux") {
-        std::fs::read_dir(format!("/proc/{pid}/fd")).map_or(0, Iterator::count)
+        std::fs::read_dir(format!("/proc/{pid}/fd")).map_or_else(
+            |_| Vec::new(),
+            |d| {
+                d.flatten()
+                    .map(|e| {
+                        let to = std::fs::read_link(e.path()).unwrap_or_default();
+                        format!("{} {}", e.file_name().to_string_lossy(), to.display())
+                    })
+                    .collect()
+            },
+        )
     } else {
+        // lsof's fields, one per line: `f` a descriptor, then its `t` type
+        // and `n` name.
         let out = Command::new("lsof")
-            .args(["-n", "-P", "-p", &pid.to_string()])
+            .args(["-n", "-P", "-F", "ftn", "-p", &pid.to_string()])
             .output()
             .expect("lsof");
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .skip(1)
-            .filter(|l| {
-                l.split_whitespace()
-                    .nth(3)
-                    .is_some_and(|fd| fd.starts_with(|c: char| c.is_ascii_digit()))
-            })
-            .count()
+        let mut found: Vec<String> = Vec::new();
+        let mut numbered = false;
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            match line.split_at_checked(1) {
+                Some(("f", fd)) => {
+                    numbered = fd.starts_with(|c: char| c.is_ascii_digit());
+                    if numbered {
+                        found.push(fd.to_string());
+                    }
+                }
+                Some(("t" | "n", v)) if numbered => {
+                    if let Some(last) = found.last_mut() {
+                        last.push(' ');
+                        last.push_str(v);
+                    }
+                }
+                _ => {}
+            }
+        }
+        found
     }
 }
 
@@ -463,7 +492,7 @@ fn a_slow_holder_is_busy_leaks_nothing_and_the_next_upgrade_works() {
         ),
     );
     let jar_pid = jar.process.id();
-    let before = open_fds(jar_pid);
+    let before = fds(jar_pid);
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &slow_holder, Duration::from_secs(60));
     assert_eq!(
         reason_of(answer.as_ref()),
@@ -474,10 +503,13 @@ fn a_slow_holder_is_busy_leaks_nothing_and_the_next_upgrade_works() {
         gone_soon(pid_in(&pidfile)),
         "the holder's child outlived it, holding the jar's sockets in flight"
     );
-    let after = open_fds(jar_pid);
+    let after = fds(jar_pid);
+    let new: Vec<&String> = after.iter().filter(|f| !before.contains(f)).collect();
     assert!(
-        after <= before,
-        "the jar has {after} descriptors open after the failed hold, {before} before"
+        after.len() <= before.len(),
+        "the jar has {} descriptors open after the failed hold, {} before; new: {new:?}",
+        after.len(),
+        before.len()
     );
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &slow_holder, Duration::from_secs(60));
     assert!(
