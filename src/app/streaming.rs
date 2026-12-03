@@ -366,13 +366,15 @@ impl App {
             self.runtime.background_tasks.tasks = tasks;
             divider_appeared = true;
         }
-        let finished_any = !exited.is_empty();
-        for (id, status) in exited {
-            self.apply_exit_event(ExitEvent::TaskExited { id, status });
-        }
+        // A stall first and the exits after, as for a capture: a task found
+        // stalled in the drain that sees it end shows its end.
         let told = !stalled.is_empty();
         for what in stalled {
             self.say_start_stalled(Some(&what));
+        }
+        let finished_any = !exited.is_empty();
+        for (id, status) in exited {
+            self.apply_exit_event(ExitEvent::TaskExited { id, status });
         }
         divider_appeared || finished_any || told
     }
@@ -1035,7 +1037,6 @@ mod drain_tests {
     /// A task found stalled in the drain that sees it end shows its end, as
     /// a capture does: the stall is said first, and the exit over it.
     #[test]
-    #[ignore = "red until fix/task-stall-flash-order-1334"]
     fn a_task_stalled_and_ended_in_one_drain_shows_its_end() {
         with_app(|app| {
             app.start_capture("exit 3", "ends", "ends");
