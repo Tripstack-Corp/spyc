@@ -11,7 +11,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,16 @@ pub(super) struct Link {
     /// The jar's answer to the upgrade this connection asked for (S3).
     pub upgrade: Mutex<Option<super::UpgradeAnswer>>,
     pub upgrade_answered: Condvar,
+    /// What the jar refused of this connection's requests, for the user to
+    /// hear (C4): input it couldn't take, said as a full input queue is.
+    pub notes: Mutex<Vec<String>>,
+    /// Wakes whoever says the notes, once a pane is around the link.
+    pub notice: Mutex<Option<crate::pane::PaneWake>>,
+    /// The jar has answered nothing for [`ANSWER_DUE`] after a ping (C3):
+    /// its tab says so until its next frame. The connection stands.
+    pub silent: AtomicBool,
+    /// `silent` changed since the tab last looked.
+    pub silence_changed: AtomicBool,
 }
 
 impl Link {
@@ -77,19 +87,18 @@ impl Link {
     }
 }
 
-/// How long after a replayed tail is handed over its queries may still be in
-/// the parser.
-const REPLY_GRACE: Duration = Duration::from_millis(500);
-
 /// R15a: a replayed tail makes the engine see the program's old queries
 /// again, and the program must never get a second answer to a question it
-/// asked before the crash. Its replies are dropped until the tail has been handed over, and a grace for
-/// the parser after that.
+/// asked before the crash. The parser asks the gate with the jar offset it
+/// has parsed to when it has answers to send (C7): an answer to bytes up to
+/// the jar's head at the takeover is the replay's, and dropped; the first to
+/// bytes past it opens the gate for good. No clock: the parser's own count
+/// decides.
 pub(super) struct ReplayGate {
     /// The jar's head when this spyc took over: the bytes before it are
-    /// replay. `None`: nothing to replay, open from the start.
+    /// replay. `None`: nothing to replay.
     live_from: Option<u64>,
-    caught_up: Mutex<Option<std::time::Instant>>,
+    open: AtomicBool,
 }
 
 impl ReplayGate {
@@ -97,35 +106,42 @@ impl ReplayGate {
     pub(super) const fn open() -> Self {
         Self {
             live_from: None,
-            caught_up: Mutex::new(None),
+            open: AtomicBool::new(true),
         }
     }
 
-    /// A gate closed until the bytes before `head` are handed over.
+    /// A gate closed to answers to the bytes before `head`.
     pub(super) const fn until(head: u64) -> Self {
         Self {
             live_from: Some(head),
-            caught_up: Mutex::new(None),
+            open: AtomicBool::new(false),
         }
     }
 
-    pub(super) fn handed_over(&self, end: u64) {
-        let mut at = self
-            .caught_up
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if at.is_none() && self.live_from.is_some_and(|head| end >= head) {
-            *at = Some(std::time::Instant::now());
+    /// Where in a frame of the jar's bytes `offset..end` the replay ends: the
+    /// count of its bytes before the head, or 0 when the frame doesn't
+    /// span it.
+    pub(super) fn cut_in(&self, offset: u64, end: u64) -> usize {
+        match self.live_from {
+            Some(head) if offset < head && head < end => {
+                usize::try_from(head - offset).expect("a frame's length fits in usize")
+            }
+            _ => 0,
         }
     }
 
-    pub(super) fn is_open(&self) -> bool {
-        self.live_from.is_none()
-            || self
-                .caught_up
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_some_and(|t| t.elapsed() >= REPLY_GRACE)
+    /// Whether answers the parser made having parsed the jar's bytes up to
+    /// `parsed_to` go to the program: those past the replay do, and every
+    /// answer after them.
+    pub(super) fn passes(&self, parsed_to: u64) -> bool {
+        if self.open.load(Ordering::Acquire) {
+            return true;
+        }
+        let live = self.live_from.is_none_or(|head| parsed_to > head);
+        if live {
+            self.open.store(true, Ordering::Release);
+        }
+        live
     }
 }
 
@@ -139,6 +155,43 @@ impl Link {
         }
         drop(kept);
         self.upgrade_answered.notify_all();
+    }
+
+    /// Keep what the jar refused, `why`, as a note for the user, and wake
+    /// whoever says it. A refusal of input says what a full input queue says.
+    fn refused(&self, why: String) {
+        let note = if why == INPUT_REFUSED {
+            format!("{}: {why}", crate::pane::pty_host::NOT_SENT)
+        } else {
+            format!("its jar refused a request: {why}")
+        };
+        let mut notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        if notes.last() != Some(&note) {
+            notes.push(note);
+        }
+        drop(notes);
+        self.wake();
+    }
+
+    /// Whether the jar is answering, as its tab says (C3); a change wakes
+    /// the tab.
+    fn set_silent(&self, silent: bool) {
+        if self.silent.swap(silent, Ordering::AcqRel) != silent {
+            self.silence_changed.store(true, Ordering::Release);
+            self.wake();
+        }
+    }
+
+    /// Wake whoever says what this link has to say, if anyone yet.
+    fn wake(&self) {
+        let notice = self
+            .notice
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(wake) = notice {
+            wake();
+        }
     }
 
     fn set_exit(&self, status: ExitStatus) {
@@ -156,14 +209,20 @@ impl Link {
     }
 }
 
+/// What a version 1 jar says, with `reason::INVALID`, of input past its
+/// inbox: the program isn't reading it, and the input wasn't taken.
+const INPUT_REFUSED: &str = "the program isn't reading its input";
+
 /// Cancel (`CAN`): the byte that returns a VT parser to its ground state from
 /// inside any sequence, handed to the pane before the first byte after a gap,
 /// which may begin inside one.
 pub(super) const RESYNC: u8 = 0x18;
 
-/// A link's reader's wait with no repaint due: it wakes on a frame, and the
-/// connection's own deadline ends it.
-const NO_REPAINT_DUE: Duration = Duration::from_secs(3600);
+/// How long after its own ping a jar that has sent nothing is shown as not
+/// answering (C3): three of an idle owner's pings. It decides only that
+/// label, which says no more than that: the connection stays, and the jar's
+/// next frame clears it.
+const ANSWER_DUE: Duration = super::PING_EVERY.saturating_mul(3);
 
 /// How long [`JarChild::wait`] waits for the exit of a program it was told
 /// to kill: a jar that never reports one can't hold spyc's shutdown.
@@ -178,12 +237,40 @@ pub(super) fn read_frames(
     repaint_hold: Duration,
 ) {
     let mut repaint = Repaint::new(repaint_hold);
+    // When the jar last sent a frame, and when this reader's own ping went
+    // out unanswered since (C3).
+    let mut heard = Instant::now();
+    let mut asked: Option<Instant> = None;
+    let mut pings = 0u64;
     loop {
-        if repaint.ran_out(Instant::now()) {
+        let now = Instant::now();
+        if repaint.ran_out(now) {
             link.resize_pty_back();
         }
-        let wait = repaint.left(Instant::now()).unwrap_or(NO_REPAINT_DUE);
-        match rx.recv(wait) {
+        if asked.is_none() && now.duration_since(heard) >= super::PING_EVERY {
+            pings += 1;
+            let _ = link.out.send(&Msg::Ping { n: pings });
+            asked = Some(now);
+        }
+        if asked.is_some_and(|at| now.duration_since(at) >= ANSWER_DUE) {
+            link.set_silent(true);
+        }
+        let due = match asked {
+            None => heard + super::PING_EVERY,
+            Some(at) if now < at + ANSWER_DUE => at + ANSWER_DUE,
+            Some(_) => now + ANSWER_DUE,
+        };
+        let until_due = due.saturating_duration_since(now);
+        let wait = repaint
+            .left(now)
+            .map_or(until_due, |left| left.min(until_due));
+        let got = rx.recv(wait);
+        if matches!(got, Ok(Some(_))) {
+            heard = Instant::now();
+            asked = None;
+            link.set_silent(false);
+        }
+        match got {
             Ok(Some(Msg::Output { offset, bytes: b })) => {
                 let end = offset + b.len() as u64;
                 let jumped = link
@@ -199,10 +286,17 @@ pub(super) fn read_frames(
                 {
                     link.resize_pty(rows, cols);
                 }
-                if bytes.send(b).is_err() {
+                // C7: the replay's end and live output can come in one frame
+                // (the jar coalesces them); split there, so the parser never
+                // answers a replayed query and a live one from one chunk.
+                let cut = link.gate.cut_in(offset, end);
+                let (replayed, live) = b.split_at(cut);
+                if !replayed.is_empty() && bytes.send(replayed.to_vec()).is_err() {
                     break;
                 }
-                link.gate.handed_over(end);
+                if !live.is_empty() && bytes.send(live.to_vec()).is_err() {
+                    break;
+                }
                 let _ = link.out.send(&Msg::Ack { offset: end });
             }
             Ok(Some(Msg::Exited { code, signaled })) => {
@@ -219,8 +313,10 @@ pub(super) fn read_frames(
                 link.answer_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
             Ok(Some(Msg::Refused { reason, why })) => {
-                if let Some(answer) = super::UpgradeAnswer::refused(reason, why) {
-                    link.answer_upgrade(answer);
+                // A refusal no waiter answers is still said, never dropped (C4).
+                match super::UpgradeAnswer::refused(reason, why.clone()) {
+                    Some(answer) => link.answer_upgrade(answer),
+                    None => link.refused(why),
                 }
             }
             Ok(_) => {}
@@ -230,6 +326,15 @@ pub(super) fn read_frames(
                     SocketState::Stale | SocketState::Missing => Lost::Gone,
                 };
                 crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());
+                if lost == Lost::Gone
+                    && let Some((note, record, text)) = record_note(socket)
+                {
+                    let _ = bytes.send(vec![RESYNC]);
+                    // Marked shown once the tab has it to show, and as read.
+                    if bytes.send(super::as_screen(&note).into_bytes()).is_ok() {
+                        super::place::record_shown_as(&record, &text);
+                    }
+                }
                 link.set_exit(ExitStatus::with_signal(lost.label()));
                 break;
             }
@@ -239,6 +344,22 @@ pub(super) fn read_frames(
     // one still mustn't leave a `wait` hanging.
     link.set_exit(ExitStatus::with_signal(Lost::Gone.label()));
     link.answer_upgrade(super::UpgradeAnswer::Lost);
+}
+
+/// What a tab whose jar is gone says of the record the jar left (#1427):
+/// where it is and its last line; with the record's path and the text the
+/// note was made from. `None` when the jar left none, as one that ended
+/// well doesn't.
+fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, Vec<u8>)> {
+    let record = spyc_jar::record::path(socket);
+    let text = std::fs::read(&record).ok()?;
+    let shown = String::from_utf8_lossy(&text);
+    let last = shown.lines().last().unwrap_or_default();
+    let note = format!(
+        "\n[spyc: this tab's jar failed; its record is {}: {last}]\n",
+        record.display()
+    );
+    Some((note, record, text))
 }
 
 /// Why a pane has no program to drive and no exit from one.
@@ -290,14 +411,48 @@ impl Read for JarReader {
     }
 }
 
-/// Input, as `Input` frames.
+/// The most input one `Input` frame carries: well under the jar's frame
+/// limit, so a confirmed pipe of any size goes as frames in order (C5). A
+/// pipe is a bracketed paste, so the split changes nothing the program reads.
+const INPUT_CHUNK: usize = 1 << 20;
+const _: () = assert!(INPUT_CHUNK < spyc_jar::proto::MAX_FRAME / 2);
+
+/// Input, as `Input` frames of at most [`INPUT_CHUNK`] bytes each.
 struct JarWriter(Arc<Link>);
+
+impl JarWriter {
+    /// Wait while the connection holds more unwritten than a tab's input
+    /// queue may (C4): the input worker's batch stays in flight meanwhile,
+    /// so its bound counts what waits here, as a PTY's blocked write does.
+    /// Over once the connection ends.
+    fn room(&self) -> io::Result<()> {
+        while self.0.out.queued() > crate::pane::pty_host::MAX_INPUT_BYTES {
+            if self
+                .0
+                .exit
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
+            {
+                return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+            }
+            std::thread::sleep(ROOM_POLL);
+        }
+        Ok(())
+    }
+}
+
+/// How often a jarred tab's input looks for room on its connection.
+const ROOM_POLL: Duration = Duration::from_millis(10);
 
 impl Write for JarWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.out.send(&Msg::Input {
-            bytes: buf.to_vec(),
-        })?;
+        for chunk in buf.chunks(INPUT_CHUNK) {
+            self.room()?;
+            self.0.out.send(&Msg::Input {
+                bytes: chunk.to_vec(),
+            })?;
+        }
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -309,12 +464,11 @@ impl Write for JarWriter {
 pub(super) struct JarReplies(pub Arc<Link>);
 
 impl Write for JarReplies {
+    /// The parser has already asked the gate (`Snapshotter::replies_pass`).
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.0.gate.is_open() {
-            self.0.out.send(&Msg::Reply {
-                bytes: buf.to_vec(),
-            })?;
-        }
+        self.0.out.send(&Msg::Reply {
+            bytes: buf.to_vec(),
+        })?;
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {

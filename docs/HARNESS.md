@@ -16,6 +16,50 @@ Scope, so you know where to look for what:
 
 ---
 
+## spyc and your agent subscription
+
+Anthropic and Google both limit what a subscription login (Claude Pro or Max,
+Google AI Pro or Ultra) may be used with: their own agent, not a third-party
+tool that takes the login and calls the model itself. Accounts have been
+suspended for that. This is where spyc stands.
+
+**spyc runs the agent's own program.** A tab runs the real `claude`, `codex`,
+`agy` or `zot` as you installed it, with that program's own flags
+(`--continue`, `--no-daemon` and the like). spyc is the terminal it runs in:
+to the provider, it looks the same as running the agent in tmux or iTerm2.
+Every request to the model comes from the agent, signed in however you signed
+it in.
+
+**spyc never uses your login.** It has no HTTP client and never contacts a
+model provider. It doesn't copy, store or forward a login token or API key,
+and it doesn't route an agent's traffic through itself. Two things the HUD
+shows come from near your credentials, and neither leaves your machine:
+
+- the organization name in Claude Code's config file, shown while that login
+  is the one in use;
+- which kind of credential a Claude Code session uses (login, API key,
+  Bedrock and so on). The status hook works this out inside Claude Code's own
+  process from which credential settings are present, comparing the last 20
+  characters of an `ANTHROPIC_API_KEY` with the approval Claude Code recorded,
+  and reports only the kind.
+
+**spyc connects through each agent's own extension points:** the status hooks
+and MCP entry in its user configuration, installed only when you say yes; the
+`spyc` skill; and the session files the agent writes to disk. Everything else
+reaches the agent as terminal input: your keys and pastes, and commands you
+asked for, such as a restored tab's resume.
+
+**What spyc won't add.** A feature that reads an agent's login to call its
+provider, for usage numbers or anything else, or that routes an agent's model
+traffic through spyc, doesn't belong in spyc.
+
+**What to check yourself.** spyc doesn't change which account or plan an agent
+uses, so your provider's terms apply as they do outside spyc. Providers revise
+them often; read the current ones. The case most worth checking is `agy` on a
+personal Google account.
+
+---
+
 ## 1. Harness settings worth getting right
 
 ### Your agent's model can be pinned outside the agent
@@ -766,6 +810,12 @@ queue normally holds at most 512 waiting batches and 8 MiB including the
 in-flight write. If it fills, spyc reports that the new input was not sent;
 retry after the child resumes reading. A single paste over 8 MiB gets a separate
 size-limit error; retrying that paste cannot help.
+
+A tab whose program runs in a jar counts what waits on its way to the jar
+toward the same 8 MiB. When the jar refuses input because its program has
+left 16 MiB unread, the tab says so in the same words, with the jar's reason:
+`child input queue full; input was not sent: the program isn't reading its
+input`.
 
 File piping (`^a P`) above 8 MiB shows the size and asks `y/N` before sending.
 Only an unmodified `y`/`Y` proceeds; Enter, Esc and other keys cancel without

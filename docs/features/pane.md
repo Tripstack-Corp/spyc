@@ -278,7 +278,9 @@ Multiple tabs, each running an independent pty:
   for confirmation of its size (`y`/`Y` sends, other keys cancel). A confirmed
   one is refused while other input is still queued for the pane; otherwise it
   goes as one paste, and the pane takes no other input until it's written. An
-  ordinary paste over 8 MiB is refused.
+  ordinary paste over 8 MiB is refused. A tab whose program runs in a jar
+  takes at most 16 MiB at once, what its jar holds unread: a larger pipe is
+  refused and none of it sent.
 - **^a p / ^a [** prev tab
 - **^a n / ^a ]** next tab
 - **^a ^a** jump to the last-active tab (screen/tmux "last window")
@@ -341,7 +343,9 @@ tab's program back, still running, with what it printed meanwhile. A tab
 whose jar can't start says why and ends `[not started]`, and `^a R` starts
 it again. When no `spyc-jar`
 beside spyc is usable, spyc says to check its installation and offers, once
-a session, to run tabs without jars. `[pane] jars = false` runs every tab
+a session, to run tabs without jars. When spyc's own copy of `spyc-jar` can't
+be used (it may only be slow to start under load), jars start from the one
+beside spyc for the session, and spyc says so once. `[pane] jars = false` runs every tab
 without one. Running without jars is deprecated in 3.0 and goes in 3.1, and
 spyc says so when your config turns jars off and when it offers. A tab sent
 to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash
@@ -354,14 +358,23 @@ typed with `Ctrl` or `Alt` held answers no pop-up of this kind, so `^d`
 here does nothing.
 
 A tab's program never runs twice. A tab whose jar still runs is taken back for as long as that
-jar runs: a jar that's busy or stopped is waited for, and the tab's screen says so. A tab left
+jar runs: a jar that's busy or stopped is waited for, and the tab's screen says so. A `!` capture
+or a background task whose jar let spyc go (spyc stopped past its jars' deadline) is taken back
+the same way, still running, and what it prints after shows where it left off. A tab left
 `[detached]` says why on its screen: another spyc owns its jar (naming its pid), this spyc has no
 token for it, nothing can tell whether its jar still runs, or this spyc runs tabs without jars.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
-the jar to go before it starts the tab again, with or without jars. It refuses, and says why,
+the jar to go before it starts the tab again, with or without jars. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
 token for it, and where nothing can tell whether it runs. With `[pane] jars = false`, `spyc -r`
-leaves a tab whose jar still runs `[detached]` rather than start it a second time.
+leaves a tab whose jar still runs `[detached]` rather than start it a second time. When a cleaner
+of `$TMPDIR` has removed a running jar's socket file, the jar puts it back within a minute: `^a R`
+waits for it, saying so on the tab's screen, and gives up after a little over a minute without
+starting anything.
+
+A live tab whose jar answers nothing for a few seconds (stopped, or starved) reads
+`[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab
+is live again with nothing typed.
 
 An agent in a jarred tab keeps spyc's tools when its spyc goes: after `spyc -r` takes the tab
 back, its next tool call reaches the new spyc, and a call made while no spyc has it waits for
@@ -378,7 +391,13 @@ why, and the rest stay on the build they run.
 
 `spyc --jars` lists your jars: each tab's label, whether it's a pane, a task or a `!` capture, its
 agent and project, its program's pid, its jar's pid, the build its jar runs, and whether a spyc
-owns it, with that spyc's pid.
+owns it, with that spyc's pid. A jar that failed keeps a record of why beside its socket
+(`<socket>.log`): `spyc --jars` names it, a tab whose jar failed says where it is, and `:stderr`
+gives the jar's exit. A gone jar's record stays until a tab's note or `spyc --jars` has shown
+it to you, all of it; spyc's next sweep of gone jars then takes it. A line in `:stderr` doesn't
+count, and neither does a showing the record has outgrown. When a tab whose last jar failed
+starts a new one (`^a R`, or `spyc -r` starting it afresh), the old record is set aside as
+`<socket>.<n>.log`, the tab says where, and `spyc --jars` lists it until you've seen it.
 
 spyc trusts a jar only in a directory that is yours alone, closed to everyone else. Where
 another user made the directory first or can write in it, as can happen on Linux with neither

@@ -33,6 +33,33 @@ const BEFORE_JARS: u32 = 2;
 /// recorded. Linux derives it from the boot time, which a clock step moves.
 const START_SLACK_SECS: u64 = 2;
 
+/// Whether a spyc that saved `started` as its start time still runs, given
+/// what can be read of its pid's start now, and nothing else. One that can't
+/// be read isn't this user's spyc: this user can read the start of any live
+/// process of theirs, a stopped one included (`proc_group`'s tests show it
+/// on both platforms), and a spyc writes only this user's manifests.
+const fn running_by(start: crate::proc_group::Start, started: u64) -> bool {
+    use crate::proc_group::Start;
+    match start {
+        Start::Gone | Start::Unreadable => false,
+        Start::At(now) => now.abs_diff(started) <= START_SLACK_SECS,
+    }
+}
+
+/// [`running_by`], given what the lock of the session jar the manifest
+/// names says, when it has one whose lock can be read (#1352): a start that
+/// can't be read is unknown, and a held lock is that session's spyc running.
+const fn running_on(
+    start: crate::proc_group::Start,
+    started: u64,
+    lock: Option<spyc_jar::lock::LockState>,
+) -> bool {
+    match (start, lock) {
+        (crate::proc_group::Start::Unreadable, Some(spyc_jar::lock::LockState::Held)) => true,
+        _ => running_by(start, started),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: u32,
@@ -141,9 +168,7 @@ pub fn another_spyc_runs(pid: Option<u32>, started: Option<u64>) -> bool {
     let (Some(pid), Some(started)) = (pid, started) else {
         return false;
     };
-    pid != std::process::id()
-        && crate::proc_group::started_epoch_secs(pid)
-            .is_some_and(|now| now.abs_diff(started) <= START_SLACK_SECS)
+    pid != std::process::id() && running_by(crate::proc_group::start_of(pid), started)
 }
 
 impl Manifest {
@@ -159,8 +184,36 @@ impl Manifest {
     /// alone isn't proof: a crashed spyc's pid goes to the next process that
     /// asks, so the start time has to match too. This spyc's own file isn't
     /// another's.
+    ///
+    /// A start time that can't be read (#1352) is no time at all. Then the
+    /// lock of the session jar going by this file's name decides: held, that
+    /// session's spyc runs; free, it doesn't. With no such lock to read (a
+    /// plain spyc has none), it is no spyc of this user's: this user can read
+    /// the start of any live process of theirs, a stopped one included.
     pub fn running(&self) -> bool {
-        another_spyc_runs(self.pid, self.process_started)
+        let own = crate::pane::jar::session::own_session();
+        self.running_in(
+            &crate::pane::jar::place::this_users_sessions(),
+            own.as_deref(),
+        )
+    }
+
+    /// [`Self::running`], the session jars in `sessions`, this spyc's own at
+    /// `own`.
+    pub fn running_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
+        use crate::proc_group::Start;
+        let (Some(pid), Some(started)) = (self.pid, self.process_started) else {
+            return false;
+        };
+        if pid == std::process::id() {
+            return false;
+        }
+        let start = crate::proc_group::start_of(pid);
+        let lock = match start {
+            Start::Unreadable => crate::pane::jar::session::lock_named(sessions, &self.name, own),
+            Start::Gone | Start::At(_) => None,
+        };
+        running_on(start, started, lock)
     }
 
     fn from_v1(v1: ManifestV1) -> Self {
@@ -670,6 +723,158 @@ mod tests {
         m.pid = Some(std::process::id());
         m.process_started = crate::proc_group::own_start_secs();
         assert!(!m.running(), "this spyc's own file");
+    }
+
+    /// #1352: an unreadable start time is no running spyc, and a readable
+    /// one is decided by the slack.
+    #[test]
+    fn an_unreadable_start_time_is_no_running_spyc() {
+        use crate::proc_group::Start;
+        assert!(!running_by(Start::Gone, 1_000));
+        assert!(running_by(Start::At(1_001), 1_000));
+        assert!(!running_by(Start::At(1_000 + START_SLACK_SECS + 1), 1_000));
+        assert!(!running_by(Start::Unreadable, 1));
+    }
+
+    /// #1352: a start time that can't be read is unknown, never a time. macOS
+    /// reads launchd's (pid 1) as 0, so a file saying "pid 1, started at 1"
+    /// was judged running by the 2 s slack; launchd is no spyc.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_pid_whose_start_time_cant_be_read_is_not_judged_running_by_it() {
+        use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let launchd = Pid::from_u32(1);
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[launchd]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        assert_eq!(
+            sys.process(launchd).map(sysinfo_crate::Process::start_time),
+            Some(0),
+            "premise: sysinfo can't read launchd's start time, and says 0"
+        );
+        let mut m = parse_manifest(v1()).unwrap();
+        m.pid = Some(1);
+        m.process_started = Some(1);
+        assert!(
+            !m.running(),
+            "an unreadable start time (0) was compared as a time: launchd taken for a running spyc"
+        );
+    }
+
+    /// #1352's done-when: a start time that can't be read is unknown, and the
+    /// lock of the session jar the manifest names decides: held, its spyc
+    /// runs; free, it doesn't. With no lock to read, a pid whose start this
+    /// user can't read is no spyc of theirs. A start that reads is decided by
+    /// it, whatever a lock says.
+    #[test]
+    fn an_unreadable_start_time_is_decided_by_the_session_jars_lock() {
+        use crate::proc_group::Start;
+        use spyc_jar::lock::LockState;
+        assert!(running_on(Start::Unreadable, 1, Some(LockState::Held)));
+        assert!(!running_on(Start::Unreadable, 1, Some(LockState::Free)));
+        assert!(!running_on(Start::Unreadable, 1, Some(LockState::Unknown)));
+        assert!(!running_on(Start::Unreadable, 1, None));
+        assert!(!running_on(Start::Gone, 1, Some(LockState::Held)));
+        assert!(running_on(Start::At(1), 1, Some(LockState::Free)));
+        assert!(!running_on(
+            Start::At(1 + START_SLACK_SECS + 1),
+            1,
+            Some(LockState::Held)
+        ));
+    }
+
+    /// #1352's done-when, end to end on macOS, where launchd's start (pid 1)
+    /// can't be read: a session saved as launchd's pid runs while a session
+    /// jar going by its name holds its lock, unless that jar is this spyc's
+    /// own, and doesn't once the jar has gone.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_unreadable_start_time_runs_while_its_session_jar_holds_its_lock() {
+        use crate::pane::pty_host::{PtyHost, PtySpec};
+        use std::time::Duration;
+        let dir = crate::pane::jar::test_dir::TestDir::new("jms");
+        let binary = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc-jar"))
+            .find(|j| j.is_file())
+            .expect("a built spyc-jar: make test builds it");
+        let place = crate::pane::jar::Place {
+            binary: crate::pane::jar::warmed(binary),
+            dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+            tokens: dir.path().join("tokens"),
+            hold: crate::pane::jar::place::HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        let host = PtyHost::spawn(PtySpec {
+            project_env: &[],
+            command: "exec cat",
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: Some(crate::pane::jar::Spec {
+                place,
+                name: "session".into(),
+                adopt: None,
+                retake: false,
+                replay_from: None,
+                exit_linger: None,
+                watch: None,
+            }),
+            record: None,
+        })
+        .unwrap();
+        let socket = host.jar_socket().unwrap().to_path_buf();
+        std::fs::write(socket.with_extension("name"), "ANISE\n").unwrap();
+        let sessions = socket.parent().unwrap().to_path_buf();
+        let mut m = parse_manifest(v1()).unwrap();
+        m.name = "ANISE".into();
+        m.pid = Some(1);
+        m.process_started = Some(1);
+        assert_eq!(
+            crate::proc_group::start_of(1),
+            crate::proc_group::Start::Unreadable,
+            "premise: launchd's start can't be read"
+        );
+        assert!(
+            m.running_in(&sessions, None),
+            "a session jar going by its name holds its lock"
+        );
+        assert!(
+            !m.running_in(&sessions, Some(&socket)),
+            "this spyc's own session jar says nothing of the pid saved"
+        );
+        let pid = |key: &str| {
+            spyc_jar::client::describe(&socket)
+                .ok()?
+                .into_iter()
+                .find(|(k, _)| k == key)?
+                .1
+                .parse::<i32>()
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+        };
+        let (jar, program) = (pid("pid").unwrap(), pid("program_pid").unwrap());
+        host.sever_jar();
+        std::mem::forget(host);
+        let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
+        let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
+        crate::patience::until(
+            "premise: the session jar to go",
+            Duration::from_millis(50),
+            || spyc_jar::lock::state(&socket) != spyc_jar::lock::LockState::Held,
+        );
+        assert!(!m.running_in(&sessions, None), "its session jar has gone");
     }
 
     /// H1: every manifest spyc writes is this version, which 2.4.0 skips:

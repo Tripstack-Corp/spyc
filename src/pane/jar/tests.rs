@@ -12,10 +12,10 @@ const WAIT: Duration = Duration::from_secs(5);
 /// A test's program is ended in order before the test does: a dropped
 /// pane's kill may not reach its jar before the test process exits, and a
 /// pane's jar waits for an owner for ever.
-const END: Duration = Duration::from_millis(500);
+pub(super) const END: Duration = Duration::from_millis(500);
 
 /// A directory under `/tmp` whose jars end with it.
-fn short_dir() -> test_dir::TestDir {
+pub(super) fn short_dir() -> test_dir::TestDir {
     test_dir::TestDir::new("jt")
 }
 
@@ -25,7 +25,7 @@ fn token_of(place: &Place, socket: &Path) -> PathBuf {
 }
 
 /// A place in `dir`, starting `binary`.
-fn place_in(dir: &Path, binary: PathBuf) -> Place {
+pub(super) fn place_in(dir: &Path, binary: PathBuf) -> Place {
     Place {
         binary,
         dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
@@ -37,7 +37,7 @@ fn place_in(dir: &Path, binary: PathBuf) -> Place {
 
 /// A jar that speaks the protocol and does nothing else: it welcomes one
 /// owner, then hands the test each frame it receives, and a way to send.
-struct FakeJar {
+pub(super) struct FakeJar {
     frames: mpsc::Receiver<Msg>,
     to_owner: UnixStream,
     /// Listening, so the jar counts as running.
@@ -48,7 +48,7 @@ struct FakeJar {
 
 impl FakeJar {
     /// The next frame that isn't a ping.
-    fn next(&self) -> Msg {
+    pub(super) fn next(&self) -> Msg {
         let until = Instant::now() + WAIT;
         loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -60,7 +60,7 @@ impl FakeJar {
         }
     }
 
-    fn send(&mut self, msg: &Msg) {
+    pub(super) fn send(&mut self, msg: &Msg) {
         proto::write_msg(&mut self.to_owner, msg).unwrap();
     }
 
@@ -81,6 +81,12 @@ impl FakeJar {
 
 /// A host whose program runs in a fake jar that names `pid` as its program.
 fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
+    host_in_fake_jar_gated(pid, ReplayGate::open())
+}
+
+/// [`host_in_fake_jar`], its terminal's replies held back by `gate` as an
+/// adoption's are.
+pub(super) fn host_in_fake_jar_gated(pid: u32, gate: ReplayGate) -> (FakeJar, PtyHost) {
     let dir = short_dir();
     let socket = dir.path().join("fake.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -120,7 +126,7 @@ fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
         pid: child_pid,
         replay: 0,
         offsets: offsets::Offsets::new(0),
-        gate: ReplayGate::open(),
+        gate,
     };
     let jarred = connect(client, fresh, &socket, (24, 80), Duration::from_secs(2)).unwrap();
     let host = PtyHost::around_jar(jarred, (24, 80)).unwrap();
@@ -155,7 +161,7 @@ fn read_bytes(host: &PtyHost, n: usize) -> Vec<u8> {
 }
 
 /// What the host hands its consumer, until it holds `needle`.
-fn read_until(host: &PtyHost, needle: &str) -> String {
+pub(super) fn read_until(host: &PtyHost, needle: &str) -> String {
     let rx = host.event_rx.as_ref().unwrap();
     let mut got = Vec::new();
     while !String::from_utf8_lossy(&got).contains(needle) {
@@ -609,12 +615,12 @@ fn a_binary_snapshot_carries_the_build_that_made_it() {
 }
 
 /// The `spyc-jar` this build made ([`test_dir::built_jar`]).
-fn built_jar() -> PathBuf {
+pub(super) fn built_jar() -> PathBuf {
     test_dir::built_jar()
 }
 
 /// A tab's program on a PTY of the real jar's, as `PtyHost` spawns it.
-fn spawn_in(place: &Place, command: &str, cwd: &Path) -> anyhow::Result<PtyHost> {
+pub(super) fn spawn_in(place: &Place, command: &str, cwd: &Path) -> anyhow::Result<PtyHost> {
     spawn_named(place, "0123456789abcdef", command, cwd)
 }
 
@@ -637,6 +643,7 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
             name: name.into(),
             adopt: None,
             retake: false,
+            replay_from: None,
             exit_linger: None,
             watch: None,
         }),
@@ -1055,6 +1062,7 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
                 name: "0123456789abcdef".into(),
                 adopt: None,
                 retake: false,
+                replay_from: None,
                 exit_linger: None,
                 watch: None,
             }),
@@ -1139,20 +1147,34 @@ fn an_adoption_starts_from_the_newest_snapshot_this_build_can_use() {
     assert_eq!(pick(&[], 200), None);
 }
 
-/// R15a: while a replayed tail is in the parser, its queries go unanswered;
-/// a grace after it's handed over, answers flow again.
+/// R15a: answers to a replayed tail's queries go nowhere, decided by how far
+/// the parser has read (C7): bytes up to the jar's head at the takeover are
+/// replay; the first answer past it opens the gate for good. Nothing to
+/// replay, it is open from the start.
 #[test]
 fn replies_wait_until_the_replayed_tail_is_parsed() {
     let gate = link::ReplayGate::until(100);
-    assert!(!gate.is_open());
-    gate.handed_over(50);
-    std::thread::sleep(Duration::from_millis(600));
-    assert!(!gate.is_open(), "half the tail");
-    gate.handed_over(100);
-    assert!(!gate.is_open(), "the parser may still hold its queries");
-    std::thread::sleep(Duration::from_millis(600));
-    assert!(gate.is_open());
-    assert!(link::ReplayGate::open().is_open(), "nothing to replay");
+    assert!(!gate.passes(50), "half the tail");
+    assert!(!gate.passes(100), "the whole tail, and nothing after it");
+    assert!(gate.passes(101), "a byte past the tail");
+    assert!(gate.passes(100), "open for good once past it");
+    assert!(link::ReplayGate::open().passes(0), "nothing to replay");
+    assert_eq!(
+        gate.cut_in(90, 110),
+        10,
+        "a frame across the head splits at it"
+    );
+    assert_eq!(
+        gate.cut_in(100, 110),
+        0,
+        "a frame from the head is all live"
+    );
+    assert_eq!(
+        gate.cut_in(80, 100),
+        0,
+        "a frame up to the head is all replay"
+    );
+    assert_eq!(link::ReplayGate::open().cut_in(0, 10), 0);
 }
 
 const TAB: &str = "fedcba9876543210";
@@ -1174,6 +1196,7 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
                 name: TAB.into(),
                 adopt,
                 retake: false,
+                replay_from: None,
                 exit_linger: None,
                 watch: None,
             }),
@@ -2045,164 +2068,6 @@ fn tabs_made_together_have_sockets_of_their_own() {
         .map(|_| place.socket(&crate::pane::tabs::TabInfo::new("zsh", "/").id))
         .collect();
     assert_eq!(sockets.len(), 1000, "tabs made together shared a socket");
-}
-
-/// SPYC-TRAP `jar-outwait`: every time constant in spyc's jar code is either
-/// a wait asserted to outlast a parked jar, or here with the reason it may
-/// be shorter. A new one fails this until it is one or the other.
-#[test]
-fn every_wait_on_a_jar_outlasts_it_or_says_why_not() {
-    const OUTWAITS: [&str; 5] = [
-        "ADOPT_WAIT",
-        "END_HELD_WAIT",
-        "LINK_WAIT",
-        "TAKEOVER_WAIT",
-        "WRITE_STALL",
-    ];
-    const SHORTER: [(&str, &str); 26] = [
-        (
-            "LET_GO_POLL",
-            "how often a retake asks a jar whether it let a connection go, not a wait",
-        ),
-        (
-            "LET_GO_RESTORING",
-            "a restore's wait for a connection of this spyc's to go, past the jar's \
-             deadline for a silent owner: running out leaves the tab detached, nothing \
-             started, and a parked jar, silent, is asked again",
-        ),
-        (
-            "SHUTDOWN_WAIT",
-            "a session's spyc quitting, not a wait on a jar: running out says it hasn't ended, \
-             and nothing is lost",
-        ),
-        (
-            "SHUTDOWN_POLL",
-            "how often `spyc shutdown` looks for the session's spyc to end, not a wait",
-        ),
-        (
-            "NO_REPAINT_DUE",
-            "a link's reader's idle wait: it wakes on a frame, and the connection's deadline ends it",
-        ),
-        (
-            "ENDING_POLL",
-            "how often a restart looks for the last jar to end, not a wait",
-        ),
-        (
-            "ANSWER_TRY",
-            "each try to reach a starting jar, within the start's hold, not a wait",
-        ),
-        (
-            "DISCARD_POLL",
-            "how often a discard looks for the program's exit, not a wait",
-        ),
-        (
-            "BUILD_INFO_POLL",
-            "how often a store binary's `build-info` is looked at, not a wait",
-        ),
-        (
-            "WATCH_IDLE",
-            "the own-jar watcher's wait between frames: the jar holds no deadline over a program",
-        ),
-        (
-            "UPGRADE_WAIT",
-            "a session's spyc restarting, not a wait on a jar: running out attaches anyway",
-        ),
-        (
-            "START_POLL",
-            "how often a handover looks for its session jar, not a wait",
-        ),
-        (
-            "TAKEOVER_POLL",
-            "how often a takeover looks at the jar, not a wait",
-        ),
-        (
-            "DISCARD_WAIT",
-            "a discard's wait on a jar no spyc owns, which no upgrade parks: running \
-             out fails the discard, the jar left running, nothing lost",
-        ),
-        (
-            "HANGUP_GRACE",
-            "how long a discarded program has to end on a hangup: not a wait on the jar",
-        ),
-        (
-            "PING_EVERY",
-            "how often spyc speaks: asserted inside the jar's deadline",
-        ),
-        (
-            "HOLD",
-            "the jar's own hold, which spyc's answer waits out (decision M)",
-        ),
-        (
-            "ENDING_WAIT",
-            "a restart's wait for the last jar to end: running out fails the start, \
-             `[not started]`, nothing lost, and `^a R` tries again",
-        ),
-        (
-            "EXIT_WAIT",
-            "shutdown's wait for an exit report: running out leaves the jar to end \
-             its program alone, and quitting doesn't hang",
-        ),
-        ("REPLY_GRACE", "the engine's parser, not a wait on a jar"),
-        (
-            "REPAINT_HOLD",
-            "how long a repaint holds a size a row off, not a wait on a jar",
-        ),
-        ("QUIET", "when a snapshot is taken, not a wait"),
-        ("WHILE_FLOWING", "when a snapshot is taken, not a wait"),
-        ("UNTOUCHED", "the store's sweep age, not a wait"),
-        (
-            "SWEEP_AFTER",
-            "how young a socket is left unjudged; its lock judges it, not a wait",
-        ),
-        (
-            "BUILD_INFO_WAIT",
-            "a store binary's `build-info`, not a jar",
-        ),
-    ];
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pane/jar");
-    let mut found = std::collections::BTreeSet::new();
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
-        // `fake.rs` is a test-only module: a jar for tests, never waited on by spyc.
-        if path.extension().is_none_or(|x| x != "rs")
-            || path.ends_with("tests.rs")
-            || path.ends_with("fake.rs")
-        {
-            continue;
-        }
-        let src = crate::guard_support::production_half(&std::fs::read_to_string(&path).unwrap());
-        for line in src.lines() {
-            let Some((head, rest)) = line.split_once(": ") else {
-                continue;
-            };
-            if let Some(name) = head.trim_start().split("const ").nth(1)
-                && rest.contains("Duration =")
-            {
-                found.insert(name.to_string());
-            }
-        }
-    }
-    assert!(
-        found.contains("WRITE_STALL"),
-        "premise: the scan finds waits"
-    );
-    let listed: std::collections::BTreeSet<String> = OUTWAITS
-        .iter()
-        .copied()
-        .chain(SHORTER.iter().map(|(n, _)| *n))
-        .map(String::from)
-        .collect();
-    assert_eq!(
-        found, listed,
-        "a time constant in src/pane/jar outlasts a parked jar, or says why it needn't"
-    );
-    let asserted = std::fs::read_to_string(dir.join("mod.rs")).unwrap();
-    for name in OUTWAITS {
-        assert!(
-            asserted.contains(&format!("assert!(outwaits_a_parked_jar({name}))")),
-            "{name} is asserted to outlast a parked jar"
-        );
-    }
 }
 
 /// Review finding B1: no thread in the `spyc-jar` crate is started so that

@@ -51,19 +51,31 @@ mod take;
 mod tokens;
 
 #[cfg(test)]
+mod build_info_tests;
+#[cfg(test)]
 mod exit_tests;
 #[cfg(test)]
 pub mod fake;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod input_tests;
+#[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
+mod record_tests;
+#[cfg(test)]
+mod reply_tests;
+#[cfg(test)]
 mod start_tests;
+#[cfg(test)]
+mod store_tests;
 #[cfg(test)]
 pub mod test_dir;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wait_guard_tests;
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
@@ -199,6 +211,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         name: tab.to_string(),
         adopt: None,
         retake: false,
+        replay_from: None,
         exit_linger: None,
         watch: None,
     };
@@ -221,6 +234,10 @@ pub struct Spec {
     /// A live tab's whose jar ended its lease: its jar is taken back, or the
     /// tab ends, its program never started afresh.
     pub retake: bool,
+    /// A lapsed capture's or task's (C6): the jar offset its host had read
+    /// to, from which the replay starts rather than at the jar's oldest
+    /// byte, so what it already shows isn't shown twice.
+    pub replay_from: Option<u64>,
     /// How long the jar keeps its program's output and exit for an owner
     /// that isn't there (`spyc_jar::cli::Start::exit_linger`).
     pub exit_linger: Option<Duration>,
@@ -243,6 +260,14 @@ impl Spec {
     pub fn retaking(mut self, socket: PathBuf) -> Self {
         self.adopt = Some(socket);
         self.retake = true;
+        self
+    }
+
+    /// This spec for a lapsed capture or task whose host had read its jar's
+    /// output up to `offset` (C6).
+    #[must_use]
+    pub const fn replaying_from(mut self, offset: Option<u64>) -> Self {
+        self.replay_from = offset;
         self
     }
 
@@ -415,6 +440,38 @@ impl Signals {
         self.0.signal(signal)
     }
 
+    /// The jar offset just past the last byte this connection handed over.
+    pub fn reached(&self) -> u64 {
+        self.0
+            .offsets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reached()
+    }
+
+    /// Whether the jar has answered nothing for a while after a ping (C3).
+    pub fn silent(&self) -> bool {
+        self.0.silent.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Whether [`Self::silent`] changed since last asked.
+    pub fn take_silence_change(&self) -> bool {
+        self.0
+            .silence_changed
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// What the jar refused of this connection since last asked (C4).
+    pub fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Have `wake` called whenever the jar refuses something, so its note
+    /// is said without waiting for other news of the tab.
+    pub fn notify(&self, wake: crate::pane::PaneWake) {
+        *self.0.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    }
+
     /// End the connection now, as a crash would, signalling nothing: what is
     /// still queued is never written, and the jar sees it close at once.
     #[track_caller]
@@ -475,6 +532,11 @@ const ADOPT_WAIT: Duration = Duration::from_secs(20);
 /// the jar with it: past the longest the jar answers nothing. Running out
 /// starts nothing.
 const END_HELD_WAIT: Duration = ADOPT_WAIT;
+/// How long a restart waits in all when its tab's jar runs but its socket
+/// has gone: the jar binds it again at its next socket check, at most a
+/// minute off, and then has a restart's usual wait. Running out starts
+/// nothing.
+const REBIND_WAIT: Duration = spyc_jar::jar::SOCKET_CHECK.saturating_add(END_HELD_WAIT);
 /// An owner with nothing to send pings this often, inside the jar's deadline.
 const PING_EVERY: Duration = Duration::from_secs(2);
 /// A jar whose socket takes no bytes for this long has stopped, and its
@@ -493,6 +555,7 @@ const fn outwaits_a_parked_jar(wait: Duration) -> bool {
 const _: () = {
     assert!(outwaits_a_parked_jar(ADOPT_WAIT));
     assert!(outwaits_a_parked_jar(END_HELD_WAIT));
+    assert!(outwaits_a_parked_jar(REBIND_WAIT));
     assert!(outwaits_a_parked_jar(WRITE_STALL));
     assert!(outwaits_a_parked_jar(LINK_WAIT));
     assert!(outwaits_a_parked_jar(TAKEOVER_WAIT));
@@ -541,6 +604,7 @@ pub fn spawn(
         }
         SocketState::Missing => {}
     }
+    set_last_record_aside(&socket, spec.watch.as_ref());
     if let Some(entry) = place.binary.parent()
         && spyc_jar::store::store_of(&place.binary).is_some()
     {
@@ -601,10 +665,7 @@ pub fn spawn(
             return Err(e);
         }
     };
-    // Reaped here while spyc runs; once spyc is gone, by whoever inherits it.
-    std::thread::spawn(move || {
-        let _ = jar.wait();
-    });
+    reap(jar, socket.clone());
     let Msg::Welcome {
         child_pid, base, ..
     } = welcome
@@ -618,6 +679,39 @@ pub fn spawn(
         gate: ReplayGate::open(),
     };
     connect(client, from, &socket, (rows, cols), place.repaint_hold)
+}
+
+/// Set aside the record the last jar at `socket` left when it failed
+/// (#1427), apart from the new jar's, which its good end removes, and say
+/// where on the starting tab's screen.
+fn set_last_record_aside(socket: &Path, watch: Option<&Watch>) {
+    if let Some(aside) = place::set_record_aside(socket)
+        && let Some(w) = watch
+    {
+        w.say(&format!(
+            "This tab's last jar failed; its record is now {}.",
+            aside.display()
+        ));
+    }
+}
+
+/// Reap the jar at `socket` while spyc runs (once spyc is gone, whoever
+/// inherits it does), saying on `:stderr` a jar that ended other than well,
+/// with its record (#1427). That line doesn't count as the record shown: the
+/// user may never open `:stderr`, so the record stays until a tab's note or
+/// `spyc --jars` names it.
+fn reap(mut jar: std::process::Child, socket: PathBuf) {
+    std::thread::spawn(move || {
+        if let Ok(status) = jar.wait()
+            && !status.success()
+        {
+            eprintln!(
+                "spyc: the jar at {} ended: {status}; its record: {} (spyc --jars lists it)",
+                socket.display(),
+                spyc_jar::record::path(&socket).display()
+            );
+        }
+    });
 }
 
 /// R17b and R12c: the snapshot an adoption starts from. The newest this
@@ -675,6 +769,25 @@ fn jar_name(command: &str, shell: &str) -> String {
     }
 }
 
+/// A new jar that didn't welcome spyc within its hold (C11): spyc ends it,
+/// and with it any program it had started, so its tab reads `[jar lost]`,
+/// never that nothing was started.
+#[derive(Debug)]
+pub struct Unwelcomed(pub Duration);
+
+impl std::fmt::Display for Unwelcomed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the tab's jar didn't welcome spyc within {} s, so spyc ended it, and any program it \
+             had started",
+            self.0.as_secs()
+        )
+    }
+}
+
+impl std::error::Error for Unwelcomed {}
+
 /// The new jar's welcome, or why there is none: it ended first, or didn't
 /// answer within `wait`, the time it holds its program.
 fn answer(
@@ -702,6 +815,12 @@ fn answer(
                     return Err(e.context(format!("start a jar at {}", socket.display())));
                 }
                 if Instant::now() >= until {
+                    // A jar that holds its socket may have taken a hello and
+                    // started its program (C11); one that never did started
+                    // nothing.
+                    if socket_state(socket) == SocketState::Live {
+                        return Err(e.context(Unwelcomed(wait)));
+                    }
                     return Err(e.context(format!(
                         "the tab's jar didn't answer within {} s",
                         wait.as_secs()
@@ -748,6 +867,10 @@ fn connect(
         told: Mutex::new(Vec::new()),
         upgrade: Mutex::new(None),
         upgrade_answered: Condvar::new(),
+        notes: Mutex::new(Vec::new()),
+        notice: Mutex::new(None),
+        silent: std::sync::atomic::AtomicBool::new(false),
+        silence_changed: std::sync::atomic::AtomicBool::new(false),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

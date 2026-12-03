@@ -31,8 +31,8 @@ use spyc_jar::proto::{JarSignal, Msg, Role, reason};
 use super::link::{self, Watch};
 use super::place::{SocketState, socket_state};
 use super::{
-    ADOPT_WAIT, Adoption, END_HELD_WAIT, ENDING_POLL, Jarred, Place, ReplayGate, Resume, Spec,
-    choose, connect, held, offsets, snapshots, tokens,
+    ADOPT_WAIT, Adoption, END_HELD_WAIT, ENDING_POLL, Jarred, Place, REBIND_WAIT, ReplayGate,
+    Resume, Spec, choose, connect, held, offsets, snapshots, tokens,
 };
 
 /// How often a wait for a jar to let a connection of this spyc's go asks it.
@@ -206,7 +206,7 @@ enum Try {
     Silent(String),
 }
 
-fn try_once(place: &Place, socket: &Path, size: (u16, u16)) -> Try {
+fn try_once(place: &Place, socket: &Path, size: (u16, u16), from: Option<u64>) -> Try {
     // A socket file gone a moment (its jar binds it again) is a silence; a
     // directory or a socket the ownership check refuses is evidence.
     if let Err(e) = super::place::trusted_now(socket) {
@@ -225,7 +225,7 @@ fn try_once(place: &Place, socket: &Path, size: (u16, u16)) -> Try {
             };
         }
     };
-    match take(client, welcome, place, socket, size) {
+    match take(client, welcome, place, socket, size, from) {
         Ok(jarred) => Try::Taken(jarred),
         Err(e) => Try::Silent(format!("{e:#}")),
     }
@@ -248,11 +248,19 @@ pub(super) fn back(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Resu
             said = line;
         }
     };
+    // When the jar was last asked: every arm that asks it again does so no
+    // sooner than a `LET_GO_POLL` after (#1399), so a jar that keeps naming
+    // no owner, or one it gives no pid for, is never asked in a tight loop.
+    let mut asked: Option<Instant> = None;
     loop {
+        if let Some(at) = asked {
+            std::thread::sleep(LET_GO_POLL.saturating_sub(at.elapsed()));
+        }
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),
             "the tab closed while its jar was taken back"
         );
+        asked = Some(Instant::now());
         match socket_state(socket) {
             SocketState::Stale | SocketState::Missing => return Ok(None),
             SocketState::Unknown => {
@@ -260,7 +268,7 @@ pub(super) fn back(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Resu
             }
             SocketState::Live => {}
         }
-        match try_once(&spec.place, socket, size) {
+        match try_once(&spec.place, socket, size, spec.replay_from) {
             Try::Taken(jarred) => return Ok(Some(jarred)),
             Try::NoToken => return Ok(Some(link::detached(socket, &no_token(socket), size))),
             Try::Untrusted(why) => {
@@ -406,13 +414,15 @@ pub fn owned_elsewhere_now(socket: &Path, wait: Duration) -> Option<OtherSpyc> {
 }
 
 /// A jar that welcomed this spyc as its owner, taken: its snapshot chosen
-/// and its replay asked for.
+/// and its replay asked for, or, for a lapsed capture or task (C6), its
+/// replay asked for from `replay_from`, where its host had read to.
 fn take(
     mut client: Client,
     welcome: Msg,
     place: &Place,
     socket: &Path,
     (rows, cols): (u16, u16),
+    replay_from: Option<u64>,
 ) -> anyhow::Result<Jarred> {
     let Msg::Welcome {
         child_pid,
@@ -438,11 +448,17 @@ fn take(
     let snapshot = choose(&fetched, head, |blob| {
         snapshots::unstamp(blob).is_some_and(crate::pane::engine_ghostty::snapshot_decodes)
     })
-    .cloned();
-    // What the pane holds reaches the snapshot's offset; the jar holds bytes
-    // from `base`. Past a gap the first byte handed over follows a cut.
-    let from = snapshot.as_ref().map_or(base, |s| s.offset);
-    let offsets = if snapshot.is_none() && base > 0 {
+    .cloned()
+    .filter(|_| replay_from.is_none());
+    // What the pane holds reaches the snapshot's offset, or for a lapsed
+    // host where it had read to; the jar holds bytes from `base`. Past a
+    // gap the first byte handed over follows a cut.
+    let from = replay_from.unwrap_or_else(|| snapshot.as_ref().map_or(base, |s| s.offset));
+    let cut = match replay_from {
+        Some(at) => at < base,
+        None => snapshot.is_none() && base > 0,
+    };
+    let offsets = if cut {
         offsets::Offsets::after_cut(base)
     } else {
         offsets::Offsets::new(from)
@@ -472,9 +488,12 @@ fn take(
 /// End the program the jar at `socket` holds, through the jar, and see the
 /// jar go: what a restart of its tab does before it starts anything (C2).
 /// A jar another spyc owns is never ended from here ([`OwnedElsewhere`]);
-/// one this spyc can't end in time leaves the restart undone.
+/// one this spyc can't end in time leaves the restart undone. A jar whose
+/// socket has gone is waited for until it binds it again (#1638).
 pub fn end_held(place: &Place, socket: &Path, watch: Option<&Watch>) -> anyhow::Result<()> {
-    let until = Instant::now() + END_HELD_WAIT;
+    let start = Instant::now();
+    let mut until = start + END_HELD_WAIT;
+    let mut said_rebind = false;
     if let Some(w) = watch {
         w.say("Ending its program in its jar first…");
     }
@@ -493,6 +512,26 @@ pub fn end_held(place: &Place, socket: &Path, watch: Option<&Watch>) -> anyhow::
             std::thread::sleep(LET_GO_POLL);
             continue;
         };
+        // Nothing answers at a jar's path until its next socket check puts
+        // the socket back: the wait runs on from now, within `REBIND_WAIT`.
+        if socket.symlink_metadata().is_err() {
+            until = until
+                .max(Instant::now() + END_HELD_WAIT)
+                .min(start + REBIND_WAIT);
+            anyhow::ensure!(
+                Instant::now() < until,
+                "its jar at {} still runs, but its socket has gone and the jar didn't put it \
+                 back; nothing was started",
+                socket.display()
+            );
+            if let Some(w) = watch.filter(|_| !said_rebind) {
+                w.say("Its jar's socket has gone: waiting for the jar to put it back…");
+                said_rebind = true;
+            }
+            std::thread::sleep(LET_GO_POLL);
+            continue;
+        }
+        let left = until.saturating_duration_since(Instant::now());
         anyhow::ensure!(
             !left.is_zero(),
             "its program still runs in its jar at {}, so nothing was started",
@@ -505,6 +544,9 @@ pub fn end_held(place: &Place, socket: &Path, watch: Option<&Watch>) -> anyhow::
                     Some(Holder::Other(pid)) => return Err(OwnedElsewhere(pid).into()),
                     _ => std::thread::sleep(LET_GO_POLL),
                 },
+                // The jar went, or lost its socket, while this connected: the
+                // loop's head tells which.
+                _ if held(Some(socket)).is_none() || socket.symlink_metadata().is_err() => {}
                 _ => {
                     return Err(e.context(format!(
                         "end the program in the jar at {}; nothing was started",

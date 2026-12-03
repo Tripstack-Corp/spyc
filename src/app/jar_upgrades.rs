@@ -3,7 +3,7 @@
 //! (R33: same PID, program and connections). Once startup has settled and the
 //! jar store has this build's entry, the loop looks at one tab at a time, on a
 //! worker: a jar on this build already is left alone, any other is asked to
-//! upgrade, then asked again what it runs, which must be this build.
+//! upgrade, and its `upgraded` answer must name this build.
 //!
 //! Never a jar mid-turn (its tab working, waiting on the user or on its
 //! background work), one still starting, or one another spyc owns (only a tab
@@ -43,6 +43,8 @@ pub(super) struct JarUpgrades {
     busy: HashMap<String, (usize, Instant)>,
     /// Why upgrades stopped this session.
     stopped: Option<String>,
+    /// The store's fallback to the `spyc-jar` beside spyc has been said.
+    store_said: bool,
 }
 
 /// What one tab's look came to.
@@ -95,6 +97,9 @@ impl App {
     /// when only busy jars are left.
     pub(super) fn settle_jar_upgrades(&mut self, now: Instant, ctx: &mut RunCtx) {
         ctx.scheduler.disarm(Deadline::JarUpgradeRetry);
+        if self.say_store_fallback(crate::pane::jar::store::ready().as_ref()) {
+            ctx.draw.mark(3);
+        }
         let ups = &self.runtime.jar_upgrades;
         if ups.stopped.is_some() || ups.in_flight.is_some() || !self.startup_settled_for_jars() {
             return;
@@ -125,6 +130,23 @@ impl App {
                 )
             },
         );
+    }
+
+    /// Say, once a session, that jars start from the `spyc-jar` beside spyc
+    /// because the store's copy couldn't be used, and why (C11): the user
+    /// hears it, not only `:stderr`. Whether it said it now.
+    fn say_store_fallback(&mut self, binary: Option<&Binary>) -> bool {
+        let Some(Binary::Beside(at, why)) = binary else {
+            return false;
+        };
+        if std::mem::replace(&mut self.runtime.jar_upgrades.store_said, true) {
+            return false;
+        }
+        self.state.flash_info(format!(
+            "jars start from {} this session: the store's copy couldn't be used ({why})",
+            at.display()
+        ));
+        true
     }
 
     /// The next tab to look at, with what the worker needs; arms the busy
@@ -223,7 +245,7 @@ impl App {
 }
 
 /// On the worker: what the jar at `socket` runs; when not `build`, its
-/// upgrade to `entry`, confirmed by what it runs after.
+/// upgrade to `entry`, confirmed by the build its `upgraded` frame names.
 fn look(
     signals: &Signals,
     socket: &std::path::Path,
@@ -239,14 +261,18 @@ fn look(
     if runs(socket).as_deref() == Some(build) {
         return Looked::Current;
     }
+    // C9: the jar's `upgraded` frame names the build it resumed as, the
+    // same name its description gives: no second, clocked look.
     match signals.upgrade(entry, UPGRADE_WAIT) {
-        UpgradeAnswer::Upgraded(_) => match runs(socket) {
-            Some(now) if now == build => Looked::Upgraded(now),
-            now => Looked::Short(UpgradeAnswer::Refused(format!(
-                "it resumed as {}, not {build}",
-                now.unwrap_or_else(|| "nothing it would name".into())
-            ))),
-        },
+        UpgradeAnswer::Upgraded(now) if now == build => Looked::Upgraded(now),
+        UpgradeAnswer::Upgraded(now) => Looked::Short(UpgradeAnswer::Refused(format!(
+            "it resumed as {}, not {build}",
+            if now.is_empty() {
+                "nothing it would name"
+            } else {
+                &now
+            }
+        ))),
         other => Looked::Short(other),
     }
 }
@@ -290,6 +316,61 @@ mod tests {
         assert_eq!(choose(&tabs, &ups, Instant::now()), (Some("b"), None));
         ups.settled.insert("b".into());
         assert_eq!(choose(&tabs, &ups, Instant::now()), (None, None));
+    }
+
+    /// C9: an upgrade the jar confirms (its `upgraded` frame names the build
+    /// it resumed as) is an upgrade, however slow the jar is to describe
+    /// itself after: the fake jar never answers a lookup.
+    #[test]
+    fn an_upgrade_the_jar_confirms_is_one_however_slow_its_description() {
+        use spyc_jar::proto::Msg;
+        let (mut jar, host) = crate::pane::jar::fake::host_in_fake_jar(std::process::id());
+        let signals = host.jar_signals().expect("a jarred host");
+        let socket = host.jar_socket().expect("its socket").to_path_buf();
+        let build = "2.5.0-test-0123456789ab".to_string();
+        let looking = {
+            let build = build.clone();
+            std::thread::spawn(move || {
+                look(
+                    &signals,
+                    &socket,
+                    std::path::Path::new("/store/2.5.0-test-0123456789ab/spyc-jar"),
+                    &build,
+                )
+            })
+        };
+        loop {
+            if let Msg::Upgrade { .. } = jar.next() {
+                break;
+            }
+        }
+        jar.send(&Msg::Upgraded {
+            build: build.clone(),
+        });
+        let looked = looking.join().expect("the look ends");
+        assert_eq!(looked, Looked::Upgraded(build));
+        drop(host);
+    }
+
+    /// C11: the store's fallback to the `spyc-jar` beside spyc is said to
+    /// the user, once, with its reason.
+    #[test]
+    fn the_stores_fallback_is_said_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        let beside = Binary::Beside(
+            PathBuf::from("/opt/spyc/spyc-jar"),
+            "/x build-info didn't answer within 60 s; it may be slow to start under load, not broken"
+                .into(),
+        );
+        assert!(!app.say_store_fallback(None));
+        assert!(app.say_store_fallback(Some(&beside)));
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            said.contains("/opt/spyc/spyc-jar") && said.contains("may be slow"),
+            "{said}"
+        );
+        assert!(!app.say_store_fallback(Some(&beside)), "said once");
     }
 
     #[test]

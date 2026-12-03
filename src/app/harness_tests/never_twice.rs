@@ -548,6 +548,77 @@ fn a_restored_tab_whose_jar_lost_its_socket_file_is_not_started_again() {
     });
 }
 
+/// #1638: `^a R` on a tab whose jar still runs but has lost its socket file
+/// (a cleaner removed it), the tab's own link to the jar gone, waits for the
+/// jar to bind its socket again, then ends the program there and starts it
+/// again. A jar binds a removed socket at its next socket check, once a
+/// minute; the jar is held stopped past the restart's 20-second wait, as a
+/// check that far off leaves it.
+#[test]
+fn restarting_a_tab_whose_jar_lost_its_socket_file_waits_for_it_to_come_back() {
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = short_dir();
+    // Once the jar runs again, it binds its socket at its next look at it,
+    // which a debug build takes this often rather than once a minute.
+    let checking = dir.path().join("checking-jar");
+    std::fs::write(
+        &checking,
+        format!(
+            "#!/bin/sh\nSPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
+            built_jar().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&checking, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let jar = Pid::from_raw(jar).unwrap();
+        tabs(&mut app).active().host.sever_jar();
+        eventually("the tab's lease lapsed", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().lease_lapsed()
+        });
+        eventually("the jar let that connection go", || owner_none(&socket));
+        kill_process(jar, Signal::STOP).unwrap();
+        std::fs::remove_file(&socket).unwrap();
+
+        app.restart_active_tab();
+        let asked = restart_asked(&app);
+        if asked {
+            app.handle_key(key('y')).unwrap();
+            eventually("the restart began its wait on the jar", || {
+                app.drain_pane_output();
+                let shown = screen(&mut app);
+                shown.contains("Ending its program") || shown.contains("socket has gone")
+            });
+            // The premise: the jar stays silent past the restart's own
+            // 20-second wait, as a socket check that far off leaves it.
+            std::thread::sleep(Duration::from_secs(25));
+        }
+        kill_process(jar, Signal::CONT).unwrap();
+        assert!(asked, "^a R on a tab whose jar still runs asks first");
+        eventually("the restart started its program again or gave up", || {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            starts(dir.path()).len() == 2 || screen(&mut app).contains("nothing was started")
+        });
+        let shown = screen(&mut app);
+        assert!(
+            !shown.contains("nothing was started"),
+            "the restart gave up while the jar's socket was gone: {shown:?}"
+        );
+        assert!(
+            !alive(first),
+            "its program ran twice: {first} still ran when {:?} started",
+            starts(dir.path())
+        );
+        end(&mut app);
+    });
+}
+
 /// A jarred tab left running in its jar, as a crash leaves it, then restored
 /// by a spyc that runs tabs without jars: its program's pid and the jar's
 /// socket, once the restore has landed one way or the other.

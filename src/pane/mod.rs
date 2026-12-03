@@ -152,6 +152,9 @@ impl Pane {
         let event_rx = host
             .take_event_rx()
             .expect("PtyHost::take_event_rx returned None — already taken");
+        if let Some(jar) = host.jar_signals() {
+            jar.notify(Arc::clone(&wake));
+        }
         let opts = WorkerOpts {
             debug_dump: host.debug_dump,
             sync_timeout: SYNC_TIMEOUT,
@@ -349,6 +352,23 @@ impl Pane {
     /// Whether the tab's jar runs on for another spyc, and nothing runs here.
     pub const fn detached(&self) -> bool {
         !self.starting && self.host.detached()
+    }
+
+    /// Whether the program's jar has answered nothing for a while (C3): its
+    /// tab reads `[not answering]` until the jar's next frame.
+    pub fn not_answering(&self) -> bool {
+        self.host.jar_silent()
+    }
+
+    /// Whether [`Self::not_answering`] changed since last asked.
+    pub fn take_answering_change(&self) -> bool {
+        self.host.take_jar_silence_change()
+    }
+
+    /// What the program's jar refused of what this tab sent, since last asked
+    /// (C4): each a sentence for the user.
+    pub fn take_jar_notes(&self) -> Vec<String> {
+        self.host.take_jar_notes()
     }
 
     /// Whether the program's jar ended this spyc's lease while it ran (decision
@@ -714,6 +734,20 @@ struct WorkerOpts {
     snapshots: Option<jar::Snapshotter>,
 }
 
+/// `replies`, unless they answer a jarred pane's replayed tail, whose
+/// queries were answered before the takeover (R15a, C7).
+fn passed(opts: &WorkerOpts, replies: Vec<u8>) -> Vec<u8> {
+    if opts
+        .snapshots
+        .as_ref()
+        .is_none_or(jar::Snapshotter::replies_pass)
+    {
+        replies
+    } else {
+        Vec::new()
+    }
+}
+
 fn parser_worker(
     guard: RxReturn,
     stop: Arc<AtomicBool>,
@@ -809,6 +843,7 @@ fn parser_worker(
                     parser.clear_poison();
                     (false, Vec::new())
                 });
+                let replies = passed(&opts, replies);
                 // Sent with the lock released, and even while output is held:
                 // a child may wait on the reply before it closes its update.
                 if let (false, Some(writer)) = (replies.is_empty(), &opts.replies)
