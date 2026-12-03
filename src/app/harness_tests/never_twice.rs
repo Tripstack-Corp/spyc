@@ -727,7 +727,6 @@ fn a_live_tabs_restart_whose_token_went_after_the_question_ends_then_starts() {
 /// the restart says it waits for the jar to go; once it goes, the tab starts
 /// again, once.
 #[test]
-#[ignore = "red until a restart waits out its jar's end: train/slice-p-final"]
 fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
     let dir = short_dir();
     let fifo = dir.path().join("files-gone");
@@ -774,6 +773,44 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
         });
         assert!(!alive(first), "its program ran twice");
         end(&mut app);
+    });
+}
+
+/// A live tab's restart confirmed once its jar runs on with neither socket
+/// nor lock file (stopped, its directory emptied, as a logout can leave it)
+/// waits the restart's while for the jar to go, then refuses: it says the
+/// jar can't be reached and starts nothing beside it (the refuter's M1).
+#[test]
+fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let jar = rustix::process::Pid::from_raw(jar).unwrap();
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+        let sockets = socket.parent().unwrap();
+        std::fs::remove_dir_all(sockets).unwrap();
+        std::fs::create_dir(sockets).unwrap();
+        std::fs::set_permissions(sockets, std::fs::Permissions::from_mode(0o700)).unwrap();
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to refuse, its wait run out", || {
+            app.apply_pane_starts();
+            screen(&mut app).contains("can't be reached")
+        });
+        let shown = screen(&mut app);
+        assert!(shown.contains("nothing was started"), "{shown}");
+        app.apply_pane_starts();
+        assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
+        assert!(alive(first), "its program was ended");
+        rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
+        let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
+        if let Some(p) = rustix::process::Pid::from_raw(first) {
+            let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+        }
     });
 }
 

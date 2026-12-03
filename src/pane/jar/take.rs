@@ -537,7 +537,9 @@ fn take(
 /// A jar another spyc owns is never ended from here ([`OwnedElsewhere`]);
 /// one this spyc can't end in time leaves the restart undone. `process`
 /// is that jar as a process, when the tab's record names it: a jar that runs
-/// but can't be reached leaves the restart undone too (R4-1). A jar whose
+/// but can't be reached leaves the restart undone too (R4-1), once its end,
+/// if it is ending (its files go before its process does), has been waited
+/// out. A jar whose
 /// socket has gone is waited for until it binds it again (#1638).
 pub fn end_held(
     place: &Place,
@@ -548,6 +550,7 @@ pub fn end_held(
     let start = Instant::now();
     let mut until = start + END_HELD_WAIT;
     let mut said_rebind = false;
+    let mut said_ending = false;
     if let Some(w) = watch {
         w.say("Ending its program in its jar first…");
     }
@@ -556,11 +559,21 @@ pub fn end_held(
             return Ok(());
         }
         if let Some(jar) = super::unreached(socket, process) {
-            anyhow::bail!(
+            // A jar ending takes its socket and lock file away before its
+            // process exits: that end is waited out, as any jar's is, within
+            // the restart's wait. One that outlasts it can't be reached.
+            anyhow::ensure!(
+                Instant::now() < until,
                 "its jar still runs (pid {}) but can't be reached at {}; nothing was started",
                 jar.pid,
                 socket.display()
             );
+            if let Some(w) = watch.filter(|_| !said_ending) {
+                w.say("Its jar runs without its socket and lock file: waiting for it to go…");
+                said_ending = true;
+            }
+            std::thread::sleep(LET_GO_POLL);
+            continue;
         }
         let left = until.saturating_duration_since(Instant::now());
         let Some(token) = tokens::load(place, socket) else {
