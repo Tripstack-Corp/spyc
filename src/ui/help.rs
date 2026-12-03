@@ -330,7 +330,7 @@ const SECTIONS: &[Section] = &[
             ("^a r", "rename active tab"),
             (
                 "^a R",
-                "restart active tab command in place (confirms if its child is still running)",
+                "restart active tab in place, resuming its agent's conversation (confirms if its child is still running)",
             ),
             (
                 "^a F",

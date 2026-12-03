@@ -137,7 +137,7 @@ file view.
 | `^a 1`..`9` | Switch to tab N |
 | `^a ^a` | Jump to last-active tab |
 | `^a r` | Rename tab |
-| `^a R` | Restart tab in place, keeping its number (confirms first while its child is still running) |
+| `^a R` | Restart tab in place, keeping its number; an agent picks its conversation back up (confirms first while its child is still running) |
 | `^a F` | Fork the tab: claude and codex branch its conversation into a new tab, and a shell tab opens a copy at its cwd (agy and zot can't branch) |
 | `^z` | Suspend / resume the pane's child (💤); a shell tab's `^z` forwards as usual |
 | `^a s` | Send selection paths to pane (relative to the pane's own cwd, else absolute; a directory ends in `/`) |

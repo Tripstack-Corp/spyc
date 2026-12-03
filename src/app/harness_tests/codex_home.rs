@@ -2,9 +2,9 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
-const SID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
+pub(super) const SID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
 
-fn launch(app: &mut App, cwd: &Path, home: &Path) {
+pub(super) fn launch(app: &mut App, cwd: &Path, home: &Path) {
     std::fs::create_dir_all(home).unwrap();
     let command = fake_agent(cwd, "codex").display().to_string();
     assert!(app.open_pane_tab_in_home(&command, cwd, Some(home)));
@@ -17,7 +17,7 @@ fn launch(app: &mut App, cwd: &Path, home: &Path) {
     std::fs::remove_file(cwd.join("codex.argv")).unwrap();
 }
 
-fn rollout(home: &Path, message: &str) {
+pub(super) fn rollout(home: &Path, message: &str) {
     let day = home.join("sessions/2026/10/09");
     std::fs::create_dir_all(&day).unwrap();
     let timestamp = jiff::Timestamp::now().to_string();

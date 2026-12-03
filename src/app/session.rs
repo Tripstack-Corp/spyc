@@ -199,9 +199,96 @@ fn project_row(project: &SavedProject) -> String {
     format!("{}{tab_info}{agent_suffix}", project.anchor().display())
 }
 
+/// `t` as a save records it: its conversation, never one in `claimed`, and the
+/// command a restore rebuilds from. `own_claude_home` is spyc's own, where a
+/// claude tab with none of its own keeps its conversations. `^a R` reads a
+/// tab the same way, so a restart resumes what a restore would.
+pub(super) fn saved_tab(
+    t: &crate::pane::tabs::TabEntry,
+    claimed: &std::collections::HashSet<String>,
+    own_claude_home: Option<&std::path::Path>,
+) -> SavedTab {
+    // A shell tab running an agent is saved as its shell:
+    // restore relaunches the command, and the agent's
+    // conversation isn't the shell's to resume.
+    let profile = t.info.launched_agent();
+    let kind = profile.kind();
+    // Read only for claude, the one agent that files under it.
+    let tab_claude_home = (kind == crate::state::sessions::AgentKind::Claude)
+        .then(|| super::claude_home::lookup_for(t, None).tab_own())
+        .flatten();
+    let claude_home = tab_claude_home.as_deref().or(own_claude_home);
+    let (agent_session_id, agent_session_name) = if kind == t.info.agent().kind() {
+        tab_conversation(t, claimed, claude_home)
+    } else {
+        (None, None)
+    };
+    // The sid lives in agent_session_id; baking
+    // --resume / `resume` into `command` would survive
+    // past a resolver miss and pollute the next restore.
+    // A wrapper's command is never edited (#610).
+    let saved_command = if t.info.wraps_agent() {
+        t.info.command.clone()
+    } else {
+        profile.command_without_resume(&t.info.command)
+    };
+    // A shell reopens where it is now; an agent finds its
+    // conversation by the directory it started in.
+    let cwd = if kind == crate::state::sessions::AgentKind::Other {
+        t.pane
+            .process_id()
+            .and_then(crate::proc_cwd::cwd_for_pid)
+            .unwrap_or_else(|| t.info.cwd.clone())
+    } else {
+        t.info.cwd.clone()
+    };
+    SavedTab {
+        command: saved_command,
+        // Strip any `[exited N]` suffix — that's
+        // runtime display state for a tab whose
+        // child has died, not persistent identity.
+        // Without this, restoring a session that
+        // saw a tab exit at any point shows the
+        // freshly-respawned process tagged with
+        // a stale "exited" suffix.
+        label: crate::pane::tabs::strip_exit_suffix(&t.info.label),
+        cwd,
+        agent_kind: kind,
+        agent_session_id,
+        agent_session_name,
+        codex_home: t.info.codex_home.clone(),
+        codex_home_unresolved: kind == crate::state::sessions::AgentKind::Codex
+            && t.info.codex_home.is_none(),
+        claude_home: tab_claude_home,
+        claim_owner: t.info.claim_owner.clone(),
+        pane_id: t.info.id.clone(),
+        agent_hint: t.info.agent_hint,
+        unopened: false,
+        jar_socket: t.pane.jar_socket().map(std::path::Path::to_path_buf),
+        live: None,
+        jar_process: t.pane.host.jar_facts.process,
+        jar_program: t.pane.host.jar_facts.program,
+    }
+}
+
+/// [`saved_tab`], given none of the conversations `claims` holds for its codex
+/// home, and claiming its own there so no later tab is given it.
+pub(super) fn claimed_saved_tab(
+    t: &crate::pane::tabs::TabEntry,
+    claims: &mut ConversationClaims,
+    own_claude_home: Option<&std::path::Path>,
+) -> SavedTab {
+    let claimed = claims.entry(t.info.codex_home.clone()).or_default();
+    let saved = saved_tab(t, claimed, own_claude_home);
+    if let Some(ref id) = saved.agent_session_id {
+        claimed.insert(id.clone());
+    }
+    saved
+}
+
 /// Conversations already saved for an earlier tab, by the codex home they live
 /// under (see `App::saved_tabs`).
-type ConversationClaims =
+pub(super) type ConversationClaims =
     std::collections::HashMap<Option<std::path::PathBuf>, std::collections::HashSet<String>>;
 
 impl App {
@@ -308,7 +395,7 @@ impl App {
     }
 
     /// Every open project's id, in switcher order.
-    fn open_project_ids(&self) -> Vec<ProjectId> {
+    pub(super) fn open_project_ids(&self) -> Vec<ProjectId> {
         self.state.open_projects().map(|p| p.id).collect()
     }
 
@@ -368,75 +455,7 @@ impl App {
             .map_or_default(|pt| {
                 pt.tabs_mut()
                     .iter_mut()
-                    .map(|t| {
-                        // A shell tab running an agent is saved as its shell:
-                        // restore relaunches the command, and the agent's
-                        // conversation isn't the shell's to resume.
-                        let profile = t.info.launched_agent();
-                        let kind = profile.kind();
-                        let claimed = claims.entry(t.info.codex_home.clone()).or_default();
-                        // Read only for claude, the one agent that files under it.
-                        let tab_claude_home = (kind == crate::state::sessions::AgentKind::Claude)
-                            .then(|| super::claude_home::lookup_for(t, None).tab_own())
-                            .flatten();
-                        let claude_home =
-                            tab_claude_home.clone().or_else(|| own_claude_home.clone());
-                        let (agent_session_id, agent_session_name) =
-                            if kind == t.info.agent().kind() {
-                                tab_conversation(t, claimed, claude_home.as_deref())
-                            } else {
-                                (None, None)
-                            };
-                        if let Some(ref id) = agent_session_id {
-                            claimed.insert(id.clone());
-                        }
-                        // The sid lives in agent_session_id; baking
-                        // --resume / `resume` into `command` would survive
-                        // past a resolver miss and pollute the next restore.
-                        // A wrapper's command is never edited (#610).
-                        let saved_command = if t.info.wraps_agent() {
-                            t.info.command.clone()
-                        } else {
-                            profile.command_without_resume(&t.info.command)
-                        };
-                        // A shell reopens where it is now; an agent finds its
-                        // conversation by the directory it started in.
-                        let cwd = if kind == crate::state::sessions::AgentKind::Other {
-                            t.pane
-                                .process_id()
-                                .and_then(crate::proc_cwd::cwd_for_pid)
-                                .unwrap_or_else(|| t.info.cwd.clone())
-                        } else {
-                            t.info.cwd.clone()
-                        };
-                        SavedTab {
-                            command: saved_command,
-                            // Strip any `[exited N]` suffix — that's
-                            // runtime display state for a tab whose
-                            // child has died, not persistent identity.
-                            // Without this, restoring a session that
-                            // saw a tab exit at any point shows the
-                            // freshly-respawned process tagged with
-                            // a stale "exited" suffix.
-                            label: crate::pane::tabs::strip_exit_suffix(&t.info.label),
-                            cwd,
-                            agent_kind: kind,
-                            agent_session_id,
-                            agent_session_name,
-                            codex_home: t.info.codex_home.clone(),
-                            codex_home_unresolved: kind == crate::state::sessions::AgentKind::Codex
-                                && t.info.codex_home.is_none(),
-                            claude_home: tab_claude_home,
-                            claim_owner: t.info.claim_owner.clone(),
-                            pane_id: t.info.id.clone(),
-                            agent_hint: t.info.agent_hint,
-                            unopened: false,
-                            jar_socket: t.pane.jar_socket().map(std::path::Path::to_path_buf),
-                            live: None,
-                            jar_process: t.pane.host.jar_facts.process,
-                            jar_program: t.pane.host.jar_facts.program,
-                        }
-                    })
+                    .map(|t| claimed_saved_tab(t, claims, own_claude_home.as_deref()))
                     .collect()
             })
     }

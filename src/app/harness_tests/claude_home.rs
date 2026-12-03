@@ -26,7 +26,7 @@ const LAUNCHED: &str = "c1a0de00-0000-4000-8000-0000000000a0";
 /// record for the HUD. With `running`, also Claude's record of the process
 /// running it, started now, which is what `^a v` and the save match a tab to
 /// before its hook names the conversation.
-fn conversation(home: &Path, cwd: &Path, sid: &str, said: &str, running: bool) {
+pub(super) fn conversation(home: &Path, cwd: &Path, sid: &str, said: &str, running: bool) {
     let project = home
         .join("projects")
         .join(crate::state::sessions::project_slug(cwd));
@@ -50,7 +50,7 @@ fn conversation(home: &Path, cwd: &Path, sid: &str, said: &str, running: bool) {
 
 /// Run `body` with every pane shell exporting `CLAUDE_CONFIG_DIR=home` after its
 /// rc, as a profile's rc would; an empty `home` names none.
-fn with_rc_home<T>(dir: &Path, home: &str, body: impl FnOnce() -> T) -> T {
+pub(super) fn with_rc_home<T>(dir: &Path, home: &str, body: impl FnOnce() -> T) -> T {
     use std::os::unix::fs::PermissionsExt;
     let shell = dir.join("rc-shell");
     std::fs::write(
@@ -67,7 +67,7 @@ fn with_rc_home<T>(dir: &Path, home: &str, body: impl FnOnce() -> T) -> T {
 
 /// A test app in `cwd` whose own Claude home, spyc's `CLAUDE_CONFIG_DIR` or
 /// `~/.claude`, is `default`, with `^a v` reading Claude's transcript.
-fn app_with_default(cwd: &Path, default: &Path) -> App {
+pub(super) fn app_with_default(cwd: &Path, default: &Path) -> App {
     let mut app = App::test_app(cwd.to_path_buf());
     let project = app.state.active_project_mut();
     project.config.pane.claude_transcript_scrollback = true;
@@ -77,7 +77,7 @@ fn app_with_default(cwd: &Path, default: &Path) -> App {
 
 /// A Claude tab in `dir`, once its agent has started, so its launch record is
 /// written. Returns its pane id.
-fn claude_tab(app: &mut App, dir: &Path) -> String {
+pub(super) fn claude_tab(app: &mut App, dir: &Path) -> String {
     let command = fake_agent(dir, "claude").display().to_string();
     assert!(app.open_pane_tab_in(&command, dir));
     agent_argv(dir, "claude");
@@ -93,7 +93,7 @@ fn claude_tab(app: &mut App, dir: &Path) -> String {
 
 /// A status hook's `report_status`, sent over the socket protocol as the
 /// reporter sends it and run by the loop's own drain.
-fn hook_reports(app: &mut App, args: serde_json::Value) {
+pub(super) fn hook_reports(app: &mut App, args: serde_json::Value) {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut conn = Conn::open(app.view.project().context_path.clone(), tx);
     let mut ctx = RunCtx::for_test();

@@ -173,6 +173,7 @@ mod pager_stream;
 mod pane_fork;
 mod pane_input;
 mod pane_resize;
+mod pane_restart;
 mod pane_scroll;
 mod pane_starts;
 mod pane_tabs;

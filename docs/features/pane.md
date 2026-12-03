@@ -288,9 +288,15 @@ Multiple tabs, each running an independent pty:
 - **^a R** restart the active tab — respawns the same command in the same
   working directory, **in place**, so the tab keeps its number (and its `^a r`
   rename). Confirms first (`y`/`N`) when the child is still running, for the
-  same reason `^a x` does; an already-exited tab restarts silently. The new
-  child is a new process, so its agent conversation and scrollback start
-  fresh
+  same reason `^a x` does; an already-exited tab restarts silently. An
+  agent's tab comes back in its conversation, the one a session save records
+  for it and `spyc -r` would resume, so `^a R` is also how a running agent
+  picks up an update: claude is handed it with `/resume`, and codex, agy and
+  zot by their own resume. A conversation an earlier tab runs is never taken,
+  except by zot, which picks up its newest in the directory as `spyc -r`
+  does. The tab keeps its scope claims while it resumes. A tab with no
+  conversation yet starts fresh and says so, and a shell running an agent
+  restarts as its shell. Scrollback starts fresh
 - **^a F** fork the active tab — its conversation carries on in a new tab as a
   branch, and the original stays where it was. claude branches with
   `--resume <id> --fork-session` and codex with `codex fork <id>`: a new
