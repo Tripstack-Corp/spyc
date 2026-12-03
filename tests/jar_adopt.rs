@@ -2961,8 +2961,17 @@ fn the_next_spyc_offers_a_jar_no_spyc_owns_and_takes_it_back() {
     let second = Spyc::start(&dirs, &[]);
     left.0.push(second.pid());
     eventually("the offer", || second.shows("no spyc owns"));
-    second.type_keys(b"r");
+    // A key read while the offer's first frame is still going out answers
+    // nothing (`a_pop_up_counts_keys_from_after_its_frame_is_written`), and
+    // the test can't see that frame end: `r` again every 20 looks (about a
+    // second) until the jar changes hands. Once the offer is gone, `r` means
+    // nothing (#1465).
+    let mut looks = 0;
     eventually("the new spyc owns the jar", || {
+        if looks % 20 == 0 {
+            second.type_keys(b"r");
+        }
+        looks += 1;
         described(&socket, "owner_pid") == Some(second.pid().to_string())
     });
     assert!(alive(program), "the program was ended");
