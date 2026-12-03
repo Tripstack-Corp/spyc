@@ -266,6 +266,9 @@ struct Terminal {
     seen: Arc<Mutex<Vec<u8>>>,
     exited: Arc<Mutex<bool>>,
     tx: Sender,
+    /// Each query answered, with the jar offset of the frame it ended in, for
+    /// a failure to say (#1457).
+    answered: Arc<Mutex<Vec<String>>>,
 }
 
 impl Terminal {
@@ -303,20 +306,23 @@ impl Terminal {
         .unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let exited = Arc::new(Mutex::new(false));
+        let answered = Arc::new(Mutex::new(Vec::new()));
         {
             let (seen, exited, tx) = (Arc::clone(&seen), Arc::clone(&exited), tx.clone());
+            let answered = Arc::clone(&answered);
+            let mut carry: Vec<u8> = Vec::new();
             std::thread::spawn(move || {
                 while let Ok(msg) = rx.recv(Duration::from_millis(200)) {
                     match msg {
                         Some(Msg::Output { offset, bytes }) => {
-                            for (query, answer) in answers {
-                                let asked =
-                                    bytes.windows(query.len()).filter(|w| w == query).count();
-                                for _ in 0..asked {
-                                    let _ = tx.send(&Msg::Input {
-                                        bytes: answer.to_vec(),
-                                    });
-                                }
+                            for (query, answer) in asked_in(&mut carry, &bytes, answers) {
+                                let _ = tx.send(&Msg::Input {
+                                    bytes: answer.to_vec(),
+                                });
+                                answered.lock().unwrap().push(format!(
+                                    "{:?} in the frame at {offset}",
+                                    String::from_utf8_lossy(query)
+                                ));
                             }
                             seen.lock().unwrap().extend_from_slice(&bytes);
                             let _ = tx.send(&Msg::Ack {
@@ -332,7 +338,17 @@ impl Terminal {
                 }
             });
         }
-        Self { seen, exited, tx }
+        Self {
+            seen,
+            exited,
+            tx,
+            answered,
+        }
+    }
+
+    /// The queries answered so far, and in which frame.
+    fn answered(&self) -> Vec<String> {
+        self.answered.lock().unwrap().clone()
     }
 
     fn text(&self) -> String {
@@ -363,6 +379,66 @@ impl Terminal {
     fn close(self) {
         self.tx.close();
     }
+}
+
+/// The queries in `bytes`, a terminal's next frame, each with its answer,
+/// in order: one that began in the frame before, whose end `carry` keeps,
+/// is found too, and none is found twice.
+fn asked_in(
+    carry: &mut Vec<u8>,
+    bytes: &[u8],
+    answers: &'static [(&'static [u8], &'static [u8])],
+) -> Vec<(&'static [u8], &'static [u8])> {
+    let longest = answers.iter().map(|(q, _)| q.len()).max().unwrap_or(1);
+    let mut scan = std::mem::take(carry);
+    let new_from = scan.len();
+    scan.extend_from_slice(bytes);
+    let mut found: Vec<(usize, &'static [u8], &'static [u8])> = answers
+        .iter()
+        .flat_map(|&(query, answer)| {
+            scan.windows(query.len())
+                .enumerate()
+                .filter(move |(at, w)| *w == query && at + query.len() > new_from)
+                .map(move |(at, _)| (at, query, answer))
+        })
+        .collect();
+    found.sort_by_key(|(at, _, _)| *at);
+    *carry = scan[scan.len().saturating_sub(longest - 1)..].to_vec();
+    found.into_iter().map(|(_, q, a)| (q, a)).collect()
+}
+
+/// #1457: a query cut across frames is answered once, as one in a single
+/// frame is, and the queries in a frame in the order they came.
+#[test]
+fn a_query_split_across_frames_is_answered_once() {
+    let none: [(&[u8], &[u8]); 0] = [];
+    let mut carry = Vec::new();
+    assert_eq!(asked_in(&mut carry, b"drawn \x1b[?", KITTY), none);
+    assert_eq!(
+        asked_in(&mut carry, b"u\x1b[c more", KITTY),
+        [KITTY[0], KITTY[2]],
+        "the keyboard probe cut in two, then device attributes"
+    );
+    assert_eq!(asked_in(&mut carry, b" nothing", KITTY), none);
+
+    let mut carry = Vec::new();
+    assert_eq!(asked_in(&mut carry, b"x\x1b[c", KITTY), [KITTY[2]]);
+    assert_eq!(
+        asked_in(&mut carry, b"y", KITTY),
+        none,
+        "a query the frame before ended in, answered again"
+    );
+    assert_eq!(
+        asked_in(&mut carry, b"\x1b[c\x1b[?u", KITTY),
+        [KITTY[2], KITTY[0]],
+        "in the order they came"
+    );
+    assert_eq!(asked_in(&mut carry, b"\x1b[16", KITTY), none);
+    assert_eq!(
+        asked_in(&mut carry, b"t", KITTY),
+        [KITTY[1]],
+        "the longest query, cut before its last byte"
+    );
 }
 
 /// Poll until `done` holds; a clock never decides that it won't
@@ -863,7 +939,8 @@ fn each_terminal_that_attaches_to_spycs_own_jar_is_set_up_probed_and_drawn_on() 
     ] {
         assert!(
             drawn.contains(sequence),
-            "{what} not set before the first frame: {drawn:?}"
+            "{what} not set before the first frame: {drawn:?}; queries answered: {:?}",
+            first.answered()
         );
     }
     first.close();
