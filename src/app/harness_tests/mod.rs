@@ -530,6 +530,7 @@ mod history_editor;
 mod jar_captures;
 mod jar_input;
 mod jar_lapse;
+mod jar_lost_restart;
 mod jar_orphans;
 mod jar_signals;
 mod jar_silence;

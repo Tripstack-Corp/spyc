@@ -433,7 +433,7 @@ impl App {
                             unopened: false,
                             jar_socket: t.pane.jar_socket().map(std::path::Path::to_path_buf),
                             live: None,
-                            jar_process: t.pane.host.jar_facts().process,
+                            jar_process: t.pane.host.jar_facts.process,
                         }
                     })
                     .collect()
@@ -569,7 +569,7 @@ impl App {
                 t.info.id.hash(h);
                 // A tab's jar lands after the save its opening made.
                 t.pane.host.jar_socket().hash(h);
-                t.pane.host.jar_facts().process.hash(h);
+                t.pane.host.jar_facts.process.hash(h);
             }
         }
         let project = self.state.active_project();
