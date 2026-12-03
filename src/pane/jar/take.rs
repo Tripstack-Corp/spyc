@@ -207,7 +207,8 @@ enum Try {
 }
 
 /// One ask of the jar at `socket` to be taken, from `from` when given;
-/// `known`, the jar as a process, is asked first if not known yet.
+/// `known`, the jar as a process, is read from the owner connection's peer
+/// if not known yet.
 fn try_once(
     place: &Place,
     socket: &Path,
@@ -223,11 +224,6 @@ fn try_once(
     let Some(token) = tokens::load(place, socket) else {
         return Try::NoToken;
     };
-    // Asked before connecting as the owner: asked once the jar is taken, it
-    // would hold the adoption's replay, and a repaint's sizes, back meanwhile.
-    if known.is_none() {
-        *known = process_at(socket);
-    }
     let (client, welcome) = match super::place::connect(socket, Role::Owner, ADOPT_WAIT, &token) {
         Ok(answered) => answered,
         Err(e) => {
@@ -238,6 +234,15 @@ fn try_once(
             };
         }
     };
+    // The jar's pid from the connection itself: a lookup could go unanswered
+    // under load, and would hold the adoption's replay back meanwhile.
+    if known.is_none() {
+        *known = client
+            .peer_pid()
+            .ok()
+            .filter(|pid| *pid != 0)
+            .and_then(super::process_of);
+    }
     match take(client, welcome, place, socket, size, from) {
         Ok(jarred) => Try::Taken(jarred.or_process(*known)),
         Err(e) => Try::Silent(format!("{e:#}")),
@@ -365,13 +370,6 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             }
         }
     }
-}
-
-/// The jar at `socket` as a process, as it says of itself.
-fn process_at(socket: &Path) -> Option<JarProcess> {
-    let fields = super::place::describe(socket).ok()?;
-    let pid = fields.iter().find(|(k, _)| k == "pid")?.1.parse().ok()?;
-    super::process_of(pid)
 }
 
 /// A detached tab whose jar `jar` runs but can't be reached at `socket`
@@ -737,5 +735,31 @@ mod tests {
             "\"no owner\" sends the retake back to the jar"
         );
         assert_eq!(this_since_after(Some(since), Heard::Other, woke), None);
+    }
+
+    /// R4-1, refuter round 3 (D2): a take-back learns its jar's pid from its
+    /// owner connection's peer, never from a lookup it would wait on, which
+    /// under load could leave the saved tab without it. Fails closed.
+    #[test]
+    fn a_take_back_asks_its_jar_no_lookup_for_its_pid() {
+        let src = crate::guard_support::production_half(include_str!("take.rs"));
+        let body = |name: &str| -> String {
+            src.split(&format!("fn {name}("))
+                .nth(1)
+                .and_then(|b| b.split("\nfn ").next())
+                .unwrap_or_else(|| panic!("premise: {name} is there"))
+                .to_string()
+        };
+        for name in ["back_or_left", "try_once"] {
+            let body = body(name);
+            assert!(
+                !body.contains("describe(") && !body.contains("process_at("),
+                "{name} asks the jar a lookup: {body}"
+            );
+        }
+        assert!(
+            body("try_once").contains("peer_pid("),
+            "the jar's pid comes from the owner connection's peer"
+        );
     }
 }
