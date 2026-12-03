@@ -1238,8 +1238,10 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
 /// An autosave due while `^d`'s session jar starts (a `:cd` just before
 /// `^d`) writes nothing: the session stays saved as no running spyc's, so
 /// the spyc in the jar restores it and takes the tab's jar once this spyc
-/// lets it go. The jar's `spyc-jar` waits for such a save (at most 10 s)
-/// before it starts, so a save would land mid-start whatever the timing.
+/// lets it go. The jar's `spyc-jar` waits, before it starts, for such a
+/// save or for spyc's word that the due autosave was held (its debug log),
+/// so a save lands mid-start whatever the timing, and no count of rounds
+/// ends the wait (#1678).
 #[test]
 fn an_autosave_due_while_the_session_jar_starts_leaves_the_session_to_it() {
     use std::os::unix::fs::PermissionsExt;
@@ -1256,17 +1258,19 @@ fn an_autosave_due_while_the_session_jar_starts_leaves_the_session_to_it() {
     std::fs::write(
         &stand_in,
         format!(
-            "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\nif [ -e '{told}' ]; then\n rm -f '{told}'\n i=0\n while [ $i -lt 100 ]; do\n  grep -qs '\"pid\": [0-9]' '{sessions}'/*.json && break\n  i=$((i+1)); sleep 0.1\n done\n echo $PPID > '{stopped}'; kill -STOP $PPID\nfi\nexec '{jar}' \"$@\"\n",
+            "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\nif [ -e '{told}' ]; then\n rm -f '{told}'\n until grep -qsE '^  \"pid\": [0-9]' '{sessions}'/*.json || grep -qs 'autosave held' '{logs}'/spyc-debug-*.log; do\n  [ -d '{logs}' ] || exit 1; sleep 0.1\n done\n echo $PPID > '{stopped}'; kill -STOP $PPID\nfi\nexec '{jar}' \"$@\"\n",
             jar = built.with_file_name("spyc-jar").display(),
             told = told.display(),
             stopped = stopped.display(),
             sessions = sessions.display(),
+            logs = dirs.state.join("spyc").display(),
         ),
     )
     .unwrap();
     std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut left = Leftovers(Vec::new());
-    let mut first = Spyc::start_from(&spyc, &dirs, &[]);
+    let debug = [("SPYC_DEBUG", std::ffi::OsStr::new("1"))];
+    let mut first = Spyc::start_from_env(&spyc, &dirs, &[], &debug);
     left.0.push(first.pid());
     first.eventually("the tab's program starts", || {
         !noted(&dirs.pidfile).is_empty()
@@ -1284,9 +1288,9 @@ fn an_autosave_due_while_the_session_jar_starts_leaves_the_session_to_it() {
         left.0.push(jar);
     }
     std::fs::write(&told, "").unwrap();
-    // A change just before `^d`: an autosave comes due within its debounce.
-    first.type_keys(b":cd ..\r");
-    first.type_keys(b"\x04");
+    // A change just before `^d`, in one write so no stall falls between
+    // them: an autosave comes due within its debounce, mid-handover.
+    first.type_keys(b":cd ..\r\x04");
     eventually("the session jar stops this spyc as it starts", || {
         stopped.exists()
     });
