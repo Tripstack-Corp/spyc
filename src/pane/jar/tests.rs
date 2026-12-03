@@ -2789,8 +2789,9 @@ fn a_discarded_jar_ends_with_its_program() {
 }
 
 /// R4-1: a record that names its jar's process holds a socket with neither
-/// its file nor its lock while that process runs, and only then; a start time
-/// that can't be read can't tell, and is never taken for a jar gone.
+/// its file nor its lock while that process runs, and only then: as the one
+/// judge of a saved process says, another user's process, or one whose start
+/// this user can't read, is no jar of theirs (D1).
 #[test]
 fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
     use crate::proc_group::Start;
@@ -2801,7 +2802,7 @@ fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
     assert_eq!(held(Some(&socket), Some(me)), Some(socket.as_path()));
     assert_eq!(unreached(&socket, Some(me)), Some(me));
     let reused = JarProcess {
-        started: me.started + 1,
+        started: me.started + crate::proc_group::START_SLACK_SECS + 1,
         ..me
     };
     assert_eq!(
@@ -2815,11 +2816,51 @@ fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
         None,
         "a record naming no process"
     );
-    assert!(!runs_by(Start::Gone, me.started), "a pid no process has");
+    use crate::proc_group::{Saved, Signalable, judge};
+    let ours = |signalable, start| judge(signalable, start, me.started) == Saved::Ours;
+    assert!(!ours(Signalable::Yes, Start::Gone), "a pid no process has");
     assert!(
-        runs_by(Start::Unreadable, me.started),
-        "can't tell is never gone"
+        !ours(Signalable::Yes, Start::Unreadable),
+        "a start this user can't read is no process of theirs"
     );
-    assert!(runs_by(Start::At(me.started), me.started));
-    assert!(!runs_by(Start::At(me.started + 1), me.started));
+    assert!(
+        !ours(Signalable::NotPermitted, Start::At(me.started)),
+        "another user's process"
+    );
+    assert!(ours(Signalable::Yes, Start::At(me.started)));
+    assert!(!ours(
+        Signalable::Yes,
+        Start::At(me.started + crate::proc_group::START_SLACK_SECS + 1)
+    ));
+}
+
+/// R4-1, refuter round 3 (D1): a saved jar's pid now held by another user's
+/// process (pid 1, launchd or init) names no running jar: `kill(pid, 0)`
+/// answers `EPERM`, and on macOS its start can't be read. A restored tab
+/// whose socket has gone isn't held for it, said to be its jar.
+#[test]
+fn a_pid_another_user_holds_names_no_running_jar() {
+    let init = rustix::process::Pid::from_raw(1).unwrap();
+    // Where pid 1 is this user's own (as root, or in a container whose init
+    // runs as this user), there is no other user's pid to name.
+    if rustix::process::test_kill_process(init).is_ok() {
+        return;
+    }
+    assert_eq!(
+        rustix::process::test_kill_process(init),
+        Err(rustix::io::Errno::PERM),
+        "premise: pid 1 is another user's"
+    );
+    let started = match crate::proc_group::start_of(1) {
+        crate::proc_group::Start::At(t) => t,
+        _ => 1_700_000_000,
+    };
+    let p = JarProcess { pid: 1, started };
+    let dir = short_dir();
+    let gone = dir.path().join("gone.sock");
+    assert!(
+        held(Some(&gone), Some(p)).is_none(),
+        "a restored tab is held [detached] by another user's pid, said to be its jar"
+    );
+    assert_eq!(unreached(&gone, Some(p)), None);
 }
