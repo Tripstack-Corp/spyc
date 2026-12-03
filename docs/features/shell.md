@@ -292,7 +292,8 @@ a capture runs, as it is for a tab.
   everything after the first `=`. A bare `:setenv` prompts for
   `NAME=VALUE`. The status line, the [event log](#the-sessions-event-log) and
   the `:` line's history keep the variable's name without its value
-  (`setenv NAME=…`, which Up still finds), and the bare prompt's answer is
+  (`setenv NAME`, which Up still finds and which sets nothing until
+  `=VALUE` is added), and the bare prompt's answer is
   kept in no history, so a plain `:setenv` writes its value to no file.
 - **`:setenv -p NAME=VALUE`** also saves it with the project, so `spyc -r`
   gives it back before the project's tabs start. The session file holds the
