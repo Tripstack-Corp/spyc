@@ -51,6 +51,21 @@ pub struct OwnJar {
 }
 
 impl OwnJar {
+    /// A link to no jar, named `name` at `socket`: what a test's spyc in
+    /// its own jar restores by.
+    #[cfg(test)]
+    pub fn named(name: &str, socket: PathBuf) -> Self {
+        Self {
+            name: name.to_string(),
+            address: name.to_string(),
+            socket,
+            client: None,
+            tx: None,
+            attached: Arc::new(AtomicBool::new(false)),
+            attaches: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
     /// The name the session goes by: its name file's, else its address.
     pub fn name(&self) -> &str {
         &self.name
