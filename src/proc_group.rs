@@ -200,7 +200,9 @@ fn read_start(pid: u32) -> Result<u64, i32> {
 }
 
 /// The `errno` a `libproc` error names ("…, errno = N, …"), 0 when it names
-/// none.
+/// none: a change of that format reads no process as gone, which
+/// `a_reused_ids_orphaned_group_is_no_programs_but_its_own_survivor_is`
+/// catches.
 #[cfg(target_os = "macos")]
 fn errno_in(why: &str) -> i32 {
     why.split("errno = ")
@@ -426,7 +428,8 @@ fn session_pids(_sid: u32) -> Vec<u32> {
 /// refuse when nothing of the program is left.
 pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
     let gone = matches!(start_of(pid), Start::Gone);
-    if !gone && !matches!(saved(pid, started), Saved::Ours | Saved::Unconfirmed) {
+    let judged = (!gone).then(|| saved(pid, started));
+    if judged.is_some_and(|j| !matches!(j, Saved::Ours | Saved::Unconfirmed)) {
         return Vec::new();
     }
     let boot = sysinfo_crate::System::boot_time();
@@ -436,6 +439,11 @@ pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
         .filter(|p| *p != std::process::id())
         .filter(|p| left_by(boot, started, start_of(*p)))
         .collect();
+    // Alive and this user's, its start unread just now: the program, as far
+    // as can be told, and never a reason to start beside it.
+    if judged == Some(Saved::Unconfirmed) {
+        left.push(pid);
+    }
     left.sort_unstable();
     left.dedup();
     left
@@ -593,6 +601,29 @@ mod tests {
         assert_eq!(start_from(Err(0)), Start::Unreadable);
         assert_eq!(start_from(Ok(0)), Start::Unreadable);
         assert_eq!(start_from(Ok(42)), Start::At(42));
+    }
+
+    /// The refuter's M1: a live program of this user's whose start can't be
+    /// read just now (a `su` reads `EPERM`) is no program gone, so it is
+    /// counted among what it left running: a restart beside it is refused.
+    #[test]
+    fn a_program_whose_start_cant_be_read_is_counted_as_left() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exec tail -f /dev/null"])
+            .process_group(0)
+            .spawn()
+            .expect("a child starts");
+        let pid = child.id();
+        let started = match super::start_of(pid) {
+            super::Start::At(t) => t,
+            other => panic!("premise: the child's start reads: {other:?}"),
+        };
+        super::READ_FAILS.set(Some(rustix::io::Errno::PERM.raw_os_error()));
+        let left = super::left_of(pid, started);
+        super::READ_FAILS.set(None);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(left, vec![pid], "a live program misread isn't counted");
     }
 
     /// #1352's premise: this user can read the start of any live process of
