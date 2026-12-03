@@ -1032,6 +1032,36 @@ mod drain_tests {
         });
     }
 
+    /// A task found stalled in the drain that sees it end shows its end, as
+    /// a capture does: the stall is said first, and the exit over it.
+    #[test]
+    #[ignore = "red until fix/task-stall-flash-order-1334"]
+    fn a_task_stalled_and_ended_in_one_drain_shows_its_end() {
+        with_app(|app| {
+            app.start_capture("exit 3", "ends", "ends");
+            app.background_capture();
+            let stalled_then_drained = |a: &mut App| {
+                a.runtime.background_tasks.tasks[0]
+                    .host
+                    .mark_start_stalled_for_test();
+                a.drain_background_tasks()
+            };
+            drain_until(app, "the task to end", stalled_then_drained, |a| {
+                !matches!(
+                    a.runtime.background_tasks.tasks[0].status,
+                    TaskStatus::Running
+                )
+            });
+            let flash = app.flash_text().unwrap_or_default();
+            assert!(
+                flash.starts_with("task #1: ")
+                    && flash.contains("exit 3")
+                    && !flash.contains("hasn't started"),
+                "{flash}"
+            );
+        });
+    }
+
     /// A task whose program a signal kills before it wrote anything says
     /// so: by which signal, and that nothing came, never a bare exit code.
     #[test]
