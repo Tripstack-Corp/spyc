@@ -434,6 +434,7 @@ impl App {
                             jar_socket: t.pane.jar_socket().map(std::path::Path::to_path_buf),
                             live: None,
                             jar_process: t.pane.host.jar_facts.process,
+                            jar_program: t.pane.host.jar_facts.program,
                         }
                     })
                     .collect()
@@ -1265,6 +1266,7 @@ mod tests {
                     jar_socket: None,
                     live: None,
                     jar_process: None,
+                    jar_program: None,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1840,6 +1842,7 @@ mod tests {
             jar_socket: None,
             live: None,
             jar_process: None,
+            jar_program: None,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = super::picker_row(0, &one, false, false);

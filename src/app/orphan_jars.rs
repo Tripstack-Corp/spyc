@@ -381,6 +381,7 @@ fn saved_tab(o: Orphan) -> SavedTab {
         unopened: false,
         live: None,
         jar_process: None,
+        jar_program: None,
         jar_socket: Some(o.socket),
     }
 }
