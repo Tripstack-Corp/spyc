@@ -67,6 +67,8 @@ mod owner_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]
+mod repaint_tests;
+#[cfg(test)]
 mod reply_tests;
 #[cfg(test)]
 mod start_tests;
