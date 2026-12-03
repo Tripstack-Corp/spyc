@@ -404,23 +404,23 @@ fn no_number_is_signalled_outside_the_listed_sites() {
     const OWN_CHILD: &str = "a program on spyc's own PTY, its child, after the jarred branch";
     const ALLOWED: &[(&str, &str, &str)] = &[
         (
-            "src/pane/pty_host.rs",
+            "src/pane/pty_host/signals.rs",
             "match rustix::process::kill_process_group(rpid, sig) {",
             OWN_CHILD,
         ),
         (
-            "src/pane/pty_host.rs",
+            "src/pane/pty_host/signals.rs",
             "rustix::process::kill_process(rpid, sig)",
             "the same child of spyc's, signalled before its `pty_child` gives it a group, \
              and only while `try_wait` says it is unreaped, so the pid is still its own",
         ),
         (
-            "src/pane/pty_host.rs",
+            "src/pane/pty_host/signals.rs",
             "Some(pgrp) => kill_group_checked(pgrp, local_signal(signal)),",
             "the PTY's foreground group, by `tcgetpgrp`: a group only, never a process",
         ),
         (
-            "src/pane/pty_host.rs",
+            "src/pane/pty_host/signals.rs",
             "rustix::process::kill_process_group(pgrp, sig)?;",
             OWN_CHILD,
         ),
