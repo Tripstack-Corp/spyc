@@ -707,14 +707,46 @@ fn a_live_tabs_restart_whose_token_went_after_the_question_ends_then_starts() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, socket) = marked_tab(&mut app, dir.path());
+        let jar = tabs(&mut app).active().host.jar_facts.process;
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
         std::fs::remove_file(token_of(&app, &socket)).unwrap();
         app.handle_key(key('y')).unwrap();
-        eventually("its program started again", || {
+        let began = std::time::Instant::now();
+        let mut dumped = false;
+        loop {
             app.apply_pane_starts();
-            starts(dir.path()).len() == 2
-        });
+            if starts(dir.path()).len() == 2 {
+                break;
+            }
+            if !dumped && began.elapsed() > std::time::Duration::from_secs(40) {
+                dumped = true;
+                let s = screen(&mut app);
+                let d = jar.map(|p| {
+                    (
+                        p.pid,
+                        p.started,
+                        crate::proc_group::start_of(p.pid),
+                        crate::proc_group::saved(p.pid, p.started),
+                        std::fs::read_to_string(format!("/proc/{}/stat", p.pid))
+                            .unwrap_or_default(),
+                        crate::pane::jar::held(Some(&socket), Some(p)).is_some(),
+                    )
+                });
+                eprintln!(
+                    "DIAG screen={s:?} jar={d:?} state={:?} socket={} lock={} label={:?}",
+                    crate::pane::jar::place::socket_state(&socket),
+                    socket.exists(),
+                    spyc_jar::lock::path(&socket).exists(),
+                    tabs(&mut app).active_info().label
+                );
+            }
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(120),
+                "DIAG hang"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         assert!(!alive(first), "its program ran twice");
         end(&mut app);
     });
