@@ -364,10 +364,13 @@ the same way, still running, and what it prints after shows where it left off. A
 `[detached]` says why on its screen: another spyc owns its jar (naming its pid), this spyc has no
 token for it, nothing can tell whether its jar still runs, or this spyc runs tabs without jars.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
-the jar to go before it starts the tab again, with or without jars. It refuses, and says why,
+the jar to go before it starts the tab again, with or without jars. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
 token for it, and where nothing can tell whether it runs. With `[pane] jars = false`, `spyc -r`
-leaves a tab whose jar still runs `[detached]` rather than start it a second time.
+leaves a tab whose jar still runs `[detached]` rather than start it a second time. When a cleaner
+of `$TMPDIR` has removed a running jar's socket file, the jar puts it back within a minute: `^a R`
+waits for it, saying so on the tab's screen, and gives up after a little over a minute without
+starting anything.
 
 A live tab whose jar answers nothing for a few seconds (stopped, or starved) reads
 `[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab

@@ -31,8 +31,8 @@ use spyc_jar::proto::{JarSignal, Msg, Role, reason};
 use super::link::{self, Watch};
 use super::place::{SocketState, socket_state};
 use super::{
-    ADOPT_WAIT, Adoption, END_HELD_WAIT, ENDING_POLL, Jarred, Place, ReplayGate, Resume, Spec,
-    choose, connect, held, offsets, snapshots, tokens,
+    ADOPT_WAIT, Adoption, END_HELD_WAIT, ENDING_POLL, Jarred, Place, REBIND_WAIT, ReplayGate,
+    Resume, Spec, choose, connect, held, offsets, snapshots, tokens,
 };
 
 /// How often a wait for a jar to let a connection of this spyc's go asks it.
@@ -488,9 +488,12 @@ fn take(
 /// End the program the jar at `socket` holds, through the jar, and see the
 /// jar go: what a restart of its tab does before it starts anything (C2).
 /// A jar another spyc owns is never ended from here ([`OwnedElsewhere`]);
-/// one this spyc can't end in time leaves the restart undone.
+/// one this spyc can't end in time leaves the restart undone. A jar whose
+/// socket has gone is waited for until it binds it again (#1638).
 pub fn end_held(place: &Place, socket: &Path, watch: Option<&Watch>) -> anyhow::Result<()> {
-    let until = Instant::now() + END_HELD_WAIT;
+    let start = Instant::now();
+    let mut until = start + END_HELD_WAIT;
+    let mut said_rebind = false;
     if let Some(w) = watch {
         w.say("Ending its program in its jar first…");
     }
@@ -509,6 +512,26 @@ pub fn end_held(place: &Place, socket: &Path, watch: Option<&Watch>) -> anyhow::
             std::thread::sleep(LET_GO_POLL);
             continue;
         };
+        // Nothing answers at a jar's path until its next socket check puts
+        // the socket back: the wait runs on from now, within `REBIND_WAIT`.
+        if socket.symlink_metadata().is_err() {
+            until = until
+                .max(Instant::now() + END_HELD_WAIT)
+                .min(start + REBIND_WAIT);
+            anyhow::ensure!(
+                Instant::now() < until,
+                "its jar at {} still runs, but its socket has gone and the jar didn't put it \
+                 back; nothing was started",
+                socket.display()
+            );
+            if let Some(w) = watch.filter(|_| !said_rebind) {
+                w.say("Its jar's socket has gone: waiting for the jar to put it back…");
+                said_rebind = true;
+            }
+            std::thread::sleep(LET_GO_POLL);
+            continue;
+        }
+        let left = until.saturating_duration_since(Instant::now());
         anyhow::ensure!(
             !left.is_zero(),
             "its program still runs in its jar at {}, so nothing was started",
@@ -521,6 +544,9 @@ pub fn end_held(place: &Place, socket: &Path, watch: Option<&Watch>) -> anyhow::
                     Some(Holder::Other(pid)) => return Err(OwnedElsewhere(pid).into()),
                     _ => std::thread::sleep(LET_GO_POLL),
                 },
+                // The jar went, or lost its socket, while this connected: the
+                // loop's head tells which.
+                _ if held(Some(socket)).is_none() || socket.symlink_metadata().is_err() => {}
                 _ => {
                     return Err(e.context(format!(
                         "end the program in the jar at {}; nothing was started",
