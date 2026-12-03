@@ -1,0 +1,154 @@
+//! A tab whose program is slow to start (#1473): its jar held at the
+//! program's spawn, a debug build's pause point, past a welcome's wait.
+
+// A module of its own, which the jar's source scans read as a test's.
+#[cfg(test)]
+mod checks {
+    use super::super::*;
+
+    /// A `spyc-jar` in `dir` that stops at its program's spawn (a debug
+    /// build's `program-spawn` pause point) until a writer opens, then closes,
+    /// `dir/program-spawn`.
+    fn jar_held_at_program_spawn(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let fifo = dir.join("program-spawn");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let held = dir.join("held-jar");
+        std::fs::write(
+            &held,
+            format!(
+                "#!/bin/sh\nSPYC_JAR_PAUSE=program-spawn SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+                dir.display(),
+                built_jar().display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o755)).unwrap();
+        held
+    }
+
+    /// #1473: a program slow to start (its jar held at the program's spawn past
+    /// a welcome's wait, as macOS's first-run check of a new executable or a
+    /// loaded machine holds it) runs in its jar, and its tab waits for it on the
+    /// one connection spyc made: the tab isn't failed, nor its jar ended.
+    #[test]
+    fn a_program_slow_to_start_runs_and_its_tab_waits_for_it() {
+        let dir = short_dir();
+        let place = place_in(dir.path(), jar_held_at_program_spawn(dir.path()));
+        let mark = dir.path().join("ran");
+        let started = {
+            let mark = mark.clone();
+            std::thread::spawn(move || spawn_marking(&place, &mark).map_err(|e| format!("{e:#}")))
+        };
+        let fifo = dir.path().join("program-spawn");
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+        });
+        let held = rx
+            .recv_timeout(crate::patience::HANG_GUARD)
+            .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
+        // Held past a welcome's wait (`WELCOME_WAIT`, 5 s), the start waits on.
+        // A hold, not a verdict: a sleep lasts at least this long, so the start
+        // has outlasted a welcome's wait however loaded the machine.
+        std::thread::sleep(Duration::from_secs(7));
+        assert!(
+            !started.is_finished(),
+            "the tab's start ended while its jar was held: {:?}",
+            started.join().unwrap().err()
+        );
+        drop(held);
+        let host = started.join().unwrap();
+        assert!(host.is_ok(), "the tab failed: {:?}", host.as_ref().err());
+        crate::patience::until("its program to run", Duration::from_millis(50), || {
+            mark.exists()
+        });
+        if let Ok(mut host) = host {
+            host.shutdown(END);
+        }
+    }
+
+    /// C11 after #1473 (the refuter's rebase probe): a jar killed after spyc's
+    /// hello reached it (held at its program's spawn, which it may have
+    /// started) fails its tab as a jar that ended unwelcomed, so the tab reads
+    /// `[jar lost]`, never `[not started]`: its connection closes before its
+    /// exit is collected, and the close counts. Twelve times, as the race
+    /// between the two isn't one a single run shows.
+    #[test]
+    fn a_jar_killed_after_the_hello_is_unwelcomed_every_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut said = Vec::new();
+        for _ in 0..12 {
+            let dir = short_dir();
+            let held_jar = jar_held_at_program_spawn(dir.path());
+            let wrapper = dir.path().join("pid-jar");
+            std::fs::write(
+                &wrapper,
+                format!(
+                    "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
+                    dir.path().join("jarpid").display(),
+                    held_jar.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let place = place_in(dir.path(), wrapper);
+            let mark = dir.path().join("ran");
+            let started = std::thread::spawn(move || spawn_marking(&place, &mark));
+            let fifo = dir.path().join("program-spawn");
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+            });
+            let held = rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("premise: the jar stopped at its program's spawn");
+            let pid: i32 = std::fs::read_to_string(dir.path().join("jarpid"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            rustix::process::kill_process(
+                rustix::process::Pid::from_raw(pid).unwrap(),
+                rustix::process::Signal::KILL,
+            )
+            .unwrap();
+            let got = started.join().unwrap();
+            drop(held);
+            said.push(match got {
+                Ok(mut host) => {
+                    host.shutdown(END);
+                    "landed".to_string()
+                }
+                Err(e) if e.downcast_ref::<Unwelcomed>().is_some() => "unwelcomed".to_string(),
+                Err(e) => format!("other: {e:#}"),
+            });
+        }
+        assert!(said.iter().all(|s| s == "unwelcomed"), "{said:#?}");
+    }
+
+    /// C11: only a read that met the connection's end counts as a jar ending
+    /// after its hello: a connect that never reached it, and a refusal, are
+    /// what they were.
+    #[test]
+    fn only_a_close_after_the_hello_is_the_jar_ending() {
+        let closed = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+        assert!(super::super::super::closed_after_hello(&closed));
+        let reset = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::ConnectionReset))
+            .context("start a jar");
+        assert!(super::super::super::closed_after_hello(&reset));
+        let no_hello = anyhow::anyhow!("connect /x.sock: Connection refused (os error 61)");
+        assert!(!super::super::super::closed_after_hello(&no_hello));
+        let refused = anyhow::Error::from(spyc_jar::client::Refusal {
+            reason: spyc_jar::proto::reason::OWNER_PRESENT,
+            why: "the jar already has an owner".into(),
+        });
+        assert!(!super::super::super::closed_after_hello(&refused));
+    }
+}
