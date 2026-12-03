@@ -179,6 +179,42 @@ impl App {
     /// / top-pager paths too, which `return` early from `render_inner`
     /// (BUGS.md: "`A` monitoring should be omnipresent").
     pub fn render(&mut self, frame: &mut Frame) {
+        self.render_once(frame);
+        // A pager opened at its tail before it was ever drawn learned its
+        // height from this pass: put the tail where that height fits it and
+        // draw the frame again, so no frame shows the 40-row guess and `j`/`k`
+        // move one line from what's on screen.
+        if self.settle_pager_tails() {
+            frame.buffer_mut().reset();
+            self.render_once(frame);
+        }
+    }
+
+    /// Settle every pager of the project in view still owed its tail
+    /// (`pending_scroll_to_bottom`) once a frame has measured it. Whether any
+    /// moved.
+    fn settle_pager_tails(&mut self) -> bool {
+        let pv = self.view.project_mut();
+        let mut settled = false;
+        let pagers = [
+            pv.pager.as_mut(),
+            pv.right_pager.as_mut(),
+            pv.pager_right.as_mut(),
+            pv.scroll_pager.as_mut(),
+        ];
+        for view in pagers.into_iter().flatten() {
+            let h = view.last_viewport_h.get();
+            if view.pending_scroll_to_bottom.get() && h > 0 {
+                view.scroll_to_bottom(h);
+                view.pending_scroll_to_bottom.set(false);
+                settled = true;
+            }
+        }
+        settled
+    }
+
+    /// One pass of [`Self::render`].
+    fn render_once(&mut self, frame: &mut Frame) {
         // MVU Stage 2: settle the frame's derived state (layout + the list
         // rows/grid) BEFORE drawing, so the draw path itself performs no
         // domain/view transitions.

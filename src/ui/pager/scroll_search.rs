@@ -204,12 +204,16 @@ impl PagerView {
     /// render observed (cached in `last_viewport_h`). For
     /// streaming-capture auto-tail: the tick loop appends new
     /// output and wants to keep showing the latest, but it doesn't
-    /// have direct access to terminal geometry. Falls back to a
-    /// 40-row guess when nothing's been rendered yet (first frame).
+    /// have direct access to terminal geometry. Before the first frame it
+    /// guesses 40 rows and leaves `pending_scroll_to_bottom` set, so the
+    /// frame that learns the real height puts the tail there before it is
+    /// shown (`App::render`).
     pub fn scroll_to_bottom_auto(&mut self) {
         let h = self.last_viewport_h.get();
-        let h = if h == 0 { 40 } else { h };
-        self.scroll_to_bottom(h);
+        self.scroll_to_bottom(if h == 0 { 40 } else { h });
+        if h == 0 {
+            self.pending_scroll_to_bottom.set(true);
+        }
     }
 
     /// Clamp `scroll` to the document end using the viewport height the most
