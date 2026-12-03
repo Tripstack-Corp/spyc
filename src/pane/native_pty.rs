@@ -402,19 +402,26 @@ pub(super) fn watch_start(
         .name("pty-start-watch".into())
         .spawn(move || {
             std::thread::sleep(START_NOTICE_AFTER);
-            let Some(p) = i32::try_from(pid)
-                .ok()
-                .and_then(rustix::process::Pid::from_raw)
-            else {
-                return;
-            };
-            let leads = spyc_jar::process::session_of(p)
-                .map_or(true, |sid| sid == p.as_raw_nonzero().get());
-            if !leads && !closed.load(Ordering::Acquire) {
+            if leads_its_session(pid) == Some(false) && !closed.load(Ordering::Acquire) {
                 stall.tell();
             }
             stall.looked.store(true, Ordering::Release);
         });
+}
+
+/// Whether `pid` leads a session of its own: `None` when that can't be
+/// told (no such process, or a session `getsid` gives as 0, a kernel
+/// thread's or one outside this pid namespace's, as in a container).
+fn leads_its_session(pid: u32) -> Option<bool> {
+    let raw = i32::try_from(pid).ok().filter(|p| *p > 0)?;
+    let sid = spyc_jar::process::session_of(rustix::process::Pid::from_raw(raw)?)?;
+    session_led_by(raw, sid)
+}
+
+/// Whether the session `sid` that `getsid` gave for `pid` is `pid`'s own;
+/// `None` for 0, which names no session spyc can see.
+const fn session_led_by(pid: i32, sid: i32) -> Option<bool> {
+    if sid == 0 { None } else { Some(sid == pid) }
 }
 
 /// The binary [`spawn`] starts the program through: the spyc that is
@@ -957,11 +964,14 @@ mod tests {
         let raw = i32::try_from(pid)
             .ok()
             .and_then(rustix::process::Pid::from_raw);
-        let leads = raw.and_then(|p| rustix::process::getsid(Some(p)).ok()) == raw;
+        let leads = leads_its_session(pid);
         let mut evidence = format!(
-            "after {STALL_EVIDENCE_AFTER:?}, pid {pid} {} a session of its own (its helper {} run)\n",
-            if leads { "leads" } else { "doesn't lead" },
-            if leads { "has" } else { "hasn't" },
+            "after {STALL_EVIDENCE_AFTER:?}, pid {pid} {}\n",
+            match leads {
+                Some(true) => "leads a session of its own (its helper has run)",
+                Some(false) => "leads no session of its own (its helper hasn't run)",
+                None => "has no session spyc can see (getsid)",
+            },
         );
         let sample = shell(&format!(
             "sample {pid} 1 2>&1 | grep -E '^ +[0-9]+ ' | head -12"
@@ -976,7 +986,7 @@ mod tests {
             let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
         }
         Watched {
-            helper_ran: Some(leads),
+            helper_ran: leads,
             sample,
             evidence,
         }
@@ -1327,6 +1337,19 @@ mod tests {
             !(told && ran_before_the_watch_looked),
             "a program that had started was told stalled: {said:?}"
         );
+    }
+
+    /// A session `getsid` gives as 0 (a kernel thread's, or one outside this
+    /// pid namespace's) names none: whether the program leads its own can't
+    /// be told, and no stall is concluded from it.
+    #[test]
+    fn a_session_given_as_0_tells_nothing() {
+        assert_eq!(session_led_by(5, 0), None);
+        assert_eq!(session_led_by(5, 5), Some(true));
+        assert_eq!(session_led_by(5, 1), Some(false));
+        assert_eq!(leads_its_session(0), None);
+        assert_eq!(leads_its_session(u32::MAX), None);
+        assert!(leads_its_session(std::process::id()).is_some());
     }
 
     /// On the loop, a pin that has gone isn't made there: the start fails at
