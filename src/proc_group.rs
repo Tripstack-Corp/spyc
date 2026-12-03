@@ -13,7 +13,8 @@
 //!
 //! [`left_of`] finds what a lost jar's program left running (#1582) by its
 //! session and group: a descendant that called `setsid` to leave both isn't
-//! found, so a restart can start beside it.
+//! found, so a restart can start beside it. Only a process of the program's
+//! boot that started after it counts, since a later group can carry its id.
 
 /// One process in a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,19 +315,38 @@ fn session_pids(_sid: u32) -> Vec<u32> {
 /// another process's now (a later one, another user's, or one whose start
 /// can't be read): a session or group id isn't reused while a process of
 /// it lives, so once the program has gone its id still names what it left.
+/// Its id can also name a later group whose leader took the pid and exited,
+/// so only what [`left_by`] the program counts.
 pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
     let gone = matches!(start_of(pid), Start::Gone);
     if !gone && saved(pid, started) != Saved::Ours {
         return Vec::new();
     }
+    let boot = sysinfo_crate::System::boot_time();
     let mut left: Vec<u32> = group_pids(pid)
         .into_iter()
         .chain(session_pids(pid))
         .filter(|p| *p != std::process::id())
+        .filter(|p| left_by(boot, started, start_of(*p)))
         .collect();
     left.sort_unstable();
     left.dedup();
     left
+}
+
+/// Whether a process that carries a gone program's session or group id, and
+/// started at `start`, can be one it left: the machine booted (at `boot`, 0
+/// when unread) no later than the program started at `started`, and the
+/// process started no earlier, each within [`START_SLACK_SECS`]. A later
+/// group of the same boot whose leader reused the pid still passes.
+pub const fn left_by(boot: u64, started: u64, start: Start) -> bool {
+    match start {
+        Start::At(at) => {
+            boot <= started.saturating_add(START_SLACK_SECS)
+                && at.saturating_add(START_SLACK_SECS) >= started
+        }
+        Start::Gone | Start::Unreadable => false,
+    }
 }
 
 #[cfg(test)]
@@ -364,6 +384,67 @@ mod tests {
             super::left_of(pid, started).is_empty(),
             "nothing once it has gone"
         );
+    }
+
+    /// #1582: once the saved program has gone, its id may name an unrelated
+    /// group: one whose leader took the pid after a reboot or a reuse, then
+    /// exited. Only what the program could have left is counted: nothing when
+    /// the machine booted after the program started, nothing that started
+    /// before it, and still a survivor of the same boot started after it.
+    #[test]
+    fn a_reused_ids_orphaned_group_is_no_programs_but_its_own_survivor_is() {
+        use std::io::BufRead;
+        let mut leader = std::process::Command::new("sh")
+            .args(["-c", "sleep 60 & echo $!; exit 0"])
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("a leader starts");
+        let pgid = leader.id();
+        let leader_started = match super::start_of(pgid) {
+            super::Start::At(t) => t,
+            other => panic!("premise: the leader's start reads: {other:?}"),
+        };
+        let mut line = String::new();
+        std::io::BufReader::new(leader.stdout.take().expect("piped"))
+            .read_line(&mut line)
+            .expect("the leader names its member");
+        let member: u32 = line.trim().parse().expect("a pid");
+        let _ = leader.wait();
+        let member_started = match super::start_of(member) {
+            super::Start::At(t) => t,
+            other => panic!("premise: the member's start reads: {other:?}"),
+        };
+        let before_boot = super::left_of(pgid, 1_000_000_000);
+        let after_member = super::left_of(pgid, member_started + 100);
+        let same_boot = super::left_of(pgid, leader_started);
+        if let Some(p) = rustix::process::Pid::from_raw(i32::try_from(pgid).unwrap()) {
+            let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+        }
+        assert!(
+            before_boot.is_empty(),
+            "a program saved before this boot names its id's group now: {before_boot:?}"
+        );
+        assert!(
+            after_member.is_empty(),
+            "a process older than the program is counted as left by it: {after_member:?}"
+        );
+        assert_eq!(same_boot, vec![member], "its own survivor isn't found");
+    }
+
+    /// #1582: the bounds of what a gone program can have left, each within
+    /// the slack a clock step allows.
+    #[test]
+    fn only_a_process_of_the_programs_boot_started_after_it_is_left_by_it() {
+        use super::{START_SLACK_SECS as S, Start, left_by};
+        let started = 1_000_000;
+        assert!(left_by(started - 50, started, Start::At(started + 10)));
+        assert!(left_by(started + S, started, Start::At(started)));
+        assert!(!left_by(started + S + 1, started, Start::At(started + 10)));
+        assert!(left_by(started - 50, started, Start::At(started - S)));
+        assert!(!left_by(started - 50, started, Start::At(started - S - 1)));
+        assert!(!left_by(started - 50, started, Start::Unreadable));
+        assert!(!left_by(started - 50, started, Start::Gone));
     }
 
     /// #1352's premise: this user can read the start of any live process of
