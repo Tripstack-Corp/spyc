@@ -64,6 +64,8 @@ pub(super) fn end(socket: &Path, code: i32, why: &str) -> ! {
         crate::record::note(socket, &format!("ended with code {code}: {why}"));
     }
     let _address = leave(socket);
+    // Its socket and lock file gone, its process not yet.
+    crate::pause::at("files-gone");
     std::process::exit(code)
 }
 

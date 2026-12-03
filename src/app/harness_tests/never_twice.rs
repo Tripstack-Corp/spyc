@@ -720,6 +720,60 @@ fn a_live_tabs_restart_whose_token_went_after_the_question_ends_then_starts() {
     });
 }
 
+/// A jar ending takes its socket and lock file away before its process
+/// exits. A restart that looked in that moment read a jar that "still runs
+/// but can't be reached", started nothing, and left the tab `[not started]`
+/// (CI's run of #1669). The jar is held there, a debug pause point, while the
+/// restart looks; once it goes, the tab starts again, once.
+#[test]
+#[ignore = "red until a restart waits out its jar's end: train/slice-p-final"]
+fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
+    let dir = short_dir();
+    let fifo = dir.path().join("files-gone");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let held = super::jar_start::script(
+        dir.path(),
+        "held-jar",
+        &format!(
+            "SPYC_JAR_PAUSE=files-gone SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+            dir.path().display(),
+            built_jar().display()
+        ),
+    );
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), held, crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        app.handle_key(key('y')).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+        });
+        let holding = rx
+            .recv_timeout(crate::patience::HANG_GUARD)
+            .expect("hang guard, not a verdict: the jar never ended")
+            .unwrap();
+        assert!(!socket.exists(), "premise: the jar's socket has gone");
+        // A hold, not a verdict: the restart looks while the jar is held with
+        // its files gone and its process alive.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        drop(holding);
+        eventually("its program started again", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() == 2
+        });
+        assert!(!alive(first), "its program ran twice");
+        end(&mut app);
+    });
+}
+
 /// A detached tab's restart confirmed after its jar's token went (a
 /// cleaner, another spyc's `--remove`) can't end the program there: the tab
 /// stays `[detached]`, its screen says why and promises nothing `^a R`
