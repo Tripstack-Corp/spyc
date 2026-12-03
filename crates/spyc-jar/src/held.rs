@@ -230,7 +230,7 @@ fn keep(held: &Arc<Held>, socket: &Path) -> ! {
     let mut wait = crate::jar::next_socket_check(true);
     loop {
         thread::sleep(wait);
-        let (fresh, in_place) = crate::jar::check_address(socket);
+        let (fresh, in_place) = crate::jar::check_address(socket, None);
         if let Some(listener) = fresh {
             serve(held, listener);
         }

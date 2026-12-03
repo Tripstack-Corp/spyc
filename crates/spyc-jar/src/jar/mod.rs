@@ -107,6 +107,15 @@ pub(crate) struct Shared {
     pub(crate) inbox_cv: Condvar,
     /// Replaced when its path goes missing ([`keep_socket`]).
     pub(crate) listener: Mutex<UnixListener>,
+    /// Held to make a descriptor that isn't close-on-exec from its first
+    /// instant (an accepted connection, the socket bound again) and to start
+    /// the program (#1614), on every system: Linux makes its sockets
+    /// close-on-exec as it makes them, and the lock costs it nothing. The
+    /// last lock taken: the acceptor holds `listener` as it takes it, a
+    /// socket check the jar's address (`end::ADDRESS`), an owner's hello
+    /// `state`, and nothing is taken or waited on while it's held, so none
+    /// of them can wait on another through it.
+    pub(crate) fds: Mutex<()>,
     /// The program's pid; 0 while a jar started on its owner waits for one.
     pub(crate) child_pid: std::sync::atomic::AtomicU32,
     /// The PTY's slave, held for a program not yet started.
@@ -250,7 +259,19 @@ impl Shared {
         };
         // The first owner is in, and its welcome waits on the program's start.
         crate::pause::at("program-spawn");
-        let pid = crate::pty::start(&self.cfg, slave)?;
+        // SPYC-TRAP(jar-program-fds): the program starts only while the jar
+        // makes no descriptor; one made in that moment would be the program's.
+        #[cfg(debug_assertions)]
+        if matches!(
+            self.fds.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ) {
+            crate::pause::at("program-waits-for-fds");
+        }
+        let fds = self.fds.lock().unwrap_or_else(PoisonError::into_inner);
+        let pid = crate::pty::start(&self.cfg, slave);
+        drop(fds);
+        let pid = pid?;
         self.child_pid.store(pid, Ordering::SeqCst);
         self.wake_held(st);
         Ok(Some(pid))
@@ -527,6 +548,7 @@ pub(crate) fn prepare(
         inbox: Mutex::new(Inbox::default()),
         inbox_cv: Condvar::new(),
         listener: Mutex::new(listener),
+        fds: Mutex::new(()),
         child_pid: std::sync::atomic::AtomicU32::new(child_pid),
         pending: Mutex::new(pending),
         cfg,
@@ -681,7 +703,7 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
         }
         if Instant::now() >= next_check {
             crate::pause::at("socket-check");
-            let (fresh, in_place) = check_address(&shared.cfg.socket);
+            let (fresh, in_place) = check_address(&shared.cfg.socket, Some(&shared.fds));
             if let Some(fresh) = fresh
                 && fresh.set_nonblocking(true).is_ok()
             {
@@ -707,7 +729,12 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
         if woke != Woke::Ready {
             continue;
         }
-        let accepted = room.accept(&listener);
+        let accepted = {
+            let _fds = shared.fds.lock().unwrap_or_else(PoisonError::into_inner);
+            // A test stops here, the connection about to be taken (#1614).
+            crate::pause::at_once_ready("accepting");
+            room.accept(&listener)
+        };
         drop(listener);
         let Some(accepted) = accepted else {
             // No descriptor to take one with: the connection waits in the
@@ -786,7 +813,7 @@ const fn first_socket_check() -> Duration {
 /// was, or can write in, could hold their socket at its address. It says so
 /// once, and looks again at the next check. Hands back the listener it
 /// bound, and whether the path holds something.
-fn keep_socket(path: &Path) -> (Option<UnixListener>, bool) {
+fn keep_socket(path: &Path, fds: Option<&Mutex<()>>) -> (Option<UnixListener>, bool) {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     static SAID: AtomicBool = AtomicBool::new(false);
     if path.symlink_metadata().is_ok() {
@@ -808,7 +835,11 @@ fn keep_socket(path: &Path) -> (Option<UnixListener>, bool) {
             return (None, false);
         }
     }
-    let Ok(fresh) = UnixListener::bind(path) else {
+    let bound = {
+        let _fds = fds.map(|fds| fds.lock().unwrap_or_else(PoisonError::into_inner));
+        UnixListener::bind(path)
+    };
+    let Ok(fresh) = bound else {
         return (None, false);
     };
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
@@ -819,11 +850,15 @@ fn keep_socket(path: &Path) -> (Option<UnixListener>, bool) {
 /// socket bound again and the lock file made again when they have gone,
 /// both freshened (SPYC-TRAP `jar-files-stay-fresh`). Hands back a listener
 /// it bound, and whether both files are in place. The acceptor runs it, and
-/// so does a held jar's keeper (`held.rs`).
-pub(crate) fn check_address(socket: &Path) -> (Option<UnixListener>, bool) {
+/// so does a held jar's keeper (`held.rs`). The bind holds `fds`, the jar's
+/// [`Shared::fds`] when it may start its program meanwhile.
+pub(crate) fn check_address(
+    socket: &Path,
+    fds: Option<&Mutex<()>>,
+) -> (Option<UnixListener>, bool) {
     end::check_begins();
     let address = end::address();
-    let (fresh, socket_there) = keep_socket(socket);
+    let (fresh, socket_there) = keep_socket(socket, fds);
     let lock_there = crate::lock::keep(socket);
     crate::lock::freshen(socket);
     drop(address);
