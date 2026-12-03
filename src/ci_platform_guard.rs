@@ -95,15 +95,38 @@ fn glob(pattern: &str, path: &str) -> bool {
     }
 }
 
-/// What a change to the jar touches: its crate, spyc's half of it, and each
-/// of the jar's test files (`tests/` names with `jar` in them, and the
-/// handover's), read from the tree so a new one is covered or fails.
+/// What a change to the jar touches: its crate, spyc's half of it, the jar's
+/// entry point, the dependencies, the tests' patience, and each of the jar's
+/// test files (`tests/` and `src/app/harness_tests/` names with `jar` in
+/// them, and the handover's), read from the tree so a new one is covered or
+/// fails.
 fn jar_changes() -> Vec<String> {
     let mut changes = vec![
         "crates/spyc-jar/src/jar/accept.rs".to_string(),
         "crates/spyc-jar/tests/wire_v1.rs".to_string(),
         "src/pane/jar/take.rs".to_string(),
+        "src/bin/spyc-jar.rs".to_string(),
+        "src/app/orphan_jars.rs".to_string(),
+        "src/app/jar_info.rs".to_string(),
+        "src/app/detach.rs".to_string(),
+        "src/patience.rs".to_string(),
+        "Cargo.lock".to_string(),
     ];
+    let mut harness = 0;
+    for entry in std::fs::read_dir(repo().join("src/app/harness_tests"))
+        .expect("read the harness tests")
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.contains("jar") || name.starts_with("handover") {
+            harness += 1;
+            changes.push(format!("src/app/harness_tests/{name}"));
+        }
+    }
+    assert!(
+        harness > 5,
+        "premise: the jar's harness tests are found ({changes:?})"
+    );
     let mut tests = 0;
     for entry in std::fs::read_dir(repo().join("tests"))
         .expect("read tests")
