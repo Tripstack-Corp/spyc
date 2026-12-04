@@ -260,6 +260,11 @@ syn = { version = "3", default-features = false, features = ["full", "parsing", 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 nix = { version = "0.32", default-features = false, features = ["ptrace", "process", "signal"] }
 
+# A jar test's starter blocks signals in its own thread, which the jar
+# inherits (`tests/jar_process/program_start.rs`, #1696).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+nix = { version = "0.32", default-features = false, features = ["signal"] }
+
 # Line tables keep file:line in panics and backtraces; full debug info only
 # adds what lldb needs to print locals. `CARGO_PROFILE_DEV_DEBUG=full` brings
 # it back for a debugging session. `test` inherits this.
