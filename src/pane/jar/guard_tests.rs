@@ -13,11 +13,10 @@ use std::path::Path;
 /// crates/spyc-jar/src`. SPYC-TRAP `jar-signal-before-group`.
 #[test]
 fn every_signal_for_the_programs_group_reaches_its_first_instant() {
-    const ALLOWED: [(&str, &str); 4] = [
+    const ALLOWED: [(&str, &str); 3] = [
         ("jar/life.rs", "signal_group"),
         ("held.rs", "end"),
         ("upgrade.rs", "end_group"),
-        ("validation.rs", "validate"),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     let mut sends = Vec::new();
@@ -62,7 +61,7 @@ fn every_signal_for_the_programs_group_reaches_its_first_instant() {
         }
     }
     assert!(
-        sends.len() >= 5,
+        sends.len() >= 4,
         "premise: the scan finds the jar's group signals ({sends:?})"
     );
     let stray: Vec<_> = sends

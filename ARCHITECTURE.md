@@ -1414,6 +1414,23 @@ setting alike: nothing decides what a build does by its version
   of `PARKED_AT_MOST`), after which the new image holds the program. A debug build's
   `SPYC_JAR_HOLDER_FAULT=stop` stops a holder for
   `a_new_image_resumes_past_a_stopped_holder`.
+<!-- SPYC-TRAP: jar-upgrade-claim-released -->
+- **An upgrade gives its claim back on every way out** (#1721). A jar runs
+  one upgrade at a time, claimed as it is asked for, and answers any other
+  request "already under way" (reason 5) while the claim is held. The claim
+  was cleared by hand on each way out, and two were missed in turn (no
+  thread for the upgrade, B1; a validator or holder that left the process
+  group the jar killed, so its wait never ended). A released jar can't be
+  replaced while its program runs, so a claim left set stopped its every
+  later upgrade for good. `upgrade::Claim` is taken with the request and
+  given back in its `Drop`, which unparks the jar too: a refusal and a
+  thread the OS refused both pass it, as a panic that unwound would (the
+  panic hook ends the jar first, `jar-panic-ends-the-jar`). The waits it would
+  outlive are bounded: `upgrade::end_group` kills a validator's or
+  holder's pid as well as its group and reaps it off the upgrade's thread,
+  and a validation's output is read from socketpairs the jar shuts down
+  when it ends, so a child of the validator that keeps them open costs no
+  thread past it.
 <!-- SPYC-TRAP: jar-owner-gone-before-its-end -->
 - **An owner's lease goes before its client sees its connection end**
   (issue #1474, slice T's trace of a loaded flake). The jar ended an owner's
