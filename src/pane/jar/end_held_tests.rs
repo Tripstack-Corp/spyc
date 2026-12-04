@@ -8,11 +8,14 @@
 mod checks {
     use std::os::unix::net::UnixListener;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     use std::time::Duration;
 
     use spyc_jar::proto::{self, Msg, Role};
 
     use super::super::place::{HOLD, Place};
+    use super::super::take::LET_GO_POLL;
     use super::super::test_dir::TestDir;
 
     /// A place in `dir` whose jars this test never starts.
@@ -56,6 +59,81 @@ mod checks {
                 return;
             }
         })
+    }
+
+    /// A jar at `socket` whose program runs on, and which welcomes each
+    /// owner and closes its connection at once, its socket answering
+    /// throughout: what each owner's hello was counted in, and its stop.
+    fn jar_that_drops_each_owner(
+        socket: &Path,
+    ) -> (
+        Arc<AtomicUsize>,
+        Arc<AtomicBool>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let listener = UnixListener::bind(socket).unwrap();
+        let hellos = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (counted, stopped) = (hellos.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                if stopped.load(SeqCst) {
+                    return;
+                }
+                let Ok(mut conn) = conn else { continue };
+                let Ok(Some(Msg::Hello {
+                    role: Role::Owner, ..
+                })) = proto::read_msg(&mut conn)
+                else {
+                    continue;
+                };
+                counted.fetch_add(1, SeqCst);
+                let welcome = Msg::Welcome {
+                    version: proto::VERSION,
+                    child_pid: 0,
+                    head: 0,
+                    base: 0,
+                    rows: 24,
+                    cols: 80,
+                };
+                let _ = proto::write_msg(&mut conn, &welcome);
+                let _ = conn.shutdown(std::net::Shutdown::Both);
+            }
+        });
+        (hellos, stop, thread)
+    }
+
+    /// A connection's end is no exit: a jar that drops each owner while it
+    /// still runs, and so may its program, is refused at the restart's
+    /// bound, never read as ended (the refuter's probe). It is asked again
+    /// at most once a `LET_GO_POLL`, never in a spin: each ask
+    /// after the first comes a poll after the one before, and none comes past
+    /// the restart's bound, so there are at most as many as polls fit in it,
+    /// and one more. Load only makes fewer.
+    #[test]
+    fn a_jar_that_drops_each_owner_while_it_runs_is_refused_never_ended() {
+        let dir = TestDir::new("jd");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("dddd");
+        super::super::tokens::save(&place, &socket, b"t").unwrap();
+        let (hellos, stop, jar) = jar_that_drops_each_owner(&socket);
+        let ended = super::super::end_held(&place, &socket, None, None);
+        let asked = hellos.load(SeqCst);
+        stop.store(true, SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&socket);
+        jar.join().unwrap();
+        let refused = ended.expect_err("a dropped connection was read as the program's end");
+        assert!(
+            format!("{refused:#}").contains("nothing was started"),
+            "{refused:#}"
+        );
+        assert!(asked >= 1, "premise: the jar was asked");
+        let most =
+            usize::try_from(super::super::END_HELD_WAIT.as_millis() / LET_GO_POLL.as_millis())
+                .unwrap()
+                + 1;
+        assert!(asked <= most, "{asked} asks: more than one a poll");
     }
 
     /// A restart whose tab's jar goes once it has welcomed the restart's
