@@ -172,6 +172,15 @@ get no SSH-agent link. Set
 `XDG_RUNTIME_DIR` or `TMPDIR` to a directory of your own, or have the
 other directory removed. On macOS `TMPDIR` is always yours.
 
+**A held lock.** A jar holds a lock on a file beside its socket
+(`<socket>.lock`) while it runs, and spyc takes a held lock as a jar still
+running. Any process of yours that takes that lock makes a jar that has
+gone look alive: spyc won't start that tab's program again, saying its
+program might still run, never clears the socket away, and a new jar
+refuses to start at that path. It harms nothing else and reads nothing, and
+a process running as you can do worse; end the process holding the lock
+(`lsof <socket>.lock` names it) and the tab starts again.
+
 ### The token, and what it doesn't cover
 
 Each jar has a random token, 32 bytes. spyc gives it to the jar on its
@@ -214,6 +223,35 @@ spyc or edits your shell's startup files. An agent under a prompt injection
 that has a shell is such a process: it can read the file too. Where an
 agent runs in a sandbox, deny it spyc's runtime and state directories: that
 is the guard that holds.
+
+### What a jar tells anyone who asks
+
+Any process of yours that can reach a jar's socket can ask it to describe
+itself, with no token. The answer holds the jar's id, version, build and
+start time; the jar's pid and the program's (`pid`, `program_pid`); the
+program's command line, working directory and terminal size; whether an
+owner is connected and its pid (`owner_pid`); how much output it holds;
+and what spyc told it about the tab: whether it holds a tab, a task or a
+capture (`is`), the tab's command, label, agent, project and project home,
+the tab's pane id (`pane_id`), and the MCP socket of the spyc that owns it
+(`owner_mcp`). The tab's command is the line you gave it, `NAME=value`
+assignments included.
+
+Almost all of it is what `ps` and spyc's state and runtime directories
+already show any process of yours. The exception is `pane_id`: with it, a
+process can open an MCP connection that spyc takes as that tab, report its
+status, claim scopes in its name, and act on the tab's project. That is the
+forgery [the MCP section](#mcp-is-not-a-privilege-boundary-against-the-connected-agent)
+already allows, since a pane id is never proof of who is asking.
+
+spyc acts on what a jar says: `spyc attach` ends the client named by
+`owner_pid` before it takes a session over; `spyc attach` and
+`spyc shutdown` reach the session's spyc at `program_pid`'s MCP socket; an
+agent's MCP connection follows `owner_mcp` to the spyc that owns its tab;
+and the store keeps the `build` each running jar names. It believes a jar
+only through a socket in a directory that is yours alone (above), so a
+false answer can only come from a process running as you, which could do
+worse.
 
 ### Jar binaries and their upgrade
 
