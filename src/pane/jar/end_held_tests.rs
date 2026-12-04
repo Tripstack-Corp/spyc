@@ -15,6 +15,7 @@ mod checks {
     use spyc_jar::proto::{self, Msg, Role};
 
     use super::super::place::{HOLD, Place};
+    use super::super::take::LET_GO_POLL;
     use super::super::test_dir::TestDir;
 
     /// A place in `dir` whose jars this test never starts.
@@ -105,13 +106,12 @@ mod checks {
     /// A connection's end is no exit: a jar that drops each owner while it
     /// still runs, and so may its program, is refused at the restart's
     /// bound, never read as ended (the refuter's probe). It is asked again
-    /// at most once a `LET_GO_POLL` (100 ms), never in a spin: each ask
+    /// at most once a `LET_GO_POLL`, never in a spin: each ask
     /// after the first comes a poll after the one before, and none comes past
     /// the restart's bound, so there are at most as many as polls fit in it,
     /// and one more. Load only makes fewer.
     #[test]
     fn a_jar_that_drops_each_owner_while_it_runs_is_refused_never_ended() {
-        const POLL: Duration = Duration::from_millis(100);
         let dir = TestDir::new("jd");
         let place = place_in(dir.path());
         place.prepare().unwrap();
@@ -129,9 +129,10 @@ mod checks {
             "{refused:#}"
         );
         assert!(asked >= 1, "premise: the jar was asked");
-        let most = usize::try_from(super::super::END_HELD_WAIT.as_millis() / POLL.as_millis())
-            .unwrap()
-            + 1;
+        let most =
+            usize::try_from(super::super::END_HELD_WAIT.as_millis() / LET_GO_POLL.as_millis())
+                .unwrap()
+                + 1;
         assert!(asked <= most, "{asked} asks: more than one a poll");
     }
 

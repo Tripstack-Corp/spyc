@@ -36,7 +36,7 @@ use super::{
 };
 
 /// How often a wait for a jar to let a connection of this spyc's go asks it.
-const LET_GO_POLL: Duration = Duration::from_millis(100);
+pub(super) const LET_GO_POLL: Duration = Duration::from_millis(100);
 
 /// How long a restored tab waits for its jar to let go of a connection of
 /// this spyc's, as one an `:upgrade`'s `exec` closed: past the jar's
@@ -645,25 +645,35 @@ pub fn end_held(
 fn closed_unanswered(e: &anyhow::Error) -> bool {
     use std::io::ErrorKind;
     e.chain().any(|cause| {
-        let kind = cause
-            .downcast_ref::<std::io::Error>()
-            .map(std::io::Error::kind)
-            .or_else(
-                || match cause.downcast_ref::<spyc_jar::proto::ReadError>() {
-                    Some(spyc_jar::proto::ReadError::Io(e)) => Some(e.kind()),
+        let io =
+            cause.downcast_ref::<std::io::Error>().or_else(|| {
+                match cause.downcast_ref::<spyc_jar::proto::ReadError>() {
+                    Some(spyc_jar::proto::ReadError::Io(e)) => Some(e),
                     _ => None,
-                },
-            );
-        matches!(
-            kind,
-            Some(
+                }
+            });
+        io.is_some_and(|e| {
+            matches!(
+                e.kind(),
                 ErrorKind::UnexpectedEof
                     | ErrorKind::ConnectionReset
                     | ErrorKind::BrokenPipe
                     | ErrorKind::NotConnected
-            )
-        )
+            ) || peer_closing(e)
+        })
     })
+}
+
+/// Whether `e` is XNU's `EPROTOTYPE`, which it gives a send to a Unix
+/// socket whose peer is closing.
+#[cfg(target_os = "macos")]
+fn peer_closing(e: &std::io::Error) -> bool {
+    e.raw_os_error() == Some(rustix::io::Errno::PROTOTYPE.raw_os_error())
+}
+
+#[cfg(not(target_os = "macos"))]
+const fn peer_closing(_: &std::io::Error) -> bool {
+    false
 }
 
 /// End the program of the jar `client` owns, and see the jar go, by
