@@ -55,6 +55,8 @@ mod welcome;
 #[cfg(test)]
 mod build_info_tests;
 #[cfg(test)]
+mod end_held_tests;
+#[cfg(test)]
 mod exit_tests;
 #[cfg(test)]
 pub mod fake;
