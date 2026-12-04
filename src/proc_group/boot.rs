@@ -101,7 +101,7 @@ fn root() -> Option<std::path::PathBuf> {
 /// This boot's id, a UUID the kernel makes at boot; `None` for anything
 /// else, which could name no file of its own.
 #[cfg(target_os = "linux")]
-fn boot_id() -> Option<String> {
+pub(super) fn boot_id() -> Option<String> {
     let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
     let id = id.trim();
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))

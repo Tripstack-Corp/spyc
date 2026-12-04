@@ -6,7 +6,7 @@ use crate::pane::jar::{JarProcess, runs};
 /// The exact identity of live process `pid` as a record's fields, read
 /// here from the system directly, its start moved by `bump` (in ticks on
 /// Linux, microseconds on macOS): a later process within the same second.
-pub(crate) fn exact_fields(pid: u32, bump: u64) -> serde_json::Map<String, serde_json::Value> {
+pub fn exact_fields(pid: u32, bump: u64) -> serde_json::Map<String, serde_json::Value> {
     let mut fields = serde_json::Map::new();
     #[cfg(target_os = "linux")]
     {
@@ -36,7 +36,7 @@ pub(crate) fn exact_fields(pid: u32, bump: u64) -> serde_json::Map<String, serde
 
 /// A jar record for live process `pid`, its seconds as they read now and
 /// its exact fields as given.
-fn record(pid: u32, exact: serde_json::Map<String, serde_json::Value>) -> JarProcess {
+pub fn record(pid: u32, exact: serde_json::Map<String, serde_json::Value>) -> JarProcess {
     let started = crate::proc_group::started_epoch_secs(pid).expect("premise: its start reads");
     let mut json = serde_json::Map::new();
     json.insert("pid".into(), pid.into());
@@ -90,4 +90,197 @@ fn a_record_without_exact_fields_is_judged_by_its_seconds() {
         ..live
     };
     assert!(!runs(later), "an older record of another process");
+}
+
+/// #1708, the rule: where the record and the read both carry an exact
+/// start, it decides, whatever the seconds say; a boot that differs is a
+/// process gone, even one whose start can't be read; with none to compare,
+/// the seconds decide as before.
+#[test]
+fn an_exact_start_decides_over_the_seconds() {
+    use crate::proc_group::{Exact, Read, START_SLACK_SECS, Saved, Signalable::Yes, Start};
+    use crate::proc_group::{judge, judge_exactly};
+    let boot = Some(uuid::Uuid::from_u128(1));
+    let linux = |ticks| Exact {
+        boot_id: boot,
+        start_ticks: Some(ticks),
+        start_us: None,
+    };
+    let mac = |us| Exact {
+        start_us: Some(us),
+        ..Exact::NONE
+    };
+    let read = |start, exact| Read { start, exact };
+    let at = Start::At(1_000);
+    for (saved, now) in [(linux(7), linux(7)), (mac(5), mac(5))] {
+        assert_eq!(
+            judge_exactly(Yes, read(at, now), 1_000 + 60, saved),
+            Saved::Ours
+        );
+        assert_eq!(
+            judge_exactly(Yes, read(Start::Unreadable, now), 1, saved),
+            Saved::Ours
+        );
+    }
+    for (saved, now) in [(linux(7), linux(8)), (mac(5), mac(6))] {
+        assert_eq!(
+            judge_exactly(Yes, read(at, now), 1_001, saved),
+            Saved::Gone,
+            "a later process within the slack"
+        );
+    }
+    let other = Exact {
+        boot_id: Some(uuid::Uuid::from_u128(2)),
+        ..Exact::NONE
+    };
+    assert_eq!(
+        judge_exactly(Yes, read(at, other), 1_000, linux(7)),
+        Saved::Gone
+    );
+    assert_eq!(
+        judge_exactly(Yes, read(Start::Unreadable, other), 1_000, linux(7)),
+        Saved::Gone,
+        "a record of another boot, its pid's start unread here"
+    );
+    for start in [
+        at,
+        Start::At(1_000 + START_SLACK_SECS + 1),
+        Start::Unreadable,
+        Start::Gone,
+    ] {
+        for (saved, now) in [
+            (Exact::NONE, linux(7)),
+            (linux(7), Exact::NONE),
+            (mac(5), linux(7)),
+        ] {
+            assert_eq!(
+                judge_exactly(Yes, read(start, now), 1_000, saved),
+                judge(Yes, start, 1_000),
+                "no exact start shared: the seconds decide"
+            );
+        }
+    }
+}
+
+/// #1708: a process's exact start is what the kernel keeps, so neither a
+/// clock step nor a boot start that can't be kept changes it, and a live
+/// jar recorded with it is the one saved, never unconfirmed.
+#[test]
+fn a_clock_step_or_no_kept_boot_moves_no_exact_start() {
+    use crate::proc_group::{CLOCK_STEP, KEEP_FAILS, Saved, read_of, saved_exactly};
+    let me = std::process::id();
+    let jar = crate::pane::jar::process_of(me).expect("premise: this process's start reads");
+    assert!(!jar.exact.is_unread(), "premise: an exact start is read");
+    CLOCK_STEP.set(30_143);
+    let stepped = read_of(me).exact;
+    CLOCK_STEP.set(0);
+    KEEP_FAILS.set(true);
+    let unkept = (read_of(me).exact, saved_exactly(me, jar.started, jar.exact));
+    KEEP_FAILS.set(false);
+    assert_eq!(stepped, jar.exact, "a clock step moved an exact start");
+    assert_eq!(unkept, (jar.exact, Saved::Ours), "no kept boot start");
+}
+
+/// #1708, both directions: a record with the exact fields loads into 3.0's
+/// shapes with its seconds intact, and 3.0's record loads here without
+/// them; the fields are flat, named for their units, and the manifest's
+/// version is unchanged.
+#[test]
+fn records_with_and_without_exact_fields_load_both_ways() {
+    #[derive(serde::Deserialize)]
+    struct JarProcess30 {
+        pid: u32,
+        started: u64,
+    }
+    #[derive(serde::Deserialize)]
+    struct Manifest30 {
+        pid: Option<u32>,
+        process_started: Option<u64>,
+    }
+    let me = std::process::id();
+    let jar = crate::pane::jar::process_of(me).expect("premise: this process's start reads");
+    let json = serde_json::to_value(jar).expect("a record serializes");
+    let keys: Vec<_> = json
+        .as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect();
+    #[cfg(target_os = "linux")]
+    assert_eq!(keys, ["pid", "started", "boot_id", "start_ticks"]);
+    #[cfg(target_os = "macos")]
+    assert_eq!(keys, ["pid", "started", "start_us"]);
+    let old: JarProcess30 = serde_json::from_value(json).expect("3.0 reads a new record");
+    assert_eq!((old.pid, old.started), (jar.pid, jar.started));
+    let back: JarProcess =
+        serde_json::from_value(serde_json::json!({"pid": 7, "started": 9})).expect("a 3.0 record");
+    assert_eq!(back.exact, crate::proc_group::Exact::NONE);
+
+    let mut m = crate::state::sessions::parse_manifest(serde_json::json!({
+        "version": 3, "id": 1, "epoch_secs": 1, "name": "ANISE", "pid": me,
+        "process_started": jar.started, "projects": []
+    }))
+    .expect("a manifest without exact fields");
+    assert_eq!(
+        m.process_exact,
+        crate::state::sessions::ProcessExact::default()
+    );
+    m.process_exact = jar.exact.into();
+    let json = serde_json::to_value(&m).expect("a manifest serializes");
+    assert_eq!(json["version"], 3);
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        json["process_start_ticks"],
+        jar.exact.start_ticks.expect("ticks")
+    );
+    #[cfg(target_os = "macos")]
+    assert_eq!(json["process_start_us"], jar.exact.start_us.expect("us"));
+    let old: Manifest30 = serde_json::from_value(json.clone()).expect("3.0 reads a new manifest");
+    assert_eq!(
+        (old.pid, old.process_started),
+        (Some(me), Some(jar.started))
+    );
+    let again = crate::state::sessions::parse_manifest(json).expect("read back");
+    assert_eq!(again.process_exact, m.process_exact);
+    assert_eq!(crate::state::sessions::MANIFEST_VERSION, 3);
+}
+
+/// #1708: a program saved in another boot, by its boot id, left nothing
+/// here, though a group with its id runs; one of this boot leaves its
+/// survivor, ordered by ticks.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_of_another_boot_left_nothing_here() {
+    use std::io::BufRead;
+    use std::os::unix::process::CommandExt;
+    let mut leader = std::process::Command::new("sh")
+        .args(["-c", "sleep 60 & echo $!; read _"])
+        .process_group(0)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("a leader starts");
+    let pgid = leader.id();
+    let program = crate::pane::jar::process_of(pgid).expect("premise: the leader's start reads");
+    let mut line = String::new();
+    std::io::BufReader::new(leader.stdout.take().expect("piped"))
+        .read_line(&mut line)
+        .expect("the leader names its member");
+    let member: u32 = line.trim().parse().expect("a pid");
+    drop(leader.stdin.take());
+    let _ = leader.wait();
+    let other = crate::proc_group::Exact {
+        boot_id: Some(uuid::Uuid::from_u128(1)),
+        ..program.exact
+    };
+    let elsewhere = crate::proc_group::left_of_exactly(pgid, program.started, other);
+    let here = crate::proc_group::left_of_exactly(pgid, program.started, program.exact);
+    if let Some(p) = rustix::process::Pid::from_raw(i32::try_from(pgid).unwrap()) {
+        let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+    }
+    assert!(
+        elsewhere.is_empty(),
+        "another boot's program left {elsewhere:?}"
+    );
+    assert_eq!(here, vec![member], "this boot's program's survivor");
 }
