@@ -2566,7 +2566,12 @@ check and a group's members (`sysinfo`'s own start time, counted from
 `btime` as it reads now, is read nowhere). A saved start still means seconds
 since the epoch, so no saved file changed form. Making a boot's file removes
 only boot files untouched for 90 days, so another machine's on a shared
-home stays. Where the start can't be kept or read, every Linux start reads
+home stays, and each spyc touches its boot's file as it first reads it. The
+one way back to a moved start: a boot's file that goes mid-boot anyway (a
+cleaner, or a peer's sweep on a shared home when no spyc has started in
+that boot for 90 days) is made again by the next spyc from `btime` as it
+reads then, while spycs already running hold the old start, so after a step
+the two disagree. Where the start can't be kept or read, every Linux start reads
 as unreadable, said once on `:stderr`, and nothing falls back to `btime`
 read now: a gone process still reads as gone (its `/proc` entry is read
 first), a live one of the user's is held, `left_of` counts a process whose
