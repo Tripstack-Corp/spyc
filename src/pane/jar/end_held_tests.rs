@@ -1,0 +1,82 @@
+//! #1695: a restart's end of the program in its tab's jar, when the jar
+//! goes while the restart holds a connection to it. A jar whose exit the
+//! replaced tab acknowledged ends at once, and can welcome the restart's
+//! connection just before it does: that connection closes unanswered.
+
+// A module of its own, which the jar's source scans read as a test's.
+#[cfg(test)]
+mod checks {
+    use std::os::unix::net::UnixListener;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use spyc_jar::proto::{self, Msg, Role};
+
+    use super::super::place::{HOLD, Place};
+    use super::super::test_dir::TestDir;
+
+    /// A place in `dir` whose jars this test never starts.
+    fn place_in(dir: &Path) -> Place {
+        Place {
+            binary: PathBuf::from("/nonexistent"),
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
+            hold: HOLD,
+            repaint_hold: Duration::from_secs(2),
+        }
+    }
+
+    /// A jar at `socket` that welcomes one owner and then ends as a jar
+    /// does: its socket goes, then the process, which closes the connection
+    /// before the program's exit was sent on it. It has no lock file, so a
+    /// look at it asks whether it answers, on a connection that sends nothing.
+    fn jar_that_ends_once_it_welcomes(socket: &Path) -> std::thread::JoinHandle<()> {
+        let listener = UnixListener::bind(socket).unwrap();
+        let socket = socket.to_path_buf();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let mut conn = conn.unwrap();
+                let Ok(Some(Msg::Hello {
+                    role: Role::Owner, ..
+                })) = proto::read_msg(&mut conn)
+                else {
+                    continue;
+                };
+                let welcome = Msg::Welcome {
+                    version: proto::VERSION,
+                    child_pid: 0,
+                    head: 0,
+                    base: 0,
+                    rows: 24,
+                    cols: 80,
+                };
+                proto::write_msg(&mut conn, &welcome).unwrap();
+                std::fs::remove_file(&socket).unwrap();
+                let _ = conn.shutdown(std::net::Shutdown::Both);
+                return;
+            }
+        })
+    }
+
+    /// A restart whose tab's jar goes once it has welcomed the restart's
+    /// connection has nothing left to end: the jar has gone, so its program
+    /// has, and the restart goes on. It refused, starting nothing, on the
+    /// connection's end.
+    #[test]
+    #[ignore = "red until #1695 and fix/jar-end-through-closed-1695"]
+    fn a_restart_whose_jar_goes_as_it_connects_goes_on() {
+        let dir = TestDir::new("je");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("eeee");
+        super::super::tokens::save(&place, &socket, b"t").unwrap();
+        let jar = jar_that_ends_once_it_welcomes(&socket);
+        let ended = super::super::end_held(&place, &socket, None, None);
+        jar.join().unwrap();
+        assert!(
+            ended.is_ok(),
+            "the restart refused though its jar went: {:#}",
+            ended.unwrap_err()
+        );
+    }
+}
