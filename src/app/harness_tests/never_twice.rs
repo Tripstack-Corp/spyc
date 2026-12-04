@@ -749,6 +749,7 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), held, crate::pane::jar::place::HOLD);
         let (first, socket) = marked_tab(&mut app, dir.path());
+        let facts = tabs(&mut app).active().host.jar_facts;
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
         app.handle_key(key('y')).unwrap();
@@ -763,9 +764,32 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
         assert!(!socket.exists(), "premise: the jar's socket has gone");
         // The restart looks while the jar is held with its files gone and its
         // process alive, and says it waits for the jar to go.
-        eventually("the restart to wait on the ending jar", || {
-            screen(&mut app).contains("waiting for it to go")
-        });
+        let began = std::time::Instant::now();
+        let mut dumped = false;
+        while !screen(&mut app).contains("waiting for it to go") {
+            if !dumped && began.elapsed() > std::time::Duration::from_secs(30) {
+                dumped = true;
+                app.apply_pane_starts();
+                let p = facts.process;
+                let label = tabs(&mut app).active_info().label.clone();
+                let shown = screen(&mut app);
+                eprintln!(
+                    "DIAG facts={facts:?} start={:?} saved={:?} held={:?} state={:?} starts={:?} label={:?} screen={:?}",
+                    p.map(|p| crate::proc_group::start_of(p.pid)),
+                    p.map(|p| crate::proc_group::saved(p.pid, p.started)),
+                    crate::pane::jar::held(Some(&socket), p).is_some(),
+                    crate::pane::jar::place::socket_state(&socket),
+                    starts(dir.path()),
+                    label,
+                    shown
+                );
+            }
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(60),
+                "DIAG hang"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         drop(holding);
         eventually("its program started again", || {
             app.apply_pane_starts();
