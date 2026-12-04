@@ -457,7 +457,7 @@ fn upgrade(socket: &std::path::Path, token: &[u8], binary: String) -> anyhow::Re
                 );
                 return Ok(());
             }
-            Some(Msg::Refused { why, .. }) => bail!("{why}"),
+            Some(Msg::Refused { why, .. }) => bail!("{}", crate::client::shown(&why)),
             Some(_) => {}
             None => bail!("no answer within {UPGRADE_ANSWER_WAIT:?}"),
         }
