@@ -239,3 +239,44 @@ fn a_pane_chords_last_key_is_let_go_to_spyc() {
         );
     });
 }
+
+/// A key spyc took while a program wanted releases is forgotten once none
+/// does: its release, which the terminal no longer reports, never comes, and
+/// a later release of that key, pressed for a program that asked again, is
+/// the program's.
+#[test]
+fn a_key_spyc_took_is_forgotten_once_no_program_wants_releases() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = pane_running(
+            &dir,
+            "printf '\\033[>3uready\\n'\nread x\nprintf '\\033[<upopped\\n'\nread y\nprintf '\\033[>3uagain\\n'\nexec cat\n",
+        );
+        let down = |code, mods| KeyEvent::new_with_kind(code, mods, KeyEventKind::Press);
+        let up = |code, mods| KeyEvent::new_with_kind(code, mods, KeyEventKind::Release);
+        app.state.active_project_mut().focus = state::Focus::Pane;
+        app.handle_key(down(KeyCode::Char('a'), KeyModifiers::CONTROL))
+            .unwrap();
+        app.handle_key(down(KeyCode::Char('n'), KeyModifiers::NONE))
+            .unwrap();
+        // Its flags popped before the release: the terminal reports none.
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        wait_for(&mut app, "popped");
+        assert!(!app.key_releases_wanted());
+        let _ = app.settle_key_event_types();
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        wait_for(&mut app, "again");
+        assert!(app.key_releases_wanted());
+        let _ = app.settle_key_event_types();
+        let forwarded = app
+            .handle_key(down(KeyCode::Char('n'), KeyModifiers::NONE))
+            .unwrap();
+        assert!(!forwarded.is_empty(), "a plain n is the program's");
+        assert!(
+            !app.handle_key_release(up(KeyCode::Char('n'), KeyModifiers::NONE))
+                .is_empty(),
+            "the program's own n let go was kept as spyc's"
+        );
+    });
+}
