@@ -206,6 +206,37 @@ fn a_new_image_that_panics_as_it_starts_holds_the_program() {
     assert_held(&mut h, "a panic");
 }
 
+/// #1722: a held jar's description carries `program_pid`, as every
+/// lookup's must ("What freezes for good"), so a jar held after a failed
+/// resume, its token lost, can still be found and its program ended. It
+/// knows the program without the blob, here never read: the program leads
+/// the session its PTY belongs to. A connection that crossed is answered
+/// the same.
+#[test]
+#[ignore = "red until #1722: a held jar describes itself without program_pid"]
+fn a_held_jar_describes_its_program() {
+    let mut h = held_by("blob");
+    assert_failed(&h, "held");
+    let program = h.jar.program.expect("the program's pid").to_string();
+    let fields = describe_within(&h.jar.socket).expect("a lookup is answered");
+    assert_eq!(
+        field(&fields, "program_pid"),
+        program,
+        "a lookup: {fields:?}"
+    );
+    h.owner.send(&Msg::Describe).expect("describe");
+    let Msg::Description { fields } =
+        recv_matching(&mut h.owner, |m| matches!(m, Msg::Description { .. }))
+    else {
+        unreachable!("a description");
+    };
+    assert_eq!(
+        field(&fields, "program_pid"),
+        program,
+        "a crossed connection: {fields:?}"
+    );
+}
+
 /// A held jar has nothing left to keep once its program ends: it goes, and
 /// takes its socket with it.
 #[test]
