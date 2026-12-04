@@ -975,7 +975,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/proc_group/boot.rs",
         "prune",
-        "the starts earlier boots kept",
+        "boot files untouched for 90 days",
     ),
     ("src/skill/mod.rs", "install_in", "the agent skill's files"),
     ("src/skill/mod.rs", "remove_all", "the agent skill's files"),

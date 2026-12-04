@@ -8,30 +8,30 @@
 //! So the first `btime` read in a boot is kept, in `<state>/boot/<boot_id>`,
 //! and every spyc of that boot counts starts from it. The file is made once,
 //! by a link that fails where another spyc's already is, and is never
-//! replaced: one that can't be read leaves the boot's start unread. Its
-//! making removes what earlier boots kept, by their start, so spycs of
-//! several machines sharing one home don't remove each other's.
+//! replaced. Making it removes boot files untouched for 90 days, and nothing
+//! else, so another machine's sharing the home stays.
 //!
-//! Where nothing can be kept (no state directory, or one that can't be
-//! written, or no boot id) there is no boot start, and every start reads as
-//! unreadable: a live process of this user's is then held, never started
-//! beside, and one gone still reads as gone. A start counted from `btime`
-//! read now would agree with no other spyc's after a step.
+//! A machine that can't keep the file (no state directory, one that can't be
+//! written or read, no boot id) counts from `btime` read afresh, as spyc did
+//! before: a clock step still moves its starts.
 //!
-//! What this can't fix: a start is compared with a file's modification time
-//! where `spyc attach` asks whether an older session's spyc predates its
-//! install (`jar/attach.rs`'s `replaced_since`), and after a step the two
-//! count from different clocks, so an upgrade can be asked for that wasn't
-//! due. On macOS a process's start is its fork time, which no step moves, but
-//! `kern.boottime` moves by the step: `left_of`'s boot check, for a program
-//! already gone, can then read a forward step past the program's start as a
-//! boot after it and count nothing it left.
+//! What a step still moves elsewhere: `spyc attach` compares an older
+//! session spyc's start with its binary's modification time
+//! (`jar/attach.rs`'s `replaced_since`), which after a step count from
+//! different clocks, so it can ask for an upgrade that wasn't due. On macOS a
+//! process's start is its fork time, which no step moves, but
+//! `kern.boottime` moves by the step: for a program already gone,
+//! `left_of`'s boot check can read a step forward past the program's start
+//! as a boot after it, and count nothing the program left.
 
 use std::io::Write;
 use std::path::Path;
 
+/// How long a boot file goes untouched before a later boot removes it.
+const STALE: std::time::Duration = std::time::Duration::from_secs(90 * 24 * 60 * 60);
+
 /// This boot's start, in seconds since the epoch, as kept for it; `None`
-/// while none can be kept or read. Only a start read is held for the process.
+/// where none can be kept. A start once kept is held for the process.
 #[cfg(target_os = "linux")]
 pub(super) fn epoch() -> Option<u64> {
     static KEPT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -45,18 +45,24 @@ pub(super) fn epoch() -> Option<u64> {
 /// This boot's start as kept under the state root, kept now when it isn't.
 #[cfg(target_os = "linux")]
 fn from_kept() -> Option<u64> {
-    kept(&root()?.join("boot"), &boot_id()?, btime)
+    kept(&root()?.join("boot"), &boot_id()?, || {
+        Some(super::read_boot_time()).filter(|secs| *secs != 0)
+    })
 }
 
 /// The state root; a unit test that pins none keeps its boot's start in a
-/// directory of this user's own, as a spyc keeps it in the user's.
+/// temporary directory of the test process's own.
 #[cfg(target_os = "linux")]
 fn root() -> Option<std::path::PathBuf> {
     let root = crate::state::state_root();
     #[cfg(test)]
     let root = root.or_else(|| {
-        let uid = rustix::process::getuid().as_raw();
-        Some(std::env::temp_dir().join(format!("spyc-unit-test-state-{uid}")))
+        static TEST_ROOT: std::sync::OnceLock<Option<tempfile::TempDir>> =
+            std::sync::OnceLock::new();
+        TEST_ROOT
+            .get_or_init(|| tempfile::tempdir().ok())
+            .as_ref()
+            .map(|dir| dir.path().to_path_buf())
     });
     root
 }
@@ -69,22 +75,6 @@ fn boot_id() -> Option<String> {
     let id = id.trim();
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
         .then(|| id.to_string())
-}
-
-/// `/proc/stat`'s `btime`, as it reads now; a test's
-/// [`CLOCK_STEP`](super::CLOCK_STEP) moves it.
-#[cfg(target_os = "linux")]
-fn btime() -> Option<u64> {
-    let stat = std::fs::read_to_string("/proc/stat").ok()?;
-    let secs: u64 = stat
-        .lines()
-        .find_map(|line| line.strip_prefix("btime "))?
-        .trim()
-        .parse()
-        .ok()?;
-    #[cfg(test)]
-    let secs = secs.checked_add_signed(super::CLOCK_STEP.get())?;
-    Some(secs).filter(|secs| *secs != 0)
 }
 
 /// The start kept in `dir` for boot `id`, keeping `read`'s when there is
@@ -104,7 +94,7 @@ fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> Option<u64> {
     draft.write_all(secs.to_string().as_bytes()).ok()?;
     // A link never replaces a file: another spyc's start, kept first, stays.
     if draft.persist_noclobber(&path).is_ok() {
-        prune(dir, secs);
+        prune(dir);
     }
     secs_in(&std::fs::read_to_string(&path).ok()?)
 }
@@ -114,24 +104,24 @@ fn secs_in(text: &str) -> Option<u64> {
     text.trim().parse().ok().filter(|secs| *secs != 0)
 }
 
-/// Removes what earlier boots kept: each file in `dir` whose start is
-/// earlier than this boot's, `secs`, by more than
-/// [`START_SLACK_SECS`](super::START_SLACK_SECS). Another machine's boot, sharing the home, is
-/// kept; so is a file that can't be read, and another spyc's draft, which
-/// `tempfile` names with a leading `.`.
-fn prune(dir: &Path, secs: u64) {
+/// Removes each boot file in `dir` untouched for [`STALE`]. Another spyc's
+/// draft, which `tempfile` names with a leading `.`, is never one.
+fn prune(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
+    let now = std::time::SystemTime::now();
     for entry in entries.flatten() {
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
-        let earlier = std::fs::read_to_string(entry.path())
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
             .ok()
-            .and_then(|text| secs_in(&text))
-            .is_some_and(|kept| kept.saturating_add(super::START_SLACK_SECS) < secs);
-        if earlier {
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > STALE);
+        if stale {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -160,33 +150,24 @@ mod tests {
         assert_eq!(kept(dir.path(), "a", || Some(31_143)), Some(1_000));
     }
 
-    /// A new boot keeps its own start, and what an earlier boot kept goes;
-    /// a boot no earlier, another machine's sharing the home, stays.
+    /// A new boot removes only boot files long untouched: another machine's
+    /// on a shared home stays, whatever its start.
     #[test]
-    fn a_new_boot_drops_only_what_earlier_boots_kept() {
+    fn a_new_boot_removes_only_boot_files_long_untouched() {
         let dir = tempfile::tempdir().expect("a temp dir");
-        assert_eq!(kept(dir.path(), "a", || Some(1_000)), Some(1_000));
-        assert_eq!(kept(dir.path(), "b", || Some(5_000)), Some(5_000));
-        assert_eq!(
-            names(dir.path()),
-            ["b"],
-            "the earlier boot's start is still kept"
-        );
-        let slack = crate::proc_group::START_SLACK_SECS;
-        assert_eq!(
-            kept(dir.path(), "c", || Some(5_000 + slack)),
-            Some(5_000 + slack)
-        );
-        assert_eq!(kept(dir.path(), "d", || Some(4_000)), Some(4_000));
-        assert_eq!(
-            names(dir.path()),
-            ["b", "c", "d"],
-            "a later or as early boot's went"
-        );
+        assert_eq!(kept(dir.path(), "old", || Some(1_000)), Some(1_000));
+        assert_eq!(kept(dir.path(), "other", || Some(1_000)), Some(1_000));
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        std::fs::File::options()
+            .write(true)
+            .open(dir.path().join("old"))
+            .and_then(|f| f.set_modified(long_ago))
+            .expect("age the old boot's file");
+        assert_eq!(kept(dir.path(), "new", || Some(5_000)), Some(5_000));
+        assert_eq!(names(dir.path()), ["new", "other"]);
     }
 
-    /// A kept start that can't be read is never replaced: the boot's start
-    /// stays unread, however often it is asked for.
+    /// A kept start that can't be read is never replaced.
     #[test]
     fn a_damaged_start_is_never_replaced() {
         let dir = tempfile::tempdir().expect("a temp dir");
@@ -197,7 +178,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "not a time");
     }
 
-    /// Where nothing can be kept, or nothing read, there is no start.
+    /// Where nothing can be kept, or nothing read, there is no kept start.
     #[test]
     fn nothing_is_kept_where_it_cant_be() {
         let dir = tempfile::tempdir().expect("a temp dir");
@@ -208,8 +189,7 @@ mod tests {
     }
 
     /// The boot's start is the one kept under the state root, kept there
-    /// when it wasn't; a state root that can't be written keeps none, and
-    /// no start is made up in its place.
+    /// when it wasn't; a state root that can't be written keeps none.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_boots_start_is_kept_under_the_state_root() {
