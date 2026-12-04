@@ -464,15 +464,13 @@ pub const fn judge(signalable: Signalable, start: Start, started: u64) -> Saved 
 /// This process's exact start (#1708), read once it reads: a read that
 /// finds none is tried again at the next ask.
 pub fn own_exact() -> Exact {
-    static OWN: std::sync::OnceLock<Exact> = std::sync::OnceLock::new();
-    if let Some(exact) = OWN.get() {
-        return *exact;
-    }
-    let exact = read_of(std::process::id()).exact;
-    if exact.is_unread() {
-        return exact;
-    }
-    *OWN.get_or_init(|| exact)
+    static OWN: std::sync::OnceLock<Option<Exact>> = std::sync::OnceLock::new();
+    let mut now = Exact::NONE;
+    exact::held_once_read(&OWN, || {
+        now = read_of(std::process::id()).exact;
+        Some(now).filter(Exact::is_whole)
+    })
+    .unwrap_or(now)
 }
 
 /// When this process started, read once it reads: a read that fails is

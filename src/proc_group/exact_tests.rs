@@ -349,3 +349,48 @@ fn a_malformed_exact_field_is_none_and_its_record_still_loads() {
         );
     }
 }
+
+/// #1708, the refuter's round 2: a read of this boot's id that fails is
+/// read again at the next ask rather than held as none, so a record saved
+/// later gains its boot id; and this spyc's own exact start is held only
+/// once it carries one.
+#[test]
+fn a_boot_id_read_that_fails_is_read_again() {
+    use crate::proc_group::exact::held_once_read;
+    let id = uuid::Uuid::from_u128(7);
+    let cell = std::sync::OnceLock::new();
+    assert_eq!(held_once_read(&cell, || None), None, "a read that fails");
+    assert_eq!(
+        held_once_read(&cell, || Some(id)),
+        Some(id),
+        "a failed first read held for good"
+    );
+    assert_eq!(
+        held_once_read(&cell, || None),
+        Some(id),
+        "a read that worked, held"
+    );
+
+    #[cfg(target_os = "linux")]
+    {
+        use crate::proc_group::Exact;
+        let without = Exact {
+            start_ticks: Some(5),
+            ..Exact::NONE
+        };
+        let with = Exact {
+            boot_id: Some(id),
+            ..without
+        };
+        assert!(
+            !without.is_whole() && with.is_whole(),
+            "a Linux start without its boot"
+        );
+        let own = std::sync::OnceLock::new();
+        let held = |read: Exact| {
+            held_once_read(&own, || Some(read).filter(Exact::is_whole)).unwrap_or(read)
+        };
+        assert_eq!(held(without), without);
+        assert_eq!(held(with), with, "a record saved later lacks its boot id");
+    }
+}
