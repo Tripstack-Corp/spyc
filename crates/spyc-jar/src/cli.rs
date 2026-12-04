@@ -22,9 +22,10 @@
 //! jar refuses to run: anyone else who could write there could put a socket
 //! of theirs in its place.
 
+use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::jar;
@@ -54,9 +55,18 @@ pub fn main_built(commit: &'static str, built: &'static str) -> anyhow::Result<(
 
 /// Run `spyc-jar` with this process's arguments: a subcommand, or a jar.
 pub fn main() -> anyhow::Result<()> {
-    match std::env::args().nth(1).as_deref() {
+    // Each argument as the OS gave it: a path among them, the binary's own
+    // `argv[0]` included, need not be UTF-8 (#1720), and `std::env::args`
+    // panics on one that isn't.
+    let args: Vec<OsString> = std::env::args_os().collect();
+    let arg = |i: usize| args.get(i).map(OsString::as_os_str);
+    match arg(1).and_then(OsStr::to_str) {
         Some("pty-child") => {
-            let program: Vec<String> = std::env::args().skip(3).collect();
+            let program = args
+                .iter()
+                .skip(3)
+                .map(|a| text(a, "the program's argument"))
+                .collect::<anyhow::Result<Vec<String>>>()?;
             crate::pty::child(&program)
         }
         Some("validate-handover") => crate::upgrade::validate_stdin(),
@@ -69,46 +79,51 @@ pub fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some("describe") => {
-            let socket = std::env::args()
-                .nth(2)
-                .context("usage: spyc-jar describe SOCKET")?;
-            for (k, v) in crate::client::describe(std::path::Path::new(&socket))? {
+            let socket = arg(2).context("usage: spyc-jar describe SOCKET")?;
+            for (k, v) in crate::client::describe(Path::new(socket))? {
                 println!("{k}: {v}");
             }
             Ok(())
         }
         Some("upgrade") => {
-            let mut a = std::env::args().skip(2);
-            let (Some(socket), Some(token), Some(binary)) = (a.next(), a.next(), a.next()) else {
+            let (Some(socket), Some(token), Some(binary)) = (arg(2), arg(3), arg(4)) else {
                 bail!("usage: spyc-jar upgrade SOCKET TOKEN_FILE BINARY");
             };
-            let token = crate::client::read_token_file(std::path::Path::new(&token))?;
-            // A jar takes an absolute path only.
-            let binary = std::path::absolute(&binary)?.display().to_string();
-            upgrade(std::path::Path::new(&socket), &token, binary)
+            let token = crate::client::read_token_file(Path::new(token))?;
+            // A jar takes an absolute path only, named in the frame as text.
+            let binary = text(
+                std::path::absolute(binary)?.as_os_str(),
+                "the binary's path",
+            )?;
+            upgrade(Path::new(socket), &token, binary)
         }
         Some("attach") => {
-            let (Some(socket), Some(token)) = (std::env::args().nth(2), std::env::args().nth(3))
-            else {
+            let (Some(socket), Some(token)) = (arg(2), arg(3)) else {
                 bail!("usage: spyc-jar attach SOCKET TOKEN_FILE");
             };
-            let token = crate::client::read_token_file(std::path::Path::new(&token))?;
-            crate::attach::run(std::path::Path::new(&socket), &token)
+            let token = crate::client::read_token_file(Path::new(token))?;
+            crate::attach::run(Path::new(socket), &token)
         }
-        _ => run_jar(),
+        _ => run_jar(&args),
     }
+}
+
+/// `arg` as UTF-8 text, or why it can't be: `what` it is.
+fn text(arg: &OsStr, what: &str) -> anyhow::Result<String> {
+    arg.to_str()
+        .map(str::to_string)
+        .with_context(|| format!("{what}, {}, isn't UTF-8", arg.display()))
 }
 
 /// Start a jar: check the wire version, read the flags and the token, leave
 /// the starter's session, bind the socket and run the program.
-fn run_jar() -> anyhow::Result<()> {
+fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     // Before anything else is read: the flags after it are this version's.
-    let all: Vec<String> = std::env::args().collect();
     let wire = all
         .iter()
         .position(|a| a == "--wire")
         .and_then(|i| all.get(i + 1))
-        .and_then(|v| v.parse::<u16>().ok());
+        .and_then(|v| v.to_str()?.parse::<u16>().ok());
     // A jar speaks every wire version from 1 to its own.
     if !wire.is_some_and(|w| (1..=crate::proto::VERSION).contains(&w)) {
         eprintln!(
@@ -118,7 +133,12 @@ fn run_jar() -> anyhow::Result<()> {
         std::process::exit(WIRE_NOT_SERVED);
     }
     crate::pause::prepare();
-    let cfg = parse(std::env::args().skip(1))?;
+    let flags = all
+        .iter()
+        .skip(1)
+        .map(|a| text(a, "a flag"))
+        .collect::<anyhow::Result<Vec<String>>>()?;
+    let cfg = parse(flags.into_iter())?;
     let start = read_start()?;
     let socket =
         std::env::current_dir().map_or_else(|_| start.socket.clone(), |d| d.join(&start.socket));
