@@ -620,7 +620,11 @@ pub fn end_held(
             socket.display()
         );
         match super::place::connect(socket, Role::Owner, left, &token) {
-            Ok((client, _)) => return end_through(client, socket, process, until),
+            Ok((client, _)) => {
+                if end_through(client, socket, process, until)? {
+                    return Ok(());
+                }
+            }
             Err(e) => match e.downcast_ref::<Refusal>() {
                 Some(r) if r.reason == reason::OWNER_PRESENT => match holder(socket) {
                     Some(Holder::Other(pid)) => return Err(OwnedElsewhere(pid).into()),
@@ -675,18 +679,24 @@ fn closed_unanswered(e: &anyhow::Error) -> bool {
 }
 
 /// End the program of the jar `client` owns, and see the jar go, by
-/// `until`.
+/// `until`. False when the jar closed the connection first: a jar whose
+/// exit the replaced tab acknowledged ends at once, and can welcome this
+/// connection just before it does (#1695). The caller looks at it again.
 fn end_through(
     mut client: Client,
     socket: &Path,
     process: Option<JarProcess>,
     until: Instant,
-) -> anyhow::Result<()> {
-    client.send(&Msg::Signal {
-        signal: JarSignal::Kill as i32,
-    })?;
-    // From the newest byte: only the exit matters now.
-    client.send(&Msg::Replay { from: u64::MAX })?;
+) -> anyhow::Result<bool> {
+    let asked = client
+        .send(&Msg::Signal {
+            signal: JarSignal::Kill as i32,
+        })
+        // From the newest byte: only the exit matters now.
+        .and_then(|()| client.send(&Msg::Replay { from: u64::MAX }));
+    if asked.is_err() {
+        return Ok(false);
+    }
     loop {
         let left = until.saturating_duration_since(Instant::now());
         anyhow::ensure!(
@@ -694,17 +704,19 @@ fn end_through(
             "its program didn't end in its jar at {}; nothing was started",
             socket.display()
         );
-        match client.recv(left)? {
-            Some(Msg::Exited { .. }) => break,
-            Some(Msg::Output { offset, bytes }) => {
+        match client.recv(left) {
+            Ok(Some(Msg::Exited { .. })) => break,
+            Ok(Some(Msg::Output { offset, bytes })) => {
                 let _ = client.send(&Msg::Ack {
                     offset: offset + bytes.len() as u64,
                 });
             }
-            Some(_) | None => {}
+            Ok(Some(_) | None) => {}
+            Err(_) => return Ok(false),
         }
     }
-    client.send(&Msg::AckExit)?;
+    // A jar already gone needs no ack: the wait below sees it went.
+    let _ = client.send(&Msg::AckExit);
     // The jar ends once its exit is collected.
     while held(Some(socket), process).is_some() {
         anyhow::ensure!(
@@ -714,7 +726,7 @@ fn end_through(
         );
         std::thread::sleep(ENDING_POLL);
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
