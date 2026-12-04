@@ -233,7 +233,16 @@ fn read_start(pid: u32) -> Result<u64, i32> {
     // The 22nd field, `starttime`: clock ticks after boot.
     let ticks: u64 = fields.nth(18).and_then(|t| t.parse().ok()).ok_or(0)?;
     let per_second = rustix::param::clock_ticks_per_second();
-    Ok(sysinfo_crate::System::boot_time() + ticks.checked_div(per_second).ok_or(0)?)
+    Ok(boot_time() + ticks.checked_div(per_second).ok_or(0)?)
+}
+
+/// When the machine booted, in seconds since the epoch, as `sysinfo` reads
+/// it; a test's [`CLOCK_STEP`] moves it.
+fn boot_time() -> u64 {
+    let boot = sysinfo_crate::System::boot_time();
+    #[cfg(test)]
+    let boot = boot.saturating_add_signed(CLOCK_STEP.get());
+    boot
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -246,6 +255,10 @@ thread_local! {
     /// A test's failure of every start read on this thread, as the `errno`
     /// it fails with: a live process misread, as load made one (#1602).
     pub static READ_FAILS: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    /// A test's step of the wall clock on this thread, in seconds, as the
+    /// boot time a read on it sees: Linux's boot time is the wall clock less
+    /// the time since boot, so a step moves it by as much (#1697).
+    pub static CLOCK_STEP: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
 /// `process`'s start time, `None` when it can't be read: `sysinfo` says 0
@@ -432,7 +445,7 @@ pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
     if judged.is_some_and(|j| !matches!(j, Saved::Ours | Saved::Unconfirmed)) {
         return Vec::new();
     }
-    let boot = sysinfo_crate::System::boot_time();
+    let boot = boot_time();
     let mut left: Vec<u32> = group_pids(pid)
         .into_iter()
         .chain(session_pids(pid))
@@ -585,6 +598,53 @@ mod tests {
             "a live process of this user's judged {judged:?}"
         );
         assert!(held, "a jar a live process is, misread, isn't held");
+    }
+
+    /// #1697: a step of the wall clock (an NTP correction, a VM its host
+    /// paused and resumed) moves Linux's boot time by the step, and no
+    /// process started again: a live jar's start reads as it did before the
+    /// step, and the jar is still the one saved, never one gone to start
+    /// beside.
+    #[test]
+    fn a_clock_step_moves_no_live_process_start() {
+        use super::{CLOCK_STEP, Saved, Start, saved, start_of};
+        let me = std::process::id();
+        let started = match start_of(me) {
+            Start::At(t) => t,
+            other => panic!("premise: this process's start reads: {other:?}"),
+        };
+        CLOCK_STEP.set(30_143);
+        let read = start_of(me);
+        let judged = saved(me, started);
+        let held = crate::pane::jar::runs(crate::pane::jar::JarProcess { pid: me, started });
+        CLOCK_STEP.set(0);
+        assert_eq!(read, Start::At(started), "a clock step moved a start");
+        assert_eq!(judged, Saved::Ours, "a live jar, after a clock step");
+        assert!(held, "a live jar isn't held after a clock step");
+    }
+
+    /// #1697, #1582: a program still runs after a step of the wall clock
+    /// far past its start (a machine with no real-time clock, booted at the
+    /// epoch, that then sets its clock): a restart sees it left running
+    /// rather than booted after it.
+    #[test]
+    fn a_clock_step_leaves_a_running_program_counted_as_left() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exec tail -f /dev/null"])
+            .process_group(0)
+            .spawn()
+            .expect("a child starts");
+        let pid = child.id();
+        let started = match super::start_of(pid) {
+            super::Start::At(t) => t,
+            other => panic!("premise: the child's start reads: {other:?}"),
+        };
+        super::CLOCK_STEP.set(1_000_000_000);
+        let left = super::left_of(pid, started);
+        super::CLOCK_STEP.set(0);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(left, vec![pid], "a running program, after a clock step");
     }
 
     /// Only no such process is a process gone: any other failed read is a
