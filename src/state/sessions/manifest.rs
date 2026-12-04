@@ -163,23 +163,27 @@ impl SavedProject {
 /// The exact start (#1708) of the spyc a manifest saves, flat beside
 /// `process_started` as `process_boot_id`, `process_start_ticks` and
 /// `process_start_us`: 3.0 ignores them, and a file of 3.0's lacks them.
+/// Each is read leniently (`proc_group::exact::lenient`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessExact {
     #[serde(
         rename = "process_boot_id",
         default,
+        deserialize_with = "crate::proc_group::exact::lenient::boot_id",
         skip_serializing_if = "Option::is_none"
     )]
     pub boot_id: Option<uuid::Uuid>,
     #[serde(
         rename = "process_start_ticks",
         default,
+        deserialize_with = "crate::proc_group::exact::lenient::count",
         skip_serializing_if = "Option::is_none"
     )]
     pub start_ticks: Option<u64>,
     #[serde(
         rename = "process_start_us",
         default,
+        deserialize_with = "crate::proc_group::exact::lenient::count",
         skip_serializing_if = "Option::is_none"
     )]
     pub start_us: Option<u64>,

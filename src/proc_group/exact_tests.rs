@@ -284,3 +284,68 @@ fn a_program_of_another_boot_left_nothing_here() {
     );
     assert_eq!(here, vec![member], "this boot's program's survivor");
 }
+
+/// #1708, the refuter's: an exact start of 0 is none, as a start in seconds
+/// of 0 is, so a record with good seconds and a zero exact field is judged
+/// by its seconds, read from a file or held in memory.
+#[test]
+fn a_zero_exact_start_is_none_and_the_seconds_decide() {
+    let me = std::process::id();
+    let mut exact = exact_fields(me, 0);
+    for key in ["start_ticks", "start_us"] {
+        if exact.contains_key(key) {
+            exact.insert(key.into(), 0.into());
+        }
+    }
+    let jar = record(me, exact);
+    assert!(
+        jar.exact.is_unread(),
+        "a zero exact start read as one: {jar:?}"
+    );
+    assert!(runs(jar), "a live jar with a zero exact start read as gone");
+    let held = JarProcess {
+        exact: crate::proc_group::Exact {
+            boot_id: crate::proc_group::read_of(me).exact.boot_id,
+            start_ticks: Some(0),
+            start_us: Some(0),
+        },
+        ..jar
+    };
+    assert!(runs(held), "a zero exact start in memory read as a start");
+}
+
+/// #1708, the refuter's (#1438's rule): an exact field of the wrong shape is
+/// none, and the record holding it still loads, a jar's and a manifest's
+/// alike, so no session is lost to it.
+#[test]
+fn a_malformed_exact_field_is_none_and_its_record_still_loads() {
+    let me = std::process::id();
+    let started = crate::proc_group::started_epoch_secs(me).expect("premise: its start reads");
+    let bad: [(&str, serde_json::Value); 8] = [
+        ("boot_id", "not-a-uuid".into()),
+        ("boot_id", 42.into()),
+        ("start_ticks", "12".into()),
+        ("start_ticks", (-5).into()),
+        ("start_ticks", 1.5.into()),
+        ("start_us", "x".into()),
+        ("start_us", (-1).into()),
+        ("start_us", serde_json::json!([1])),
+    ];
+    for (key, value) in bad {
+        let jar = serde_json::json!({"pid": me, "started": started, key: value});
+        let jar: JarProcess = serde_json::from_value(jar)
+            .unwrap_or_else(|e| panic!("a jar record with {key} {value} didn't load: {e}"));
+        assert_eq!(jar.exact, crate::proc_group::Exact::NONE, "{key} {value}");
+        assert!(runs(jar), "{key} {value}: a live jar read as gone");
+        let manifest = crate::state::sessions::parse_manifest(serde_json::json!({
+            "version": 3, "id": 1, "epoch_secs": 1, "name": "ANISE", "pid": me,
+            "process_started": started, "projects": [], format!("process_{key}"): value
+        }))
+        .unwrap_or_else(|| panic!("a manifest with process_{key} {value} didn't load"));
+        assert_eq!(
+            manifest.process_exact,
+            crate::state::sessions::ProcessExact::default(),
+            "process_{key} {value}"
+        );
+    }
+}
