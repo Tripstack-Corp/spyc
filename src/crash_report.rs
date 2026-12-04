@@ -21,6 +21,9 @@ use std::path::PathBuf;
 /// How many of the latest actions a report names.
 const ACTIONS_KEPT: usize = 20;
 
+/// The most reports one process writes in a second, each under its own name.
+const REPORTS_A_SECOND: u32 = 16;
+
 /// GitHub turns away an issue link much past 8 KiB.
 const URL_MAX: usize = 8000;
 
@@ -301,8 +304,9 @@ fn short_location(location: &str) -> String {
     parts[from..].join("/")
 }
 
-/// Write `snapshot`'s report to `crash/<when>.txt` in the state dir,
-/// owner-only like the debug log.
+/// Write `snapshot`'s report to a new `crash/<when>-<pid>.txt` in the state
+/// dir, owner-only like the debug log. A report already under that name, a
+/// panic's earlier in the same second, is kept: this one takes `-2`, `-3`….
 fn write_report(snapshot: &Snapshot) -> Option<PathBuf> {
     use std::io::Write as _;
     let root = crate::state::state_root()?;
@@ -316,8 +320,15 @@ fn write_report(snapshot: &Snapshot) -> Option<PathBuf> {
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .strftime("%Y%m%dT%H%M%SZ")
         .to_string();
-    let name = format!("crash/{stamp}-{}.txt", std::process::id());
-    let mut file = crate::state::open_state_file_truncate(&name)?;
+    let pid = std::process::id();
+    let (name, mut file) = (1..=REPORTS_A_SECOND).find_map(|n| {
+        let name = if n == 1 {
+            format!("crash/{stamp}-{pid}.txt")
+        } else {
+            format!("crash/{stamp}-{pid}-{n}.txt")
+        };
+        crate::state::open_state_file_new(&name).map(|file| (name, file))
+    })?;
     file.write_all(snapshot.report().as_bytes()).ok()?;
     Some(dir.join(name.trim_start_matches("crash/")))
 }
@@ -492,6 +503,47 @@ mod tests {
             printed.contains("The link names none of your files"),
             "the message doesn't say what the link leaves out"
         );
+    }
+
+    /// A second panic within the same second, a `Drop` panicking as the
+    /// first unwinds, writes a report of its own: it never overwrites one
+    /// already there. Reports are planted under every name the next few
+    /// seconds would give this process, and each keeps what it held.
+    #[test]
+    fn a_report_never_overwrites_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let dir = tmp.path().join("crash");
+            std::fs::create_dir_all(&dir).unwrap();
+            let now = jiff::Timestamp::now();
+            let planted: Vec<_> = (0..3)
+                .map(|s| {
+                    let stamp = (now + jiff::SignedDuration::from_secs(s))
+                        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                        .strftime("%Y%m%dT%H%M%SZ")
+                        .to_string();
+                    let path = dir.join(format!("{stamp}-{}.txt", std::process::id()));
+                    std::fs::write(&path, "the first report").unwrap();
+                    path
+                })
+                .collect();
+            let written = write_report(&snapshot()).expect("a report");
+            for path in &planted {
+                assert_eq!(
+                    std::fs::read_to_string(path).unwrap(),
+                    "the first report",
+                    "{} was overwritten",
+                    path.display()
+                );
+            }
+            assert!(
+                std::fs::read_to_string(&written)
+                    .unwrap()
+                    .contains("spyc crash report"),
+                "{}",
+                written.display()
+            );
+        });
     }
 
     /// However long a terminal's variables, the link is made, and fits.
