@@ -948,6 +948,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the store of spyc-jar binaries",
     ),
     (
+        "src/pane/jar/tokens.rs",
+        "repair",
+        "closes an open jar-tokens/ again and removes what in it is no token of this user's: it writes no token",
+    ),
+    (
         "src/pane/mod.rs",
         "save_to_file",
         "a scratch or chosen file for viewing or saving what is shown",
