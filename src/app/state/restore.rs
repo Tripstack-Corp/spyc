@@ -40,8 +40,14 @@ impl AppState {
     /// while that file is still listed.
     pub fn restore_column(&mut self, side: Side, saved: &SavedColumn) {
         let col = self.col_mut(side);
+        let listed: std::collections::HashSet<&std::path::Path> = col
+            .listing
+            .entries
+            .iter()
+            .map(|e| e.path.as_path())
+            .collect();
         for pick in &saved.picks {
-            if col.listing.entries.iter().any(|e| e.path == *pick) {
+            if listed.contains(pick.as_path()) {
                 col.picks.insert(pick);
             }
         }
@@ -82,13 +88,17 @@ impl AppState {
     }
 
     /// What of column `side` a save keeps that the autosave watches for: its
-    /// picks and filter. Not its cursor, which moves with every key.
+    /// picks and filter. Not its cursor, which moves with every key. The
+    /// picks are a set in no order, so each is hashed alone and the hashes
+    /// summed: no sorted copy of them on every pass of the loop.
     pub fn hash_column(&self, side: Side, hasher: &mut impl Hasher) {
         if let Some(col) = self.get_col(side) {
-            col.picks
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .hash(hasher);
+            let picks = col.picks.iter().fold(0u64, |sum, pick| {
+                let mut one = std::collections::hash_map::DefaultHasher::new();
+                pick.hash(&mut one);
+                sum.wrapping_add(one.finish())
+            });
+            (col.picks.len(), picks).hash(hasher);
             col.temp_filter.hash(hasher);
         }
     }
