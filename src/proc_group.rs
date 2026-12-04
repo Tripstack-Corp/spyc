@@ -942,15 +942,30 @@ mod tests {
             .spawn()
             .expect("spawn sleep");
         let pid = child.id();
-        let found = members(pid);
-        let me = found
-            .iter()
-            .find(|m| m.pid == pid)
-            .unwrap_or_else(|| panic!("{pid} not in its own group: {found:?}"));
-        assert!(
-            me.argv.first().is_some_and(|a| a.ends_with("sleep")),
-            "{me:?}"
+        // `spawn` returns once the child's exec is past its point of no
+        // return (a vfork's parent is let go there), and the kernel may still
+        // be loading `sleep`: its name is set by then, its argv only once
+        // loaded, and `/proc/<pid>/cmdline` reads empty until it is (#1728).
+        // So the test waits for the argv, as a later read of spyc's sees it.
+        let listed = || members(pid).into_iter().find(|m| m.pid == pid);
+        let read = |what: &str| {
+            std::fs::read(format!("/proc/{pid}/{what}"))
+                .map(|b| String::from_utf8_lossy(&b).replace('\0', " "))
+        };
+        crate::patience::until_seen(
+            "the child listed in its own group, running sleep",
+            std::time::Duration::from_millis(10),
+            || listed().is_some_and(|m| m.argv.first().is_some_and(|a| a.ends_with("sleep"))),
+            || {
+                format!(
+                    "members {:?}; cmdline {:?}; stat {:?}",
+                    members(pid),
+                    read("cmdline"),
+                    read("stat")
+                )
+            },
         );
+        let me = listed().expect("the child, just listed");
         assert!(me.started_epoch_secs > 0);
         assert!(alive(pid));
         child.kill().expect("kill");
