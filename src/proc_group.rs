@@ -32,7 +32,7 @@
 
 #[cfg(any(target_os = "linux", test))]
 mod boot;
-mod exact;
+pub mod exact;
 pub use exact::{Exact, same as exact_same};
 #[cfg(test)]
 pub mod exact_tests;

@@ -2632,8 +2632,10 @@ a client whose exact start reads as the jar named it. A jar's record gains
 the fields when a restore takes the jar back and judges it the one saved.
 
 What remains. A record without the exact fields (written by 3.0, or carried
-forward without being judged, as a `[jar lost]` tab's) is judged by its
-seconds within the slack, for good: a pid reused within it reads as the
+forward without being judged, as a `[jar lost]` tab's), or with ticks but no
+boot id, or with a field of the wrong shape or 0 (read as none, so a
+session is never lost to one), is judged by its seconds within the slack,
+for good: a pid reused within it reads as the
 saved process, and a start an older build saved before a step mismatches
 until that boot ends. macOS has no boot id here (`kern.bootsessionuuid`
 needs an `unsafe` sysctl), so `left_of`'s boot check there still reads
