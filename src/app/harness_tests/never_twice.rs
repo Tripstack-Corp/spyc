@@ -723,9 +723,12 @@ fn a_live_tabs_restart_whose_token_went_after_the_question_ends_then_starts() {
 /// A jar ending takes its socket and lock file away before its process
 /// exits. A restart that looked in that moment read a jar that "still runs
 /// but can't be reached", started nothing, and left the tab `[not started]`
-/// (CI's run of #1669). The jar is held there, a debug pause point, until
-/// the restart says it waits for the jar to go; once it goes, the tab starts
-/// again, once.
+/// (CI's run of #1669). Its program ends while `^a R` asks, and its jar is
+/// held there, a debug pause point, before the restart is confirmed, so the
+/// restart's first look finds it so (#1695: confirmed first, the restart
+/// could take the jar before it ended). Once the restart says it waits for
+/// the jar to go and the jar goes, the tab starts again, once, and the
+/// restarted tab's jar, which passes the point, goes with the test.
 #[test]
 fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
     let dir = short_dir();
@@ -751,16 +754,24 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
         let (first, socket) = marked_tab(&mut app, dir.path());
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
-        app.handle_key(key('y')).unwrap();
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(first).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
+        let opening = fifo.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&opening));
         });
         let holding = rx
             .recv_timeout(crate::patience::HANG_GUARD)
             .expect("hang guard, not a verdict: the jar never ended")
             .unwrap();
+        // Only this jar stops there: the restarted tab's finds no FIFO.
+        std::fs::remove_file(&fifo).unwrap();
         assert!(!socket.exists(), "premise: the jar's socket has gone");
+        app.handle_key(key('y')).unwrap();
         // The restart looks while the jar is held with its files gone and its
         // process alive, and says it waits for the jar to go.
         eventually("the restart to wait on the ending jar", || {
@@ -772,7 +783,16 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
             starts(dir.path()).len() == 2
         });
         assert!(!alive(first), "its program ran twice");
+        let restarted = tabs(&mut app)
+            .active()
+            .host
+            .jar_facts
+            .process
+            .expect("the restarted tab's jar is known");
         end(&mut app);
+        eventually("the restarted tab's jar to go with the test", || {
+            !crate::pane::jar::runs(restarted)
+        });
     });
 }
 
