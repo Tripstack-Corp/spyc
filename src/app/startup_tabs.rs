@@ -200,6 +200,22 @@ impl App {
             .map(|p| tab_consent::consent_for(&p.source, &p.tabs));
         let user = self.state.active_project().config.pane.tabs.clone();
         match plan(resume, !user.is_empty(), consent) {
+            // A restore rebuilds its own tabs, and notes each one a launch
+            // would have opened or asked about.
+            Plan::Nothing if resume => {
+                let declared = match plan(false, !user.is_empty(), consent) {
+                    Plan::SeedUser => user.len(),
+                    Plan::SeedProject | Plan::AskProject => {
+                        project.as_ref().map_or(0, |p| p.tabs.len())
+                    }
+                    Plan::Nothing => 0,
+                };
+                for n in 1..=declared {
+                    self.state.note_event(&format!(
+                        "startup tab {n}/{declared} not opened: a session is being restored"
+                    ));
+                }
+            }
             Plan::Nothing => {}
             Plan::SeedUser => self.seed_startup_tabs(&user, None),
             Plan::SeedProject => {
@@ -552,6 +568,34 @@ mod app_tests {
             app.start_startup_tabs(true);
             assert!(!asking(&app));
             assert_eq!(opened(&app), [] as [String; 0]);
+        });
+    }
+
+    /// A restore says what it did with each startup tab it declares: not
+    /// opened, in the session's event log, so a check of a restore can wait
+    /// for every one rather than look once (#1452).
+    #[test]
+    fn a_restore_notes_each_startup_tab_it_does_not_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.active_project_mut().config.pane.tabs = tabs(&["cat", "cat"]);
+            app.start_startup_tabs(true);
+            let mut noted: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
+            noted.extend(app.state.events.take_pending().into_iter().map(|e| e.text));
+            let declined: Vec<&String> = noted
+                .iter()
+                .filter(|t| t.starts_with("startup tab ") && t.contains(" not opened"))
+                .collect();
+            assert_eq!(declined.len(), 2, "{noted:?}");
+            for n in 1..=2 {
+                assert!(
+                    declined
+                        .iter()
+                        .any(|t| t.starts_with(&format!("startup tab {n}/2 "))),
+                    "{noted:?}"
+                );
+            }
         });
     }
 }
