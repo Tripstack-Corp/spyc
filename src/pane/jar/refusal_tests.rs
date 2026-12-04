@@ -3,10 +3,11 @@
 //! change. The text comes off a socket, so what a tab shows of it holds no
 //! control character and is bounded.
 //!
-//! The guard here keeps every client from comparing a refusal's text: spyc's
-//! production source and the jar crate's own clients (`client.rs`,
-//! `attach.rs`, `cli.rs`). It fails closed, naming the clients it must find
-//! refusals handled in.
+//! The guard here keeps every client from comparing a refusal's text, or
+//! holding a text the jar refuses with: spyc's production source and every
+//! file of the jar crate but the jar's own side. It fails closed, naming the
+//! clients it must find refusals handled in and texts it must find the jar
+//! refusing with.
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -50,28 +51,30 @@ mod checks {
         );
     }
 
-    /// A refusal's text with a terminal's escape sequence, line breaks and
-    /// far more than a tab shows: the note holds its words, no control
-    /// character, and a few lines at most.
+    /// A refusal's text with a terminal's escape sequence, line breaks, a
+    /// character that reverses the text after it, and far more than a tab
+    /// shows: the note holds its words, none of the rest, and a few lines at
+    /// most.
     #[test]
     fn a_refusals_text_reaches_its_tab_without_control_characters_and_bounded() {
-        let why = format!("go\x1b]0;away\x07 \x1b[2Jnow\r\n{}", "x".repeat(100_000));
+        let why = format!(
+            "go\x1b]0;away\x07 \x1b[2Jnow\u{202E}\r\n{}",
+            "x".repeat(100_000)
+        );
         let note = note_for(&why);
         assert!(!note.chars().any(char::is_control), "{note:?}");
+        assert!(!note.contains('\u{202E}'), "{note:?}");
         assert!(note.contains("go]0;away [2Jnow"), "{note:?}");
         assert!(
-            note.chars().count() <= 1024,
+            note.chars().count() <= spyc_jar::client::SHOWN_AT_MOST + 64,
             "{} characters",
             note.chars().count()
         );
     }
 
-    /// The jar crate's clients; the rest of the crate is the jar.
-    const JAR_CRATE_CLIENTS: [&str; 3] = [
-        "crates/spyc-jar/src/client.rs",
-        "crates/spyc-jar/src/attach.rs",
-        "crates/spyc-jar/src/cli.rs",
-    ];
+    /// The jar crate's own side, which sends refusals: every other file of
+    /// the crate is scanned as a client's.
+    const JAR_SIDE: [&str; 4] = ["jar/", "held.rs", "upgrade.rs", "validation.rs"];
 
     /// Clients the guard must find binding a refusal's text, and the one it
     /// must find handling a refusal by its reason alone.
@@ -84,21 +87,42 @@ mod checks {
     ];
     const BY_REASON: &str = "crates/spyc-jar/src/attach.rs";
 
-    /// The ways a name is compared on a line, each with `{}` for the name.
-    const COMPARED: [&str; 12] = [
-        "{} ==",
-        "== {}",
-        "{} !=",
-        "!= {}",
-        "{}.contains(",
-        "{}.starts_with(",
-        "{}.ends_with(",
-        "{}.eq(",
-        "{}.as_str()",
-        "{}.find(",
-        "match {}",
-        "matches!({}",
+    /// What compares text: any of these in a statement that holds a
+    /// refusal's text acts on it.
+    const COMPARISONS: [&str; 22] = [
+        "==",
+        "!=",
+        " < ",
+        " > ",
+        " <= ",
+        " >= ",
+        ".contains(",
+        ".starts_with(",
+        ".ends_with(",
+        ".strip_prefix(",
+        ".strip_suffix(",
+        ".split_once(",
+        ".eq(",
+        ".eq_ignore_ascii_case(",
+        ".cmp(",
+        ".find(",
+        ".rfind(",
+        ".matches(",
+        "match ",
+        "matches!(",
+        "assert_eq!(",
+        "assert_ne!(",
     ];
+
+    /// A fixed run of words in a jar's text, or in a client's literal, at
+    /// least this long and holding a space, is matched; a shorter one could be
+    /// anyone's words.
+    const TEXT_AT_LEAST: usize = 8;
+
+    /// Whether a fixed run of a literal is prose long enough to match.
+    fn prose(text: &str) -> bool {
+        text.trim().len() >= TEXT_AT_LEAST && text.trim().contains(' ')
+    }
 
     fn is_ident(s: &str) -> bool {
         s.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
@@ -106,70 +130,294 @@ mod checks {
             && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     }
 
+    /// A pattern's name, without its `ref` or `mut`.
+    fn bound(pattern: &str) -> Option<&str> {
+        let name = pattern
+            .trim()
+            .trim_start_matches("ref ")
+            .trim_start_matches("mut ")
+            .trim();
+        is_ident(name).then_some(name)
+    }
+
+    /// `src`'s code, comments dropped (a `//` inside a string literal is
+    /// no comment), as one line.
+    fn code(src: &str) -> String {
+        src.lines()
+            .map(|line| {
+                let mut quoted = false;
+                let mut escaped = false;
+                let mut prev = ' ';
+                for (at, c) in line.char_indices() {
+                    match c {
+                        '\\' if quoted && !escaped => escaped = true,
+                        '"' if !escaped => quoted = !quoted,
+                        '/' if !quoted && prev == '/' => return &line[..at - 1],
+                        _ => escaped = false,
+                    }
+                    prev = c;
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// `src`'s statements: cut at `;`, `,`, braces and `=>`, so a comparison
+    /// rustfmt splits over lines is one statement, and each arm of a match
+    /// its own.
+    fn statements(src: &str) -> Vec<String> {
+        code(src)
+            .replace("=>", ";")
+            .split([';', ',', '{', '}'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect()
+    }
+
+    /// Whether `text` holds `name` as a whole word.
+    fn holds(text: &str, name: &str) -> bool {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        text.match_indices(name).any(|(at, _)| {
+            !text[..at].chars().next_back().is_some_and(word)
+                && !text[at + name.len()..].chars().next().is_some_and(word)
+        })
+    }
+
+    /// Whether `text` reads a `.why` field.
+    fn reads_a_field(text: &str) -> bool {
+        text.match_indices(".why").any(|(at, m)| {
+            !text[at + m.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+    }
+
     /// The names `src` binds a refusal's text to: the `why` of a
-    /// `Refused { .. }` or a `Refusal { .. }`, and what a `::Refused(..)` or
-    /// `::Busy(..)` holds.
+    /// `Refused { .. }` or a `Refusal { .. }`, what a `::Refused(..)` or
+    /// `::Busy(..)` holds, and, until none is new, what a `let` binds of
+    /// any of them or of a `.why`.
     fn text_bindings(src: &str) -> BTreeSet<String> {
+        let src = code(src);
         let mut names = BTreeSet::new();
         for open in ["Refused {", "Refusal {"] {
             for (at, _) in src.match_indices(open) {
                 let body = &src[at + open.len()..];
-                let body = &body[..body.find('}').unwrap_or(body.len())];
-                for field in body.split(',').map(str::trim) {
+                for field in body[..body.find('}').unwrap_or(body.len())].split(',') {
+                    let field = field.trim();
                     let name = match field.split_once(':') {
-                        _ if field == "why" => "why",
-                        Some(("why", bound)) => bound.trim(),
-                        _ => continue,
+                        None if field == "why" => Some("why"),
+                        Some((key, pattern)) if key.trim() == "why" => bound(pattern),
+                        _ => None,
                     };
-                    if is_ident(name) {
-                        names.insert(name.to_string());
-                    }
+                    names.extend(name.map(String::from));
                 }
             }
         }
         for open in ["::Refused(", "::Busy("] {
             for (at, _) in src.match_indices(open) {
                 let body = &src[at + open.len()..];
-                let name = body[..body.find(')').unwrap_or(body.len())].trim();
-                if is_ident(name) {
+                names
+                    .extend(bound(&body[..body.find(')').unwrap_or(body.len())]).map(String::from));
+            }
+        }
+        loop {
+            let before = names.len();
+            for statement in statements(&src) {
+                let Some((head, value)) = statement
+                    .strip_prefix("let ")
+                    .and_then(|s| s.split_once('='))
+                else {
+                    continue;
+                };
+                let carries = reads_a_field(value) || names.iter().any(|n| holds(value, n));
+                let name = bound(head.split(':').next().unwrap_or(head));
+                if let Some(name) = name.filter(|_| carries) {
                     names.insert(name.to_string());
                 }
             }
+            if names.len() == before {
+                return names;
+            }
         }
-        names
     }
 
-    /// Whether `line` compares `name`, a whole word.
-    fn compares(line: &str, name: &str) -> bool {
-        COMPARED.iter().any(|shape| {
-            let pattern = shape.replace("{}", name);
-            line.match_indices(&pattern).any(|(at, _)| {
-                let word = |c: char| c.is_alphanumeric() || c == '_';
-                let before = line[..at].chars().next_back().is_some_and(word);
-                let after = line[at + pattern.len()..].chars().next().is_some_and(word);
-                !(shape.starts_with("{}") && before) && !(shape.ends_with("{}") && after)
+    /// The statements of `src` that compare a refusal's text: one holding a
+    /// name in `names`, or a `.why`, beside an operator that compares, or
+    /// after a `match` or a macro that compares.
+    fn comparisons(src: &str, names: &BTreeSet<String>) -> Vec<String> {
+        let carries = |s: &str| reads_a_field(s) || names.iter().any(|n| holds(s, n));
+        statements(src)
+            .into_iter()
+            .filter(|s| {
+                COMPARISONS.iter().any(|c| {
+                    let subject = if c.ends_with(' ') || c.ends_with("!(") {
+                        s.split_once(c).map(|(_, after)| after)
+                    } else {
+                        s.contains(c).then_some(s.as_str())
+                    };
+                    subject.is_some_and(carries)
+                })
             })
+            .collect()
+    }
+
+    /// The string literals of `text`, as written; a quote that is a char or
+    /// byte literal (`'"'`, `b'"'`) opens none.
+    fn string_literals(text: &str) -> Vec<String> {
+        let text = text.replace("'\\\"'", "' '").replace("'\"'", "' '");
+        let mut found = Vec::new();
+        let mut rest = text.as_str();
+        while let Some(open) = rest.find('"') {
+            let after = &rest[open + 1..];
+            let mut close = None;
+            let mut escaped = false;
+            for (at, c) in after.char_indices() {
+                match c {
+                    '\\' if !escaped => escaped = true,
+                    '"' if !escaped => {
+                        close = Some(at);
+                        break;
+                    }
+                    _ => escaped = false,
+                }
+            }
+            let Some(close) = close else { break };
+            found.push(after[..close].to_string());
+            rest = &after[close + 1..];
+        }
+        found
+    }
+
+    /// The fixed runs of `text`'s string literals: each literal cut at its
+    /// format placeholders (`{..}`), its empty runs left out.
+    fn literals(text: &str) -> Vec<String> {
+        let mut runs = Vec::new();
+        for literal in string_literals(text) {
+            for (i, run) in literal.split('{').enumerate() {
+                let run = if i == 0 {
+                    run
+                } else {
+                    run.split_once('}').map_or("", |(_, r)| r)
+                };
+                if !run.is_empty() {
+                    runs.push(run.to_string());
+                }
+            }
+        }
+        runs
+    }
+
+    /// The texts the jar side refuses with: the fixed prose runs of the
+    /// literals of each of its statements that refuses or makes a `why`, cut
+    /// at `;` and `}` only, so a refusal's reason and its text are one
+    /// statement.
+    fn jar_texts(root: &Path) -> BTreeSet<String> {
+        let src = root.join("crates/spyc-jar/src");
+        let mut texts = BTreeSet::new();
+        for file in rust_files(&src) {
+            let rel = file
+                .strip_prefix(&src)
+                .expect("under the crate")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !JAR_SIDE.iter().any(|side| rel.starts_with(side)) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).expect("read the jar's source");
+            let production = code(&crate::guard_support::production_half(&text));
+            for statement in production.split([';', '}']) {
+                let refuses = ["Refused {", "refuse(", "Err((reason::"]
+                    .iter()
+                    .any(|s| statement.contains(s));
+                if refuses || holds(statement, "why") {
+                    texts.extend(literals(statement).into_iter().filter(|t| prose(t)));
+                }
+            }
+        }
+        texts
+    }
+
+    /// Whether `src` makes a `Msg::Refused` with a text of its own, as only
+    /// the jar's side does.
+    fn sends_a_refusal(src: &str) -> bool {
+        let src = code(src);
+        src.match_indices("Msg::Refused {").any(|(at, m)| {
+            let body = &src[at + m.len()..];
+            body[..body.find('}').unwrap_or(body.len())].contains("why:")
         })
     }
 
-    /// Whether `line` compares a `.why` field: `r.why == ..`, `.. == r.why`.
-    fn compares_a_field(line: &str) -> bool {
-        let on_the_left = COMPARED.iter().any(|shape| {
-            let pattern = shape.replace("{}", ".why");
-            line.match_indices(&pattern).any(|(at, _)| {
-                let after = line[at + pattern.len()..].chars().next();
-                !(shape.ends_with("{}") && after.is_some_and(|c| c.is_alphanumeric() || c == '_'))
-            })
-        });
-        on_the_left
-            || ["== ", "!= "].iter().any(|op| {
-                line.match_indices(op).any(|(at, _)| {
-                    line[at + op.len()..]
-                        .split(|c: char| c.is_whitespace() || ")};,{".contains(c))
-                        .next()
-                        .is_some_and(|operand| operand.ends_with(".why"))
-                })
-            })
+    /// Every `.rs` file under `dir`, sorted.
+    fn rust_files(dir: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut dirs = vec![dir.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read a source directory") {
+                let path = entry.expect("a directory entry").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// The guard's own reading: every way of binding a refusal's text and of
+    /// comparing it is seen, and a longer name, a reason, or text only shown,
+    /// is not.
+    #[test]
+    fn the_guard_sees_each_way_of_comparing_a_refusals_text() {
+        let names = text_bindings(
+            "Ok(Msg::Refused { reason, why }) => a,\n\
+             Try::Refused(ref w) => b,\n\
+             let copy = r.why.clone();\n\
+             let again: String = copy;",
+        );
+        for name in ["why", "w", "copy", "again"] {
+            assert!(names.contains(name), "{name} unbound: {names:?}");
+        }
+        for compared in [
+            "if why == INPUT_REFUSED {}",
+            "if why\n    == INPUT_REFUSED {}",
+            "if INPUT_REFUSED != why {}",
+            "why.contains(\"input\");",
+            "match &*why { \"a\" => {} }",
+            "match &why[..] {}",
+            "matches!(why.as_str(), \"x\");",
+            "if r.why.trim() == TEXT {}",
+            "if TEXT != r.why {}",
+            "if again == TEXT {}",
+        ] {
+            assert!(
+                !comparisons(compared, &names).is_empty(),
+                "unseen: {compared}"
+            );
+        }
+        for shown in [
+            "whys == x;",
+            "if reason == why_not {}",
+            "r.reason == reason::INVALID;",
+            "format!(\"refused: {why}\");",
+            "Some(r) if r.reason == X => Try::Refused(r.why.clone()),",
+            "let why = match answer { A => x }",
+            "why.chars().filter_map(|c| match c { _ => None });",
+        ] {
+            assert!(comparisons(shown, &names).is_empty(), "seen: {shown}");
+        }
+        assert_eq!(
+            string_literals(r#"let q = '"'; let b = b'"'; "an owner""#),
+            vec!["an owner".to_string()]
+        );
+        assert_eq!(
+            literals(r#"refuse(reason::X, format!("jar speaks {v}")); "a \"b\" c""#),
+            vec!["jar speaks ".to_string(), r#"a \"b\" c"#.to_string()]
+        );
     }
 
     /// The files a `#[cfg(test)]` module declaration in `file` names: a
@@ -220,18 +468,7 @@ mod checks {
     /// Every production source of spyc's own: `src/`'s `.rs` files but
     /// those a `#[cfg(test)]` declaration names, and what lies under them.
     fn spyc_sources(root: &Path) -> Vec<PathBuf> {
-        let mut files = Vec::new();
-        let mut dirs = vec![root.join("src")];
-        while let Some(dir) = dirs.pop() {
-            for entry in std::fs::read_dir(&dir).expect("read a source directory") {
-                let path = entry.expect("a directory entry").path();
-                if path.is_dir() {
-                    dirs.push(path);
-                } else if path.extension().is_some_and(|x| x == "rs") {
-                    files.push(path);
-                }
-            }
-        }
+        let mut files = rust_files(&root.join("src"));
         let mut test_only = BTreeSet::new();
         for file in &files {
             let src = std::fs::read_to_string(file).expect("read a source file");
@@ -243,12 +480,25 @@ mod checks {
     }
 
     /// The version 1 rule, every client: no client compares a refusal's
-    /// text, whose wording a later jar may change. It acts on the reason.
+    /// text, whose wording a later jar may change, nor holds a text the jar
+    /// refuses with. It acts on the reason.
     #[test]
     fn no_client_compares_a_refusals_text() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let texts = jar_texts(root);
+        for premise in [
+            "the program isn't reading its input",
+            "the jar already has an owner",
+        ] {
+            assert!(texts.contains(premise), "the jar's texts read: {texts:?}");
+        }
+        let crate_src = root.join("crates/spyc-jar/src");
         let mut sources = spyc_sources(root);
-        sources.extend(JAR_CRATE_CLIENTS.iter().map(|f| root.join(f)));
+        sources.extend(rust_files(&crate_src).into_iter().filter(|f| {
+            let rel = f.strip_prefix(&crate_src).expect("under the crate");
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            !JAR_SIDE.iter().any(|side| rel.starts_with(side))
+        }));
         let mut bound: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut handled = BTreeSet::new();
         let mut offences = Vec::new();
@@ -267,16 +517,29 @@ mod checks {
                 handled.insert(file.clone());
             }
             let names = text_bindings(&production);
-            for (n, line) in production.lines().enumerate() {
-                let code = line.trim_start();
-                if code.starts_with("//") {
-                    continue;
+            for statement in comparisons(&production, &names) {
+                offences.push(format!("{file}: compares a refusal's text: {statement}"));
+            }
+            let code = code(&production);
+            for text in texts.iter().filter(|t| code.contains(t.as_str())) {
+                offences.push(format!("{file}: holds the jar's text {text:?}"));
+            }
+            // A text is matched with a plain literal: one with no placeholder.
+            let plain = string_literals(&code)
+                .into_iter()
+                .filter(|l| !l.contains('{') && prose(l));
+            for literal in plain {
+                if let Some(text) = texts.iter().find(|t| t.contains(literal.trim())) {
+                    offences.push(format!(
+                        "{file}: holds {literal:?}, of the jar's text {text:?}"
+                    ));
                 }
-                if let Some(name) = names.iter().find(|name| compares(code, name)) {
-                    offences.push(format!("{file}:{}: compares `{name}`: {code}", n + 1));
-                } else if compares_a_field(code) {
-                    offences.push(format!("{file}:{}: compares a `.why`: {code}", n + 1));
-                }
+            }
+            let codec = file.ends_with("spyc-jar/src/proto.rs");
+            if !codec && sends_a_refusal(&production) {
+                offences.push(format!(
+                    "{file}: sends a refusal, which only the jar's side does"
+                ));
             }
             if !names.is_empty() {
                 bound.insert(file, names);

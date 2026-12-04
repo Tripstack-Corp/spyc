@@ -162,14 +162,22 @@ impl Link {
         self.upgrade_answered.notify_all();
     }
 
+    /// A refusal the jar sent: an upgrade's answers its waiter, and one no
+    /// waiter answers is still said, never dropped (C4). Its text came off
+    /// the socket, so only what a client shows of it goes on.
+    fn heard_refusal(&self, reason: u16, why: &str) {
+        let why = spyc_jar::client::shown(why);
+        match super::UpgradeAnswer::refused(reason, why.clone()) {
+            Some(answer) => self.answer_upgrade(answer),
+            None => self.refused(&why),
+        }
+    }
+
     /// Keep what the jar refused, `why`, as a note for the user, and wake
-    /// whoever says it. A refusal of input says what a full input queue says.
-    fn refused(&self, why: String) {
-        let note = if why == INPUT_REFUSED {
-            format!("{}: {why}", crate::pane::pty_host::NOT_SENT)
-        } else {
-            format!("its jar refused a request: {why}")
-        };
+    /// whoever says it. The note is the jar's text, whatever it says: a
+    /// client acts on a refusal's reason, never its text (version 1's rule).
+    fn refused(&self, why: &str) {
+        let note = format!("its jar refused a request: {why}");
         let mut notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
         if notes.last() != Some(&note) {
             notes.push(note);
@@ -213,10 +221,6 @@ impl Link {
         })
     }
 }
-
-/// What a version 1 jar says, with `reason::INVALID`, of input past its
-/// inbox: the program isn't reading it, and the input wasn't taken.
-const INPUT_REFUSED: &str = "the program isn't reading its input";
 
 /// Cancel (`CAN`): the byte that returns a VT parser to its ground state from
 /// inside any sequence, handed to the pane before the first byte after a gap,
@@ -316,15 +320,11 @@ pub(super) fn read_frames(
                 repaint.applied((rows, cols), offset, Instant::now());
             }
             Ok(Some(Msg::Upgraded { build })) => {
+                // Off the socket too, and shown when it isn't the build asked for.
+                let build = spyc_jar::client::shown(&build);
                 link.answer_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
-            Ok(Some(Msg::Refused { reason, why })) => {
-                // A refusal no waiter answers is still said, never dropped (C4).
-                match super::UpgradeAnswer::refused(reason, why.clone()) {
-                    Some(answer) => link.answer_upgrade(answer),
-                    None => link.refused(why),
-                }
-            }
+            Ok(Some(Msg::Refused { reason, why })) => link.heard_refusal(reason, &why),
             Ok(_) => {}
             Err(e) => {
                 let lost = match state_after_end(socket) {

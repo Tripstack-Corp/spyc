@@ -26,11 +26,54 @@ pub struct Refusal {
 
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "refused: {}", self.why)
+        write!(f, "refused: {}", shown(&self.why))
     }
 }
 
+/// The most of a refusal's text a client shows, in characters.
+pub const SHOWN_AT_MOST: usize = 300;
+
+/// A refusal's text as a client may show it, in a tab or on a terminal.
+///
+/// It comes off a socket, so a line break or a tab in it becomes a space,
+/// every other control character (an escape sequence's `ESC` among them) is
+/// dropped, as is one that reorders or hides the text around it, and past
+/// [`SHOWN_AT_MOST`] characters it is cut, the cut marked. Shown again, it is
+/// unchanged.
+pub fn shown(why: &str) -> String {
+    let clean = why.chars().filter_map(|c| match c {
+        '\u{2028}' | '\u{2029}' => Some(' '),
+        c if c.is_whitespace() && c.is_control() => Some(' '),
+        c if c.is_control() || unseen(c) => None,
+        c => Some(c),
+    });
+    let mut text: String = clean.take(SHOWN_AT_MOST + 1).collect();
+    if text.chars().count() > SHOWN_AT_MOST {
+        text = text.chars().take(SHOWN_AT_MOST - 1).collect();
+        text.push('…');
+    }
+    text
+}
+
 impl std::error::Error for Refusal {}
+
+/// A character that changes how the text around it is drawn and is not seen
+/// itself: a bidirectional control, or a zero-width one.
+const fn unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
 
 pub struct Client {
     read: std::io::BufReader<UnixStream>,
@@ -79,7 +122,13 @@ impl Client {
         loop {
             match client.recv(WELCOME_WAIT)? {
                 Some(w @ Msg::Welcome { .. }) => return Ok((client, w)),
-                Some(Msg::Refused { reason, why }) => return Err(Refusal { reason, why }.into()),
+                Some(Msg::Refused { reason, why }) => {
+                    return Err(Refusal {
+                        reason,
+                        why: shown(&why),
+                    }
+                    .into());
+                }
                 Some(other) => anyhow::bail!("expected a welcome, got {other:?}"),
                 None if waiting() => {}
                 None => anyhow::bail!("expected a welcome, got None"),
@@ -108,7 +157,11 @@ impl Client {
         let mut client = Self::reach(socket, role, wait, token)?;
         match client.recv(welcome)? {
             Some(w @ Msg::Welcome { .. }) => Ok((client, w)),
-            Some(Msg::Refused { reason, why }) => Err(Refusal { reason, why }.into()),
+            Some(Msg::Refused { reason, why }) => Err(Refusal {
+                reason,
+                why: shown(&why),
+            }
+            .into()),
             other => Err(anyhow::anyhow!("expected a welcome, got {other:?}")),
         }
     }
@@ -555,7 +608,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("r.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        let why = format!("go\x1b]0;away\x07 \x1b[2Jnow\r\n{}", "x".repeat(100_000));
+        let why = format!(
+            "go\x1b]0;away\x07 \x1b[2Jnow\u{202E}\u{200B}\u{2028}{}",
+            "x".repeat(100_000)
+        );
         std::thread::spawn(move || {
             let (mut jar, _) = listener.accept().unwrap();
             let _ = proto::read_msg(&mut jar);
@@ -571,9 +627,10 @@ mod tests {
         let refusal = e.downcast_ref::<Refusal>().expect("a refusal").clone();
         for shown in [format!("{e:#}"), refusal.to_string(), refusal.why] {
             assert!(!shown.chars().any(char::is_control), "{shown:?}");
-            assert!(shown.contains("go]0;away [2Jnow"), "{shown:?}");
+            assert!(!shown.chars().any(unseen), "{shown:?}");
+            assert!(shown.contains("go]0;away [2Jnow x"), "{shown:?}");
             assert!(
-                shown.chars().count() <= 1024,
+                shown.chars().count() <= SHOWN_AT_MOST + "refused: ".len(),
                 "{} characters",
                 shown.chars().count()
             );
