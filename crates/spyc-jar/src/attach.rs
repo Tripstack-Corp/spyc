@@ -82,18 +82,31 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
     let mut raw = saved.clone();
     raw.make_raw();
     termios::tcsetattr(stdin.as_fd(), OptionalActions::Now, &raw)?;
+    // The terminal goes back as it was found however this ends, a panic
+    // unwinding through here included.
+    let given_back = GiveBack(saved);
     // Keys typed before the program could be seen were typed blind: they
     // would land wherever its focus is now. Drop them, never queue them.
     let _ = termios::tcflush(stdin.as_fd(), termios::QueueSelector::IFlush);
     crate::panic_at::reached(crate::panic_at::Point::AttachRelay);
     let ended = relay(socket, token);
-    let mut out = std::io::stdout();
-    let _ = out.write_all(RESET);
-    let _ = out.flush();
-    let _ = termios::tcsetattr(stdin.as_fd(), OptionalActions::Now, &saved);
+    drop(given_back);
     let why = ended?;
     eprintln!("[{why}]");
     Ok(())
+}
+
+/// The terminal's settings before the attach, put back with [`RESET`] when
+/// this drops: on the way out, or as a panic unwinds.
+struct GiveBack(termios::Termios);
+
+impl Drop for GiveBack {
+    fn drop(&mut self) {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(RESET);
+        let _ = out.flush();
+        let _ = termios::tcsetattr(std::io::stdin().as_fd(), OptionalActions::Now, &self.0);
+    }
 }
 
 /// The key the attached client sets in its jar (R18): `ssh` when this
