@@ -27,8 +27,9 @@ mod checks {
     ];
 
     /// Waits asserted to outlast a parked jar, in `src/pane/jar/mod.rs`.
-    const OUTWAITS: [(&str, &str); 6] = [
+    const OUTWAITS: [(&str, &str); 7] = [
         ("src/pane/jar/mod.rs", "ADOPT_WAIT"),
+        ("src/pane/jar/mod.rs", "ENDED_LOCK_WAIT"),
         ("src/pane/jar/mod.rs", "END_HELD_WAIT"),
         ("src/pane/jar/mod.rs", "REBIND_WAIT"),
         ("src/pane/jar/session.rs", "LINK_WAIT"),
@@ -37,7 +38,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 36] = [
+    const SHORTER: [(&str, &str, &str); 37] = [
         (
             "src/pane/jar/attach.rs",
             "UPGRADE_WAIT",
@@ -108,6 +109,11 @@ mod checks {
             "src/pane/jar/place.rs",
             "HOLD",
             "the jar's own hold, which spyc's answer waits out (decision M); running out ends the jar, its tab `[jar lost]`",
+        ),
+        (
+            "src/pane/jar/place.rs",
+            "ENDING_LOOK",
+            "one look at a jar whose connection ended: no answer concludes nothing, and the lock is read again",
         ),
         (
             "src/pane/jar/place.rs",

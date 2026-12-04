@@ -628,6 +628,10 @@ const END_HELD_WAIT: Duration = ADOPT_WAIT;
 /// minute off, and then has a restart's usual wait. Running out starts
 /// nothing.
 const REBIND_WAIT: Duration = spyc_jar::jar::SOCKET_CHECK.saturating_add(END_HELD_WAIT);
+/// How long a connection's end waits for its jar's held lock to go, or the
+/// jar to describe itself: past the longest a live jar answers nothing.
+/// Running out reads the jar as live, as its lock says.
+const ENDED_LOCK_WAIT: Duration = ADOPT_WAIT;
 /// An owner with nothing to send pings this often, inside the jar's deadline.
 const PING_EVERY: Duration = Duration::from_secs(2);
 /// A jar whose socket takes no bytes for this long has stopped, and its
@@ -647,6 +651,7 @@ const _: () = {
     assert!(outwaits_a_parked_jar(ADOPT_WAIT));
     assert!(outwaits_a_parked_jar(END_HELD_WAIT));
     assert!(outwaits_a_parked_jar(REBIND_WAIT));
+    assert!(outwaits_a_parked_jar(ENDED_LOCK_WAIT));
     assert!(outwaits_a_parked_jar(WRITE_STALL));
     assert!(outwaits_a_parked_jar(LINK_WAIT));
     assert!(outwaits_a_parked_jar(TAKEOVER_WAIT));

@@ -23,7 +23,6 @@ mod checks {
     /// process ending on macOS closes them, leaves its tab `[jar lost]`, not
     /// `[detached]`, once the lock goes.
     #[test]
-    #[ignore = "red until #1366 and fix/jar-ending-label-1366-r"]
     fn a_jar_whose_connection_closes_before_its_lock_is_lost() {
         let dir = test_dir::TestDir::new("je");
         // A directory spyc trusts, so it asks the jar whether it still runs.
@@ -114,5 +113,22 @@ mod checks {
             Some(Lost::Gone.label()),
             "a jar whose lock went just after its connection is gone"
         );
+    }
+
+    /// A dying jar can free its lock between the look that read it held
+    /// and the read after it: that end is looked at again, and the tab is
+    /// `[jar lost]`, never `[detached]` on the earlier look's `Live`.
+    #[test]
+    fn a_lock_freed_between_two_reads_is_looked_at_again() {
+        use super::super::place::{SocketState, judge_end};
+        use spyc_jar::lock::LockState;
+        let mut states = vec![SocketState::Stale, SocketState::Live];
+        let judged = judge_end(
+            || states.pop().expect("looked at no more than twice"),
+            || LockState::Free,
+            || panic!("asked the jar, its lock free"),
+            || panic!("paused, its lock free"),
+        );
+        assert_eq!(judged, SocketState::Stale);
     }
 }
