@@ -1,7 +1,6 @@
 # Design note: a saved process's exact identity (#1708)
 
-**Status:** a draft for the owner's review; no code yet. **Follows:** #1697
-(`fix/start-stable-across-clock-steps-1697`). **Milestone:** 3.1, not rc.1.
+**Status:** approved and built on `fix/exact-process-identity-1708` (see "What was built" at the end). **Follows:** #1697. **Milestone:** 3.0, an rc.1 blocker.
 
 ## The problem
 
@@ -138,16 +137,37 @@ Each watched failing first:
   signalled.
 - Linux paths in the `ec-linux` container and `make lint-linux`.
 
-## Open decisions for the owner
+## The owner's decisions
 
-1. **macOS boot id:** the `sysctl` crate, one `unsafe` call, or none (the
-   `left_of` gap stays on macOS).
-2. **macOS start:** `start_us` (safe, today's crate) alone, or also
-   `p_uniqueid` for an exact order in `left_of` (needs `unsafe` or a
-   `libproc` change).
-3. **Shape:** flat fields as above, or one nested optional `exact` object.
-4. **Slack:** keep `START_SLACK_SECS` for records without fields for good, or
-   drop the fallback once 3.0 records can no longer be of the current boot.
-5. **Known gaps:** once built, the two #1697 lines in
-   `RELEASE_3_0_CHECKLIST.md` and the trap note `start-counts-from-a-kept-boot`
-   are rewritten to say which gaps remain (old records, and macOS per item 1).
+1. **macOS boot id:** none in 3.0. `left_of`'s macOS `kern.boottime` gap
+   stays the one known gap there.
+2. **macOS start:** `start_us` alone; no `p_uniqueid`.
+3. **Shape:** flat optional fields.
+4. **Slack:** seconds within `START_SLACK_SECS` stay the fallback, for good,
+   for a record without the exact fields.
+5. **Known gaps:** rewritten once built (below).
+
+## What was built
+
+- `src/proc_group/exact.rs`: `Exact` (`boot_id`, `start_ticks`,
+  `start_us`), the rule (`same`), the boot check (`other_boot`) and the
+  order of a survivor (`no_earlier`). `boot_id` is a `uuid::Uuid`, so
+  `uuid`'s `serde` feature is on. macOS reads no boot id.
+- `proc_group::read_of` reads seconds and the exact start in one read;
+  `saved_exactly`, `judge_exactly` and `left_of_exactly` apply them;
+  `saved`, `judge` and `left_of` are the seconds-only forms the older
+  tests pin. A Linux process's ticks are read even where #1697's boot start
+  can't be kept, so its exact start decides there too.
+- `JarProcess` carries `exact`, flattened to the three fields;
+  `Manifest` carries `process_exact` (`ProcessExact`), flattened to the
+  `process_` fields, written from `proc_group::own_exact`.
+- A restore that takes a jar back runs its recorded process through
+  `jar::confirmed`: one judged the one saved is read afresh, so the next
+  save carries the fields; an unconfirmed one is kept as recorded.
+- `spyc attach`: `session_spyc` and `gone` carry the exact start, and
+  `take_over` compares the client's seconds and exact start for equality.
+- The session prune reads a file's `process_` fields beside its `pid`.
+- ARCHITECTURE.md's `start-counts-from-a-kept-boot` note and the 3.0
+  checklist's Known gaps say what remains: a record without the fields is
+  judged by its seconds, and macOS's `left_of` boot check still reads
+  `kern.boottime`.

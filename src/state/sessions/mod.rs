@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 mod manifest;
 pub use manifest::{
-    ClosedProject, Held, MANIFEST_VERSION, Manifest, SavedProject, SavedTask, label_of,
-    parse_manifest, project_list_label,
+    ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedProject, SavedTask,
+    label_of, parse_manifest, project_list_label,
 };
 
 const MAX_SESSIONS: usize = 20;
@@ -142,11 +142,16 @@ pub struct SavedTab {
 }
 
 /// A jar as a process: its pid, and when it started, in seconds since the
-/// epoch (`proc_group::start_of`), so a pid reused since names no jar.
+/// epoch (`proc_group::start_of`), so a pid reused since names no jar. Its
+/// exact start (#1708) beside them, as flat optional fields (`boot_id`,
+/// `start_ticks`, `start_us`) that 3.0 ignores and a record of 3.0's
+/// lacks: then the seconds decide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct JarProcess {
     pub pid: u32,
     pub started: u64,
+    #[serde(flatten)]
+    pub exact: crate::proc_group::Exact,
 }
 
 /// A tab's last status report, as a moved project carries it.
@@ -393,8 +398,9 @@ fn prune_sparing(
 }
 
 /// Whether the session file at `path` was saved by a spyc that still runs.
-/// Its `pid` and `process_started` are read on their own, so a file in a
-/// form this build can't read whole is spared too while its spyc runs.
+/// Its `pid`, `process_started` and exact start (#1708) are read on their
+/// own, so a file in a form this build can't read whole is spared too while
+/// its spyc runs.
 fn saved_by_a_running_spyc(path: &std::path::Path) -> bool {
     let Some(json) = std::fs::read_to_string(path)
         .ok()
@@ -409,7 +415,8 @@ fn saved_by_a_running_spyc(path: &std::path::Path) -> bool {
     let started = json
         .get("process_started")
         .and_then(serde_json::Value::as_u64);
-    manifest::another_spyc_runs(pid, started)
+    let exact = serde_json::from_value::<ProcessExact>(json).unwrap_or_default();
+    manifest::another_spyc_runs(pid, started, exact.into())
 }
 
 /// Claude session info returned by `find_claude_sessions`.

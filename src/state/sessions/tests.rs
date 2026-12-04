@@ -1025,6 +1025,7 @@ fn a_tabs_jar_process_is_saved_and_an_older_save_names_none() {
     let process = JarProcess {
         pid: 4242,
         started: 1_800_000_000,
+        exact: crate::proc_group::Exact::NONE,
     };
     let tab = SavedTab {
         jar_process: Some(process),
@@ -1059,6 +1060,7 @@ fn a_tabs_jar_program_is_saved_and_an_older_save_names_none() {
     let program = JarProcess {
         pid: 4243,
         started: 1_800_000_001,
+        exact: crate::proc_group::Exact::NONE,
     };
     let tab = SavedTab {
         jar_program: Some(program),

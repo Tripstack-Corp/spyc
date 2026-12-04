@@ -457,6 +457,7 @@ impl App {
         let mut manifest = self.build_manifest();
         manifest.pid = None;
         manifest.process_started = None;
+        manifest.process_exact = crate::state::sessions::ProcessExact::default();
         self.carry_live(&mut manifest);
         crate::state::sessions::save_session_durably(&manifest)?;
         handover_fault::reached(saved);

@@ -188,7 +188,7 @@ open = "5"
 regex = "1"
 grep-matcher = "0.1"
 jiff = "1.0.2"
-uuid = { version = "1", features = ["v7"] }
+uuid = { version = "1", features = ["v7", "serde"] }
 uzers = "0.12"
 strip-ansi-escapes = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }

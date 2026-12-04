@@ -149,7 +149,7 @@ pub fn held(record: Option<&Path>, process: Option<JarProcess>) -> Option<&Path>
 pub fn runs(process: JarProcess) -> bool {
     use crate::proc_group::Saved;
     matches!(
-        crate::proc_group::saved(process.pid, process.started),
+        crate::proc_group::saved_exactly(process.pid, process.started, process.exact),
         Saved::Ours | Saved::Unconfirmed
     )
 }
@@ -168,8 +168,13 @@ pub fn unreached(socket: &Path, process: Option<JarProcess>) -> Option<JarProces
 /// Process `pid` as a record names a jar: `None` when its start can't be
 /// read, since a record without it couldn't tell that jar from a pid reused.
 pub fn process_of(pid: u32) -> Option<JarProcess> {
-    match crate::proc_group::start_of(pid) {
-        crate::proc_group::Start::At(started) => Some(JarProcess { pid, started }),
+    let read = crate::proc_group::read_of(pid);
+    match read.start {
+        crate::proc_group::Start::At(started) => Some(JarProcess {
+            pid,
+            started,
+            exact: read.exact,
+        }),
         crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
     }
 }

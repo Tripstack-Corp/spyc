@@ -32,8 +32,10 @@
 
 #[cfg(any(target_os = "linux", test))]
 mod boot;
+mod exact;
+pub use exact::{Exact, same as exact_same};
 #[cfg(test)]
-pub(crate) mod exact_tests;
+pub mod exact_tests;
 
 /// One process in a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,12 +181,26 @@ pub enum Start {
     At(u64),
 }
 
+/// What a read of a process says of its start: in seconds, and exactly
+/// (#1708). The boot's id is this boot's whatever the read found, since a
+/// process saved in another boot is none of this one's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Read {
+    pub start: Start,
+    pub exact: Exact,
+}
+
 /// When process `pid` started, as far as it can be read. Read from the
 /// system directly (macOS's `proc_bsdinfo`, Linux's `/proc/<pid>/stat`):
 /// `sysinfo` drops a live process whose path or arguments it can't read,
 /// which load makes happen, and a live jar read as gone could be started
 /// beside (#1602's probe).
 pub fn start_of(pid: u32) -> Start {
+    read_of(pid).start
+}
+
+/// [`start_of`], with the process's exact start beside it.
+pub fn read_of(pid: u32) -> Read {
     #[cfg(test)]
     if let Some(errno) = READ_FAILS.get() {
         return start_from(Err(errno));
@@ -192,25 +208,54 @@ pub fn start_of(pid: u32) -> Start {
     start_from(read_start(pid))
 }
 
-/// What a read of a process's start says: the second it started, since the
-/// epoch (0 is none), or the `errno` the read failed with. Only `ESRCH`, no
-/// such process, is a process gone; any other failure is a start unread.
-const fn start_from(read: Result<u64, i32>) -> Start {
-    match read {
-        Ok(0) => Start::Unreadable,
-        Ok(secs) => Start::At(secs),
-        Err(errno) if errno == rustix::io::Errno::SRCH.raw_os_error() => Start::Gone,
-        Err(_) => Start::Unreadable,
+/// A read of a process's start: its second since the epoch (0 or none is
+/// unread) and its exact start.
+struct Raw {
+    secs: Option<u64>,
+    exact: Exact,
+}
+
+/// What a read of a process's start says, or the `errno` the read failed
+/// with. Only `ESRCH`, no such process, is a process gone; any other failure
+/// is a start unread.
+fn start_from(read: Result<Raw, i32>) -> Read {
+    let (start, exact) = match read {
+        Ok(Raw {
+            secs: Some(secs),
+            exact,
+        }) if secs != 0 => (Start::At(secs), exact),
+        Ok(Raw { exact, .. }) => (Start::Unreadable, exact),
+        Err(errno) if errno == rustix::io::Errno::SRCH.raw_os_error() => (Start::Gone, Exact::NONE),
+        Err(_) => (Start::Unreadable, Exact::NONE),
+    };
+    let boot_id = exact.boot_id.or_else(exact::this_boot);
+    Read {
+        start,
+        exact: Exact { boot_id, ..exact },
     }
 }
 
-/// `pid`'s start, or the `errno` its read failed with.
+/// `pid`'s start, or the `errno` its read failed with: its second, and in
+/// microseconds as the kernel stores it, which no clock step moves.
 #[cfg(target_os = "macos")]
-fn read_start(pid: u32) -> Result<u64, i32> {
+fn read_start(pid: u32) -> Result<Raw, i32> {
     let pid = i32::try_from(pid).map_err(|_| rustix::io::Errno::SRCH.raw_os_error())?;
-    libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0)
-        .map(|info| info.pbi_start_tvsec)
-        .map_err(|why| errno_in(&why))
+    let info = libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0)
+        .map_err(|why| errno_in(&why))?;
+    let secs = info.pbi_start_tvsec;
+    let start_us = (secs != 0)
+        .then(|| {
+            secs.checked_mul(1_000_000)?
+                .checked_add(info.pbi_start_tvusec)
+        })
+        .flatten();
+    Ok(Raw {
+        secs: Some(secs),
+        exact: Exact {
+            start_us,
+            ..Exact::NONE
+        },
+    })
 }
 
 /// The `errno` a `libproc` error names ("…, errno = N, …"), 0 when it names
@@ -227,9 +272,10 @@ fn errno_in(why: &str) -> i32 {
 }
 
 /// `pid`'s start, or the `errno` its read failed with: a zombie has
-/// ended, as macOS says of one, so it reads as no such process.
+/// ended, as macOS says of one, so it reads as no such process. Its ticks
+/// after boot are exact whether or not the boot's start is kept.
 #[cfg(target_os = "linux")]
-fn read_start(pid: u32) -> Result<u64, i32> {
+fn read_start(pid: u32) -> Result<Raw, i32> {
     let srch = rustix::io::Errno::SRCH.raw_os_error();
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -250,10 +296,16 @@ fn read_start(pid: u32) -> Result<u64, i32> {
     // SPYC-TRAP(start-counts-from-a-kept-boot): counted from the boot's kept
     // start, which a clock step doesn't move, and never from `btime` read
     // now: none kept is a start unread (#1697).
-    let boot = boot::epoch().ok_or(0)?;
-    Ok(boot + ticks.checked_div(per_second).ok_or(0)?)
+    let secs = boot::epoch().and_then(|boot| Some(boot + ticks.checked_div(per_second)?));
+    Ok(Raw {
+        secs,
+        exact: Exact {
+            boot_id: exact::this_boot(),
+            start_ticks: Some(ticks),
+            start_us: None,
+        },
+    })
 }
-
 /// When the machine booted, in seconds since the epoch, 0 when unread: on
 /// Linux the boot's kept start, which a clock step doesn't move.
 #[cfg(target_os = "linux")]
@@ -280,7 +332,7 @@ fn read_boot_time() -> u64 {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-const fn read_start(_pid: u32) -> Result<u64, i32> {
+const fn read_start(_pid: u32) -> Result<Raw, i32> {
     Err(0)
 }
 
@@ -327,20 +379,38 @@ pub enum Signalable {
 }
 
 /// The one judge of a saved process (R4-1's jars, #1352's spycs): the
-/// process saved as `pid` started at `started`, as it is now.
+/// process saved as `pid` started at `started`, as it is now, by its
+/// seconds alone (a record without an exact start).
+#[cfg(test)]
 pub fn saved(pid: u32, started: u64) -> Saved {
+    saved_exactly(pid, started, Exact::NONE)
+}
+
+/// [`saved`], for a record that may carry the process's exact start
+/// (#1708), which decides where both it and the read now have one.
+pub fn saved_exactly(pid: u32, started: u64, exact: Exact) -> Saved {
     match signalable(pid) {
-        Signalable::Yes => judge(Signalable::Yes, start_of(pid), started),
+        Signalable::Yes => judge_exactly(Signalable::Yes, read_of(pid), started, exact),
         other => judge(other, Start::Gone, started),
     }
 }
 
-/// [`saved`] for a process saved with no start, which a spyc that couldn't
+/// [`saved`] for a process saved with no seconds, which a spyc that couldn't
 /// read its own saves: alive and this user's is [`Saved::Unconfirmed`],
-/// held rather than guessed.
-pub fn saved_without_start(pid: u32) -> Saved {
+/// held rather than guessed, unless its exact start, where saved, decides.
+pub fn saved_without_start(pid: u32, exact: Exact) -> Saved {
     match signalable(pid) {
-        Signalable::Yes => judge(Signalable::Yes, Start::Unreadable, 0),
+        Signalable::Yes => {
+            let now = read_of(pid);
+            let unread = Read {
+                start: match now.start {
+                    Start::Gone => Start::Gone,
+                    Start::At(_) | Start::Unreadable => Start::Unreadable,
+                },
+                ..now
+            };
+            judge_exactly(Signalable::Yes, unread, 0, exact)
+        }
         other => judge(other, Start::Gone, 0),
     }
 }
@@ -360,6 +430,23 @@ fn signalable(pid: u32) -> Signalable {
     }
 }
 
+/// [`saved_exactly`], given what `kill(pid, 0)` answered, what
+/// [`read_of`] read, and the record's seconds and exact start: another
+/// user's process is no one's here; then a boot that differs, or an exact
+/// start, decides; then a start unread is unconfirmed; then the seconds,
+/// within [`START_SLACK_SECS`].
+pub fn judge_exactly(signalable: Signalable, now: Read, started: u64, exact: Exact) -> Saved {
+    match (signalable, now.start) {
+        (Signalable::NotPermitted, _) => Saved::NotOurs,
+        (Signalable::NoSuchProcess, _) | (Signalable::Yes, Start::Gone) => Saved::Gone,
+        (Signalable::Yes, start) => match exact::same(exact, now.exact) {
+            Some(true) => Saved::Ours,
+            Some(false) => Saved::Gone,
+            None => judge(signalable, start, started),
+        },
+    }
+}
+
 /// [`saved`], given what `kill(pid, 0)` answered and what `start_of` read.
 pub const fn judge(signalable: Signalable, start: Start, started: u64) -> Saved {
     match (signalable, start) {
@@ -372,6 +459,20 @@ pub const fn judge(signalable: Signalable, start: Start, started: u64) -> Saved 
             Saved::Gone
         }
     }
+}
+
+/// This process's exact start (#1708), read once it reads: a read that
+/// finds none is tried again at the next ask.
+pub fn own_exact() -> Exact {
+    static OWN: std::sync::OnceLock<Exact> = std::sync::OnceLock::new();
+    if let Some(exact) = OWN.get() {
+        return *exact;
+    }
+    let exact = read_of(std::process::id()).exact;
+    if exact.is_unread() {
+        return exact;
+    }
+    *OWN.get_or_init(|| exact)
 }
 
 /// When this process started, read once it reads: a read that fails is
@@ -485,16 +586,30 @@ fn session_pids(_sid: u32) -> Vec<u32> {
 /// Its id can also name a later group whose leader took the pid and exited:
 /// one from an earlier boot, or one that started before the program, isn't
 /// counted ([`left_by`]), but one of the same boot is, so a restart can
-/// refuse when nothing of the program is left.
+/// refuse when nothing of the program is left. By seconds alone: a record
+/// without an exact start.
+#[cfg(test)]
 pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
-    let gone = matches!(start_of(pid), Start::Gone);
-    let judged = (!gone).then(|| saved(pid, started));
+    left_of_exactly(pid, started, Exact::NONE)
+}
+
+/// [`left_of`], for a record that may carry the program's exact start
+/// (#1708). A program of another boot, by its boot id, left nothing here;
+/// one of this boot needs no boot time read; and a process's exact start
+/// orders it against the program's ([`left_by_exactly`]).
+pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Vec<u32> {
+    let read = read_of(pid);
+    if exact::other_boot(exact, read.exact) == Some(true) {
+        return Vec::new();
+    }
+    let gone = matches!(read.start, Start::Gone);
+    let judged = (!gone).then(|| saved_exactly(pid, started, exact));
     if judged.is_some_and(|j| !matches!(j, Saved::Ours | Saved::Unconfirmed)) {
         return Vec::new();
     }
-    // A program that runs as saved is of this boot, whatever the boot time
-    // reads after a clock step.
-    let boot = if judged == Some(Saved::Ours) {
+    // A program that runs as saved, or one of this boot by its id, is of
+    // this boot, whatever the boot time reads after a clock step.
+    let boot = if judged == Some(Saved::Ours) || exact::other_boot(exact, read.exact).is_some() {
         0
     } else {
         boot_time()
@@ -503,7 +618,7 @@ pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
         .into_iter()
         .chain(session_pids(pid))
         .filter(|p| *p != std::process::id())
-        .filter(|p| left_by(boot, started, start_of(*p)))
+        .filter(|p| left_by_exactly(boot, started, exact, read_of(*p)))
         .collect();
     // Alive and this user's, its start unread just now: the program, as far
     // as can be told, and never a reason to start beside it.
@@ -513,6 +628,20 @@ pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
     left.sort_unstable();
     left.dedup();
     left
+}
+
+/// [`left_by`], with the program's exact start and the process's read:
+/// where both carry exact starts, the process counts when it started no
+/// earlier than the program (macOS's within the slack), the machine having
+/// booted no later; otherwise as [`left_by`] says.
+pub fn left_by_exactly(boot: u64, started: u64, exact: Exact, now: Read) -> bool {
+    if matches!(now.start, Start::Gone) {
+        return false;
+    }
+    match exact::no_earlier(exact, now.exact) {
+        Some(later) => later && boot <= started.saturating_add(START_SLACK_SECS),
+        None => left_by(boot, started, now.start),
+    }
 }
 
 /// Whether a process that carries a program's session or group id, and
@@ -647,7 +776,11 @@ mod tests {
         super::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
         let read = super::start_of(me);
         let judged = super::saved(me, started);
-        let held = crate::pane::jar::runs(crate::pane::jar::JarProcess { pid: me, started });
+        let held = crate::pane::jar::runs(crate::pane::jar::JarProcess {
+            pid: me,
+            started,
+            exact: super::Exact::NONE,
+        });
         super::READ_FAILS.set(None);
         assert_ne!(read, super::Start::Gone, "a live process read as gone");
         assert!(
@@ -674,7 +807,11 @@ mod tests {
             CLOCK_STEP.set(step);
             let read = start_of(me);
             let judged = saved(me, started);
-            let held = crate::pane::jar::runs(crate::pane::jar::JarProcess { pid: me, started });
+            let held = crate::pane::jar::runs(crate::pane::jar::JarProcess {
+                pid: me,
+                started,
+                exact: super::Exact::NONE,
+            });
             CLOCK_STEP.set(0);
             assert_eq!(
                 read,
@@ -766,11 +903,16 @@ mod tests {
 
         KEEP_FAILS.set(true);
         let mine = (start_of(me), saved(me, started));
-        let held = crate::pane::jar::runs(crate::pane::jar::JarProcess { pid: me, started });
+        let held = crate::pane::jar::runs(crate::pane::jar::JarProcess {
+            pid: me,
+            started,
+            exact: super::Exact::NONE,
+        });
         let gone_read = (start_of(gone_pid), saved(gone_pid, started));
         let gone_held = crate::pane::jar::runs(crate::pane::jar::JarProcess {
             pid: gone_pid,
             started,
+            exact: super::Exact::NONE,
         });
         let own = super::started_epoch_secs(me);
         let left = super::left_of(pgid, leader_started);
@@ -807,7 +949,14 @@ mod tests {
     /// start unread, and a start of 0 is none.
     #[test]
     fn only_no_such_process_reads_as_gone() {
-        use super::{Start, start_from};
+        use super::{Exact, Raw, Start};
+        let start_from = |read| super::start_from(read).start;
+        let secs = |secs| {
+            Ok(Raw {
+                secs,
+                exact: Exact::NONE,
+            })
+        };
         let srch = rustix::io::Errno::SRCH.raw_os_error();
         assert_eq!(start_from(Err(srch)), Start::Gone);
         assert_eq!(
@@ -815,8 +964,9 @@ mod tests {
             Start::Unreadable
         );
         assert_eq!(start_from(Err(0)), Start::Unreadable);
-        assert_eq!(start_from(Ok(0)), Start::Unreadable);
-        assert_eq!(start_from(Ok(42)), Start::At(42));
+        assert_eq!(start_from(secs(Some(0))), Start::Unreadable);
+        assert_eq!(start_from(secs(None)), Start::Unreadable);
+        assert_eq!(start_from(secs(Some(42))), Start::At(42));
     }
 
     /// The refuter's M1: a live program of this user's whose start can't be
