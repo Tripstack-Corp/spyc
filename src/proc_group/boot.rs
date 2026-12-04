@@ -1,53 +1,78 @@
 //! When this boot began, fixed for the whole boot (#1697). Linux gives a
 //! process's start only in clock ticks after boot, and the boot's own time
 //! (`/proc/stat`'s `btime`) as the wall clock less the time since boot, so a
-//! step of the wall clock (an NTP correction, a VM its host paused and
-//! resumed, a clock set by hand) moves `btime`, and every start counted from
-//! it, by the step, though no process started again.
+//! step of the wall clock, forward or back (NTP correcting a VM its host
+//! paused, a clock set by hand), moves `btime`, and every start counted from
+//! it, by the step, though no process started again. A suspend moves
+//! neither: both clocks count it.
 //!
 //! So the first `btime` read in a boot is kept, in `<state>/boot/<boot_id>`,
-//! and every spyc of that boot counts starts from it. The file is made once,
-//! by a link that fails where another spyc's already is, and is never
-//! replaced. Making it removes boot files untouched for 90 days, and nothing
-//! else, so another machine's sharing the home stays.
+//! and every spyc of that boot counts starts from it. The file is made
+//! exclusively (`tempfile`'s `persist_noclobber`, a link or a rename that
+//! never replaces): the first spyc to make it wins, and no file there is
+//! ever replaced. Making it removes boot files untouched for 90 days, and
+//! nothing else, so another machine's on a shared home stays.
 //!
-//! A machine that can't keep the file (no state directory, one that can't be
-//! written or read, no boot id) counts from `btime` read afresh, as spyc did
-//! before: a clock step still moves its starts.
+//! Where it can't be kept or read (no state directory, one that can't be
+//! written, a file that holds no start, no boot id), there is no boot start
+//! and every Linux start reads as unreadable: a gone process still reads as
+//! gone, its `/proc` entry being read first, and a live one of this user's
+//! is held, never judged by a `btime` that a step could have moved. Said once
+//! on stderr (`:stderr`).
 //!
-//! What a step still moves elsewhere: `spyc attach` compares an older
-//! session spyc's start with its binary's modification time
-//! (`jar/attach.rs`'s `replaced_since`), which after a step count from
-//! different clocks, so it can ask for an upgrade that wasn't due. On macOS a
-//! process's start is its fork time, which no step moves, but
-//! `kern.boottime` moves by the step: for a program already gone,
-//! `left_of`'s boot check can read a step forward past the program's start
-//! as a boot after it, and count nothing the program left.
+//! What a step still moves: a start saved by an older spyc, which counted
+//! from `btime` as it read then, until that boot ends; `spyc attach`'s
+//! `replaced_since`, which compares a start with a file's modification
+//! time; and, on macOS, `kern.boottime`, so `left_of`'s boot check for a
+//! program already gone can read a step forward past its start as a boot
+//! after it.
 
 use std::io::Write;
 use std::path::Path;
 
 /// How long a boot file goes untouched before a later boot removes it.
-const STALE: std::time::Duration = std::time::Duration::from_secs(90 * 24 * 60 * 60);
+const STALE: std::time::Duration = std::time::Duration::from_hours(90 * 24);
 
 /// This boot's start, in seconds since the epoch, as kept for it; `None`
-/// where none can be kept. A start once kept is held for the process.
+/// where none can be kept or read, said once on stderr. A start once kept
+/// is held for the process.
 #[cfg(target_os = "linux")]
 pub(super) fn epoch() -> Option<u64> {
     static KEPT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    #[cfg(test)]
+    if super::KEEP_FAILS.get() {
+        return None;
+    }
     if let Some(secs) = KEPT.get() {
         return Some(*secs);
     }
-    let secs = from_kept()?;
-    Some(*KEPT.get_or_init(|| secs))
+    match from_kept() {
+        Ok(secs) => Some(*KEPT.get_or_init(|| secs)),
+        Err(why) => {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                eprintln!(
+                    "spyc: can't keep this boot's start{why}; jar and session checks hold rather than guess"
+                );
+            });
+            None
+        }
+    }
 }
 
-/// This boot's start as kept under the state root, kept now when it isn't.
+/// This boot's start as kept under the state root, kept now when it isn't;
+/// why not, as ` at <path>: <cause>`, when it can't be.
 #[cfg(target_os = "linux")]
-fn from_kept() -> Option<u64> {
-    kept(&root()?.join("boot"), &boot_id()?, || {
+fn from_kept() -> Result<u64, String> {
+    let dir = root()
+        .ok_or_else(|| ": no state directory".to_string())?
+        .join("boot");
+    let id = boot_id().ok_or_else(|| format!(" at {}: no boot id", dir.display()))?;
+    let path = dir.join(&id);
+    kept(&dir, &id, || {
         Some(super::read_boot_time()).filter(|secs| *secs != 0)
     })
+    .map_err(|e| format!(" at {}: {e:#}", path.display()))
 }
 
 /// The state root; a unit test that pins none keeps its boot's start in a
@@ -78,30 +103,39 @@ fn boot_id() -> Option<String> {
 }
 
 /// The start kept in `dir` for boot `id`, keeping `read`'s when there is
-/// none: of two spycs, the one that kept its start first wins. `None` when
+/// none: of two spycs, the one that kept its start first wins. An error when
 /// nothing can be kept there, or what is kept can't be read: a file there is
 /// never replaced.
-fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> Option<u64> {
+fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> anyhow::Result<u64> {
+    use anyhow::Context;
     let path = dir.join(id);
     match std::fs::read_to_string(&path) {
         Ok(text) => return secs_in(&text),
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return None,
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).context("reading it");
+        }
         Err(_) => {}
     }
-    let secs = read()?;
-    std::fs::create_dir_all(dir).ok()?;
-    let mut draft = tempfile::NamedTempFile::new_in(dir).ok()?;
-    draft.write_all(secs.to_string().as_bytes()).ok()?;
-    // A link never replaces a file: another spyc's start, kept first, stays.
+    let secs = read().context("the boot time can't be read")?;
+    std::fs::create_dir_all(dir).context("making its directory")?;
+    let mut draft = tempfile::NamedTempFile::new_in(dir).context("making a draft")?;
+    draft
+        .write_all(secs.to_string().as_bytes())
+        .context("writing a draft")?;
+    // Never replaces a file: another spyc's start, kept first, stays.
     if draft.persist_noclobber(&path).is_ok() {
         prune(dir);
     }
-    secs_in(&std::fs::read_to_string(&path).ok()?)
+    secs_in(&std::fs::read_to_string(&path).context("reading it")?)
 }
 
 /// The start a kept file holds; 0 is none.
-fn secs_in(text: &str) -> Option<u64> {
-    text.trim().parse().ok().filter(|secs| *secs != 0)
+fn secs_in(text: &str) -> anyhow::Result<u64> {
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|secs| *secs != 0)
+        .ok_or_else(|| anyhow::anyhow!("it holds no start"))
 }
 
 /// Removes each boot file in `dir` untouched for [`STALE`]. Another spyc's
@@ -129,7 +163,11 @@ fn prune(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::kept;
+    use super::kept as keep;
+
+    fn kept(dir: &std::path::Path, id: &str, read: impl Fn() -> Option<u64>) -> Option<u64> {
+        keep(dir, id, read).ok()
+    }
 
     fn names(dir: &std::path::Path) -> Vec<String> {
         let mut names: Vec<_> = std::fs::read_dir(dir)
@@ -198,9 +236,14 @@ mod tests {
         let id = super::boot_id().expect("premise: this boot has an id");
         let text = std::fs::read_to_string(dir.path().join("boot").join(id))
             .expect("the boot's start is kept under the state root");
-        assert_eq!(read, super::secs_in(&text));
+        assert_eq!(read.ok(), super::secs_in(&text).ok());
         let file = dir.path().join("a file");
         std::fs::write(&file, "").expect("write");
-        assert_eq!(crate::state::with_state_root(&file, super::from_kept), None);
+        let why =
+            crate::state::with_state_root(&file, super::from_kept).expect_err("kept in a file");
+        assert!(
+            why.contains(&file.display().to_string()),
+            "the path isn't said: {why}"
+        );
     }
 }

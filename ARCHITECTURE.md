@@ -2533,24 +2533,43 @@ That start time is compared with one saved hours or a reboot earlier, so it
 must read the same for as long as its process runs (#1697). macOS keeps the
 time a process forked. Linux gives only clock ticks after boot, and its boot
 time (`/proc/stat`'s `btime`) is the wall clock less the time since boot,
-so a step of the clock (NTP correcting a VM its host paused, a clock set by
-hand) moved every start counted from it: a live jar read as gone, and a
-restart could start its program beside it. A suspend moves neither, as both
-clocks count it. So `src/proc_group/boot.rs` keeps the first `btime` read in
-a boot in `<state>/boot/<boot_id>`, made by a link no later spyc replaces,
-and every start counts from it. A saved start still means seconds since the
-epoch, so no saved file changed form. Making a boot's file removes only boot
-files untouched for 90 days, so another machine's on a shared home stays.
-A machine that can't keep the file (no state directory, one that can't be
-written or read, no boot id) counts from `btime` read afresh, as before the
-fix, so a clock step still moves its starts. macOS's boot time
-(`kern.boottime`) moves with a step too, so `left_of`'s boot check passes
-a program that still runs as saved. Two gaps remain. On macOS, a step
-forward past a program's start, once the program has gone, reads as a boot
-after it, and `left_of` then counts nothing it left; reading
-`kern.bootsessionuuid` would close it, at the cost of an `unsafe` sysctl.
-And `spyc attach`'s `replaced_since` compares a start with a file's
-modification time, which after a step count from different clocks, so it
+so a step of the clock, forward or back (NTP correcting a VM its host
+paused, a clock set by hand), moved every start counted from it. A suspend
+moves neither, as both clocks count it. A step alone reached
+`Manifest::running` and the session prune's `another_spyc_runs` (a live
+spyc's session read as not running: a restore could resume its
+conversations a second time, a prune remove its file), `left_of` for a
+`[jar lost]` tab's restart (nothing of a running program counted, so the
+restart started beside it), `spyc attach` once its terminal detaches (the
+session's spyc read as gone, and its token forgotten while it ran), and
+`take_over`'s check of the client it signals (a step between its reads left
+the old client unsignalled). `jar::held` and `jar::unreached` ask the jar's
+lock and socket first and judge its saved process only once those files
+are gone, so there a step mattered only together with a logout or a cleaner.
+
+So `src/proc_group/boot.rs` keeps the first `btime` read in a boot in
+`<state>/boot/<boot_id>`, made exclusively (the first spyc wins, no file is
+replaced), and every start counts from it: `start_of`, `left_of`'s boot
+check and a group's members (`sysinfo`'s own start time, counted from
+`btime` as it reads now, is read nowhere). A saved start still means seconds
+since the epoch, so no saved file changed form. Making a boot's file removes
+only boot files untouched for 90 days, so another machine's on a shared
+home stays. Where the start can't be kept or read, every Linux start reads
+as unreadable, said once on `:stderr`, and nothing falls back to `btime`
+read now: a gone process still reads as gone (its `/proc` entry is read
+first), a live one of the user's is held, `left_of` counts a process whose
+start can't be read, and a session saved without its spyc's start is
+running while that pid is a live process of the user's, unless its session
+jar's lock is free.
+
+Two gaps remain. A start saved by an older build before a step mismatches
+until that boot ends: the older build counted from `btime` as it read then.
+And macOS's `kern.boottime` moves with a step, so `left_of`'s boot check,
+for a program already gone, can read a step forward past its start as a boot
+after it and count nothing it left; a program that still runs as saved
+passes it. Reading `kern.bootsessionuuid` would close that, at the cost of
+an `unsafe` sysctl. A step also still moves what `spyc attach`'s
+`replaced_since` compares, a start with a file's modification time, so it
 can ask an older spyc for an upgrade that wasn't due.
 
 <!-- SPYC-TRAP: restore-skips-held-conversations -->

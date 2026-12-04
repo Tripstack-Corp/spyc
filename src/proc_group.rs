@@ -7,7 +7,7 @@
 //!   (`pids_by_type(ByProgramGroup)`); Linux reads each `/proc/<pid>/stat`,
 //!   whose fifth field is the group.
 //! - **What each member runs**: `sysinfo`, scoped to those pids: the kernel's
-//!   name for it, its argv and its start time.
+//!   name for it and its argv; its start time is [`start_of`]'s.
 //!
 //! Empty on any failure (the group is gone, permission denied).
 //!
@@ -17,16 +17,18 @@
 //! a process counts only when the machine booted no later than the program
 //! started and the process started no earlier than it, each within
 //! [`START_SLACK_SECS`]; a boot time that can't be read passes the boot
-//! check, and the start check still applies ([`left_by`]). A later group of the same boot whose leader reused the
-//! program's pid still counts, so a restart can refuse when nothing of the
-//! program is left. A program that runs as saved is of this boot, so passes
-//! the boot check whatever a clock step did to the boot time.
+//! check, and a process whose start can't be read is counted ([`left_by`]):
+//! a restart refuses rather than guess. A later group of the same boot whose
+//! leader reused the program's pid still counts, so a restart can refuse
+//! when nothing of the program is left. A program that runs as saved is of
+//! this boot, so passes the boot check whatever a clock step did to the boot
+//! time.
 //!
 //! [`start_of`] reads a start that no clock step moves: macOS keeps the time
 //! a process forked, and Linux counts ticks after boot from the boot's start
-//! as `boot.rs` keeps it (#1697). A Linux machine that can't keep it counts
-//! from the boot time read afresh, as before, so a step still moves its
-//! starts; `boot.rs` says what else a step still moves.
+//! as `boot.rs` keeps it (#1697). Where that start can't be kept, every
+//! Linux start reads as unreadable, never as one a step could move:
+//! `boot.rs` says what that holds, and what a step still moves.
 
 #[cfg(any(target_os = "linux", test))]
 mod boot;
@@ -68,7 +70,7 @@ pub fn members(pgid: u32) -> Vec<Member> {
                     .collect(),
                 // Unreadable sorts as the oldest; a member's start orders and
                 // ages, and never tells one process from another.
-                started_epoch_secs: start_secs(process).unwrap_or(0),
+                started_epoch_secs: started_epoch_secs(pid.as_u32()).unwrap_or(0),
             })
         })
         .collect()
@@ -244,24 +246,30 @@ fn read_start(pid: u32) -> Result<u64, i32> {
     let ticks: u64 = fields.nth(18).and_then(|t| t.parse().ok()).ok_or(0)?;
     let per_second = rustix::param::clock_ticks_per_second();
     // SPYC-TRAP(start-counts-from-a-kept-boot): counted from the boot's kept
-    // start where one is kept, which a clock step doesn't move (#1697).
-    Ok(boot_time() + ticks.checked_div(per_second).ok_or(0)?)
+    // start, which a clock step doesn't move, and never from `btime` read
+    // now: none kept is a start unread (#1697).
+    let boot = boot::epoch().ok_or(0)?;
+    Ok(boot + ticks.checked_div(per_second).ok_or(0)?)
 }
 
-/// When the machine booted, in seconds since the epoch, 0 when unread. On
-/// Linux the boot's kept start, which a clock step doesn't move; where none
-/// can be kept, as [`read_boot_time`] reads it now.
+/// When the machine booted, in seconds since the epoch, 0 when unread: on
+/// Linux the boot's kept start, which a clock step doesn't move.
+#[cfg(target_os = "linux")]
 fn boot_time() -> u64 {
-    #[cfg(target_os = "linux")]
-    if let Some(kept) = boot::epoch() {
-        return kept;
-    }
+    boot::epoch().unwrap_or(0)
+}
+
+/// When the machine booted, in seconds since the epoch, 0 when unread:
+/// macOS's `kern.boottime`, which a clock step moves by the step.
+#[cfg(not(target_os = "linux"))]
+fn boot_time() -> u64 {
     read_boot_time()
 }
 
 /// When the machine booted, as `sysinfo` reads it now, 0 when unread:
-/// Linux's `btime` and macOS's `kern.boottime`, each of which a clock step
-/// moves by the step; a test's [`CLOCK_STEP`] moves it.
+/// Linux's `btime` (read only to keep the boot's start) and macOS's
+/// `kern.boottime`, each of which a clock step moves by the step; a test's
+/// [`CLOCK_STEP`] moves it.
 fn read_boot_time() -> u64 {
     let boot = sysinfo_crate::System::boot_time();
     #[cfg(test)]
@@ -283,13 +291,8 @@ thread_local! {
     /// boot time a read on it sees: Linux's boot time is the wall clock less
     /// the time since boot, so a step moves it by as much (#1697).
     pub static CLOCK_STEP: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
-}
-
-/// `process`'s start time, `None` when it can't be read: `sysinfo` says 0
-/// then, which is no time a process started. The one place spyc reads
-/// `sysinfo`'s (a group's members); [`start_of`] reads the system's.
-fn start_secs(process: &sysinfo_crate::Process) -> Option<u64> {
-    Some(process.start_time()).filter(|secs| *secs != 0)
+    /// A test's failure to keep the boot's start, on this thread (#1697).
+    pub static KEEP_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// How far a running process's start time may drift from the one saved for
@@ -324,7 +327,25 @@ pub enum Signalable {
 /// The one judge of a saved process (R4-1's jars, #1352's spycs): the
 /// process saved as `pid` started at `started`, as it is now.
 pub fn saved(pid: u32, started: u64) -> Saved {
-    let signalable = match i32::try_from(pid)
+    match signalable(pid) {
+        Signalable::Yes => judge(Signalable::Yes, start_of(pid), started),
+        other => judge(other, Start::Gone, started),
+    }
+}
+
+/// [`saved`] for a process saved with no start, which a spyc that couldn't
+/// read its own saves: alive and this user's is [`Saved::Unconfirmed`],
+/// held rather than guessed.
+pub fn saved_without_start(pid: u32) -> Saved {
+    match signalable(pid) {
+        Signalable::Yes => judge(Signalable::Yes, Start::Unreadable, 0),
+        other => judge(other, Start::Gone, 0),
+    }
+}
+
+/// What `kill(pid, 0)` answers of `pid`.
+fn signalable(pid: u32) -> Signalable {
+    match i32::try_from(pid)
         .ok()
         .and_then(rustix::process::Pid::from_raw)
     {
@@ -334,12 +355,6 @@ pub fn saved(pid: u32, started: u64) -> Saved {
             Err(rustix::io::Errno::PERM) => Signalable::NotPermitted,
             Err(_) => Signalable::NoSuchProcess,
         },
-    };
-    match signalable {
-        Signalable::Yes => judge(signalable, start_of(pid), started),
-        Signalable::NoSuchProcess | Signalable::NotPermitted => {
-            judge(signalable, Start::Gone, started)
-        }
     }
 }
 
@@ -502,15 +517,16 @@ pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
 /// started at `start`, can be one it left, while the program runs or after:
 /// the machine booted (at `boot`, 0 when unread, which passes) no later than
 /// the program started at `started`, and the process started no earlier,
-/// each within [`START_SLACK_SECS`]. A later group of the same boot whose
-/// leader reused the pid still passes.
+/// each within [`START_SLACK_SECS`]. A process whose start can't be read
+/// may be one, so it counts, and a restart refuses rather than start beside
+/// it. A later group of the same boot whose leader reused the pid still
+/// passes.
 pub const fn left_by(boot: u64, started: u64, start: Start) -> bool {
+    let this_boot = boot <= started.saturating_add(START_SLACK_SECS);
     match start {
-        Start::At(at) => {
-            boot <= started.saturating_add(START_SLACK_SECS)
-                && at.saturating_add(START_SLACK_SECS) >= started
-        }
-        Start::Gone | Start::Unreadable => false,
+        Start::At(at) => this_boot && at.saturating_add(START_SLACK_SECS) >= started,
+        Start::Unreadable => this_boot,
+        Start::Gone => false,
     }
 }
 
@@ -608,7 +624,6 @@ mod tests {
         assert!(!left_by(started + S + 1, started, Start::At(started + 10)));
         assert!(left_by(started - 50, started, Start::At(started - S)));
         assert!(!left_by(started - 50, started, Start::At(started - S - 1)));
-        assert!(!left_by(started - 50, started, Start::Unreadable));
         assert!(!left_by(started - 50, started, Start::Gone));
     }
 
@@ -636,11 +651,11 @@ mod tests {
         assert!(held, "a jar a live process is, misread, isn't held");
     }
 
-    /// #1697: a step of the wall clock (an NTP correction, a VM its host
-    /// paused and resumed) moves Linux's boot time by the step, and no
-    /// process started again: a live jar's start reads as it did before the
-    /// step, and the jar is still the one saved, never one gone to start
-    /// beside.
+    /// #1697: a step of the wall clock, forward (NTP correcting a VM its host
+    /// paused) or back (a clock set by hand), moves Linux's boot time by the
+    /// step, and no process started again: a live jar's start reads as it
+    /// did before the step, and the jar is still the one saved, never one
+    /// gone to start beside.
     #[test]
     fn a_clock_step_moves_no_live_process_start() {
         use super::{CLOCK_STEP, Saved, Start, saved, start_of};
@@ -649,20 +664,30 @@ mod tests {
             Start::At(t) => t,
             other => panic!("premise: this process's start reads: {other:?}"),
         };
-        CLOCK_STEP.set(30_143);
-        let read = start_of(me);
-        let judged = saved(me, started);
-        let held = crate::pane::jar::runs(crate::pane::jar::JarProcess { pid: me, started });
-        CLOCK_STEP.set(0);
-        assert_eq!(read, Start::At(started), "a clock step moved a start");
-        assert_eq!(judged, Saved::Ours, "a live jar, after a clock step");
-        assert!(held, "a live jar isn't held after a clock step");
+        for step in [30_143, -30_143] {
+            CLOCK_STEP.set(step);
+            let read = start_of(me);
+            let judged = saved(me, started);
+            let held = crate::pane::jar::runs(crate::pane::jar::JarProcess { pid: me, started });
+            CLOCK_STEP.set(0);
+            assert_eq!(
+                read,
+                Start::At(started),
+                "a clock step of {step} s moved a start"
+            );
+            assert_eq!(
+                judged,
+                Saved::Ours,
+                "a live jar, after a clock step of {step} s"
+            );
+            assert!(held, "a live jar isn't held after a clock step of {step} s");
+        }
     }
 
     /// #1697, #1582: a program still runs after a step of the wall clock
-    /// far past its start (a machine with no real-time clock, booted at the
-    /// epoch, that then sets its clock): a restart sees it left running
-    /// rather than booted after it.
+    /// far past its start, forward (a machine with no real-time clock,
+    /// booted at the epoch, that then sets its clock) or back: a restart
+    /// sees it left running rather than booted after it, or gone.
     #[test]
     fn a_clock_step_leaves_a_running_program_counted_as_left() {
         let mut child = std::process::Command::new("sh")
@@ -675,12 +700,97 @@ mod tests {
             super::Start::At(t) => t,
             other => panic!("premise: the child's start reads: {other:?}"),
         };
-        super::CLOCK_STEP.set(1_000_000_000);
-        let left = super::left_of(pid, started);
-        super::CLOCK_STEP.set(0);
+        let mut left = Vec::new();
+        for step in [1_000_000_000, -1_000_000_000] {
+            super::CLOCK_STEP.set(step);
+            left.push((step, super::left_of(pid, started)));
+            super::CLOCK_STEP.set(0);
+        }
         let _ = child.kill();
         let _ = child.wait();
-        assert_eq!(left, vec![pid], "a running program, after a clock step");
+        for (step, left) in left {
+            assert_eq!(
+                left,
+                vec![pid],
+                "a running program, after a clock step of {step} s"
+            );
+        }
+    }
+
+    /// #1697: where the boot's start can't be kept, a start reads as
+    /// unreadable, never as one a step could move. A gone jar still reads
+    /// gone (its `/proc` entry is read first), a live one is held, and a
+    /// restart beside what a gone program left refuses: its survivors count.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_boot_start_that_cant_be_kept_holds_rather_than_guesses() {
+        use super::{KEEP_FAILS, Saved, Start, saved, start_of};
+        use std::io::BufRead;
+        let me = std::process::id();
+        let started = match start_of(me) {
+            Start::At(t) => t,
+            other => panic!("premise: this process's start reads: {other:?}"),
+        };
+        let mut gone = std::process::Command::new("true")
+            .spawn()
+            .expect("spawn true");
+        let gone_pid = gone.id();
+        let _ = gone.wait();
+        let mut leader = std::process::Command::new("sh")
+            .args(["-c", "sleep 60 & echo $!; exit 0"])
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("a leader starts");
+        let pgid = leader.id();
+        let leader_started = match start_of(pgid) {
+            Start::At(t) => t,
+            other => panic!("premise: the leader's start reads: {other:?}"),
+        };
+        let mut line = String::new();
+        std::io::BufReader::new(leader.stdout.take().expect("piped"))
+            .read_line(&mut line)
+            .expect("the leader names its member");
+        let member: u32 = line.trim().parse().expect("a pid");
+        let _ = leader.wait();
+
+        KEEP_FAILS.set(true);
+        let mine = (start_of(me), saved(me, started));
+        let held = crate::pane::jar::runs(crate::pane::jar::JarProcess { pid: me, started });
+        let gone_read = (start_of(gone_pid), saved(gone_pid, started));
+        let gone_held = crate::pane::jar::runs(crate::pane::jar::JarProcess {
+            pid: gone_pid,
+            started,
+        });
+        let own = super::started_epoch_secs(me);
+        let left = super::left_of(pgid, leader_started);
+        KEEP_FAILS.set(false);
+        if let Some(p) = rustix::process::Pid::from_raw(i32::try_from(pgid).unwrap()) {
+            let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+        }
+
+        assert_eq!(mine, (Start::Unreadable, Saved::Unconfirmed), "a live jar");
+        assert!(held, "a live jar isn't held");
+        assert_eq!(gone_read, (Start::Gone, Saved::Gone), "a gone jar");
+        assert!(!gone_held, "a gone jar is held");
+        assert_eq!(own, None, "a start made up for this spyc");
+        assert_eq!(
+            left,
+            vec![member],
+            "a gone program's survivor isn't counted"
+        );
+    }
+
+    /// #1697: a process carrying a gone program's id whose start can't be
+    /// read may be one it left, so it counts, unless the program was saved
+    /// before this boot.
+    #[test]
+    fn a_process_whose_start_cant_be_read_counts_as_left() {
+        use super::{START_SLACK_SECS as S, Start, left_by};
+        let started = 1_000_000;
+        assert!(left_by(started - 50, started, Start::Unreadable));
+        assert!(left_by(0, started, Start::Unreadable));
+        assert!(!left_by(started + S + 1, started, Start::Unreadable));
     }
 
     /// Only no such process is a process gone: any other failed read is a
@@ -766,13 +876,16 @@ mod tests {
         assert_eq!(started_epoch_secs(pid), None);
     }
 
-    /// #1352: `sysinfo`'s start time is read in one place, which takes its 0
-    /// for unreadable: no other production line of spyc's (its crates
-    /// included) calls `start_time`. Fails closed: it must find that one.
+    /// #1352, #1697: no production line of spyc's (its crates included)
+    /// calls `sysinfo`'s `start_time`, which says 0 for unreadable and, on
+    /// Linux, counts from the boot time as it reads now, which a clock step
+    /// moves: every start is [`super::start_of`]'s. Fails closed: it must
+    /// have read `start_of` itself.
     #[test]
-    fn a_start_time_is_read_only_where_its_0_is_unknown() {
+    fn no_start_time_is_read_but_start_ofs() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut sites = Vec::new();
+        let mut read_start_of = false;
         for path in crate::guard_support::repo_files(root, &["rs"]) {
             let test_file = path.split('/').any(|part| {
                 let stem = part.strip_suffix(".rs").unwrap_or(part);
@@ -784,18 +897,17 @@ mod tests {
             let text = std::fs::read_to_string(root.join(&path)).expect("read a source file");
             for line in crate::guard_support::production_half(&text).lines() {
                 let code = line.split("//").next().unwrap_or("");
+                read_start_of |= path == "src/proc_group.rs" && code.contains("pub fn start_of(");
                 if code.contains("start_time") {
                     sites.push((path.clone(), line.trim().to_string()));
                 }
             }
         }
+        assert!(read_start_of, "the guard never read `start_of`");
         assert_eq!(
             sites,
-            [(
-                "src/proc_group.rs".to_string(),
-                "Some(process.start_time()).filter(|secs| *secs != 0)".to_string()
-            )],
-            "a start time read outside `start_secs` takes sysinfo's 0, meaning unreadable, for a time"
+            Vec::<(String, String)>::new(),
+            "a start time read from sysinfo: its 0 means unreadable, and a clock step moves it"
         );
     }
 

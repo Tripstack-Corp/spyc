@@ -977,6 +977,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "prune",
         "boot files untouched for 90 days",
     ),
+    (
+        "src/proc_group/boot.rs",
+        "root",
+        "a unit test's temporary state root, made once per test process",
+    ),
     ("src/skill/mod.rs", "install_in", "the agent skill's files"),
     ("src/skill/mod.rs", "remove_all", "the agent skill's files"),
     (
