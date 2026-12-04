@@ -18,10 +18,12 @@ fn reporting_tab(dir: &std::path::Path, report: &str) -> App {
     app
 }
 
+fn tab_info(app: &App) -> &crate::pane::TabInfo {
+    &app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0].info
+}
+
 fn activity(app: &App) -> AgentActivity {
-    app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
-        .info
-        .activity
+    tab_info(app).activity
 }
 
 /// Drain and settle until the tab shows `want`, returning every desktop ping's
@@ -184,9 +186,12 @@ fn a_job_that_ends_takes_its_working_report_with_it() {
             .pane
             .send_bytes(format!("sh {}\n", job.display()).as_bytes())
             .unwrap();
-        wait(&mut app, "working with the job in front", &|app| {
+        wait(&mut app, "working, a look having seen the job", &|app| {
             let (shell, fg) = front(app);
-            activity(app) == AgentActivity::Working && shell.is_some() && fg != shell
+            activity(app) == AgentActivity::Working
+                && shell.is_some()
+                && fg != shell
+                && tab_info(app).fg_job
         });
         app.runtime
             .project_mut()
@@ -201,14 +206,11 @@ fn a_job_that_ends_takes_its_working_report_with_it() {
             let (shell, fg) = front(app);
             shell.is_some() && fg == shell
         });
-        // The shell's prompt after the ^C is output: one look sees it in front.
-        settle(&mut app);
-        let info = &app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0].info;
-        assert_ne!(
-            activity(&app),
-            AgentActivity::Working,
-            "a look due: {:?}",
-            info.fg_check_due
-        );
+        // The shell's prompt after the ^C is output, which asks for a look; the
+        // report is judged once a look has seen the shell back in front.
+        wait(&mut app, "a look seeing the shell back", &|app| {
+            !tab_info(app).fg_job
+        });
+        assert_ne!(activity(&app), AgentActivity::Working);
     });
 }
