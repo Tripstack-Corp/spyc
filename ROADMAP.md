@@ -781,6 +781,7 @@ so we don't re-litigate them. Full history in CHANGELOG.md.
   competitive review's "resilient autosave, not a daemon" is superseded with
   it: the objection was a daemon fighting the single-process MVU core, and a
   jar leaves that core whole.
+- **3.0's goal and sorting rule** (2026-12-04). Jar protocol version 1 ships in 3.0 stable enough that it doesn't change for a long time, and everything else in 3.0 serves that: spyc can be replaced while its jars run, a released jar can't. An issue blocks rc.1 (3.0.x) if it touches the permanent surface of any process of ours that keeps running across a spyc upgrade and can't be replaced while the user's program runs (the jar, the MCP proxy in a jarred agent, the attach client), gets more expensive after the tag (a saved format, the first crates.io publish), can lose or duplicate a user's work, or is a test that fails under load (until it passes the loaded series, its cause shown first wherever it lies, and a cause in the test fixed, never excluded). Otherwise it goes to 3.0.1. 3.1 is for features and the removal of running without jars. No known gap on that permanent surface is accepted without the owner's ruling. Any change to version 1's bytes or its frozen text needs the owner's ruling first, and after rc.1 the protocol changes only for a defect an rc finds. `docs/drafts/RELEASE_3_0_CHECKLIST.md` has the rule in full.
 
 ## Doc map
 
