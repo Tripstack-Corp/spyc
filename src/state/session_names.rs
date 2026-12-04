@@ -114,6 +114,20 @@ mod tests {
         assert_ne!(parts[0], parts[1], "spices should differ");
     }
 
+    /// #1732: each draw is its own: 64 in a row, as a launch's redraws come,
+    /// give nearly as many names. A seed of the clock and the pid gave about
+    /// 15 in a launch. Of the 870 names, 64 random draws repeat about 2.3
+    /// times; 16 repeats are a chance below one in a million.
+    #[test]
+    fn draws_in_a_row_are_each_their_own() {
+        let names: std::collections::HashSet<String> = (0..64).map(|_| generate()).collect();
+        assert!(
+            names.len() >= 48,
+            "64 draws gave {} names: {names:?}",
+            names.len()
+        );
+    }
+
     #[test]
     fn generate_uses_known_spices() {
         let name = generate();
