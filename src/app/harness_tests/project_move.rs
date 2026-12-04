@@ -153,6 +153,42 @@ fn the_moved_session_holds_the_project_its_claims_and_its_agents_reports() {
     });
 }
 
+/// #1732: a spyc never starts going by a running session's name or address.
+/// One that did took `:attach project NAME` of that session for its own and
+/// refused it ("NAME is this session"), and `tests/handover_faults.rs`'s
+/// `take_removed`, which attached a session whose name its taker drew too,
+/// waited past its hang guard for a fault that never came.
+#[test]
+fn a_spyc_never_starts_with_a_running_sessions_name() {
+    let root = tempfile::tempdir().unwrap();
+    let name = crate::state::with_state_root(root.path(), || {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = root.path().join("spyc").join("sessions");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .unwrap();
+        let live = |address: &str| {
+            std::os::unix::net::UnixListener::bind(dir.join(format!("{address}.sock"))).unwrap()
+        };
+        let (_clove, _anise) = (live("CLOVE_TARRAGON"), live("ANISE"));
+        crate::pane::jar::session::write_name(&dir.join("ANISE.sock"), "GENERAL_WORK").unwrap();
+        crate::state::session_names::FORCED.with(|f| {
+            f.borrow_mut().extend(
+                ["CLOVE_TARRAGON", "GENERAL_WORK", "ANISE", "GINGER_MACE"].map(String::from),
+            );
+        });
+        let name = crate::app::bootstrap::launch_name(&dir);
+        crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
+        name
+    });
+    assert_eq!(
+        name, "GINGER_MACE",
+        "a spyc started going by a running session's name"
+    );
+}
+
 #[test]
 fn attaching_this_sessions_own_projects_is_refused() {
     with_two(|app, _, _, _| {

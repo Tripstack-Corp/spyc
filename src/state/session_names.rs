@@ -42,6 +42,10 @@ const SPICES: &[&str] = &[
 /// Two distinct spices, separated by an underscore.
 #[must_use]
 pub fn generate() -> String {
+    #[cfg(test)]
+    if let Some(name) = FORCED.with(|f| f.borrow_mut().pop_front()) {
+        return name;
+    }
     let seed = seed();
     let a = (seed as usize) % SPICES.len();
     // Use a different slice of the seed so a and b aren't correlated.
@@ -77,6 +81,14 @@ pub fn normalize(input: &str) -> Option<String> {
     } else {
         Some(trimmed)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's names for [`generate`] to give on this thread, in order,
+    /// before it draws its own: a name a running session has, say (#1732).
+    pub static FORCED: std::cell::RefCell<std::collections::VecDeque<String>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
 }
 
 fn seed() -> u64 {
