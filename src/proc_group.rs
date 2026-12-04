@@ -24,9 +24,9 @@
 //!
 //! [`start_of`] reads a start that no clock step moves: macOS keeps the time
 //! a process forked, and Linux counts ticks after boot from the boot's start
-//! as `boot.rs` keeps it (#1697), reading none where none can be kept. What
-//! a step still moves (macOS's boot time, a start beside a file's time) is
-//! in `boot.rs`.
+//! as `boot.rs` keeps it (#1697). A Linux machine that can't keep it counts
+//! from the boot time read afresh, as before, so a step still moves its
+//! starts; `boot.rs` says what else a step still moves.
 
 #[cfg(any(target_os = "linux", test))]
 mod boot;
@@ -244,23 +244,25 @@ fn read_start(pid: u32) -> Result<u64, i32> {
     let ticks: u64 = fields.nth(18).and_then(|t| t.parse().ok()).ok_or(0)?;
     let per_second = rustix::param::clock_ticks_per_second();
     // SPYC-TRAP(start-counts-from-a-kept-boot): counted from the boot's kept
-    // start, never `btime` read now, which a clock step moves (#1697).
-    let boot = boot::epoch().ok_or(0)?;
-    Ok(boot + ticks.checked_div(per_second).ok_or(0)?)
+    // start where one is kept, which a clock step doesn't move (#1697).
+    Ok(boot_time() + ticks.checked_div(per_second).ok_or(0)?)
 }
 
-/// When the machine booted, in seconds since the epoch, 0 when unread: on
-/// Linux the boot's kept start, which a clock step doesn't move.
-#[cfg(target_os = "linux")]
+/// When the machine booted, in seconds since the epoch, 0 when unread. On
+/// Linux the boot's kept start, which a clock step doesn't move; where none
+/// can be kept, as [`read_boot_time`] reads it now.
 fn boot_time() -> u64 {
-    boot::epoch().unwrap_or(0)
+    #[cfg(target_os = "linux")]
+    if let Some(kept) = boot::epoch() {
+        return kept;
+    }
+    read_boot_time()
 }
 
-/// When the machine booted, in seconds since the epoch, 0 when unread: macOS's
-/// `kern.boottime`, which a clock step moves by the step; a test's
-/// [`CLOCK_STEP`] moves it.
-#[cfg(not(target_os = "linux"))]
-fn boot_time() -> u64 {
+/// When the machine booted, as `sysinfo` reads it now, 0 when unread:
+/// Linux's `btime` and macOS's `kern.boottime`, each of which a clock step
+/// moves by the step; a test's [`CLOCK_STEP`] moves it.
+fn read_boot_time() -> u64 {
     let boot = sysinfo_crate::System::boot_time();
     #[cfg(test)]
     let boot = boot.saturating_add_signed(CLOCK_STEP.get());
