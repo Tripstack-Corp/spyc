@@ -753,6 +753,30 @@ mod tests {
         assert!(!m.running(), "this spyc's own file");
     }
 
+    /// #1708: a manifest whose pid a later process took within the same
+    /// second isn't running, by its exact start, though seconds and slack
+    /// read it as the spyc; with the spyc's own exact start, it is.
+    #[test]
+    fn a_manifest_whose_pid_has_another_exact_start_isnt_running() {
+        let parent = std::os::unix::process::parent_id();
+        let started = crate::proc_group::started_epoch_secs(parent).expect("the parent runs");
+        let with = |bump| {
+            let mut json = serde_json::to_value(parse_manifest(v1()).unwrap()).unwrap();
+            let fields = json.as_object_mut().unwrap();
+            fields.insert("pid".into(), parent.into());
+            fields.insert("process_started".into(), started.into());
+            for (k, v) in crate::proc_group::exact_tests::exact_fields(parent, bump) {
+                fields.insert(format!("process_{k}"), v);
+            }
+            parse_manifest(json).unwrap()
+        };
+        assert!(with(0).running(), "the spyc itself");
+        assert!(
+            !with(1).running(),
+            "a later process within the slack read as the manifest's spyc"
+        );
+    }
+
     /// #1352: a readable start time is decided by the slack; a live
     /// process of this user's whose start can't be read just now, with no
     /// lock to say otherwise, is taken for the spyc (the refuter's M2).
