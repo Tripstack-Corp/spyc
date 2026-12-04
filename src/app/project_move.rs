@@ -187,6 +187,7 @@ impl App {
             name: name.to_string(),
             pid: None,
             process_started: None,
+            process_exact: crate::state::sessions::ProcessExact::default(),
             active_project: Some(project.id),
             scope_claims: self
                 .state
