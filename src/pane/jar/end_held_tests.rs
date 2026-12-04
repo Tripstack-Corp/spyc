@@ -63,7 +63,6 @@ mod checks {
     /// has, and the restart goes on. It refused, starting nothing, on the
     /// connection's end.
     #[test]
-    #[ignore = "red until #1695 and fix/jar-end-through-closed-1695"]
     fn a_restart_whose_jar_goes_as_it_connects_goes_on() {
         let dir = TestDir::new("je");
         let place = place_in(dir.path());
