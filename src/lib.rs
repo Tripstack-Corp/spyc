@@ -720,6 +720,9 @@ mod style_guard;
 mod version_guard;
 
 #[cfg(test)]
+mod ci_platform_guard;
+
+#[cfg(test)]
 mod pages_artifact_guards {
     use std::path::{Path, PathBuf};
 
