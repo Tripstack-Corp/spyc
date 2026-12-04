@@ -95,7 +95,8 @@ impl App {
         // anchor; users who want a different anchor can override with
         // `:project <path>` or `gP`. Cleared with `:project clear`.
         let project_home = Some(cwd.clone());
-        let session_name = Some(crate::state::session_names::generate());
+        let sessions_dir = crate::pane::jar::place::this_users_sessions();
+        let session_name = Some(launch_name(&sessions_dir));
         // Stable per-process session file id: assigned once here so the P3-2
         // debounced autosave and the quit-time save overwrite one `<id>.json`
         // (no per-save file churn that would evict other projects' sessions).
@@ -349,7 +350,7 @@ impl App {
         // list > the user's list > single-tab-on-demand.
         app.start_startup_tabs(resume || restores_own);
         app.runtime.started_from = super::detach::BinaryStamp::installed();
-        app.runtime.sessions_dir = Some(crate::pane::jar::place::this_users_sessions());
+        app.runtime.sessions_dir = Some(sessions_dir);
 
         if resume {
             app.show_session_picker();
@@ -415,4 +416,9 @@ pub(super) fn initial_pane(
         agent_hud: state::agent_hud::AgentHudState::new(claude_home, agy_home),
         ..Default::default()
     }
+}
+
+/// The name a spyc starts with, before any jar of its own names it.
+pub(super) fn launch_name(_sessions: &std::path::Path) -> String {
+    crate::state::session_names::generate()
 }
