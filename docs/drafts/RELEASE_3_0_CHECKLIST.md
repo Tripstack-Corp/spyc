@@ -2,6 +2,21 @@
 
 The steps from today's `main` to the `v3.0.0` tag. The owner's rule: no `v3.0.0-rc.1` tag until every 3.0.x issue is fixed. The release mechanics themselves are in [`docs/RELEASE_ENGINEERING.md`](../RELEASE_ENGINEERING.md) §5.
 
+## The goal, and how an issue is sorted
+
+**The goal.** Jar protocol version 1 ships in 3.0 stable enough that it doesn't change for a long time, and everything else in 3.0 serves that. spyc can be replaced at any time while its jars run; a released jar can't. So the bar is highest where a 3.0 jar's behaviour is fixed once it's running.
+
+**The sorting rule**, for every open and every new issue. It blocks rc.1 (milestone 3.0.x) if any of these holds:
+
+1. It touches the permanent surface of any process of ours that keeps running across a spyc upgrade and can't be replaced while the user's program runs. That's the jar (anything under "What freezes for good" in [`docs/JAR_PROTOCOL.md`](../JAR_PROTOCOL.md), and what a version-1 jar's own image does: its upgrade, how it starts its program, its lock, its store, its describe keys, its limits), the MCP proxy in a jarred agent, the attach client, and any other such process. For the MCP proxy and the attach client, the permanent surface is what each speaks and to whom, as the inventory below lists it.
+2. It gets more expensive after the tag for another reason: a saved format, the first crates.io publish.
+3. It can lose or duplicate a user's work.
+4. A test fails under load. It blocks rc.1 until it passes the loaded series. Its cause is shown first, wherever it lies, and a cause in the test itself is fixed, never excluded. A loaded window in which it doesn't fail closes nothing: the issue stays open, and a fresh agent reads the original failure's log to find the cause in the code or to name the merged PR that removed it.
+
+Otherwise it goes to milestone 3.0.1 and doesn't block rc.1. 3.1 is for features and the removal of running without jars only. No known gap is accepted under clause 1 without the owner's explicit ruling.
+
+**Version 1's text.** Any change to version 1's bytes, or to the text under "What freezes for good", needs the owner's ruling first. After rc.1 the protocol changes only for a defect an rc finds.
+
 ## Before rc.1
 
 - [ ] **Every 3.0.x fix merged.** Each slice's stack is cleared by its refuter and merged one PR per red-and-fix pair. The milestone shows no open issue that isn't on the "Known gaps" list below.
@@ -11,6 +26,10 @@ The steps from today's `main` to the `v3.0.0` tag. The owner's rule: no `v3.0.0-
 - [ ] **The remediation ledger** ([`review-3.0/REMEDIATION.md`](review-3.0/REMEDIATION.md)) names each 3.0.x fix's PR and its issue.
 - [ ] **The delta review** of everything merged since the 3.0 remediation is run, and its findings are fixed or ruled on by the owner.
 - [ ] **Jar protocol version 1 freezes at the tag.** `tests/wire_v1.rs`, `proto.rs` and `handover.rs` are reviewed one last time, and `docs/JAR_PROTOCOL.md` matches them.
+- [ ] **The upgrade, read whole.** Every state from which a version-1 jar can't be upgraded or can't be asked again is listed, each with the test that covers it or the argument that it can't be reached. The rc.1 review reads `upgrade.rs` as one unit, by an agent that has seen none of the remediation.
+- [ ] **Fixtures.** Every released jar and spyc, rcs included, starting with rc.1's, is a fixture on macOS and on Linux with the libc the release ships. CI holds each to the two rules in "Meeting another version" in [`docs/JAR_PROTOCOL.md`](../JAR_PROTOCOL.md): the current spyc drives a released jar (adopt it, talk to it, upgrade it to the current build), and a released spyc drives a current jar (welcomed at its version or refused with reason 3, the tab detached, nothing started twice). A third case follows the downgrade rule: a released binary as the upgrade target accepts a blob of a version it reads, and the upgrade completes with the program running on; it refuses a blob of a later version (reason 6), and the jar runs on.
+- [ ] **Version 1 against real use.** Every message kind, role, flag, refusal reason and describe key names the shipping 3.0 code that sends or reads it. Each that has none is cut from version 1 or kept, on the owner's ruling. The same inventory lists every process of clause 1, what it speaks to, and whether a test pins that.
+- [ ] **The `spyc-jar` crate's Rust API isn't a public interface.** Its README and crate docs say so: it's versioned in lockstep with spyc, with no stability promised to anyone else.
 - [ ] **`make package-check` passes** with no publish-age override.
 - [ ] **The CHANGELOG reads right:** `make changelog` lists every merged PR under its type. #1504's subject is retyped in `cliff.toml`.
 - [ ] **Intel Macs dropped.** The release ships an Apple silicon macOS tarball only. Before the first release with that change, edit the Homebrew tap's `Formula/spyc.rb` once, so its URL names `macos-aarch64` in place of `macos-universal`. Otherwise `homebrew.yml` stops with "formula layout unexpected".
