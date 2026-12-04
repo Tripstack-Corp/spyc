@@ -128,8 +128,43 @@ impl Jar {
         argv: &[&str],
         exit_linger: Option<Duration>,
     ) -> Self {
+        Self::spawn_placed(
+            Placed::default(),
+            (prelude, env),
+            hold,
+            extra,
+            argv,
+            exit_linger,
+        )
+    }
+
+    /// [`Jar::start`], its socket and its program's directory where `placed`
+    /// puts them.
+    #[cfg(target_os = "linux")]
+    fn start_placed(placed: Placed, argv: &[&str]) -> Self {
+        Self::spawn_placed(placed, (None, &[]), None, &[], argv, None)
+    }
+
+    fn spawn_placed(
+        placed: Placed,
+        (prelude, env): (Option<String>, &[(&str, &std::path::Path)]),
+        hold: Option<u64>,
+        extra: &[&str],
+        argv: &[&str],
+        exit_linger: Option<Duration>,
+    ) -> Self {
+        use std::os::unix::fs::DirBuilderExt;
         let dir = socket_dir();
-        let socket = dir.path().join("j.sock");
+        let socket = dir
+            .path()
+            .join(placed.socket.unwrap_or_else(|| "j.sock".into()));
+        let cwd = placed.cwd.map(|c| dir.path().join(c));
+        if let Some(cwd) = &cwd {
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(cwd)
+                .expect("the program's directory");
+        }
         let stderr = tempfile::Builder::new()
             .prefix("jar-stderr")
             .tempfile()
@@ -146,6 +181,7 @@ impl Jar {
             &start_at,
             spyc_jar::cli::Start {
                 exit_linger,
+                cwd,
                 ..start(&socket, hold, argv)
             }
             .encode(),
@@ -243,6 +279,16 @@ impl Jar {
         }
         false
     }
+}
+
+/// Where a test's jar puts its socket and its program, under its directory.
+#[derive(Default)]
+struct Placed {
+    /// The socket's path, `j.sock` when `None`.
+    socket: Option<PathBuf>,
+    /// The program's directory, made `0700` before the jar starts; the
+    /// jar's own when `None`.
+    cwd: Option<PathBuf>,
 }
 
 impl Drop for Jar {
@@ -2117,6 +2163,8 @@ mod cleaner;
 #[cfg(target_os = "linux")]
 #[path = "jar_process/idle.rs"]
 mod idle;
+#[path = "jar_process/paths.rs"]
+mod paths;
 #[path = "jar_process/program_start.rs"]
 mod program_start;
 #[path = "jar_process/record.rs"]

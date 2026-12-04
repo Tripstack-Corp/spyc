@@ -642,6 +642,25 @@ mod tests {
         ));
     }
 
+    /// #1720: the socket's path and the program's directory cross the blob
+    /// as the bytes the start gave them. One that isn't UTF-8 (a directory
+    /// named in Latin-1, on Linux) decodes unchanged: every decoder takes any
+    /// bytes there, or the jar's every upgrade is refused for its whole life.
+    #[test]
+    #[ignore = "red until #1720: decode reads the socket and the directory as UTF-8"]
+    fn a_path_that_isnt_utf8_crosses_the_blob_unchanged() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = |b: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(b));
+        let mut h = decode(&sample_blob()).expect("decodes");
+        h.cfg.socket = path(b"/tmp/caf\xe9/j.sock");
+        h.cfg.cwd = Some(path(b"/home/u/caf\xe9"));
+        let blob = encode(&h);
+        let back = decode(&blob).expect("a blob whose paths aren't UTF-8 decodes");
+        assert_eq!(back.cfg.socket, h.cfg.socket);
+        assert_eq!(back.cfg.cwd, h.cfg.cwd);
+        assert_eq!(encode(&back), blob, "and re-encodes to the same bytes");
+    }
+
     #[test]
     fn an_owner_missing_from_the_connections_is_refused() {
         let mut h = decode(&sample_blob()).expect("decodes");
