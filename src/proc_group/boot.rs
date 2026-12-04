@@ -11,7 +11,13 @@
 //! exclusively (`tempfile`'s `persist_noclobber`, a link or a rename that
 //! never replaces): the first spyc to make it wins, and no file there is
 //! ever replaced. Making it removes boot files untouched for 90 days, and
-//! nothing else, so another machine's on a shared home stays.
+//! nothing else, so another machine's on a shared home stays; each spyc
+//! touches its boot's file as it first reads it, so a boot a spyc started in
+//! lately is never swept. The one way back to a moved start: a file that
+//! goes mid-boot anyway (a cleaner, or a peer's sweep on a shared home when
+//! no spyc has started in this boot for 90 days) is made again by the next
+//! spyc from `btime` as it reads then, while spycs already running hold the
+//! old start, so after a step the two disagree.
 //!
 //! Where it can't be kept or read (no state directory, one that can't be
 //! written, a file that holds no start, no boot id), there is no boot start
@@ -110,7 +116,15 @@ fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> anyhow::Result<
     use anyhow::Context;
     let path = dir.join(id);
     match std::fs::read_to_string(&path) {
-        Ok(text) => return secs_in(&text),
+        Ok(text) => {
+            // Touched as it is read, so a boot a spyc started in lately is
+            // never swept as untouched.
+            let _ = std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(std::time::SystemTime::now()));
+            return secs_in(&text);
+        }
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             return Err(e).context("reading it");
         }
@@ -203,6 +217,26 @@ mod tests {
             .expect("age the old boot's file");
         assert_eq!(kept(dir.path(), "new", || Some(5_000)), Some(5_000));
         assert_eq!(names(dir.path()), ["new", "other"]);
+    }
+
+    /// A boot's file is touched as it is read, so a boot a spyc started in
+    /// lately is never swept as untouched.
+    #[test]
+    fn a_boots_file_is_touched_as_it_is_read() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        assert_eq!(kept(dir.path(), "a", || Some(1_000)), Some(1_000));
+        let path = dir.path().join("a");
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_modified(long_ago))
+            .expect("age the boot's file");
+        assert_eq!(kept(dir.path(), "a", || Some(9)), Some(1_000));
+        let modified = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .expect("its modification time");
+        assert!(modified > long_ago, "a boot's file read wasn't touched");
     }
 
     /// A kept start that can't be read is never replaced.

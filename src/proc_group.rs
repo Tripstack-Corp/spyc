@@ -576,8 +576,9 @@ mod tests {
     fn a_reused_ids_orphaned_group_is_no_programs_but_its_own_survivor_is() {
         use std::io::BufRead;
         let mut leader = std::process::Command::new("sh")
-            .args(["-c", "sleep 60 & echo $!; exit 0"])
+            .args(["-c", "sleep 60 & echo $!; read _"])
             .process_group(0)
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("a leader starts");
@@ -591,6 +592,9 @@ mod tests {
             .read_line(&mut line)
             .expect("the leader names its member");
         let member: u32 = line.trim().parse().expect("a pid");
+        // The leader waits on its stdin until here, so its start is read
+        // while it runs, never as the zombie it leaves.
+        drop(leader.stdin.take());
         let _ = leader.wait();
         let member_started = match super::start_of(member) {
             super::Start::At(t) => t,
@@ -737,8 +741,9 @@ mod tests {
         let gone_pid = gone.id();
         let _ = gone.wait();
         let mut leader = std::process::Command::new("sh")
-            .args(["-c", "sleep 60 & echo $!; exit 0"])
+            .args(["-c", "sleep 60 & echo $!; read _"])
             .process_group(0)
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("a leader starts");
@@ -752,6 +757,9 @@ mod tests {
             .read_line(&mut line)
             .expect("the leader names its member");
         let member: u32 = line.trim().parse().expect("a pid");
+        // The leader waits on its stdin until here, so its start is read
+        // while it runs, never as the zombie it leaves.
+        drop(leader.stdin.take());
         let _ = leader.wait();
 
         KEEP_FAILS.set(true);
@@ -879,12 +887,14 @@ mod tests {
     /// #1352, #1697: no production line of spyc's (its crates included)
     /// calls `sysinfo`'s `start_time`, which says 0 for unreadable and, on
     /// Linux, counts from the boot time as it reads now, which a clock step
-    /// moves: every start is [`super::start_of`]'s. Fails closed: it must
-    /// have read `start_of` itself.
+    /// moves: every start is [`super::start_of`]'s. Nor does any read the boot
+    /// time but [`super::read_boot_time`], which only keeps Linux's boot start
+    /// and is macOS's boot time. Fails closed: it must have read `start_of`.
     #[test]
-    fn no_start_time_is_read_but_start_ofs() {
+    fn no_start_or_boot_time_is_read_but_start_ofs() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut sites = Vec::new();
+        let mut starts = Vec::new();
+        let mut boots = Vec::new();
         let mut read_start_of = false;
         for path in crate::guard_support::repo_files(root, &["rs"]) {
             let test_file = path.split('/').any(|part| {
@@ -899,15 +909,26 @@ mod tests {
                 let code = line.split("//").next().unwrap_or("");
                 read_start_of |= path == "src/proc_group.rs" && code.contains("pub fn start_of(");
                 if code.contains("start_time") {
-                    sites.push((path.clone(), line.trim().to_string()));
+                    starts.push((path.clone(), line.trim().to_string()));
+                }
+                if code.contains("boot_time") && code.contains("System") {
+                    boots.push((path.clone(), line.trim().to_string()));
                 }
             }
         }
         assert!(read_start_of, "the guard never read `start_of`");
         assert_eq!(
-            sites,
+            starts,
             Vec::<(String, String)>::new(),
             "a start time read from sysinfo: its 0 means unreadable, and a clock step moves it"
+        );
+        assert_eq!(
+            boots,
+            [(
+                "src/proc_group.rs".to_string(),
+                "let boot = sysinfo_crate::System::boot_time();".to_string()
+            )],
+            "the boot time read outside `read_boot_time`: on Linux a clock step moves it"
         );
     }
 
