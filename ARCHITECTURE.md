@@ -2615,15 +2615,36 @@ start can't be read, and a session saved without its spyc's start is
 running while that pid is a live process of the user's, unless its session
 jar's lock is free.
 
-Two gaps remain. A start saved by an older build before a step mismatches
-until that boot ends: the older build counted from `btime` as it read then.
-And macOS's `kern.boottime` moves with a step, so `left_of`'s boot check,
-for a program already gone, can read a step forward past its start as a boot
-after it and count nothing it left; a program that still runs as saved
-passes it. Reading `kern.bootsessionuuid` would close that, at the cost of
-an `unsafe` sysctl. A step also still moves what `spyc attach`'s
-`replaced_since` compares, a start with a file's modification time, so it
-can ask an older spyc for an upgrade that wasn't due.
+Seconds can't tell a process from a later one that took its pid within
+`START_SLACK_SECS`, so a record also carries the process's exact start
+(#1708, `src/proc_group/exact.rs`): on Linux the boot's id and the
+`starttime` ticks, on macOS the stored start in microseconds, neither of
+which a clock step moves. They are flat optional fields beside the seconds,
+which are still always written (`boot_id`, `start_ticks`, `start_us` on a
+jar record; `process_boot_id`, `process_start_ticks`, `process_start_us`
+on a manifest), so 3.0 ignores them and `MANIFEST_VERSION` stays 3. Where
+the record and the read both carry them, `proc_group::judge_exactly`
+decides by them: a boot that differs is a process gone, an exact start
+equal is the one saved, any other is gone, with no slack. `left_of` takes
+a program of another boot to have left nothing, needs no boot time read for
+one of this boot, and orders a survivor by ticks. `take_over` signals only
+a client whose exact start reads as the jar named it. A jar's record gains
+the fields when a restore takes the jar back and judges it the one saved.
+
+What remains. A record without the exact fields (written by 3.0, or carried
+forward without being judged, as a `[jar lost]` tab's) is judged by its
+seconds within the slack, for good: a pid reused within it reads as the
+saved process, and a start an older build saved before a step mismatches
+until that boot ends. macOS has no boot id here (`kern.bootsessionuuid`
+needs an `unsafe` sysctl), so `left_of`'s boot check there still reads
+`kern.boottime`, which a step moves: for a program already gone, a step
+forward past its start reads as a boot after it, and the look counts
+nothing it left; a program that still runs as saved passes it. macOS's
+stored start is the wall clock at the fork, so a step back between a
+program's fork and a survivor's can misorder them past the slack. A step
+also still moves what `spyc attach`'s `replaced_since` compares, a start
+with a file's modification time, so it can ask an older spyc for an upgrade
+that wasn't due.
 
 <!-- SPYC-TRAP: restore-skips-held-conversations -->
 ### A restore never resumes into a conversation another spyc runs

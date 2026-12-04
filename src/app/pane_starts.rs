@@ -581,7 +581,7 @@ const NAMED_AT_MOST: usize = 3;
 /// What still runs of the program `program` names, whose jar is gone
 /// (#1582); `None` when nothing does (`proc_group::left_of`).
 fn survivors(program: jar::JarProcess) -> Option<Survivors> {
-    let left = crate::proc_group::left_of(program.pid, program.started);
+    let left = crate::proc_group::left_of_exactly(program.pid, program.started, program.exact);
     (!left.is_empty()).then(|| say_survivors(crate::proc_group::commands(&left)))
 }
 

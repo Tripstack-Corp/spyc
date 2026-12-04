@@ -2890,8 +2890,10 @@ fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
     let me = process_of(std::process::id()).expect("premise: this process's start reads");
     assert_eq!(held(Some(&socket), Some(me)), Some(socket.as_path()));
     assert_eq!(unreached(&socket, Some(me)), Some(me));
+    // A record without an exact start (3.0's), judged by its seconds.
     let reused = JarProcess {
         started: me.started + crate::proc_group::START_SLACK_SECS + 1,
+        exact: crate::proc_group::Exact::NONE,
         ..me
     };
     assert_eq!(
@@ -2945,7 +2947,11 @@ fn a_pid_another_user_holds_names_no_running_jar() {
         crate::proc_group::Start::At(t) => t,
         _ => 1_700_000_000,
     };
-    let p = JarProcess { pid: 1, started };
+    let p = JarProcess {
+        pid: 1,
+        started,
+        exact: crate::proc_group::Exact::NONE,
+    };
     let dir = short_dir();
     let gone = dir.path().join("gone.sock");
     assert!(
