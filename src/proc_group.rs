@@ -511,8 +511,9 @@ mod tests {
     fn a_reused_ids_orphaned_group_is_no_programs_but_its_own_survivor_is() {
         use std::io::BufRead;
         let mut leader = std::process::Command::new("sh")
-            .args(["-c", "sleep 60 & echo $!; exit 0"])
+            .args(["-c", "sleep 60 & echo $!; read _"])
             .process_group(0)
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("a leader starts");
@@ -526,6 +527,9 @@ mod tests {
             .read_line(&mut line)
             .expect("the leader names its member");
         let member: u32 = line.trim().parse().expect("a pid");
+        // The leader waits on its stdin until here, so its start is read
+        // while it runs, never as the zombie it leaves.
+        drop(leader.stdin.take());
         let _ = leader.wait();
         let member_started = match super::start_of(member) {
             super::Start::At(t) => t,
