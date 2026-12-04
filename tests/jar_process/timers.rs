@@ -404,7 +404,7 @@ fn an_owner_that_cant_take_its_last_frames_keeps_its_connection() {
         std::thread::spawn(move || {
             // Parked, the writers take no batch until the upgrade is
             // answered: the hold can go.
-            parked_then_let_go(&pause, &hold);
+            parked_then_let_go(&pause, &hold, &sock)?;
             while !answered.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -422,7 +422,9 @@ fn an_owner_that_cant_take_its_last_frames_keeps_its_connection() {
         })
     };
     let next = jar_script(jar.dir.path(), "jar-next", "");
-    let (answer, _) = upgrade_answer(&mut requester, &mut seen, &next, UPGRADE_AT_MOST);
+    // Twice the owner's wait for the park: one that ends unparked lets go of
+    // the hold, and a refusal the hold kept back still comes.
+    let (answer, _) = upgrade_answer(&mut requester, &mut seen, &next, 2 * UPGRADE_AT_MOST);
     answered.store(true, Ordering::SeqCst);
     let kept = owner.join().expect("the owner");
     assert_eq!(

@@ -596,11 +596,12 @@ fn trickling_reader() {
             let sock = sock;
             let mut taken = Vec::new();
             let mut some = [0u8; 4096];
-            parked_then_let_go(&pause, &hold);
-            while !stop.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(900));
-                if let Ok(n) = (&sock).read(&mut some) {
-                    taken.extend_from_slice(&some[..n]);
+            if parked_then_let_go(&pause, &hold, &sock).is_ok() {
+                while !stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(900));
+                    if let Ok(n) = (&sock).read(&mut some) {
+                        taken.extend_from_slice(&some[..n]);
+                    }
                 }
             }
             // The upgrade is answered, or isn't coming: now read all that's
@@ -687,11 +688,29 @@ pub fn holding_its_writers(extra: &[&str], argv: &[&str]) -> (Jar, Pause, PathBu
 /// Wait, bounded by the upgrade's own [`UPGRADE_AT_MOST`], until the jar of
 /// [`holding_its_writers`] has parked every thread for an upgrade, then let
 /// go of `hold` and of the pause: the writers, parked, take no batch until
-/// the upgrade is answered.
-pub fn parked_then_let_go(pause: &Pause, hold: &std::path::Path) {
-    let at = pause.reached_within("upgrade-parked", UPGRADE_AT_MOST);
+/// the upgrade is answered. A jar that never parks refused the upgrade first,
+/// and its writers hold back the refusal: the hold goes then too, and a ping
+/// on `poke` wakes them, so the refusal reaches its client with the jar's
+/// reason.
+pub fn parked_then_let_go(
+    pause: &Pause,
+    hold: &std::path::Path,
+    poke: &UnixStream,
+) -> Result<(), String> {
+    let fifo = pause.dir.path().join("upgrade-parked");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+    });
+    let parked = rx.recv_timeout(UPGRADE_AT_MOST);
     std::fs::remove_file(hold).expect("let go of the hold");
-    drop(at);
+    if let Ok(at) = parked {
+        drop(at.expect("open the pause's FIFO"));
+        return Ok(());
+    }
+    let mut poke = poke;
+    let _ = spyc_jar::proto::write_msg(&mut poke, &Msg::Ping { n: u64::MAX });
+    Err("the jar never parked for the upgrade".to_string())
 }
 
 // Decision M: a pane's jar starts its program when its first owner's `hello`
