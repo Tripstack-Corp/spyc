@@ -551,6 +551,9 @@ pub fn end_held(
     let mut until = start + END_HELD_WAIT;
     let mut said_rebind = false;
     let mut said_ending = false;
+    // Each connection closed unanswered: what the jar's program does, nobody
+    // has seen.
+    let mut unanswered = false;
     if let Some(w) = watch {
         w.say("Ending its program in its jar first…");
     }
@@ -608,7 +611,12 @@ pub fn end_held(
         let left = until.saturating_duration_since(Instant::now());
         anyhow::ensure!(
             !left.is_zero(),
-            "its program still runs in its jar at {}, so nothing was started",
+            "{} in its jar at {}, so nothing was started",
+            if unanswered {
+                "can't tell whether its program still runs: the jar closed each connection unanswered"
+            } else {
+                "its program still runs"
+            },
             socket.display()
         );
         match super::place::connect(socket, Role::Owner, left, &token) {
@@ -622,6 +630,13 @@ pub fn end_held(
                 // loop's head tells which.
                 _ if held(Some(socket), process).is_none()
                     || socket.symlink_metadata().is_err() => {}
+                // A jar that closed the connection unanswered may be ending,
+                // its program's exit collected: the loop's head reads its lock
+                // again while time is left. A refusal is final.
+                None if closed_unanswered(&e) => {
+                    unanswered = true;
+                    std::thread::sleep(LET_GO_POLL);
+                }
                 _ => {
                     return Err(e.context(format!(
                         "end the program in the jar at {}; nothing was started",
@@ -631,6 +646,32 @@ pub fn end_held(
             },
         }
     }
+}
+
+/// Whether `e` is a connection the jar closed without answering, as a jar
+/// does once it is ending.
+fn closed_unanswered(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind;
+    e.chain().any(|cause| {
+        let kind = cause
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind)
+            .or_else(
+                || match cause.downcast_ref::<spyc_jar::proto::ReadError>() {
+                    Some(spyc_jar::proto::ReadError::Io(e)) => Some(e.kind()),
+                    _ => None,
+                },
+            );
+        matches!(
+            kind,
+            Some(
+                ErrorKind::UnexpectedEof
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::NotConnected
+            )
+        )
+    })
 }
 
 /// End the program of the jar `client` owns, and see the jar go, by
