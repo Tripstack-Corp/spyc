@@ -100,7 +100,6 @@ mod checks {
     /// program's exit collected, its socket and lock not yet gone) is waited
     /// for on its lock, not taken for one that refused the restart.
     #[test]
-    #[ignore = "red until #1454 and fix/ending-jar-1454-r"]
     fn a_jar_ending_as_its_restart_connects_is_waited_for() {
         let dir = TestDir::new("eh");
         let (place, socket) = place_with_token(dir.path());
@@ -154,7 +153,6 @@ mod checks {
     /// can't tell whether its program still runs, and says so once its wait
     /// runs out: nobody saw the program run.
     #[test]
-    #[ignore = "red until #1454 and fix/ending-jar-1454-r"]
     fn a_restart_whose_jar_never_answers_says_it_cant_tell() {
         let dir = TestDir::new("eu");
         let (place, socket) = place_with_token(dir.path());
@@ -273,7 +271,6 @@ mod checks {
     /// to go, on the jar's word, however long it is looked at first; it isn't
     /// refused as one whose program still runs.
     #[test]
-    #[ignore = "red until #1454 and fix/ending-jar-1454-r"]
     fn a_start_waits_for_a_last_jar_that_says_its_program_has_ended() {
         let dir = TestDir::new("sw");
         let (place, socket) = place_with_token(dir.path());
@@ -290,7 +287,6 @@ mod checks {
     /// A start whose last jar is silent for a while, then says its program
     /// has ended, waits for it too: silence past any 2 s concludes nothing.
     #[test]
-    #[ignore = "red until #1454 and fix/ending-jar-1454-r"]
     fn a_start_waits_for_a_last_jar_silent_a_while_then_ending() {
         let dir = TestDir::new("ss");
         let (place, socket) = place_with_token(dir.path());
@@ -310,7 +306,6 @@ mod checks {
     /// A start whose last jar says its program runs is refused at once, on
     /// that word: it doesn't look at the jar again first.
     #[test]
-    #[ignore = "red until #1454 and fix/ending-jar-1454-r"]
     fn a_start_whose_last_jar_says_its_program_runs_is_refused_at_once() {
         let dir = TestDir::new("sr");
         let (place, socket) = place_with_token(dir.path());
@@ -334,7 +329,6 @@ mod checks {
     /// A start whose last jar is still there and never answers can't tell
     /// whether its program still runs, and says so; it doesn't start it.
     #[test]
-    #[ignore = "red until #1454 and fix/ending-jar-1454-r"]
     fn a_start_whose_last_jar_never_answers_says_it_cant_tell() {
         let dir = TestDir::new("sn");
         let (place, socket) = place_with_token(dir.path());

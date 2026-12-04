@@ -38,6 +38,7 @@
 //! (SPYC-TRAP `jar-never-twice`).
 
 pub mod attach;
+mod ending;
 mod link;
 pub mod listing;
 mod offsets;
@@ -598,10 +599,6 @@ impl Signals {
     }
 }
 
-/// How long a tab's last jar has to end once its program has: the jar goes
-/// once its owner acknowledges the exit, within its own 200 ms tick.
-const ENDING_WAIT: Duration = Duration::from_secs(2);
-
 /// How often a restart looks for its tab's last jar to have ended.
 const ENDING_POLL: Duration = Duration::from_millis(20);
 /// How often a tab's start looks for its jar's socket, within its hold.
@@ -610,18 +607,6 @@ const ANSWER_TRY: Duration = Duration::from_millis(50);
 /// hasn't started yet; it waits on (#1473). A bound on when it is said,
 /// never a verdict.
 const START_NOTICE: Duration = Duration::from_secs(10);
-
-/// The state of the jar at `socket`, once it has ended or `wait` has passed.
-fn ended_within(socket: &Path, wait: Duration) -> SocketState {
-    let until = Instant::now() + wait;
-    loop {
-        let state = socket_state(socket);
-        if state != SocketState::Live || Instant::now() >= until {
-            return state;
-        }
-        std::thread::sleep(ENDING_POLL);
-    }
-}
 
 /// How long a running jar has to welcome this spyc and list its snapshots:
 /// past the longest it answers nothing, parked for an upgrade.
@@ -686,22 +671,7 @@ pub fn spawn(
         anyhow::bail!("this tab's jar has gone, and its program with it");
     }
     let socket = place.socket(&spec.name);
-    match ended_within(&socket, ENDING_WAIT) {
-        SocketState::Live => anyhow::bail!(
-            "this tab's jar still runs at {}; its program wasn't started twice",
-            socket.display()
-        ),
-        SocketState::Unknown => anyhow::bail!(
-            "can't tell whether this tab's last jar still runs at {}; its program wasn't started twice",
-            socket.display()
-        ),
-        SocketState::Stale => {
-            std::fs::remove_file(&socket)
-                .with_context(|| format!("remove {}", socket.display()))?;
-            tokens::forget(place, &socket);
-        }
-        SocketState::Missing => {}
-    }
+    ending::clear_for_start(place, &socket, spec.watch.as_ref())?;
     set_last_record_aside(&socket, spec.watch.as_ref());
     if let Some(entry) = place.binary.parent()
         && spyc_jar::store::store_of(&place.binary).is_some()
