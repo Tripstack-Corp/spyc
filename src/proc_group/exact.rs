@@ -93,6 +93,12 @@ impl Exact {
         self.ticks().is_none() && self.us().is_none()
     }
 
+    /// Whether it says all a read here can: a start, and on Linux the boot's
+    /// id too, so one held for the process never lacks either.
+    pub const fn is_whole(&self) -> bool {
+        !self.is_unread() && (self.boot_id.is_some() || !cfg!(target_os = "linux"))
+    }
+
     /// Its ticks, 0 being none.
     const fn ticks(&self) -> Option<u64> {
         match self.start_ticks {
@@ -151,16 +157,29 @@ pub fn no_earlier(program: Exact, member: Exact) -> Option<bool> {
     Some(m.saturating_add(slack_us) >= p)
 }
 
-/// This boot's id, read once it reads: a read that fails is tried again at
-/// the next ask, so a passing failure never leaves this spyc without it.
+/// This boot's id, read once it reads ([`held_once_read`]).
 #[cfg(target_os = "linux")]
 pub fn this_boot() -> Option<uuid::Uuid> {
-    static ID: std::sync::OnceLock<uuid::Uuid> = std::sync::OnceLock::new();
-    if let Some(id) = ID.get() {
-        return Some(*id);
+    static ID: std::sync::OnceLock<Option<uuid::Uuid>> = std::sync::OnceLock::new();
+    held_once_read(&ID, || super::boot::boot_id()?.parse().ok())
+}
+
+/// What `cell` holds, else `read`'s value, held there once there is one: a
+/// read that fails is tried again at the next ask, so a passing failure (of
+/// the boot id's read, say) never leaves this spyc without it, and a record
+/// saved later gains it.
+/// A cell that held a failed read as none, `*cell.get_or_init(read)`, would
+/// keep this spyc without it for good.
+pub fn held_once_read<T: Copy>(
+    cell: &std::sync::OnceLock<Option<T>>,
+    read: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    // Only a value read is ever put in the cell.
+    if let Some(held) = cell.get() {
+        return *held;
     }
-    let id = super::boot::boot_id()?.parse().ok()?;
-    Some(*ID.get_or_init(|| id))
+    let value = read()?;
+    *cell.get_or_init(|| Some(value))
 }
 
 /// No boot id here: macOS's needs an `unsafe` sysctl.
