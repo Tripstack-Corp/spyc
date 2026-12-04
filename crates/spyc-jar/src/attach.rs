@@ -85,6 +85,7 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
     // Keys typed before the program could be seen were typed blind: they
     // would land wherever its focus is now. Drop them, never queue them.
     let _ = termios::tcflush(stdin.as_fd(), termios::QueueSelector::IFlush);
+    crate::panic_at::reached(crate::panic_at::Point::AttachRelay);
     let ended = relay(socket, token);
     let mut out = std::io::stdout();
     let _ = out.write_all(RESET);
@@ -216,6 +217,7 @@ fn relay_output(
         let end = loop {
             match rx.recv(ATTACH_PING) {
                 Ok(Some(Msg::Output { offset, bytes })) => {
+                    crate::panic_at::reached(crate::panic_at::Point::AttachOutput);
                     if out.write_all(&bytes).and_then(|()| out.flush()).is_err() {
                         break Ended::Leave("the terminal went away");
                     }
