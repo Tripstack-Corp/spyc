@@ -541,6 +541,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A refusal's text comes off a socket: what a client shows of it (its
+    /// error, as `spyc-jar attach` prints it to its terminal, and its
+    /// `why`) keeps its words, holds no control character, and is a few
+    /// lines at most.
+    #[test]
+    fn a_refusals_text_is_shown_without_control_characters_and_bounded() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("jar-refusal-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("r.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let why = format!("go\x1b]0;away\x07 \x1b[2Jnow\r\n{}", "x".repeat(100_000));
+        std::thread::spawn(move || {
+            let (mut jar, _) = listener.accept().unwrap();
+            let _ = proto::read_msg(&mut jar);
+            let refused = Msg::Refused {
+                reason: proto::reason::INVALID,
+                why,
+            };
+            proto::write_msg(&mut jar, &refused).unwrap();
+        });
+        let e = Client::connect(&socket, Role::Lookup, Duration::from_secs(5), b"")
+            .map(|_| ())
+            .unwrap_err();
+        let refusal = e.downcast_ref::<Refusal>().expect("a refusal").clone();
+        for shown in [format!("{e:#}"), refusal.to_string(), refusal.why] {
+            assert!(!shown.chars().any(char::is_control), "{shown:?}");
+            assert!(shown.contains("go]0;away [2Jnow"), "{shown:?}");
+            assert!(
+                shown.chars().count() <= 1024,
+                "{} characters",
+                shown.chars().count()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A jar that answered and closed before the client asked again (a
     /// lookup's, which ends with its one answer) still has its answer read:
     /// macOS refuses a new timeout on a socket its peer has closed, and that
