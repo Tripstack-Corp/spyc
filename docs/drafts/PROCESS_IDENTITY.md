@@ -74,15 +74,22 @@ boot id fails: a user can't read pid 1's `proc_bsdinfo`.
 
 ## How each check compares
 
-One rule, in `proc_group::judge`, given the saved identity and what reads now:
+One rule, in `proc_group::judge_exactly`, given the saved identity and what
+reads now, checked in this order:
 
-1. Another user's process is `NotOurs`, and a start that can't be read is
-   `Unconfirmed`, as now.
+1. Another user's process is `NotOurs`; no process at the pid is `Gone`.
 2. Both sides carry a `boot_id` and they differ: `Gone`. No process of an
    earlier boot survives it.
 3. Both sides carry the same exact start field: `Ours` when equal, else
-   `Gone`. No slack.
-4. Otherwise: today's seconds within `START_SLACK_SECS`.
+   `Gone`. No slack. This comes before the next step, so a process whose
+   seconds can't be read (#1697's boot start not kept) is still judged
+   exactly.
+4. A start that can't be read is `Unconfirmed`, as now.
+5. Otherwise: today's seconds within `START_SLACK_SECS`.
+
+An exact field of 0, or of the wrong shape, is none, and a record holding
+one still loads (#1438's rule). Ticks without a `boot_id` are compared with
+nothing.
 
 - **`saved`, `jar::held`, `jar::runs`, `jar::unreached`:** take a
   `JarProcess` and apply the rule; their callers don't change.
@@ -124,9 +131,7 @@ Each watched failing first:
   `KEEP_FAILS` set a Linux process with exact fields is `Ours`, not
   `Unconfirmed`.
 - **`left_of`:** a program record from another boot (a made-up `boot_id`)
-  finds nothing though its pid's group runs; the same boot finds the survivor;
-  on macOS, with `CLOCK_STEP` moving `kern.boottime`, a gone program's
-  survivor is still found.
+  finds nothing though its pid's group runs; the same boot finds the survivor.
 - **Cross-version serde:** a 3.0 manifest fixture (no fields) loads and
   compares by seconds; a new manifest read into a frozen copy of 3.0's
   `Manifest` and `JarProcess` shapes loads with its seconds intact; `version`
