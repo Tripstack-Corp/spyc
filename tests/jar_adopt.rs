@@ -2522,17 +2522,22 @@ fn a_flash_is_in_the_sessions_event_log_and_outlives_spyc() {
             let _ = more_tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
         }
     });
-    first.type_keys(b":whoami\r");
     let mut seen = String::new();
-    let mut patience = patience::Patience::new(
-        "the wait in a_flash_is_in_the_sessions_event_log_and_outlives_spyc",
-    );
+    let mut patience = patience::Patience::new("`-f` to print the log, then the new flash");
+    // `-f` prints the log, then follows it: a flash typed once the log shows
+    // is one it can print only by following.
+    let mut typed = false;
     while !seen.contains('@') {
         patience.tick(|| format!("`-f` never printed the new flash: {seen}"));
+        if !typed && seen.contains("no newer spyc is installed") {
+            first.type_keys(b":whoami\r");
+            typed = true;
+        }
         if let Ok(chunk) = more.recv_timeout(Duration::from_millis(100)) {
             seen.push_str(&chunk);
         }
     }
+    assert!(typed, "an `@` came before `:whoami` was typed: {seen}");
     let _ = follow.kill();
     let _ = follow.wait();
     eventually("the session is saved", || {
