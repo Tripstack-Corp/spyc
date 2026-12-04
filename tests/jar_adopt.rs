@@ -17,7 +17,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
-use saved_sessions::{saved_jar_socket, saved_pids, saved_session_files};
+use saved_sessions::{saved_jar_socket, saved_jar_sockets, saved_pids, saved_session_files};
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -202,8 +202,9 @@ impl Spyc {
         i32::try_from(self.child.process_id().unwrap()).unwrap()
     }
 
-    /// [`eventually`], saying what this spyc last drew if the hang guard ends
-    /// the wait ([`patience`]).
+    /// [`eventually`], saying what this spyc last drew, its standard error and
+    /// its debug log (with `SPYC_DEBUG` set) if the hang guard ends the wait
+    /// ([`patience`]).
     fn eventually(&self, what: &str, done: impl FnMut() -> bool) {
         patience::until_seen(what, Duration::from_millis(50), done, || {
             let seen = String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned();
@@ -211,14 +212,18 @@ impl Spyc {
             let at = (at..seen.len())
                 .find(|&i| seen.is_char_boundary(i))
                 .unwrap_or(0);
-            let logs: String = std::fs::read_dir(&self.stderr)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
-                .collect();
+            let read = |dir: &Path, prefix: &str| -> String {
+                let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+                files
+                    .filter(|e| e.file_name().to_string_lossy().starts_with(prefix))
+                    .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+                    .collect()
+            };
+            let logs = read(&self.stderr, "");
+            let debug = self.stderr.parent().map(|d| read(d, "spyc-debug-"));
             format!(
-                "spyc's standard error:\n{logs}\nspyc last drew:\n{}",
+                "spyc's standard error:\n{logs}\nits debug log:\n{}\nspyc last drew:\n{}",
+                debug.unwrap_or_default(),
                 &seen[at..]
             )
         });
@@ -260,6 +265,43 @@ impl Spyc {
         self.seen.lock().unwrap()[from..]
             .windows(needle.len())
             .any(|w| w == needle)
+    }
+
+    /// Type `key` at a pop-up about jars no spyc owns until spyc draws
+    /// `answered` after it, or `done` holds. The pop-up drops, by design, a key
+    /// read before the frame that first drew it was written (`orphan_jars.rs`:
+    /// typing meant for the session answers nothing), a moment the test can't
+    /// see (#1465, #1715). A spyc run with `SPYC_DEBUG=1` logs each key it drops
+    /// so in `logs`: the key is typed again once per drop logged, so one is in
+    /// flight at a time, and none can answer what another asked.
+    fn answer(&self, logs: &Path, key: &[u8], answered: &str, done: impl Fn() -> bool) {
+        const DROPPED: &str = "orphan jars: key dropped: read before the pop-up was drawn";
+        assert!(
+            include_str!("../src/app/orphan_jars.rs")
+                .contains(&format!("spyc_debug!(\"{DROPPED}\")")),
+            "src/app/orphan_jars.rs no longer logs {DROPPED:?}, which tests/jar_adopt.rs's \
+             Spyc::answer counts: change both together"
+        );
+        let dropped = || -> usize {
+            let logs = std::fs::read_dir(logs).into_iter().flatten().flatten();
+            logs.filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
+                .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+                .map(|log| log.matches(DROPPED).count())
+                .sum()
+        };
+        let (before, start, mut typed) = (dropped(), self.printed(), 1);
+        self.type_keys(key);
+        self.eventually(&format!("{answered} after {key:?}"), || {
+            let all = self.seen.lock().unwrap()[start..].to_vec();
+            if squeezed(&String::from_utf8_lossy(&all)).contains(answered) || done() {
+                return true;
+            }
+            if dropped() - before >= typed {
+                typed += 1;
+                self.type_keys(key);
+            }
+            false
+        });
     }
 
     /// How many times it has entered the alternate screen.
@@ -1051,34 +1093,6 @@ fn stayed(first: &mut Spyc, dirs: &Dirs, tab_socket: &Path, agent: i32, refused:
     first.eventually("the session saved as this spyc's again", || {
         saved_pids(&dirs.state).contains(&Some(pid))
     });
-}
-
-/// Every `jar_socket` the session files in `state` record.
-fn saved_jar_sockets(state: &Path) -> Vec<String> {
-    fn collect(v: &serde_json::Value, found: &mut Vec<String>) {
-        match v {
-            serde_json::Value::Object(o) => {
-                if let Some(s) = o.get("jar_socket").and_then(|s| s.as_str()) {
-                    found.push(s.to_string());
-                }
-                o.values().for_each(|v| collect(v, found));
-            }
-            serde_json::Value::Array(a) => a.iter().for_each(|v| collect(v, found)),
-            _ => {}
-        }
-    }
-    let mut found = Vec::new();
-    for text in saved_session_files(state)
-        .into_iter()
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-    {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-            collect(&v, &mut found);
-        }
-    }
-    found.sort();
-    found.dedup();
-    found
 }
 
 /// `^d`'s handover after #1337, its jar's spyc running at once: the jar
@@ -2888,7 +2902,8 @@ fn spyc_r_after_a_kill_takes_a_running_capture_back() {
 }
 
 /// The orphan offer of the 3.0 review: discarding jars no spyc owns ends
-/// their programs, so `d` asks first, and only `Y` (shift-y) ends them.
+/// their programs, so `d` asks first, and only `Y` (shift-y) ends them. A key
+/// read before a pop-up's frame is written is dropped by design (`Spyc::answer`).
 #[test]
 fn discarding_a_jar_no_spyc_owns_asks_first() {
     let dirs = dirs();
@@ -2913,17 +2928,14 @@ fn discarding_a_jar_no_spyc_owns_asks_first() {
     first.crash();
 
     std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\n").unwrap();
-    let second = Spyc::start(&dirs, &[]);
+    let second = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
     left.0.push(second.pid());
     second.eventually("the offer", || second.shows("no spyc owns"));
-    second.type_keys(b"d");
-    // The question's title: drawn whole, where the offer had its border.
-    second.eventually("spyc asks before it ends them", || {
-        squeezed(&second.since_last_screen()).contains("endtheirprograms?")
-    });
+    let logs = dirs.state.join("spyc");
+    second.answer(&logs, b"d", "endtheirprograms?", || !alive(program));
     assert!(alive(program), "`d` alone ended the program");
-    second.type_keys(b"Y");
-    eventually("the program ends", || !alive(program));
+    second.answer(&logs, b"Y", "jars:ending", || !alive(program));
+    second.eventually("the program ends", || !alive(program));
 }
 
 /// S2c: a tab's jar a `kill -9` of spyc left, which no `spyc -r` took back,
@@ -2953,22 +2965,12 @@ fn the_next_spyc_offers_a_jar_no_spyc_owns_and_takes_it_back() {
     first.crash();
 
     std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\n").unwrap();
-    let second = Spyc::start(&dirs, &[]);
+    let second = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
     left.0.push(second.pid());
     eventually("the offer", || second.shows("no spyc owns"));
-    // A key read while the offer's first frame is still going out answers
-    // nothing (`a_pop_up_counts_keys_from_after_its_frame_is_written`), and
-    // the test can't see that frame end: `r` again every 20 looks (about a
-    // second) until the jar changes hands. Once the offer is gone, `r` means
-    // nothing (#1465).
-    let mut looks = 0;
-    eventually("the new spyc owns the jar", || {
-        if looks % 20 == 0 {
-            second.type_keys(b"r");
-        }
-        looks += 1;
-        described(&socket, "owner_pid") == Some(second.pid().to_string())
-    });
+    let owns = || described(&socket, "owner_pid") == Some(second.pid().to_string());
+    second.answer(&dirs.state.join("spyc"), b"r", "jars:takingback", owns);
+    second.eventually("the new spyc owns the jar", owns);
     assert!(alive(program), "the program was ended");
     assert_eq!(
         noted(&dirs.pidfile),
