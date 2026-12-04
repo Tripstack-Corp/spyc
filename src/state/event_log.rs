@@ -249,10 +249,9 @@ fn history(path: &Path) -> (Vec<String>, u64) {
 }
 
 /// What follows `seen`, the last line printed, in a log a trim rewrote, and
-/// the offset that following it starts from.
+/// the offset that following it starts from: from one read, as `history`.
 fn after_trim(path: &Path, seen: Option<&String>) -> (Vec<String>, u64) {
-    let all = read_lines(path);
-    let offset = std::fs::metadata(path).map_or(0, |m| m.len());
+    let (all, offset) = history(path);
     let from = seen
         .and_then(|s| all.iter().rposition(|l| l == s))
         .map_or(0, |at| at + 1);
@@ -479,7 +478,6 @@ mod tests {
     /// printed, as it starts (#1464): a line being written as it reads the
     /// rewritten log is neither cut nor skipped.
     #[test]
-    #[ignore = "red until #1464's fix for a trim"]
     fn following_a_trim_starts_where_the_lines_printed_end() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("S.log");

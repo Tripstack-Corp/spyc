@@ -2537,6 +2537,7 @@ fn a_flash_is_in_the_sessions_event_log_and_outlives_spyc() {
             seen.push_str(&chunk);
         }
     }
+    assert!(typed, "an `@` came before `:whoami` was typed: {seen}");
     let _ = follow.kill();
     let _ = follow.wait();
     eventually("the session is saved", || {
