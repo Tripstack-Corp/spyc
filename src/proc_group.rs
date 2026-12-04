@@ -32,6 +32,8 @@
 
 #[cfg(any(target_os = "linux", test))]
 mod boot;
+#[cfg(test)]
+pub(crate) mod exact_tests;
 
 /// One process in a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
