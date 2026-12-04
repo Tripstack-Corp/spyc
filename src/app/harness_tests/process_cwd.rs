@@ -132,7 +132,7 @@ fn a_capture_after_a_navigation_runs_in_the_column() {
         enter(&mut app, &target);
 
         press(&mut app, KeyCode::Char('!'));
-        type_str(&mut app, "sleep 30");
+        type_str(&mut app, "tail -f /dev/null");
         press(&mut app, KeyCode::Enter);
 
         let capture = app
@@ -156,7 +156,7 @@ fn a_foreground_command_after_a_navigation_runs_in_the_column() {
         enter(&mut app, &target);
 
         press(&mut app, KeyCode::Char(';'));
-        type_str(&mut app, "sleep 30");
+        type_str(&mut app, "tail -f /dev/null");
         press(&mut app, KeyCode::Enter);
 
         let overlay = app

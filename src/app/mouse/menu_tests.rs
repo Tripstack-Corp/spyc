@@ -300,7 +300,7 @@ fn a_dot_typed_in_the_pane_reaches_the_child() {
 fn ctrl_a_dot_opens_the_tab_menu_with_suspend_only_off_a_shell() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
-        for (cmd, suspends) in [("sh", false), ("sleep 30", true)] {
+        for (cmd, suspends) in [("sh", false), ("cat", true)] {
             let dir = tmp.path().join(cmd.replace(' ', "-"));
             std::fs::create_dir(&dir).unwrap();
             let mut app = app_with_tab(&dir, cmd);
@@ -427,7 +427,7 @@ fn a_right_click_on_a_tab_label_switches_to_it_and_opens_its_menu() {
     crate::state::with_state_root(tmp.path(), || {
         let mut app = app_with_tab(tmp.path(), "cat");
         let first = tab_label(&app);
-        app.open_pane_tab("sleep 30");
+        app.open_pane_tab("tail -f /dev/null");
         app.set_pane_focus(false);
         crate::set_mouse_capture_for_test(true);
         let divider = app.frame_layout(FRAME).divider.expect("a divider");

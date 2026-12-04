@@ -25,7 +25,7 @@ fn a_shell_tab_carries_the_agent_env() {
         // Written beside the file and renamed into place: `>` creates the file
         // before `printf` writes it, and the wait below reads it once it exists.
         let cmd = format!(
-            "sh -c 'printf \"%s|%s\" \"$SPYC_PANE_ID\" \"$SPYC_MCP_SOCK\" > {tmp}; mv {tmp} {got}; exec sleep 30'",
+            "sh -c 'printf \"%s|%s\" \"$SPYC_PANE_ID\" \"$SPYC_MCP_SOCK\" > {tmp}; mv {tmp} {got}; exec tail -f /dev/null'",
             tmp = dir.join("env.tmp").display(),
             got = got.display()
         );
@@ -101,7 +101,7 @@ pub(super) fn fake_agents(dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// The line that runs the fake agent at `path` in a shell tab, in the
-/// foreground for a minute. It draws a dot a second, as an agent's screen
+/// foreground until `^C` ends it. It draws a dot a second, as an agent's screen
 /// draws: a tab looks at its foreground only after output, so a fake that
 /// never drew was seen only when the look its line's echo scheduled came
 /// after it started. Bash runs the loop itself rather than replacing itself
@@ -110,7 +110,7 @@ pub(super) fn fake_agents(dir: &std::path::Path) -> std::path::PathBuf {
 /// handled it and runs on, which a loaded machine makes likely.
 pub(super) fn run_fake_agent(path: &std::path::Path) -> String {
     format!(
-        "{} -c 'trap \"exit 130\" INT; for ((i = 0; i < 60; i++)); do printf .; sleep 1; done'\r",
+        "{} -c 'trap \"exit 130\" INT; while :; do printf .; sleep 1; done'\r",
         path.display()
     )
 }

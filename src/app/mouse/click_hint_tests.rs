@@ -131,7 +131,7 @@ const SUSPEND: &str = "suspend / resume pane tab";
 #[test]
 fn the_panes_ctrl_z_counts_toward_its_hint_fading() {
     with_mouse(|base| {
-        let mut app = app_with_tab(base, "sleep 30");
+        let mut app = app_with_tab(base, "tail -f /dev/null");
         let ctrl_z = |app: &mut App| key(app, KeyCode::Char('z'), KeyModifiers::CONTROL);
         let fx = ctrl_z(&mut app);
         assert!(
@@ -177,7 +177,7 @@ fn restart_by_key(app: &mut App) {
 #[test]
 fn the_restart_hint_fades_after_three_presses_and_never_after_clicks() {
     with_mouse(|base| {
-        let mut app = app_with_tab(base, "sleep 30");
+        let mut app = app_with_tab(base, "tail -f /dev/null");
         for n in 1..=5 {
             click_tab_row(&mut app, RESTART);
             assert!(names(&app, "^a R"), "click {n}: {:?}", flash(&app));

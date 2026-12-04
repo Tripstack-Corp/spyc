@@ -968,7 +968,7 @@ pub(super) mod menu_action_tests {
             let dir = tmp.path().join("work");
             std::fs::create_dir(&dir).unwrap();
             let mut app = App::test_app(dir);
-            app.open_pane_tab("sleep 30");
+            app.open_pane_tab("tail -f /dev/null");
             app.set_pane_focus(false);
             bind(&mut app, "map X pane_to_task");
 
