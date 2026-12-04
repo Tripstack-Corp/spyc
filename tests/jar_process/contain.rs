@@ -213,7 +213,6 @@ fn a_new_image_that_panics_as_it_starts_holds_the_program() {
 /// the session its PTY belongs to. A connection that crossed is answered
 /// the same.
 #[test]
-#[ignore = "red until #1722: a held jar describes itself without program_pid"]
 fn a_held_jar_describes_its_program() {
     let mut h = held_by("blob");
     assert_failed(&h, "held");

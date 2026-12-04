@@ -31,6 +31,27 @@ pub const fn session_of(_pid: Pid) -> Option<i32> {
     None
 }
 
+/// The session whose controlling terminal `tty` is, as its leader's pid.
+///
+/// A PTY's master answers for its slave. `None` when it has none (its
+/// leader has gone), or this platform can't say. `Some(0)` as for
+/// [`session_of`].
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[must_use]
+pub fn session_of_terminal(tty: impl std::os::fd::AsFd) -> Option<i32> {
+    nix::sys::termios::tcgetsid(tty)
+        .ok()
+        .map(nix::unistd::Pid::as_raw)
+}
+
+/// The session whose controlling terminal `tty` is: this platform can't
+/// say.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[must_use]
+pub fn session_of_terminal(_tty: impl std::os::fd::AsFd) -> Option<i32> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::session_of;
