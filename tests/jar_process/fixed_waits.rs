@@ -102,6 +102,10 @@ fn sources() -> Vec<Source> {
             "tests/jar_process/upgrade_claim.rs",
             include_str!("upgrade_claim.rs"),
         ),
+        whole(
+            "tests/jar_process/upgrade_states.rs",
+            include_str!("upgrade_states.rs"),
+        ),
         whole("tests/jar_process/paths.rs", include_str!("paths.rs")),
         whole("tests/jar_adopt.rs", include_str!("../jar_adopt.rs")),
         whole("tests/jar_attach.rs", include_str!("../jar_attach.rs")),
