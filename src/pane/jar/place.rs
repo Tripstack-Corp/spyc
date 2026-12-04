@@ -13,8 +13,8 @@
 //! Every client reaches a jar's socket through this one check (the 3.0
 //! review, E2): [`trusted_dir`] before a directory of sockets is read,
 //! [`trusted`] before a socket is reached, and the wrappers [`connect`],
-//! [`connect_while`], [`describe`] and [`attach`], the only places spyc
-//! connects to a jar.
+//! [`connect_while`], [`describe`], [`describe_within`] and [`attach`], the
+//! only places spyc connects to a jar.
 //! Spawn, adopt, retake, a session's start, `spyc attach`, `spyc shutdown`,
 //! `spyc --jars`, the orphan finder, the store's sweep and the MCP proxy that
 //! follows `SPYC_JAR_SOCKET` all pass through them, and so does the SSH-agent
@@ -330,6 +330,15 @@ pub fn describe(socket: &Path) -> anyhow::Result<Vec<(String, String)>> {
     spyc_jar::client::describe(socket)
 }
 
+/// [`describe`], its wait bounded by `wait`.
+pub fn describe_within(
+    socket: &Path,
+    wait: std::time::Duration,
+) -> anyhow::Result<Vec<(String, String)>> {
+    trusted(socket)?;
+    spyc_jar::client::describe_within(socket, wait)
+}
+
 /// Attach this terminal to the session's jar at `socket` with `token`, once
 /// [`trusted`] (`spyc attach`).
 pub fn attach(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
@@ -372,6 +381,56 @@ pub fn socket_state(socket: &Path) -> SocketState {
         LockState::Free => SocketState::Stale,
         LockState::Unknown if spyc_jar::client::answers_now(socket) => SocketState::Live,
         LockState::Unknown => SocketState::Unknown,
+    }
+}
+
+/// How long each look waits for a jar whose connection ended to describe
+/// itself, as only a live one can.
+const ENDING_LOOK: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// [`socket_state`] once a connection to the jar at `socket` has ended. A
+/// held lock is read again until it is free, or the jar describes itself;
+/// one still held past [`super::ENDED_LOCK_WAIT`] stays `Live`, as its lock
+/// says.
+// SPYC-TRAP(jar-lock-outlives-its-connections): an ending process's
+// descriptors close in the kernel's order, macOS's from the highest down, so
+// a jar's connections close before its lock; one look at the lock as the
+// connection ends can find a dead jar's lock held and leave its tab
+// `[detached]`.
+pub fn state_after_end(socket: &Path) -> SocketState {
+    let until = std::time::Instant::now() + super::ENDED_LOCK_WAIT;
+    judge_end(
+        || socket_state(socket),
+        || spyc_jar::lock::state(socket),
+        || describe_within(socket, ENDING_LOOK).is_ok() || std::time::Instant::now() >= until,
+        || std::thread::sleep(super::ENDING_POLL),
+    )
+}
+
+/// [`state_after_end`]'s judgement over its looks: `state` at the socket,
+/// `lock` read again, `settled` (the jar described itself, or the wait ran
+/// out) and `pause` between rounds. A lock freed between the two reads is
+/// looked at again, never answered with the `Live` read before it.
+pub(super) fn judge_end(
+    mut state: impl FnMut() -> SocketState,
+    mut lock: impl FnMut() -> spyc_jar::lock::LockState,
+    mut settled: impl FnMut() -> bool,
+    mut pause: impl FnMut(),
+) -> SocketState {
+    use spyc_jar::lock::LockState;
+    loop {
+        let seen = state();
+        if seen != SocketState::Live {
+            return seen;
+        }
+        match lock() {
+            // Freed since `state` read it held: the next look says so.
+            LockState::Free => {}
+            // No lock to read: `state` found the jar answering.
+            LockState::Unknown => return seen,
+            LockState::Held if settled() => return seen,
+            LockState::Held => pause(),
+        }
     }
 }
 
