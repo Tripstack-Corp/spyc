@@ -3,9 +3,9 @@
 //! opens nothing and sends nothing; the user reads the file and follows the
 //! link if they choose.
 //!
-//! Neither names the user's files. A report holds the version, the platform,
-//! the terminal's own variables, where the panic happened, its message and
-//! the latest actions by name. The message is spyc's text, but an error's
+//! The link names none of the user's files; the report may. A report holds
+//! the version, the platform, the terminal's own variables, where the panic
+//! happened, its message and the latest actions by name. The message is spyc's text, but an error's
 //! context can carry a path, so the link puts `<path>` for every path- or
 //! file-shaped word and for the home and working directories; the file keeps
 //! the original for the user to review.
@@ -338,7 +338,7 @@ pub fn report(info: &std::panic::PanicHookInfo<'_>) {
     match write_report(&snapshot) {
         Some(path) => eprintln!(
             "\nspyc crashed. A report is in {}\n\
-             It names none of your files or what was on screen; read it before you share it.",
+             The link names none of your files; the report may, so read it before you share it.",
             path.display()
         ),
         None => eprintln!("\nspyc crashed, and couldn't write a report to its state directory."),
@@ -475,6 +475,23 @@ mod tests {
             }
             assert!(message.len() <= 2, "{len}: {message:?}");
         }
+    }
+
+    /// What spyc prints after a crash tells the link, which names none of the
+    /// user's files, from the report file, which keeps the panic's message
+    /// as it was and so may name them (the test above holds the file to it).
+    #[test]
+    fn the_crash_message_tells_the_link_from_the_file() {
+        let printed = crate::guard_support::production_half(include_str!("crash_report.rs"));
+        let claim = format!("It names none of your {}", "files");
+        assert!(
+            !printed.contains(&claim),
+            "the message says the report names none of the user's files"
+        );
+        assert!(
+            printed.contains("The link names none of your files"),
+            "the message doesn't say what the link leaves out"
+        );
     }
 
     /// However long a terminal's variables, the link is made, and fits.
