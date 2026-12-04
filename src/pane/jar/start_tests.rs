@@ -261,15 +261,20 @@ mod checks {
         const METHODS: [&str; 3] = ["output", "wait_with_output", "openpty"];
         struct Makers {
             names: std::collections::BTreeSet<String>,
+            /// What a bare call of a `pair` is named: `pair` itself, and
+            /// each name a `use` gives one.
+            pairs: std::collections::BTreeSet<String>,
             found: usize,
         }
         impl Makers {
             fn named(&self, segments: &[String]) -> bool {
                 match segments {
                     [.., last] if self.names.contains(last) => true,
-                    [.., ty, last] => {
-                        last == "pair" && matches!(ty.as_str(), "UnixStream" | "UnixDatagram")
-                    }
+                    [one] => self.pairs.contains(one),
+                    // A socketpair at each call: `UnixStream::pair`, the jar's
+                    // own by any path or alias, and any `pair` the guard can't
+                    // place, which fails it closed.
+                    [.., ty, last] => last == "pair" && !ty.is_empty(),
                     _ => false,
                 }
             }
@@ -288,6 +293,9 @@ mod checks {
             fn visit_use_rename(&mut self, rename: &'a syn::UseRename) {
                 if self.names.contains(&rename.ident.to_string()) {
                     self.names.insert(rename.rename.to_string());
+                }
+                if rename.ident == "pair" {
+                    self.pairs.insert(rename.rename.to_string());
                 }
             }
             fn visit_path(&mut self, path: &'a syn::Path) {
@@ -335,9 +343,17 @@ mod checks {
                                     Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
                                         && (name != "output" || g.stream().is_empty())
                                 );
-                                if makers.named(&[before, name.clone()])
-                                    || (dot && called && METHODS.contains(&name.as_str()))
-                                {
+                                // A bare name is a path only when it isn't a
+                                // method's and is called.
+                                let path = if before.is_empty() {
+                                    makers.names.contains(&name)
+                                        || (!dot
+                                            && called
+                                            && makers.named(std::slice::from_ref(&name)))
+                                } else {
+                                    makers.named(&[before, name.clone()])
+                                };
+                                if path || (dot && called && METHODS.contains(&name.as_str())) {
                                     makers.found += 1;
                                 }
                                 (before, dot) = (name, false);
@@ -365,6 +381,7 @@ mod checks {
         }
         let mut makers = Makers {
             names: NAMES.iter().map(ToString::to_string).collect(),
+            pairs: std::iter::once("pair".to_string()).collect(),
             found: 0,
         };
         // Renamed imports first, then the calls they make.
@@ -378,7 +395,7 @@ mod checks {
     /// reads one from spyc: spyc spawns from many threads, so a child another
     /// thread starts as the pipe is made can keep its writer, and the reader waits
     /// as long as that child lives. No production code makes such a pipe. Found
-    /// by `rg -n 'piped|pipe(2|_with)?\(|socketpair|openpty|::pair\(|\.output\(\)|wait_with_output' src crates`,
+    /// by `rg -n 'piped|pipe(2|_with)?\(|socketpair|openpty|pair\(|\.output\(\)|wait_with_output' src crates`,
     /// production halves only; [`pipe_makers`] says what counts. Fails closed:
     /// it must find the code it scans, and each exception must still be there.
     #[test]
@@ -412,15 +429,16 @@ mod checks {
             ),
             (
                 "crates/spyc-jar/src/upgrade.rs",
-                2,
+                4,
                 "the jar's handover, slice C's: the blob's pipe, its helper and its one \
-                 call (made, then marked close-on-exec: the same race, filed as #1334)",
+                 call (made, then marked close-on-exec: the same race, filed as #1334), \
+                 and `jar::pair` to the new image and to the holder",
             ),
             (
                 "crates/spyc-jar/src/validation.rs",
-                2,
+                3,
                 "the jar's validation of a new binary, slice C's: the validator's two \
-                 pipes, stdout and stderr",
+                 pipes, stdout and stderr, and `jar::pair` to it",
             ),
             (
                 "crates/spyc-jar/src/jar/accept.rs",
@@ -521,6 +539,37 @@ mod checks {
             ("fn f() { let pipe = 1; let _ = pipe + w.output(x); }", 0),
         ] {
             assert_eq!(pipe_makers(src, Path::new("t.rs")), n, "{src}");
+        }
+    }
+
+    /// `jar::pair` makes a socketpair at each call, so each call counts,
+    /// however it is named (#1378), as well as the `UnixStream::pair` inside it:
+    /// from inside the jar's own modules too, and through an alias of its
+    /// module. A call of a `pair` the guard can't place counts as one.
+    #[test]
+    fn every_call_of_the_jars_socketpair_is_counted() {
+        for (src, n) in [
+            ("fn f() { let _ = crate::jar::pair(); }", 1),
+            ("fn f() { let _ = super::super::jar::pair(); }", 1),
+            ("use crate::jar::pair; fn f() { let _ = pair(); }", 1),
+            (
+                "use crate::jar::pair as socketpair; fn f() { let _ = socketpair(); }",
+                1,
+            ),
+            ("use crate::jar::{self}; fn f() { let _ = jar::pair(); }", 1),
+            ("fn f() { drop(vec![crate::jar::pair()]); }", 1),
+            ("fn f() { let _ = super::pair(); }", 1),
+            ("fn f() { let _ = accept::pair(); }", 1),
+            ("fn f() { let _ = pair(); }", 1),
+            ("use super::accept::pair; fn f() { let _ = pair(); }", 1),
+            ("use super::accept::pair as sp; fn f() { let _ = sp(); }", 1),
+            ("use crate::jar as j; fn f() { let _ = j::pair(); }", 1),
+            ("fn f() { drop(vec![pair(), j::pair()]); }", 2),
+            ("fn f() { let _ = other::pair(); }", 1),
+            ("fn f() { let _ = p.pair(); }", 0),
+        ] {
+            let path = Path::new("crates/spyc-jar/src/jar/conn.rs");
+            assert_eq!(pipe_makers(src, path), n, "{src}");
         }
     }
 }
