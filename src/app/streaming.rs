@@ -431,10 +431,14 @@ impl App {
                     // activity dot tracks live output, not just unseen output.
                     entry.info.last_output_at = Some(now);
                     // What the program said about itself in that output (#927).
-                    for event in entry.pane.take_program_events() {
-                        entry.info.program.apply(&event);
+                    let events = entry.pane.take_program_events();
+                    for event in &events {
+                        entry.info.program.apply(event);
                     }
                     if crate::shell::command_is_shell(&entry.info.command) {
+                        if !events.is_empty() {
+                            super::shell_agents::note_report(&mut entry.info, &entry.pane);
+                        }
                         super::shell_agents::schedule_look(&mut entry.info, now);
                     }
                     // P1-2 scrape fallback: mark dirty so `settle_scrape_quiet`
