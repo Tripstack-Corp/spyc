@@ -19,7 +19,15 @@
 //! [`START_SLACK_SECS`]; a boot time that can't be read passes the boot
 //! check, and the start check still applies ([`left_by`]). A later group of the same boot whose leader reused the
 //! program's pid still counts, so a restart can refuse when nothing of the
-//! program is left.
+//! program is left. A program that runs as saved is of this boot, so passes
+//! the boot check whatever a clock step did to the boot time.
+//!
+//! [`start_of`] reads a start that no clock step moves: macOS keeps the time
+//! a process forked, and Linux counts ticks after boot from the boot's start
+//! as `boot.rs` keeps it (#1697).
+
+#[cfg(any(target_os = "linux", test))]
+mod boot;
 
 /// One process in a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,11 +241,23 @@ fn read_start(pid: u32) -> Result<u64, i32> {
     // The 22nd field, `starttime`: clock ticks after boot.
     let ticks: u64 = fields.nth(18).and_then(|t| t.parse().ok()).ok_or(0)?;
     let per_second = rustix::param::clock_ticks_per_second();
-    Ok(boot_time() + ticks.checked_div(per_second).ok_or(0)?)
+    // SPYC-TRAP(start-counts-from-a-kept-boot): counted from the boot's kept
+    // start, never `btime` read now, which a clock step moves (#1697).
+    let boot = boot::epoch().ok_or(0)?;
+    Ok(boot + ticks.checked_div(per_second).ok_or(0)?)
 }
 
-/// When the machine booted, in seconds since the epoch, as `sysinfo` reads
-/// it; a test's [`CLOCK_STEP`] moves it.
+/// When the machine booted, in seconds since the epoch, 0 when unread: on
+/// Linux the boot's kept start, which a clock step doesn't move.
+#[cfg(target_os = "linux")]
+fn boot_time() -> u64 {
+    boot::epoch().unwrap_or(0)
+}
+
+/// When the machine booted, in seconds since the epoch, 0 when unread: macOS's
+/// `kern.boottime`, which a clock step moves by the step; a test's
+/// [`CLOCK_STEP`] moves it.
+#[cfg(not(target_os = "linux"))]
 fn boot_time() -> u64 {
     let boot = sysinfo_crate::System::boot_time();
     #[cfg(test)]
@@ -269,7 +289,8 @@ fn start_secs(process: &sysinfo_crate::Process) -> Option<u64> {
 }
 
 /// How far a running process's start time may drift from the one saved for
-/// it. Linux derives it from the boot time, which a clock step moves.
+/// it: one saved by an older spyc, which counted from Linux's boot time as it
+/// read then, and the clock's slewing moves that by a second now and then.
 pub const START_SLACK_SECS: u64 = 2;
 
 /// What became of a process saved as a pid and its start time.
@@ -445,7 +466,13 @@ pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
     if judged.is_some_and(|j| !matches!(j, Saved::Ours | Saved::Unconfirmed)) {
         return Vec::new();
     }
-    let boot = boot_time();
+    // A program that runs as saved is of this boot, whatever the boot time
+    // reads after a clock step.
+    let boot = if judged == Some(Saved::Ours) {
+        0
+    } else {
+        boot_time()
+    };
     let mut left: Vec<u32> = group_pids(pid)
         .into_iter()
         .chain(session_pids(pid))

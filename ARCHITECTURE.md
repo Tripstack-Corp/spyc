@@ -2540,6 +2540,21 @@ which still belong to its live agents. "Running" means the recorded pid is
 alive with the recorded start time: a crashed spyc's pid soon belongs to
 another process, and a pid alone would mark its manifest running forever.
 
+<!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
+That start time is compared with one saved hours or a reboot earlier, so it
+must read the same for as long as its process runs (#1697). macOS keeps the
+time a process forked. Linux gives only clock ticks after boot, and its boot
+time (`/proc/stat`'s `btime`) is the wall clock less the time since boot,
+so a step of the clock (NTP correcting a VM its host paused, a clock set by
+hand) moved every start counted from it: a live jar read as gone, and a
+restart could start its program beside it. A suspend moves neither, as both
+clocks count it. So `src/proc_group/boot.rs` keeps the first `btime` read in
+a boot in `<state>/boot/<boot_id>`, made by a link no later spyc replaces,
+and every start counts from it. A saved start still means seconds since the
+epoch, so no saved file changed form. macOS's boot time (`kern.boottime`)
+does move with a step, so `left_of`'s boot check passes a program that
+still runs as saved.
+
 <!-- SPYC-TRAP: restore-skips-held-conversations -->
 ### A restore never resumes into a conversation another spyc runs
 
