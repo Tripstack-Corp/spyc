@@ -159,8 +159,8 @@ projects are open, their chips take the project's place) and persist across
   focused column's worktree/repo root, `gw`'s target) or `"browse_dir"`
   (open in the current listing dir, "open here").
 - **Session names** are generated at session creation from ~30
-  spices, joined pairwise: `CUMIN_SAFFRON`, `HARISSA_SUMAC`, etc.
-  Shown as the primary column in the `-r` session picker so you can
+  spices, joined pairwise: `CUMIN_SAFFRON`, `HARISSA_SUMAC`, etc.,
+  never one a running session already goes by. Shown as the primary column in the `-r` session picker so you can
   pick by memory instead of by timestamp.
 
 ## Session management
