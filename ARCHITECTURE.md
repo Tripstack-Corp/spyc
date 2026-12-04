@@ -2551,9 +2551,21 @@ restart could start its program beside it. A suspend moves neither, as both
 clocks count it. So `src/proc_group/boot.rs` keeps the first `btime` read in
 a boot in `<state>/boot/<boot_id>`, made by a link no later spyc replaces,
 and every start counts from it. A saved start still means seconds since the
-epoch, so no saved file changed form. macOS's boot time (`kern.boottime`)
-does move with a step, so `left_of`'s boot check passes a program that
-still runs as saved.
+epoch, so no saved file changed form. Where no start can be kept (no state
+directory, one that can't be written, a kept file that can't be read, which
+is never replaced) every start reads as unreadable: a live process of the
+user's is held, never started beside, and one gone still reads as gone. A
+start counted from `btime` read now there would agree with no other spyc's
+after a step. Making a boot's file removes only boots whose start is
+earlier, so machines sharing a home keep theirs. macOS's boot time
+(`kern.boottime`) does move with a step, so `left_of`'s boot check passes a
+program that still runs as saved. Two gaps remain. On macOS, a step forward
+past a program's start, once the program has gone, reads as a boot after
+it, and `left_of` then counts nothing it left; reading
+`kern.bootsessionuuid` would close it, at the cost of an `unsafe` sysctl.
+And `spyc attach`'s `replaced_since` compares a start with a file's
+modification time, which after a step count from different clocks, so it
+can ask an older spyc for an upgrade that wasn't due.
 
 <!-- SPYC-TRAP: restore-skips-held-conversations -->
 ### A restore never resumes into a conversation another spyc runs

@@ -24,7 +24,9 @@
 //!
 //! [`start_of`] reads a start that no clock step moves: macOS keeps the time
 //! a process forked, and Linux counts ticks after boot from the boot's start
-//! as `boot.rs` keeps it (#1697).
+//! as `boot.rs` keeps it (#1697), reading none where none can be kept. What
+//! a step still moves (macOS's boot time, a start beside a file's time) is
+//! in `boot.rs`.
 
 #[cfg(any(target_os = "linux", test))]
 mod boot;
@@ -353,10 +355,15 @@ pub const fn judge(signalable: Signalable, start: Start, started: u64) -> Saved 
     }
 }
 
-/// When this process started, read once.
+/// When this process started, read once it reads: a read that fails is
+/// tried again at the next ask, never held as none.
 pub fn own_start_secs() -> Option<u64> {
-    static OWN: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *OWN.get_or_init(|| started_epoch_secs(std::process::id()))
+    static OWN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    if let Some(secs) = OWN.get() {
+        return Some(*secs);
+    }
+    let secs = started_epoch_secs(std::process::id())?;
+    Some(*OWN.get_or_init(|| secs))
 }
 
 /// Whether `pid` is still a process.
