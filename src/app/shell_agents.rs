@@ -30,6 +30,24 @@ pub(super) fn schedule_look(info: &mut TabInfo, now: Instant) {
     }
 }
 
+/// A program report in a shell tab's output: with a job in front as it
+/// lands, the report is the job's, so the shell back in front ends it though
+/// no look caught the job running, as when a quick `^C` beats the first one.
+///
+/// A report that lands with the shell in front is left alone. It may be a
+/// job's that ended before spyc read it, but it may as well be a running
+/// background job's, or the shell's own (a tab running `sh build.sh` is a
+/// shell tab, and its script reports as the shell): the output doesn't say
+/// which process wrote it, and the tab's session looks the same for an
+/// ended job and for a script, so dropping it would end reports that still
+/// hold. Such a report stays until the program reports again, or a job the
+/// shell runs later ends (#1729).
+pub(super) fn note_report(info: &mut TabInfo, pane: &crate::pane::Pane) {
+    if job_in_front(pane) {
+        info.fg_job = true;
+    }
+}
+
 /// What the tab's pty foreground holds, and whether `running`'s process still
 /// exists. The shell is its own group's leader, so a foreground group other
 /// than the shell's pid is a job it is running.
