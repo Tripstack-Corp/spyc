@@ -401,6 +401,9 @@ pub struct ViewState {
     /// When a focus-switch chord just completed: (when, completing key) —
     /// the next dispatch drops a Press/Repeat of that key within ~60 ms.
     pub(super) focus_chord_completed: Option<(std::time::Instant, KeyCode)>,
+    /// Keys whose press spyc took (a chord's keys, a binding's), not yet let
+    /// go: their releases are spyc's too, never a program's.
+    pub(super) keys_spyc_took: Vec<KeyCode>,
     /// Activity monitor (`A`): the overlay visibility toggle. The counters
     /// themselves live in [`activity::ActivityMonitor`] (`self.view.activity`).
     pub(super) show_activity: bool,
@@ -620,6 +623,7 @@ impl ViewState {
             // Set from the `App::new` arg in bootstrap; the test harness never
             // writes client configs, so the default is fine there.
             focus_chord_completed: None,
+            keys_spyc_took: Vec::new(),
             show_activity: false,
             activity_style: activity::HudStyle::default(),
             activity: activity::ActivityMonitor::new(std::time::Instant::now()),

@@ -290,7 +290,7 @@ impl App {
         if let Some(effects) = self.view_key(key) {
             return Ok(effects);
         }
-        let outcome = self.state.feed_resolver(key);
+        let outcome = self.feed_resolver_noting(key);
         if crate::key_trace::is_enabled() {
             crate::key_trace::log(&format!("  resolver -> {outcome:?}"));
         }
