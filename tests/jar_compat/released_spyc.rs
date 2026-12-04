@@ -8,7 +8,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use spyc_jar::proto::{self, Msg, Role, reason};
@@ -381,20 +381,23 @@ fn this_spyc_with_a_jarred_tab(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i32,
 
 /// `spyc -r` from `binary`, Enter typed until the restore takes the jar at
 /// `socket` back: a startup probe still waiting on its answer may take a
-/// key typed meanwhile, so Enter goes again every 2 s.
+/// key typed meanwhile, so Enter goes again every [`RETYPE`] looks.
 fn restore_into(binary: &Path, dirs: &Dirs, socket: &Path, left: &mut Leftovers) -> Spyc {
     let second = Spyc::start(binary, dirs, &["-r"]);
     left.0.push(second.pid());
-    let mut typed: Option<Instant> = None;
+    let mut looks = 0;
     second.eventually("the restored spyc owns the jar", || {
-        if typed.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+        if looks % RETYPE == 0 {
             second.type_keys(b"\r");
-            typed = Some(Instant::now());
         }
+        looks += 1;
         described(socket, "owner_pid") == Some(second.pid().to_string())
     });
     second
 }
+
+/// How many looks of [`POLL`] apart Enter is typed again: about 2 s.
+const RETYPE: u32 = 40;
 
 /// The version a released spyc speaks: its jar's, which ships beside it and
 /// welcomes a later client at its own.
@@ -440,9 +443,12 @@ fn serves(socket: &Path, version: u16) -> bool {
 }
 
 /// A released spyc's `spyc -r` after this build's spyc was killed: this
-/// build's jar welcomes it at its version and it takes the tab back, or
-/// refuses it with reason 3 and the tab is left detached. Either way the
-/// tab's program runs on, never started a second time.
+/// build's jar welcomes it at its version, and it takes the tab back, the
+/// tab's program running on, never started a second time. A jar refuses
+/// with reason 3 only a hello at a version it no longer serves, which no
+/// jar does yet for any released spyc's: should this build's jar ever, the
+/// test fails here, naming the rule's other half, whose evidence (the tab
+/// left detached, nothing started) it must then be taught.
 #[test]
 fn a_released_spyc_takes_back_a_tab_this_builds_jar_holds() {
     let dirs = Dirs::running("printf ready-mark; exec cat");
@@ -451,28 +457,21 @@ fn a_released_spyc_takes_back_a_tab_this_builds_jar_holds() {
     first.crash();
     assert!(alive(program), "the program died with spyc");
 
-    if serves(&socket, released_version()) {
-        let second = restore_into(&released_spyc(), &dirs, &socket, &mut left);
-        second.eventually("the restored tab shows the program's output", || {
-            second.shows("ready-mark")
-        });
-    } else {
-        let second = Spyc::start(&released_spyc(), &dirs, &["-r"]);
-        left.0.push(second.pid());
-        let mut typed: Option<Instant> = None;
-        second.eventually("the tab left detached, its jar refusing", || {
-            if typed.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
-                second.type_keys(b"\r");
-                typed = Some(Instant::now());
-            }
-            second.shows("refused")
-        });
-        assert_ne!(
-            described(&socket, "owner_pid"),
-            Some(second.pid().to_string()),
-            "a spyc the jar refused owns it"
-        );
-    }
+    let version = released_version();
+    assert!(
+        serves(&socket, version),
+        "this build's jar refuses a released spyc's version {version} (reason 3): rule 2's \
+         refused half, the tab left detached with nothing started, needs its test"
+    );
+    let second = restore_into(&released_spyc(), &dirs, &socket, &mut left);
+    second.eventually("the restored tab shows the program's output", || {
+        second.shows("ready-mark")
+    });
+    assert_eq!(
+        described(&socket, "program_pid"),
+        Some(program.to_string()),
+        "the jar runs another program"
+    );
     assert!(alive(program), "the tab's program was ended");
     assert_eq!(
         dirs.started(),

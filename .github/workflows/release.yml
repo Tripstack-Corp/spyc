@@ -202,17 +202,19 @@ jobs:
           gh workflow run apt.yml      -f tag="${GITHUB_REF_NAME}"
       - name: Prune old RC pre-releases (keep newest 3)
         # RC pre-releases each carry ~38 MB of assets and pile up on the tags
-        # page. Keep only the 3 most recent `*-rc*` pre-releases; delete older
+        # page. Of the rcs before 3.0, keep only the 3 most recent; delete older
         # ones together with their git tags (`--cleanup-tag`), which also removes
-        # their assets. Stable releases (isPrerelease=false) and non-rc tags are
-        # never selected — final `vX.Y.Z` releases and `v1.50.0` are untouched.
-        # Runs last, so the tag just published is always among the kept 3.
+        # their assets. Every rc from 3.0.0-rc.1 on is kept: its spyc and
+        # spyc-jar are test fixtures (`scripts/jar_fixtures.py`), which fail CI
+        # once their release is gone. Stable releases (isPrerelease=false) and
+        # non-rc tags are never selected — final `vX.Y.Z` releases and `v1.50.0`
+        # are untouched.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mapfile -t old < <(gh release list --limit 100 \
             --json tagName,isPrerelease,createdAt \
-            --jq 'map(select(.isPrerelease and (.tagName|test("-rc"))))
+            --jq 'map(select(.isPrerelease and (.tagName|test("-rc")) and (.tagName|test("^v[0-2]\\."))))
                   | sort_by(.createdAt) | reverse | .[3:] | .[].tagName')
           for tag in "${old[@]}"; do
             echo "pruning old RC release + tag: $tag"

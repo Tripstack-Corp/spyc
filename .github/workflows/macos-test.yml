@@ -25,7 +25,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "tests/jar_*.rs"
-      - "tests/jar_process/**"
+      - "tests/jar_*/**"
       - "tests/session_jar.rs"
       - "tests/handover_faults.rs"
       - .github/workflows/macos-test.yml

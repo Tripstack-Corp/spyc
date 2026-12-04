@@ -75,6 +75,75 @@ class JarFixtures(unittest.TestCase):
                 self.assertIn(f"# {binary}", path.read_text())
                 self.assertTrue(path.stat().st_mode & 0o100, f"{binary} is executable")
 
+    def test_a_tarball_without_both_binaries_fails(self):
+        def download(cmd, check):
+            d = Path(cmd[cmd.index("--dir") + 1])
+            with tarfile.open(d / cmd[cmd.index("--pattern") + 1], "w:gz") as t:
+                info = tarfile.TarInfo("spyc")
+                info.size = 0
+                t.addfile(info, io.BytesIO(b""))
+        with tempfile.TemporaryDirectory() as cache, \
+                mock.patch.object(jar_fixtures.subprocess, "run", side_effect=download), \
+                mock.patch.object(jar_fixtures.platform, "system", return_value="Darwin"), \
+                mock.patch.object(jar_fixtures.platform, "machine", return_value="arm64"):
+            with self.assertRaises(SystemExit) as raised:
+                jar_fixtures.fetch("v3.0.0", Path(cache))
+            self.assertIn("spyc-jar", str(raised.exception))
+
+    def test_a_tag_still_publishing_waits_and_one_not_is_lost(self):
+        self.assertTrue(jar_fixtures.publishing([{"status": "in_progress"}, {"status": "completed"}]))
+        self.assertTrue(jar_fixtures.publishing([{"status": "queued"}]))
+        self.assertFalse(jar_fixtures.publishing([{"status": "completed", "conclusion": "success"}]))
+        self.assertFalse(jar_fixtures.publishing([]))
+
+    def run_main(self, releases, tags, runs=(), codes=()):
+        """`main()` against a GitHub of `releases` and `tags`, every release
+        tag's runs `runs`, each `compat` run answering the next of `codes`:
+        its result, and what `compat` was asked."""
+        asked = []
+        answers = iter(codes)
+
+        def compat(env, label):
+            asked.append((label, env.get(jar_fixtures.ENV), env.get(jar_fixtures.SPYC_ENV)))
+            return next(answers, 0)
+
+        def fetch(tag, cache):
+            return {"spyc": cache / tag / "spyc", "spyc-jar": cache / tag / "spyc-jar"}
+
+        with tempfile.NamedTemporaryFile() as differ, \
+                mock.patch.object(jar_fixtures, "gh_json", return_value=releases), \
+                mock.patch.object(jar_fixtures, "remote_tags", return_value=tags), \
+                mock.patch.object(jar_fixtures, "release_runs", return_value=list(runs)), \
+                mock.patch.object(jar_fixtures, "fetch", side_effect=fetch), \
+                mock.patch.object(jar_fixtures, "compat", side_effect=compat), \
+                mock.patch.object(jar_fixtures.sys, "argv",
+                                  ["jar_fixtures.py", "--cache", "/c", "--differ", differ.name]):
+            return jar_fixtures.main(), asked
+
+    def test_with_no_release_this_builds_own_binaries_are_driven(self):
+        code, asked = self.run_main([release("v2.4.0")], ["v2.4.0"])
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, [("this build", None, None)])
+
+    def test_each_release_is_driven_and_the_first_failure_ends_the_run(self):
+        releases = [release("v3.0.0-rc.1", pre=True), release("v3.0.0"), release("v3.1.0")]
+        code, asked = self.run_main(releases, ["v3.0.0-rc.1", "v3.0.0", "v3.1.0"], codes=(0, 3))
+        self.assertEqual(code, 3)
+        self.assertEqual([a[1] for a in asked], ["/c/v3.0.0-rc.1/spyc-jar", "/c/v3.0.0/spyc-jar"])
+        self.assertEqual(asked[0][2], "/c/v3.0.0-rc.1/spyc")
+
+    def test_a_release_tag_with_no_release_fails_the_run(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.run_main([release("v3.0.0")], ["v3.0.0-rc.1", "v3.0.0"],
+                          runs=[{"status": "completed", "conclusion": "success"}])
+        self.assertIn("v3.0.0-rc.1", str(raised.exception))
+
+    def test_a_tag_release_yml_still_publishes_is_not_lost(self):
+        code, asked = self.run_main([release("v3.0.0-rc.1", pre=True)], ["v3.0.0-rc.1", "v3.0.0-rc.2"],
+                                    runs=[{"status": "in_progress"}])
+        self.assertEqual(code, 0)
+        self.assertEqual([a[1] for a in asked], ["/c/v3.0.0-rc.1/spyc-jar"])
+
     def test_the_binaries_are_handed_over_by_the_names_the_test_reads(self):
         test = (ROOT / "tests/jar_compat.rs").read_text(encoding="utf-8")
         self.assertIn(f'const OLD_BIN: &str = "{jar_fixtures.ENV}";', test)

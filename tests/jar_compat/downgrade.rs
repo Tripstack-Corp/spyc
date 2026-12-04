@@ -72,6 +72,9 @@ fn end(jar: &mut OldJar, owner: &mut Owner) {
 
 /// A blob of a version the released jar reads: this build's jar upgrades
 /// into it, the same process with the same program, which goes on answering.
+/// Every release from 3.0.0-rc.1 reads version 1, and a binary reads every
+/// version a released jar writes; once this build writes a later one, a
+/// release may refuse it with reason 6 instead, and the jar runs on.
 #[test]
 fn a_released_jar_as_the_upgrade_target_takes_a_blob_it_reads() {
     let (released, _) = released_jar();
@@ -82,14 +85,22 @@ fn a_released_jar_as_the_upgrade_target_takes_a_blob_it_reads() {
     echoes(&mut owner, "one");
     let (pid, program) = (field(&jar, "pid"), field(&jar, "program_pid"));
     let target = jar.copy_of(&released);
-    if let Err((reason, why)) = upgrade_into(&mut owner, &target) {
-        panic!("the released jar refused this build's blob ({reason}): {why}");
-    }
+    let taken = match upgrade_into(&mut owner, &target) {
+        Ok(_) => true,
+        Err((reason::UPGRADE_REJECTED, _)) if spyc_jar::handover::VERSION > 1 => false,
+        Err((reason, why)) => {
+            panic!("the released jar refused this build's blob ({reason}): {why}")
+        }
+    };
     echoes(&mut owner, "two");
     assert_eq!(field(&jar, "pid"), pid, "the same jar");
     assert_eq!(field(&jar, "program_pid"), program, "the same program");
     assert!(
-        runs(&jar, &target),
+        taken || !runs(&jar, &target),
+        "a jar that refused the upgrade runs the released image"
+    );
+    assert!(
+        !taken || runs(&jar, &target),
         "the jar runs the released image, {}, not {:?}",
         target.display(),
         field(&jar, "jar")
