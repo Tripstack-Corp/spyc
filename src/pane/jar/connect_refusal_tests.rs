@@ -103,7 +103,7 @@ mod checks {
                     if !name.ends_with("tests") && name != "tests" {
                         dirs.push(path);
                     }
-                } else if name.ends_with(".rs")
+                } else if path.extension().is_some_and(|x| x == "rs")
                     && !name.ends_with("tests.rs")
                     && !["fake.rs", "test_dir.rs"].contains(&name)
                 {
