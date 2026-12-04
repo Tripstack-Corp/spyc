@@ -1492,13 +1492,28 @@ setting alike: nothing decides what a build does by its version
   at `upgrading` under the lock they wait on.
   `every_wake_in_the_jar_takes_its_waiters_lock` keeps a bare notify out.
 <!-- SPYC-TRAP: jar-program-ttou-default -->
-- **A jarred program starts with `SIGTTOU` at its default** (review
-  finding B6). spyc ignores `SIGTTOU` (`src/terminal.rs`), and an ignored
-  signal stays ignored across `exec`, so every jarred program inherited it
-  for its life and a jarred shell's `stty tostop` did nothing. A signal
-  with a handler is reset to its default by `exec` instead, so
-  `spyc-jar pty-child` sets one through `signal-hook` (the jar forbids
-  `unsafe`) just before it `exec`s the program. The jar itself works in
+- **A jarred program starts with every signal at its default and its
+  signal mask empty** (review finding B6, issue #1696). spyc ignores
+  `SIGTTOU` (`src/terminal.rs`), a spyc under `nohup` ignores `SIGHUP`,
+  and an ignored signal stays ignored across `exec`, as a blocked one stays
+  blocked: a jarred shell's `stty tostop` did nothing, and closing a tab
+  couldn't hang its program up, which then lasted until the `SIGKILL`.
+  `spyc-jar pty-child` `exec`s the program at the defaults without
+  `unsafe`, which the jar forbids: on macOS through `posix_spawn` with
+  `POSIX_SPAWN_SETEXEC`, setting every signal's default and an empty mask,
+  and running a file `exec` refuses through `/bin/sh`, as `execvp` does;
+  on Linux each signal `/proc/self/status` lists as ignored gets a
+  `signal-hook` handler, which `exec` resets, and `pthread_sigmask`
+  empties the mask, which std's `exec` leaves as it was. That leaves, on
+  Linux, what `signal-hook` refuses (`SIGILL`, `SIGFPE`, `SIGSEGV`,
+  which a fault still meets at their defaults) and the C library's own
+  signals (32 and 33 under glibc, 32 to 34 under musl); `SIGKILL` and
+  `SIGSTOP` can't be ignored. A tab without a jar keeps a gap (#1612
+  removes it): portable-pty resets `SIGHUP`, `SIGINT`, `SIGQUIT`,
+  `SIGTERM`, `SIGCHLD` and `SIGALRM` and empties the mask, so `nohup`
+  isn't its case, but every jarless program runs with `SIGTTOU` ignored,
+  which spyc ignores itself, as in 2.4.0, and with any other signal spyc
+  inherited ignored outside those six. The jar itself works in
   `/`, keeping its starter's directory for the program alone, so a volume
   open in a column when a tab started can be ejected while its jar runs.
   `tests/jar_process/program_start.rs` covers both.

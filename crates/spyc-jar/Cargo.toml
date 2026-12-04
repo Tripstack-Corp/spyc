@@ -26,9 +26,6 @@ differ = []
 
 [dependencies]
 anyhow = "1"
-# A handler for SIGTTOU set without `unsafe`, so the program's `exec` resets
-# it to its default (review finding B6).
-signal-hook = "0.4"
 rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "event", "net", "stdio", "pipe"] }
 
 # A unix socket's peer (its user and pid), and another process's session:
@@ -37,6 +34,12 @@ rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "ev
 # gets only the descriptors it's handed (`src/spawn.rs`, #1614).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 nix = { version = "0.32", default-features = false, features = ["process", "signal", "socket", "user"] }
+
+# A handler for each signal the program would inherit ignored, set without
+# `unsafe`, so its `exec` resets them to their defaults (review finding B6,
+# #1696); macOS's `posix_spawn` does it there.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+signal-hook = "0.4"
 
 [lints.rust]
 # The jar holds a live PTY for a program spyc no longer owns; `#![forbid]` in
