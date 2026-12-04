@@ -694,7 +694,10 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
   environment, so the program, and whatever it starts, finds the jar without
   working the path out again.
 - **The upgrade's command lines,** since a version-1 jar runs a later
-  binary's. `BINARY` is a file in the jar's store: the binary `upgrade` named
+  binary's. A jar makes no judgment of newer or older: it upgrades to the
+  binary an `upgrade` names whenever that binary's validator accepts the
+  handover, and whether to ask is the asker's decision. `BINARY` is a file in
+  the jar's store: the binary `upgrade` named
   when that is already a store entry, or the jar's own copy of it (decision
   L), never a path the jar looks up again. A named file that isn't a regular
   file of at most 256 MiB is refused (reason 6), opened without blocking and
@@ -789,8 +792,9 @@ Each direction has one rule:
 - **An older spyc, a newer jar** (a downgrade). The jar welcomes the older
   version if it still speaks it, and otherwise refuses with reason 3; spyc
   then marks the tab detached and starts nothing. A jar can't be upgraded back
-  down: the older binary's validator refuses the newer blob (reason 6), and
-  the jar runs on.
+  down when the newer jar writes a blob version the older binary doesn't
+  read: the older binary's validator refuses it (reason 6), and the jar runs
+  on. Otherwise the older binary accepts it and the upgrade completes.
 - **Across an upgrade,** every connection keeps the version it was welcomed
   at: the new image speaks each the version it was welcomed with.
 
