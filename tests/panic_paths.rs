@@ -153,3 +153,23 @@ fn the_input_reader_panics_where_it_is_asked() {
     spyc.press_until_it_ends(b"j");
     spyc.wait_shown("the input reader panicked");
 }
+
+/// G8d: a panic in the input reader ends the TUI, and leaves a crash report
+/// as any panic that ends the TUI does.
+#[test]
+fn an_input_reader_panic_leaves_a_crash_report() {
+    let (_dir, root) = scratch();
+    let mut spyc = Spyc::start(&root, "tui.input");
+    spyc.press_until_it_ends(b"j");
+    let crash = root.join("state/spyc/crash");
+    let reports: Vec<String> = std::fs::read_dir(&crash).map_or_default(|d| {
+        d.map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect()
+    });
+    assert!(
+        reports.iter().any(|r| r.contains("a panic at tui.input")),
+        "no crash report in {}: {reports:?}; the terminal showed {:?}",
+        crash.display(),
+        spyc.text()
+    );
+}
