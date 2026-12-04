@@ -1125,4 +1125,9 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "spawn",
         "starts a tab's jar, which no handover does: it starts only the session's own (session::start_in, which tells)",
     ),
+    (
+        "src/pane/jar/ending.rs",
+        "clear_for_start",
+        "clears a tab's last jar's socket and token before that tab's jar starts, which no handover does: it starts only the session's own (session::start_in, which tells)",
+    ),
 ];
