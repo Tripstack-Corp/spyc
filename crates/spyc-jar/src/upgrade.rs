@@ -111,6 +111,7 @@ pub const PROOF: &str = "spyc-jar-handover-ok";
 /// fails. On success nothing is sent from here: the new image announces
 /// itself with `Upgraded` on every connection it carried.
 pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
+    let _ = RECORD_AT.set(shared.cfg.socket.clone());
     // A step an earlier upgrade gave up on (a copy or a start a file system
     // that hangs holds) still runs: no other starts beside it, so requests
     // asked again and again leave one thread behind at most (#1721).
@@ -182,6 +183,28 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
 struct Kept {
     named: String,
     copy: PathBuf,
+}
+
+/// The jar's socket, whose record (`record.rs`) says what an upgrade gave
+/// up waiting on: set as the first upgrade begins.
+static RECORD_AT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Write in the jar's record that an upgrade gave up waiting on `what`
+/// (`done` false), or that it has since finished (`done` true): a step a
+/// file system that hangs holds (the owner's ruling on a hung mount).
+fn note_waiting(what: &str, done: bool) {
+    if let Some(socket) = RECORD_AT.get() {
+        let line = if done {
+            format!(
+                "{what}, which an upgrade gave up waiting on, has finished; upgrades may run again"
+            )
+        } else {
+            format!(
+                "an upgrade gave up waiting on {what} (a file system that hangs?); it goes on on a thread of its own, and every upgrade is busy until it ends"
+            )
+        };
+        crate::record::note(socket, &line);
+    }
 }
 
 /// This jar's kept copy: one upgrade runs at a time, so one at most.
@@ -318,19 +341,26 @@ fn one_file_by(
             crate::pause::at("upgrade-copying");
             one_file(&named, &into, kept.as_deref())
         },
-        |late| {
-            if let Ok(image) = late
-                && image.copied
-            {
-                crate::store::remove_copy(&image.path);
+        {
+            let what = format!("the copy of {binary}");
+            move |late: Result<crate::store::OneFile, (u16, anyhow::Error)>| {
+                if let Ok(image) = late
+                    && image.copied
+                {
+                    crate::store::remove_copy(&image.path);
+                }
+                note_waiting(&what, true);
             }
         },
     );
     match copied {
         Ok(Some(done)) => done,
-        Ok(None) => Err(busy(anyhow!(
-            "{binary} wasn't copied within {FIRST_START:?}"
-        ))),
+        Ok(None) => {
+            note_waiting(&format!("the copy of {binary}"), false);
+            Err(busy(anyhow!(
+                "{binary} wasn't copied within {FIRST_START:?}"
+            )))
+        }
         Err(e) => Err(busy(anyhow!("no thread to copy {binary}: {e}"))),
     }
 }
@@ -848,18 +878,28 @@ pub(crate) fn start_by(
                 .stderr(errors)
                 .spawn()
         },
-        |late| {
-            if let Ok(child) = late {
-                end_group(child);
+        {
+            let what = format!("the start of {} {subcommand}", binary.display());
+            move |late| {
+                if let Ok(child) = late {
+                    end_group(child);
+                }
+                note_waiting(&what, true);
             }
         },
     );
     match started {
         Ok(Some(spawned)) => Ok(spawned),
-        Ok(None) => Err((
-            reason::UPGRADE_BUSY,
-            anyhow!("{} {subcommand} didn't start in time", binary.display()),
-        )),
+        Ok(None) => {
+            note_waiting(
+                &format!("the start of {} {subcommand}", binary.display()),
+                false,
+            );
+            Err((
+                reason::UPGRADE_BUSY,
+                anyhow!("{} {subcommand} didn't start in time", binary.display()),
+            ))
+        }
         Err(e) => Err((
             reason::UPGRADE_BUSY,
             anyhow!("no thread to start {} {subcommand}: {e}", binary.display()),

@@ -330,21 +330,18 @@ fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
 /// The copy of the new binary into the jar's store, or beside its socket,
 /// shares the first validation's deadline.
 #[test]
-#[ignore = "red until the hung-mount ruling: the record doesn't say what an upgrade waits on"]
 fn a_copy_that_never_finishes_is_busy() {
     a_step_that_never_finishes_is_busy("upgrade-copying", "a copy that never finishes");
 }
 
 /// The validator's start is inside its validation's deadline.
 #[test]
-#[ignore = "red until the hung-mount ruling: the record doesn't say what an upgrade waits on"]
 fn a_validator_that_never_starts_is_busy() {
     a_step_that_never_finishes_is_busy("validator-starting", "a validator that never starts");
 }
 
 /// The holder's start is inside its deadline to answer.
 #[test]
-#[ignore = "red until the hung-mount ruling: the record doesn't say what an upgrade waits on"]
 fn a_holder_that_never_starts_is_busy() {
     a_step_that_never_finishes_is_busy("holder-starting", "a holder that never starts");
 }
