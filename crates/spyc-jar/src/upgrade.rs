@@ -98,6 +98,12 @@ pub(crate) const PARK_DEADLINE: Duration = Duration::from_secs(3);
 /// costs nothing but the wait: a long backstop, for a cold binary on a
 /// loaded machine.
 pub(crate) const FIRST_VALIDATION: Duration = Duration::from_secs(30);
+/// How long a new binary's copy and its first start may take together,
+/// while the program is served: a new file's first `exec` is the slow one
+/// (macOS checks it before it first runs), and a copy or start that a hung
+/// file system holds is busy by then (#1721). The first validation's own
+/// deadline runs from the start.
+pub(crate) const FIRST_START: Duration = Duration::from_secs(30);
 /// The second runs parked, on a binary whose first run is paid: short.
 pub(crate) const PARKED_VALIDATION: Duration = Duration::from_secs(5);
 // A first run slower than a parked validation may be is still paid while the
@@ -182,9 +188,12 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str) {
                 anyhow!("the program hasn't started: the jar waits for its first owner"),
             )
         } else {
-            match one_file(shared, binary) {
+            // The copy and the first start share one deadline, paid while
+            // the program is still served.
+            let started_by = Instant::now() + FIRST_START;
+            match one_file_by(shared, binary, started_by) {
                 Ok(image) => {
-                    let failed = run(shared, &image.path);
+                    let failed = run(shared, &image.path, started_by);
                     // Review finding A3: a copy made for an upgrade that
                     // didn't happen goes; a store entry stays.
                     if image.copied {
@@ -222,8 +231,44 @@ pub(crate) fn copies_dir(shared: &Shared) -> PathBuf {
         .join(crate::store::COPIES)
 }
 
-/// The one file an upgrade to `binary` runs (decision L, part 1).
-fn one_file(shared: &Shared, binary: &str) -> Result<crate::store::OneFile, (u16, anyhow::Error)> {
+/// [`one_file`], by `until`: a copy from a file system that hangs is busy
+/// then (#1721), and removed if it ever finishes.
+fn one_file_by(
+    shared: &Shared,
+    binary: &str,
+    until: Instant,
+) -> Result<crate::store::OneFile, (u16, anyhow::Error)> {
+    let busy = |e: anyhow::Error| (reason::UPGRADE_BUSY, e);
+    let (named, into) = (binary.to_string(), copies_dir(shared));
+    let copied = crate::threads::within(
+        "jar-copy",
+        until,
+        move || {
+            // A debug build's copy may be held here, as a hung file system
+            // would hold it.
+            crate::pause::at("upgrade-copying");
+            one_file(&named, &into)
+        },
+        |late| {
+            if let Ok(image) = late
+                && image.copied
+            {
+                crate::store::remove_copy(&image.path);
+            }
+        },
+    );
+    match copied {
+        Ok(Some(done)) => done,
+        Ok(None) => Err(busy(anyhow!(
+            "{binary} wasn't copied within {FIRST_START:?}"
+        ))),
+        Err(e) => Err(busy(anyhow!("no thread to copy {binary}: {e}"))),
+    }
+}
+
+/// The one file an upgrade to `binary` runs (decision L, part 1), copied
+/// into `copies` for a jar with no store.
+fn one_file(binary: &str, copies: &Path) -> Result<crate::store::OneFile, (u16, anyhow::Error)> {
     let named = Path::new(binary);
     if !named.is_absolute() {
         return Err((reason::INVALID, anyhow!("{binary} isn't an absolute path")));
@@ -231,7 +276,7 @@ fn one_file(shared: &Shared, binary: &str) -> Result<crate::store::OneFile, (u16
     let store = crate::store::store_of(&own_image());
     // SPYC-TRAP(jar-upgrade-one-file): every step after this runs the file it
     // returns; looking `named` up again would run whatever is there by then.
-    crate::store::one_file(named, store.as_deref(), &copies_dir(shared)).map_err(|e| {
+    crate::store::one_file(named, store.as_deref(), copies).map_err(|e| {
         let machines = e
             .chain()
             .find_map(|c| c.downcast_ref::<std::io::Error>())
@@ -245,10 +290,10 @@ fn one_file(shared: &Shared, binary: &str) -> Result<crate::store::OneFile, (u16
     })
 }
 
-/// Park, validate, hand over and `exec`. Returns only on failure, with its
-/// `proto::reason`.
-fn run(shared: &Shared, binary: &Path) -> (u16, anyhow::Error) {
-    match try_run(shared, binary) {
+/// Park, validate, hand over and `exec`, the first validator started by
+/// `started_by`. Returns only on failure, with its `proto::reason`.
+fn run(shared: &Shared, binary: &Path, started_by: Instant) -> (u16, anyhow::Error) {
+    match try_run(shared, binary, started_by) {
         Ok(never) => match never {},
         Err(e) => e,
     }
@@ -261,6 +306,7 @@ fn run(shared: &Shared, binary: &Path) -> (u16, anyhow::Error) {
 fn try_run(
     shared: &Shared,
     binary: &Path,
+    started_by: Instant,
 ) -> Result<std::convert::Infallible, (u16, anyhow::Error)> {
     let busy = |e: anyhow::Error| (reason::UPGRADE_BUSY, e);
     let failed = |e: anyhow::Error| (reason::UPGRADE_FAILED, e);
@@ -272,6 +318,7 @@ fn try_run(
         &blob_now(shared)?,
         shared.cfg.instance,
         crate::limits::stretched(crate::limits::Stretch::Validation, FIRST_VALIDATION),
+        Some(started_by),
     )?;
     // The first run is done, and nothing has parked yet.
     crate::pause::at("upgrade-validated");
@@ -295,7 +342,7 @@ fn try_run(
     let states = conn_states(&conns, &ids);
     fits(states.len())?;
     let blob = handover::encode_parts(&shared.cfg, shared.child_pid(), &st, &states);
-    crate::validation::validate(binary, &blob, shared.cfg.instance, PARKED_VALIDATION)?;
+    crate::validation::validate(binary, &blob, shared.cfg.instance, PARKED_VALIDATION, None)?;
 
     // No descriptor for these is the machine's for now (review finding A2).
     let (blob_read, blob_write) = pipe().map_err(busy)?;
@@ -520,37 +567,29 @@ fn hold(
     held: &[BorrowedFd<'_>],
     blob: &[u8],
 ) -> Result<std::process::Child, (u16, anyhow::Error)> {
-    let failed = |e: anyhow::Error| {
+    let busy = |e: anyhow::Error| (reason::UPGRADE_BUSY, e);
+    let (ours, theirs) = crate::jar::pair().context("socketpair").map_err(busy)?;
+    // Its start is inside its deadline.
+    let until = Instant::now() + HOLDER_ANSWER;
+    let stdio = [
+        Stdio::from(OwnedFd::from(theirs)),
+        Stdio::null(),
+        Stdio::null(),
+    ];
+    let child = start_by(binary, Start::HOLDER, stdio, until)?.map_err(|e| {
+        // The OS that won't start the holder now (no process, descriptor
+        // or memory) only defers the upgrade (review finding A2).
+        let why = if crate::validation::the_binarys_fault(&e) {
+            reason::UPGRADE_FAILED
+        } else {
+            reason::UPGRADE_BUSY
+        };
+        let e = anyhow::Error::new(e).context(format!("run {} hold-handover", binary.display()));
         (
-            reason::UPGRADE_FAILED,
+            why,
             e.context(format!("{} didn't hold the handover", binary.display())),
         )
-    };
-    let (ours, theirs) = crate::jar::pair()
-        .context("socketpair")
-        .map_err(|e| (reason::UPGRADE_BUSY, e))?;
-    let child = Command::new(binary)
-        .arg("hold-handover")
-        .process_group(0)
-        .stdin(Stdio::from(OwnedFd::from(theirs)))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| {
-            // The OS that won't start the holder now (no process, descriptor
-            // or memory) only defers the upgrade (review finding A2).
-            let why = if crate::validation::the_binarys_fault(&e) {
-                reason::UPGRADE_FAILED
-            } else {
-                reason::UPGRADE_BUSY
-            };
-            let e =
-                anyhow::Error::new(e).context(format!("run {} hold-handover", binary.display()));
-            (
-                why,
-                e.context(format!("{} didn't hold the handover", binary.display())),
-            )
-        })?;
+    })?;
     let given = (|| -> anyhow::Result<()> {
         let mut space =
             vec![std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(held.len()))];
@@ -566,11 +605,10 @@ fn hold(
         )?;
         Ok(())
     })();
+    // A holder that closed its end first is judged as one gone unanswered.
     if let Err(e) = given {
-        end_group(child);
-        return Err(failed(e));
+        return Err(ended_unanswered(binary, child, until, &e));
     }
-    let until = Instant::now() + HOLDER_ANSWER;
     let answered = write_until(&ours, &(blob.len() as u64).to_be_bytes(), until)
         .and_then(|()| write_until(&ours, blob, until))
         .and_then(|()| {
@@ -596,37 +634,70 @@ fn hold(
                 ),
             ))
         }
-        Err(e) => {
-            // Its exit status says why, read before it is reaped, so its
-            // group can't be a stranger's yet when it is ended.
-            let busy = exited_busy(&child, until);
-            end_group(child);
-            if busy {
-                Err((
-                    reason::UPGRADE_BUSY,
-                    anyhow!("{} couldn't hold the handover now", binary.display()),
-                ))
-            } else {
-                Err(failed(anyhow!("no word from the holder: {e}")))
-            }
-        }
+        Err(e) => Err(ended_unanswered(binary, child, until, &e)),
     }
 }
 
-/// Whether `holder`, gone before it answered, exited [`HOLDER_BUSY`]: its
-/// status read without reaping it, waited for until `until` at most.
-fn exited_busy(holder: &std::process::Child, until: Instant) -> bool {
+/// What a holder whose socket ended before it answered (the jar's write or
+/// read to it failed) is answered, by how it went (`holder_went`), then
+/// ended with its group. Its exit status is read before it is reaped, so its
+/// group can't be a stranger's yet when it is ended.
+fn ended_unanswered(
+    binary: &Path,
+    child: std::process::Child,
+    until: Instant,
+    e: &dyn std::fmt::Display,
+) -> (u16, anyhow::Error) {
+    let went = holder_went(&child, until);
+    end_group(child);
+    match went {
+        HolderWent::Busy => (
+            reason::UPGRADE_BUSY,
+            anyhow!("{} couldn't hold the handover now", binary.display()),
+        ),
+        // Not gone by its deadline: it ran out of it, as one that never
+        // answers does, whatever it would have exited with.
+        HolderWent::NotYet => (
+            reason::UPGRADE_BUSY,
+            anyhow!(
+                "{} didn't say it held the handover within {HOLDER_ANSWER:?}",
+                binary.display()
+            ),
+        ),
+        HolderWent::Failed => (
+            reason::UPGRADE_FAILED,
+            anyhow!(
+                "{} didn't hold the handover: no word from the holder: {e}",
+                binary.display()
+            ),
+        ),
+    }
+}
+
+/// How a holder whose socket ended before it answered went.
+enum HolderWent {
+    /// It exited [`HOLDER_BUSY`]: the machine couldn't give it what it needs.
+    Busy,
+    /// It exited otherwise, or its status can't be read.
+    Failed,
+    /// It hadn't gone by its deadline.
+    NotYet,
+}
+
+/// How `holder`, whose socket ended before it answered, went: its status
+/// read without reaping it, waited for until `until` at most.
+fn holder_went(holder: &std::process::Child, until: Instant) -> HolderWent {
     use rustix::process::{WaitId, WaitIdOptions};
     let pid = rustix::process::Pid::from_child(holder);
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     loop {
         match rustix::process::waitid(WaitId::Pid(pid), options) {
-            Ok(Some(s)) => return s.exit_status() == Some(HOLDER_BUSY),
+            Ok(Some(s)) if s.exit_status() == Some(HOLDER_BUSY) => return HolderWent::Busy,
             Ok(None) | Err(rustix::io::Errno::INTR) => {}
-            Err(_) => return false,
+            Ok(Some(_)) | Err(_) => return HolderWent::Failed,
         }
         if Instant::now() >= until {
-            return false;
+            return HolderWent::NotYet;
         }
         std::thread::sleep(HOLDER_POLL);
     }
@@ -658,6 +729,67 @@ fn write_until(sock: &UnixStream, bytes: &[u8], until: Instant) -> std::io::Resu
     };
     let _ = sock.set_nonblocking(false);
     written
+}
+
+/// What [`start_by`] starts: the subcommand, the debug pause point before it
+/// starts, and the thread that starts it.
+#[derive(Clone, Copy)]
+pub(crate) struct Start(&'static str, &'static str, &'static str);
+
+impl Start {
+    pub(crate) const VALIDATOR: Self = Self(
+        "validate-handover",
+        "validator-starting",
+        "jar-validator-start",
+    );
+    pub(crate) const HOLDER: Self = Self("hold-handover", "holder-starting", "jar-holder-start");
+}
+
+/// Start `binary`'s `what` with `stdio` (its standard input, output and
+/// error), leading a process group of its own, by `until`: a start that a
+/// file system that hangs holds is busy then (#1721), and ended if it ever
+/// starts. The OS's own refusal is the caller's to read.
+pub(crate) fn start_by(
+    binary: &Path,
+    what: Start,
+    stdio: [Stdio; 3],
+    until: Instant,
+) -> Result<std::io::Result<std::process::Child>, (u16, anyhow::Error)> {
+    let Start(subcommand, point, thread) = what;
+    let path = binary.to_path_buf();
+    let started = crate::threads::within(
+        thread,
+        until,
+        move || {
+            // A debug build's start may be held here, as a hung file system
+            // would hold it.
+            crate::pause::at(point);
+            let [input, output, errors] = stdio;
+            Command::new(path)
+                .arg(subcommand)
+                .process_group(0)
+                .stdin(input)
+                .stdout(output)
+                .stderr(errors)
+                .spawn()
+        },
+        |late| {
+            if let Ok(child) = late {
+                end_group(child);
+            }
+        },
+    );
+    match started {
+        Ok(Some(spawned)) => Ok(spawned),
+        Ok(None) => Err((
+            reason::UPGRADE_BUSY,
+            anyhow!("{} {subcommand} didn't start in time", binary.display()),
+        )),
+        Err(e) => Err((
+            reason::UPGRADE_BUSY,
+            anyhow!("no thread to start {} {subcommand}: {e}", binary.display()),
+        )),
+    }
 }
 
 /// End `child`, a validator or a holder, which leads a process group of its
