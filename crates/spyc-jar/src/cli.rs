@@ -576,6 +576,42 @@ mod tests {
         assert_eq!(Start::parse(&sent.encode()).unwrap(), sent);
     }
 
+    /// Version 1's start grows at its end, as payloads do (#1798): fields
+    /// after the last argument, each ended by a NUL, are a later build's and
+    /// read past, so the start reads as version 1 lays it out. Bytes after it
+    /// with no closing NUL are still refused, and so is a flag version 1
+    /// doesn't name.
+    #[test]
+    fn a_start_grown_at_its_end_reads_as_version_1s() {
+        let sent = start(&["/bin/sh", "-c", "exit 3"]);
+        for later in [
+            &b"\0"[..],
+            b"later\0",
+            b"later\0\0another field\0",
+            b"not utf-8 \xff\0",
+        ] {
+            let grown = [&sent.encode()[..], later].concat();
+            match Start::parse(&grown) {
+                Ok(read) => assert_eq!(read, sent, "grown by {later:?}"),
+                Err(e) => panic!("grown by {later:?}, refused: {e:#}"),
+            }
+        }
+        for unended in [&b"later"[..], b"later\0more"] {
+            let grown = [&sent.encode()[..], unended].concat();
+            assert!(Start::parse(&grown).is_err(), "grown by {unended:?}");
+        }
+        let no_program = [&start(&[]).encode()[..], b"later\0"].concat();
+        assert!(
+            Start::parse(&no_program).is_err(),
+            "a start with no program"
+        );
+        let flags = ["--wire", "1", "--later-flag", "1"].map(String::from);
+        assert!(
+            parse(flags.into_iter()).is_err(),
+            "a flag version 1 doesn't name"
+        );
+    }
+
     /// A start cut short, run on, or missing its token or program, starts
     /// nothing: never a program short of its last argument.
     #[test]
