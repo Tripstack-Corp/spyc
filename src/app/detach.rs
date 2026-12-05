@@ -719,13 +719,12 @@ impl App {
         // Its own jar's lock says nothing of the spyc that saved the session
         // (#1352): it is passed over.
         let sessions = crate::pane::jar::place::this_users_sessions();
-        let Some(manifest) = crate::state::sessions::load_manifests()
-            .into_iter()
-            .filter(|m| {
-                (m.name == name || m.name == address) && !m.running_in(&sessions, Some(&socket))
-            })
-            .max_by_key(|m| m.epoch_secs)
-        else {
+        let Some(manifest) = own_session_save(
+            crate::state::sessions::load_manifests(),
+            (&name, &address),
+            None,
+            |m| m.running_in(&sessions, Some(&socket)),
+        ) else {
             return Vec::new();
         };
         let effects = self.restore_session(&manifest);
@@ -795,6 +794,20 @@ pub const HANDED_OVER_BY: &str = "--handed-over-by";
 /// told while `^d`'s session jar starts.
 pub(super) const MID_HANDOVER: &str =
     "spyc is moving into its session's own jar: ask again once it has";
+
+/// The save a spyc in its own jar, named `name` at `address`, restores: the
+/// newest one going by either that no running spyc saved.
+fn own_session_save(
+    manifests: Vec<crate::state::sessions::Manifest>,
+    (name, address): (&str, &str),
+    _handed: Option<u64>,
+    running: impl Fn(&crate::state::sessions::Manifest) -> bool,
+) -> Option<crate::state::sessions::Manifest> {
+    manifests
+        .into_iter()
+        .filter(|m| (m.name == name || m.name == address) && !running(m))
+        .max_by_key(|m| m.epoch_secs)
+}
 
 /// The command line of the spyc a `^d` starts in the session's own jar: the
 /// binary installed, told this spyc's pid, whose jars it waits for.
@@ -870,6 +883,101 @@ mod tests {
             assert!(flash.contains("can't detach"), "{flash}");
             assert_eq!(app.runtime.handover_names_taken, 0);
             assert!(!app.state.should_quit, "a refused detach ended spyc");
+            assert_eq!(
+                app.state.session_name.as_deref(),
+                Some("SAME_NAME"),
+                "a spyc that never detached keeps a name it took trying to"
+            );
+        });
+    }
+
+    /// #1742, the refuter's: a rename on a refused bind is seen, not covered at
+    /// once by the start that follows it.
+    #[test]
+    fn a_detachs_rename_is_seen() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.session_name = Some("SAME_NAME".into());
+            app.runtime.handover_starting = true;
+            refused_at(&app, "SAME_NAME");
+            app.apply_handover_starts();
+            let name = app.state.session_name.clone().unwrap_or_default();
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                flash.contains("SAME_NAME") && flash.contains(&name),
+                "the rename isn't shown: {flash:?}"
+            );
+        });
+    }
+
+    /// #1742, the refuter's: the spyc a `^d` starts restores the save its
+    /// `^d` made, named by its id, never a newer one going by the same name
+    /// that another spyc's `^d` made at the same moment.
+    #[test]
+    fn a_handed_over_session_is_the_save_its_detach_made() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let base = app.build_manifest();
+            let save = |id: u64, epoch_secs: u64| crate::state::sessions::Manifest {
+                id,
+                epoch_secs,
+                name: "SAME_NAME".into(),
+                pid: None,
+                process_started: None,
+                ..base.clone()
+            };
+            let picked = own_session_save(
+                vec![save(1, 100), save(2, 200)],
+                ("SAME_NAME", "SAME_NAME"),
+                Some(1),
+                |_| false,
+            );
+            assert_eq!(
+                picked.map(|m| m.id),
+                Some(1),
+                "another detach's save restored"
+            );
+        });
+    }
+
+    /// #1743's done-when: a name a session takes is none a saved session goes
+    /// by either, at a rename as at a launch.
+    #[test]
+    fn a_name_taken_is_none_a_saved_session_goes_by() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sockets = tempfile::Builder::new()
+            .prefix("sv")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(sockets.path().to_path_buf());
+            let mut other = app.build_manifest();
+            other.id += 1;
+            other.name = "SAVED_NAME".into();
+            other.pid = None;
+            crate::state::sessions::save_session(&other).unwrap();
+            let forced = |names: &[&str]| {
+                crate::state::session_names::FORCED.with(|f| {
+                    f.borrow_mut()
+                        .extend(names.iter().map(|n| (*n).to_string()));
+                });
+            };
+            forced(&["SAVED_NAME", "GINGER_MACE"]);
+            let renamed = app.take_unbound_name("SAME_NAME");
+            forced(&["SAVED_NAME", "GINGER_MACE"]);
+            let launched = crate::app::bootstrap::launch_name(sockets.path());
+            crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
+            assert_eq!(
+                renamed, "GINGER_MACE",
+                "a rename took a saved session's name"
+            );
+            assert_eq!(
+                launched, "GINGER_MACE",
+                "a launch took a saved session's name"
+            );
         });
     }
 

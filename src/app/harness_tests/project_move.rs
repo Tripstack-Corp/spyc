@@ -254,6 +254,7 @@ fn a_launch_reads_a_sessions_lock_and_draws_a_dead_ones_name_again() {
         the_dead, "SAGE_MACE",
         "a dead session's name isn't drawn again"
     );
+}
 
 /// #1742: a plain spyc that goes by the name of a session another spyc
 /// bound first runs in no session jar, so `:attach project NAME` takes that
@@ -321,6 +322,80 @@ fn a_plain_spyc_named_as_a_running_session_takes_it_for_another() {
             "another spyc's session taken for this one: {flash}"
         );
     });
+}
+
+/// A jar place in `dir`, its jar the `spyc-jar` built beside the tests.
+fn test_place(dir: &std::path::Path) -> crate::pane::jar::Place {
+    let binary = std::env::current_exe()
+        .unwrap()
+        .ancestors()
+        .skip(1)
+        .map(|d| d.join("spyc-jar"))
+        .find(|j| j.is_file())
+        .expect("a built spyc-jar: make test builds it");
+    crate::pane::jar::Place {
+        binary: crate::pane::jar::warmed(binary),
+        dirs: vec![dir.join("spyc"), dir.join("spyc").join("s")],
+        tokens: dir.join("tokens"),
+        hold: crate::pane::jar::place::HOLD,
+        repaint_hold: std::time::Duration::from_secs(2),
+    }
+}
+
+/// #1742, the refuter's race: two session jars started at the same moment
+/// under one name. One binds it; the other start is refused as taken, never
+/// told its own jar started (its spyc would hand over and leave its tabs'
+/// jars to no one). The token kept for the name admits a client to the jar
+/// that bound it.
+#[test]
+fn two_starts_at_once_under_one_name_bind_it_once() {
+    use std::sync::{Arc, Barrier};
+    let dir = crate::pane::jar::test_dir::TestDir::new("jtw");
+    let barrier = Arc::new(Barrier::new(2));
+    let starts: [_; 2] = std::array::from_fn(|_| {
+        let (barrier, place, cwd) = (
+            Arc::clone(&barrier),
+            test_place(dir.path()),
+            dir.path().to_path_buf(),
+        );
+        std::thread::spawn(move || {
+            barrier.wait();
+            crate::pane::jar::session::start(
+                Some(place),
+                "RACE_NAME",
+                vec!["sleep".into(), "300".into()],
+                &cwd,
+                (24, 80),
+            )
+        })
+    });
+    let results: Vec<_> = starts.into_iter().map(|s| s.join().unwrap()).collect();
+    let started: Vec<&std::path::PathBuf> =
+        results.iter().filter_map(|r| r.as_ref().ok()).collect();
+    let taken = results
+        .iter()
+        .filter(|r| {
+            r.as_ref()
+                .is_err_and(anyhow::Error::is::<crate::pane::jar::session::NameTaken>)
+        })
+        .count();
+    assert_eq!(
+        (started.len(), taken),
+        (1, 1),
+        "two starts at once: {results:?}"
+    );
+    let token = std::fs::read(dir.path().join("tokens").join("RACE_NAME")).expect("a token kept");
+    let admitted = crate::pane::jar::place::connect(
+        started[0],
+        spyc_jar::proto::Role::Owner,
+        std::time::Duration::from_secs(5),
+        &token,
+    );
+    assert!(
+        admitted.is_ok(),
+        "the token kept is another jar's: {:?}",
+        admitted.err()
+    );
 }
 
 #[test]
