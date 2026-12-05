@@ -256,6 +256,47 @@ fn a_launch_reads_a_sessions_lock_and_draws_a_dead_ones_name_again() {
     );
 }
 
+/// #1742: a plain spyc that goes by the name of a session another spyc
+/// bound first runs in no session jar, so `:attach project NAME` takes that
+/// session, never this spyc, for the one it means.
+#[test]
+fn a_plain_spyc_named_as_a_running_session_takes_it_for_another() {
+    with_two(|app, _, _, _| {
+        let dir = crate::pane::jar::test_dir::TestDir::new("jpn");
+        let binary = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc-jar"))
+            .find(|j| j.is_file())
+            .expect("a built spyc-jar: make test builds it");
+        let place = crate::pane::jar::Place {
+            binary: crate::pane::jar::warmed(binary),
+            dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+            tokens: dir.path().join("tokens"),
+            hold: crate::pane::jar::place::HOLD,
+            repaint_hold: std::time::Duration::from_secs(2),
+        };
+        let socket = crate::pane::jar::session::start(
+            Some(place),
+            "SAME_NAME",
+            vec!["sleep".into(), "300".into()],
+            dir.path(),
+            (24, 80),
+        )
+        .expect("a session jar starts");
+        app.runtime.sessions_dir = Some(socket.parent().unwrap().to_path_buf());
+        app.state.session_name = Some("SAME_NAME".into());
+        assert!(app.runtime.own_jar.is_none(), "premise: a plain spyc");
+        super::super::project_move::cmd_attach(app, "project SAME_NAME");
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            !flash.contains("is this session"),
+            "another spyc's session taken for this one: {flash}"
+        );
+    });
+}
+
 #[test]
 fn attaching_this_sessions_own_projects_is_refused() {
     with_two(|app, _, _, _| {
