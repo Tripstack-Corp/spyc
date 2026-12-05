@@ -17,7 +17,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
-use saved_sessions::saved_session_files;
+use saved_sessions::{saved_jar_socket, saved_pids, saved_session_files};
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -449,20 +449,6 @@ fn as_claude_tab(state: &Path, socket: &Path) {
         mark(&mut v, &socket.display().to_string());
         std::fs::write(&path, serde_json::to_string(&v).unwrap()).unwrap();
     }
-}
-
-/// The `jar_socket` a saved session records, once one does.
-fn saved_jar_socket(state: &Path) -> Option<PathBuf> {
-    saved_session_files(state)
-        .into_iter()
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .find_map(|text| {
-            let at = text.find("\"jar_socket\"")?;
-            let rest = &text[at + "\"jar_socket\"".len()..];
-            let start = rest.find('"')? + 1;
-            let end = start + rest[start..].find('"')?;
-            Some(PathBuf::from(&rest[start..end]))
-        })
 }
 
 /// Issue #1591: a session's file mid-save (`write_atomic`'s temporary, not
@@ -1065,17 +1051,6 @@ fn stayed(first: &mut Spyc, dirs: &Dirs, tab_socket: &Path, agent: i32, refused:
     first.eventually("the session saved as this spyc's again", || {
         saved_pids(&dirs.state).contains(&Some(pid))
     });
-}
-
-/// The `pid` each session file in `state` names, `None` for one saved as no
-/// running spyc's.
-fn saved_pids(state: &Path) -> Vec<Option<i64>> {
-    saved_session_files(state)
-        .into_iter()
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .filter_map(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .map(|v| v["pid"].as_i64())
-        .collect()
 }
 
 /// Every `jar_socket` the session files in `state` record.
@@ -2986,8 +2961,17 @@ fn the_next_spyc_offers_a_jar_no_spyc_owns_and_takes_it_back() {
     let second = Spyc::start(&dirs, &[]);
     left.0.push(second.pid());
     eventually("the offer", || second.shows("no spyc owns"));
-    second.type_keys(b"r");
+    // A key read while the offer's first frame is still going out answers
+    // nothing (`a_pop_up_counts_keys_from_after_its_frame_is_written`), and
+    // the test can't see that frame end: `r` again every 20 looks (about a
+    // second) until the jar changes hands. Once the offer is gone, `r` means
+    // nothing (#1465).
+    let mut looks = 0;
     eventually("the new spyc owns the jar", || {
+        if looks % 20 == 0 {
+            second.type_keys(b"r");
+        }
+        looks += 1;
         described(&socket, "owner_pid") == Some(second.pid().to_string())
     });
     assert!(alive(program), "the program was ended");
