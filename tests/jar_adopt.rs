@@ -2983,3 +2983,6 @@ fn the_next_spyc_offers_a_jar_no_spyc_owns_and_takes_it_back() {
         "the program was started again"
     );
 }
+
+#[path = "jar_adopt/starting.rs"]
+mod starting;
