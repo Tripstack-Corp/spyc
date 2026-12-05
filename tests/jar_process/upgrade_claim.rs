@@ -572,3 +572,54 @@ fn a_step_given_up_on_that_panics_is_written_down() {
 fn a_panic_after_a_step_given_up_on_lets_upgrades_run_again() {
     a_step_given_up_on_panics("step-landed", "step-landed");
 }
+
+/// Refuter round 3: a holder is ended with its group from its start on. A
+/// panic after the sockets are sent to it, before it has answered
+/// (`holder-answering`), ends it: one that never reads its end held the
+/// jar's sockets until it chose to go. The jar is held at `holder-sent`
+/// until the holder has written its pid.
+#[test]
+#[ignore = "red until refuter round 3: the holder is a bare child until hold returns"]
+fn a_panic_before_the_holder_answers_ends_it() {
+    let pause = Pause::new(&["holder-sent"]);
+    let [paused, dir] = pause.env();
+    let at: &std::path::Path = "holder-answering".as_ref();
+    let mut jar = Jar::start_env(&[paused, dir, ("SPYC_JAR_PANIC_AT", at)], &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let pids = jar.dir.path().join("holder.pid");
+    let _strays = Strays(vec![pids.clone()]);
+    let deaf = jar_script(
+        jar.dir.path(),
+        "jar-deaf-holder",
+        &format!(
+            "hold-handover) echo $$ >> {}; exec sleep 600;;",
+            pids.display()
+        ),
+    );
+    let held = holding(&pause, "holder-sent");
+    let written = pids.clone();
+    let let_go = std::thread::spawn(move || {
+        eventually("the holder's pid", || {
+            std::fs::read_to_string(&written).is_ok_and(|p| p.ends_with('\n'))
+        });
+        drop(held);
+    });
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &deaf, UPGRADE_AT_MOST);
+    let_go.join().expect("the thread that lets the jar go");
+    assert_panicked(answer.as_ref(), "holder-answering");
+    let holder = std::fs::read_to_string(&pids).expect("the holder's pid");
+    let holder: u32 = holder.trim().parse().expect("a pid");
+    eventually("the holder to be ended", || !running(holder));
+    count_on(&mut owner, &mut seen, 20, "after the panic");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "asked again, the upgrade goes through: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a panic before the holder answered");
+}

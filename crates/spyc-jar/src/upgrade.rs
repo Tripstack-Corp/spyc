@@ -737,6 +737,10 @@ fn hold(
         )?;
         Ok(())
     })();
+    // The sockets sent, the holder not yet answered: a debug build's pause
+    // point, then its fault point.
+    crate::pause::at("holder-sent");
+    crate::pause::at("holder-answering");
     // A holder that closed its end first is judged as one gone unanswered.
     if let Err(e) = given {
         return Err(ended_unanswered(binary, child, until, &e));
