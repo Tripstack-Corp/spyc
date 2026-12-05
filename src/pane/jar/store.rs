@@ -309,11 +309,30 @@ pub fn touch(dir: &Path) {
 /// Remove the entries of the store at `root` that no live jar in `sockets`
 /// reports, that aren't `ours`, that no running spyc holds, and that have
 /// gone `untouched` long; touch the ones a live jar reports. Nothing goes
-/// when a live jar won't say what it runs. Returns the entries removed.
+/// when a live jar won't say what it runs. The copies a jar with no store
+/// keeps beside its socket (`jar-bin`) are swept alike, a copy kept after
+/// a busy upgrade outliving its jar, when that folder is a private one.
+/// Returns the entries removed.
 pub fn sweep(root: &Path, sockets: &Path, ours: &Path, untouched: Duration) -> Vec<PathBuf> {
     let Some(reported) = reported_builds(sockets) else {
         return Vec::new();
     };
+    let mut removed = sweep_entries(root, &reported, ours, untouched);
+    let copies = sockets.join(spyc_jar::store::COPIES);
+    if spyc_jar::store::private_dir(&copies).is_ok() {
+        removed.extend(sweep_entries(&copies, &reported, ours, untouched));
+    }
+    removed
+}
+
+/// [`sweep`]'s part for one folder of entries, `root`: those `reported`
+/// are touched, and old ones nobody runs or holds go.
+fn sweep_entries(
+    root: &Path,
+    reported: &std::collections::HashSet<String>,
+    ours: &Path,
+    untouched: Duration,
+) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };

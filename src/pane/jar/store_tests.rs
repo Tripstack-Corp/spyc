@@ -104,7 +104,6 @@ mod checks {
     /// upgrade outlived it, swept by nothing. A session's sweep takes an old
     /// copy there that no live jar runs, as it takes a store's entry.
     #[test]
-    #[ignore = "red until refuter round 3: nothing sweeps the copies beside the sockets"]
     fn an_old_copy_beside_the_sockets_is_swept() {
         use std::os::unix::fs::PermissionsExt;
         let dir = TestDir::new("jst");
