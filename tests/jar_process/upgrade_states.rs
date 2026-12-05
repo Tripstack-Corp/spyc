@@ -17,6 +17,64 @@ fn reason_of(answer: Option<&Msg>) -> Option<u16> {
     }
 }
 
+/// Whether `answer` is an upgrade done.
+fn upgraded(answer: Option<&Msg>) -> bool {
+    matches!(answer, Some(Msg::Upgraded { .. }))
+}
+
+/// Raise this process's open-file limit to `n`, if its hard limit allows,
+/// for a test and the jars it starts, which inherit it.
+fn allow_open_files(n: u64) {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    let mut limit = getrlimit(Resource::Nofile);
+    if limit.current.is_some_and(|c| c < n) {
+        limit.current = Some(limit.maximum.map_or(n, |m| m.min(n)));
+        setrlimit(Resource::Nofile, limit).expect("raise the open-file limit");
+    }
+}
+
+/// S7: a handover carries at most 200 connections. With an owner and 200
+/// readers the jar is busy, naming why; with one reader fewer it upgrades,
+/// and every connection crosses: the most descriptors a handover ever
+/// carries, run end to end. The jar counted its connections only once
+/// parked, after the first validation, whose blob carried all 201: the new
+/// binary refused that blob, and the jar answered rejected (reason 6), on
+/// which spyc stops upgrading for the session.
+#[test]
+#[ignore = "red until #1723: the first validation's blob carries more than 200 connections, refused (6)"]
+fn s07_a_handover_carries_200_connections_and_no_more() {
+    allow_open_files(2048);
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let mut readers: Vec<Client> = (0..200).map(|_| jar.connect(Role::Reader)).collect();
+    let next = next_binary(jar.dir.path());
+    let mut seen = Seen::default();
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    let too_many = |a: &Option<Msg>| matches!(a, Some(Msg::Refused { reason: reason::UPGRADE_BUSY, why }) if why.contains("more than a handover carries"));
+    assert!(too_many(&answer), "201 connections are busy: {answer:?}");
+    readers.pop();
+    // The jar sees the reader go on its own thread: until it has, it counts
+    // 201 still, and says so.
+    let mut patience = Patience::new("the jar to count one connection fewer");
+    let answer = loop {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        if !too_many(&answer) {
+            break answer;
+        }
+        patience.tick(String::new);
+    };
+    assert!(
+        upgraded(answer.as_ref()),
+        "200 connections cross: {answer:?}"
+    );
+    for (i, reader) in readers.iter_mut().enumerate() {
+        let heard = recv_matching(reader, |m| matches!(m, Msg::Upgraded { .. }));
+        assert!(matches!(heard, Msg::Upgraded { .. }), "reader {i}");
+        reader.send(&Msg::Ping { n: 7 }).expect("ping");
+        recv_matching(reader, |m| matches!(m, Msg::Pong { n: 7 }));
+    }
+}
+
 /// The threads process `pid` runs.
 fn threads_of(pid: u32) -> usize {
     if cfg!(target_os = "linux") {
