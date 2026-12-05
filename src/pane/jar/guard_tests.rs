@@ -145,14 +145,14 @@ fn every_accept_in_the_jar_has_room_for_what_it_takes() {
 /// in its body would end the image, and the program with it.
 #[test]
 fn a_new_image_holds_what_crossed_whatever_fails() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src/upgrade.rs");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src/resume.rs");
     let text = std::fs::read_to_string(&src).unwrap();
     let production = crate::guard_support::production_half(&text);
     let body: String = production
         .split("pub fn resume() -> anyhow::Result<()> {")
         .nth(1)
         .and_then(|rest| rest.split("\n}\n").next())
-        .expect("premise: upgrade.rs has `resume`")
+        .expect("premise: resume.rs has `resume`")
         .lines()
         .filter(|l| !l.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
