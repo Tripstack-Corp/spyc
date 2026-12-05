@@ -315,6 +315,15 @@ pub fn load_manifests() -> Vec<Manifest> {
     sessions_dir().map_or_else(Vec::new, |dir| load_manifests_in(&dir))
 }
 
+/// The names the saved sessions go by, the one saved as `except` aside.
+pub fn names_saved(except: Option<u64>) -> std::collections::BTreeSet<String> {
+    load_manifests()
+        .into_iter()
+        .filter(|m| Some(m.id) != except && !m.name.is_empty())
+        .map(|m| m.name)
+        .collect()
+}
+
 /// [`load_manifests`] from `dir`, a [`sessions_dir`].
 pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
     let Ok(entries) = std::fs::read_dir(dir) else {

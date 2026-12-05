@@ -169,6 +169,11 @@ struct Cli {
     #[arg(long, hide = true, value_name = "PID")]
     handed_over_by: Option<u32>,
 
+    /// The id of the save that `^d` made, which this spyc restores. Given by
+    /// the handover; not for direct use.
+    #[arg(long, hide = true, value_name = "ID")]
+    handed_over_session: Option<u64>,
+
     /// Print a fully-commented default `.spycrc.toml` to stdout and exit.
     /// Pipe to a file to bootstrap your config:
     ///   spyc --print-config > ~/.spycrc.toml
@@ -551,6 +556,7 @@ pub fn run() -> Result<()> {
     }
     app.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
     app.set_own_jar(own_jar);
+    app.set_handed_save(cli.handed_over_session);
     let result = app.run(&mut terminal);
     finish(&mut app, &mut terminal, result)
 }

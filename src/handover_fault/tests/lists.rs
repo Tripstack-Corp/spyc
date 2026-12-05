@@ -14,6 +14,12 @@ pub(super) const KEPT: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/session.rs",
+        "let _starting = starting(&sessions, place.hold.saturating_mul(2))?;",
+        "the start lock's empty file, which no later spyc reads to find or take a \
+         session",
+    ),
+    (
+        "src/pane/jar/session.rs",
         "forget_name(&socket)?;",
         "a stale name kept for that socket's address, gone with its jar",
     ),
@@ -910,6 +916,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/jar/place.rs",
         "prepare",
         "makes the jars' directories, private: it writes no session, token or socket",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "starting",
+        "makes the empty lock file session jar starts take, which no later spyc reads to find \
+         or take a session",
     ),
     (
         "src/pane/jar/session.rs",

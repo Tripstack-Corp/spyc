@@ -127,6 +127,11 @@ pub(super) struct Runtime {
     pub(super) handover_starts: Landing<super::detach::HandoverStart>,
     /// How many names this `^d` found another session's jar bound at.
     pub(super) handover_names_taken: u8,
+    /// The name the session went by before this `^d` took another, which
+    /// it goes by again when the `^d` stays.
+    pub(super) handover_first_name: Option<String>,
+    /// The id of the save the `^d` that started this spyc made.
+    pub(super) handed_save: Option<u64>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
     /// `:upgrade`, for the loop to look for the new binary.
@@ -451,6 +456,8 @@ impl Runtime {
             handover_asked: false,
             handover_starting: false,
             handover_names_taken: 0,
+            handover_first_name: None,
+            handed_save: None,
             handover_starts: Landing::default(),
             handover: None,
             upgrade_pending: false,
