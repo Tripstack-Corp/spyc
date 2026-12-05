@@ -203,7 +203,7 @@ fn note_waiting(what: &str, done: bool) {
                 "an upgrade gave up waiting on {what} (a file system that hangs?); it goes on on a thread of its own, and every upgrade is busy until it ends"
             )
         };
-        crate::record::note(socket, &line);
+        crate::record::note(socket, crate::record::Kind::Note, &line);
     }
 }
 

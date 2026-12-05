@@ -55,10 +55,35 @@ fn keep_newer_half(at: &Path) {
     }
 }
 
-/// Add `line` to the log of the jar at `socket`, with when and which
-/// process. A log that can't be written is left: it records a failure, and
-/// failing to record it fails nothing more.
-pub(crate) fn note(socket: &Path, line: &str) {
+/// What a line of a record is, marked after its header (#1792).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Why the jar failed: it ended other than well, or one of its threads
+    /// panicked.
+    Failure,
+    /// How the jar's program ended.
+    ProgramEnd,
+    /// Something happened and the jar ran on, such as an upgrade it
+    /// refused: a reader may show it, and decides nothing from it.
+    Note,
+}
+
+impl Kind {
+    /// The marker a line of this kind carries.
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Failure => "failure",
+            Self::ProgramEnd => "program-end",
+            Self::Note => "note",
+        }
+    }
+}
+
+/// Add `line` to the log of the jar at `socket`, marked `kind`, with when
+/// and which process: each of its lines, so a panic's message that runs on
+/// is marked too. A log that can't be written is left: it records a
+/// failure, and failing to record it fails nothing more.
+pub(crate) fn note(socket: &Path, kind: Kind, line: &str) {
     let at = path(socket);
     if std::fs::metadata(&at).is_ok_and(|m| m.len() >= CAP) {
         keep_newer_half(&at);
@@ -74,12 +99,19 @@ pub(crate) fn note(socket: &Path, line: &str) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let _ = writeln!(
-        log,
-        "{secs} spyc-jar {} pid {}: {line}",
+    let head = format!(
+        "{secs} spyc-jar {} pid {} {}",
         crate::PACKAGE_VERSION,
-        std::process::id()
+        std::process::id(),
+        kind.marker()
     );
+    let mut text = String::new();
+    for l in line.lines() {
+        use std::fmt::Write as _;
+        let _ = writeln!(text, "{head}: {l}");
+    }
+    // One write, so a line is never split by another thread's.
+    let _ = log.write_all(text.as_bytes());
 }
 
 /// What begins the line a jar's record takes as it reaps its program (#1792).
@@ -138,7 +170,11 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("a directory");
         let socket = dir.join("j.sock");
         for n in 0..4000 {
-            note(&socket, &format!("line {n:05} {}", "x".repeat(40)));
+            note(
+                &socket,
+                Kind::Failure,
+                &format!("line {n:05} {}", "x".repeat(40)),
+            );
         }
         let text = std::fs::read_to_string(path(&socket)).expect("the log");
         let _ = std::fs::remove_dir_all(&dir);

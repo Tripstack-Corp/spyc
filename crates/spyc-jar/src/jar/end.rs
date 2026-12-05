@@ -61,7 +61,11 @@ pub(super) fn end(socket: &Path, code: i32, why: &str) -> ! {
     if code == 0 {
         crate::record::forget(socket);
     } else {
-        crate::record::note(socket, &format!("ended with code {code}: {why}"));
+        crate::record::note(
+            socket,
+            crate::record::Kind::Failure,
+            &format!("ended with code {code}: {why}"),
+        );
     }
     let _address = leave(socket);
     // Its socket and lock file gone, its process not yet.
@@ -105,11 +109,16 @@ pub(super) fn on_panic(socket: PathBuf) {
         if crate::threads::contained() {
             crate::record::note(
                 &socket,
+                crate::record::Kind::Note,
                 &format!("{thread} {info}; the upgrade is refused and the jar runs on"),
             );
             return;
         }
-        crate::record::note(&socket, &format!("{thread} {info}"));
+        crate::record::note(
+            &socket,
+            crate::record::Kind::Failure,
+            &format!("{thread} {info}"),
+        );
         end(&socket, PANICKED, &format!("{thread} panicked"));
     }));
 }
