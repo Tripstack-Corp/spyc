@@ -527,6 +527,9 @@ pub(super) fn start_in(
     }
     // A name the last session at this address went by isn't this one's.
     forget_name(&socket)?;
+    // What the token file held: a starter that skipped the start lock may
+    // have kept its jar's there, and bound first.
+    let prior = super::tokens::load(place, &socket);
     let token = super::tokens::new()?;
     super::tokens::save(place, &socket, &token)?;
     crate::handover_fault::reached(crate::handover_fault::Point::SessionTokenSaved);
@@ -564,7 +567,7 @@ pub(super) fn start_in(
             // read, and the handover stays where it is.
             crate::handover_fault::kept();
             if ours(&start.token) {
-                super::tokens::forget(place, &socket);
+                give_back_token(place, &socket, prior.as_deref());
             }
             crate::handover_fault::kept();
             // Another session's jar bound the name first.
@@ -583,12 +586,23 @@ pub(super) fn start_in(
         let _ = jar.wait();
         crate::handover_fault::kept();
         if ours(&start.token) {
-            super::tokens::forget(place, &socket);
+            give_back_token(place, &socket, prior.as_deref());
         }
         crate::handover_fault::kept();
         return Err(NameTaken(name.to_string()).into());
     }
     Ok(socket)
+}
+
+/// Put back what the token file of the jar at `socket` held before a start
+/// wrote its own there, `prior`: none, or another starter's.
+fn give_back_token(place: &super::place::Place, socket: &Path, prior: Option<&[u8]>) {
+    match prior {
+        Some(prior) => {
+            let _ = super::tokens::save(place, socket, prior);
+        }
+        None => super::tokens::forget(place, socket),
+    }
 }
 
 /// The lock file every session jar's start in a sessions directory takes.

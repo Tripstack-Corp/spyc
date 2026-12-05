@@ -23,6 +23,8 @@ const FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(super) struct EventWriter {
     tx: Sender<Write>,
     told: Option<String>,
+    /// Whether the next name told carries the lines written under the last.
+    carry: bool,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -48,6 +50,7 @@ impl App {
         self.runtime.event_writer = Some(EventWriter {
             tx,
             told: None,
+            carry: true,
             thread,
         });
     }
@@ -78,6 +81,18 @@ impl App {
         }
     }
 
+    /// The session leaves its log behind at its next name: `shared`, another
+    /// session's name too, when the log was written under it, or with no
+    /// name, whatever it was written under. A carry would move that other
+    /// session's lines to this one's (#1742).
+    pub(super) fn leave_event_log(&mut self, shared: Option<&str>) {
+        if let Some(writer) = &mut self.runtime.event_writer
+            && shared.is_none_or(|name| writer.told.as_deref() == Some(name))
+        {
+            writer.carry = false;
+        }
+    }
+
     /// Stamp what was noted since the last pass, keep it, and have it
     /// written. Whether the frame changed.
     pub(crate) fn settle_events(&mut self) -> bool {
@@ -86,8 +101,15 @@ impl App {
             && let Some(name) = self.state.session_name.as_deref()
             && writer.told.as_deref() != Some(name)
         {
-            let _ = writer.tx.send(Write::Session(name.to_string()));
-            writer.told = Some(name.to_string());
+            let name = name.to_string();
+            let told = if writer.carry {
+                Write::Session(name.clone())
+            } else {
+                Write::Switch(name.clone())
+            };
+            let _ = writer.tx.send(told);
+            writer.told = Some(name);
+            writer.carry = true;
         }
         if pending.is_empty() {
             return false;

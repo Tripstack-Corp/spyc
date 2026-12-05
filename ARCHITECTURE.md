@@ -1206,10 +1206,13 @@ a sessions directory holds `starting.lock`, a `flock`, from its look at the
 name until then. Two `^d` under one name at once each found the name free,
 each saved its token over the other's, and each took the jar that bound first
 for its own: one spyc let its tabs go into a session that wasn't its own. A
-start whose jar isn't the one bound is `NameTaken`: it ends its jar, forgets
-the token only while it is still the one it saved, and `^d` takes another
-name and starts again, going back to its first name if eight are refused. The
-spyc a `^d` starts restores the save that `^d` made, by its id
+start whose jar isn't the one bound is `NameTaken`: it ends its jar, and while
+the token file still holds the token it saved, puts back what the file held
+before, which a starter that skipped the lock may have kept for the jar bound
+there. `^d` then takes another name and starts again, going back to its first
+name once eight have been refused. A session that leaves a name another goes by
+leaves that name's event log too: its lines stay where both sessions wrote
+them. The spyc a `^d` starts restores the save that `^d` made, by its id
 (`--handed-over-session`), not the newest under the name, which the other
 `^d` saved under too. Nothing reports a wrong answer here: each spyc
 believes it has detached.
