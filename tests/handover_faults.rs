@@ -1288,20 +1288,34 @@ fn plain(
     (a, jars)
 }
 
+/// A directory no socket can be bound in until this drops.
+struct Unbindable(PathBuf);
+
+impl Drop for Unbindable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
 /// `^d` in a plain spyc running [`TABS`] tabs, killed at the point.
 fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (mut a, jars) = plain(world, spyc, ("ha", "alpha"), case.runs, case.fault());
     let before = running(world, &[(a.pid(), jars)]);
-    let _taken = matches!(case.handover, Handover::DetachRefused).then(|| {
-        let name = world
-            .saved()
-            .into_iter()
-            .find(|m| m.pid == Some(a.pid()))
-            .expect("the session saved")
-            .name;
-        let socket = world.runtime().join(format!("spyc/sessions/{name}.sock"));
-        std::os::unix::net::UnixListener::bind(socket).unwrap()
+    // Refused: the sessions directory takes no socket, so no session jar
+    // can be bound. (Another session's jar at the name is no refusal: the
+    // session takes another name, #1742.)
+    let _unbindable = matches!(case.handover, Handover::DetachRefused).then(|| {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let sessions = world.runtime().join("spyc/sessions");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&sessions)
+            .unwrap();
+        std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
+        Unbindable(sessions)
     });
     a.type_keys(b"\x04");
     if case.fault().is_none() && matches!(case.handover, Handover::DetachRefused) {
