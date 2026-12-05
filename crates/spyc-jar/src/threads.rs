@@ -120,6 +120,9 @@ where
         };
         cv.notify_all();
         if let Some(done) = gave_up {
+            // A step given up on has ended: a debug build's fault point for
+            // a panic in what `late` does.
+            crate::pause::at("step-landed");
             if let Some(done) = done {
                 late(done);
             }
