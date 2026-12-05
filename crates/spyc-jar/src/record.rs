@@ -104,10 +104,21 @@ pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> St
     format!("{PROGRAM_END}{pid}, {how}")
 }
 
-/// How the program ended, when the last line of `text`, a record, says it.
+/// How the program ended, when `text`, a record, says nothing else: a
+/// record with a line that says the jar failed is a failure's, whatever came
+/// after it.
 pub fn program_end(text: &str) -> Option<&str> {
+    if failure(text).is_some() {
+        return None;
+    }
     let last = text.lines().last()?;
     last.find(PROGRAM_END).map(|at| &last[at..])
+}
+
+/// The last line of `text`, a record, that says the jar failed: any line
+/// other than its program's end.
+pub fn failure(text: &str) -> Option<&str> {
+    text.lines().rev().find(|l| !l.contains(PROGRAM_END))
 }
 
 /// Remove the log of a jar that ended well.
