@@ -122,6 +122,89 @@ fn bind(mut up: Upstream, binding: &[String], io_timeout: Duration) -> Option<Up
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write as _;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A kind no version-1 jar sends, in the range kept for kinds no release
+    /// knows.
+    const LATER_KIND: u8 = 250;
+
+    /// A later jar in a directory that is this user's alone: it welcomes each
+    /// lookup and answers its `describe` with a critical frame of
+    /// [`LATER_KIND`]. How many lookups came.
+    fn later_jar(dir: &Path) -> (std::path::PathBuf, Arc<AtomicUsize>) {
+        use spyc_jar::proto::{self, CRITICAL, Msg};
+        use std::os::unix::fs::PermissionsExt;
+        let jars = dir.join("jars");
+        std::fs::create_dir(&jars).unwrap();
+        std::fs::set_permissions(&jars, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = jars.join("j.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                count.fetch_add(1, Ordering::SeqCst);
+                let welcome = Msg::Welcome {
+                    version: 1,
+                    child_pid: 4242,
+                    head: 0,
+                    base: 0,
+                    rows: 24,
+                    cols: 80,
+                };
+                let _ = proto::read_msg(&mut conn);
+                let _ = proto::write_msg(&mut conn, &welcome);
+                if matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Describe))) {
+                    let mut frame = 2u32.to_be_bytes().to_vec();
+                    frame.extend([LATER_KIND, CRITICAL]);
+                    let _ = conn.write_all(&frame);
+                }
+            }
+        });
+        (socket, asked)
+    }
+
+    /// #1797: a proxy whose spyc went, asking its jar for the next one and
+    /// meeting a critical kind it doesn't know, asks no more for that
+    /// request, and logs the kind it met rather than a jar naming no spyc.
+    #[test]
+    fn a_jar_that_sends_an_unknown_critical_kind_is_asked_once_and_named() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let (socket, asked) = later_jar(dir.path());
+        let (gone, server_side) = UnixStream::pair().unwrap();
+        drop(server_side);
+        let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let mut stdout = Vec::new();
+        crate::state::with_state_root(dir.path(), || {
+            super::super::server::proxy_following(
+                std::io::Cursor::new(format!("{request}\n")),
+                &mut stdout,
+                gone,
+                (None, None, Some(&socket)),
+                Duration::from_secs(2),
+            )
+        })
+        .unwrap();
+        let log = std::fs::read_to_string(dir.path().join("mcp.log")).unwrap_or_default();
+        assert!(
+            log.contains(&format!("kind {LATER_KIND}")),
+            "the log doesn't name the kind: {log}"
+        );
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "the proxy asked again after the jar sent a kind it doesn't know; it logged: {log}"
+        );
+        assert!(
+            String::from_utf8_lossy(&stdout).contains(r#""id":1"#),
+            "the request went unanswered"
+        );
+    }
 
     #[test]
     fn initialize_and_initialized_bind_a_session_and_nothing_else_does() {
