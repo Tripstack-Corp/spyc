@@ -4,7 +4,9 @@
 //! lines back for the Model and appends after them; a session renamed, or
 //! restored under another name, carries what it wrote to the new name's file.
 //! A session that leaves a name another session goes by as well (#1742)
-//! carries nothing: the file is that session's too.
+//! carries nothing: the file is that session's too. A `^d` trying another
+//! name writes that name's file from what the session holds, and takes it
+//! back when the try fails ([`Write::Try`], [`Write::Back`]).
 //! Past [`CAP`] bytes a file keeps its newer half.
 //!
 //! `spyc events [NAME] [-n N] [-f]` prints a session's log from a shell
@@ -22,6 +24,14 @@ pub enum Write {
     /// The session is called this now, and leaves what it wrote to the file
     /// of the name it went by, which another session goes by as well.
     Switch(String),
+    /// A `^d` tries the session's jar under this name (#1742): its file
+    /// gets these lines, what the session holds, and what is written until
+    /// [`Write::Back`]. Nothing is read from a file or carried out of one.
+    Try(String, Vec<String>),
+    /// The try failed: the session goes by the name before it again, whose
+    /// file gets what was written since. The tried name's file goes when the
+    /// try made it and nothing else wrote there.
+    Back,
     /// Append these lines to the session's file.
     Append(Vec<String>),
     /// Answer once everything told before this is written.
@@ -46,11 +56,72 @@ pub fn spawn(
     (tx, thread)
 }
 
+/// A `^d`'s try of a name: the file written before it, whether the try
+/// made the tried file, the bytes it wrote there, and the lines since.
+struct Trying {
+    from: Option<PathBuf>,
+    made: bool,
+    written: u64,
+    since: Vec<String>,
+}
+
+/// The bytes [`append`] writes for `lines`.
+fn appended_len(lines: &[String]) -> u64 {
+    if lines.is_empty() {
+        return 0;
+    }
+    (lines.iter().map(String::len).sum::<usize>() + lines.len()) as u64
+}
+
+/// [`Write::Back`]: the file before the try is the one written again.
+fn back(dir: &Path, current: &mut Option<PathBuf>, trying: Trying) {
+    let tried = current.take();
+    if let Some(from) = trying.from {
+        if !trying.since.is_empty() {
+            let _ = append(dir, &from, &trying.since);
+        }
+        *current = Some(from);
+    }
+    if let Some(tried) = tried
+        && trying.made
+        && std::fs::metadata(&tried).is_ok_and(|m| m.len() == trying.written)
+    {
+        let _ = std::fs::remove_file(tried);
+    }
+}
+
 fn run(dir: &Path, rx: &Receiver<Write>, earlier: &dyn Fn(Vec<String>)) {
     let mut current: Option<PathBuf> = None;
+    let mut trying: Option<Trying> = None;
     for told in rx {
         match told {
+            Write::Try(name, lines) => {
+                if let Some(was) = trying.take() {
+                    back(dir, &mut current, was);
+                }
+                let Some(to) = file_for(dir, &name) else {
+                    continue;
+                };
+                let made = to.symlink_metadata().is_err();
+                let written = if lines.is_empty() || append(dir, &to, &lines).is_err() {
+                    0
+                } else {
+                    appended_len(&lines)
+                };
+                trying = Some(Trying {
+                    from: current.replace(to),
+                    made,
+                    written,
+                    since: Vec::new(),
+                });
+            }
+            Write::Back => {
+                if let Some(was) = trying.take() {
+                    back(dir, &mut current, was);
+                }
+            }
             Write::Session(ref name) | Write::Switch(ref name) => {
+                trying = None;
                 let Some(to) = file_for(dir, name) else {
                     current = None;
                     continue;
@@ -68,8 +139,12 @@ fn run(dir: &Path, rx: &Receiver<Write>, earlier: &dyn Fn(Vec<String>)) {
                 earlier(before);
             }
             Write::Append(lines) => {
-                if let Some(path) = &current {
-                    let _ = append(dir, path, &lines);
+                if let Some(path) = &current
+                    && append(dir, path, &lines).is_ok()
+                    && let Some(trying) = trying.as_mut()
+                {
+                    trying.written += appended_len(&lines);
+                    trying.since.extend(lines);
                 }
             }
             Write::Flush(done) => {

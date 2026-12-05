@@ -821,7 +821,8 @@ const fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
 /// Put back what the token file of the jar at `socket` held before a start
 /// wrote its own there, `prior`, exactly as it was found, its owner record
 /// included: none, or another starter's, which comes back naming whoever it
-/// named.
+/// named. A starter that skips the start lock and saves between that read
+/// and this write loses its token here; that race is not handled.
 fn give_back_token(
     place: &super::place::Place,
     socket: &Path,
