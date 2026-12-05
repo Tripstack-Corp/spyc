@@ -86,7 +86,9 @@ pub(super) fn binds(msg: &Value) -> bool {
 // after the spyc that launched it goes; a proxy that ends with its first spyc
 // leaves the agent without spyc's tools, and nothing says so.
 /// The spyc that owns the jar at `jar` now, connected and bound by replaying
-/// `binding`; asked until `until`.
+/// `binding`; asked until `until`. A jar that sends a critical kind this
+/// build doesn't know isn't asked again for this request: the agent's next
+/// request asks once more.
 pub(super) fn follow(
     jar: &Path,
     binding: &[String],
@@ -94,7 +96,17 @@ pub(super) fn follow(
     until: Instant,
 ) -> Option<Upstream> {
     loop {
-        if let Some(upstream) = crate::pane::jar::owner_mcp(jar)
+        let asked = crate::pane::jar::owner_mcp(jar);
+        if let Some(kind) = asked.as_ref().err().and_then(unknown_kind) {
+            mcp_log(&format!(
+                "proxy: the pane's jar sent a critical frame of kind {kind}, which this spyc \
+                 doesn't know; asking it no more for this request"
+            ));
+            return None;
+        }
+        if let Some(upstream) = asked
+            .ok()
+            .flatten()
             .and_then(|path| UnixStream::connect(&path).ok())
             .and_then(|stream| Upstream::new(stream, io_timeout).ok())
             .and_then(|up| bind(up, binding, io_timeout))
@@ -107,6 +119,15 @@ pub(super) fn follow(
             return None;
         }
         std::thread::sleep(FOLLOW_POLL);
+    }
+}
+
+/// The critical kind this build doesn't know that `e` met, when that is what
+/// `e` is.
+fn unknown_kind(e: &anyhow::Error) -> Option<u8> {
+    match e.downcast_ref::<spyc_jar::proto::ReadError>() {
+        Some(spyc_jar::proto::ReadError::UnknownCritical(kind)) => Some(*kind),
+        _ => None,
     }
 }
 

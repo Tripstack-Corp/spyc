@@ -208,11 +208,11 @@ fn the_mcp_proxy_follows_no_jar_under_a_directory_open_to_others() {
         let host = jarred(&place, dir.path());
         let socket = host.jar_socket().unwrap().to_path_buf();
         eventually("the jar names its owner's MCP socket", || {
-            super::super::owner_mcp(&socket).is_some()
+            super::super::owner_mcp(&socket).is_ok_and(|mcp| mcp.is_some())
         });
 
         set_mode(&place.dirs[0], 0o777);
-        let followed = super::super::owner_mcp(&socket);
+        let followed = super::super::owner_mcp(&socket).ok().flatten();
         set_mode(&place.dirs[0], 0o700);
 
         assert_eq!(

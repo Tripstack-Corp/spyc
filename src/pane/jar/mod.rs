@@ -464,15 +464,14 @@ fn as_screen(text: &str) -> String {
 const OWNER_MCP: &str = "owner_mcp";
 
 /// R30a: the MCP socket of the spyc that owns the jar at `socket`, as the jar
-/// says; `None` while no spyc owns it, or when it doesn't answer. Asked as a
-/// lookup, which needs no token, of a socket of this user's in a directory
-/// that is this user's alone (finding 14, the 3.0 review's E2).
-pub fn owner_mcp(socket: &Path) -> Option<std::path::PathBuf> {
-    place::describe(socket)
-        .ok()?
+/// says; `None` while no spyc owns it, and an error saying why when it doesn't
+/// answer. Asked as a lookup, which needs no token, of a socket of this user's
+/// in a directory that is this user's alone (finding 14, the 3.0 review's E2).
+pub fn owner_mcp(socket: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
+    Ok(place::describe(socket)?
         .into_iter()
         .find(|(k, v)| k == OWNER_MCP && !v.is_empty())
-        .map(|(_, v)| std::path::PathBuf::from(v))
+        .map(|(_, v)| std::path::PathBuf::from(v)))
 }
 
 /// How long spyc waits for a jar's answer to an upgrade: past the longest
