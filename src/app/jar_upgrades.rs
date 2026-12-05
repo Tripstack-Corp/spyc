@@ -406,9 +406,8 @@ mod tests {
                     if t.starts_with("//") {
                         continue;
                     }
-                    let built =
-                        t.contains("Msg::Upgrade {") && !t.contains("if let ") && !t.contains("=>");
-                    let asked = t.contains(".upgrade(") && t.contains(',');
+                    let built = builds_an_upgrade(t);
+                    let asked = t.contains(".upgrade(") && !t.contains(".upgrade()");
                     let looked = t.contains("look(&signals");
                     let chosen = t.contains("= upgrade_target(");
                     if built || asked || looked || chosen {
@@ -428,6 +427,41 @@ mod tests {
             ],
             "an upgrade spyc asks for names upgrade_target's entry"
         );
+    }
+
+    /// Whether `line` builds an `upgrade` request: any `Msg::Upgrade {` but
+    /// a pattern's, which follows a `let`, matches `{ .. }`, or opens a
+    /// match arm. A request built inside a call or an `if let` counts.
+    fn builds_an_upgrade(line: &str) -> bool {
+        const AT: &str = "Msg::Upgrade {";
+        line.match_indices(AT).any(|(i, _)| {
+            let before = line[..i].trim_end();
+            let after = line[i + AT.len()..].trim_start();
+            let arm = (before.is_empty() || before.ends_with('|')) && line.contains("=>");
+            !(before.ends_with("let") || after.starts_with("..") || arm)
+        })
+    }
+
+    /// Refuter round 3: a request built inside a call or an `if let` is
+    /// found; a pattern isn't.
+    #[test]
+    fn a_request_built_anywhere_is_found_and_a_pattern_isnt() {
+        for built in [
+            "if let Err(e) = link.out.send(&Msg::Upgrade { binary: beside }) {",
+            "let ask = Msg::Upgrade {",
+            "send(Msg::Upgrade { binary })",
+        ] {
+            assert!(builds_an_upgrade(built), "{built}");
+        }
+        for pattern in [
+            "if let Msg::Upgrade { binary } = msg {",
+            "Msg::Upgrade { binary } => begin(binary),",
+            "if let Msg::Upgrade { .. } = jar.next() {",
+            "matches!(m, Msg::Upgrade { .. })",
+            "| Msg::Upgrade { .. } => {}",
+        ] {
+            assert!(!builds_an_upgrade(pattern), "{pattern}");
+        }
     }
 
     /// C11: the store's fallback to the `spyc-jar` beside spyc is said to
