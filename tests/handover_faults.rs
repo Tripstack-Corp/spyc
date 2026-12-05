@@ -1247,6 +1247,9 @@ enum Handover {
     /// `^d` in a plain spyc whose session's jar can't start: no socket can
     /// be bound.
     DetachRefused,
+    /// `^d` in a plain spyc whose session's jar starts and can't bind its
+    /// socket: spyc stays.
+    DetachBindFails,
     /// `^d` in a plain spyc whose session's name may be another's, a socket
     /// there: it takes another name and starts again (#1742).
     DetachRenamed,
@@ -1371,9 +1374,10 @@ fn run(case: &Case) {
         .arg("--version")
         .fork_output();
     let (before, _alive) = match case.handover {
-        Handover::Detach | Handover::DetachRefused | Handover::DetachRenamed => {
-            crash_detach(&world, case)
-        }
+        Handover::Detach
+        | Handover::DetachRefused
+        | Handover::DetachBindFails
+        | Handover::DetachRenamed => crash_detach(&world, case),
         Handover::Upgrade => crash_upgrade(&world, case),
         Handover::DetachProject | Handover::DetachTab => crash_move(&world, case),
         Handover::AttachProjectGiver
@@ -1459,7 +1463,13 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     // Refused: the sessions directory takes no socket, so no session jar
     // can be bound. (Another session's jar at the name is no refusal: the
     // session takes another name, #1742.)
-    let _unbindable = matches!(case.handover, Handover::DetachRefused).then(|| {
+    // Or the start's lock and the jar's are there already, so the jar starts
+    // and only its bind fails.
+    let refused = matches!(
+        case.handover,
+        Handover::DetachRefused | Handover::DetachBindFails
+    );
+    let _unbindable = refused.then(|| {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         let sessions = world.runtime().join("spyc/sessions");
         std::fs::DirBuilder::new()
@@ -1467,6 +1477,12 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
             .mode(0o700)
             .create(&sessions)
             .unwrap();
+        if matches!(case.handover, Handover::DetachBindFails) {
+            let name = session_name(world);
+            for lock in ["starting.lock".to_string(), format!("{name}.sock.lock")] {
+                std::fs::write(sessions.join(lock), "").unwrap();
+            }
+        }
         std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
         Unbindable(sessions)
     });
@@ -1486,10 +1502,14 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         at
     });
     a.type_keys(b"\x04");
-    if case.fault().is_none() && matches!(case.handover, Handover::DetachRefused) {
+    if case.fault().is_none() && refused {
         // Refused, spyc stays with every tab, the session saved as its own
         // again (`detach.kept`'s step run to its end).
-        a.wait_drawn("can't detach");
+        a.wait_drawn(if matches!(case.handover, Handover::DetachBindFails) {
+            "jar didn't start"
+        } else {
+            "can't detach"
+        });
         assert!(alive(a.pid()), "spyc left after a refused ^d; {}", a.tail());
         let mut before = before;
         before.owners.push(a.pid());
@@ -2660,6 +2680,7 @@ cases! {
     detach_first_released: Detach, "detach.released:1", Attach, Tabs;
     detach_last_released: Detach, "detach.released:2", Attach, Tabs;
     detach_kept: DetachRefused, "detach.kept", Restore, Tabs;
+    detach_bind_fails_kept: DetachBindFails, "detach.kept", Restore, Tabs;
     detach_renamed_saved: DetachRenamed, "detach.saved:2", Restore, Tabs;
     detach_renamed_released: DetachRenamed, "detach.released:1", Attach, Tabs;
     detach_task_saved: Detach, "detach.saved", Restore, Task;
@@ -2693,6 +2714,7 @@ cases! {
     // Controls: each handover run to its end, nothing killed.
     detach_done: Detach, "", Attach, Task;
     detach_refused_done: DetachRefused, "", Restore, Tabs;
+    detach_bind_fails_done: DetachBindFails, "", Restore, Tabs;
     detach_renamed_done: DetachRenamed, "", Attach, Tabs;
     upgrade_done: Upgrade, "", Restore, Tabs;
     move_done: DetachProject, "", Attach, Task;
