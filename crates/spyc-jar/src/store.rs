@@ -70,33 +70,64 @@ impl CopyLock {
     }
 }
 
-/// Copies an upgrade made or took and hasn't kept: removed when dropped,
-/// however the upgrade ends, a panic's unwinding included.
+/// Copies an upgrade made or took and hasn't kept, and the locks it holds.
+///
+/// The copies are removed and the locks let go when it is dropped, however
+/// the upgrade ends. Dropped by a panic's unwinding, it hands them to a thread
+/// of its own, so a removal a file system that hangs holds keeps neither
+/// the panic's answer nor anything the upgrade held.
 #[derive(Default)]
-pub struct Leftovers(Vec<PathBuf>);
+pub struct Leftovers {
+    copies: Vec<PathBuf>,
+    locks: Vec<(PathBuf, CopyLock)>,
+}
 
 impl Leftovers {
     /// `copy` goes when the upgrade ends.
     pub fn add(&mut self, copy: &Path) {
-        if !self.0.iter().any(|c| c == copy) {
-            self.0.push(copy.to_path_buf());
+        if !self.copies.iter().any(|c| c == copy) {
+            self.copies.push(copy.to_path_buf());
         }
     }
 
-    /// `copy` is kept after all.
-    pub fn keep(&mut self, copy: &Path) {
-        self.0.retain(|c| c != copy);
+    /// `lock`, on `copy`, is let go when the upgrade ends.
+    pub fn hold(&mut self, copy: &Path, lock: CopyLock) {
+        self.locks.push((copy.to_path_buf(), lock));
     }
-}
 
-impl Drop for Leftovers {
-    fn drop(&mut self) {
-        for copy in std::mem::take(&mut self.0) {
+    /// `copy` is kept after all, and its lock with it.
+    pub fn keep(&mut self, copy: &Path) -> Option<CopyLock> {
+        self.copies.retain(|c| c != copy);
+        let at = self.locks.iter().position(|(c, _)| c == copy)?;
+        Some(self.locks.swap_remove(at).1)
+    }
+
+    /// Remove the copies, then let the locks go.
+    fn clear(copies: Vec<PathBuf>, locks: Vec<(PathBuf, CopyLock)>) {
+        for copy in copies {
             // A debug build's removal may be held here, as a hung file
             // system would hold it.
             crate::pause::at("copy-removing");
             remove_copy(&copy);
         }
+        drop(locks);
+    }
+}
+
+impl Drop for Leftovers {
+    fn drop(&mut self) {
+        let (copies, locks) = (
+            std::mem::take(&mut self.copies),
+            std::mem::take(&mut self.locks),
+        );
+        if !std::thread::panicking() {
+            return Self::clear(copies, locks);
+        }
+        // A thread the OS refuses leaves the copies to a sweep, which takes
+        // them once their locks have gone with this process's descriptors.
+        let _ = crate::threads::start_contained("jar-copy-clear", move || {
+            Self::clear(copies, locks);
+        });
     }
 }
 
@@ -221,7 +252,7 @@ pub fn one_file(
     write_whole(named, &dir).map(|(path, lock)| OneFile {
         path,
         copied: true,
-        lock: Some(lock),
+        lock,
     })
 }
 
@@ -321,9 +352,9 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 /// Copy `src` into a new entry of `dir`, named after it and made unique:
 /// written to a temporary name, synced, made `0555`, then renamed, so no
 /// partial binary ever sits under an entry's name. The entry is made under
-/// a hidden name, which no sweep reads, and locked ([`CopyLock`]) before
-/// it takes its own.
-fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<(PathBuf, CopyLock)> {
+/// a hidden name, and locked ([`CopyLock`]) before it takes its own, where
+/// the file system allows.
+fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<(PathBuf, Option<CopyLock>)> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let stem = src
         .file_name()
@@ -338,8 +369,10 @@ fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<(PathBuf, CopyLock)> {
         .mode(0o700)
         .create(&making)
         .with_context(|| format!("create {}", making.display()))?;
-    let made = (|| -> anyhow::Result<CopyLock> {
-        let lock = CopyLock::take(&making)?;
+    let made = (|| -> anyhow::Result<Option<CopyLock>> {
+        // Best effort: a file system that refuses a directory's lock fails
+        // the sweep's lock too, which then leaves the copy alone.
+        let lock = CopyLock::take(&making).ok();
         let tmp = making.join(".spyc-jar.partial");
         let mut to = std::fs::OpenOptions::new()
             .write(true)
