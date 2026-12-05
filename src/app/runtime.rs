@@ -125,6 +125,8 @@ pub(super) struct Runtime {
     pub(super) handover_starting: bool,
     /// Where that worker's start lands.
     pub(super) handover_starts: Landing<super::detach::HandoverStart>,
+    /// How many names this `^d` found another session's jar bound at.
+    pub(super) handover_names_taken: u8,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
     /// `:upgrade`, for the loop to look for the new binary.
@@ -448,6 +450,7 @@ impl Runtime {
             inputs_handled: 0,
             handover_asked: false,
             handover_starting: false,
+            handover_names_taken: 0,
             handover_starts: Landing::default(),
             handover: None,
             upgrade_pending: false,
