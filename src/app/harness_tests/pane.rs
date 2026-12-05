@@ -1954,7 +1954,7 @@ fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
             std::fs::write(
             &claude,
             format!(
-                "#!/usr/bin/env bash\nread -r q\nprintf '%s' \"$q\" > {got}.tmp && mv {got}.tmp {got}\nsleep 5\n",
+                "#!/usr/bin/env bash\nread -r q\nprintf '%s' \"$q\" > {got}.tmp && mv {got}.tmp {got}\nexec tail -f /dev/null\n",
                 got = got.display()
             ),
         )

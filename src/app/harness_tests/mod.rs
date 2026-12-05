@@ -56,7 +56,7 @@ fn fake_agent_script() -> std::path::PathBuf {
         printf '%s\n' \"$CODEX_HOME\" > \"$argv.home\"\n\
         printf '%s\n' \"$SPYC_PANE_ID\" > \"$argv.pane\"\n\
         mv \"$argv.tmp\" \"$argv\"\n\
-        exec sleep 30\n";
+        exec tail -f /dev/null\n";
     static SCRIPT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     SCRIPT
         .get_or_init(|| {
@@ -591,3 +591,4 @@ mod session_restore;
 mod shell_agents;
 
 mod codex_output;
+mod pane_program_life;

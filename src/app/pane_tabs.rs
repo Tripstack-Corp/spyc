@@ -1001,7 +1001,7 @@ mod suspend_action_tests {
     fn a_key_bound_to_pane_toggle_suspend_suspends_then_resumes_the_tab() {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = app_with_tab(tmp.path(), "sleep 30");
+            let mut app = app_with_tab(tmp.path(), "tail -f /dev/null");
 
             let fx = app.handle_key(key('X')).unwrap();
             assert!(suspended(&app), "the tab is suspended");
