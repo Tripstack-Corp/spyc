@@ -181,6 +181,7 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
 struct Kept {
     named: String,
     copy: PathBuf,
+    lock: Option<crate::store::CopyLock>,
 }
 
 /// The jar's socket, whose record (`record.rs`) says what an upgrade gave
@@ -261,12 +262,21 @@ impl Drop for Claim {
 /// the claim go and tell `reply` why, then remove the copy it made.
 fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answered: &AtomicBool) {
     crate::threads::panic_if_asked("jar-upgrade");
+    // What the upgrade leaves goes as it ends, however it ends.
+    let mut gone = crate::store::Leftovers::default();
     let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner).take();
-    // A kept copy of another file goes; one of this file may run again.
-    let (reusable, mut gone) = match kept {
-        Some(k) if k.named == binary => (Some(k.copy), Vec::new()),
-        Some(k) => (None, vec![k.copy]),
-        None => (None, Vec::new()),
+    // A kept copy of another file goes; one of this file may run again,
+    // locked meanwhile.
+    let (reusable, mut lock) = match kept {
+        Some(k) if k.named == binary => {
+            gone.add(&k.copy);
+            (Some(k.copy), k.lock)
+        }
+        Some(k) => {
+            gone.add(&k.copy);
+            (None, None)
+        }
+        None => (None, None),
     };
     let mut copied = None;
     // The blob always has a program (decision M): nothing is copied or run
@@ -280,38 +290,31 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
         // The copy and the first start share one deadline, paid while the
         // program is still served.
         let started_by = Instant::now() + FIRST_START;
-        match one_file_by(shared, binary, reusable.clone(), started_by) {
+        match one_file_by(shared, binary, reusable, started_by) {
             Ok(image) => {
-                let failed = run(shared, &image.path, started_by);
-                copied = image.copied.then_some(image.path);
-                failed
+                if image.copied {
+                    gone.add(&image.path);
+                    copied = Some(image.path.clone());
+                }
+                lock = image.lock.or(lock);
+                run(shared, &image.path, started_by)
             }
             Err(e) => e,
         }
     };
     // Review finding A3: a copy made for an upgrade that didn't happen goes;
-    // a store entry stays. A busy upgrade's copy is kept for the next
-    // request instead, decided under the claim: no other upgrade can keep
-    // its own over it meanwhile, and one kept already goes.
-    if let Some(r) = reusable
-        && copied.as_ref() != Some(&r)
+    // a store entry stays. A busy upgrade's copy is kept, locked, for the
+    // next request instead, decided under the claim: no other upgrade can
+    // keep its own meanwhile, and this one emptied `KEPT` as it began.
+    if why == reason::UPGRADE_BUSY
+        && let Some(copy) = copied
     {
-        gone.push(r);
-    }
-    if let Some(path) = copied {
-        if why == reason::UPGRADE_BUSY {
-            let kept = Kept {
-                named: binary.to_string(),
-                copy: path,
-            };
-            let replaced = KEPT
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .replace(kept);
-            gone.extend(replaced.map(|old| old.copy));
-        } else {
-            gone.push(path);
-        }
+        gone.keep(&copy);
+        *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept {
+            named: binary.to_string(),
+            copy,
+            lock,
+        });
     }
     drop(claim);
     reply.send(
@@ -326,12 +329,7 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
     // system that hangs can then hold neither of (#1721). Such a removal
     // holds this thread alone, and the next request's copy, on the same
     // file system, lingers and keeps every later one busy.
-    for path in gone {
-        // A debug build's removal may be held here, as a hung file system
-        // would hold it.
-        crate::pause::at("copy-removing");
-        crate::store::remove_copy(&path);
-    }
+    drop(gone);
 }
 
 /// The file this jar runs from: an entry of its store, its own copy, or for
