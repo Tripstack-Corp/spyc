@@ -140,7 +140,7 @@ pub(super) struct Runtime {
     /// `^d`'s handover ([`HandoverState`]).
     pub(super) handover_state: HandoverState,
     /// Where that worker's start lands.
-    pub(super) handover_starts: Landing<super::detach::HandoverStart>,
+    pub(super) handover_starts: Landing<super::landing::Progress<super::detach::HandoverStart>>,
     /// The id of the save the `^d` that started this spyc made.
     pub(super) handed_save: Option<u64>,
     /// `:upgrade`, for the loop to look for the new binary.
@@ -344,7 +344,7 @@ pub(super) struct Runtime {
     /// What each look at a tab's jar came to: the tab's id and label too.
     pub(super) jar_upgrade_results: Landing<(String, String, super::jar_upgrades::Looked)>,
     /// A detached project's session jar, started or not (`project_move`).
-    pub(super) moved_starts: Landing<super::project_move::MovedStart>,
+    pub(super) moved_starts: Landing<super::landing::Progress<super::project_move::MovedStart>>,
     /// Another session's spyc, asked to let its session go (`:attach project`).
     pub(super) attach_releases: Landing<super::project_move::Released>,
     /// This spyc let its session go to another (`spyc/release`): it saves

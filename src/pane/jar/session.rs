@@ -687,6 +687,7 @@ const START_POLL: Duration = Duration::from_millis(20);
 /// running `argv` in `cwd` at once, with no terminal until one attaches. Its
 /// token is kept where `spyc attach` reads it. In `place`, else this
 /// user's, as a tab's jar is.
+#[cfg(test)]
 pub fn start(
     place: Option<super::place::Place>,
     name: &str,
@@ -694,27 +695,41 @@ pub fn start(
     cwd: &Path,
     size: (u16, u16),
 ) -> anyhow::Result<PathBuf> {
+    start_noting(place, name, argv, cwd, size, || {})
+}
+
+/// [`start`], calling `waiting` once when another start holds the lock every
+/// start in the sessions directory takes ([`starting`]), so the user can be
+/// told what the start waits for.
+pub fn start_noting(
+    place: Option<super::place::Place>,
+    name: &str,
+    argv: Vec<String>,
+    cwd: &Path,
+    size: (u16, u16),
+    waiting: impl FnOnce(),
+) -> anyhow::Result<PathBuf> {
     let place = match place {
         Some(place) => place,
         None => super::place::Place::for_this_user()?,
     };
-    start_in(&place, name, argv, cwd, size)
+    start_in(&place, name, (argv, cwd), size, waiting)
 }
 
 /// [`start`], with the jar and its directories `place` names.
 pub(super) fn start_in(
     place: &super::place::Place,
     name: &str,
-    argv: Vec<String>,
-    cwd: &Path,
+    (argv, cwd): (Vec<String>, &Path),
     (rows, cols): (u16, u16),
+    waiting: impl FnOnce(),
 ) -> anyhow::Result<PathBuf> {
     use super::place::{SocketState, socket_state};
     let sessions = place.prepare_sessions()?;
     let socket = socket_in(&sessions, name)?;
     // Held until the jar is bound, or its start given up: a second start of
     // the name then finds the first's jar there.
-    let _starting = starting(&sessions, place.hold.saturating_mul(2))?;
+    let _starting = starting(&sessions, place.hold.saturating_mul(2), waiting)?;
     match socket_state(&socket) {
         // Another jar may be bound at the name: it is that session's, and
         // only a bind of this one's own could make it this one's (#1742).
@@ -836,12 +851,17 @@ const STARTING: &str = "starting.lock";
 
 /// Take the lock every session jar's start in `sessions` holds from the look
 /// at its name to its jar bound there (#1742), waiting up to `wait` for
-/// another start to finish: two starts of one name at once each found it
-/// free, and each took the jar that bound first for its own. A `flock`, so
-/// two starts in one process exclude each other as two processes do. A lock
-/// replaced while held (set aside as open to others, or linked twice) lets a
-/// second start in, and the bind decides.
-fn starting(sessions: &Path, wait: Duration) -> anyhow::Result<std::fs::File> {
+/// another start to finish, and calling `waiting` once when it does: two
+/// starts of one name at once each found it free, and each took the jar that
+/// bound first for its own. A `flock`, so two starts in one process exclude
+/// each other as two processes do. A lock replaced while held (set aside as
+/// open to others, or linked twice) lets a second start in, and the bind
+/// decides.
+fn starting(
+    sessions: &Path,
+    wait: Duration,
+    waiting: impl FnOnce(),
+) -> anyhow::Result<std::fs::File> {
     use rustix::fs::{FlockOperation, flock};
     let at = sessions.join(STARTING);
     // Through `state::private`: made `0600`, never opened through a link,
@@ -850,10 +870,14 @@ fn starting(sessions: &Path, wait: Duration) -> anyhow::Result<std::fs::File> {
     let file = crate::state::private::open_file(&at, rustix::fs::OFlags::empty())
         .with_context(|| format!("open {}", at.display()))?;
     let until = Instant::now() + wait;
+    let mut waiting = Some(waiting);
     loop {
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => return Ok(file),
             Err(rustix::io::Errno::WOULDBLOCK) if Instant::now() < until => {
+                if let Some(waiting) = waiting.take() {
+                    waiting();
+                }
                 std::thread::sleep(START_POLL);
             }
             Err(rustix::io::Errno::WOULDBLOCK) => {
@@ -1104,9 +1128,9 @@ mod tests {
             let started = start_in(
                 &place,
                 "CORIANDER_CLOVE",
-                vec!["/bin/true".into()],
-                runtime.path(),
+                (vec!["/bin/true".into()], runtime.path()),
                 (24, 80),
+                || {},
             );
             assert!(started.is_err(), "a jar that exits at once starts nothing");
             assert_eq!(shown_name(&socket).as_deref(), Some("CORIANDER_CLOVE"));
@@ -1142,9 +1166,9 @@ mod tests {
             let started = start_in(
                 &place,
                 "CORIANDER_CLOVE",
-                vec!["/bin/true".into()],
-                runtime.path(),
+                (vec!["/bin/true".into()], runtime.path()),
                 (24, 80),
+                || {},
             );
             assert!(started.is_err(), "a start replaced another table's token");
             assert_eq!(
@@ -1301,9 +1325,9 @@ mod tests {
             let started = start_in(
                 &place,
                 "CORIANDER_CLOVE",
-                vec!["/bin/sh".into()],
-                dir.path(),
+                (vec!["/bin/sh".into()], dir.path()),
                 (24, 80),
+                || {},
             );
             let err = started.expect_err("its jar never bound, so the start has none");
             assert!(
