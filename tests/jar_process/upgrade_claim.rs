@@ -436,7 +436,6 @@ const PANIC_POINTS: [&str; 9] = [
 /// panic has one answer wherever it is, failed (7), which spyc doesn't ask
 /// again; one in a step on a thread of its own was busy (5), "no thread".
 #[test]
-#[ignore = "red until refuter round 3: a panic in a step on a thread of its own answers busy"]
 fn a_panic_at_any_upgrade_step_is_refused_and_the_jar_runs_on() {
     for point in PANIC_POINTS {
         let at: &std::path::Path = point.as_ref();

@@ -17,7 +17,8 @@
 //! go.
 //!
 //! Every point is also a fault point: `SPYC_JAR_PANIC_AT` names one where a
-//! debug build panics, once per process.
+//! debug build panics, once per process: the first time it is reached, or
+//! the `n`th for `<name>#<n>` (the parked validation is `validating#2`).
 
 /// The FIFOs of points that can't open theirs when they are reached.
 #[cfg(debug_assertions)]
@@ -57,17 +58,22 @@ pub fn prepare() {
 pub const fn prepare() {}
 
 /// Panic at the point `name`, once per process, when a debug build's
-/// `SPYC_JAR_PANIC_AT` names it: a test's fault point, every pause point
-/// being one.
+/// `SPYC_JAR_PANIC_AT` names it (`<name>` or `<name>#<n>`, the `n`th time
+/// it is reached): a test's fault point, every pause point being one.
 #[cfg(debug_assertions)]
 fn panic_if_asked(name: &'static str) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static FIRED: AtomicBool = AtomicBool::new(false);
-    if std::env::var("SPYC_JAR_PANIC_AT").as_deref() == Ok(name)
-        && !FIRED.swap(true, Ordering::SeqCst)
-    {
-        panic!("a panic at {name}, as SPYC_JAR_PANIC_AT asks");
-    }
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static REACHED: AtomicUsize = AtomicUsize::new(0);
+    let Ok(asked) = std::env::var("SPYC_JAR_PANIC_AT") else {
+        return;
+    };
+    let (point, nth) = asked
+        .split_once('#')
+        .map_or((asked.as_str(), 1), |(p, n)| (p, n.parse().unwrap_or(1)));
+    assert!(
+        !(point == name && REACHED.fetch_add(1, Ordering::SeqCst) + 1 == nth),
+        "a panic at {name}, as SPYC_JAR_PANIC_AT asks"
+    );
 }
 
 /// Stop at the pause point `name` when a debug build is asked to.
