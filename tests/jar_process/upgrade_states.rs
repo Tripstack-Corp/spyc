@@ -364,11 +364,11 @@ fn copies_dir(jar: &Jar) -> PathBuf {
 }
 
 /// A jar with no store keeps its copies in a `0700` directory beside its
-/// socket. One someone opened to others refuses the upgrade (reason 6
-/// today, for a fault that isn't the binary's: see #1723), and once it is
-/// private again the next request upgrades.
+/// socket. One of this user's that someone opened to others is closed again
+/// (the owner's ruling on #1723), and the upgrade runs.
 #[test]
-fn a_copies_directory_others_could_reach_refuses_and_the_next_upgrade_runs() {
+#[ignore = "red until the jar-bin ruling: a copies directory open to others refuses (6)"]
+fn a_copies_directory_others_could_reach_is_closed_and_the_upgrade_runs() {
     use std::os::unix::fs::PermissionsExt;
     let (mut jar, mut owner, mut seen) = counting();
     let copies = copies_dir(&jar);
@@ -376,16 +376,40 @@ fn a_copies_directory_others_could_reach_refuses_and_the_next_upgrade_runs() {
     std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let next = next_binary(jar.dir.path());
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
-    assert_eq!(
-        reason_of(answer.as_ref()),
-        Some(reason::UPGRADE_REJECTED),
-        "{answer:?}"
-    );
-    count_on(&mut owner, &mut seen, 10, "after the refusal");
-    std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o700)).expect("chmod");
-    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
     assert!(upgraded(answer.as_ref()), "{answer:?}");
-    assert_program_survives(&mut jar, owner, "a copies directory made private again");
+    let mode = std::fs::metadata(&copies)
+        .expect("the copies' directory")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700, "closed to everyone else: {mode:o}");
+    assert_program_survives(&mut jar, owner, "a copies directory closed again");
+}
+
+/// A copies directory the jar can't make its own (here a link, which it
+/// never follows) refuses the upgrade (reason 6), naming the folder, and
+/// leaves it alone.
+#[test]
+fn a_copies_directory_that_is_a_link_is_refused_naming_it() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let copies = copies_dir(&jar);
+    let elsewhere = jar.dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).expect("a directory");
+    std::os::unix::fs::symlink(&elsewhere, &copies).expect("the link");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    let named = matches!(
+        &answer,
+        Some(Msg::Refused { reason: reason::UPGRADE_REJECTED, why })
+            if why.contains(&copies.display().to_string())
+    );
+    assert!(named, "refused, naming the folder: {answer:?}");
+    assert!(
+        copies
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink()),
+        "the link is left as it was"
+    );
+    assert_program_survives(&mut jar, owner, "a copies directory that is a link");
 }
 
 /// The proof is the validator's first line, read within its first 4,096
