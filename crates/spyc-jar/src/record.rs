@@ -82,6 +82,34 @@ pub(crate) fn note(socket: &Path, line: &str) {
     );
 }
 
+/// What begins the line a jar's record takes as it reaps its program (#1792).
+pub const PROGRAM_END: &str = "its program, pid ";
+
+/// The record's line for program `pid`'s end, `status` as `waitpid` gave
+/// it: its code, or the signal that ended it and whether it dumped core.
+pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> String {
+    let how = match (status.exit_status(), status.terminating_signal()) {
+        (Some(code), _) => format!("exited with code {code}"),
+        (None, Some(signal)) => {
+            // `WCOREDUMP`'s bit, the same on Linux and macOS.
+            let core = if status.as_raw() & 0x80 == 0 {
+                ""
+            } else {
+                ", dumping core"
+            };
+            format!("was ended by signal {signal}{core}")
+        }
+        _ => format!("ended with status {:#x}", status.as_raw()),
+    };
+    format!("{PROGRAM_END}{pid}, {how}")
+}
+
+/// How the program ended, when the last line of `text`, a record, says it.
+pub fn program_end(text: &str) -> Option<&str> {
+    let last = text.lines().last()?;
+    last.find(PROGRAM_END).map(|at| &last[at..])
+}
+
 /// Remove the log of a jar that ended well.
 pub(crate) fn forget(socket: &Path) {
     let _ = std::fs::remove_file(path(socket));
