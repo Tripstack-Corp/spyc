@@ -152,6 +152,7 @@ pub(super) fn wait_child(shared: &Shared) {
     let pid = i32::try_from(shared.child_pid())
         .ok()
         .and_then(Pid::from_raw);
+    let raw = pid.map_or(0, |p| p.as_raw_nonzero().get());
     let (exit, how) = loop {
         shared.parked().insert(Who::Waiter);
         shared.wake_parked();
@@ -177,15 +178,20 @@ pub(super) fn wait_child(shared: &Shared) {
         }
         match rustix::process::waitpid(pid, WaitOptions::NOHANG) {
             Ok(None) => {}
-            Ok(Some((_, status))) => break ended(status),
-            Err(e) => break ((-1, false), format!("its end couldn't be read: {e}")),
+            Ok(Some((_, status))) => {
+                break (ended(status), crate::record::program_ended(raw, status));
+            }
+            Err(e) => {
+                let line = format!(
+                    "{}{raw}, couldn't be reaped: {e}",
+                    crate::record::PROGRAM_END
+                );
+                break ((-1, false), line);
+            }
         }
     };
     // Before the exit is kept, so whoever sees the exit finds the line.
-    crate::record::note(
-        &shared.cfg.socket,
-        &format!("its program, pid {}, {how}", shared.child_pid()),
-    );
+    crate::record::note(&shared.cfg.socket, &how);
     let mut st = shared.lock();
     st.exit = Some(exit);
     shared.waiter_done.store(true, Ordering::SeqCst);
@@ -195,29 +201,15 @@ pub(super) fn wait_child(shared: &Shared) {
     shared.pump_bell.ring();
 }
 
-/// How the program ended, as the jar keeps it and as its record says it
-/// (#1792): its code, or the signal that ended it and whether it dumped core.
-fn ended(status: rustix::process::WaitStatus) -> ((i32, bool), String) {
+/// How the program ended, as the jar keeps it: its code, or the signal
+/// that ended it.
+fn ended(status: rustix::process::WaitStatus) -> (i32, bool) {
     match (status.exit_status(), status.terminating_signal()) {
-        (Some(code), _) => ((code, false), format!("exited with code {code}")),
+        (Some(code), _) => (code, false),
         // As the frozen `exited` fixture has it: the code is the signal's
         // number.
-        (None, Some(signal)) => {
-            // `WCOREDUMP`'s bit, the same on Linux and macOS.
-            let core = if status.as_raw() & 0x80 == 0 {
-                ""
-            } else {
-                ", dumping core"
-            };
-            (
-                (signal, true),
-                format!("was ended by signal {signal}{core}"),
-            )
-        }
-        _ => (
-            (-1, false),
-            format!("ended with status {:#x}", status.as_raw()),
-        ),
+        (None, Some(signal)) => (signal, true),
+        _ => (-1, false),
     }
 }
 
