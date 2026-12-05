@@ -848,6 +848,37 @@ mod tests {
 
     const UUID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
 
+    /// #1743: a session restored under the name a running session goes by
+    /// takes a name of its own, and says so: two sessions never share one.
+    #[test]
+    fn a_restore_under_a_running_sessions_name_takes_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sockets = tempfile::Builder::new()
+            .prefix("sn")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let _running =
+                std::os::unix::net::UnixListener::bind(sockets.path().join("SAME_NAME.sock"))
+                    .unwrap();
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(sockets.path().to_path_buf());
+            let mut saved = app.build_manifest();
+            saved.name = "SAME_NAME".into();
+            app.adopt_session(&saved);
+            let name = app.state.session_name.clone().unwrap_or_default();
+            assert_ne!(
+                name, "SAME_NAME",
+                "the restore shares a running session's name"
+            );
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                flash.contains("SAME_NAME") && flash.contains(&name),
+                "the restore didn't say so: {flash:?}"
+            );
+        });
+    }
+
     fn tab(command: &str, hint: Option<&str>) -> SavedTab {
         serde_json::from_value(serde_json::json!({
             "command": command, "label": "t", "cwd": "/tmp", "agent_kind": "codex",

@@ -833,6 +833,110 @@ fn the_first_detach_in_a_plain_spyc_frees_the_terminal() {
     back.quit_spyc();
 }
 
+/// The session jars' sockets in `dirs`.
+fn session_sockets(dirs: &Dirs) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dirs.runtime.join("spyc/sessions"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sock"))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Wait until `spyc` has exited or said `said`; whether it exited.
+fn exited_or_said(spyc: &mut Attached, said: &str) -> bool {
+    let seen = Arc::clone(&spyc.seen);
+    let text = move || String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+    let child = &mut spyc.child;
+    let mut exited = false;
+    patience::until_seen(
+        &format!("spyc to exit or say {said:?}"),
+        Duration::from_millis(50),
+        || {
+            exited = child.try_wait().unwrap().is_some();
+            exited || text().contains(said)
+        },
+        || format!("the terminal showed:\n{:?}", text()),
+    );
+    exited
+}
+
+/// #1742: two plain spycs going by one name, neither with a socket yet: the
+/// first `^d` binds the name, and the second, refused that bind, detaches
+/// under a name of its own rather than staying or sharing it.
+#[test]
+fn a_detach_whose_name_another_session_bound_detaches_under_another_name() {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let mut first = Attached::start(&dirs, &[]);
+    let mut second = Attached::start(&dirs, &[]);
+    first.wait_drawn(&dirs.mark());
+    second.wait_drawn(&dirs.mark());
+    for spyc in [&first, &second] {
+        spyc.type_keys(b":name SAME_NAME\r");
+        spyc.wait_for("the session to take the name", "session name: SAME_NAME");
+    }
+    first.type_keys(b"\x04");
+    assert!(first.exit().success(), "{:?}", first.text());
+    second.type_keys(b"\x04");
+    let exited = exited_or_said(&mut second, "can't detach");
+    assert!(exited, "the second spyc stayed: {:?}", second.text());
+    assert!(second.exit().success(), "{:?}", second.text());
+    let sockets = session_sockets(&dirs);
+    assert_eq!(sockets.len(), 2, "a session jar each: {sockets:?}");
+    let other = sockets
+        .iter()
+        .map(|s| s.file_stem().unwrap().to_string_lossy().into_owned())
+        .find(|n| n != "SAME_NAME")
+        .expect("the second session under a name of its own");
+    assert!(
+        second.text().contains(&format!("spyc attach {other}")),
+        "the terminal wasn't told how to come back: {:?}",
+        second.text()
+    );
+}
+
+/// D2, as #1742 relies on it: a `^d` whose session jar can't be bound (the
+/// sessions directory here takes no new socket) leaves spyc running, its
+/// tab's program with it, and says why.
+#[test]
+fn a_detach_that_cant_bind_its_session_leaves_spyc_running_with_its_tabs() {
+    use std::os::unix::fs::PermissionsExt;
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        "[pane]\njars = true\ntabs = [\"cat\"]\n",
+    )
+    .unwrap();
+    let mut plain = Attached::start(&dirs, &[]);
+    plain.wait_drawn(&dirs.mark());
+    let jars = dirs.runtime.join("spyc/jars");
+    let tab_jars = || {
+        std::fs::read_dir(&jars)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "sock"))
+            .count()
+    };
+    eventually("the tab's jar to run", || tab_jars() == 1);
+    let sessions = dirs.runtime.join("spyc/sessions");
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
+    plain.type_keys(b"\x04");
+    let exited = exited_or_said(&mut plain, "can't detach");
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        !exited,
+        "spyc left with no session jar to hold its tabs: {:?}",
+        plain.text()
+    );
+    assert_eq!(tab_jars(), 1, "the tab's jar went with the refused detach");
+    assert!(session_sockets(&dirs).is_empty(), "a session jar runs");
+    plain.quit_spyc();
+}
+
 #[test]
 fn a_bare_spyc_attach_asks_which_of_several_sessions() {
     let dirs = Dirs::new();
