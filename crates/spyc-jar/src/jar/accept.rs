@@ -18,6 +18,31 @@ use crate::proto::{self, Msg, Role, reason};
 /// The most tokenless connections open at once.
 const MAX_TOKENLESS: usize = 16;
 
+/// Whether a connection of `role` may join the `others` a handover would
+/// carry besides the owner's: at most [`crate::handover::MAX_CONNS`] in
+/// all, one place kept for an owner, so an upgrade's connections always
+/// fit (S7(b), #1723). A lookup isn't carried; an owner always has its place.
+const fn room_for(role: Role, others: usize) -> Result<(), (u16, &'static str)> {
+    match role {
+        Role::Lookup | Role::Owner => Ok(()),
+        Role::Reader | Role::Program if others < crate::handover::MAX_CONNS - 1 => Ok(()),
+        Role::Reader | Role::Program => Err((
+            reason::UNSPECIFIED,
+            "the jar has as many connections as an upgrade carries",
+        )),
+    }
+}
+
+/// The connections a handover would carry besides the owner's: every one
+/// but lookups.
+fn others_carried(shared: &Shared, st: &State) -> usize {
+    shared
+        .conns()
+        .iter()
+        .filter(|(id, c)| c.role != Role::Lookup && st.owner != Some(**id))
+        .count()
+}
+
 pub(super) fn register(shared: &Shared, id: u64, role: Role, sock: Arc<UnixStream>) -> Arc<Conn> {
     no_sigpipe(&sock);
     if role == Role::Lookup {
@@ -249,6 +274,8 @@ pub(super) fn serve(shared: &Arc<Shared>, sock: Arc<UnixStream>, ticket: u64) {
         }
         Role::Owner | Role::Reader | Role::Lookup => Ok(()),
     };
+    // S7(b), #1723: no more connections than a handover carries.
+    let allowed = allowed.and_then(|()| room_for(role, others_carried(shared, &st)));
     if let Err((r, why)) = allowed {
         drop(st);
         refuse(r, why.into());
@@ -373,6 +400,21 @@ fn spare() -> Option<std::fs::File> {
 
 #[cfg(test)]
 mod tests {
+    /// S7(b): readers and the program fill all but one of a handover's
+    /// places, which an owner always has; lookups aren't carried.
+    #[test]
+    fn a_handover_has_room_for_its_owner_whoever_came_first() {
+        use super::room_for;
+        use crate::handover::MAX_CONNS;
+        use crate::proto::Role;
+        for role in [Role::Reader, Role::Program] {
+            assert!(room_for(role, MAX_CONNS - 2).is_ok(), "{role:?}");
+            assert!(room_for(role, MAX_CONNS - 1).is_err(), "{role:?}");
+        }
+        assert!(room_for(Role::Owner, MAX_CONNS - 1).is_ok());
+        assert!(room_for(Role::Lookup, MAX_CONNS * 2).is_ok());
+    }
+
     use super::*;
     use std::io::Write;
     use std::os::unix::net::UnixListener;

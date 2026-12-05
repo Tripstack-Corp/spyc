@@ -152,7 +152,6 @@ fn allow_open_files(n: u64) {
 /// 200th reader is refused, saying why; an owner is welcomed; and the
 /// upgrade carries all 200, each reader hearing it and answered after it.
 #[test]
-#[ignore = "red until S7(b): the jar admits more connections than a handover carries"]
 fn s07_the_jar_admits_what_a_handover_carries_its_owner_included() {
     allow_open_files(2048);
     let mut jar = Jar::start(&[], &["/bin/cat"]);
