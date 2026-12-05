@@ -103,10 +103,18 @@ pub fn build_of(image: &Path, copies: &Path) -> String {
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
-/// The one file an upgrade to `named` runs: `named` itself when it's an
-/// entry of `store`, or a copy written whole into `store`, or into `copies`
-/// for a jar with none. `named` must be absolute.
-pub fn one_file(named: &Path, store: Option<&Path>, copies: &Path) -> anyhow::Result<OneFile> {
+/// The one file an upgrade to `named` runs.
+///
+/// `named` itself when it's an entry of `store`, or a copy written whole
+/// into `store`, or into `copies` for a jar with none. `kept`, a copy an
+/// earlier, busy upgrade to the same path made, is that copy when
+/// [`still_a_copy_of`] it. `named` must be absolute.
+pub fn one_file(
+    named: &Path,
+    store: Option<&Path>,
+    copies: &Path,
+    kept: Option<&Path>,
+) -> anyhow::Result<OneFile> {
     if !named.is_absolute() {
         bail!("{} isn't an absolute path", named.display());
     }
@@ -130,7 +138,64 @@ pub fn one_file(named: &Path, store: Option<&Path>, copies: &Path) -> anyhow::Re
         private_dir(copies)?;
         copies.to_path_buf()
     };
+    if let Some(kept) = kept
+        && still_a_copy_of(kept, named, &dir)
+    {
+        return Ok(OneFile {
+            path: kept.to_path_buf(),
+            copied: true,
+        });
+    }
     write_whole(named, &dir).map(|path| OneFile { path, copied: true })
+}
+
+/// Whether `kept`, a copy kept after a busy upgrade, may run for `named`.
+///
+/// The owner's ruling on refuter round 2's R2. It is checked as a store entry
+/// is (an entry of `dir`, `0700` and this user's, its file a regular one
+/// of this user's that nobody can write, no link anywhere), and the same
+/// bytes as `named` now. Content, not a file's times or size, says it's
+/// unchanged. A copy reused this way is one whose first run macOS has
+/// already checked.
+pub fn still_a_copy_of(kept: &Path, named: &Path, dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(entry) = kept.parent() else {
+        return false;
+    };
+    if kept.file_name().is_none_or(|f| f != ENTRY_FILE)
+        || entry.parent() != Some(dir)
+        || private_dir(entry).is_err()
+    {
+        return false;
+    }
+    let own_and_closed = kept.symlink_metadata().is_ok_and(|m| {
+        m.file_type().is_file()
+            && m.uid() == rustix::process::getuid().as_raw()
+            && m.mode() & 0o222 == 0
+    });
+    own_and_closed && same_bytes(kept, named).unwrap_or(false)
+}
+
+/// Whether `a` and `b` hold the same bytes: each opened as
+/// [`open_binary`] opens a binary, and read through.
+fn same_bytes(one: &Path, other: &Path) -> anyhow::Result<bool> {
+    let ((first, first_len), (second, second_len)) = (open_binary(one)?, open_binary(other)?);
+    if first_len != second_len {
+        return Ok(false);
+    }
+    let mut first = std::io::BufReader::new(first);
+    let mut second = std::io::BufReader::new(second);
+    let (mut ours, mut theirs) = (vec![0u8; 64 << 10], vec![0u8; 64 << 10]);
+    loop {
+        let read = first.read(&mut ours)?;
+        if read == 0 {
+            return Ok(second.read(&mut theirs[..1])? == 0);
+        }
+        second.read_exact(&mut theirs[..read])?;
+        if ours[..read] != theirs[..read] {
+            return Ok(false);
+        }
+    }
 }
 
 /// Remove `copy`, a copy [`one_file`] made, with the entry it made for it.
@@ -305,7 +370,7 @@ mod tests {
         binary(&entry);
         let copies = tmp.path().join("copies");
         assert_eq!(
-            one_file(&entry, Some(&store), &copies).unwrap(),
+            one_file(&entry, Some(&store), &copies, None).unwrap(),
             OneFile {
                 path: entry.clone(),
                 copied: false
@@ -314,7 +379,7 @@ mod tests {
 
         let loose = tmp.path().join("jar-next");
         std::fs::write(&loose, b"the new binary").unwrap();
-        let into_store = one_file(&loose, Some(&store), &copies).unwrap();
+        let into_store = one_file(&loose, Some(&store), &copies, None).unwrap();
         assert!(into_store.copied);
         let into_store = into_store.path;
         assert_eq!(store_of(&into_store).as_deref(), Some(store.as_path()));
@@ -329,14 +394,14 @@ mod tests {
             "a copy, not a link"
         );
 
-        let without = one_file(&loose, None, &copies).unwrap().path;
+        let without = one_file(&loose, None, &copies, None).unwrap().path;
         assert_eq!(without.parent().unwrap().parent().unwrap(), copies);
         assert!(build_of(&without, &copies).starts_with("jar-next."));
-        let again = one_file(&loose, None, &copies).unwrap().path;
+        let again = one_file(&loose, None, &copies, None).unwrap().path;
         assert_ne!(again, without, "every copy under a name of its own");
 
-        assert!(one_file(Path::new("relative/spyc-jar"), Some(&store), &copies).is_err());
-        assert!(one_file(&tmp.path().join("missing"), None, &copies).is_err());
+        assert!(one_file(Path::new("relative/spyc-jar"), Some(&store), &copies, None).is_err());
+        assert!(one_file(&tmp.path().join("missing"), None, &copies, None).is_err());
         let left: Vec<_> = std::fs::read_dir(&copies).unwrap().collect();
         assert_eq!(
             left.len(),
@@ -371,7 +436,7 @@ mod tests {
         let dir = tmp.path().join("a-directory");
         std::fs::create_dir(&dir).unwrap();
         for named in [fifo.as_path(), Path::new("/dev/null"), &huge, &dir] {
-            let refused = one_file(named, None, &copies);
+            let refused = one_file(named, None, &copies, None);
             assert!(
                 refused.is_err(),
                 "{} is refused: {refused:?}",

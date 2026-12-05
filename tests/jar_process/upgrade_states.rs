@@ -531,7 +531,6 @@ fn kept_after_busy(
 /// macOS is paid once. Each request copied anew, and a check slower than
 /// `FIRST_START` made every one busy.
 #[test]
-#[ignore = "red until the storeless ruling: every request copies the binary anew"]
 fn a_busy_upgrades_copy_runs_the_next_request_for_the_same_file() {
     let (mut jar, mut owner, mut seen) = counting();
     let named = busy_once(&jar, "jar-busy-once", "first");
@@ -560,7 +559,6 @@ fn a_kept_copy_of_a_file_since_changed_is_not_run() {
 /// runs, as any store entry is, and isn't run: the file named is copied
 /// anew.
 #[test]
-#[ignore = "red until the storeless ruling: every request copies the binary anew"]
 fn a_kept_copy_changed_since_it_was_made_is_not_run() {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
