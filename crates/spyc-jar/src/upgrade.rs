@@ -337,6 +337,7 @@ fn one_file_by(
             // A debug build's copy may be held here, as a hung file system
             // would hold it.
             crate::pause::at("upgrade-copying");
+            crate::pause::at("upgrade-copied");
             one_file(&named, &into, kept.as_deref())
         },
         {

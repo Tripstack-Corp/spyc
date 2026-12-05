@@ -518,3 +518,59 @@ fn a_panic_removing_a_copy_leaves_the_jar_running() {
     );
     assert_program_survives(&mut jar, owner, "a panic removing a copy");
 }
+
+/// Refuter round 3: a step given up on (a copy held at its pause point, as
+/// a hung file system would hold it) that panics once let go
+/// (`upgrade-copied`), or whose clean-up panics (`step-landed`), is written
+/// down as `said`, and upgrades run again. A panic in the clean-up left
+/// every later request busy for the jar's life, and one in the step left
+/// the record without the step's end.
+fn a_step_given_up_on_panics(at: &str, said: &str) {
+    let pause = Pause::new(&["upgrade-copying"]);
+    let [paused, dir] = pause.env();
+    let mut jar = Jar::start_env(
+        &[paused, dir, ("SPYC_JAR_PANIC_AT", at.as_ref())],
+        &[],
+        &counter(),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let held = holding(&pause, "upgrade-copying");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_busy(answer.as_ref(), at);
+    drop(held);
+    let record = spyc_jar::record::path(&jar.socket);
+    eventually(&format!("{at}: the record says {said:?}"), || {
+        std::fs::read_to_string(&record).is_ok_and(|r| r.contains(said))
+    });
+    count_on(&mut owner, &mut seen, 20, "after the panic");
+    let mut patience = Patience::new("the next request to upgrade after the panic");
+    loop {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        if matches!(answer, Some(Msg::Upgraded { .. })) {
+            break;
+        }
+        assert_busy(answer.as_ref(), at);
+        patience.tick(|| format!("{at}: still busy"));
+    }
+    assert_program_survives(&mut jar, owner, at);
+}
+
+#[test]
+#[ignore = "red until refuter round 3: a step given up on that panics"]
+fn a_step_given_up_on_that_panics_is_written_down() {
+    a_step_given_up_on_panics(
+        "upgrade-copied",
+        "which an upgrade gave up waiting on, panicked",
+    );
+}
+
+#[test]
+#[ignore = "red until refuter round 3: a step given up on that panics"]
+fn a_panic_after_a_step_given_up_on_lets_upgrades_run_again() {
+    a_step_given_up_on_panics("step-landed", "step-landed");
+}
