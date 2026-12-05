@@ -451,6 +451,42 @@ mod tests {
         assert!(row.contains("Plan"), "{row}");
     }
 
+    /// `◐` is ambiguous in width: a terminal whose font draws it wider than a
+    /// cell spills it over the next one. What follows the mark anywhere on the
+    /// HUD is a space, never a count or a name it would cover.
+    #[test]
+    #[ignore = "red until fixed: the scripts cell draws ◐ straight before its count"]
+    fn nothing_is_drawn_where_the_running_mark_spills() {
+        use crate::agent::claude_metrics::Scripts;
+        let mut snapshot = Snapshot {
+            tools: Vec::new(),
+            scripts: Scripts {
+                started: 41,
+                calls: 122,
+                failed: 2,
+                running: 1,
+                ..Scripts::default()
+            },
+            ..session()
+        };
+        snapshot.mode.as_mut().unwrap().value.code_mode = Some(true);
+        let shown = rows(&view(Some(&snapshot), false), 200);
+        let marks = shown
+            .iter()
+            .flat_map(|row| row.match_indices('◐').map(move |(at, _)| (row, at)));
+        assert!(
+            marks.clone().count() >= 2,
+            "premise: the mark on both rows: {shown:?}"
+        );
+        for (row, at) in marks {
+            let next = row[at + '◐'.len_utf8()..].chars().next();
+            assert!(
+                next.is_none_or(|c| c == ' '),
+                "{next:?} is drawn where the mark spills: {row:?}"
+            );
+        }
+    }
+
     /// A Code Mode session's scripts: how many, how many threw or still run,
     /// and how many calls each made, on the mode row; a running script on
     /// the tools row.
@@ -470,7 +506,7 @@ mod tests {
         };
         snapshot.mode.as_mut().unwrap().value.code_mode = Some(true);
         let shown = rows(&view(Some(&snapshot), false), 200);
-        assert!(shown[3].contains("scripts 41 ✗2 ◐1"), "{shown:?}");
+        assert!(shown[3].contains("scripts 41 ✗2"), "{shown:?}");
         assert!(shown[3].contains("calls/script 3.0"), "{shown:?}");
         assert!(shown[2].contains("◐ REPL"), "{shown:?}");
         assert!(
