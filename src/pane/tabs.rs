@@ -569,8 +569,8 @@ const LIVE_CWD_TTL: std::time::Duration = std::time::Duration::from_secs(1);
 /// so older session files heal automatically the next time they
 /// load.
 pub fn strip_exit_suffix(label: &str) -> String {
-    // mark_exited writes `format!("{} [exited {}]", label, code)`
-    // where `code` is either a decimal integer or `"?"`. The
+    // mark_exited writes ` [exited N]`, where N is a decimal code,
+    // `signal` and its number, or `?` (`exit_suffix`). The
     // marker substring " [exited " is reserved (any user-set label
     // containing it is recovering display behaviour they likely
     // didn't intend anyway), and the suffix is always at the *end*
@@ -588,18 +588,28 @@ pub fn strip_exit_suffix(label: &str) -> String {
     label.to_string()
 }
 
-/// What a closed tab's label adds: `exited N`, `exited <signal>` for a
-/// program a signal ended, or for a jarred program whose jar went or ended
-/// its lease, why there's no exit to show.
+/// The number in an exit status's signal text: a jar's `signal N`, or
+/// macOS's `strsignal` text, `Terminated: 15`. Linux's has none.
+fn signal_number(text: &str) -> Option<i32> {
+    text.strip_prefix("signal ")
+        .or_else(|| text.rsplit_once(": ").map(|(_, n)| n))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// What a closed tab's label adds: `exited N`, `exited signal N` for a
+/// program a signal ended when its number is known, or for a jarred program
+/// whose jar went or ended its lease, why there's no exit to show.
 fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
     let lost = super::jar::Lost::ALL
         .into_iter()
         .find(|l| status.and_then(portable_pty::ExitStatus::signal) == Some(l.label()));
     match (lost, status) {
         (Some(l), _) => l.label().to_string(),
-        (None, Some(s)) => s.signal().map_or_else(
+        (None, Some(s)) => s.signal().and_then(signal_number).map_or_else(
             || format!("exited {}", s.exit_code()),
-            |signal| format!("exited {signal}"),
+            |n| format!("exited signal {n}"),
         ),
         (None, None) => "exited ?".to_string(),
     }
