@@ -157,11 +157,21 @@ pub fn no_earlier(program: Exact, member: Exact) -> Option<bool> {
     Some(m.saturating_add(slack_us) >= p)
 }
 
-/// This boot's id, read once it reads ([`held_once_read`]).
+/// This boot's id, read once it reads ([`this_boot_from`]).
 #[cfg(target_os = "linux")]
 pub fn this_boot() -> Option<uuid::Uuid> {
     static ID: std::sync::OnceLock<Option<uuid::Uuid>> = std::sync::OnceLock::new();
-    held_once_read(&ID, || super::boot::boot_id()?.parse().ok())
+    this_boot_from(&ID, super::boot::boot_id)
+}
+
+/// [`this_boot`], held in `cell` and read by `read`: a read that fails
+/// is read again at the next ask ([`held_once_read`]).
+#[cfg(any(target_os = "linux", test))]
+pub fn this_boot_from(
+    cell: &std::sync::OnceLock<Option<uuid::Uuid>>,
+    read: impl FnOnce() -> Option<String>,
+) -> Option<uuid::Uuid> {
+    held_once_read(cell, || read()?.parse().ok())
 }
 
 /// What `cell` holds, else `read`'s value, held there once there is one: a

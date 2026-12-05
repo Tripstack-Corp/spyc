@@ -350,47 +350,55 @@ fn a_malformed_exact_field_is_none_and_its_record_still_loads() {
     }
 }
 
-/// #1708, the refuter's round 2: a read of this boot's id that fails is
-/// read again at the next ask rather than held as none, so a record saved
-/// later gains its boot id; and this spyc's own exact start is held only
-/// once it carries one.
+/// #1708, the refuter's round 2: this boot's id, read through
+/// `this_boot`'s own path, is read again after a read that fails rather
+/// than held as none.
 #[test]
 fn a_boot_id_read_that_fails_is_read_again() {
-    use crate::proc_group::exact::held_once_read;
+    use crate::proc_group::exact::this_boot_from;
     let id = uuid::Uuid::from_u128(7);
     let cell = std::sync::OnceLock::new();
-    assert_eq!(held_once_read(&cell, || None), None, "a read that fails");
+    assert_eq!(this_boot_from(&cell, || None), None, "a read that fails");
     assert_eq!(
-        held_once_read(&cell, || Some(id)),
+        this_boot_from(&cell, || Some(id.to_string())),
         Some(id),
         "a failed first read held for good"
     );
     assert_eq!(
-        held_once_read(&cell, || None),
+        this_boot_from(&cell, || None),
         Some(id),
         "a read that worked, held"
     );
+}
 
-    #[cfg(target_os = "linux")]
-    {
-        use crate::proc_group::Exact;
-        let without = Exact {
-            start_ticks: Some(5),
-            ..Exact::NONE
-        };
-        let with = Exact {
-            boot_id: Some(id),
-            ..without
-        };
-        assert!(
-            !without.is_whole() && with.is_whole(),
-            "a Linux start without its boot"
-        );
-        let own = std::sync::OnceLock::new();
-        let held = |read: Exact| {
-            held_once_read(&own, || Some(read).filter(Exact::is_whole)).unwrap_or(read)
-        };
-        assert_eq!(held(without), without);
-        assert_eq!(held(with), with, "a record saved later lacks its boot id");
-    }
+/// #1708: this spyc's own exact start, through `own_exact`'s own path, is
+/// held only once it carries this boot's id, so a record saved after a read
+/// without it gains it.
+#[cfg(target_os = "linux")]
+#[test]
+fn own_exact_start_is_held_only_with_its_boot_id() {
+    use crate::proc_group::Exact;
+    let without = Exact {
+        start_ticks: Some(5),
+        ..Exact::NONE
+    };
+    let with = Exact {
+        boot_id: Some(uuid::Uuid::from_u128(7)),
+        ..without
+    };
+    let cell = std::sync::OnceLock::new();
+    assert_eq!(
+        crate::proc_group::own_exact_from(&cell, || without),
+        without
+    );
+    assert_eq!(
+        crate::proc_group::own_exact_from(&cell, || with),
+        with,
+        "a record saved later lacks its boot id"
+    );
+    assert_eq!(
+        crate::proc_group::own_exact_from(&cell, || Exact::NONE),
+        with,
+        "a whole read, held"
+    );
 }
