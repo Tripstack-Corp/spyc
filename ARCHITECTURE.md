@@ -1198,6 +1198,22 @@ word, rather than named as another spyc's. Once that spyc has gone, this
 matters only if its pid comes back as another spyc's that owns a jar, and
 then the tab waits instead of saying who owns it.
 
+<!-- SPYC-TRAP: session-bound-by-its-own-jar -->
+A session goes by a name once its own jar is bound at `sessions/<NAME>.sock`
+(#1742), so `session::start` counts a start as its own only when the jar bound
+there says, by its pid, that it is the one this start spawned. Every start in
+a sessions directory holds `starting.lock`, a `flock`, from its look at the
+name until then. Two `^d` under one name at once each found the name free,
+each saved its token over the other's, and each took the jar that bound first
+for its own: one spyc let its tabs go into a session that wasn't its own. A
+start whose jar isn't the one bound is `NameTaken`: it ends its jar, forgets
+the token only while it is still the one it saved, and `^d` takes another
+name and starts again, going back to its first name if eight are refused. The
+spyc a `^d` starts restores the save that `^d` made, by its id
+(`--handed-over-session`), not the newest under the name, which the other
+`^d` saved under too. Nothing reports a wrong answer here: each spyc
+believes it has detached.
+
 Both orders are checked by crashing spyc, not by reading the code: a debug
 build ends itself with `SIGKILL` at a named point after each write and each
 jar let go in these handovers when `SPYC_HANDOVER_FAULT` names it

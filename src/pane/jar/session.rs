@@ -510,7 +510,11 @@ pub(super) fn start_in(
     (rows, cols): (u16, u16),
 ) -> anyhow::Result<PathBuf> {
     use super::place::{SocketState, socket_state};
-    let socket = socket_in(&place.prepare_sessions()?, name)?;
+    let sessions = place.prepare_sessions()?;
+    let socket = socket_in(&sessions, name)?;
+    // Held until the jar is bound, or its start given up: a second start of
+    // the name then finds the first's jar there.
+    let _starting = starting(&sessions, place.hold.saturating_mul(2))?;
     match socket_state(&socket) {
         // Another jar may be bound at the name: it is that session's, and
         // only a bind of this one's own could make it this one's (#1742).
@@ -551,6 +555,7 @@ pub(super) fn start_in(
     // once this returns with the jar live.
     crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionJar);
     let until = Instant::now() + place.hold;
+    let ours = |token: &[u8]| super::tokens::load(place, &socket).as_deref() == Some(token);
     while socket_state(&socket) != SocketState::Live {
         if Instant::now() >= until || jar.try_wait().is_ok_and(|exit| exit.is_some()) {
             let _ = jar.kill();
@@ -558,7 +563,9 @@ pub(super) fn start_in(
             // The jar never came up: it, and its token, are for no spyc to
             // read, and the handover stays where it is.
             crate::handover_fault::kept();
-            super::tokens::forget(place, &socket);
+            if ours(&start.token) {
+                super::tokens::forget(place, &socket);
+            }
             crate::handover_fault::kept();
             // Another session's jar bound the name first.
             if socket_state(&socket) == SocketState::Live {
@@ -568,7 +575,64 @@ pub(super) fn start_in(
         }
         std::thread::sleep(START_POLL);
     }
+    // SPYC-TRAP(session-bound-by-its-own-jar): a live socket at the name is
+    // this start's only once the jar bound there says it is this one; else a
+    // starter that skipped the lock bound it first, and its token is its own.
+    if !bound_by(&socket, jar.id(), place.hold) {
+        let _ = jar.kill();
+        let _ = jar.wait();
+        crate::handover_fault::kept();
+        if ours(&start.token) {
+            super::tokens::forget(place, &socket);
+        }
+        crate::handover_fault::kept();
+        return Err(NameTaken(name.to_string()).into());
+    }
     Ok(socket)
+}
+
+/// The lock file every session jar's start in a sessions directory takes.
+const STARTING: &str = "starting.lock";
+
+/// Take the lock every session jar's start in `sessions` holds from the look
+/// at its name to its jar bound there (#1742), waiting up to `wait` for
+/// another start to finish: two starts of one name at once each found it
+/// free, and each took the jar that bound first for its own. A `flock`, so
+/// two starts in one process exclude each other as two processes do.
+fn starting(sessions: &Path, wait: Duration) -> anyhow::Result<std::fs::File> {
+    use rustix::fs::{FlockOperation, flock};
+    use std::os::unix::fs::OpenOptionsExt;
+    let at = sessions.join(STARTING);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&at)
+        .with_context(|| format!("open {}", at.display()))?;
+    let until = Instant::now() + wait;
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(rustix::io::Errno::WOULDBLOCK) if Instant::now() < until => {
+                std::thread::sleep(START_POLL);
+            }
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                anyhow::bail!("another session's jar is still starting")
+            }
+            Err(e) => return Err(e).with_context(|| format!("lock {}", at.display())),
+        }
+    }
+}
+
+/// Whether the jar bound at `socket` says it is the process `pid`.
+fn bound_by(socket: &Path, pid: u32, wait: Duration) -> bool {
+    let pid = pid.to_string();
+    super::place::describe_within(socket, wait).is_ok_and(|said| {
+        said.iter()
+            .any(|(key, value)| key == "pid" && *value == pid)
+    })
 }
 
 /// A session jar's start refused because another session's jar is bound at

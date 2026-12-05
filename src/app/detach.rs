@@ -137,6 +137,12 @@ impl App {
         }
     }
 
+    /// The id of the save a `^d` handed this spyc, its own jar's
+    /// ([`HANDED_OVER_SESSION`]).
+    pub const fn set_handed_save(&mut self, id: Option<u64>) {
+        self.runtime.handed_save = id;
+    }
+
     /// `^d` / `:detach`.
     pub(super) fn detach(&mut self) {
         if self.runtime.own_jar.is_some() {
@@ -173,6 +179,11 @@ impl App {
                 .flash_info(format!("detach: {name}'s jar is starting"));
             return;
         }
+        let first = self
+            .runtime
+            .handover_first_name
+            .get_or_insert_with(|| name.clone())
+            .clone();
         // Bound by another session's jar already: never saved under it, where
         // that session's spyc could take this save for its own.
         if self.name_bound_elsewhere(&name) {
@@ -184,7 +195,7 @@ impl App {
         });
         let (exe, cwd) = match ready {
             Ok(ready) => ready,
-            Err(e) => return self.state.flash_error(refused_detach(&e)),
+            Err(e) => return self.handover_stays(&e),
         };
         // SPYC-TRAP(handover-ready-before-release): saved, synced, and its jar
         // running before any jar is let go; a failure of either stays here.
@@ -192,14 +203,14 @@ impl App {
             Ok(saved) => saved,
             Err(e) => {
                 let e = anyhow::Error::new(e).context(format!("{name} wasn't saved"));
-                return self.state.flash_error(refused_detach(&e));
+                return self.handover_stays(&e);
             }
         };
         // Noted before the jar starts, its spyc writing to the same log: the
         // log tells the handover in the order it happens. A start that fails
         // is noted after it, as spyc stays.
         self.state.note_event(&format!(
-            "detached: spyc moves into {name}'s own jar, its tabs running on"
+            "detach: starting {name}'s own jar for spyc to move into, its tabs running on"
         ));
         self.flush_events();
         let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));
@@ -213,16 +224,21 @@ impl App {
             results,
             move || {
                 let _step = crate::handover_fault::step();
-                let started =
-                    crate::pane::jar::session::start(place, &named, handover_argv(&at), &cwd, size)
-                        .map(drop)
-                        .map_err(|e| {
-                            if e.is::<crate::pane::jar::session::NameTaken>() {
-                                Refused::NameTaken
-                            } else {
-                                Refused::Failed(format!("{e:#}"))
-                            }
-                        });
+                let started = crate::pane::jar::session::start(
+                    place,
+                    &named,
+                    handover_argv(&at, kept.id()),
+                    &cwd,
+                    size,
+                )
+                .map(drop)
+                .map_err(|e| {
+                    if e.is::<crate::pane::jar::session::NameTaken>() {
+                        Refused::NameTaken
+                    } else {
+                        Refused::Failed(format!("{e:#}"))
+                    }
+                });
                 if started.is_ok() {
                     handover_fault::reached(Point::DetachJarStarted);
                 }
@@ -241,8 +257,15 @@ impl App {
             },
         );
         self.runtime.handover_starting = true;
+        // Says a rename too: a flash of its own would be gone at once.
+        let renamed = if first == self.state.session_name.clone().unwrap_or_default() {
+            String::new()
+        } else {
+            format!("{first} is another session's; ")
+        };
+        let starting = self.state.session_name.clone().unwrap_or_default();
         self.state
-            .flash_progress("detach: starting the session's own jar");
+            .flash_progress(format!("detach: {renamed}starting {starting}'s own jar"));
     }
 
     /// `^d`'s session jar has started, its spyc running and waiting for this
@@ -267,23 +290,25 @@ impl App {
                 // (#1742): another's was, so this one takes another.
                 Err(Refused::NameTaken) if self.runtime.handover_names_taken < NAME_TRIES => {
                     self.runtime.handover_names_taken += 1;
+                    self.runtime
+                        .handover_first_name
+                        .get_or_insert_with(|| name.clone());
                     self.take_unbound_name(&name);
                     self.prepare_handover();
                     continue;
                 }
                 Err(why) => {
-                    self.runtime.handover_names_taken = 0;
                     let why = match why {
                         Refused::NameTaken => format!("{name} already runs in a jar of its own"),
                         Refused::Failed(why) => why,
                     };
+                    self.handover_stays(&anyhow::anyhow!("{why}"));
                     self.keep_session();
-                    self.state
-                        .flash_error(refused_detach(&anyhow::anyhow!("{why}")));
                     continue;
                 }
             }
             self.runtime.handover_names_taken = 0;
+            self.runtime.handover_first_name = None;
             self.runtime.released = true;
             self.runtime.handover = Some(Handover {
                 name,
@@ -319,6 +344,18 @@ impl App {
                 message: MID_HANDOVER.into(),
             }
         })
+    }
+
+    /// A `^d` that stays, for `e`: the session goes by the name it had
+    /// before the handover took others, and says why.
+    fn handover_stays(&mut self, e: &anyhow::Error) {
+        self.runtime.handover_names_taken = 0;
+        if let Some(first) = self.runtime.handover_first_name.take() {
+            self.state.session_name = Some(first);
+        }
+        let said = refused_detach(e);
+        self.state.note_event(&said);
+        self.state.flash_error(said);
     }
 
     /// The session saved again as this spyc's, after a handover that stayed.
@@ -644,9 +681,10 @@ impl App {
     /// one name (#1742, #1743). The name it takes.
     pub(super) fn take_unbound_name(&mut self, taken: &str) -> String {
         use crate::state::session_names::generate;
+        let saved = crate::state::sessions::names_saved(self.state.session_id);
         let name = (0..64)
             .map(|_| generate())
-            .find(|n| n != taken && !self.name_bound_elsewhere(n))
+            .find(|n| n != taken && !saved.contains(n) && !self.name_bound_elsewhere(n))
             .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()));
         let said = format!("{taken} is another session's; this one goes by {name}");
         self.state.note_event(&said);
@@ -722,7 +760,7 @@ impl App {
         let Some(manifest) = own_session_save(
             crate::state::sessions::load_manifests(),
             (&name, &address),
-            None,
+            self.runtime.handed_save,
             |m| m.running_in(&sessions, Some(&socket)),
         ) else {
             return Vec::new();
@@ -790,46 +828,58 @@ impl App {
 /// spyc it takes the session from (`pane::jar::take::took_over_from`).
 pub const HANDED_OVER_BY: &str = "--handed-over-by";
 
+/// The flag that tells that spyc the id of the save it restores.
+pub const HANDED_OVER_SESSION: &str = "--handed-over-session";
+
 /// What a quit, `spyc shutdown` or an MCP call that changes the session is
 /// told while `^d`'s session jar starts.
 pub(super) const MID_HANDOVER: &str =
     "spyc is moving into its session's own jar: ask again once it has";
 
 /// The save a spyc in its own jar, named `name` at `address`, restores: the
-/// newest one going by either that no running spyc saved.
+/// one `handed` names, from the `^d` that started it, else the newest one
+/// going by either; and only one no running spyc saved. Two `^d` under one
+/// name at once each saved under it, and only the id tells them apart.
 fn own_session_save(
     manifests: Vec<crate::state::sessions::Manifest>,
     (name, address): (&str, &str),
-    _handed: Option<u64>,
+    handed: Option<u64>,
     running: impl Fn(&crate::state::sessions::Manifest) -> bool,
 ) -> Option<crate::state::sessions::Manifest> {
     manifests
         .into_iter()
-        .filter(|m| (m.name == name || m.name == address) && !running(m))
+        .filter(|m| handed.map_or(m.name == name || m.name == address, |id| m.id == id))
+        .filter(|m| !running(m))
         .max_by_key(|m| m.epoch_secs)
 }
 
 /// The command line of the spyc a `^d` starts in the session's own jar: the
-/// binary installed, told this spyc's pid, whose jars it waits for.
-fn handover_argv(exe: &std::path::Path) -> Vec<String> {
+/// binary installed, told this spyc's pid, whose jars it waits for, and the
+/// id of the save it restores.
+fn handover_argv(exe: &std::path::Path, saved: u64) -> Vec<String> {
     vec![
         exe.display().to_string(),
         HANDED_OVER_BY.to_string(),
         std::process::id().to_string(),
+        HANDED_OVER_SESSION.to_string(),
+        saved.to_string(),
     ]
 }
 
 /// The arguments an `:upgrade` in place runs the new binary with: this
 /// spyc's, less the pid of the spyc it took the session from, which is no
-/// longer holding anything (and whose number may be another's by now).
+/// longer holding anything (and whose number may be another's by now), and
+/// the id of the save it restored: the upgrade restores the one it makes.
 fn upgrade_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let handed = [HANDED_OVER_BY, HANDED_OVER_SESSION];
     let mut out = Vec::new();
     while let Some(arg) = args.next() {
-        if arg == HANDED_OVER_BY {
+        let text = arg.to_string_lossy();
+        if handed.iter().any(|flag| text == *flag) {
             args.next();
-        } else if !arg
-            .to_string_lossy()
-            .starts_with(&format!("{HANDED_OVER_BY}="))
+        } else if !handed
+            .iter()
+            .any(|flag| text.starts_with(&format!("{flag}=")))
         {
             out.push(arg);
         }
@@ -1034,12 +1084,26 @@ mod tests {
     /// anything over.
     #[test]
     fn an_upgrade_in_place_drops_the_pid_it_was_handed_over_by() {
-        let args = ["-r", HANDED_OVER_BY, "4242", "--color", "never"].map(std::ffi::OsString::from);
+        let args = [
+            "-r",
+            HANDED_OVER_BY,
+            "4242",
+            "--color",
+            "never",
+            HANDED_OVER_SESSION,
+            "7",
+        ]
+        .map(std::ffi::OsString::from);
         assert_eq!(
             upgrade_args(args.into_iter()),
             ["-r", "--color", "never"].map(std::ffi::OsString::from)
         );
-        let joined = [format!("{HANDED_OVER_BY}=4242"), "-r".into()].map(std::ffi::OsString::from);
+        let joined = [
+            format!("{HANDED_OVER_BY}=4242"),
+            "-r".into(),
+            format!("{HANDED_OVER_SESSION}=7"),
+        ]
+        .map(std::ffi::OsString::from);
         assert_eq!(
             upgrade_args(joined.into_iter()),
             ["-r"].map(std::ffi::OsString::from)
