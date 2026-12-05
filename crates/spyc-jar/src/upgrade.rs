@@ -120,6 +120,19 @@ pub const PROOF: &str = "spyc-jar-handover-ok";
 /// fails. On success nothing is sent from here: the new image announces
 /// itself with `Upgraded` on every connection it carried.
 pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
+    // A step an earlier upgrade gave up on (a copy or a start a file system
+    // that hangs holds) still runs: no other starts beside it, so requests
+    // asked again and again leave one thread behind at most (#1721).
+    if crate::threads::lingering() {
+        reply.send(
+            shared,
+            &Msg::Refused {
+                reason: reason::UPGRADE_BUSY,
+                why: "upgrade refused: a step an earlier upgrade gave up on still runs".into(),
+            },
+        );
+        return;
+    }
     let Some(claim) = Claim::take(shared) else {
         reply.send(
             shared,
@@ -177,44 +190,47 @@ impl Drop for Claim {
 }
 
 /// An upgrade's own thread: run it, and on failure unpark everything, let
-/// the claim go and tell `reply` why.
+/// the claim go and tell `reply` why, then remove the copy it made.
 fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str) {
-    {
-        // The blob always has a program (decision M): nothing is copied or
-        // run for an upgrade asked before it has started.
-        let (why, err) = if shared.child_pid() == 0 {
-            (
-                reason::UPGRADE_BUSY,
-                anyhow!("the program hasn't started: the jar waits for its first owner"),
-            )
-        } else {
-            // The copy and the first start share one deadline, paid while
-            // the program is still served.
-            let started_by = Instant::now() + FIRST_START;
-            match one_file_by(shared, binary, started_by) {
-                Ok(image) => {
-                    let failed = run(shared, &image.path, started_by);
-                    // Review finding A3: a copy made for an upgrade that
-                    // didn't happen goes; a store entry stays.
-                    if image.copied {
-                        // A debug build's removal may be held here, as a
-                        // hung file system would hold it.
-                        crate::pause::at("copy-removing");
-                        crate::store::remove_copy(&image.path);
-                    }
-                    failed
-                }
-                Err(e) => e,
+    let mut copied = None;
+    // The blob always has a program (decision M): nothing is copied or run
+    // for an upgrade asked before it has started.
+    let (why, err) = if shared.child_pid() == 0 {
+        (
+            reason::UPGRADE_BUSY,
+            anyhow!("the program hasn't started: the jar waits for its first owner"),
+        )
+    } else {
+        // The copy and the first start share one deadline, paid while the
+        // program is still served.
+        let started_by = Instant::now() + FIRST_START;
+        match one_file_by(shared, binary, started_by) {
+            Ok(image) => {
+                let failed = run(shared, &image.path, started_by);
+                copied = image.copied.then_some(image.path);
+                failed
             }
-        };
-        drop(claim);
-        reply.send(
-            shared,
-            &Msg::Refused {
-                reason: why,
-                why: format!("upgrade refused: {err:#}"),
-            },
-        );
+            Err(e) => e,
+        }
+    };
+    drop(claim);
+    reply.send(
+        shared,
+        &Msg::Refused {
+            reason: why,
+            why: format!("upgrade refused: {err:#}"),
+        },
+    );
+    // Review finding A3: a copy made for an upgrade that didn't happen goes;
+    // a store entry stays. Removed after the answer and the claim, which a
+    // file system that hangs can then hold neither of (#1721). Such a
+    // removal holds this thread alone, and the next request's copy, on the
+    // same file system, lingers and keeps every later one busy.
+    if let Some(path) = copied {
+        // A debug build's removal may be held here, as a hung file system
+        // would hold it.
+        crate::pause::at("copy-removing");
+        crate::store::remove_copy(&path);
     }
 }
 
