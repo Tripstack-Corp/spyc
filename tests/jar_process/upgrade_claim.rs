@@ -107,7 +107,6 @@ fn assert_busy(answer: Option<&Msg>, what: &str) {
 /// validator with no limit, its upgrade claimed for good: every later
 /// request heard "already under way" for the jar's life.
 #[test]
-#[ignore = "red until #1721: the jar waits with no limit on a validator out of its group"]
 fn s09_a_validator_that_leaves_its_group_cannot_keep_the_upgrade_claimed() {
     let (mut jar, mut owner, mut seen) = counting();
     let pid = jar.dir.path().join("validator.pid");
@@ -135,7 +134,6 @@ fn s09_a_validator_that_leaves_its_group_cannot_keep_the_upgrade_claimed() {
 /// the jar parked. The jar stayed parked for good: its program unserved,
 /// nothing answered.
 #[test]
-#[ignore = "red until #1721: the jar waits with no limit on a validator out of its group"]
 fn s09_a_parked_validator_that_leaves_its_group_cannot_hold_the_jar_parked() {
     let (mut jar, mut owner, mut seen) = counting();
     let calls = jar.dir.path().join("validations");
@@ -167,7 +165,6 @@ fn s09_a_parked_validator_that_leaves_its_group_cannot_hold_the_jar_parked() {
 /// ended only the group and waited on the holder with no limit, parked for
 /// good.
 #[test]
-#[ignore = "red until #1721: the jar waits with no limit on a holder out of its group"]
 fn s09_a_holder_that_leaves_its_group_cannot_hold_the_jar_parked() {
     let (mut jar, mut owner, mut seen) = counting();
     let pid = jar.dir.path().join("holder.pid");
