@@ -370,6 +370,8 @@ fn try_run(
     // SPYC-TRAP(jar-upgrade-holder): without these copies, macOS flushes
     // every connection while it is in flight across the `exec`.
     let holder = hold(binary, &held, &blob)?;
+    // The holder holds the sockets, the `exec` not yet made.
+    crate::pause::at("upgrade-held");
     drop(blob_write);
     let mut fds: Vec<BorrowedFd<'_>> =
         vec![blob_read.as_fd(), listener.as_fd(), shared.master.as_fd()];

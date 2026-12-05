@@ -402,3 +402,67 @@ fn a_copy_whose_removal_hangs_holds_neither_the_answer_nor_the_claim() {
     drop(held);
     assert_program_survives(&mut jar, owner, "a copy whose removal hung");
 }
+
+/// The upgrade's steps a panic is tried at: each a debug build's fault
+/// point (`SPYC_JAR_PANIC_AT`), on the upgrade's own thread or one it
+/// starts.
+const PANIC_POINTS: [&str; 8] = [
+    "upgrade-copying",
+    "validator-starting",
+    "validating",
+    "upgrade-validated",
+    "upgrade-rang",
+    "upgrade-parked",
+    "holder-starting",
+    "upgrade-held",
+];
+
+/// The owner's ruling on S16 (#1721): a panic in an upgrade's own threads is
+/// written to the jar's record and refused, the validator and holder it ran
+/// are ended, the program runs on, and the next request upgrades. A jar
+/// thread's panic ended the jar, the program with it.
+#[test]
+#[ignore = "red until #1721's S16: a panic in the upgrade ends the jar"]
+fn a_panic_at_any_upgrade_step_is_refused_and_the_jar_runs_on() {
+    for point in PANIC_POINTS {
+        let at: &std::path::Path = point.as_ref();
+        let mut jar = Jar::start_env(&[("SPYC_JAR_PANIC_AT", at)], &[], &counter());
+        let mut owner = jar.connect(Role::Owner);
+        owner.send(&Msg::Replay { from: 0 }).expect("replay");
+        let mut seen = read_while_it_comes(&mut owner, true, |s| {
+            counts(s).last().is_some_and(|n| *n >= 5)
+        });
+        let pids = jar.dir.path().join("children.pid");
+        let _strays = Strays(vec![pids.clone()]);
+        let watched = jar_script(
+            jar.dir.path(),
+            "jar-watched",
+            &format!(
+                "validate-handover|hold-handover) echo $$ >> {};;",
+                pids.display()
+            ),
+        );
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &watched, UPGRADE_AT_MOST);
+        assert!(
+            matches!(answer, Some(Msg::Refused { .. })),
+            "{point}: the panic is refused: {answer:?}"
+        );
+        let record = spyc_jar::record::path(&jar.socket);
+        eventually(&format!("{point}: the panic in the jar's record"), || {
+            std::fs::read_to_string(&record).is_ok_and(|r| r.contains(point))
+        });
+        for pid in std::fs::read_to_string(&pids).unwrap_or_default().lines() {
+            let pid: u32 = pid.trim().parse().expect("a pid");
+            eventually(&format!("{point}: its child {pid} to be ended"), || {
+                !running(pid)
+            });
+        }
+        count_on(&mut owner, &mut seen, 20, "after the panic");
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &watched, UPGRADE_AT_MOST);
+        assert!(
+            matches!(answer, Some(Msg::Upgraded { .. })),
+            "{point}: asked again, the upgrade goes through: {answer:?}"
+        );
+        assert_program_survives(&mut jar, owner, point);
+    }
+}
