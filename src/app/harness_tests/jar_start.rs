@@ -540,11 +540,11 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
         std::fs::write(&fresh, b"").unwrap();
         std::fs::rename(&fresh, &lock).unwrap();
         assert!(
-            !jar_gone(&socket, process),
+            !jar_gone(process),
             "a jar whose lock is free while it still runs was taken for gone"
         );
         kill_process(Pid::from_raw(jar).unwrap(), Signal::KILL).unwrap();
-        eventually("the jar is gone", || jar_gone(&socket, process));
+        eventually("the jar is gone", || jar_gone(process));
         assert!(app.retake_lapsed_tabs());
         land(&mut app);
         shows(&mut app, "gone");
@@ -565,10 +565,10 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
     });
 }
 
-/// Whether the killed jar at `socket`, `process`, is gone, so a take-back
-/// finds it so.
-fn jar_gone(socket: &Path, _process: crate::pane::jar::JarProcess) -> bool {
-    spyc_jar::lock::state(socket) != spyc_jar::lock::LockState::Held
+/// Whether the killed jar `process` is gone, as a take-back judges it
+/// (`jar::runs`): its free lock alone isn't that (#1786).
+fn jar_gone(process: crate::pane::jar::JarProcess) -> bool {
+    !crate::pane::jar::runs(process)
 }
 
 /// Whether spyc is offering to run tabs without jars.
