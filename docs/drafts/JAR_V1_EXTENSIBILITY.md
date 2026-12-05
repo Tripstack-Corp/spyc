@@ -66,6 +66,15 @@ program, since the jar knows its program by pid. P1, P2 and P13 are
 approved as sent, for the lead session to fold in. P14 drafts the
 `SECURITY.md` sentence on interposing on a jar's socket.
 
+**Round 7.** The attach test's premise asks for positive evidence: a line
+of the session spyc's debug log that starts "own jar: linked as the program
+of" and names its jar's socket. That line comes with `fix/jar-client-rule`
+(another agent's branch, `src/pane/jar/session.rs:180-183` there), so
+**this test needs `fix/jar-client-rule` merged first, and the test-only PR
+goes up after it.** P14 is approved as worded; P15 puts the same statement
+in `JAR_PROTOCOL.md`'s threat model, and the two change together, in the
+single frozen-text PR.
+
 ## Findings, in short
 
 | # | Finding | Where | Evidence |
@@ -314,7 +323,7 @@ is a prediction from reading the code, not a result.
 | round 2: a store entry without its execute bits is rejected, 6 | `tests/jar_process/answers.rs` `an_upgrade_to_a_store_entry_without_its_execute_bits_is_rejected` | jar, run from a store of its own | (c) | `the_binarys_fault` no longer counting `PermissionDenied` (`validation.rs:37`) | green: an entry of the jar's store runs as it is (`store.rs:96-103`), and its start is refused with `EACCES` |
 | round 2: a jar's binary outside the store without its execute bits is never busy | `tests/jar_process/answers.rs` `an_upgrade_to_a_jar_without_its_execute_bits_is_never_busy` | jar | (c) | the copy left `0600` (`store.rs:199`) with `the_binarys_fault` no longer counting `PermissionDenied` | green, as an upgrade: the copy is made `0555` and runs (F17) |
 | round 2: a held jar's lookup skips an unknown ancillary kind and answers an unknown critical one `unsupported`, then answers its question | `tests/jar_process/contain.rs` `a_held_jars_lookup_skips_or_answers_a_kind_it_does_not_know` | held jar: lookup | (c) | once #1788 is fixed: the held lookup returning on `Ok(None)` again | **red**: the held lookup returns on either (`held.rs:381-391`), and the test fails "the held jar closed the lookup instead" |
-| round 4, reshaped in rounds 5 and 6: beside rule 2's three direct tests, unchanged from `main` (their owner-pid checks included), three tapped tests run the same flows and fail at once, naming the kind, its flags and the connection's role, when a released spyc, its MCP proxy or its `spyc attach` is sent a kind version 1 doesn't name, critical; their setup (this build against its own jar, before a tap can go in) fails the same way through one lookup | `tests/jar_compat/released_spyc.rs`, additions only: `Tap` and `relay` (`Tap::over` gives the jar's socket a second name, `tap-jar`, by a hard link once a connection reaches the jar by it, else by `swap`, rustix's `RenameFlags::EXCHANGE`, printing which, then the path is the tap's; `Tap::at` serves the proxy's `SPYC_JAR_SOCKET`); `no_unnamed_kind`, asked at every look of `watched` and `Proxy::reply_watched` and at each test's end; `probe` in `this_spyc_with_a_probed_jarred_tab`; `owned_through` for the owner checks; in the attach test, the premise `own_jar_link` before the tap goes in (the session's spyc linked to its jar as its program: `SPYC_DEBUG` reaches it through `Spyc::start_with_env`, and its debug log has no "won't take this spyc") | `a_released_spyc_taking_back_a_tab_is_sent_no_kind_version_1_does_not_name` (owner), `a_released_mcp_proxy_following_its_jar_is_sent_no_kind_version_1_does_not_name` (lookups), `a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name` (owner) | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome` once the jar has recorded an `owner_left`: each tapped test fails at its next look with "kind 251, flags 0x80, on a connection of role N". The same greeting unconditioned fails the tapped tests' setup `probe` naming kind 251 (the direct tests then time out at their setup, as on `main`). The differ greeting sent critical (`proto.rs:451-457` without `DIFFER`) doesn't reach this fixture: its jar is the one this build's spyc starts, built without `differ` | green: no released jar-to-client kind is outside 64 to 77, and the default build adds none |
+| round 4, reshaped in rounds 5 and 6: beside rule 2's three direct tests, unchanged from `main` (their owner-pid checks included), three tapped tests run the same flows and fail at once, naming the kind, its flags and the connection's role, when a released spyc, its MCP proxy or its `spyc attach` is sent a kind version 1 doesn't name, critical; their setup (this build against its own jar, before a tap can go in) fails the same way through one lookup | `tests/jar_compat/released_spyc.rs`, additions only: `Tap` and `relay` (`Tap::over` gives the jar's socket a second name, `tap-jar`, by a hard link once a connection reaches the jar by it, else by `swap`, rustix's `RenameFlags::EXCHANGE`, printing which, then the path is the tap's; `Tap::at` serves the proxy's `SPYC_JAR_SOCKET`); `no_unnamed_kind`, asked at every look of `watched` and `Proxy::reply_watched` and at each test's end; `probe` in `this_spyc_with_a_probed_jarred_tab`; `owned_through` for the owner checks; in the attach test, the premise `own_jar_link` before the tap goes in (the session's spyc linked to its jar as its program: `SPYC_DEBUG` reaches it through `Spyc::start_with_env`, and its debug log has a line starting "own jar: linked as the program of" that names the session jar's socket, a line `fix/jar-client-rule` adds, so this test goes up after that branch merges) | `a_released_spyc_taking_back_a_tab_is_sent_no_kind_version_1_does_not_name` (owner), `a_released_mcp_proxy_following_its_jar_is_sent_no_kind_version_1_does_not_name` (lookups), `a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name` (owner) | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome` once the jar has recorded an `owner_left`: each tapped test fails at its next look with "kind 251, flags 0x80, on a connection of role N". The same greeting unconditioned fails the tapped tests' setup `probe` naming kind 251 (the direct tests then time out at their setup, as on `main`). The differ greeting sent critical (`proto.rs:451-457` without `DIFFER`) doesn't reach this fixture: its jar is the one this build's spyc starts, built without `differ` | green: no released jar-to-client kind is outside 64 to 77, and the default build adds none |
 | round 3: no frame the jar sends carries a kind version 1 doesn't name with `0x80` set, to an owner, a reader and lookups whose `hello`s list no capability, over replay, input, a resize, a snapshot, a ping, descriptions, an upgrade (the owner and reader then carried, a lookup after it), a signal and the exit | `tests/jar_growth.rs` `a_jar_sends_no_unnamed_critical_kind_to_a_connection_that_asked_for_none` (each connection through a tap that notes every frame's kind and flags; premise: `upgraded`, 74, seen) | jar: owner, reader, lookup, before and after an upgrade | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome`; for the carried half, the new image sending one after `upgraded` (`jar/mod.rs:663`). Either fails the owner's next read inside `client_until`, before the last assertion | green: version 1's jar-to-client kinds are 64 to 77; only the differ build adds one, 120, sent ancillary (`proto.rs:451-457`), and only at accept; a carried connection hears `upgraded` and is then served (`jar/mod.rs:654-664`) |
 
 Notes on B:
@@ -417,9 +426,20 @@ Notes on B:
   links once, at its start (`src/lib.rs:429-434`, `session.rs:240-287`), so
   the tap goes in after that, as a premise: `SPYC_DEBUG` is on from the first
   spyc, inherited by the session's (debug logging starts before the link,
-  `src/lib.rs:504` against `:532`), and a failed link is written as "own jar:
-  … won't take this spyc" (`session.rs:248`). The first spyc's own log is
-  moved aside before the `^d`, so any log left is the session spyc's.
+  `src/lib.rs:504` against `:532`), and since round 7 the premise wants the
+  line `fix/jar-client-rule` adds once the link is up, "own jar: linked as
+  the program of" and the jar's socket (`OwnJar::watch`, `session.rs:180-183`
+  on that branch). It is written when spyc starts hearing its jar, before it
+  takes any tab back (`start_own_jar`, `src/app/detach.rs:620-625` there),
+  so a session spyc that owns the tab's jar has written it or never will;
+  the debug log is a plain file, written unbuffered (`src/debug_log.rs:75-79`).
+  The line names the session jar, whose program the session's spyc is, not
+  the tab's jar, whose program is the tab's `cat`; the test compares it
+  with the session jar's socket by path, or by name in directories that
+  resolve alike. A failed link's "own jar: … won't take this spyc"
+  (`session.rs:248`) is quoted in the failure when there is one. The first
+  spyc's own log is moved aside before the `^d`, so any log left is the
+  session spyc's.
 
 - **Where pending work changes an answer.** #1773 and #1779 (a client shows a
   refusal's text, bounded, never matches it) change what the owner link's
@@ -1014,7 +1034,7 @@ a store entry or the jar's own copy.
 >    never looks the named path up again.
 
 **P14, `SECURITY.md` lines 157-163, "Where jars listen, and who may connect"
-(E4; round 6).** E4 is the 3.0 review's finding that `SECURITY.md` didn't
+(E4; round 6; approved as worded in round 7; changes with P15).** E4 is the 3.0 review's finding that `SECURITY.md` didn't
 describe 3.0 (`docs/drafts/review-3.0/E-security.md:165-173`,
 `SYNTHESIS.md:95`); #1420 cleared it (`REMEDIATION.md:44`), and its text is
 `SECURITY.md`'s "Jars and sessions" (`:141-225`). Code read for the claim:
@@ -1052,6 +1072,35 @@ describe 3.0 (`docs/drafts/review-3.0/E-security.md:165-173`,
 >   running as you can put its own socket at a jar's path, pass each
 >   connection on to the jar and read every frame, the token in each
 >   `hello` included.
+
+**P15, after line 613, "Threat model" (E4, with P14; round 7).** P14's
+statement in the frozen text, so `SECURITY.md` and the protocol say the
+same thing. **P14 and P15 change together:** both go in the single
+frozen-text PR, and neither lands without the other. Code read: as for P14
+(`client.rs:118-139`, `:108-113`; `place.rs:291-311`, `:326-330`;
+`accept.rs:158`). Its place is after "What it doesn't cover", which already
+puts a same-user process that sets out to do harm outside the token's reach
+(lines 607-613); the new paragraph says what such a process can do to a
+client, which nothing there names. "The `0700` directories … and nothing
+else" follows line 586-587's "Same-uid checks and a `0700` directory keep
+out other users, and nothing else". Lines 611-613, old, exactly:
+
+> an agent runs in a sandbox (Claude Code's, Codex's seatbelt profile), denying
+> it the runtime directory is the stronger mitigation, and the spyc skill can say
+> so.
+
+New:
+
+> an agent runs in a sandbox (Claude Code's, Codex's seatbelt profile), denying
+> it the runtime directory is the stronger mitigation, and the spyc skill can say
+> so.
+>
+> **Nothing in version 1 proves to a client that it reached a jar.** A client
+> finds a jar by its socket's path, and sends its `hello` and any token in it
+> before it reads anything back. A process of the same user can bind its own
+> socket at that path, pass each connection on to the jar and read every frame
+> either way, the token in each `hello` included. The `0700` directories keep
+> other users from that path, and nothing else does.
 
 ## Code findings, described and not made
 
@@ -1124,10 +1173,11 @@ describe 3.0 (`docs/drafts/review-3.0/E-security.md:165-173`,
     but no test here has done it; the swap is the fallback, also unrun.
   - The attach premise rests on `SPYC_DEBUG` reaching the session's spyc
     through the session jar's environment, which nothing here clears (read,
-    not traced through `^d`'s start of the session), and on the session's
-    spyc writing a debug log at all. A spyc that finds no session socket in
-    its environment (`own_session`, `session.rs:196-205`) doesn't link and
-    writes nothing, and the premise doesn't tell that case apart. Version 1's
+    not traced through `^d`'s start of the session), and on the line
+    `fix/jar-client-rule` adds: on a build without it the premise fails
+    every time, which is why the test-only PR follows that branch. A spyc
+    that finds no session socket in its environment (`own_session`) now
+    fails the premise too, as it never writes the line. Version 1's
     `describe` names no program connection (`describe.rs:20-102`), so nothing
     on the wire can.
   - The setup's `probe` depends on the session naming the tab's jar before
