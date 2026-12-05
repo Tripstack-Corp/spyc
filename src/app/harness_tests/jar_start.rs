@@ -510,7 +510,11 @@ fn a_detached_tab_is_not_taken_back() {
 }
 
 /// A tab whose jar is gone by the time it's taken back ends `[jar lost]`,
-/// its program never started afresh.
+/// its program never started afresh. The test waits for the jar to be gone
+/// through the gap a killed jar passes through on Linux (#1786): its files
+/// closed, so its lock is free, while it hasn't yet ended. A take-back in
+/// that gap finds a jar that runs and can't be reached, and leaves the tab
+/// detached.
 #[test]
 fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
     use rustix::process::{Pid, Signal, kill_process};
@@ -525,12 +529,22 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
             .find(|(k, _)| k == "pid")
             .map(|(_, v)| v.parse().unwrap())
             .unwrap();
+        let process = crate::pane::jar::process_of(u32::try_from(jar).unwrap()).unwrap();
         lapse(&mut app);
         kill_process(Pid::from_raw(program).unwrap(), Signal::KILL).unwrap();
+        // The gap, held: the jar stopped, and a fresh lock file nothing holds
+        // in place of the one it holds.
+        kill_process(Pid::from_raw(jar).unwrap(), Signal::STOP).unwrap();
+        let lock = spyc_jar::lock::path(&socket);
+        let fresh = dir.path().join("fresh.lock");
+        std::fs::write(&fresh, b"").unwrap();
+        std::fs::rename(&fresh, &lock).unwrap();
+        assert!(
+            !jar_gone(&socket, process),
+            "a jar whose lock is free while it still runs was taken for gone"
+        );
         kill_process(Pid::from_raw(jar).unwrap(), Signal::KILL).unwrap();
-        eventually("the jar's lock is free", || {
-            spyc_jar::lock::state(&socket) != spyc_jar::lock::LockState::Held
-        });
+        eventually("the jar is gone", || jar_gone(&socket, process));
         assert!(app.retake_lapsed_tabs());
         land(&mut app);
         shows(&mut app, "gone");
@@ -549,6 +563,12 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
             "the program wasn't started afresh"
         );
     });
+}
+
+/// Whether the killed jar at `socket`, `process`, is gone, so a take-back
+/// finds it so.
+fn jar_gone(socket: &Path, _process: crate::pane::jar::JarProcess) -> bool {
+    spyc_jar::lock::state(socket) != spyc_jar::lock::LockState::Held
 }
 
 /// Whether spyc is offering to run tabs without jars.
