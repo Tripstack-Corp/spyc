@@ -84,54 +84,71 @@ fn kept_until_refused(owner: &mut Client, budget: u64, send: impl Fn(u64) -> Msg
     kept
 }
 
-/// One MiB, the size of each pair and snapshot `s05_` gives the jar.
+/// One MiB.
 const MIB: usize = 1 << 20;
-/// What `s05_` gives the jar at most, in MiB: far under the 1 GiB a blob
-/// may carry, and past any limit the jar should keep.
-const S05_BUDGET: u64 = 64;
 
-/// S5, the owner's pairs: `set_info` keys can't be removed and there was no
-/// limit on them, so an owner could grow the blob past what any new image
-/// reads, and every upgrade after was refused for the jar's life. The jar
-/// refuses a pair past its limit.
+/// S5, the owner's pairs (#1723, the owner's ruling): `set_info` keys can't
+/// be removed and there was no limit on them, so an owner could grow the
+/// blob past what any new image reads, and every upgrade after was refused
+/// for the jar's life. The jar keeps 256 pairs at most and refuses the next,
+/// though a pair it has may still change; the jar upgrades after.
 #[test]
-#[ignore = "red until #1723: the owner's pairs have no limit (the limit is the owner's ruling)"]
-fn s05_the_owners_pairs_are_bounded() {
+#[ignore = "red until #1723: the owner's pairs and the snapshots kept have no limit (S5)"]
+fn s05_the_owner_keeps_256_pairs_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
-    let value = "x".repeat(MIB);
-    let kept = kept_until_refused(&mut owner, S05_BUDGET, |i| Msg::SetInfo {
+    let kept = kept_until_refused(&mut owner, 300, |i| Msg::SetInfo {
+        key: format!("key-{i}"),
+        value: "x".into(),
+    });
+    assert_eq!(kept, 256, "the jar keeps 256 pairs");
+    let changed = kept_until_refused(&mut owner, 1, |_| Msg::SetInfo {
+        key: "key-0".into(),
+        value: "changed".into(),
+    });
+    assert_eq!(changed, 1, "a pair the jar has may still change");
+    upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
+}
+
+/// S5, the owner's pairs by size: 1 MiB of keys and values at most. Pairs
+/// of 64 KiB: 15 fit, the 16th doesn't.
+#[test]
+#[ignore = "red until #1723: the owner's pairs and the snapshots kept have no limit (S5)"]
+fn s05_the_owners_pairs_hold_1_mib_at_most() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let value = "x".repeat(64 << 10);
+    let kept = kept_until_refused(&mut owner, 64, |i| Msg::SetInfo {
         key: format!("key-{i}"),
         value: value.clone(),
     });
-    assert!(
-        kept < S05_BUDGET,
-        "the jar kept all {kept} pairs of 1 MiB and refused none"
-    );
+    assert_eq!(kept, 15, "1 MiB of pairs at most");
     upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
 }
 
 /// S5, the snapshots: one is kept for each format, and a format can be any
-/// u16, so their number had no limit either. The jar refuses a snapshot
-/// past its limit.
+/// u16, so their number had no limit either. The jar keeps twice a frame's
+/// worth of snapshots (32 MiB) at most, of any formats, since it never
+/// reads one: of 1 MiB each, 32. One of a format it has may still be
+/// replaced.
 #[test]
-#[ignore = "red until #1723: the snapshots kept have no limit (the limit is the owner's ruling)"]
-fn s05_the_snapshots_kept_are_bounded() {
+#[ignore = "red until #1723: the owner's pairs and the snapshots kept have no limit (S5)"]
+fn s05_the_snapshots_kept_hold_32_mib_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
-    let kept = kept_until_refused(&mut owner, S05_BUDGET, |i| {
+    let snapshot = |format: u64| {
         Msg::StoreSnapshot(Snapshot {
-            format: u16::try_from(i + 3).expect("a format"),
+            format: u16::try_from(format).expect("a format"),
             offset: 0,
             rows: 24,
             cols: 80,
             blob: vec![0; MIB],
         })
-    });
-    assert!(
-        kept < S05_BUDGET,
-        "the jar kept all {kept} snapshots of 1 MiB and refused none"
-    );
+    };
+    let kept = kept_until_refused(&mut owner, 64, |i| snapshot(i + 3));
+    assert_eq!(kept, 32, "32 MiB of snapshots at most");
+    let replaced = kept_until_refused(&mut owner, 1, |_| snapshot(3));
+    assert_eq!(replaced, 1, "a format the jar has may still be replaced");
     upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
 }
 
