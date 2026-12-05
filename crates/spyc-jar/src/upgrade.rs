@@ -55,6 +55,7 @@ use anyhow::{Context, anyhow, bail};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage};
 
 use crate::handover;
+use crate::holder::{HolderWent, holder_went, write_until};
 use crate::jar::{Conn, Shared, Who};
 use crate::proto::{Msg, Role, reason};
 use crate::state::ConnState;
@@ -71,8 +72,6 @@ pub(crate) const HOLDER_ANSWER: Duration = Duration::from_secs(5);
 /// megabytes through a pipe. A holder that sends nothing for this long holds
 /// the new image no longer, which then holds the program (review finding A6).
 pub(crate) const BLOB_WAIT: Duration = Duration::from_secs(2);
-/// How often a jar whose holder went unanswered looks for its exit status.
-const HOLDER_POLL: Duration = Duration::from_millis(5);
 /// A holder's exit status when the machine can't give it what it needs now.
 ///
 /// It goes before it answers (no thread, review finding A2), and the upgrade
@@ -775,63 +774,6 @@ fn ended_unanswered(
             ),
         ),
     }
-}
-
-/// How a holder whose socket ended before it answered went.
-enum HolderWent {
-    /// It exited [`HOLDER_BUSY`]: the machine couldn't give it what it needs.
-    Busy,
-    /// It exited otherwise, or its status can't be read.
-    Failed,
-    /// It hadn't gone by its deadline.
-    NotYet,
-}
-
-/// How `holder`, whose socket ended before it answered, went: its status
-/// read without reaping it, waited for until `until` at most.
-fn holder_went(holder: &std::process::Child, until: Instant) -> HolderWent {
-    use rustix::process::{WaitId, WaitIdOptions};
-    let pid = rustix::process::Pid::from_child(holder);
-    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    loop {
-        match rustix::process::waitid(WaitId::Pid(pid), options) {
-            Ok(Some(s)) if s.exit_status() == Some(HOLDER_BUSY) => return HolderWent::Busy,
-            Ok(None) | Err(rustix::io::Errno::INTR) => {}
-            Ok(Some(_)) | Err(_) => return HolderWent::Failed,
-        }
-        if Instant::now() >= until {
-            return HolderWent::NotYet;
-        }
-        std::thread::sleep(HOLDER_POLL);
-    }
-}
-
-/// Write all of `bytes` to `sock` by `until`. Written without blocking,
-/// each wait a poll bounded by what's left: a blocking write's timeout
-/// times each sleep inside it, so a reader taking a little at a time would
-/// start it over and over.
-fn write_until(sock: &UnixStream, bytes: &[u8], until: Instant) -> std::io::Result<()> {
-    sock.set_nonblocking(true)?;
-    let mut left = bytes;
-    let written = loop {
-        if left.is_empty() {
-            break Ok(());
-        }
-        match (&*sock).write(left) {
-            Ok(0) => break Err(std::io::ErrorKind::WriteZero.into()),
-            Ok(n) => left = &left[n..],
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                let time = until.saturating_duration_since(Instant::now());
-                if time.is_zero() || !crate::jar::ready(sock, rustix::event::PollFlags::OUT, time) {
-                    break Err(std::io::ErrorKind::TimedOut.into());
-                }
-            }
-            Err(e) => break Err(e),
-        }
-    };
-    let _ = sock.set_nonblocking(false);
-    written
 }
 
 /// What [`start_by`] starts: the subcommand, the debug pause point before it
