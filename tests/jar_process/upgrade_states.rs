@@ -574,6 +574,31 @@ fn kept_after_busy(
     kept[0].clone()
 }
 
+/// The owner's ruling on refuter round 3's sweep: a jar holds a lock on the
+/// copy it keeps after a busy upgrade, so a sweep that may remove only a
+/// copy it can lock leaves it, however long it goes untouched.
+#[test]
+#[ignore = "red until the owner's ruling on the sweep: a kept copy is locked, and a copy goes only once locked"]
+fn a_kept_copy_is_locked_while_the_jar_keeps_it() {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+    let (mut jar, mut owner, mut seen) = counting();
+    let named = busy_once(&jar, "jar-busy-once", "locked");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    let entry = open(
+        copies_dir(&jar).join(&kept),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .expect("the kept copy's entry");
+    let free = flock(&entry, FlockOperation::NonBlockingLockExclusive).is_ok();
+    let _ = flock(&entry, FlockOperation::Unlock);
+    assert!(
+        !free,
+        "the kept copy {kept} is locked while the jar keeps it"
+    );
+    assert_program_survives(&mut jar, owner, "a kept copy locked");
+}
+
 /// The owner's ruling on the storeless copy (refuter round 2's R2): a busy
 /// upgrade keeps its copy, and the next request naming the same file,
 /// unchanged by content, runs that copy, so a new file's first-run check on

@@ -122,4 +122,46 @@ mod checks {
         assert_eq!(removed, [old], "the old copy goes, the fresh one stays");
         assert!(fresh.join("spyc-jar").exists(), "a fresh copy was swept");
     }
+
+    /// The owner's ruling on refuter round 3's sweep: a copy an upgrade
+    /// made, in `jar-bin` beside the pane jars' sockets or the sessions',
+    /// goes only once the sweep can lock it. One its jar holds (kept after a
+    /// busy upgrade) stays however long untouched; an old one nobody holds
+    /// goes from either folder.
+    #[test]
+    #[ignore = "red until the owner's ruling on the sweep: a kept copy is locked, and a copy goes only once locked"]
+    fn a_copy_goes_only_when_the_sweep_can_lock_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("jst");
+        let root = dir.path().join("store");
+        let sockets = sockets(dir.path());
+        let sessions = sockets.parent().unwrap().join("sessions");
+        let mut held = Vec::new();
+        let mut goes = Vec::new();
+        for (i, jars) in [&sockets, &sessions].into_iter().enumerate() {
+            let copies = jars.join(spyc_jar::store::COPIES);
+            std::fs::create_dir_all(&copies).unwrap();
+            std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let kept = entry(&copies, &format!("spyc-jar.1f.{i}a"));
+            let nobodys = entry(&copies, &format!("spyc-jar.1f.{i}b"));
+            age(&kept);
+            age(&nobodys);
+            let lock = std::fs::File::open(&kept).unwrap();
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockShared).unwrap();
+            held.push((kept, lock));
+            goes.push(nobodys);
+        }
+        let removed = store::sweep(&root, &sockets, Path::new(""), store::UNTOUCHED);
+        for (kept, lock) in held {
+            assert!(
+                kept.join("spyc-jar").exists(),
+                "a copy its jar holds was swept: {kept:?}"
+            );
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).unwrap();
+        }
+        assert_eq!(
+            removed, goes,
+            "an old copy nobody holds goes, from either folder"
+        );
+    }
 }
