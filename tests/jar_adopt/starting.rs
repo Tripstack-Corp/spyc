@@ -1,5 +1,6 @@
-//! A jar another running spyc is starting, and the look for jars no spyc
-//! owns (#1781).
+//! Jars another running spyc holds, and the look for jars no spyc owns: one
+//! it is starting (#1781), and one its saved session lists while it is
+//! stopped (#1793).
 
 use super::*;
 use crate::programs::{copy_program, write_program};
@@ -145,4 +146,51 @@ fn the_next_spyc_offers_a_jar_no_spyc_owns_and_takes_it_back() {
         [program],
         "the program was started again"
     );
+}
+
+/// #1793: a running spyc stopped past its lease keeps the jars its saved
+/// session lists. Another spyc's look shows each as held by that spyc, not
+/// answering, and offers neither to restore it nor to discard it.
+#[test]
+fn the_look_shows_a_stopped_spycs_jar_as_held_by_it() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let (first, _agent, socket) = spyc_with_a_jarred_tab(&dirs, &mut left);
+    let tokens = dirs.state.join("spyc").join("jar-tokens");
+    eventually("its start no longer marked", || {
+        !std::fs::read_dir(&tokens)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(".starting"))
+    });
+    let stopped = Pid::from_raw(first.pid()).unwrap();
+    kill_process(stopped, Signal::STOP).unwrap();
+    eventually("its jar's lease lapsed, no spyc its owner", || {
+        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+    });
+
+    // Another spyc, with no tab of its own, looks once.
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    let other = Spyc::start(&dirs, &[]);
+    left.0.push(other.pid());
+    let held_by = format!("spyc {}", first.pid());
+    let mut shown_held = false;
+    other.eventually("the look, done", || {
+        shown_held = other.shows(&held_by) && other.shows("not answering");
+        shown_held || other.shows("no spyc owns")
+    });
+    assert!(
+        !other.shows("no spyc owns"),
+        "a spyc offered a stopped spyc's jar as one no spyc owns"
+    );
+    assert!(
+        shown_held,
+        "the look didn't show the jar as held by {held_by}, not answering"
+    );
+    assert!(described(&socket, "pid").is_some(), "the held jar ended");
+    other.crash();
+    kill_process(stopped, Signal::CONT).unwrap();
+    first.crash();
 }
