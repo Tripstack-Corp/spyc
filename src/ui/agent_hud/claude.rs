@@ -83,9 +83,11 @@ fn script_cells(s: &Snapshot, at_least: &str, p: Palette) -> Vec<Field> {
         "scripts",
         p.strong(&format!("{at_least}{}", scripts.started)),
     );
+    // `◐` is ambiguous in width: a font that draws it wide spills it over
+    // the next cell, so a space follows it rather than its count.
     for (n, mark, colour) in [
         (scripts.failed, "✗", p.bad),
-        (scripts.running, "◐", p.active),
+        (scripts.running, "◐ ", p.active),
     ] {
         if n > 0 {
             count.0.push(Span::raw(" "));
@@ -455,7 +457,6 @@ mod tests {
     /// cell spills it over the next one. What follows the mark anywhere on the
     /// HUD is a space, never a count or a name it would cover.
     #[test]
-    #[ignore = "red until fixed: the scripts cell draws ◐ straight before its count"]
     fn nothing_is_drawn_where_the_running_mark_spills() {
         use crate::agent::claude_metrics::Scripts;
         let mut snapshot = Snapshot {
