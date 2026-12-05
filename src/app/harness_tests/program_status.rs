@@ -218,3 +218,181 @@ fn a_job_that_ends_takes_its_working_report_with_it() {
         assert_ne!(activity(&app), AgentActivity::Working);
     });
 }
+
+/// The quick `^C` of #1729 in `app`'s shell tab, open in `dir`: a job that
+/// reports `working` and is stopped before any look has seen it in front
+/// still takes its report with it. A look waits for output to settle, so a
+/// quick `^C` can beat the first one; here no look runs until the shell is
+/// back in front, and then the first one judges the report.
+fn a_job_stopped_before_any_look(app: &mut App, dir: &std::path::Path) {
+    let job = dir.join("job.sh");
+    std::fs::write(
+        &job,
+        "printf '\\033]7501;state=working:app=job\\033\\\\'\necho job-started\nexec cat\n",
+    )
+    .unwrap();
+    let front = |app: &App| {
+        let pane = &app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0].pane;
+        (pane.process_id(), pane.foreground_pgrp())
+    };
+    let send = |app: &mut App, bytes: &[u8]| {
+        app.runtime
+            .project_mut()
+            .pane_tabs
+            .as_mut()
+            .unwrap()
+            .tabs_mut()[0]
+            .pane
+            .send_bytes(bytes)
+            .unwrap();
+    };
+    // Output, and the reports in it, but no look at the tab's foreground.
+    let drain = |app: &mut App| {
+        app.drain_pane_output();
+        app.settle_agent_activity(now(), &mut RunCtx::for_test());
+    };
+    let wait = |app: &mut App, what: &str, done: &dyn Fn(&App) -> bool| {
+        let mut waiting = crate::patience::Patience::new(what);
+        while !done(app) {
+            waiting.tick(String::new);
+            std::thread::sleep(Duration::from_millis(20));
+            drain(app);
+        }
+    };
+    send(app, format!("sh {}\n", job.display()).as_bytes());
+    wait(app, "working with the job in front", &|app| {
+        let (shell, fg) = front(app);
+        activity(app) == AgentActivity::Working && shell.is_some() && fg != shell
+    });
+    send(app, b"\x03");
+    wait(app, "the shell back in front", &|app| {
+        let (shell, fg) = front(app);
+        shell.is_some() && fg == shell
+    });
+    assert!(
+        tab_info(app).fg_checked_at.is_none(),
+        "a look ran before the shell was back"
+    );
+    // The looks' clock runs ahead of the real one, so the look the output
+    // asked for is due at the first pass.
+    let mut clock = now();
+    let mut waiting = crate::patience::Patience::new("a look with the shell back");
+    while tab_info(app).fg_checked_at.is_none() {
+        waiting.tick(String::new);
+        app.drain_pane_output();
+        clock = clock.max(now()) + Duration::from_secs(2);
+        app.settle_shell_agents(clock, &mut RunCtx::for_test());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.settle_agent_activity(now(), &mut RunCtx::for_test());
+    assert_ne!(
+        activity(app),
+        AgentActivity::Working,
+        "the job's report outlived it"
+    );
+}
+
+/// #1729, without a jar: [`a_job_stopped_before_any_look`].
+#[test]
+fn a_job_stopped_before_any_look_takes_its_working_report_with_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = App::test_app(dir.clone());
+        assert!(app.open_pane_tab_in("sh", &dir));
+        a_job_stopped_before_any_look(&mut app, &dir);
+    });
+}
+
+/// #1729 in a jar, as a user's tabs run: the foreground a look and a report
+/// see is the one the jar last reported, not the PTY's own.
+#[test]
+fn a_jarred_job_stopped_before_any_look_takes_its_working_report_with_it() {
+    use super::jar_start::{built_jar, end, jar_app, land, short_dir};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("sh", dir.path()));
+        land(&mut app);
+        assert!(
+            app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
+                .pane
+                .jarred(),
+            "the tab runs in a jar"
+        );
+        a_job_stopped_before_any_look(&mut app, dir.path());
+        end(&mut app);
+    });
+}
+
+/// The shell tab of `dir`, a send of `bytes` to it, and a pass that drains
+/// its output and runs the looks due by a clock that runs ahead of the real
+/// one, so the look the output asked for is due at once.
+struct ShellTab {
+    app: App,
+    clock: Instant,
+}
+
+impl ShellTab {
+    fn open(dir: &std::path::Path) -> Self {
+        let mut app = App::test_app(dir.to_path_buf());
+        assert!(app.open_pane_tab_in("sh", dir));
+        Self { app, clock: now() }
+    }
+
+    fn send(&mut self, bytes: &[u8]) {
+        self.app
+            .runtime
+            .project_mut()
+            .pane_tabs
+            .as_mut()
+            .unwrap()
+            .tabs_mut()[0]
+            .pane
+            .send_bytes(bytes)
+            .unwrap();
+    }
+
+    fn pass(&mut self) {
+        self.app.drain_pane_output();
+        self.clock = self.clock.max(now()) + Duration::from_secs(2);
+        self.app
+            .settle_shell_agents(self.clock, &mut RunCtx::for_test());
+        self.app
+            .settle_agent_activity(now(), &mut RunCtx::for_test());
+    }
+
+    fn pass_until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
+        let mut waiting = crate::patience::Patience::new(what);
+        while !done(&self.app) {
+            waiting.tick(|| format!("{:?}", activity(&self.app)));
+            std::thread::sleep(Duration::from_millis(20));
+            self.pass();
+        }
+    }
+}
+
+/// #1729's other side: a job running behind the shell keeps its `working`
+/// report, though it lands with the shell in front, and no look ever finds
+/// the job there.
+#[test]
+fn a_background_jobs_report_stays_while_it_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let job = dir.join("job.sh");
+        std::fs::write(
+            &job,
+            "printf '\\033]7501;state=working:app=job\\033\\\\'\nexec tail -f /dev/null\n",
+        )
+        .unwrap();
+        let mut tab = ShellTab::open(&dir);
+        tab.send(format!("sh {} &\n", job.display()).as_bytes());
+        // A pass's look runs after its drain, so a pass that shows the report
+        // has judged it.
+        tab.pass_until("the report, judged by a look", |app| {
+            activity(app) == AgentActivity::Working && tab_info(app).fg_checked_at.is_some()
+        });
+        tab.send(b"kill %1\n");
+    });
+}
