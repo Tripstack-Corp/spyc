@@ -833,6 +833,46 @@ fn refused_detach(e: &anyhow::Error) -> String {
 mod tests {
     use super::*;
 
+    /// The start of `^d`'s session jar under `name`, landed as refused
+    /// because another session's jar is bound there.
+    fn refused_at(app: &App, name: &str) {
+        app.runtime.handover_starts.land(HandoverStart {
+            name: name.into(),
+            exe: std::path::PathBuf::from("/nowhere/spyc"),
+            saved: SavedReleased { id: 1 },
+            started: Err(Refused::NameTaken),
+        });
+    }
+
+    /// #1742, the owner's direction: a bind decides a name. A `^d` whose
+    /// session jar's bind was refused, another session's jar bound at its
+    /// name first (as two `^d` at once meet it), takes another name and
+    /// starts again rather than staying; and after [`NAME_TRIES`] names
+    /// refused so, it stays with its tabs and says why.
+    #[test]
+    fn a_detach_whose_bind_was_refused_takes_another_name_and_starts_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.session_name = Some("SAME_NAME".into());
+            app.runtime.handover_starting = true;
+            refused_at(&app, "SAME_NAME");
+            app.apply_handover_starts();
+            let name = app.state.session_name.clone().unwrap_or_default();
+            assert_ne!(name, "SAME_NAME", "the refused name kept");
+            assert_eq!(app.runtime.handover_names_taken, 1, "no new start asked");
+            assert!(!app.state.should_quit, "left before a jar of its own ran");
+            app.runtime.handover_names_taken = NAME_TRIES;
+            app.runtime.handover_starting = true;
+            refused_at(&app, &name);
+            app.apply_handover_starts();
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(flash.contains("can't detach"), "{flash}");
+            assert_eq!(app.runtime.handover_names_taken, 0);
+            assert!(!app.state.should_quit, "a refused detach ended spyc");
+        });
+    }
+
     #[test]
     fn a_new_file_at_the_path_is_an_install_and_the_same_one_isnt() {
         let dir = tempfile::tempdir().unwrap();
