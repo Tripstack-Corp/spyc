@@ -622,3 +622,34 @@ fn a_panic_before_the_holder_answers_ends_it() {
     );
     assert_program_survives(&mut jar, owner, "a panic before the holder answered");
 }
+
+/// Refuter round 3 on the sweep: a panic unwinds through an upgrade whose
+/// copy's removal a file system that hangs holds (here at its pause point).
+/// The claim goes first, the jar unparked, and the panic is answered; the
+/// removal holds a thread of its own. Before, the removal ran first and
+/// held the jar parked, its program unserved, until the mount came back.
+#[test]
+#[ignore = "red until refuter round 3: a panic's copy removal runs before the claim goes"]
+fn a_panic_whose_copy_removal_hangs_is_answered_and_the_jar_runs_on() {
+    let pause = Pause::new(&["copy-removing"]);
+    let [paused, dir] = pause.env();
+    let at: &std::path::Path = "upgrade-parked".as_ref();
+    let mut jar = Jar::start_env(&[paused, dir, ("SPYC_JAR_PANIC_AT", at)], &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let held = holding(&pause, "copy-removing");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_panicked(answer.as_ref(), "upgrade-parked");
+    count_on(&mut owner, &mut seen, 20, "while the copy's removal hangs");
+    drop(held);
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "asked again, the upgrade goes through: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a panic whose copy's removal hung");
+}
