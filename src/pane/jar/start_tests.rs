@@ -436,9 +436,11 @@ mod checks {
             ),
             (
                 "crates/spyc-jar/src/validation.rs",
-                3,
-                "the jar's validation of a new binary, slice C's: the validator's two \
-                 pipes, stdout and stderr, and `jar::pair` to it",
+                4,
+                "the jar's validation of a new binary, slice C's: the validator's \
+                 standard input, output and error, each a `jar::pair` (the helper and \
+                 its three calls), which the jar shuts down as the validation ends, so \
+                 no reader waits for an end another process holds (#1721)",
             ),
             (
                 "crates/spyc-jar/src/jar/accept.rs",
