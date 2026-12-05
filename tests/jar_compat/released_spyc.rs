@@ -120,13 +120,8 @@ impl Spyc {
     }
 
     /// Poll until `done` holds, saying what spyc last drew and logged if the
-    /// hang guard ends the wait: a clock never decides that it won't. Each
-    /// look first fails the test on what a tap saw ([`no_unnamed_kind`]).
-    fn eventually(&self, what: &str, mut done: impl FnMut() -> bool) {
-        let done = || {
-            no_unnamed_kind();
-            done()
-        };
+    /// hang guard ends the wait: a clock never decides that it won't.
+    fn eventually(&self, what: &str, done: impl FnMut() -> bool) {
         patience::until_seen(what, POLL, done, || {
             let seen = String::from_utf8_lossy(&lock(&self.seen)).into_owned();
             let from = seen.char_indices().rev().nth(3000).map_or(0, |(at, _)| at);
@@ -186,7 +181,6 @@ fn alive(pid: i32) -> bool {
 fn found<T>(what: &str, mut find: impl FnMut() -> Option<T>) -> T {
     let mut got = None;
     patience::until(what, POLL, || {
-        no_unnamed_kind();
         got = find();
         got.is_some()
     });
@@ -282,22 +276,17 @@ impl Dirs {
     /// The tab's jar, once the session records it.
     fn tab_jar(&self) -> PathBuf {
         found("the session records the tab's jar", || {
-            self.recorded_tab_jar()
+            saved_sessions::saved_session_files(&self.state)
+                .into_iter()
+                .filter_map(|path| std::fs::read_to_string(path).ok())
+                .find_map(|text| {
+                    let at = text.find("\"jar_socket\"")?;
+                    let rest = &text[at + "\"jar_socket\"".len()..];
+                    let start = rest.find('"')? + 1;
+                    let end = start + rest[start..].find('"')?;
+                    Some(PathBuf::from(&rest[start..end]))
+                })
         })
-    }
-
-    /// The tab's jar, if the session records it yet.
-    fn recorded_tab_jar(&self) -> Option<PathBuf> {
-        saved_sessions::saved_session_files(&self.state)
-            .into_iter()
-            .filter_map(|path| std::fs::read_to_string(path).ok())
-            .find_map(|text| {
-                let at = text.find("\"jar_socket\"")?;
-                let rest = &text[at + "\"jar_socket\"".len()..];
-                let start = rest.find('"')? + 1;
-                let end = start + rest[start..].find('"')?;
-                Some(PathBuf::from(&rest[start..end]))
-            })
     }
 
     /// The session jar a `^d` started, once one answers: its name and socket.
@@ -368,6 +357,303 @@ fn described(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
+/// Ends whatever the test leaves running, even when it fails.
+#[derive(Default)]
+struct Leftovers(Vec<i32>);
+
+impl Drop for Leftovers {
+    fn drop(&mut self) {
+        for pid in &self.0 {
+            kill(*pid);
+        }
+    }
+}
+
+/// A spyc of this build with its one tab running in a jar: the spyc, the
+/// tab's program and its jar's socket.
+fn this_spyc_with_a_jarred_tab(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i32, PathBuf) {
+    let first = Spyc::start(&this_spyc(), dirs, &[]);
+    left.0.push(first.pid());
+    let program = dirs.program();
+    left.0.push(program);
+    first.eventually("the tab's output shows", || first.shows("ready-mark"));
+    let socket = dirs.tab_jar();
+    left.0
+        .extend(described(&socket, "pid").and_then(|p| p.parse::<i32>().ok()));
+    (first, program, socket)
+}
+
+/// `spyc -r` from `binary`, Enter typed until the restore takes the jar at
+/// `socket` back: a startup probe still waiting on its answer may take a
+/// key typed meanwhile, so Enter goes again every [`RETYPE`] looks.
+fn restore_into(binary: &Path, dirs: &Dirs, socket: &Path, left: &mut Leftovers) -> Spyc {
+    let second = Spyc::start(binary, dirs, &["-r"]);
+    left.0.push(second.pid());
+    let mut looks = 0;
+    second.eventually("the restored spyc owns the jar", || {
+        if looks % RETYPE == 0 {
+            second.type_keys(b"\r");
+        }
+        looks += 1;
+        described(socket, "owner_pid") == Some(second.pid().to_string())
+    });
+    second
+}
+
+/// How many looks of [`POLL`] apart Enter is typed again: about 2 s.
+const RETYPE: u32 = 40;
+
+/// The version a released spyc speaks: its jar's, which ships beside it and
+/// welcomes a later client at its own.
+fn released_version() -> u16 {
+    let jar = OldJar::start();
+    // Its lookup waits for the jar to listen.
+    jar.describe();
+    let welcome = jar.raw_hello(u16::MAX, b"");
+    assert_eq!(welcome.kind, super::WELCOME, "{welcome:?}");
+    u16::from_be_bytes([welcome.payload[0], welcome.payload[1]])
+}
+
+/// Whether the jar at `socket` serves a `hello` at `version`: welcomed, or
+/// refused with reason 3. Any other answer fails.
+fn serves(socket: &Path, version: u16) -> bool {
+    let mut s = std::os::unix::net::UnixStream::connect(socket).expect("connect");
+    s.set_read_timeout(Some(super::WAIT))
+        .expect("a read timeout");
+    let hello = proto::encode(&Msg::Hello {
+        version,
+        role: Role::Lookup,
+        token: Vec::new(),
+    });
+    s.write_all(&hello).expect("the hello");
+    match proto::read_msg(&mut s) {
+        Ok(Some(Msg::Welcome { version: at, .. })) => {
+            assert!(
+                at <= version,
+                "welcomed at {at}, past the hello's {version}"
+            );
+            true
+        }
+        Ok(Some(Msg::Refused { reason, why })) => {
+            assert_eq!(
+                reason,
+                reason::VERSION_NOT_SERVED,
+                "refused otherwise: {why}"
+            );
+            false
+        }
+        other => panic!("no answer to a hello at version {version}: {other:?}"),
+    }
+}
+
+/// A released spyc's `spyc -r` after this build's spyc was killed: this
+/// build's jar welcomes it at its version, and it takes the tab back, the
+/// tab's program running on, never started a second time. A jar refuses
+/// with reason 3 only a hello at a version it no longer serves, which no
+/// jar does yet for any released spyc's: should this build's jar ever, the
+/// test fails here, naming the rule's other half, whose evidence (the tab
+/// left detached, nothing started) it must then be taught.
+#[test]
+fn a_released_spyc_takes_back_a_tab_this_builds_jar_holds() {
+    let dirs = Dirs::running("printf ready-mark; exec cat");
+    let mut left = Leftovers::default();
+    let (first, program, socket) = this_spyc_with_a_jarred_tab(&dirs, &mut left);
+    first.crash();
+    assert!(alive(program), "the program died with spyc");
+
+    let version = released_version();
+    assert!(
+        serves(&socket, version),
+        "this build's jar refuses a released spyc's version {version} (reason 3): rule 2's \
+         refused half, the tab left detached with nothing started, needs its test"
+    );
+    let second = restore_into(&released_spyc(), &dirs, &socket, &mut left);
+    second.eventually("the restored tab shows the program's output", || {
+        second.shows("ready-mark")
+    });
+    assert_eq!(
+        described(&socket, "program_pid"),
+        Some(program.to_string()),
+        "the jar runs another program"
+    );
+    assert!(alive(program), "the tab's program was ended");
+    assert_eq!(
+        dirs.started(),
+        vec![program],
+        "the tab's program was started again"
+    );
+}
+
+/// An agent's MCP proxy, `spyc --mcp` from `binary`, run with the
+/// environment spyc gave the agent in its tab.
+struct Proxy {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    replies: mpsc::Receiver<String>,
+}
+
+impl Proxy {
+    fn start(binary: &Path, dirs: &Dirs, agent_env: &[(String, String)]) -> Self {
+        warm(binary);
+        let mut child = std::process::Command::new(binary)
+            .arg("--mcp")
+            .current_dir(&dirs.project)
+            .env_clear()
+            .envs(dirs.env())
+            .envs(agent_env.iter().map(|(k, v)| (k, v)))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start the proxy");
+        let stdin = child.stdin.take().expect("the proxy's input");
+        let stdout = child.stdout.take().expect("the proxy's output");
+        let (tx, replies) = mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            replies,
+        }
+    }
+
+    fn send(&mut self, message: &str) {
+        self.stdin
+            .write_all(message.as_bytes())
+            .expect("to the proxy");
+        self.stdin.write_all(b"\n").expect("to the proxy");
+        self.stdin.flush().expect("to the proxy");
+    }
+
+    /// The reply to a request, or `None` once the proxy ended without one.
+    fn reply(&mut self) -> Option<serde_json::Value> {
+        let mut patience = patience::Patience::new("the proxy's reply");
+        loop {
+            match self.replies.recv_timeout(Duration::from_millis(200)) {
+                Ok(line) => return Some(serde_json::from_str(&line).expect("a JSON reply")),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let state = self.child.try_wait().map_or_else(
+                        |e| format!("unknown: {e}"),
+                        |s| s.map_or_else(|| "running".to_string(), |s| format!("ended: {s}")),
+                    );
+                    patience.tick(|| format!("the proxy is {state}"));
+                }
+            }
+        }
+    }
+
+    /// The pid of the spyc that answers `get_spyc_context` as request `id`.
+    fn answering_spyc(&mut self, id: u32) -> Result<i64, String> {
+        self.send(&format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"get_spyc_context\",\"arguments\":{{}}}}}}"
+        ));
+        let reply = self.reply().ok_or("the proxy ended without a reply")?;
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .ok_or_else(|| format!("no context in {reply}"))?;
+        let context: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        context["pid"]
+            .as_i64()
+            .ok_or_else(|| format!("no pid in {context}"))
+    }
+}
+
+impl Drop for Proxy {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A released MCP proxy, run by an agent in a tab of this build's spyc,
+/// reaches that spyc; after a `kill -9` and `spyc -r` it follows the tab's
+/// jar to the spyc that took it back (R30a).
+#[test]
+fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
+    let probe = tempfile::NamedTempFile::new_in("/tmp").expect("a file");
+    let dirs = Dirs::running(&format!(
+        "env > {}; printf ready-mark; exec cat",
+        probe.path().display()
+    ));
+    let mut left = Leftovers::default();
+    let (first, _, socket) = this_spyc_with_a_jarred_tab(&dirs, &mut left);
+    let agent_env: Vec<(String, String)> = std::fs::read_to_string(probe.path())
+        .expect("the tab's environment")
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| matches!(*k, "SPYC_MCP_SOCK" | "SPYC_PANE_ID" | "SPYC_JAR_SOCKET"))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    assert_eq!(
+        agent_env.len(),
+        3,
+        "the tab's program sees its spyc, pane and jar: {agent_env:?}"
+    );
+
+    let mut proxy = Proxy::start(&released_spyc(), &dirs, &agent_env);
+    proxy.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+    let init = proxy.reply().expect("the proxy initialized");
+    assert!(init.get("result").is_some(), "initialize: {init}");
+    proxy.send("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+    assert_eq!(proxy.answering_spyc(2), Ok(i64::from(first.pid())));
+
+    first.crash();
+    let second = restore_into(&this_spyc(), &dirs, &socket, &mut left);
+    assert_eq!(
+        proxy.answering_spyc(3),
+        Ok(i64::from(second.pid())),
+        "the agent's next tool call reaches the spyc that took its jar back"
+    );
+}
+
+/// A released `spyc attach` brings back a session this build's spyc handed
+/// to its own jar with `^d`: the same spyc, its tab's program never started
+/// again.
+#[test]
+fn a_released_spyc_attach_brings_back_this_builds_session() {
+    let dirs = Dirs::running("printf ready-mark; exec cat");
+    let mut left = Leftovers::default();
+    let (mut first, program, tab_socket) = this_spyc_with_a_jarred_tab(&dirs, &mut left);
+    first.type_keys(b"\x04");
+    patience::until("the terminal's spyc ends", POLL, || first.exited());
+    let (name, socket) = dirs.session_jar();
+    left.0
+        .extend(described(&socket, "pid").and_then(|p| p.parse::<i32>().ok()));
+    let jar_spyc = found("the session's spyc runs", || {
+        described(&socket, "program_pid").filter(|p| p != "0")
+    });
+    left.0.extend(jar_spyc.parse::<i32>().ok());
+    first.eventually("the session's spyc owns the tab's jar", || {
+        described(&tab_socket, "owner_pid").as_deref() == Some(jar_spyc.as_str())
+    });
+
+    let back = Spyc::start(&released_spyc(), &dirs, &["attach"]);
+    left.0.push(back.pid());
+    back.eventually("the session drawn", || {
+        back.shows(&name) && back.shows("ready-mark")
+    });
+    assert_eq!(
+        described(&socket, "owner_pid"),
+        Some(back.pid().to_string()),
+        "the released client owns the session's jar"
+    );
+    assert!(alive(program), "the tab's program was ended");
+    assert_eq!(
+        dirs.started(),
+        vec![program],
+        "the tab's program was started again"
+    );
+}
+
 /// The kinds version 1 names from a jar to a client (`JAR_PROTOCOL.md`, the
 /// kind table): `welcome` 64 to `detached` 77.
 const VERSION_1_JAR_KINDS: std::ops::RangeInclusive<u8> = 64..=77;
@@ -412,7 +698,7 @@ fn no_unnamed_kind() {
 /// A relay in front of a jar, at the path a released spyc reaches it by,
 /// passing every byte on and noting the first frame from the jar that
 /// [`unnamed`] names. Through it the jar's `owner_pid` is this test's own
-/// process, the relay's (P11): see [`owns`]. Nothing these tests do signals
+/// process, the relay's (P11): see [`owned_through`]. Nothing these tests do signals
 /// an owner a jar names: `spyc attach` signals one only when the jar has an
 /// owner as it starts, and none has.
 struct Tap {
@@ -423,11 +709,14 @@ struct Tap {
 }
 
 impl Tap {
-    /// A tap at `socket`, where a jar listens: the jar's socket moves to
-    /// `tap-jar` beside it, a name no spyc lists (it has no `.sock`), and
-    /// the tap's takes its place. A jar finding a file at its path leaves it
-    /// be (`keep_socket`, `crates/spyc-jar/src/jar/mod.rs`), and the lock
-    /// beside the path stays the jar's.
+    /// A tap at `socket`, where a jar listens: the jar's socket gets a
+    /// second name, `tap-jar` beside it, a name no spyc lists (it has no
+    /// `.sock`), and the tap's socket takes the first. The path never
+    /// stands empty: a socket check that found it missing would bind a new
+    /// socket there and drop the listener `tap-jar` names (`keep_socket`
+    /// and `accept_loop`, `crates/spyc-jar/src/jar/mod.rs`). One that finds
+    /// a file there leaves it be, so the jar keeps serving `tap-jar`, and
+    /// the lock beside the path stays the jar's.
     fn over(socket: &Path) -> Self {
         let dir = socket.parent().expect("the socket's directory");
         let jar = dir.join("tap-jar");
@@ -435,7 +724,7 @@ impl Tap {
         let listener = UnixListener::bind(&fresh).expect("bind the tap");
         std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o600))
             .expect("the tap's socket private");
-        std::fs::rename(socket, &jar).expect("the jar's socket moved aside");
+        std::fs::hard_link(socket, &jar).expect("the jar's socket under a second name");
         std::fs::rename(&fresh, socket).expect("the tap in the jar's place");
         Self::serve(listener, socket, jar)
     }
@@ -547,16 +836,12 @@ fn relay(
     });
 }
 
-/// Whether `pid` owns the jar at `socket`. Through `tap` the jar names the
-/// tap's process, this test's own, as its owner; there the owner is the
-/// tap's open owner connection, which only the spyc under test makes, so
-/// `pid` isn't asked of the jar.
-fn owns(socket: &Path, pid: i32, tap: Option<&Tap>) -> bool {
-    let named = described(socket, "owner_pid");
-    match tap {
-        Some(tap) => named == Some(std::process::id().to_string()) && tap.owners() > 0,
-        None => named == Some(pid.to_string()),
-    }
+/// Whether the jar at `socket` is owned through `tap`. Through a tap the jar
+/// names the tap's process, this test's own, as its owner (P11), so the
+/// owner is the tap's open owner connection, which only the spyc under test
+/// makes. The direct tests above compare the owner's pid; these can't.
+fn owned_through(socket: &Path, tap: &Tap) -> bool {
+    described(socket, "owner_pid") == Some(std::process::id().to_string()) && tap.owners() > 0
 }
 
 /// Ask the jar at `socket` to describe itself, as a lookup, reading every
@@ -597,31 +882,49 @@ fn probe(socket: &Path) {
     }
 }
 
-/// Ends whatever the test leaves running, even when it fails.
-#[derive(Default)]
-struct Leftovers(Vec<i32>);
+// The same rule-2 flows with every frame the jar sends the released spyc
+// through a [`Tap`]: each fails at its next look naming a kind version 1
+// doesn't name that the jar sent critical. Through a tap the jar names the
+// test as its owner, so where a direct test above compares the owner's pid
+// these check an owner connection through the tap ([`owned_through`]).
 
-impl Drop for Leftovers {
-    fn drop(&mut self) {
-        for pid in &self.0 {
-            kill(*pid);
-        }
-    }
+/// The tab's jar, if the session records it yet: [`Dirs::tab_jar`]'s find,
+/// without its wait.
+fn recorded_tab_jar(dirs: &Dirs) -> Option<PathBuf> {
+    saved_sessions::saved_session_files(&dirs.state)
+        .into_iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .find_map(|text| {
+            let at = text.find("\"jar_socket\"")?;
+            let rest = &text[at + "\"jar_socket\"".len()..];
+            let start = rest.find('"')? + 1;
+            let end = start + rest[start..].find('"')?;
+            Some(PathBuf::from(&rest[start..end]))
+        })
 }
 
-/// A spyc of this build with its one tab running in a jar: the spyc, the
-/// tab's program and its jar's socket.
-fn this_spyc_with_a_jarred_tab(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i32, PathBuf) {
+/// [`Spyc::eventually`], each look first failing the test on what a tap saw
+/// ([`no_unnamed_kind`]).
+fn watched(spyc: &Spyc, what: &str, mut done: impl FnMut() -> bool) {
+    spyc.eventually(what, || {
+        no_unnamed_kind();
+        done()
+    });
+}
+
+/// [`this_spyc_with_a_jarred_tab`], with this build's jar asked once as a
+/// lookup ([`probe`]) as soon as the session names it: this build's spyc
+/// meets its own jar before a tap can be put in, and the probe fails the
+/// test on a kind the released spyc would meet, rather than leave the wait
+/// to time out.
+fn this_spyc_with_a_probed_jarred_tab(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i32, PathBuf) {
     let first = Spyc::start(&this_spyc(), dirs, &[]);
     left.0.push(first.pid());
     let program = dirs.program();
     left.0.push(program);
-    // This build's spyc meets this build's jar before any tap can be put in;
-    // a lookup asked once the session names the jar fails the test on a kind
-    // a released spyc would then meet, rather than leave this wait to time out.
     let mut probed = false;
     first.eventually("the tab's output shows", || {
-        if !probed && let Some(socket) = dirs.recorded_tab_jar() {
+        if !probed && let Some(socket) = recorded_tab_jar(dirs) {
             probe(&socket);
             probed = true;
         }
@@ -633,167 +936,34 @@ fn this_spyc_with_a_jarred_tab(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i32,
     (first, program, socket)
 }
 
-/// `spyc -r` from `binary`, Enter typed until the restore takes the jar at
-/// `socket` back: a startup probe still waiting on its answer may take a
-/// key typed meanwhile, so Enter goes again every [`RETYPE`] looks.
-fn restore_into(
+/// [`restore_into`], through `tap` at `socket`.
+fn restore_through(
     binary: &Path,
     dirs: &Dirs,
     socket: &Path,
     left: &mut Leftovers,
-    tap: Option<&Tap>,
+    tap: &Tap,
 ) -> Spyc {
     let second = Spyc::start(binary, dirs, &["-r"]);
     left.0.push(second.pid());
     let mut looks = 0;
-    second.eventually("the restored spyc owns the jar", || {
-        if looks % RETYPE == 0 {
-            second.type_keys(b"\r");
-        }
-        looks += 1;
-        owns(socket, second.pid(), tap)
-    });
+    watched(
+        &second,
+        "the restored spyc owns the jar through the tap",
+        || {
+            if looks % RETYPE == 0 {
+                second.type_keys(b"\r");
+            }
+            looks += 1;
+            owned_through(socket, tap)
+        },
+    );
     second
 }
 
-/// How many looks of [`POLL`] apart Enter is typed again: about 2 s.
-const RETYPE: u32 = 40;
-
-/// The version a released spyc speaks: its jar's, which ships beside it and
-/// welcomes a later client at its own.
-fn released_version() -> u16 {
-    let jar = OldJar::start();
-    // Its lookup waits for the jar to listen.
-    jar.describe();
-    let welcome = jar.raw_hello(u16::MAX, b"");
-    assert_eq!(welcome.kind, super::WELCOME, "{welcome:?}");
-    u16::from_be_bytes([welcome.payload[0], welcome.payload[1]])
-}
-
-/// Whether the jar at `socket` serves a `hello` at `version`: welcomed, or
-/// refused with reason 3. Any other answer fails.
-fn serves(socket: &Path, version: u16) -> bool {
-    let mut s = std::os::unix::net::UnixStream::connect(socket).expect("connect");
-    s.set_read_timeout(Some(super::WAIT))
-        .expect("a read timeout");
-    let hello = proto::encode(&Msg::Hello {
-        version,
-        role: Role::Lookup,
-        token: Vec::new(),
-    });
-    s.write_all(&hello).expect("the hello");
-    match proto::read_msg(&mut s) {
-        Ok(Some(Msg::Welcome { version: at, .. })) => {
-            assert!(
-                at <= version,
-                "welcomed at {at}, past the hello's {version}"
-            );
-            true
-        }
-        Ok(Some(Msg::Refused { reason, why })) => {
-            assert_eq!(
-                reason,
-                reason::VERSION_NOT_SERVED,
-                "refused otherwise: {why}"
-            );
-            false
-        }
-        other => panic!("no answer to a hello at version {version}: {other:?}"),
-    }
-}
-
-/// A released spyc's `spyc -r` after this build's spyc was killed: this
-/// build's jar welcomes it at its version, and it takes the tab back, the
-/// tab's program running on, never started a second time. A jar refuses
-/// with reason 3 only a hello at a version it no longer serves, which no
-/// jar does yet for any released spyc's: should this build's jar ever, the
-/// test fails here, naming the rule's other half, whose evidence (the tab
-/// left detached, nothing started) it must then be taught.
-#[test]
-fn a_released_spyc_takes_back_a_tab_this_builds_jar_holds() {
-    let dirs = Dirs::running("printf ready-mark; exec cat");
-    let mut left = Leftovers::default();
-    let (first, program, socket) = this_spyc_with_a_jarred_tab(&dirs, &mut left);
-    first.crash();
-    assert!(alive(program), "the program died with spyc");
-
-    let version = released_version();
-    assert!(
-        serves(&socket, version),
-        "this build's jar refuses a released spyc's version {version} (reason 3): rule 2's \
-         refused half, the tab left detached with nothing started, needs its test"
-    );
-    // Every frame the jar sends the released spyc passes a tap.
-    let tap = Tap::over(&socket);
-    let second = restore_into(&released_spyc(), &dirs, &socket, &mut left, Some(&tap));
-    second.eventually("the restored tab shows the program's output", || {
-        second.shows("ready-mark")
-    });
-    assert_eq!(
-        described(&socket, "program_pid"),
-        Some(program.to_string()),
-        "the jar runs another program"
-    );
-    assert!(alive(program), "the tab's program was ended");
-    assert_eq!(
-        dirs.started(),
-        vec![program],
-        "the tab's program was started again"
-    );
-    no_unnamed_kind();
-}
-
-/// An agent's MCP proxy, `spyc --mcp` from `binary`, run with the
-/// environment spyc gave the agent in its tab.
-struct Proxy {
-    child: std::process::Child,
-    stdin: std::process::ChildStdin,
-    replies: mpsc::Receiver<String>,
-}
-
 impl Proxy {
-    fn start(binary: &Path, dirs: &Dirs, agent_env: &[(String, String)]) -> Self {
-        warm(binary);
-        let mut child = std::process::Command::new(binary)
-            .arg("--mcp")
-            .current_dir(&dirs.project)
-            .env_clear()
-            .envs(dirs.env())
-            .envs(agent_env.iter().map(|(k, v)| (k, v)))
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("start the proxy");
-        let stdin = child.stdin.take().expect("the proxy's input");
-        let stdout = child.stdout.take().expect("the proxy's output");
-        let (tx, replies) = mpsc::channel();
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            for line in std::io::BufReader::new(stdout).lines() {
-                let Ok(line) = line else { return };
-                if tx.send(line).is_err() {
-                    return;
-                }
-            }
-        });
-        Self {
-            child,
-            stdin,
-            replies,
-        }
-    }
-
-    fn send(&mut self, message: &str) {
-        self.stdin
-            .write_all(message.as_bytes())
-            .expect("to the proxy");
-        self.stdin.write_all(b"\n").expect("to the proxy");
-        self.stdin.flush().expect("to the proxy");
-    }
-
-    /// The reply to a request, or `None` once the proxy ended without one.
-    fn reply(&mut self) -> Option<serde_json::Value> {
+    /// [`Proxy::reply`], each look first failing the test on what a tap saw.
+    fn reply_watched(&mut self) -> Option<serde_json::Value> {
         let mut patience = patience::Patience::new("the proxy's reply");
         loop {
             no_unnamed_kind();
@@ -811,12 +981,14 @@ impl Proxy {
         }
     }
 
-    /// The pid of the spyc that answers `get_spyc_context` as request `id`.
-    fn answering_spyc(&mut self, id: u32) -> Result<i64, String> {
+    /// [`Proxy::answering_spyc`], its wait [`Proxy::reply_watched`].
+    fn answering_spyc_watched(&mut self, id: u32) -> Result<i64, String> {
         self.send(&format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"get_spyc_context\",\"arguments\":{{}}}}}}"
         ));
-        let reply = self.reply().ok_or("the proxy ended without a reply")?;
+        let reply = self
+            .reply_watched()
+            .ok_or("the proxy ended without a reply")?;
         let text = reply["result"]["content"][0]["text"]
             .as_str()
             .ok_or_else(|| format!("no context in {reply}"))?;
@@ -827,26 +999,46 @@ impl Proxy {
     }
 }
 
-impl Drop for Proxy {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+/// [`a_released_spyc_takes_back_a_tab_this_builds_jar_holds`] through a tap.
+/// Mutation that turns it red: the greeting (`accept.rs`, `greeting`)
+/// adding a critical frame of kind 251 after each `welcome` once the jar has
+/// recorded an `owner_left`; unconditioned, the setup's probe fails instead.
+#[test]
+fn a_released_spyc_taking_back_a_tab_is_sent_no_kind_version_1_does_not_name() {
+    let dirs = Dirs::running("printf ready-mark; exec cat");
+    let mut left = Leftovers::default();
+    let (first, program, socket) = this_spyc_with_a_probed_jarred_tab(&dirs, &mut left);
+    first.crash();
+    assert!(alive(program), "the program died with spyc");
+    let tap = Tap::over(&socket);
+    let second = restore_through(&released_spyc(), &dirs, &socket, &mut left, &tap);
+    watched(
+        &second,
+        "the restored tab shows the program's output",
+        || second.shows("ready-mark"),
+    );
+    assert!(alive(program), "the tab's program was ended");
+    assert_eq!(
+        dirs.started(),
+        vec![program],
+        "the tab's program was started again"
+    );
+    no_unnamed_kind();
 }
 
-/// A released MCP proxy, run by an agent in a tab of this build's spyc,
-/// reaches that spyc; after a `kill -9` and `spyc -r` it follows the tab's
-/// jar to the spyc that took it back (R30a).
+/// [`a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar`],
+/// the proxy reaching the tab's jar only through a tap. Mutation: as above;
+/// the proxy's lookups after the first spyc crashed meet the kind.
 #[test]
-fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
-    let probe = tempfile::NamedTempFile::new_in("/tmp").expect("a file");
+fn a_released_mcp_proxy_following_its_jar_is_sent_no_kind_version_1_does_not_name() {
+    let probe_file = tempfile::NamedTempFile::new_in("/tmp").expect("a file");
     let dirs = Dirs::running(&format!(
         "env > {}; printf ready-mark; exec cat",
-        probe.path().display()
+        probe_file.path().display()
     ));
     let mut left = Leftovers::default();
-    let (first, _, socket) = this_spyc_with_a_jarred_tab(&dirs, &mut left);
-    let mut agent_env: Vec<(String, String)> = std::fs::read_to_string(probe.path())
+    let (first, _, socket) = this_spyc_with_a_probed_jarred_tab(&dirs, &mut left);
+    let mut agent_env: Vec<(String, String)> = std::fs::read_to_string(probe_file.path())
         .expect("the tab's environment")
         .lines()
         .filter_map(|l| l.split_once('='))
@@ -858,8 +1050,6 @@ fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
         3,
         "the tab's program sees its spyc, pane and jar: {agent_env:?}"
     );
-
-    // The proxy reaches the jar only through a tap.
     let (_, jar) = agent_env
         .iter_mut()
         .find(|(k, _)| k == "SPYC_JAR_SOCKET")
@@ -867,17 +1057,18 @@ fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
     let tapped = dirs.root.path().join("tap");
     let tap = Tap::at(&tapped, PathBuf::from(&*jar));
     *jar = tapped.display().to_string();
+
     let mut proxy = Proxy::start(&released_spyc(), &dirs, &agent_env);
     proxy.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
-    let init = proxy.reply().expect("the proxy initialized");
+    let init = proxy.reply_watched().expect("the proxy initialized");
     assert!(init.get("result").is_some(), "initialize: {init}");
     proxy.send("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
-    assert_eq!(proxy.answering_spyc(2), Ok(i64::from(first.pid())));
+    assert_eq!(proxy.answering_spyc_watched(2), Ok(i64::from(first.pid())));
 
     first.crash();
-    let second = restore_into(&this_spyc(), &dirs, &socket, &mut left, None);
+    let second = restore_into(&this_spyc(), &dirs, &socket, &mut left);
     assert_eq!(
-        proxy.answering_spyc(3),
+        proxy.answering_spyc_watched(3),
         Ok(i64::from(second.pid())),
         "the agent's next tool call reaches the spyc that took its jar back"
     );
@@ -885,14 +1076,14 @@ fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
     drop(tap);
 }
 
-/// A released `spyc attach` brings back a session this build's spyc handed
-/// to its own jar with `^d`: the same spyc, its tab's program never started
-/// again.
+/// [`a_released_spyc_attach_brings_back_this_builds_session`], the session's
+/// jar reached through a tap. Mutation: as above; the session's jar recorded
+/// an `owner_left` when the terminal's spyc ended.
 #[test]
-fn a_released_spyc_attach_brings_back_this_builds_session() {
+fn a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name() {
     let dirs = Dirs::running("printf ready-mark; exec cat");
     let mut left = Leftovers::default();
-    let (mut first, program, tab_socket) = this_spyc_with_a_jarred_tab(&dirs, &mut left);
+    let (mut first, program, tab_socket) = this_spyc_with_a_probed_jarred_tab(&dirs, &mut left);
     first.type_keys(b"\x04");
     patience::until("the terminal's spyc ends", POLL, || first.exited());
     let (name, socket) = dirs.session_jar();
@@ -906,16 +1097,15 @@ fn a_released_spyc_attach_brings_back_this_builds_session() {
         described(&tab_socket, "owner_pid").as_deref() == Some(jar_spyc.as_str())
     });
 
-    // Every frame the session's jar sends the released client passes a tap.
     let tap = Tap::over(&socket);
     let back = Spyc::start(&released_spyc(), &dirs, &["attach"]);
     left.0.push(back.pid());
-    back.eventually("the session drawn", || {
+    watched(&back, "the session drawn", || {
         back.shows(&name) && back.shows("ready-mark")
     });
     assert!(
-        owns(&socket, back.pid(), Some(&tap)),
-        "the released client owns the session's jar"
+        owned_through(&socket, &tap),
+        "the released client owns the session's jar, through the tap"
     );
     assert!(alive(program), "the tab's program was ended");
     assert_eq!(
