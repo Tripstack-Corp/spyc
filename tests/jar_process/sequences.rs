@@ -53,9 +53,6 @@ fn any_msg(binary: &str) -> impl Strategy<Value = Msg> {
         Just(Msg::Describe),
         Just(Msg::AckExit),
         Just(Msg::Detach),
-        Just(Msg::Release {
-            token: NEXT_TOKEN.to_vec()
-        }),
         Just(Msg::SetInfo {
             key: "owner_mcp".into(),
             value: "elsewhere".into()

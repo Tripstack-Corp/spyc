@@ -68,7 +68,6 @@ use crate::state::{Config, ConnState, Log, State};
 
 pub use accept::peer_is;
 pub(crate) use accept::{NO_SIGNAL, Room, no_sigpipe, pair};
-pub use conn::MIN_TOKEN;
 pub(crate) use end::leave;
 pub(crate) use input::Inbox;
 pub(crate) use outbox::Outbox;
