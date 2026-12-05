@@ -465,9 +465,18 @@ pub const fn judge(signalable: Signalable, start: Start, started: u64) -> Saved 
 /// finds none is tried again at the next ask.
 pub fn own_exact() -> Exact {
     static OWN: std::sync::OnceLock<Option<Exact>> = std::sync::OnceLock::new();
+    own_exact_from(&OWN, || read_of(std::process::id()).exact)
+}
+
+/// [`own_exact`], held in `cell` and read by `read`: held only once whole
+/// ([`Exact::is_whole`]), so a read without the boot's id is read again.
+fn own_exact_from(
+    cell: &std::sync::OnceLock<Option<Exact>>,
+    read: impl FnOnce() -> Exact,
+) -> Exact {
     let mut now = Exact::NONE;
-    exact::held_once_read(&OWN, || {
-        now = read_of(std::process::id()).exact;
+    exact::held_once_read(cell, || {
+        now = read();
         Some(now).filter(Exact::is_whole)
     })
     .unwrap_or(now)
