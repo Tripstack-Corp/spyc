@@ -17,10 +17,13 @@
 //! deadline passes and records why (`owner_left`), and the client, running
 //! again, finds its connection closed, asks why, and attaches again when the
 //! jar dropped it for silence; a jar parked for an upgrade is asked again
-//! until it answers. Any other end, a detach among them, ends it.
+//! until it answers. Any other end, a detach among them, ends it. A frame of a
+//! critical kind it doesn't know ends it too, saying which kind: it closes the
+//! connection, so the lease goes, and doesn't attach again to meet it.
 //! It replays from what the terminal last showed, so nothing printed
 //! meanwhile is lost, and spyc, told a terminal attached, repaints.
 
+use std::borrow::Cow;
 use std::io::Write;
 use std::os::fd::AsFd;
 use std::path::Path;
@@ -32,7 +35,7 @@ use anyhow::Context;
 use rustix::termios::{self, OptionalActions};
 
 use crate::client::{Client, Outbox, Receiver, Refusal};
-use crate::proto::{Msg, Role, reason};
+use crate::proto::{Msg, ReadError, Role, reason};
 use crate::state::{OWNER_LEFT, OwnerLeft};
 
 /// How long `attach` waits to reach its jar.
@@ -137,6 +140,22 @@ enum Ended {
     Leave(&'static str),
     /// Connection `n` closed under the client.
     Lost(u64),
+    /// The jar sent a critical kind this client doesn't know.
+    Unknown(u8),
+}
+
+/// The critical kind this client doesn't know that `e` met, when that is
+/// what `e` is.
+fn unknown_kind(e: &anyhow::Error) -> Option<u8> {
+    match e.downcast_ref::<ReadError>() {
+        Some(ReadError::UnknownCritical(kind)) => Some(*kind),
+        _ => None,
+    }
+}
+
+/// The end of a client that met `kind`.
+fn met(kind: u8) -> Cow<'static, str> {
+    format!("the jar sent a critical frame of kind {kind}, which this client doesn't know").into()
 }
 
 /// The connection keys and sizes go out on, `None` between connections.
@@ -148,7 +167,7 @@ fn lock(link: &Link) -> std::sync::MutexGuard<'_, Option<Outbox>> {
 
 /// Relay until detach, exit or a lost connection; why it ended. A
 /// connection the jar dropped for silence is made again.
-fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<&'static str> {
+fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
     let (mut client, welcome) = Client::connect(socket, Role::Owner, ATTACH_WAIT, token)?;
     let Msg::Welcome { head, .. } = welcome else {
         anyhow::bail!("expected a welcome");
@@ -181,14 +200,15 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<&'static str> {
         lock(&link).take();
         tx.close();
         match end {
-            Ended::Leave(why) => return Ok(why),
+            Ended::Leave(why) => return Ok(why.into()),
+            Ended::Unknown(kind) => return Ok(met(kind)),
             Ended::Lost(_) => match reconnect(socket, token, &ended) {
                 Ok(next) => client = next,
                 Err(why) => return Ok(why),
             },
         }
     }
-    Ok("ended")
+    Ok("ended".into())
 }
 
 /// Begin connection `n`: name the terminal, replay what it hasn't shown, give
@@ -247,7 +267,7 @@ fn relay_output(
                 }
                 // The outbox pings while there is nothing to send.
                 Ok(Some(_) | None) => {}
-                Err(_) => break Ended::Lost(n),
+                Err(e) => break unknown_kind(&e).map_or(Ended::Lost(n), Ended::Unknown),
             }
         };
         told.tell(end);
@@ -307,16 +327,20 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
 /// its lock says it runs is asked again, for [`DESCRIBE_PATIENCE`]: one
 /// parked for an upgrade answers nothing for a while, and a client that took
 /// that for an end left its user at a shell (review finding B11). A jar
-/// whose lock is free, or gone, is gone.
-fn described(socket: &Path) -> Option<Vec<(String, String)>> {
+/// whose lock is free, or gone, is gone: `Err` names the critical kind this
+/// client doesn't know that its last ask met, when one did.
+fn described(socket: &Path) -> Result<Vec<(String, String)>, Option<u8>> {
     let until = Instant::now() + DESCRIBE_PATIENCE;
     loop {
-        match crate::client::describe(socket) {
-            Ok(fields) => return Some(fields),
-            Err(_) => crate::pause::at("describe-unanswered"),
-        }
+        let unknown = match crate::client::describe(socket) {
+            Ok(fields) => return Ok(fields),
+            Err(e) => {
+                crate::pause::at("describe-unanswered");
+                unknown_kind(&e)
+            }
+        };
         if crate::lock::state(socket) != crate::lock::LockState::Held || Instant::now() >= until {
-            return None;
+            return Err(unknown);
         }
         std::thread::sleep(RECONNECT_RETRY);
     }
@@ -430,36 +454,41 @@ fn reconnect(
     socket: &Path,
     token: &[u8],
     ended: &mpsc::Receiver<Ended>,
-) -> Result<Client, &'static str> {
-    let left = described(socket).and_then(|fields| {
-        fields
+) -> Result<Client, Cow<'static, str>> {
+    let left = match described(socket) {
+        Ok(fields) => fields
             .into_iter()
             .find(|(k, _)| k == OWNER_LEFT)
-            .and_then(|(_, v)| OwnerLeft::from_word(&v))
-    });
+            .and_then(|(_, v)| OwnerLeft::from_word(&v)),
+        Err(Some(kind)) => return Err(met(kind)),
+        Err(None) => None,
+    };
     match left {
         Some(OwnerLeft::Silent) => {}
-        Some(OwnerLeft::Detached) => return Err("detached"),
-        Some(OwnerLeft::Closed) | None => return Err("the connection closed"),
+        Some(OwnerLeft::Detached) => return Err("detached".into()),
+        Some(OwnerLeft::Closed) | None => return Err("the connection closed".into()),
     }
     // The jar names the reason before it releases the lease, so it may still
     // hold this client's for a moment.
     let until = Instant::now() + ATTACH_WAIT;
     loop {
         if let Ok(Ended::Leave(why)) = ended.try_recv() {
-            return Err(why);
+            return Err(why.into());
         }
         let refused = match Client::connect(socket, Role::Owner, ATTACH_WAIT, token) {
             Ok((client, Msg::Welcome { .. })) => return Ok(client),
-            Ok(_) => return Err("the connection closed"),
-            Err(e) => e.downcast_ref::<Refusal>().map(|r| r.reason),
+            Ok(_) => return Err("the connection closed".into()),
+            Err(e) => match unknown_kind(&e) {
+                Some(kind) => return Err(met(kind)),
+                None => e.downcast_ref::<Refusal>().map(|r| r.reason),
+            },
         };
         match refused {
             Some(reason::OWNER_PRESENT) if Instant::now() < until => {
                 std::thread::sleep(RECONNECT_RETRY);
             }
-            Some(reason::OWNER_PRESENT) => return Err("another terminal attached"),
-            _ => return Err("the connection closed"),
+            Some(reason::OWNER_PRESENT) => return Err("another terminal attached".into()),
+            _ => return Err("the connection closed".into()),
         }
     }
 }
