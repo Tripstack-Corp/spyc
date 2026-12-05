@@ -356,8 +356,10 @@ impl Start {
 
     /// [`Start::encode`]'s bytes, or why they aren't a start: a token under 16
     /// bytes, a socket not absolute, a field without its NUL, a number that
-    /// isn't one, arguments
-    /// other than the count says, no program, or an argument not UTF-8.
+    /// isn't one, fewer arguments than the count says, no program, or an
+    /// argument not UTF-8. The start grows at its end, as payloads do: fields
+    /// after the last argument, each ended by a NUL, are a later build's, and
+    /// read past.
     pub fn parse(input: &[u8]) -> anyhow::Result<Self> {
         use std::os::unix::ffi::OsStringExt;
         let number = |field: &[u8], what: &str| -> anyhow::Result<u64> {
@@ -379,7 +381,7 @@ impl Start {
             hold,
             exit_linger,
             count,
-            argv @ ..,
+            rest @ ..,
         ] = fields.as_slice()
         else {
             bail!("it ends before its arguments");
@@ -393,9 +395,9 @@ impl Start {
             bail!("its socket, {}, isn't an absolute path", socket.display());
         }
         let count = number(count, "count")?;
-        if argv.len() as u64 != count {
-            bail!("{} arguments, not the {count} its count says", argv.len());
-        }
+        let Some(argv) = usize::try_from(count).ok().and_then(|n| rest.get(..n)) else {
+            bail!("{} arguments, not the {count} its count says", rest.len());
+        };
         if argv.is_empty() {
             bail!("no program");
         }
