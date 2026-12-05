@@ -2125,6 +2125,10 @@ mod record;
 mod release;
 #[path = "jar_process/room.rs"]
 mod room;
+#[path = "jar_process/upgrade_claim.rs"]
+mod upgrade_claim;
+#[path = "jar_process/upgrade_states.rs"]
+mod upgrade_states;
 
 // The review's probes, as requirements. A jar can't be wedged by a client
 // that stops reading or a program that stops reading (finding 4), nor held by
