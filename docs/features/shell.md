@@ -341,6 +341,8 @@ each event of the session's life:
 - a tab started, taken back from its jar after a restart, failing to start,
   or ending. A command that opens with variables, `FOO=token claude`, is
   kept as `FOO=… claude`, as is a backgrounded `!` command's when it ends;
+- the startup tabs a launch opens, or, restoring a session, each one it
+  doesn't open;
 - an agent connecting to spyc's tools or leaving them;
 - an agent that needs you, finishes or fails;
 - projects opened and closed, and config reloaded.
