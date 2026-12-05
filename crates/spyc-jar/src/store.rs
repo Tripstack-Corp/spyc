@@ -71,6 +71,8 @@ fn close_if_own(dir: &Path) {
             && m.mode() & 0o077 != 0
     });
     if own {
+        // Checked, not yet closed.
+        crate::pause::at("copies-closing");
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
 }
