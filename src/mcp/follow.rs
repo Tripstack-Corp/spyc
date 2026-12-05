@@ -122,6 +122,104 @@ fn bind(mut up: Upstream, binding: &[String], io_timeout: Duration) -> Option<Up
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write as _;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A kind no version-1 jar sends, in the range kept for kinds no release
+    /// knows.
+    const LATER_KIND: u8 = 250;
+
+    /// A later jar in a directory that is this user's alone: it welcomes each
+    /// lookup and answers its `describe` with a critical frame of
+    /// [`LATER_KIND`]. How many lookups came.
+    fn later_jar(dir: &Path) -> (std::path::PathBuf, Arc<AtomicUsize>) {
+        use spyc_jar::proto::{self, CRITICAL, Msg};
+        use std::os::unix::fs::PermissionsExt;
+        let jars = dir.join("jars");
+        std::fs::create_dir(&jars).unwrap();
+        std::fs::set_permissions(&jars, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = jars.join("j.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                count.fetch_add(1, Ordering::SeqCst);
+                let welcome = Msg::Welcome {
+                    version: 1,
+                    child_pid: 4242,
+                    head: 0,
+                    base: 0,
+                    rows: 24,
+                    cols: 80,
+                };
+                let _ = proto::read_msg(&mut conn);
+                let _ = proto::write_msg(&mut conn, &welcome);
+                if matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Describe))) {
+                    let mut frame = 2u32.to_be_bytes().to_vec();
+                    frame.extend([LATER_KIND, CRITICAL]);
+                    let _ = conn.write_all(&frame);
+                }
+            }
+        });
+        (socket, asked)
+    }
+
+    /// #1797, the client rule: a proxy whose spyc went follows its pane's
+    /// jar for a request it can't serve otherwise, and that is the only time
+    /// it asks: once per such request, never on a timer, and never for a
+    /// notification. A jar that answers with a critical kind the proxy doesn't
+    /// know has the kind logged once for the proxy's session, not "names no
+    /// spyc that answers", and each request still gets its answer.
+    #[test]
+    fn a_jar_that_sends_an_unknown_critical_kind_is_asked_once_a_request() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let (socket, asked) = later_jar(dir.path());
+        let (gone, server_side) = UnixStream::pair().unwrap();
+        drop(server_side);
+        let stdin = [
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        ]
+        .map(|m| format!("{m}\n"))
+        .concat();
+        let mut stdout = Vec::new();
+        crate::state::with_state_root(dir.path(), || {
+            super::super::server::proxy_following(
+                std::io::Cursor::new(stdin),
+                &mut stdout,
+                gone,
+                (None, None, Some(&socket)),
+                Duration::from_secs(1),
+            )
+        })
+        .unwrap();
+        let log = std::fs::read_to_string(dir.path().join("mcp.log")).unwrap_or_default();
+        let named = format!("kind {LATER_KIND}");
+        assert_eq!(
+            log.matches(&named).count(),
+            1,
+            "the log names the kind other than once: {log}"
+        );
+        assert!(
+            !log.contains("names no spyc that answers"),
+            "the log names the wrong cause: {log}"
+        );
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            2,
+            "the proxy asked its jar other than once for each request; it logged: {log}"
+        );
+        let replies = String::from_utf8_lossy(&stdout);
+        for id in [r#""id":1"#, r#""id":2"#] {
+            assert!(replies.contains(id), "no answer for {id}: {replies}");
+        }
+    }
 
     #[test]
     fn initialize_and_initialized_bind_a_session_and_nothing_else_does() {

@@ -507,6 +507,24 @@ mod tests {
         proto::read_msg(jar).unwrap_or_default()
     }
 
+    /// The client rule: a client that meets a critical kind it doesn't know
+    /// closes its connection, every half of it, so the jar sees it end and an
+    /// owner's lease goes, and says which kind it met.
+    #[test]
+    fn a_critical_kind_the_client_does_not_know_closes_its_connection_and_is_named() {
+        use std::io::{Read as _, Write as _};
+        let (mut client, mut jar) = pair();
+        jar.write_all(&[0, 0, 0, 2, 250, proto::CRITICAL]).unwrap();
+        let e = client.recv(Duration::from_secs(5)).unwrap_err();
+        assert!(format!("{e:#}").contains("kind 250"), "{e:#}");
+        jar.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut buf = [0u8; 64];
+        assert!(
+            matches!(jar.read(&mut buf), Ok(0)),
+            "the client kept a connection it stopped reading"
+        );
+    }
+
     /// A refused connect to a jar whose lock is free gives up then: no jar
     /// runs there, and retrying only waited out the deadline (20 s for a
     /// tab taken back), so a tab whose jar died was marked `[jar lost]`

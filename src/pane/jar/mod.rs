@@ -57,6 +57,8 @@ mod welcome;
 #[cfg(test)]
 mod build_info_tests;
 #[cfg(test)]
+mod client_rule_tests;
+#[cfg(test)]
 mod connect_refusal_tests;
 #[cfg(test)]
 mod end_held_tests;
