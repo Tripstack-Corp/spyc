@@ -827,4 +827,32 @@ mod tests {
         let (note, ..) = super::record_note(&socket).expect("a note");
         assert!(note.contains("this tab's jar failed"), "{note}");
     }
+
+    /// #1792, the refuter's round 2: a record that says the jar failed, a
+    /// held jar's or a panic's, then that its program ended, is a failure's:
+    /// the tab quotes the failure, not the program's end.
+    #[test]
+    fn a_jar_that_failed_before_its_program_ended_says_it_failed() {
+        let dir = TestDir::new("jlf");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        for failure in [
+            "the upgrade's new image holds its program: a decoding error",
+            "thread jar-input panicked",
+        ] {
+            std::fs::write(
+                &record,
+                format!(
+                    "1 spyc-jar 3.0.0 pid 7: {failure}\n2 spyc-jar 3.0.0 pid 7: its program, pid 8, exited with code 0\n"
+                ),
+            )
+            .unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(
+                note.contains("this tab's jar failed") && note.contains(failure),
+                "{note}"
+            );
+            assert!(!note.contains("after its program ended"), "{note}");
+        }
+    }
 }
