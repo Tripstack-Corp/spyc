@@ -305,7 +305,6 @@ mod checks {
     /// `socket()` and its close-on-exec took) still loses its lease to the
     /// jar's writer, and its acknowledgement of the exit still ends the jar.
     #[test]
-    #[ignore = "red until #1602 (a)"]
     fn an_exit_acknowledged_as_its_lease_goes_ends_the_jar_though_its_socket_lives_on() {
         let (passed, said) = alone("as-its-lease-goes-socket-kept");
         assert!(passed, "{said}");
