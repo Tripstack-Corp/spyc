@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 mod manifest;
+mod saved_path;
 pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, SavedProject, SavedTask, label_of,
     parse_manifest, project_list_label,
@@ -59,6 +60,7 @@ impl<'de> Deserialize<'de> for AgentKind {
 pub struct SavedTab {
     pub command: String,
     pub label: String,
+    #[serde(flatten, with = "saved_path::one::cwd")]
     pub cwd: PathBuf,
     /// Which agent this tab is hosting. Older saves (pre-1.41.6)
     /// don't carry this; `effective_kind()` infers Claude when an
@@ -85,7 +87,7 @@ pub struct SavedTab {
     )]
     pub agent_session_name: Option<String>,
     /// Codex home used by the saved pane. Older saves inherit the launch home.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, with = "saved_path::opt::codex_home")]
     pub codex_home: Option<PathBuf>,
     /// A modern save whose launch home was unavailable; restore keeps it unopened.
     /// Older saves default false and inherit the new launch home.
@@ -94,7 +96,7 @@ pub struct SavedTab {
     /// The Claude Code home a claude tab named for itself, through its status
     /// hook or its launch record (`agent::claude_home`). Absent when it named
     /// none, and on older saves: their restore reads spyc's own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, with = "saved_path::opt::claude_home")]
     pub claude_home: Option<PathBuf>,
     /// P2 scope-coordination owner key (`TabInfo::claim_owner`) — persisted so
     /// a restored tab can reclaim its pre-crash `ScopeClaim`s. Absent on older
@@ -119,7 +121,7 @@ pub struct SavedTab {
     /// The socket of the jar the tab's program ran in (`[pane] jars`), which
     /// a restore takes back while it still runs. Recorded, never worked out
     /// again from an environment that may have changed (finding 14).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, with = "saved_path::opt::jar_socket")]
     pub jar_socket: Option<PathBuf>,
     /// That jar as a process, its pid and start time: a restore that finds
     /// neither its socket nor its lock file (a logout and login between two
@@ -192,11 +194,11 @@ pub struct SavedVsplit {
     pub focus_right: bool,
     /// The previewed file, re-loaded into the right column on restore (Stage-1
     /// preview split). Mutually exclusive with `right_cwd`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, with = "saved_path::opt::preview_path")]
     pub preview_path: Option<PathBuf>,
     /// The second *commander*'s (column `b`) cwd, reopened on restore (PR G).
     /// `None` for a preview split; `Some` for a full second commander.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, with = "saved_path::opt::right_cwd")]
     pub right_cwd: Option<PathBuf>,
     /// Column `b`'s cursor, picks and filter, for a second commander.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,9 +212,9 @@ pub struct SavedVsplit {
 pub struct SavedColumn {
     /// The name of the file under the cursor: an index would land on another
     /// file once the directory changes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(flatten, with = "saved_path::opt::cursor")]
+    pub cursor: Option<PathBuf>,
+    #[serde(flatten, with = "saved_path::list::picks")]
     pub picks: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<String>,

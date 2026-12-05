@@ -98,6 +98,7 @@ pub struct SavedTask {
     pub cmd_display: String,
     /// Its jar's socket, whose jar a restore takes back; never one started
     /// afresh.
+    #[serde(flatten, with = "super::saved_path::one::jar_socket")]
     pub jar_socket: std::path::PathBuf,
 }
 
@@ -115,14 +116,15 @@ pub struct ClosedProject {
 pub struct SavedProject {
     pub id: ProjectId,
     /// `PROJECT_HOME`. `None` after `:project clear`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, with = "super::saved_path::opt::home")]
     pub home: Option<PathBuf>,
     #[serde(default)]
     pub label: String,
+    #[serde(flatten, with = "super::saved_path::one::start_dir")]
     pub start_dir: PathBuf,
     /// Column `a`'s directory. `None` from a version 1 file, which never saved
     /// it, so its column lands on the [`anchor`](Self::anchor).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, with = "super::saved_path::opt::left_cwd")]
     pub left_cwd: Option<PathBuf>,
     /// The vertical split, with column `b`'s directory or the previewed file.
     #[serde(default, skip_serializing_if = "Option::is_none")]

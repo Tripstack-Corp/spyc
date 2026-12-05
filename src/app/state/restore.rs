@@ -11,21 +11,15 @@ use super::{AppState, Side};
 impl AppState {
     /// What column `side` shows in its directory, as a save keeps it: the file
     /// under its cursor, its picks, sorted, and its filter. `None` when there
-    /// is no such column, or nothing to keep. A name or pick that isn't UTF-8
-    /// is left out, since the session file can't hold it.
+    /// is no such column, or nothing to keep.
     pub fn saved_column(&self, side: Side) -> Option<SavedColumn> {
         let col = self.get_col(side)?;
         let cursor = (col.view == View::Dir)
             .then(|| col.rows.get(col.cursor.index))
             .flatten()
-            .and_then(|row| row.path.file_name()?.to_str())
-            .map(str::to_owned);
-        let mut picks: Vec<_> = col
-            .picks
-            .iter()
-            .filter(|p| p.to_str().is_some())
-            .cloned()
-            .collect();
+            .and_then(|row| row.path.file_name())
+            .map(std::path::PathBuf::from);
+        let mut picks: Vec<_> = col.picks.iter().cloned().collect();
         picks.sort();
         let saved = SavedColumn {
             cursor,
@@ -55,7 +49,7 @@ impl AppState {
         let col = self.col_mut(side);
         col.restored_cursor = saved.cursor.clone().map(|name| RestoredCursor {
             dir: col.listing.dir.clone(),
-            name,
+            name: name.into_os_string(),
             at: col.cursor.index,
         });
         self.rebuild_rows_for(side);
@@ -80,7 +74,7 @@ impl AppState {
         if let Some(index) = col.rows.iter().position(|row| {
             row.path
                 .file_name()
-                .is_some_and(|n| n == restored.name.as_str())
+                .is_some_and(|n| n == restored.name.as_os_str())
         }) {
             col.cursor.index = index;
         }

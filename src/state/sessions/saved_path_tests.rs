@@ -45,7 +45,7 @@ fn manifest_with(at: impl Fn(&str) -> PathBuf) -> Manifest {
     p.home = Some(at("home"));
     p.left_cwd = Some(at("left"));
     p.left_column = Some(SavedColumn {
-        cursor: Some("f".into()),
+        cursor: Some(at("cursor")),
         picks: vec![at("pick"), PathBuf::from("/plain/pick")],
         filter: None,
     });
@@ -56,6 +56,7 @@ fn manifest_with(at: impl Fn(&str) -> PathBuf) -> Manifest {
         preview_path: Some(at("preview")),
         right_cwd: Some(at("right")),
         right_column: Some(SavedColumn {
+            cursor: Some(at("rcursor")),
             picks: vec![at("rpick")],
             ..SavedColumn::default()
         }),
@@ -75,8 +76,11 @@ fn manifest_with(at: impl Fn(&str) -> PathBuf) -> Manifest {
 
 /// Every path a manifest saves, in one order.
 fn paths(m: &Manifest) -> Vec<PathBuf> {
-    let column =
-        |c: &Option<SavedColumn>| c.iter().flat_map(|c| c.picks.clone()).collect::<Vec<_>>();
+    let column = |c: &Option<SavedColumn>| {
+        c.iter()
+            .flat_map(|c| c.cursor.iter().chain(&c.picks).cloned())
+            .collect::<Vec<_>>()
+    };
     let project = |p: &SavedProject| {
         let mut out = vec![p.start_dir.clone()];
         out.extend(p.home.clone());
@@ -103,8 +107,11 @@ fn paths(m: &Manifest) -> Vec<PathBuf> {
 
 /// [`paths`], of a manifest as 3.0 reads it.
 fn v3_paths(m: &v3::Manifest) -> Vec<PathBuf> {
-    let column =
-        |c: &Option<v3::SavedColumn>| c.iter().flat_map(|c| c.picks.clone()).collect::<Vec<_>>();
+    let column = |c: &Option<v3::SavedColumn>| {
+        c.iter()
+            .flat_map(|c| c.cursor.iter().map(PathBuf::from).chain(c.picks.clone()))
+            .collect::<Vec<_>>()
+    };
     let project = |p: &v3::SavedProject| {
         let mut out = vec![p.start_dir.clone()];
         out.extend(p.home.clone());
@@ -142,7 +149,7 @@ fn saved_and_loaded(m: &Manifest) -> (String, Vec<Manifest>) {
 #[test]
 fn a_session_whose_paths_arent_utf8_restores_them_byte_for_byte() {
     let m = manifest_with(not_utf8);
-    assert_eq!(paths(&m).len(), 27, "premise: every place a path is saved");
+    assert_eq!(paths(&m).len(), 31, "premise: every place a path is saved");
     let (_, loaded) = saved_and_loaded(&m);
     assert_eq!(loaded.len(), 1, "the session is read");
     assert_eq!(paths(&loaded[0]), paths(&m));
@@ -220,4 +227,52 @@ fn this_spyc_reads_what_a_3_0_spyc_saved() {
     let written = serde_json::to_value(&by_3_0).expect("as 3.0 writes it");
     let read = parse_manifest(written).expect("this spyc reads 3.0's file");
     assert_eq!(paths(&read), paths(&m));
+}
+
+/// Every path a saved session writes goes through `saved_path`: a field
+/// that holds a path, in a type spyc saves, has its bytes beside its text.
+/// Fails closed: it must find each kind of field.
+#[test]
+fn every_saved_path_keeps_its_bytes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/state/sessions");
+    let mut found = 0;
+    let mut bare = Vec::new();
+    for file in ["mod.rs", "manifest.rs"] {
+        let text = std::fs::read_to_string(root.join(file)).expect("a session source");
+        let production = crate::guard_support::production_half(&text);
+        let mut saved = false;
+        let mut attrs = String::new();
+        for line in production.lines().map(str::trim) {
+            if line.starts_with("#[derive(") {
+                saved = line.contains("Serialize");
+            }
+            if line.starts_with("#[") {
+                attrs.push_str(line);
+                continue;
+            }
+            if line.starts_with("///") || line.starts_with("//") {
+                continue;
+            }
+            let field = line.starts_with("pub ") && !line.contains('(') && line.ends_with(',');
+            let path = ["PathBuf", "OsString", "Path>", "cursor:"]
+                .iter()
+                .any(|t| line.contains(t));
+            if saved && field && path {
+                found += 1;
+                if !(attrs.contains("flatten") && attrs.contains("saved_path::")) {
+                    bare.push(format!("{file}: {line}"));
+                }
+            }
+            attrs.clear();
+        }
+    }
+    assert!(
+        found >= 12,
+        "the guard found only {found} saved path fields: it checks nothing"
+    );
+    assert!(
+        bare.is_empty(),
+        "a saved path without its bytes:\n{}",
+        bare.join("\n")
+    );
 }
