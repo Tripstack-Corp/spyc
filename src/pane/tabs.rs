@@ -588,15 +588,19 @@ pub fn strip_exit_suffix(label: &str) -> String {
     label.to_string()
 }
 
-/// What a closed tab's label adds: `exited N`, or for a jarred program whose
-/// jar went or ended its lease, why there's no exit to show.
+/// What a closed tab's label adds: `exited N`, `exited <signal>` for a
+/// program a signal ended, or for a jarred program whose jar went or ended
+/// its lease, why there's no exit to show.
 fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
     let lost = super::jar::Lost::ALL
         .into_iter()
         .find(|l| status.and_then(portable_pty::ExitStatus::signal) == Some(l.label()));
     match (lost, status) {
         (Some(l), _) => l.label().to_string(),
-        (None, Some(s)) => format!("exited {}", s.exit_code()),
+        (None, Some(s)) => s.signal().map_or_else(
+            || format!("exited {}", s.exit_code()),
+            |signal| format!("exited {signal}"),
+        ),
         (None, None) => "exited ?".to_string(),
     }
 }
