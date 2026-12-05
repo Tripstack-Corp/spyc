@@ -815,6 +815,9 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
         rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+        // How the program ended, if it has, goes with the jar's directory:
+        // its record says (#1792).
+        let record = std::fs::read_to_string(spyc_jar::record::path(&socket)).unwrap_or_default();
         let sockets = socket.parent().unwrap();
         std::fs::remove_dir_all(sockets).unwrap();
         std::fs::create_dir(sockets).unwrap();
@@ -828,7 +831,14 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         assert!(shown.contains("nothing was started"), "{shown}");
         app.apply_pane_starts();
         assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
-        assert!(alive(first), "its program was ended");
+        assert!(
+            alive(first),
+            "its program was ended: {}",
+            record
+                .lines()
+                .rfind(|l| l.contains("its program, pid"))
+                .unwrap_or("its jar's record doesn't say how")
+        );
         rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
         let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
         if let Some(p) = rustix::process::Pid::from_raw(first) {

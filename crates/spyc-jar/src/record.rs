@@ -5,9 +5,10 @@
 //! its standard error on `/dev/null`, and a jar outlives the spyc that
 //! started it, so the jar writes it itself.
 //!
-//! It holds why a jar ended other than well, and a panic in any of its
-//! threads, which ends the jar (code 101) rather than leave it half-alive:
-//! never the program's output. It is bounded: once it holds [`CAP`] bytes,
+//! It holds why a jar ended other than well, a panic in any of its threads,
+//! which ends the jar (code 101) rather than leave it half-alive, and how its
+//! program ended, its exit code or the signal that ended it (#1792): never
+//! the program's output. It is bounded: once it holds [`CAP`] bytes,
 //! its older half goes, whole lines at a time. A jar that ends well, its
 //! program's exit collected or its linger run out, removes it.
 
