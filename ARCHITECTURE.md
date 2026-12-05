@@ -1439,10 +1439,14 @@ setting alike: nothing decides what a build does by its version
   thread the OS refused both pass it, as a panic that unwound would (the
   panic hook ends the jar first, `jar-panic-ends-the-jar`). The waits it would
   outlive are bounded: `upgrade::end_group` kills a validator's or
-  holder's pid as well as its group and reaps it off the upgrade's thread,
-  and a validation's output is read from socketpairs the jar shuts down
-  when it ends, so a child of the validator that keeps them open costs no
-  thread past it.
+  holder's pid as well as its group and reaps it off the upgrade's thread;
+  a validation's output is read from socketpairs the jar shuts down when it
+  ends, so a child of the validator that keeps them open costs no thread
+  past it; and the binary's copy, the validator's start and the holder's
+  start, which a file system that hangs could hold for good, run on threads
+  the upgrade waits for under a deadline (`threads::within`, `FIRST_START`
+  for the copy and the first start), what they make once given up on undone
+  as it comes.
 <!-- SPYC-TRAP: jar-owner-gone-before-its-end -->
 - **An owner's lease goes before its client sees its connection end**
   (issue #1474, slice T's trace of a loaded flake). The jar ended an owner's

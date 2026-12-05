@@ -9,9 +9,8 @@
 use std::io::{BufRead, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -73,6 +72,7 @@ pub fn validate(
     blob: &[u8],
     instance: u64,
     deadline: Duration,
+    started_by: Option<Instant>,
 ) -> Result<(), (u16, anyhow::Error)> {
     let busy = |e: anyhow::Error| (reason::UPGRADE_BUSY, e);
     let rejected = |e: anyhow::Error| (reason::UPGRADE_REJECTED, e);
@@ -80,14 +80,14 @@ pub fn validate(
     let (blob_ours, blob_theirs) = pair()?;
     let (out_ours, out_theirs) = pair()?;
     let (err_ours, err_theirs) = pair()?;
-    let child = Command::new(binary)
-        .arg("validate-handover")
-        .process_group(0)
-        .stdin(Stdio::from(OwnedFd::from(blob_theirs)))
-        .stdout(Stdio::from(OwnedFd::from(out_theirs)))
-        .stderr(Stdio::from(OwnedFd::from(err_theirs)))
-        .spawn()
-        .map_err(|e| unstarted(binary, e))?;
+    // Its start is bounded, by `started_by` or else inside its deadline:
+    // one a hung file system holds is busy then (#1721), and ended if it
+    // ever starts.
+    let start_until = started_by.unwrap_or_else(|| Instant::now() + deadline);
+    let stdio = [blob_theirs, out_theirs, err_theirs].map(|s| Stdio::from(OwnedFd::from(s)));
+    let child =
+        crate::upgrade::start_by(binary, crate::upgrade::Start::VALIDATOR, stdio, start_until)?
+            .map_err(|e| unstarted(binary, e))?;
     // Shut down when the validation ends, however it ends: a thread still
     // writing the blob or reading the output, for a child of the validator
     // that keeps either open, ends then rather than with that child (S10).
@@ -124,7 +124,11 @@ pub fn validate(
     }) {
         return Err(no_thread(child, e));
     }
-    let until = Instant::now() + deadline;
+    // A deadline given apart from the start runs from it.
+    let until = match started_by {
+        Some(_) => Instant::now() + deadline,
+        None => start_until,
+    };
     let left = || until.saturating_duration_since(Instant::now());
     // Its exit is seen without reaping it: until it is reaped, its pid can't
     // name another process group, so ending its group reaches no stranger.
