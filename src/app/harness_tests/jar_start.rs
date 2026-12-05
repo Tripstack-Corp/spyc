@@ -677,6 +677,30 @@ pub(super) fn jar_says(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
+/// #1781: once this spyc owns its tab's jar, no mark says a spyc is still
+/// starting it, so another spyc's look offers it once this one has gone.
+#[test]
+fn a_tab_whose_jar_answered_leaves_no_start_mark() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        live_tab(&mut app, dir.path());
+        let names: Vec<String> = std::fs::read_dir(dir.path().join("tokens"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.iter().any(|n| !n.starts_with('.')),
+            "premise: its token is kept there: {names:?}"
+        );
+        assert!(
+            !names.iter().any(|n| n.ends_with(".starting")),
+            "a start is still marked: {names:?}"
+        );
+    });
+}
+
 /// R18: a tab's jar knows what it is, whose tab, in which project, so a
 /// spyc that finds it with no session describing it can say. A rename
 /// reaches the jar too.

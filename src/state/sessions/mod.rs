@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 mod manifest;
 pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedProject, SavedTask,
-    label_of, parse_manifest, project_list_label,
+    another_spyc_runs, label_of, parse_manifest, project_list_label,
 };
 
 const MAX_SESSIONS: usize = 20;
