@@ -561,7 +561,6 @@ fn a_step_given_up_on_panics(at: &str, said: &str) {
 }
 
 #[test]
-#[ignore = "red until refuter round 3: a step given up on that panics"]
 fn a_step_given_up_on_that_panics_is_written_down() {
     a_step_given_up_on_panics(
         "upgrade-copied",
@@ -570,7 +569,6 @@ fn a_step_given_up_on_that_panics_is_written_down() {
 }
 
 #[test]
-#[ignore = "red until refuter round 3: a step given up on that panics"]
 fn a_panic_after_a_step_given_up_on_lets_upgrades_run_again() {
     a_step_given_up_on_panics("step-landed", "step-landed");
 }
