@@ -237,6 +237,19 @@ pub fn proves(line: &str, instance: u64, len: usize) -> bool {
         && f.next() == Some(len.to_string().as_str())
 }
 
+/// `spyc-jar validate-handover`: the blob on standard input; exit 0 and print
+/// the proof line if this binary would take over from it.
+pub fn validate_stdin() -> anyhow::Result<()> {
+    let mut blob = Vec::new();
+    std::io::stdin()
+        .take(1 << 30)
+        .read_to_end(&mut blob)
+        .context("read the blob")?;
+    let h = crate::handover::decode(&blob)?;
+    println!("{PROOF} {:016x} {}", h.cfg.instance, blob.len());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
