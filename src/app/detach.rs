@@ -85,49 +85,15 @@ pub(super) enum Refused {
     Failed(String),
 }
 
-/// How many names `^d` takes in turn when another session's jar is bound
-/// at each: more than one only when sessions start at the same moment.
+/// How many names `^d` starts its session's jar under in turn, each after
+/// the first taken because another session's jar was bound at the one
+/// before: more than one only when sessions start at the same moment.
 const NAME_TRIES: u8 = 8;
 
-/// The binary spyc runs from, as it was when spyc started: an install puts a
-/// new file at the path, with another inode or a later modification time.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BinaryStamp {
-    path: std::path::PathBuf,
-    inode: u64,
-    modified: Option<std::time::SystemTime>,
-}
-
-impl BinaryStamp {
-    /// The file at `path` now.
-    pub fn of(path: &std::path::Path) -> Option<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path).ok()?;
-        Some(Self {
-            path: path.to_path_buf(),
-            inode: meta.ino(),
-            modified: meta.modified().ok(),
-        })
-    }
-
-    /// The binary spyc runs from, now.
-    pub fn installed() -> Option<Self> {
-        crate::paths::installed_spyc()
-            .ok()
-            .and_then(|p| Self::of(&p))
-    }
-
-    /// Whether `now` is another file than this one: a new install.
-    pub fn replaced_by(&self, now: &Self) -> bool {
-        self.inode != now.inode || self.modified != now.modified
-    }
-}
-
-/// `:upgrade`: hand the session to the spyc installed since this one started.
-pub(super) const fn cmd_upgrade(app: &mut App, _args: &str) -> Vec<super::Effect> {
-    app.runtime.upgrade_pending = true;
-    Vec::new()
-}
+mod upgrade;
+pub use upgrade::BinaryStamp;
+pub(super) use upgrade::cmd_upgrade;
+use upgrade::upgrade_args;
 
 impl App {
     /// Quit, or with `detach`, detach: the keys and commands that leave spyc.
@@ -307,7 +273,9 @@ impl App {
                 Ok(()) => {}
                 // A session goes by a name once its jar is bound there
                 // (#1742): another's was, so this one takes another.
-                Err(Refused::NameTaken) if self.runtime.handover_state.names_taken < NAME_TRIES => {
+                Err(Refused::NameTaken)
+                    if self.runtime.handover_state.names_taken + 1 < NAME_TRIES =>
+                {
                     self.runtime.handover_state.names_taken += 1;
                     self.runtime
                         .handover_state
@@ -432,7 +400,12 @@ impl App {
     /// before the handover took others, and says why.
     fn handover_stays(&mut self, e: &anyhow::Error) {
         self.runtime.handover_state.names_taken = 0;
-        if let Some(first) = self.runtime.handover_state.first_name.take() {
+        if let Some(first) = self.runtime.handover_state.first_name.take()
+            && self.state.session_name.as_ref() != Some(&first)
+        {
+            // Its log stays apart from the one under that name, which
+            // another session writes too.
+            self.leave_event_log(None);
             self.state.session_name = Some(first);
         }
         let said = refused_detach(e);
@@ -489,55 +462,6 @@ impl App {
             }
             _ => self.detach(),
         }
-    }
-
-    /// `spyc/upgrade`, from `spyc attach`: answered before anything starts
-    /// (H7), `{"upgrading": true}` with the upgrade under way, or why it
-    /// won't be, which `spyc attach` says and attaches at once.
-    pub(super) fn accept_upgrade(&mut self) -> crate::mcp_cmd::McpResponse {
-        use crate::mcp_cmd::McpResponse;
-        if let Some(why) = self.upgrade_refusal() {
-            let said = format!("upgrade: {why}");
-            self.state
-                .note_event(&format!("refused spyc/upgrade: {why}"));
-            self.state.flash_error(said.clone());
-            return McpResponse::Error { message: said };
-        }
-        self.runtime.upgrade_pending = true;
-        McpResponse::Ok {
-            message: serde_json::json!({ "upgrading": true }).to_string(),
-        }
-    }
-
-    /// Why `:upgrade` can't start now, as [`Self::upgrade`] would find: no
-    /// newer spyc installed, or, outside a session jar of its own, a tab or
-    /// task outside a jar or a session with no name.
-    fn upgrade_refusal(&self) -> Option<String> {
-        let (newer, now) = self.newer_install();
-        if !newer {
-            let at = now.map_or_else(String::new, |n| format!(" at {}", n.path.display()));
-            return Some(format!("no newer spyc is installed{at}"));
-        }
-        if self.state.session_name.is_none() {
-            return Some("the session has no name".into());
-        }
-        if self.runtime.own_jar.is_none()
-            && let Some(what) = self.unjarred()
-        {
-            return Some(format!("{what} runs outside a jar and would end with spyc"));
-        }
-        None
-    }
-
-    /// Whether a spyc newer than this one is installed where it runs from, and
-    /// the file there now: `:upgrade`'s test, and what `spyc attach` asks.
-    pub(super) fn newer_install(&self) -> (bool, Option<BinaryStamp>) {
-        let now = BinaryStamp::installed();
-        let newer = match (&self.runtime.started_from, &now) {
-            (Some(then), Some(now)) => then.replaced_by(now),
-            _ => false,
-        };
-        (newer, now)
     }
 
     /// What runs outside a jar, which a handover would end: a tab, a `!`
@@ -767,11 +691,32 @@ impl App {
             .map(|_| generate())
             .find(|n| n != taken && !saved.contains(n) && !self.name_bound_elsewhere(n))
             .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()));
+        self.leave_event_log(Some(taken));
         let said = format!("{taken} is another session's; this one goes by {name}");
         self.state.note_event(&said);
         self.state.flash_info(said);
         self.state.session_name = Some(name.clone());
         name
+    }
+
+    /// Whether a saved session no spyc runs goes by `name`, this one's own
+    /// save aside: `spyc -r` restores it under that name (#1743).
+    fn name_saved_elsewhere(&self, name: &str) -> bool {
+        let sessions = self
+            .runtime
+            .sessions_dir
+            .clone()
+            .unwrap_or_else(crate::pane::jar::place::this_users_sessions);
+        let own = self
+            .runtime
+            .own_jar
+            .as_ref()
+            .map(|j| j.socket().to_path_buf());
+        crate::state::sessions::load_manifests().iter().any(|m| {
+            m.name == name
+                && Some(m.id) != self.state.session_id
+                && !m.running_in(&sessions, own.as_deref())
+        })
     }
 
     /// Have the session go by `name`, already normalized. A name its jar's
@@ -795,6 +740,12 @@ impl App {
         {
             self.state.flash_error(format!(
                 "name: another session goes by {name}; `spyc attach {name}` reaches it"
+            ));
+            return;
+        }
+        if self.name_saved_elsewhere(&name) {
+            self.state.flash_error(format!(
+                "name: a saved session goes by {name}; `spyc -r` restores it under that name"
             ));
             return;
         }
@@ -962,27 +913,6 @@ pub(super) fn handover_argv(exe: &std::path::Path, saved: Option<u64>) -> Vec<St
     argv
 }
 
-/// The arguments an `:upgrade` in place runs the new binary with: this
-/// spyc's, less the pid of the spyc it took the session from, which is no
-/// longer holding anything (and whose number may be another's by now), and
-/// the id of the save it restored: the upgrade restores the one it makes.
-fn upgrade_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
-    let handed = [HANDED_OVER_BY, HANDED_OVER_SESSION];
-    let mut out = Vec::new();
-    while let Some(arg) = args.next() {
-        let text = arg.to_string_lossy();
-        if handed.iter().any(|flag| text == *flag) {
-            args.next();
-        } else if !handed
-            .iter()
-            .any(|flag| text.starts_with(&format!("{flag}=")))
-        {
-            out.push(arg);
-        }
-    }
-    out
-}
-
 /// What a `^d` that stays says.
 fn refused_detach(e: &anyhow::Error) -> String {
     format!("can't detach: {e:#}; spyc stays, its tabs with it")
@@ -1055,6 +985,28 @@ mod tests {
         });
     }
 
+    /// A place for jars in `dir` with no jar binary: each start `^d` asks
+    /// for fails, and never in this user's own sessions directory.
+    fn no_jars_in(app: &mut App, dir: &std::path::Path) {
+        app.runtime.jar_place = Some(crate::pane::jar::Place {
+            binary: dir.join("no-spyc-jar"),
+            dirs: vec![dir.join("run")],
+            tokens: dir.join("tokens"),
+            hold: std::time::Duration::from_secs(1),
+            repaint_hold: std::time::Duration::from_secs(1),
+        });
+    }
+
+    /// Wait for the start a `^d`'s new name asked for to land, and drop it:
+    /// these tests land each start's answer themselves.
+    fn drop_started(app: &mut App) {
+        let mut patience = crate::patience::Patience::new("the handover's start to land");
+        while app.runtime.handover_starts.drain().is_empty() {
+            patience.tick(String::new);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     /// #1742, the owner's direction: a bind decides a name. A `^d` whose
     /// session jar's bind was refused, another session's jar bound at its
     /// name first (as two `^d` at once meet it), takes another name and
@@ -1065,10 +1017,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
             app.state.session_name = Some("SAME_NAME".into());
             app.runtime.handover_state.starting = true;
             refused_at(&app, "SAME_NAME");
             app.apply_handover_starts();
+            drop_started(&mut app);
             let name = app.state.session_name.clone().unwrap_or_default();
             assert_ne!(name, "SAME_NAME", "the refused name kept");
             assert_eq!(
@@ -1082,6 +1036,7 @@ mod tests {
             app.runtime.handover_state.starting = true;
             refused_at(&app, &name);
             app.apply_handover_starts();
+            drop_started(&mut app);
             assert_eq!(
                 app.runtime.handover_state.names_taken,
                 NAME_TRIES - 1,
@@ -1110,6 +1065,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
             app.state.session_name = Some("SAME_NAME".into());
             app.runtime.handover_state.starting = true;
             refused_at(&app, "SAME_NAME");

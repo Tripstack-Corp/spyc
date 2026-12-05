@@ -730,6 +730,9 @@ pub(super) fn start_in(
     super::tokens::not_anothers(place, &socket)?;
     // A name the last session at this address went by isn't this one's.
     forget_name(&socket)?;
+    // What the token file held: a starter that skipped the start lock may
+    // have kept its jar's there, and bound first.
+    let prior = super::tokens::found(place, &socket);
     let token = super::tokens::new()?;
     super::tokens::save(place, &socket, &token)?;
     crate::handover_fault::reached(crate::handover_fault::Point::SessionTokenSaved);
@@ -773,7 +776,7 @@ pub(super) fn start_in(
             // read, and the handover stays where it is.
             crate::handover_fault::kept();
             if ours(&start.token) {
-                super::tokens::forget(place, &socket);
+                give_back_token(place, &socket, prior.as_ref());
             }
             crate::handover_fault::kept();
             // Another session's jar bound the name first.
@@ -793,7 +796,7 @@ pub(super) fn start_in(
         let _ = jar.wait();
         crate::handover_fault::kept();
         if ours(&start.token) {
-            super::tokens::forget(place, &socket);
+            give_back_token(place, &socket, prior.as_ref());
         }
         crate::handover_fault::kept();
         return Err(NameTaken(name.to_string()).into());
@@ -813,6 +816,18 @@ fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
 #[cfg(not(test))]
 const fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
     spawn
+}
+
+/// Put back what the token file of the jar at `socket` held before a start
+/// wrote its own there, `prior`, exactly as it was found, its owner record
+/// included: none, or another starter's, which comes back naming whoever it
+/// named.
+fn give_back_token(
+    place: &super::place::Place,
+    socket: &Path,
+    prior: Option<&super::tokens::Found>,
+) {
+    let _ = super::tokens::put_back(place, socket, prior);
 }
 
 /// The lock file every session jar's start in a sessions directory takes.
@@ -1137,6 +1152,102 @@ mod tests {
                 "the other table's session lost its name"
             );
             assert_eq!(std::fs::read(&token).unwrap(), b"the other spyc's");
+        });
+    }
+
+    /// A place in `dir`, tokens under `state`, whose jar refuses to run: it
+    /// exits at once, before it takes its lock.
+    fn refusing_jar(dir: &Path, state: &Path) -> super::super::place::Place {
+        let jar = dir.join("refusing-jar");
+        crate::fork_lock::write_program(&jar, "#!/bin/sh\nexit 1\n").unwrap();
+        super::super::place::Place {
+            binary: jar,
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: state.join("jar-tokens"),
+            hold: Duration::from_secs(5),
+            repaint_hold: Duration::from_secs(1),
+        }
+    }
+
+    /// The token file, and its owner record, of the jar at `socket` in the
+    /// tokens directory `tokens`.
+    fn token_files(tokens: &Path, socket: &Path) -> (PathBuf, PathBuf) {
+        let stem = socket.file_stem().unwrap();
+        let owners = tokens.parent().unwrap().join("jar-token-owners");
+        (tokens.join(stem), owners.join(stem))
+    }
+
+    /// #1742: a failed start leaves the token it found as it found it, its
+    /// owner record included. One an older spyc kept, with no owner
+    /// recorded, comes back with none.
+    #[test]
+    fn a_failed_start_leaves_a_token_kept_with_no_owner_without_one() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let place = refusing_jar(dir.path(), state.path());
+            let socket = socket_in(&place.prepare_sessions().unwrap(), "CORIANDER_CLOVE").unwrap();
+            let (token, owner) = token_files(&place.tokens, &socket);
+            super::super::tokens::save(&place, &socket, b"an older spyc's").unwrap();
+            std::fs::remove_file(&owner).unwrap();
+            let started = start(
+                Some(place),
+                "CORIANDER_CLOVE",
+                vec!["/bin/sh".into()],
+                dir.path(),
+                (24, 80),
+            );
+            assert!(
+                started.is_err(),
+                "premise: a jar that won't run starts nothing"
+            );
+            assert_eq!(
+                std::fs::read(&token).unwrap(),
+                b"an older spyc's",
+                "a failed start didn't put back the token it found"
+            );
+            assert!(
+                owner.symlink_metadata().is_err(),
+                "a failed start left an owner record for a token kept with none"
+            );
+        });
+    }
+
+    /// #1742: a token another machine's spyc keeps, which a starter that
+    /// skipped the start lock saved after this start looked, comes back from
+    /// a failed start still naming that machine, never this one.
+    #[test]
+    fn a_failed_starts_give_back_leaves_another_machines_owner_record() {
+        use crate::proc_group::table::Whereabouts;
+        let state = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let place = refusing_jar(dir.path(), state.path());
+            let socket = socket_in(&place.prepare_sessions().unwrap(), "CORIANDER_CLOVE").unwrap();
+            crate::state::sessions::elsewhere::token(&place.tokens, &socket, b"the other spyc's");
+            let (token, owner) = token_files(&place.tokens, &socket);
+            let theirs = std::fs::read(&owner).unwrap();
+            let prior = super::super::tokens::found(&place, &socket);
+            // This start's own save over it: its token, its owner this table.
+            std::fs::write(&token, b"this start's").unwrap();
+            let here = serde_json::to_vec(&crate::proc_group::table::here()).unwrap();
+            std::fs::write(&owner, here).unwrap();
+            give_back_token(&place, &socket, prior.as_ref());
+            assert_eq!(
+                std::fs::read(&token).unwrap(),
+                b"the other spyc's",
+                "premise: the token came back"
+            );
+            assert_eq!(
+                crate::state::sessions::elsewhere::token_owner(&place.tokens, &socket),
+                Some(Whereabouts::Elsewhere),
+                "the token came back naming this machine, not the one that keeps it"
+            );
+            assert_eq!(
+                std::fs::read(&owner).unwrap(),
+                theirs,
+                "its owner record changed"
+            );
         });
     }
 

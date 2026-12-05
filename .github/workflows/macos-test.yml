@@ -19,6 +19,7 @@ on:
       - "src/bin/spyc-jar.rs"
       - "src/app/*jar*.rs"
       - "src/app/detach.rs"
+      - "src/app/detach/**"
       - "src/app/harness_tests/*jar*.rs"
       - "src/app/harness_tests/handover.rs"
       - "src/patience.rs"

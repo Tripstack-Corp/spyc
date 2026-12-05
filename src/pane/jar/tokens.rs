@@ -212,6 +212,57 @@ pub fn give_back_all(failed: anyhow::Error, taken: Vec<Taken>) -> anyhow::Error 
     ))
 }
 
+/// What the token file of the jar at `socket` held, and its owner record,
+/// each byte for byte: what a start found there before it saved its own, for
+/// [`put_back`].
+#[derive(Debug)]
+pub(super) struct Found {
+    token: Vec<u8>,
+    owner: Option<Vec<u8>>,
+}
+
+/// The token kept for the jar at `socket`, read as [`load`] reads it but
+/// untrimmed, with its owner record when it has one; `None` when there is no
+/// token.
+pub(super) fn found(place: &Place, socket: &Path) -> Option<Found> {
+    let token = crate::state::private::read(&path(place, socket)?).ok()?;
+    let owner = owner_path_in(&place.tokens, socket)
+        .and_then(|owner| crate::state::private::read(&owner).ok());
+    Some(Found { token, owner })
+}
+
+/// Put back what [`found`] read, as it was: the owner record, or none where
+/// there was none, then the token, each through the raw write, so a token
+/// comes back naming whoever it named. With nothing found, [`forget`] the
+/// token there.
+#[track_caller]
+pub(super) fn put_back(place: &Place, socket: &Path, found: Option<&Found>) -> anyhow::Result<()> {
+    let Some(Found {
+        token,
+        owner: before,
+    }) = found
+    else {
+        forget(place, socket);
+        return Ok(());
+    };
+    let path = path(place, socket).context("a socket without a name")?;
+    let owner = owner_path_in(&place.tokens, socket).context("a socket without a name")?;
+    match before {
+        Some(before) => crate::state::private::write(&owner, before)
+            .with_context(|| format!("write {}", owner.display()))?,
+        None => match crate::state::private::remove(&owner) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("remove {}", owner.display()));
+            }
+            _ => {}
+        },
+    }
+    crate::state::private::write(&path, token)
+        .with_context(|| format!("write {}", path.display()))?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
+    Ok(())
+}
+
 /// A `jar-tokens/` that is this user's own directory, not a link, but open
 /// to others: set it back to `0700`, then remove what in it isn't this
 /// user's regular file, which no token of spyc's is. All through one handle

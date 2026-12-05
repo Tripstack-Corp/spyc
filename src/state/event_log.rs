@@ -3,6 +3,8 @@
 //! waits on the disk. Told the session's name, the writer reads that file's
 //! lines back for the Model and appends after them; a session renamed, or
 //! restored under another name, carries what it wrote to the new name's file.
+//! A session that leaves a name another session goes by as well (#1742)
+//! carries nothing: the file is that session's too.
 //! Past [`CAP`] bytes a file keeps its newer half.
 //!
 //! `spyc events [NAME] [-n N] [-f]` prints a session's log from a shell
@@ -17,6 +19,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 pub enum Write {
     /// The session is called this now.
     Session(String),
+    /// The session is called this now, and leaves what it wrote to the file
+    /// of the name it went by, which another session goes by as well.
+    Switch(String),
     /// Append these lines to the session's file.
     Append(Vec<String>),
     /// Answer once everything told before this is written.
@@ -45,8 +50,8 @@ fn run(dir: &Path, rx: &Receiver<Write>, earlier: &dyn Fn(Vec<String>)) {
     let mut current: Option<PathBuf> = None;
     for told in rx {
         match told {
-            Write::Session(name) => {
-                let Some(to) = file_for(dir, &name) else {
+            Write::Session(ref name) | Write::Switch(ref name) => {
+                let Some(to) = file_for(dir, name) else {
                     current = None;
                     continue;
                 };
@@ -54,7 +59,9 @@ fn run(dir: &Path, rx: &Receiver<Write>, earlier: &dyn Fn(Vec<String>)) {
                     continue;
                 }
                 let before = read_lines(&to);
-                if let Some(from) = current.take() {
+                if let Some(from) = current.take()
+                    && matches!(told, Write::Session(_))
+                {
                     let _ = carry(dir, &from, &to);
                 }
                 current = Some(to);
