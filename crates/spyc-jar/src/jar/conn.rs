@@ -284,7 +284,20 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
             send(&Msg::Snapshot(None));
         }
         Msg::Upgrade { binary } => crate::upgrade::begin(shared, conn, binary),
-        Msg::SetInfo { key, value } if owner => set_info(&mut shared.lock(), &key, &value),
+        Msg::SetInfo { key, value } if owner => {
+            let mut st = shared.lock();
+            // S5 (#1723): a pair past what a jar keeps is refused.
+            match crate::state::pair_fits(&st.info, &key, &value) {
+                Ok(()) => set_info(&mut st, &key, &value),
+                Err(why) => {
+                    drop(st);
+                    send(&Msg::Refused {
+                        reason: reason::INVALID,
+                        why: why.into(),
+                    });
+                }
+            }
+        }
         Msg::Describe => {
             send(&Msg::Description {
                 fields: describe(shared),
@@ -386,6 +399,15 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
         }
         Msg::StoreSnapshot(snap) => {
             let mut st = shared.lock();
+            // S5 (#1723): snapshots past what a jar keeps are refused.
+            if let Err(why) = crate::state::snapshot_fits(&st.snapshots, &snap) {
+                drop(st);
+                send(&Msg::Refused {
+                    reason: reason::INVALID,
+                    why: why.into(),
+                });
+                return;
+            }
             st.snapshots.retain(|s| s.format != snap.format);
             st.snapshots.push(snap);
             // Keep the bytes after the oldest snapshot: either may be used.

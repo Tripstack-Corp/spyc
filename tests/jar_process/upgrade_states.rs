@@ -93,7 +93,6 @@ const MIB: usize = 1 << 20;
 /// for the jar's life. The jar keeps 256 pairs at most and refuses the next,
 /// though a pair it has may still change; the jar upgrades after.
 #[test]
-#[ignore = "red until #1723: the owner's pairs and the snapshots kept have no limit (S5)"]
 fn s05_the_owner_keeps_256_pairs_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
@@ -113,7 +112,6 @@ fn s05_the_owner_keeps_256_pairs_at_most() {
 /// S5, the owner's pairs by size: 1 MiB of keys and values at most. Pairs
 /// of 64 KiB: 15 fit, the 16th doesn't.
 #[test]
-#[ignore = "red until #1723: the owner's pairs and the snapshots kept have no limit (S5)"]
 fn s05_the_owners_pairs_hold_1_mib_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
@@ -132,7 +130,6 @@ fn s05_the_owners_pairs_hold_1_mib_at_most() {
 /// reads one: of 1 MiB each, 32. One of a format it has may still be
 /// replaced.
 #[test]
-#[ignore = "red until #1723: the owner's pairs and the snapshots kept have no limit (S5)"]
 fn s05_the_snapshots_kept_hold_32_mib_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);

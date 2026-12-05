@@ -189,6 +189,57 @@ pub struct State {
     pub info: Vec<(String, String)>,
 }
 
+/// The most pairs an owner keeps (S5, #1723, the owner's ruling): pairs
+/// can't be removed, and with no limit an owner could grow a handover's
+/// blob past what any new image reads.
+pub const MAX_PAIRS: usize = 256;
+/// The most bytes of keys and values an owner's pairs hold.
+pub const MAX_PAIR_BYTES: usize = 1 << 20;
+/// The most bytes of snapshots a jar keeps, of any formats: room for two
+/// at a frame's largest, the binary one and the portable one. The jar never
+/// reads a snapshot, so it keeps any format.
+pub const MAX_SNAPSHOT_BYTES: usize = 2 * crate::proto::MAX_FRAME;
+
+/// Whether the owner may set `key` to `value` among `info`.
+///
+/// The pairs it would have then count against [`MAX_PAIRS`] and
+/// [`MAX_PAIR_BYTES`]. The jar's own pairs ([`OWNER_LEFT`], [`KITTY_OWNER`]) aren't counted, and
+/// the jar may always set them.
+pub fn pair_fits(info: &[(String, String)], key: &str, value: &str) -> Result<(), &'static str> {
+    let owners = |k: &str| k != OWNER_LEFT && k != KITTY_OWNER;
+    if !owners(key) {
+        return Ok(());
+    }
+    let (n, bytes) = info
+        .iter()
+        .filter(|(k, _)| k != key && owners(k))
+        .fold((1, key.len() + value.len()), |(n, b), (k, v)| {
+            (n + 1, b + k.len() + v.len())
+        });
+    if n > MAX_PAIRS {
+        Err("more pairs than a jar keeps (256)")
+    } else if bytes > MAX_PAIR_BYTES {
+        Err("more bytes of pairs than a jar keeps (1 MiB)")
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether the jar may keep `new` among `snapshots`, replacing one of its
+/// format, against [`MAX_SNAPSHOT_BYTES`].
+pub fn snapshot_fits(snapshots: &[Snapshot], new: &Snapshot) -> Result<(), &'static str> {
+    let others: usize = snapshots
+        .iter()
+        .filter(|s| s.format != new.format)
+        .map(|s| s.blob.len())
+        .sum();
+    if others + new.blob.len() > MAX_SNAPSHOT_BYTES {
+        Err("more bytes of snapshots than a jar keeps (32 MiB)")
+    } else {
+        Ok(())
+    }
+}
+
 /// The key of the pair a jar sets among the owner's (`State::info`) as its
 /// owner leaves, saying why: a client that sees its connection close asks,
 /// and an owner that connects clears it.
@@ -245,6 +296,43 @@ pub struct ConnState {
 
 #[cfg(test)]
 mod tests {
+    /// S5: 256 pairs and 1 MiB of them at most, a pair the owner has still
+    /// changeable, the jar's own pairs not counted.
+    #[test]
+    fn the_owners_pairs_are_bounded_and_the_jars_own_are_not_counted() {
+        use super::{KITTY_OWNER, MAX_PAIR_BYTES, MAX_PAIRS, OWNER_LEFT, pair_fits};
+        let mut info: Vec<(String, String)> = (0..MAX_PAIRS)
+            .map(|i| (format!("k{i}"), "v".to_string()))
+            .collect();
+        info.push((OWNER_LEFT.into(), "closed".into()));
+        assert!(pair_fits(&info, "one-more", "v").is_err());
+        assert!(pair_fits(&info, "k0", "changed").is_ok());
+        assert!(pair_fits(&info, KITTY_OWNER, "5").is_ok());
+        let big = "x".repeat(MAX_PAIR_BYTES);
+        assert!(pair_fits(&[], "k", &big).is_err());
+        assert!(pair_fits(&[], "k", &big[1..]).is_ok());
+    }
+
+    /// S5: 32 MiB of snapshots at most, of any formats, one of a format
+    /// the jar has replaceable.
+    #[test]
+    fn the_snapshots_kept_are_bounded_by_their_bytes() {
+        use super::{MAX_SNAPSHOT_BYTES, Snapshot, snapshot_fits};
+        let snap = |format: u16, len: usize| Snapshot {
+            format,
+            offset: 0,
+            rows: 1,
+            cols: 1,
+            blob: vec![0; len],
+        };
+        let full = [
+            snap(1, MAX_SNAPSHOT_BYTES / 2),
+            snap(2, MAX_SNAPSHOT_BYTES / 2),
+        ];
+        assert!(snapshot_fits(&full, &snap(9, 1)).is_err());
+        assert!(snapshot_fits(&full, &snap(2, MAX_SNAPSHOT_BYTES / 2)).is_ok());
+    }
+
     use super::*;
 
     /// What the log costs in memory beyond its bytes: a slot in the deque
