@@ -12,7 +12,8 @@ use std::time::Instant;
 use anyhow::{Context, anyhow, bail};
 
 use crate::handover;
-use crate::upgrade::{BLOB_WAIT, FDS_TAG, read_blob};
+use crate::holder::read_blob;
+use crate::upgrade::{BLOB_WAIT, FDS_TAG};
 
 /// The tag, then the holder's pid.
 const HEAD: usize = 8 + 4;

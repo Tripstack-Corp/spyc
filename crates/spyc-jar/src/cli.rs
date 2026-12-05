@@ -69,9 +69,9 @@ pub fn main() -> anyhow::Result<()> {
                 .collect::<anyhow::Result<Vec<String>>>()?;
             crate::pty::child(&program)
         }
-        Some("validate-handover") => crate::upgrade::validate_stdin(),
+        Some("validate-handover") => crate::validation::validate_stdin(),
         Some("resume-handover") => crate::resume::resume(),
-        Some("hold-handover") => crate::upgrade::hold_stdin(),
+        Some("hold-handover") => crate::holder::hold_stdin(),
         Some("program-events") => program_events(),
         Some("build-info") => {
             let (commit, built) = BUILD.get().copied().unwrap_or(("", ""));
