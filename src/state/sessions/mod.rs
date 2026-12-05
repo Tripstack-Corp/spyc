@@ -977,4 +977,8 @@ pub fn format_relative_time(epoch_secs: u64) -> String {
 }
 
 #[cfg(test)]
+mod frozen_v3;
+#[cfg(test)]
+mod saved_path_tests;
+#[cfg(test)]
 mod tests;
