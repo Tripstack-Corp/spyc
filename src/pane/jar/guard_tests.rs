@@ -272,11 +272,12 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
 fn the_protocol_names_every_key_a_jar_describes() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let doc = std::fs::read_to_string(root.join("docs/JAR_PROTOCOL.md")).unwrap();
-    let v1 = doc
-        .split("### What freezes for good")
-        .nth(1)
-        .and_then(|rest| rest.split("### A jar's time limits").next())
-        .expect("premise: JAR_PROTOCOL.md has its version-1 sections");
+    let (_, rest) = doc
+        .split_once("### What freezes for good")
+        .expect("premise: JAR_PROTOCOL.md has its version-1 sections' opening heading");
+    let (v1, _) = rest
+        .split_once("### A jar's time limits")
+        .expect("premise: JAR_PROTOCOL.md has the heading that closes its version-1 sections");
     let mut keys = Vec::new();
     for file in [
         "crates/spyc-jar/src/jar/describe.rs",
