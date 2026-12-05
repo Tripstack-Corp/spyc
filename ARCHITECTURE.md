@@ -1570,9 +1570,11 @@ setting alike: nothing decides what a build does by its version
   reads, and for those the hook writes the panic down and lets it unwind.
   The upgrade catches it: its claim is given back and its validator and
   holder ended as they drop (`upgrade::Group`), the requester is refused
-  (reason 7), and the jar runs on, its program never touched. A step run
-  by `threads::within` that panics is reported to its waiter at once, so
-  it doesn't linger.
+  (reason 7, wherever the panic was), and the jar runs on, its program
+  never touched. A validator or holder is a `Group` from its spawn on. A
+  step run by `threads::within` that panics is reported to its waiter at
+  once, so it doesn't linger; one given up on that panics later is written
+  down, and stops counting as lingering however it and its clean-up end.
 <!-- SPYC-TRAP: jar-exit-without-eof -->
 - **A program's exit doesn't wait for end-of-file** (review finding B5).
   On Linux, a process the program started in a group of its own (`set -m;
