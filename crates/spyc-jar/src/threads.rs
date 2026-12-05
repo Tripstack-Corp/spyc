@@ -13,6 +13,7 @@
 //! calls [`panic_if_asked`]; a release build has no such hooks.
 
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -27,6 +28,14 @@ where
     std::thread::Builder::new().name(name.into()).spawn(f)
 }
 
+/// Steps [`within`] gave up on that still run.
+static LINGERING: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a step [`within`] gave up on still runs.
+pub fn lingering() -> bool {
+    LINGERING.load(Ordering::SeqCst) > 0
+}
+
 /// Where a step [`within`] runs stands.
 enum Slot<T> {
     Waiting,
@@ -39,7 +48,8 @@ enum Slot<T> {
 /// can't wait on (#1721). `Ok(None)` when it hasn't finished by then: the
 /// wait ends, and its result, whenever it comes, goes to `late` on its own
 /// thread, so nothing it made (a copy, a child) is left behind. `Err` when
-/// the OS refused the thread.
+/// the OS refused the thread. A step given up on counts as [`lingering`]
+/// until it ends.
 pub fn within<T, F, L>(name: &'static str, until: Instant, f: F, late: L) -> io::Result<Option<T>>
 where
     T: Send + 'static,
@@ -63,6 +73,7 @@ where
         cv.notify_all();
         if let Some(done) = gave_up {
             late(done);
+            LINGERING.fetch_sub(1, Ordering::SeqCst);
         }
     })?;
     let (lock, cv) = &*slot;
@@ -73,6 +84,8 @@ where
         }
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
+            // Counted under the slot's lock, before the step can see it.
+            LINGERING.fetch_add(1, Ordering::SeqCst);
             *s = Slot::GaveUp;
             return Ok(None);
         }
