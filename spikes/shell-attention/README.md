@@ -26,7 +26,7 @@ no parent. So spyc has two positions, and holds the master in neither:
   parent, one generation closer. Yama's scope 1 admits any ancestor, and the
   matrix's `same-user` target, the shell's child, was read from its
   grandparent (`target_info` in `access-linux.json`); spyc's own depth wasn't
-  measured.
+  measured ("Open questions").
 - **A tab it took back** from a jar that outlived an earlier spyc
   (`src/pane/jar/mod.rs:682-686`): no ancestor, the jar having been
   reparented. That is the probe's `unrelated` position.
@@ -696,7 +696,24 @@ In priority order; none was measured, and each says what would settle it.
    Settles it: in the zsh and fish runs, with each shell set to emit marks,
    record each point's last mark beside `tpgid`, and score R4g, R6 and R8m on
    each.
-3. **Reading the settings by the slave's path.** It is spyc's only way to S1,
+3. **The syscall file read from spyc's own depth, on a tab it started.** R9's
+   score for a tab spyc started rests on spyc reading
+   `/proc/<pid>/task/<tid>/syscall` at scope 1 as the probe's `ancestor` did.
+   spyc sits one generation above the probe's `ancestor` (spyc, the jar, the
+   shell, a job), and a job's own children one further; the matrix read the
+   shell's child from its grandparent and no deeper. Yama's scope 1 admits any
+   ancestor, so the depth alone should not matter, but nothing here read the
+   file from spyc's process, through a real jar, or from the thread spyc would
+   read on. Two cases also leave spyc's line of descent: a member whose parent
+   exits is reparented away from the jar (the jar is not a subreaper; section 5),
+   and a tab spyc took back has no ancestor at all. Settles it: a Linux test in
+   spyc's harness that starts a tab through a real jar and reads `syscall` and
+   `wchan` from spyc's process for the shell, a job, a job's grandchild
+   (`make` running a recipe that reads the terminal), a job that double-forks
+   and whose middle process exits, and `sudo` at its prompt, at
+   `ptrace_scope` 0, 1 and 2; then the same reads after a take-back, where
+   scope 1 should refuse every one.
+4. **Reading the settings by the slave's path.** It is spyc's only way to S1,
    and so to R1, R7, R8, R9 and R8m. Not measured: what holding the slave open
    does at the program's exit (whether the master's hangup waits for it, and
    what the tab then sees; the jar ends a program's output at its exit once
@@ -708,12 +725,12 @@ In priority order; none was measured, and each says what would settle it.
    sees and when, and one that checks the path's device against the shell's
    controlling terminal (`tty_nr` in `/proc/<pid>/stat`, `e_tdev` in
    `proc_bsdinfo`) before each read.
-4. **x86_64 and the WSL2 kernel.** One `aarch64` kernel was measured. Whether a
+5. **x86_64 and the WSL2 kernel.** One `aarch64` kernel was measured. Whether a
    terminal read sleeps in `wait_woken` there, whether `wchan` reads at all,
    and which `ptrace_scope` the system ships with decide between R8 and R9.
    Settles it: the Linux corpus run on an x86_64 host and under WSL2, at the
    scope each ships with as well as 0, 1 and 2 where it can be set.
-5. **A socket veto for the `wchan` rule.** From spyc's position on Linux, R8's
+6. **A socket veto for the `wchan` rule.** From spyc's position on Linux, R8's
    only false positive is the blocking socket read (`recv-stall`):
    `wait_woken` doesn't tell a socket read from a terminal read. A candidate:
    a member asleep in `wait_woken` that holds a connected TCP socket is not
@@ -743,7 +760,7 @@ In priority order; none was measured, and each says what would settle it.
    R8 with and without the veto, and a case that prompts while connected (`ssh`
    to the local `sshd` with echo on, or a fixture that connects, then reads the
    terminal in canonical mode with echo on).
-6. **`TIOCOUTQ`, the slave's times, and the children walk.** The bytes typed
+7. **`TIOCOUTQ`, the slave's times, and the children walk.** The bytes typed
    and not yet read (`TIOCOUTQ` on the master; spyc, without the master, would
    need its counterpart on the slave by path), which would say whether the
    program reads at all; the slave's access and modification times, which
