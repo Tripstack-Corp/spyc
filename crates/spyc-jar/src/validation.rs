@@ -88,6 +88,7 @@ pub fn validate(
     let child =
         crate::upgrade::start_by(binary, crate::upgrade::Start::VALIDATOR, stdio, start_until)?
             .map_err(|e| unstarted(binary, e))?;
+    let child = crate::upgrade::Group::new(child);
     // The validator runs, its output not yet read.
     crate::pause::at("validating");
     // Shut down when the validation ends, however it ends: a thread still
@@ -97,12 +98,12 @@ pub fn validate(
     let [blob_ours, out, err] = ends.0.clone();
     // A thread the OS refuses (review finding B1) makes the upgrade busy,
     // the validator ended with its group.
-    let no_thread = |child: std::process::Child, e: std::io::Error| {
-        crate::upgrade::end_group(child);
+    let no_thread = |child: crate::upgrade::Group, e: std::io::Error| {
+        child.end();
         busy(anyhow!("no thread to validate {}: {e}", binary.display()))
     };
     let blob_owned = blob.to_vec();
-    if let Err(e) = crate::threads::start("jar-blob-in", move || {
+    if let Err(e) = crate::threads::start_contained("jar-blob-in", move || {
         let _ = (&*blob_ours).write_all(&blob_owned);
         let _ = blob_ours.shutdown(std::net::Shutdown::Write);
     }) {
@@ -111,7 +112,7 @@ pub fn validate(
     // Read on threads of their own: a child of the validator may hold either
     // stream open long after the validator has gone.
     let (line_tx, line_rx) = std::sync::mpsc::channel();
-    if let Err(e) = crate::threads::start("jar-proof", move || {
+    if let Err(e) = crate::threads::start_contained("jar-proof", move || {
         let mut first = String::new();
         let _ = std::io::BufReader::new((&*out).take(4096)).read_line(&mut first);
         let _ = line_tx.send(first);
@@ -119,7 +120,7 @@ pub fn validate(
         return Err(no_thread(child, e));
     }
     let (err_tx, err_rx) = std::sync::mpsc::channel();
-    if let Err(e) = crate::threads::start("jar-why", move || {
+    if let Err(e) = crate::threads::start_contained("jar-why", move || {
         let mut why = String::new();
         let _ = (&*err).take(4096).read_to_string(&mut why);
         let _ = err_tx.send(why);
@@ -134,7 +135,7 @@ pub fn validate(
     let left = || until.saturating_duration_since(Instant::now());
     // Its exit is seen without reaping it: until it is reaped, its pid can't
     // name another process group, so ending its group reaches no stranger.
-    let pid = rustix::process::Pid::from_child(&child);
+    let pid = rustix::process::Pid::from_child(child.child());
     let succeeded = loop {
         use rustix::process::{WaitId, WaitIdOptions};
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
@@ -142,12 +143,12 @@ pub fn validate(
             Ok(Some(s)) => break s.exit_status() == Some(0),
             Ok(None) | Err(rustix::io::Errno::INTR) => {}
             Err(e) => {
-                crate::upgrade::end_group(child);
+                child.end();
                 return Err(busy(anyhow!("wait for {}: {e}", binary.display())));
             }
         }
         if left().is_zero() {
-            crate::upgrade::end_group(child);
+            child.end();
             return Err(busy(anyhow!(
                 "{} didn't answer within {deadline:?}",
                 binary.display()
@@ -169,7 +170,7 @@ pub fn validate(
             why.trim()
         )))
     };
-    crate::upgrade::end_group(child);
+    child.end();
     drop(ends);
     answer
 }

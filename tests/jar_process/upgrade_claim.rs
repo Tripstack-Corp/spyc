@@ -216,7 +216,6 @@ fn s09_a_holder_that_leaves_its_group_cannot_hold_the_jar_parked() {
 /// a jar thread's panic ends the jar today (SPYC-TRAP
 /// `jar-panic-ends-the-jar`), which loses the program.
 #[test]
-#[ignore = "red until #1721: no fault point in the upgrade's thread, and its panic ends the jar"]
 fn s16_a_panic_in_the_upgrade_gives_its_claim_back() {
     let panic: &std::path::Path = "jar-upgrade".as_ref();
     let mut jar = Jar::start_env(&[("SPYC_JAR_PANIC", panic)], &[], &counter());
@@ -422,7 +421,6 @@ const PANIC_POINTS: [&str; 8] = [
 /// are ended, the program runs on, and the next request upgrades. A jar
 /// thread's panic ended the jar, the program with it.
 #[test]
-#[ignore = "red until #1721's S16: a panic in the upgrade ends the jar"]
 fn a_panic_at_any_upgrade_step_is_refused_and_the_jar_runs_on() {
     for point in PANIC_POINTS {
         let at: &std::path::Path = point.as_ref();

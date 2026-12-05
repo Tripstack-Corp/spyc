@@ -1602,7 +1602,15 @@ setting alike: nothing decides what a build does by its version
   alone, leaving a jar that answered pings with its PTY undrained or its
   input unwritten; once the jar has launched its threads, a panic hook
   writes the panic and ends the jar with code 101 (`end::on_panic`). A jar
-  that ends well removes its log. `describe`'s `record` names it.
+  that ends well removes its log. `describe`'s `record` names it. The
+  exception is an upgrade's own threads (S16, #1721, the owner's ruling):
+  `threads::start_contained` marks each with a thread-local flag the hook
+  reads, and for those the hook writes the panic down and lets it unwind.
+  The upgrade catches it: its claim is given back and its validator and
+  holder ended as they drop (`upgrade::Group`), the requester is refused
+  (reason 7), and the jar runs on, its program never touched. A step run
+  by `threads::within` that panics is reported to its waiter at once, so
+  it doesn't linger.
 <!-- SPYC-TRAP: jar-exit-without-eof -->
 - **A program's exit doesn't wait for end-of-file** (review finding B5).
   On Linux, a process the program started in a group of its own (`set -m;
