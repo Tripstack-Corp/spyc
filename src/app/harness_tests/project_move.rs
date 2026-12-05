@@ -347,6 +347,64 @@ fn test_place(dir: &std::path::Path) -> crate::pane::jar::Place {
 /// told its own jar started (its spyc would hand over and leave its tabs'
 /// jars to no one). The token kept for the name admits a client to the jar
 /// that bound it.
+/// #1742, the refuter's second round: a start is its own only when the jar
+/// bound at the name is the one it started, by its pid; here a wrapper's
+/// child binds, as a starter that skipped the start lock would. Refused as
+/// taken, the token file holds again what it held before the start.
+#[test]
+fn a_start_whose_bound_jar_is_another_process_is_taken() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::pane::jar::test_dir::TestDir::new("jwr");
+    let real = test_place(dir.path()).binary;
+    let wrapper = dir.path().join("wrapped-jar");
+    std::fs::write(
+        &wrapper,
+        // The start on a descriptor of its own: dash points a background
+        // command's standard input at /dev/null before its redirections.
+        format!(
+            "#!/bin/sh\nexec 3<&0\n'{}' \"$@\" 0<&3 3<&- &\nwait\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let place = crate::pane::jar::Place {
+        binary: wrapper,
+        ..test_place(dir.path())
+    };
+    let tokens = dir.path().join("tokens");
+    std::fs::create_dir_all(&tokens).unwrap();
+    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(tokens.join("WRAPPED"), "the token before").unwrap();
+    let cwd = dir.path().to_path_buf();
+    let started = crate::pane::jar::session::start(
+        Some(place),
+        "WRAPPED",
+        vec!["sleep".into(), "300".into()],
+        &cwd,
+        (24, 80),
+    );
+    let socket = dir.path().join("spyc/s/sessions/WRAPPED.sock");
+    if let Ok(said) = crate::pane::jar::place::describe(&socket)
+        && let Some((_, pid)) = said.iter().find(|(k, _)| k == "pid")
+    {
+        let _ = std::process::Command::new("kill").arg(pid).status();
+    }
+    assert!(
+        started
+            .as_ref()
+            .is_err_and(anyhow::Error::is::<crate::pane::jar::session::NameTaken>),
+        "another process's jar taken for the start's own: {started:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tokens.join("WRAPPED"))
+            .ok()
+            .as_deref(),
+        Some("the token before"),
+        "the token file doesn't hold what it held before the start"
+    );
+}
+
 #[test]
 fn two_starts_at_once_under_one_name_bind_it_once() {
     use std::sync::{Arc, Barrier};
