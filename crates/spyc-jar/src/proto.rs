@@ -220,11 +220,6 @@ pub enum Msg {
     /// R31: ask the jar to describe itself. Any role may, [`Role::Lookup`]
     /// included.
     Describe,
-    /// R22: the owner hands the jar on. The jar ends this connection and
-    /// `token` becomes its token: the old one opens nothing from then on.
-    Release {
-        token: Vec<u8>,
-    },
     /// R18: one entry in the jar's key/value store, which the owner writes.
     /// `owner_mcp` is where the owner's MCP socket is (R30a); the jar forgets
     /// it when the owner goes.
@@ -280,6 +275,11 @@ impl std::fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
+/// Kinds no version speaks: each was cut before version 1 shipped and is
+/// never used again, so a frame of one reads as a kind this side doesn't
+/// know. 14 was `release`, which nothing sent.
+pub const RESERVED_KINDS: &[u8] = &[14];
+
 // Kinds. Client to jar below 64, jar to client from 64.
 const HELLO: u8 = 1;
 const INPUT: u8 = 2;
@@ -294,7 +294,6 @@ const ACK_EXIT: u8 = 10;
 const REPLY: u8 = 11;
 const UPGRADE: u8 = 12;
 const DESCRIBE: u8 = 13;
-const RELEASE: u8 = 14;
 const SET_INFO: u8 = 15;
 const DETACH: u8 = 16;
 const WELCOME: u8 = 64;
@@ -323,7 +322,6 @@ fn kind_and_payload(msg: &Msg) -> (u8, Vec<u8>) {
             role,
             token,
         } => (HELLO, hello_payload(*version, *role, token)),
-        Msg::Release { token } => (RELEASE, token.clone()),
         Msg::SetInfo { key, value } => (
             SET_INFO,
             [&len_u32(key.len())[..], key.as_bytes(), value.as_bytes()].concat(),
@@ -500,7 +498,6 @@ pub fn decode(kind: u8, flags: u8, payload: &[u8]) -> Result<Option<Msg>, ReadEr
     let mut c = Cursor(payload);
     let msg = match kind {
         HELLO => c.hello()?,
-        RELEASE => Msg::Release { token: c.rest() },
         SET_INFO => c.set_info()?,
         INPUT => Msg::Input { bytes: c.rest() },
         REPLY => Msg::Reply { bytes: c.rest() },
@@ -685,9 +682,6 @@ mod tests {
                 version: VERSION,
                 role: Role::Lookup,
                 token: Vec::new(),
-            },
-            Msg::Release {
-                token: b"token".to_vec(),
             },
             Msg::SetInfo {
                 key: "owner_mcp".into(),

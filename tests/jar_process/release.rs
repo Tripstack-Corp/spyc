@@ -74,32 +74,6 @@ fn a_gone_owners_input_never_reaches_the_program() {
     );
 }
 
-/// Issue #1474: an owner that has handed the jar on (R22) is gone once its
-/// connection ends, so a successor that connects as soon as it sees the end
-/// is welcomed. The jar ended the connection, then let the lease go, and a
-/// successor in between met "the jar already has an owner". The jar's
-/// reader stands just after the end (`owner-closed`) while the successor
-/// connects.
-#[test]
-fn a_successor_is_welcomed_once_the_released_owners_connection_ends() {
-    let pause = Pause::new(&["owner-closed"]);
-    let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
-    let owner = jar.connect(Role::Owner);
-    owner
-        .send(&Msg::Release {
-            token: NEXT_TOKEN.to_vec(),
-        })
-        .expect("release");
-    let at = pause.reached("owner-closed");
-    let next = answered(&jar, Role::Owner, NEXT_TOKEN);
-    drop(at);
-    assert!(
-        next.is_ok(),
-        "the successor is welcomed once the release has ended the owner's connection: {:?}",
-        next.err()
-    );
-}
-
 /// Issue #1474, the program's detach: an owner the jar has ended for its
 /// program (`detach`) is gone once its connection ends. Another thread
 /// ended the connection, and the lease went only when the connection's
