@@ -334,3 +334,68 @@ fn a_validator_that_never_starts_is_busy() {
 fn a_holder_that_never_starts_is_busy() {
     a_step_that_never_finishes_is_busy("holder-starting", "a holder that never starts");
 }
+
+/// Refuter round 2 on #1721: a step given up on still runs (here a copy held
+/// at its pause point, as a hung file system would hold it), so the next
+/// request is busy at once, and starts no thread of its own: requests asked
+/// again and again can't leave a thread each behind. Once the step ends,
+/// the next request upgrades.
+#[test]
+#[ignore = "red until #1721's round 2: each request starts its own copy, however many still hang"]
+fn a_step_still_running_from_an_earlier_request_keeps_the_next_busy() {
+    let pause = Pause::new(&["upgrade-copying"]);
+    let (mut jar, mut owner, mut seen) = counting_paused(&pause);
+    let held = holding(&pause, "upgrade-copying");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_busy(answer.as_ref(), "a copy that never finishes");
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_busy(answer.as_ref(), "a request while the copy still hangs");
+    drop(held);
+    let mut patience = Patience::new("the held copy to end and the next request to upgrade");
+    loop {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        if matches!(answer, Some(Msg::Upgraded { .. })) {
+            break;
+        }
+        assert_busy(answer.as_ref(), "a request as the held copy ends");
+        patience.tick(String::new);
+    }
+    assert_program_survives(&mut jar, owner, "a copy that hung, then ended");
+}
+
+/// Refuter round 2 on #1721: removing a refused upgrade's copy, which a
+/// file system that hangs can hold (here at a debug pause point), comes
+/// after the answer and the claim's release: the requester hears the
+/// refusal, and the next request runs.
+#[test]
+#[ignore = "red until #1721's round 2: the copy is removed before the claim is given back"]
+fn a_copy_whose_removal_hangs_holds_neither_the_answer_nor_the_claim() {
+    let pause = Pause::new(&["copy-removing"]);
+    let (mut jar, mut owner, mut seen) = counting_paused(&pause);
+    let held = holding(&pause, "copy-removing");
+    let refusing = jar_script(
+        jar.dir.path(),
+        "jar-refusing",
+        "validate-handover) exit 1;;",
+    );
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &refusing, UPGRADE_AT_MOST);
+    assert!(
+        matches!(
+            answer,
+            Some(Msg::Refused {
+                reason: reason::UPGRADE_REJECTED,
+                ..
+            })
+        ),
+        "the refusal comes while the copy's removal hangs: {answer:?}"
+    );
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "the next request runs: {answer:?}"
+    );
+    drop(held);
+    assert_program_survives(&mut jar, owner, "a copy whose removal hung");
+}
