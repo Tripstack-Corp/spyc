@@ -33,7 +33,7 @@ rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "ev
 # kernel answers (`src/process.rs`). And macOS's `posix_spawn`, whose child
 # gets only the descriptors it's handed (`src/spawn.rs`, #1614).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-nix = { version = "0.32", default-features = false, features = ["process", "signal", "socket", "user"] }
+nix = { version = "0.32", default-features = false, features = ["process", "signal", "socket", "term", "user"] }
 
 # A handler for each signal the program would inherit ignored, set without
 # `unsafe`, so its `exec` resets them to their defaults (review finding B6,
