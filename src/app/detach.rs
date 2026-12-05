@@ -1103,6 +1103,31 @@ mod tests {
         });
     }
 
+    /// #1742, the refuter's fourth round: a `^d`'s rename passes over a name
+    /// an ended session left a log under, which its try would write the
+    /// session's history into beside that session's.
+    #[test]
+    fn a_name_taken_is_none_a_log_is_kept_under() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(tmp.path().join("sessions"));
+            let events = crate::state::state_root().unwrap().join("events");
+            std::fs::create_dir_all(&events).unwrap();
+            std::fs::write(events.join("LOGGED_NAME.log"), "an ended session's line\n").unwrap();
+            crate::state::session_names::FORCED.with(|f| {
+                f.borrow_mut()
+                    .extend(["LOGGED_NAME", "GINGER_MACE"].map(String::from));
+            });
+            let renamed = app.take_unbound_name("SAME_NAME");
+            crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
+            assert_eq!(
+                renamed, "GINGER_MACE",
+                "a rename took a name a log is kept under"
+            );
+        });
+    }
+
     #[test]
     fn a_new_file_at_the_path_is_an_install_and_the_same_one_isnt() {
         let dir = tempfile::tempdir().unwrap();
