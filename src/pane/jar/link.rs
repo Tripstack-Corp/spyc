@@ -854,3 +854,35 @@ impl Child for GoneChild {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_dir::TestDir;
+
+    /// #1792: a jar lost after its program ended didn't fail: the tab says
+    /// how its program ended, where the record's last line says it.
+    #[test]
+    fn a_jar_lost_after_its_program_ended_says_how_it_ended_not_that_it_failed() {
+        let dir = TestDir::new("jln");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(
+            &record,
+            "1 spyc-jar 3.0.0 pid 7: its program, pid 8, exited with code 0\n",
+        )
+        .unwrap();
+        let (note, ..) = super::record_note(&socket).expect("a note");
+        assert!(!note.contains("failed"), "{note}");
+        assert!(
+            note.contains("after its program ended") && note.contains("exited with code 0"),
+            "{note}"
+        );
+        std::fs::write(
+            &record,
+            "1 spyc-jar 3.0.0 pid 7: thread jar-input panicked\n",
+        )
+        .unwrap();
+        let (note, ..) = super::record_note(&socket).expect("a note");
+        assert!(note.contains("this tab's jar failed"), "{note}");
+    }
+}
