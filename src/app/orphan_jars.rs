@@ -396,3 +396,29 @@ fn agent_kind(name: &str) -> AgentKind {
         _ => AgentKind::Other,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1720: a jar's `describe` gives its program's directory as text, any
+    /// byte that isn't UTF-8 replaced, so the tab restored around an orphan
+    /// in such a directory can't open there: it opens in the project's home,
+    /// as for a directory that has gone. The program runs on where it was.
+    #[test]
+    fn an_orphan_whose_directory_isnt_utf8_opens_in_its_project() {
+        let home = tempfile::tempdir().expect("a project home");
+        let orphan = Orphan {
+            socket: PathBuf::from("/tmp/j.sock"),
+            is: "pane".into(),
+            label: "sh".into(),
+            command: "sh".into(),
+            agent: String::new(),
+            project: String::new(),
+            project_home: home.path().display().to_string(),
+            pane_id: String::new(),
+            cwd: String::from_utf8_lossy(b"/home/u/caf\xe9").into_owned(),
+        };
+        assert_eq!(saved_tab(orphan).cwd, home.path());
+    }
+}

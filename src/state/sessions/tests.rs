@@ -1067,3 +1067,27 @@ fn a_tabs_jar_program_is_saved_and_an_older_save_names_none() {
     let back: SavedTab = serde_json::from_value(serde_json::to_value(&tab).unwrap()).unwrap();
     assert_eq!(back.jar_program, Some(program));
 }
+
+/// #1720: a tab whose directory, or whose jar's socket, isn't UTF-8 (a
+/// directory named in Latin-1, on Linux) saves and restores with the same
+/// bytes. serde writes a `PathBuf` as UTF-8 text and refuses one that
+/// isn't, so the whole save fails, every other tab's with it.
+#[test]
+#[ignore = "red until #1720: a saved tab's paths are written as UTF-8 text"]
+fn a_tab_whose_paths_arent_utf8_saves_and_restores() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = |b: &[u8]| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b));
+    let plain: SavedTab = serde_json::from_value(serde_json::json!({
+        "command": "sh", "label": "sh", "cwd": "/tmp"
+    }))
+    .unwrap();
+    let tab = SavedTab {
+        cwd: path(b"/home/u/caf\xe9"),
+        jar_socket: Some(path(b"/tmp/caf\xe9/j.sock")),
+        ..plain
+    };
+    let saved = serde_json::to_string(&tab).expect("a tab whose paths aren't UTF-8 saves");
+    let back: SavedTab = serde_json::from_str(&saved).expect("and loads");
+    assert_eq!(back.cwd, tab.cwd);
+    assert_eq!(back.jar_socket, tab.jar_socket);
+}

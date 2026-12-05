@@ -542,6 +542,20 @@ mod tests {
         }
     }
 
+    /// #1720: a start carries the socket's path and the program's directory
+    /// as bytes, so one that isn't UTF-8 reaches the jar as it was written.
+    #[test]
+    fn a_start_carries_paths_that_arent_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = |b: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(b));
+        let sent = Start {
+            socket: path(b"/tmp/caf\xe9/j.sock"),
+            cwd: Some(path(b"/home/u/caf\xe9")),
+            ..start(&["/bin/cat"])
+        };
+        assert_eq!(Start::parse(&sent.encode()).unwrap(), sent);
+    }
+
     /// A start cut short, run on, or missing its token or program, starts
     /// nothing: never a program short of its last argument.
     #[test]
