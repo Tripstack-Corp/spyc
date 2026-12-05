@@ -965,6 +965,63 @@ mod tests {
         });
     }
 
+    /// #1742, the owner's ask: a `^d` whose start waits for another session's
+    /// jar to start (the start lock held) says so on the status line while it
+    /// waits, not only once the wait gives up.
+    #[test]
+    fn a_detach_waiting_for_another_sessions_start_says_so() {
+        let tmp = tempfile::Builder::new()
+            .prefix("dw")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
+            let sessions = app
+                .runtime
+                .jar_place
+                .as_ref()
+                .unwrap()
+                .prepare_sessions()
+                .unwrap();
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(sessions.join("starting.lock"))
+                .unwrap();
+            rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).unwrap();
+            app.state.session_name = Some("WAITING_NAME".into());
+            app.prepare_handover();
+            assert!(
+                app.runtime.handover_starting,
+                "no start asked: {:?}",
+                app.flash_text()
+            );
+            let wait = "waiting for another session's jar to start";
+            let mut patience = crate::patience::Patience::new("the ^d to say it waits, or land");
+            let mut said = false;
+            while app.runtime.handover_starting {
+                app.apply_handover_starts();
+                if app.flash_text().unwrap_or_default().contains(wait) {
+                    said = true;
+                    break;
+                }
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            drop(held);
+            while app.runtime.handover_starting {
+                app.apply_handover_starts();
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(said, "the status line didn't name the wait: {shown:?}");
+        });
+    }
+
     /// Wait for the start a `^d`'s new name asked for to land, and drop it:
     /// these tests land each start's answer themselves.
     fn drop_started(app: &mut App) {
