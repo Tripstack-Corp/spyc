@@ -1119,9 +1119,12 @@ fn bring_back(world: &World, before: &Before, back: Back) -> Vec<Spyc> {
 enum Handover {
     /// `^d` in a plain spyc.
     Detach,
-    /// `^d` in a plain spyc whose session's jar can't start: its socket is
-    /// taken.
+    /// `^d` in a plain spyc whose session's jar can't start: no socket can
+    /// be bound.
     DetachRefused,
+    /// `^d` in a plain spyc whose session's name may be another's, a socket
+    /// there: it takes another name and starts again (#1742).
+    DetachRenamed,
     /// `:upgrade` in spyc's own jar, a newer spyc installed.
     Upgrade,
     /// `:detach project`, its project one of two, each with its tabs.
@@ -1221,7 +1224,9 @@ fn run(case: &Case) {
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(spyc).arg("--version").output();
     let (before, _alive) = match case.handover {
-        Handover::Detach | Handover::DetachRefused => crash_detach(&world, case),
+        Handover::Detach | Handover::DetachRefused | Handover::DetachRenamed => {
+            crash_detach(&world, case)
+        }
         Handover::Upgrade => crash_upgrade(&world, case),
         Handover::DetachProject | Handover::DetachTab => crash_move(&world, case),
         Handover::AttachProjectGiver | Handover::AttachProjectTaker | Handover::AttachTabTaker => {
@@ -1317,6 +1322,21 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
         Unbindable(sessions)
     });
+    // A socket at its name that no lock speaks for and nothing answers at:
+    // it may be another session's, which the look before the save can't
+    // tell, so the start finds the name taken.
+    let answered = matches!(case.handover, Handover::DetachRenamed).then(|| {
+        use std::os::unix::fs::DirBuilderExt;
+        let sessions = world.runtime().join("spyc/sessions");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&sessions)
+            .unwrap();
+        let at = sessions.join(format!("{}.sock", session_name(world)));
+        drop(std::os::unix::net::UnixListener::bind(&at).unwrap());
+        at
+    });
     a.type_keys(b"\x04");
     if case.fault().is_none() && matches!(case.handover, Handover::DetachRefused) {
         // Refused, spyc stays with every tab, the session saved as its own
@@ -1331,7 +1351,36 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     }
     case.ends(world, &mut a);
+    if let Some(at) = answered {
+        std::fs::remove_file(&at).unwrap();
+        if case.fault().is_none() {
+            let others: Vec<PathBuf> = world.sessions();
+            assert!(
+                !others.is_empty() && !others.contains(&at),
+                "the ^d ran under no other name: {others:?}"
+            );
+        }
+    }
     (before, Vec::new())
+}
+
+/// The name the one spyc running in `world` goes by, from its event log.
+fn session_name(world: &World) -> String {
+    let dir = world.state().join("spyc/events");
+    let logs = || -> Vec<String> {
+        std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".log")?.to_string()))
+            .collect()
+    };
+    eventually(
+        "spyc's session keeps its event log",
+        || logs().len() == 1,
+        || format!("{:?}", logs()),
+    );
+    logs().remove(0)
 }
 
 /// `:upgrade` in the own jar of a session that `^d` started from a spyc
@@ -1853,6 +1902,8 @@ cases! {
     detach_first_released: Detach, "detach.released:1", Attach, Tabs;
     detach_last_released: Detach, "detach.released:2", Attach, Tabs;
     detach_kept: DetachRefused, "detach.kept", Restore, Tabs;
+    detach_renamed_saved: DetachRenamed, "detach.saved:2", Restore, Tabs;
+    detach_renamed_released: DetachRenamed, "detach.released:1", Attach, Tabs;
     detach_task_saved: Detach, "detach.saved", Restore, Task;
     detach_task_released: Detach, "detach.released:3", Attach, Task;
     upgrade_saved: Upgrade, "upgrade.saved", Restore, Tabs;
@@ -1883,6 +1934,7 @@ cases! {
     // Controls: each handover run to its end, nothing killed.
     detach_done: Detach, "", Attach, Task;
     detach_refused_done: DetachRefused, "", Restore, Tabs;
+    detach_renamed_done: DetachRenamed, "", Attach, Tabs;
     upgrade_done: Upgrade, "", Restore, Tabs;
     move_done: DetachProject, "", Attach, Task;
     move_tab_done: DetachTab, "", Attach, Tabs;
