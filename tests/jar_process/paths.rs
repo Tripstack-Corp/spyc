@@ -85,7 +85,6 @@ fn upgrades_placed(placed: Placed, what: &str) {
 /// (reason 6) for as long as its program runs, which nothing else can end.
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "red until #1720: the new image reads the program's directory in the blob as UTF-8"]
 fn a_jar_whose_program_runs_in_a_directory_that_isnt_utf8_upgrades() {
     upgrades_placed(
         Placed {
@@ -103,7 +102,6 @@ fn a_jar_whose_program_runs_in_a_directory_that_isnt_utf8_upgrades() {
 /// as UTF-8 panics before it reads the blob.
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "red until #1720: the new binary reads its argv[0], and the blob's socket, as UTF-8"]
 fn a_jar_whose_socket_is_in_a_directory_that_isnt_utf8_upgrades() {
     let name = PathBuf::from(OsStr::from_bytes(NOT_UTF8));
     upgrades_placed(
@@ -120,7 +118,6 @@ fn a_jar_whose_socket_is_in_a_directory_that_isnt_utf8_upgrades() {
 /// other, and with no jar there each says it can't reach one and exits 1,
 /// never panicking (101) as it reads its arguments.
 #[test]
-#[ignore = "red until #1720: spyc-jar's subcommands read their arguments as UTF-8"]
 fn a_command_naming_a_socket_that_isnt_utf8_fails_as_for_any_other_path() {
     let dir = socket_dir();
     let socket = dir.path().join(OsStr::from_bytes(NOT_UTF8)).join("j.sock");

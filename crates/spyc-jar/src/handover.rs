@@ -218,7 +218,7 @@ pub fn decode(blob: &[u8]) -> Result<Handover, Invalid> {
 /// The blob's sections, in the order [`encode_parts`] writes them.
 impl Reader<'_> {
     fn config(&mut self) -> Result<Config, Invalid> {
-        let socket = PathBuf::from(self.string()?);
+        let socket = self.path()?;
         let n_args = self.count(4)?;
         if n_args == 0 {
             return Err(Invalid("no program"));
@@ -228,7 +228,7 @@ impl Reader<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let cwd = match self.u8()? {
             0 => None,
-            1 => Some(PathBuf::from(self.string()?)),
+            1 => Some(self.path()?),
             _ => return Err(Invalid("cwd flag")),
         };
         Ok(Config {
@@ -493,6 +493,13 @@ impl Reader<'_> {
         self.0 = rest;
         Ok(b.to_vec())
     }
+    /// A path: bytes, as the start gave them, which need not be UTF-8
+    /// (#1720). A decoder that wants text here refuses every upgrade of a
+    /// jar started in such a directory for its program's whole life.
+    fn path(&mut self) -> Result<PathBuf, Invalid> {
+        use std::os::unix::ffi::OsStringExt;
+        Ok(PathBuf::from(std::ffi::OsString::from_vec(self.bytes()?)))
+    }
     fn string(&mut self) -> Result<String, Invalid> {
         String::from_utf8(self.bytes()?).map_err(|_| Invalid("not UTF-8"))
     }
@@ -647,7 +654,6 @@ mod tests {
     /// named in Latin-1, on Linux) decodes unchanged: every decoder takes any
     /// bytes there, or the jar's every upgrade is refused for its whole life.
     #[test]
-    #[ignore = "red until #1720: decode reads the socket and the directory as UTF-8"]
     fn a_path_that_isnt_utf8_crosses_the_blob_unchanged() {
         use std::os::unix::ffi::OsStrExt;
         let path = |b: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(b));
