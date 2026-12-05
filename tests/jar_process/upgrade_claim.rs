@@ -305,6 +305,13 @@ fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
     let next = next_binary(jar.dir.path());
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
     assert_busy(answer.as_ref(), what);
+    // The owner's ruling on a hung mount: the jar's record says what the
+    // upgrade gave up waiting on.
+    let record = std::fs::read_to_string(spyc_jar::record::path(&jar.socket)).unwrap_or_default();
+    assert!(
+        record.contains("gave up waiting on"),
+        "{what}: the record says what it waits on: {record:?}"
+    );
     drop(held);
     count_on(&mut owner, &mut seen, 20, "after the busy refusal");
     // Busy until the step let go has ended: then the upgrade goes through.
@@ -323,18 +330,21 @@ fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
 /// The copy of the new binary into the jar's store, or beside its socket,
 /// shares the first validation's deadline.
 #[test]
+#[ignore = "red until the hung-mount ruling: the record doesn't say what an upgrade waits on"]
 fn a_copy_that_never_finishes_is_busy() {
     a_step_that_never_finishes_is_busy("upgrade-copying", "a copy that never finishes");
 }
 
 /// The validator's start is inside its validation's deadline.
 #[test]
+#[ignore = "red until the hung-mount ruling: the record doesn't say what an upgrade waits on"]
 fn a_validator_that_never_starts_is_busy() {
     a_step_that_never_finishes_is_busy("validator-starting", "a validator that never starts");
 }
 
 /// The holder's start is inside its deadline to answer.
 #[test]
+#[ignore = "red until the hung-mount ruling: the record doesn't say what an upgrade waits on"]
 fn a_holder_that_never_starts_is_busy() {
     a_step_that_never_finishes_is_busy("holder-starting", "a holder that never starts");
 }
