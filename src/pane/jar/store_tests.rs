@@ -94,6 +94,9 @@ mod checks {
         age(&this);
         let sweep = || store::sweep(&root, &sockets, &other.join("spyc-jar"), store::UNTOUCHED);
         assert!(sweep().is_empty(), "a held entry was swept");
+        // Let go on every copy of the descriptor, as spyc's end does: a
+        // test that forks meanwhile lends one to its child until its exec.
+        rustix::fs::flock(&holding, rustix::fs::FlockOperation::Unlock).unwrap();
         drop(holding);
         age(&this);
         assert_eq!(sweep(), [this], "an entry let go and old goes");
