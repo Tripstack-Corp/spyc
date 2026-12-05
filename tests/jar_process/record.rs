@@ -113,3 +113,45 @@ fn a_jar_records_the_code_its_program_exited_with() {
         "the record doesn't say the code the program exited with: {text:?}"
     );
 }
+
+/// The kind a record's `line` is marked with: the word after its header's
+/// pid, `<secs> spyc-jar <version> pid <pid> <kind>: <text>`.
+fn marked_kind(line: &str) -> Option<&str> {
+    let (head, _) = line.split_once(": ")?;
+    match head.split(' ').collect::<Vec<_>>()[..] {
+        [_, "spyc-jar", _, "pid", _, kind] => Some(kind),
+        _ => None,
+    }
+}
+
+/// The owner's ruling on #1792: every line a jar writes to its record is
+/// marked with its kind, `failure` for why the jar failed and `program-end`
+/// for how its program ended, never left to its wording.
+#[test]
+fn every_line_of_a_record_is_marked_with_its_kind() {
+    let mut jar = Jar::start_env(
+        &[("SPYC_JAR_PANIC", std::path::Path::new("jar-input"))],
+        &[],
+        &["/bin/cat"],
+    );
+    let log = PathBuf::from(described(&jar, "record"));
+    let owner = jar.connect(Role::Owner);
+    owner
+        .send(&Msg::Input {
+            bytes: b"x\n".to_vec(),
+        })
+        .expect("input");
+    assert!(jar.ended(), "premise: the jar's panic ends it");
+    let text = std::fs::read_to_string(&log).unwrap_or_else(|e| panic!("{}: {e}", log.display()));
+    assert!(
+        text.lines().all(|l| marked_kind(l) == Some("failure")),
+        "a failed jar's record has a line not marked a failure: {text:?}"
+    );
+    let jar = Jar::keeping_its_exit(&[], &sh("exit 3"));
+    let log = PathBuf::from(described(&jar, "record"));
+    let text = once_its_program_ended(&jar, &log);
+    assert!(
+        text.lines().all(|l| marked_kind(l) == Some("program-end")),
+        "a program's end isn't marked as one: {text:?}"
+    );
+}
