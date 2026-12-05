@@ -350,6 +350,58 @@ mod checks {
         })
     }
 
+    /// Whether a function's body reads a refusal: one off the socket
+    /// (`Msg::Refused`), a connect's (`Refusal`), or one handed on in a
+    /// `::Refused(..)` or a `::Busy(..)`.
+    fn reads_a_refusal(body: &str) -> bool {
+        let body = code(body);
+        ["Msg::Refused", "Refusal", "::Refused(", "::Busy("]
+            .iter()
+            .any(|s| body.contains(s))
+    }
+
+    /// Each function of `src`, its signature and body: from a line that
+    /// starts one to where its braces close.
+    fn functions(src: &str) -> Vec<String> {
+        let lines: Vec<&str> = src.lines().collect();
+        let mut found = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            let t = line.trim_start();
+            let starts = [
+                "fn ",
+                "pub fn ",
+                "pub(crate) fn ",
+                "pub(super) fn ",
+                "const fn ",
+            ]
+            .iter()
+            .any(|head| t.starts_with(head));
+            if !starts {
+                continue;
+            }
+            let (mut depth, mut opened, mut body) = (0i32, false, String::new());
+            for l in &lines[i..] {
+                body.push_str(l);
+                body.push('\n');
+                for c in l.chars() {
+                    match c {
+                        '{' => {
+                            depth += 1;
+                            opened = true;
+                        }
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                }
+                if (opened && depth <= 0) || (!opened && l.trim_end().ends_with(';')) {
+                    break;
+                }
+            }
+            found.push(body);
+        }
+        found
+    }
+
     /// Every `.rs` file under `dir`, sorted.
     fn rust_files(dir: &Path) -> Vec<PathBuf> {
         let mut files = Vec::new();
@@ -481,7 +533,8 @@ mod checks {
 
     /// The version 1 rule, every client: no client compares a refusal's
     /// text, whose wording a later jar may change, nor holds a text the jar
-    /// refuses with. It acts on the reason.
+    /// refuses with where it reads a refusal. It acts on the reason. A
+    /// string elsewhere that shares words with a jar's text is no match.
     #[test]
     fn no_client_compares_a_refusals_text() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -501,6 +554,7 @@ mod checks {
         }));
         let mut bound: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut handled = BTreeSet::new();
+        let mut reading = BTreeSet::new();
         let mut offences = Vec::new();
         for path in &sources {
             let file = path
@@ -520,19 +574,28 @@ mod checks {
             for statement in comparisons(&production, &names) {
                 offences.push(format!("{file}: compares a refusal's text: {statement}"));
             }
-            let code = code(&production);
-            for text in texts.iter().filter(|t| code.contains(t.as_str())) {
-                offences.push(format!("{file}: holds the jar's text {text:?}"));
-            }
-            // A text is matched with a plain literal: one with no placeholder.
-            let plain = string_literals(&code)
+            // A text is matched where a refusal is read: in a function that
+            // reads one, with a plain literal (one with no placeholder).
+            let readers: Vec<String> = functions(&production)
                 .into_iter()
-                .filter(|l| !l.contains('{') && prose(l));
-            for literal in plain {
-                if let Some(text) = texts.iter().find(|t| t.contains(literal.trim())) {
-                    offences.push(format!(
-                        "{file}: holds {literal:?}, of the jar's text {text:?}"
-                    ));
+                .filter(|body| reads_a_refusal(body))
+                .collect();
+            if !readers.is_empty() {
+                reading.insert(file.clone());
+            }
+            for body in readers.iter().map(|b| code(b)) {
+                for text in texts.iter().filter(|t| body.contains(t.as_str())) {
+                    offences.push(format!("{file}: holds the jar's text {text:?}"));
+                }
+                let plain = string_literals(&body)
+                    .into_iter()
+                    .filter(|l| !l.contains('{') && prose(l));
+                for literal in plain {
+                    if let Some(text) = texts.iter().find(|t| t.contains(literal.trim())) {
+                        offences.push(format!(
+                            "{file}: holds {literal:?}, of the jar's text {text:?}"
+                        ));
+                    }
                 }
             }
             let codec = file.ends_with("spyc-jar/src/proto.rs");
@@ -546,6 +609,11 @@ mod checks {
             }
         }
         for file in BINDS_TEXT {
+            assert!(
+                reading.contains(file),
+                "the guard found no function reading a refusal in {file}: it checks no \
+                 literal there (found in: {reading:?})"
+            );
             assert!(
                 bound.contains_key(file),
                 "the guard found no refusal's text bound in {file}: it checks nothing there \
