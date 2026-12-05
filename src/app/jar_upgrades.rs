@@ -373,6 +373,34 @@ mod tests {
         assert!(!app.say_store_fallback(Some(&beside)), "said once");
     }
 
+    /// S14 of the upgrade analysis: a rejected or failed upgrade stops
+    /// upgrades for this session only, and a jar busy past its last pause is
+    /// left for the next start. Nothing of either is saved: the next spyc
+    /// asks every jar again.
+    #[test]
+    fn a_refused_upgrade_stops_this_session_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        let refused = Looked::Short(UpgradeAnswer::Refused("rejected".into()));
+        assert!(app.land_jar_upgrade("a".into(), "a", refused));
+        assert!(app.runtime.jar_upgrades.stopped.is_some(), "stopped");
+        for _ in 0..=BUSY_RETRY.len() {
+            let busy = Looked::Short(UpgradeAnswer::Busy("busy".into()));
+            app.land_jar_upgrade("b".into(), "b", busy);
+        }
+        let ups = &app.runtime.jar_upgrades;
+        assert!(
+            ups.settled.contains("b") && !ups.busy.contains_key("b"),
+            "left for the next start"
+        );
+        let next = App::test_app(dir.path().to_path_buf());
+        let ups = &next.runtime.jar_upgrades;
+        assert!(
+            ups.stopped.is_none() && ups.settled.is_empty(),
+            "the next spyc asks again"
+        );
+    }
+
     #[test]
     fn a_busy_jar_waits_out_its_pause_and_says_when() {
         let now = Instant::now();
