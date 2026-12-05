@@ -363,14 +363,6 @@ const KEPT: &[Kept] = &[
         "a CPU sample: the span is what is measured, and the jar's own CPU time doesn't grow with load",
     ),
     kept(
-        "tests/jar_process.rs",
-        "a_pane_that_does_not_linger_survives_a_handover",
-        Shape::SleepThenAssert,
-        "std::thread::sleep(Duration::from_millis(500));",
-        1,
-        "past the linger of 0 the scenario sets: a successor that arrives late is the case",
-    ),
-    kept(
         "tests/jar_process/ownership.rs",
         "a_jar_holding_its_program_for_a_first_owner_waits_idle_past_the_grace",
         Shape::SleepThenAssert,

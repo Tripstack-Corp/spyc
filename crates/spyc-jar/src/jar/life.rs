@@ -20,9 +20,8 @@ const END_GRACE: Duration = Duration::from_secs(2);
 /// How often the end looks for the program's exit.
 const END_POLL: Duration = Duration::from_millis(20);
 
-/// How long a jar with a finite linger waits for its first owner, or for the
-/// successor a release named: the spyc that spawned it connects within
-/// milliseconds, one taking it over within seconds.
+/// How long a jar with a finite linger waits for its first owner: the spyc
+/// that spawned it connects within milliseconds.
 const FIRST_OWNER_GRACE: Duration = Duration::from_secs(10);
 
 /// Decision M: end the jar, having started nothing, when no owner has come
