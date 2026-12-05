@@ -745,7 +745,24 @@ type Panicking = (
 /// `$0`, the socket `$1` and the token file `$2`. What the PTY showed, the
 /// shell (to wait on) and its keys.
 fn attached_panicking(jar: &Jar, point: &str, script: &str) -> Panicking {
-    let token_file = jar.dir.path().join("token");
+    attached_through(
+        &jar.socket,
+        jar.dir.path(),
+        script,
+        &[("SPYC_PANIC_AT", point)],
+    )
+}
+
+/// `spyc-jar attach` to `socket` on a PTY of the test's own, with `env` set,
+/// run through `sh -c script` with the binary as `$0`, the socket `$1` and a
+/// token file in `dir` as `$2`. What the PTY showed, the shell and its keys.
+fn attached_through(
+    socket: &std::path::Path,
+    dir: &std::path::Path,
+    script: &str,
+    env: &[(&str, &str)],
+) -> Panicking {
+    let token_file = dir.join("token");
     std::fs::write(&token_file, TOKEN).unwrap();
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -758,9 +775,11 @@ fn attached_panicking(jar: &Jar, point: &str, script: &str) -> Panicking {
     let keys = pair.master.take_writer().unwrap();
     let mut cmd = CommandBuilder::new("/bin/sh");
     cmd.args(["-c", script, env!("CARGO_BIN_EXE_spyc-jar")]);
-    cmd.arg(&jar.socket);
+    cmd.arg(socket);
     cmd.arg(&token_file);
-    cmd.env("SPYC_PANIC_AT", point);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
     let child = pair.slave.spawn_command(cmd).unwrap();
     drop(pair.slave);
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -843,4 +862,174 @@ fn an_attach_client_whose_output_relay_dies_ends_and_says_why() {
     let shown = String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
     assert!(shown.contains("the output relay stopped"), "{shown}");
     let _ = child.kill();
+}
+
+/// A kind no version-1 jar sends, in the range kept for kinds no release knows.
+const LATER_KIND: u8 = 250;
+
+/// A frame of [`LATER_KIND`], flagged critical, as a later jar would send it.
+fn later_critical_frame() -> Vec<u8> {
+    let payload = b"a later order";
+    let mut frame = u32::try_from(payload.len() + 2)
+        .unwrap()
+        .to_be_bytes()
+        .to_vec();
+    frame.extend([LATER_KIND, spyc_jar::proto::CRITICAL]);
+    frame.extend(payload);
+    frame
+}
+
+/// A later jar a test speaks for. Each owner's connection is handed to the
+/// test with its `hello` read and nothing sent; each lookup is welcomed and
+/// its `describe` answered with `lookup`'s pairs, or, for `None`, with
+/// [`later_critical_frame`].
+struct LaterJar {
+    dir: tempfile::TempDir,
+    socket: PathBuf,
+    owners: std::sync::mpsc::Receiver<std::os::unix::net::UnixStream>,
+}
+
+impl LaterJar {
+    fn start(lookup: Option<Vec<(String, String)>>) -> Self {
+        use spyc_jar::proto::{self, Msg, Role};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::Builder::new()
+            .prefix("jl")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("l.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (tx, owners) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else {
+                    return;
+                };
+                let Ok(Some(Msg::Hello { role, .. })) = proto::read_msg(&mut conn) else {
+                    continue;
+                };
+                if role == Role::Owner {
+                    if tx.send(conn).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                let _ = proto::write_msg(&mut conn, &later_welcome());
+                if !matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Describe))) {
+                    continue;
+                }
+                let _ = match &lookup {
+                    Some(fields) => proto::write_msg(
+                        &mut conn,
+                        &Msg::Description {
+                            fields: fields.clone(),
+                        },
+                    ),
+                    None => conn.write_all(&later_critical_frame()),
+                };
+            }
+        });
+        Self {
+            dir,
+            socket,
+            owners,
+        }
+    }
+
+    /// The next owner's connection.
+    fn next_owner(&self) -> std::os::unix::net::UnixStream {
+        let mut patience = patience::Patience::new("an owner's connection to the later jar");
+        loop {
+            patience.tick(String::new);
+            if let Ok(conn) = self.owners.recv_timeout(Duration::from_millis(100)) {
+                return conn;
+            }
+        }
+    }
+
+    /// `spyc-jar attach` to this jar, saying how it ended.
+    fn attach(&self) -> Panicking {
+        let script = r#""$0" attach "$1" "$2"; echo "CLIENT-ENDED:$?""#;
+        attached_through(&self.socket, self.dir.path(), script, &[])
+    }
+}
+
+fn later_welcome() -> spyc_jar::proto::Msg {
+    spyc_jar::proto::Msg::Welcome {
+        version: 1,
+        child_pid: 4242,
+        head: 0,
+        base: 0,
+        rows: 24,
+        cols: 80,
+    }
+}
+
+/// Wait for the attach client to end; what its terminal showed.
+fn ended(client: Panicking) -> String {
+    let (seen, mut child, mut keys) = client;
+    wait_for(&seen, "CLIENT-ENDED:", &mut keys, None);
+    let _ = child.kill();
+    let bytes = seen.lock().unwrap().clone();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// #1796: an attached client that meets a critical kind it doesn't know
+/// closes its connection, so its lease goes, says which kind it met, and
+/// doesn't attach again to meet it.
+#[test]
+fn an_attached_client_names_the_unknown_critical_kind_that_ended_it() {
+    let jar = LaterJar::start(Some(vec![("pid".into(), "4242".into())]));
+    let client = jar.attach();
+    let mut owner = jar.next_owner();
+    spyc_jar::proto::write_msg(&mut owner, &later_welcome()).unwrap();
+    owner.write_all(&later_critical_frame()).unwrap();
+    let shown = ended(client);
+    assert!(
+        shown.contains(&format!("kind {LATER_KIND}")),
+        "the client didn't say which kind ended it: {shown}"
+    );
+    assert!(
+        jar.owners.try_recv().is_err(),
+        "the client attached again after a kind it doesn't know"
+    );
+}
+
+/// #1796: a client attaching again after its jar dropped it for silence,
+/// whose new connection meets a critical kind it doesn't know before its
+/// `welcome`, says which kind it met.
+#[test]
+fn a_client_attaching_again_names_the_unknown_critical_kind_it_met() {
+    let jar = LaterJar::start(Some(vec![
+        ("pid".into(), "4242".into()),
+        ("owner_left".into(), "silent".into()),
+    ]));
+    let client = jar.attach();
+    let mut first = jar.next_owner();
+    spyc_jar::proto::write_msg(&mut first, &later_welcome()).unwrap();
+    drop(first);
+    let mut again = jar.next_owner();
+    again.write_all(&later_critical_frame()).unwrap();
+    let shown = ended(client);
+    assert!(
+        shown.contains(&format!("kind {LATER_KIND}")),
+        "the client didn't say which kind ended it: {shown}"
+    );
+}
+
+/// #1796: a client whose connection closed, asking its jar why, and meeting
+/// a critical kind it doesn't know in the answer, says which kind it met.
+#[test]
+fn a_client_asking_why_names_the_unknown_critical_kind_it_met() {
+    let jar = LaterJar::start(None);
+    let client = jar.attach();
+    let mut owner = jar.next_owner();
+    spyc_jar::proto::write_msg(&mut owner, &later_welcome()).unwrap();
+    drop(owner);
+    let shown = ended(client);
+    assert!(
+        shown.contains(&format!("kind {LATER_KIND}")),
+        "the client didn't say which kind ended it: {shown}"
+    );
 }
