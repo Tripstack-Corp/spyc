@@ -289,6 +289,30 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
             Err(e) => e,
         }
     };
+    // Review finding A3: a copy made for an upgrade that didn't happen goes;
+    // a store entry stays. A busy upgrade's copy is kept for the next
+    // request instead, decided under the claim: no other upgrade can keep
+    // its own over it meanwhile, and one kept already goes.
+    if let Some(r) = reusable
+        && copied.as_ref() != Some(&r)
+    {
+        gone.push(r);
+    }
+    if let Some(path) = copied {
+        if why == reason::UPGRADE_BUSY {
+            let kept = Kept {
+                named: binary.to_string(),
+                copy: path,
+            };
+            let replaced = KEPT
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .replace(kept);
+            gone.extend(replaced.map(|old| old.copy));
+        } else {
+            gone.push(path);
+        }
+    }
     drop(claim);
     reply.send(
         shared,
@@ -298,27 +322,10 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
         },
     );
     answered.store(true, Ordering::SeqCst);
-    // Review finding A3: a copy made for an upgrade that didn't happen goes;
-    // a store entry stays. A busy upgrade's copy is kept for the next
-    // request instead. Removed after the answer and the claim, which a file
+    // What goes is removed after the answer and the claim, which a file
     // system that hangs can then hold neither of (#1721). Such a removal
     // holds this thread alone, and the next request's copy, on the same
     // file system, lingers and keeps every later one busy.
-    if let Some(r) = reusable
-        && copied.as_ref() != Some(&r)
-    {
-        gone.push(r);
-    }
-    if let Some(path) = copied {
-        if why == reason::UPGRADE_BUSY {
-            *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept {
-                named: binary.to_string(),
-                copy: path,
-            });
-        } else {
-            gone.push(path);
-        }
-    }
     for path in gone {
         // A debug build's removal may be held here, as a hung file system
         // would hold it.
