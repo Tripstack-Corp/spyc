@@ -60,7 +60,7 @@ pub fn main() -> anyhow::Result<()> {
             crate::pty::child(&program)
         }
         Some("validate-handover") => crate::upgrade::validate_stdin(),
-        Some("resume-handover") => crate::upgrade::resume(),
+        Some("resume-handover") => crate::resume::resume(),
         Some("hold-handover") => crate::upgrade::hold_stdin(),
         Some("program-events") => program_events(),
         Some("build-info") => {
