@@ -312,26 +312,54 @@ pub fn touch(dir: &Path) {
 }
 
 /// Remove the entries of the store at `root` that no live jar in `sockets`
-/// reports, that aren't `ours`, that no running spyc holds, and that have
-/// gone `untouched` long; touch the ones a live jar reports. Nothing goes
-/// when a live jar won't say what it runs. The copies a jar with no store
-/// keeps beside its socket (`jar-bin`) are swept alike, a copy kept after
-/// a busy upgrade outliving its jar, when that folder is a private one.
-/// Returns the entries removed.
+/// reports, that aren't `ours`, that no running spyc holds, that no jar
+/// holds, and that have gone `untouched` long; touch the ones a live jar
+/// reports. Nothing goes when a live jar won't say what it runs. The copies
+/// an upgrade made in `jar-bin`, beside the pane jars' sockets and the
+/// sessions', are swept alike, when that folder is a private one: a copy a
+/// jar keeps after a busy upgrade is locked, and stays (the owner's ruling
+/// on refuter round 3's sweep). Returns the entries removed.
 pub fn sweep(root: &Path, sockets: &Path, ours: &Path, untouched: Duration) -> Vec<PathBuf> {
-    let Some(reported) = reported_builds(sockets) else {
-        return Vec::new();
-    };
+    let sessions = sockets
+        .parent()
+        .map(|base| super::place::sessions_dir(&[base.to_path_buf()]));
+    let jars: Vec<PathBuf> = std::iter::once(sockets.to_path_buf())
+        .chain(sessions)
+        .collect();
+    let mut reported = std::collections::HashSet::new();
+    for dir in jars.iter().filter(|d| d.symlink_metadata().is_ok()) {
+        let Some(builds) = reported_builds(dir) else {
+            return Vec::new();
+        };
+        reported.extend(builds);
+    }
     let mut removed = sweep_entries(root, &reported, ours, untouched);
-    let copies = sockets.join(spyc_jar::store::COPIES);
-    if spyc_jar::store::private_dir(&copies).is_ok() {
-        removed.extend(sweep_entries(&copies, &reported, ours, untouched));
+    for dir in &jars {
+        let copies = dir.join(spyc_jar::store::COPIES);
+        if spyc_jar::store::private_dir(&copies).is_ok() {
+            removed.extend(sweep_entries(&copies, &reported, ours, untouched));
+        }
     }
     removed
 }
 
+/// The entry `dir` locked alone, when no jar holds it: a jar holds the
+/// copy it keeps (`spyc_jar::store::CopyLock`). `None` when it is held,
+/// or can't be opened to tell.
+fn lock_alone(dir: &Path) -> Option<std::os::fd::OwnedFd> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock};
+    let fd = rustix::fs::open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    flock(&fd, FlockOperation::NonBlockingLockExclusive).ok()?;
+    Some(fd)
+}
+
 /// [`sweep`]'s part for one folder of entries, `root`: those `reported`
-/// are touched, and old ones nobody runs or holds go.
+/// are touched, and old ones nobody runs or holds, spyc or jar, go.
 fn sweep_entries(
     root: &Path,
     reported: &std::collections::HashSet<String>,
@@ -357,13 +385,18 @@ fn sweep_entries(
             .symlink_metadata()
             .and_then(|m| m.modified())
             .is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= untouched));
-        if old
-            && ours.parent() != Some(dir.as_path())
-            && !held_by_a_spyc(&dir)
-            && std::fs::remove_dir_all(&dir).is_ok()
-        {
+        if !old || ours.parent() == Some(dir.as_path()) || held_by_a_spyc(&dir) {
+            continue;
+        }
+        // Removed under the lock: no jar can take it meanwhile. Let go on
+        // every copy of the descriptor, as a probe's is.
+        let Some(lock) = lock_alone(&dir) else {
+            continue;
+        };
+        if std::fs::remove_dir_all(&dir).is_ok() {
             removed.push(dir);
         }
+        let _ = rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock);
     }
     removed
 }
