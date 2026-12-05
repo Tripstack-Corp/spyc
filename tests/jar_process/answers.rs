@@ -417,3 +417,129 @@ fn a_holder_that_doesnt_know_its_subcommand_fails_the_upgrade() {
     owner.send(&Msg::Ping { n: 8 }).expect("ping");
     recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 8 }));
 }
+
+/// A 64-bit ELF header for the machine this one isn't: AArch64, or x86-64 on
+/// an AArch64. Linux refuses it with `ENOEXEC`, as macOS does any ELF.
+fn elf_for_another_machine() -> Vec<u8> {
+    let machine: u16 = if cfg!(target_arch = "aarch64") {
+        62
+    } else {
+        183
+    };
+    let mut header = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0];
+    header.resize(16, 0);
+    header.extend(2u16.to_le_bytes());
+    header.extend(machine.to_le_bytes());
+    header.extend(1u32.to_le_bytes());
+    header.extend(0x40_0000u64.to_le_bytes());
+    header.extend(0u64.to_le_bytes());
+    header.extend(0u64.to_le_bytes());
+    header.extend(0u32.to_le_bytes());
+    for half in [64u16, 56, 0, 64, 0, 0] {
+        header.extend(half.to_le_bytes());
+    }
+    header
+}
+
+/// An upgrade to a program for another machine's kernel is rejected (6),
+/// never busy (5): asking again can't help, on a host of another arch as on
+/// this one. Where the platform hands a file it can't run to `/bin/sh`, the
+/// shell's failure is a non-zero exit, rejected too.
+#[test]
+fn an_upgrade_to_a_program_for_another_machine_is_rejected() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let foreign = jar.dir.path().join("jar-elf-foreign");
+    std::fs::write(&foreign, elf_for_another_machine()).expect("write the binary");
+    std::fs::set_permissions(&foreign, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let answer = upgrade_to(&mut owner, &foreign);
+    assert_eq!(
+        reason_of(&answer),
+        Ok(reason::UPGRADE_REJECTED),
+        "a program for another machine is rejected: {answer:?}"
+    );
+}
+
+/// A file that is no program at all, text without a `#!` line or nothing but
+/// zeros, is rejected (6), never busy (5), whatever its mode: the jar's copy
+/// of it can't run, or runs as a shell script that fails or proves nothing.
+#[test]
+fn an_upgrade_to_a_file_that_is_no_program_is_rejected() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let cases: [(&str, Vec<u8>, u32); 2] = [
+        ("jar-text", b"this is not a program\n".to_vec(), 0o644),
+        ("jar-zeros", vec![0; 4096], 0o755),
+    ];
+    for (name, bytes, mode) in cases {
+        let path = jar.dir.path().join(name);
+        std::fs::write(&path, bytes).expect("write the file");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        let answer = upgrade_to(&mut owner, &path);
+        assert_eq!(
+            reason_of(&answer),
+            Ok(reason::UPGRADE_REJECTED),
+            "{name}, mode {mode:o}, is no program: {answer:?}"
+        );
+    }
+}
+
+/// A store entry the jar would run as it is, without its execute bits: its
+/// start is refused with `EACCES`, the binary's fault (6), never the
+/// machine's (5). The jar runs from a store of its own, as spyc starts it
+/// (decision L), so the entry isn't copied.
+#[test]
+fn an_upgrade_to_a_store_entry_without_its_execute_bits_is_rejected() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = tempfile::tempdir().expect("tempdir");
+    let store = place.path().join("store");
+    let entry = |name: &str| store.join(name).join(spyc_jar::store::ENTRY_FILE);
+    let running = entry("running");
+    let prelude = format!(
+        "mkdir -p '{dir}' && cp \"$0\" '{running}' && : > '{marker}' && chmod 700 '{store}' && exec '{running}' \"$@\"",
+        dir = store.join("running").display(),
+        running = running.display(),
+        marker = store.join(spyc_jar::store::MARKER).display(),
+        store = store.display(),
+    );
+    let mut jar = Jar::start_after(&prelude, &sh("cat"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let target = entry("unexecutable");
+    std::fs::create_dir_all(target.parent().expect("an entry")).expect("the entry");
+    std::fs::copy(env!("CARGO_BIN_EXE_spyc-jar"), &target).expect("copy the jar");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let build = described(&jar, "build");
+    assert_eq!(build, "running", "premise: the jar runs from its store");
+    let answer = upgrade_to(&mut owner, &target);
+    assert_eq!(
+        reason_of(&answer),
+        Ok(reason::UPGRADE_REJECTED),
+        "a store entry without its execute bits is rejected: {answer:?}"
+    );
+}
+
+/// A jar's binary outside the store, without its execute bits, is copied
+/// into a `0555` copy of the jar's own (decision L), so the bits it lacked
+/// decide nothing: whatever the answer, it is never busy (5), which spyc
+/// would ask again for.
+#[test]
+fn an_upgrade_to_a_jar_without_its_execute_bits_is_never_busy() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let unexecutable = jar.dir.path().join("jar-unexecutable");
+    std::fs::copy(env!("CARGO_BIN_EXE_spyc-jar"), &unexecutable).expect("copy the jar");
+    std::fs::set_permissions(&unexecutable, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let answer = upgrade_to(&mut owner, &unexecutable);
+    assert!(
+        matches!(answer, Msg::Upgraded { .. })
+            || reason_of(&answer) == Ok(reason::UPGRADE_REJECTED),
+        "upgraded or rejected, never busy: {answer:?}"
+    );
+}
