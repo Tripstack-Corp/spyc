@@ -178,16 +178,19 @@ tag RELEASEs directly off `main` until a second major needs `stable/`.
       and that `HEAD` is `origin/main`, then tags. Push the tag →
       `release.yml` publishes the RELEASE.
    Then open a follow-up PR setting `main` to the next `-CURRENT`.
-   The release's `spyc-jar` is from then on a test fixture, kept where the
-   release keeps it: in its tarballs on the GitHub release, which nothing
-   prunes or changes (RC retention, below, deletes only rcs). CI's `test`
-   job runs `make test-jar-compat`: `scripts/jar_fixtures.py` lists every
-   stable release from 3.0.0 on, fetches each one's `spyc-jar` for the
-   runner's platform into `<build dir>/jar-fixtures/<tag>/`, and runs
-   `tests/jar_compat.rs` with `SPYC_JAR_OLD_BIN` naming it, failing on a
-   release it can't fetch. 3.0.0's jar is the first. After tagging, check
-   that the next CI run's "Released jars" step names the new tag, and run
-   `make test-jar-compat` once on the Mac, since CI drives the Linux jar.
+   The release's `spyc` and `spyc-jar` are from then on test fixtures, an
+   rc's as much as a release's, kept where the release keeps them: in its
+   tarballs on the GitHub release, which nothing prunes or changes (RC
+   retention, below, deletes only rcs from before 3.0). CI runs
+   `make test-jar-compat` on Linux (`ci.yml`'s `test` job, the static musl
+   build) and on macOS (`jar-compat.yml`): `scripts/jar_fixtures.py` lists
+   every release and rc from 3.0.0-rc.1 on, fetches each one's binaries for
+   the runner's platform into `<build dir>/jar-fixtures/<tag>/`, and runs
+   `tests/jar_compat.rs` with `SPYC_OLD_BIN` and `SPYC_JAR_OLD_BIN` naming
+   them, failing on a release it can't fetch or a release tag with no
+   release that `release.yml` isn't still publishing. 3.0.0-rc.1's are the
+   first. `jar-compat.yml` runs once `release.yml` has published; after
+   tagging, check that its run and the next `ci.yml` run name the new tag.
 5. **Patch:** same two steps with `VERSION=N.M.(P+1)`. (Stage 2: cherry-pick
    onto `releng/N.M` first.)
 
@@ -199,10 +202,11 @@ installs. Four things follow, each written into the steps above or §5a:
   part (step 2).
 - `spyc-jar` carries spyc's version and publishes with every tag, its first
   publish by hand at `v3.0.0-rc.1` (§5a).
-- Every stable release's `spyc-jar` from 3.0.0 on is a fixture CI drives with
-  each later build (step 4).
-- CI runs the jar tests on Linux only; before a tag, `make check-ci` on the
-  Apple silicon Mac at the tagged commit is the macOS run.
+- Every release's and rc's `spyc` and `spyc-jar` from 3.0.0-rc.1 on are
+  fixtures CI drives beside each later build (step 4).
+- CI runs the jar tests on Linux, and on macOS only `jar_compat`
+  (`jar-compat.yml`); before a tag, `make check-ci` on the Apple silicon Mac
+  at the tagged commit is the macOS run of the rest.
 
 **Stage 2 (parallel majors):** add a freeze on a `releng/N.M` branch forked
 from `stable/N`, run `-beta.X` → `-rc.X` → `vN.M.0` on that branch, and keep
@@ -211,11 +215,12 @@ from `stable/N`, run `-beta.X` → `-rc.X` → `vN.M.0` on that branch, and keep
 Each tag matching `v*` triggers `release.yml` (§8); `-beta`/`-rc` tags are
 auto-marked pre-release by pattern.
 
-**RC retention:** `release.yml` keeps only the **3 most recent `-rc` pre-releases**,
-deleting older ones (release + git tag + assets) on every publish. Only `-rc`
-pre-releases are pruned — stable `vN.M.P` releases are never touched. Older RCs are
-throwaway soak builds (~38 MB of assets each); the changelog and stable tags are the
-durable record.
+**RC retention:** `release.yml` keeps every rc from **3.0.0-rc.1** on: each one's
+`spyc` and `spyc-jar` are test fixtures (step 4), and a fixture whose release is gone
+fails CI. Of the rcs before 3.0 it keeps the **3 most recent**, deleting older ones
+(release + git tag + assets) on every publish. Only `-rc` pre-releases are pruned —
+stable `vN.M.P` releases are never touched. The rcs before 3.0 are throwaway soak
+builds (~38 MB of assets each); the changelog and stable tags are the durable record.
 
 **RC retention in apt** mirrors it, but on a different rule, because a published
 deb is an *installable artifact* rather than a download. `apt.yml` runs
