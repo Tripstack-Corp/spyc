@@ -1323,6 +1323,117 @@ mod tests {
         });
     }
 
+    /// #1742, the refuter's third round: a `^d` that takes another name, its
+    /// own another session's too, and stays keeps each line once, and where
+    /// a session goes by its name: the name it tried had a log of what this
+    /// session holds while the try lasted, gone once it is no session's;
+    /// what was noted meanwhile is in the log of the name it goes by again,
+    /// beside what the other session wrote there.
+    #[test]
+    fn a_detach_that_renames_and_stays_keeps_each_line_once_where_it_belongs() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
+            app.start_event_log();
+            let events = crate::state::state_root().unwrap().join("events");
+            let log = |name: &str| {
+                std::fs::read_to_string(events.join(format!("{name}.log"))).unwrap_or_default()
+            };
+            app.state.session_name = Some("SHARED".into());
+            app.state.note_event("this session's first line");
+            app.flush_events();
+            let other = log("SHARED")
+                .lines()
+                .find(|l| l.contains("this session's first line"))
+                .expect("the first line written")
+                .replace("this session's first line", "the other session's line");
+            crate::state::event_log::append(&events, &events.join("SHARED.log"), &[other]).unwrap();
+            app.runtime.handover_starting = true;
+            refused_at(&app, "SHARED");
+            app.apply_handover_starts();
+            let tried = app.state.session_name.clone().unwrap_or_default();
+            app.flush_events();
+            assert!(
+                log(&tried).contains("this session's first line"),
+                "the spyc in {tried}'s jar would read none of this session's lines: {:?}",
+                log(&tried)
+            );
+            let mut patience = crate::patience::Patience::new("the start to land");
+            while !app.apply_handover_starts() {
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            app.flush_events();
+            app.apply_earlier_events();
+            assert_eq!(app.state.session_name.as_deref(), Some("SHARED"));
+            let held = |what: &str| {
+                app.state
+                    .events
+                    .iter()
+                    .filter(|e| e.text.contains(what))
+                    .count()
+            };
+            for what in [
+                "this session's first line",
+                &format!("goes by {tried}"),
+                "can't detach",
+            ] {
+                assert_eq!(held(what), 1, "{what:?} held {} times", held(what));
+            }
+            assert_eq!(
+                held("the other session's line"),
+                0,
+                "another session's line held"
+            );
+            let shared = log("SHARED");
+            for what in [
+                "the other session's line",
+                &format!("goes by {tried}"),
+                &format!("starting {tried}'s own jar"),
+                "can't detach",
+            ] {
+                assert!(
+                    shared.contains(what),
+                    "{what:?} isn't in SHARED.log: {shared:?}"
+                );
+            }
+            assert_eq!(
+                shared.matches("this session's first line").count(),
+                1,
+                "{shared:?}"
+            );
+            assert!(
+                !events.join(format!("{tried}.log")).exists(),
+                "a log for {tried}, which no session goes by: {:?}",
+                log(&tried)
+            );
+        });
+    }
+
+    /// `:name` with the name the session goes by already is no rename, and
+    /// isn't refused for a saved session going by it too.
+    #[test]
+    fn a_name_the_session_goes_by_is_no_rename_to_refuse() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(tmp.path().join("sessions"));
+            app.state.session_name = Some("SAME_NAME".into());
+            let mut older = app.build_manifest();
+            older.id += 1;
+            older.pid = None;
+            crate::state::sessions::save_session(&older).unwrap();
+            app.name_session("SAME_NAME".into());
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                !flash.contains("saved session"),
+                "the name it goes by refused: {flash}"
+            );
+            assert_eq!(app.state.session_name.as_deref(), Some("SAME_NAME"));
+        });
+    }
+
     /// #1743's done-when: `:name` refuses a name a saved session no spyc
     /// runs goes by, which `spyc -r` restores under it, and says so.
     #[test]
