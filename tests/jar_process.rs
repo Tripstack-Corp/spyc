@@ -81,9 +81,24 @@ impl Jar {
 
     /// [`Jar::start`], started by a shell that first runs `prelude`, as
     /// `trap '' TTOU` makes the jar's starter ignore `SIGTTOU`, as spyc does.
-    #[cfg(target_os = "linux")]
     fn start_after(prelude: &str, argv: &[&str]) -> Self {
         Self::spawn(Some(prelude.to_string()), &[], None, &[], argv)
+    }
+
+    /// [`Jar::start_after`], started from this thread with `blocked`
+    /// blocked, so the jar inherits them blocked; the thread's mask is put
+    /// back after.
+    fn start_blocking(blocked: &[nix::sys::signal::Signal], prelude: &str, argv: &[&str]) -> Self {
+        use nix::sys::signal::{SigSet, SigmaskHow, pthread_sigmask};
+        let mut set = SigSet::empty();
+        for signal in blocked {
+            set.add(*signal);
+        }
+        let mut was = SigSet::empty();
+        pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&set), Some(&mut was)).expect("block");
+        let jar = Self::start_after(prelude, argv);
+        pthread_sigmask(SigmaskHow::SIG_SETMASK, Some(&was), None).expect("unblock");
+        jar
     }
 
     /// [`Jar::start`], its exit kept until an owner collects it, as a `!`

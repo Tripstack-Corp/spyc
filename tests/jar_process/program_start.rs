@@ -2,6 +2,7 @@
 //! of its starter would, and the jar holding no directory of its starter's.
 
 use super::*;
+use nix::sys::signal::Signal;
 
 /// The directory process `pid` works in, as the system says.
 fn cwd_of(pid: u32) -> PathBuf {
@@ -82,6 +83,143 @@ fn a_jarred_program_ignores_what_a_plain_child_ignores() {
         plain,
         "the program's SIGTTOU isn't a plain child's (ignored: left)"
     );
+}
+
+/// The signals process `pid` ignores and blocks, as `/proc/<pid>/status`
+/// gives them.
+#[cfg(target_os = "linux")]
+fn masks_of(pid: u32) -> (u64, u64) {
+    let text =
+        std::fs::read_to_string(format!("/proc/{pid}/status")).expect("the program's status");
+    let mask = |field: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(field))
+            .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+            .unwrap_or_else(|| panic!("no {field} in {text:?}"))
+    };
+    (mask("SigIgn:"), mask("SigBlk:"))
+}
+
+/// The signals a program ignores and blocks, as `masks_of` reads them,
+/// once it has taken its helper's place in a jar whose starter blocked
+/// `blocked` and ran `prelude`.
+#[cfg(target_os = "linux")]
+fn program_masks(blocked: &[Signal], prelude: &str) -> (u64, u64) {
+    let mut jar = Jar::start_blocking(blocked, prelude, &["sleep", "100"]);
+    let (_owner, welcome) = jar.welcome(Role::Owner);
+    let Msg::Welcome { child_pid, .. } = welcome else {
+        panic!("no welcome: {welcome:?}")
+    };
+    eventually("the program in its helper's place", || {
+        std::fs::read_to_string(format!("/proc/{child_pid}/comm"))
+            .is_ok_and(|c| c.trim() == "sleep")
+    });
+    masks_of(child_pid)
+}
+
+/// Issue #1696: a program in a jar whose starter ignores `SIGHUP` and
+/// `SIGTTOU` (spyc ignores `SIGTTOU`, and a spyc under `nohup` passes
+/// `SIGHUP` on) starts with every signal at its default and none blocked.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_jarred_program_starts_with_every_signal_at_its_default() {
+    let (ignored, blocked) = program_masks(&[], "trap '' HUP TTOU");
+    assert_eq!(
+        (ignored, blocked),
+        (0, 0),
+        "the program ignores {ignored:#x} and blocks {blocked:#x}"
+    );
+}
+
+/// Issue #1696, parity with a tab without a jar, whose portable-pty start
+/// resets `SIGHUP`, `SIGINT`, `SIGQUIT` and `SIGTERM` and empties the
+/// signal mask: a jarred program has those four at their defaults and
+/// blocks nothing, though the jar's starter ignored and blocked them.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_jarred_program_has_what_a_jarless_start_resets_at_its_default() {
+    let (ignored, blocked) = program_masks(
+        &[
+            Signal::SIGHUP,
+            Signal::SIGINT,
+            Signal::SIGQUIT,
+            Signal::SIGTERM,
+        ],
+        "trap '' HUP INT QUIT TERM",
+    );
+    // Bit n - 1 is signal n: SIGHUP 1, SIGINT 2, SIGQUIT 3, SIGTERM 15.
+    let reset = 0b111 | 1 << 14;
+    assert_eq!(
+        (ignored & reset, blocked),
+        (0, 0),
+        "the program ignores {:#x} of those a jarless start resets, and blocks {blocked:#x}",
+        ignored & reset
+    );
+}
+
+/// Issue #1696: a hangup ends a program whose jar's starter ignored and
+/// blocked `SIGHUP`, so closing its tab or discarding its jar doesn't wait
+/// out the `SIGKILL` grace. The owner sends the hangup and then a
+/// terminate, so a program that ignored or blocked the hangup ends on the
+/// terminate instead.
+#[test]
+fn a_hangup_ends_a_program_whose_jars_starter_ignored_it() {
+    use spyc_jar::proto::JarSignal;
+    let mut jar = Jar::start_blocking(
+        &[Signal::SIGHUP],
+        "trap '' HUP TTOU",
+        &sh("echo ready; exec sleep 100"),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("ready"));
+    for signal in [JarSignal::Hangup, JarSignal::Terminate] {
+        owner
+            .send(&Msg::Signal {
+                signal: signal as i32,
+            })
+            .expect("a signal");
+    }
+    let seen = read_until(&mut owner, true, |s| {
+        s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
+    });
+    let exited = seen.frames.iter().find(|f| matches!(f, Msg::Exited { .. }));
+    assert!(
+        matches!(
+            exited,
+            Some(Msg::Exited {
+                code: 1,
+                signaled: true
+            })
+        ),
+        "the program didn't end on the hangup: {exited:?}"
+    );
+}
+
+/// Issue #1696's refuter: a program named by a path to a script with no `#!`
+/// line runs through `/bin/sh`, as `execvp` runs it on macOS and glibc.
+/// musl's `execvp` runs no shell for it, so neither does a jar built on
+/// musl. The script is written by a shell of its own, so no child this test
+/// process forks meanwhile holds it open for writing when the jar runs it.
+#[cfg(not(target_env = "musl"))]
+#[test]
+fn a_script_with_no_interpreter_line_runs_through_the_shell() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = dir.path().join("no-interpreter-line");
+    let made = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf 'echo no-interpreter-line-ran\\nexec sleep 100\\n' > \"$1\" && chmod +x \"$1\"",
+            "sh",
+        ])
+        .arg(&script)
+        .status()
+        .expect("write the script");
+    assert!(made.success(), "the script wasn't written");
+    let mut jar = Jar::start(&[], &[script.to_str().expect("a UTF-8 path")]);
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("no-interpreter-line-ran"));
 }
 
 /// Review finding B6, as its refuter found it: a jar starts while the

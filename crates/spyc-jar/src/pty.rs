@@ -9,7 +9,6 @@
 use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 use anyhow::Context;
@@ -72,16 +71,116 @@ pub(crate) fn start(cfg: &Config, slave: File) -> anyhow::Result<u32> {
     Ok(child.id())
 }
 
-/// Give the program `SIGTTOU` at its default, as a plain child of a shell
-/// has it (review finding B6): spyc ignores it, and an ignored signal stays
-/// ignored across `exec`, so a jarred shell's `stty tostop` did nothing.
-/// A signal with a handler is reset to its default by `exec`, and
-/// signal-hook sets one without `unsafe`.
-// SPYC-TRAP(jar-program-ttou-default): the program's SIGTTOU is a plain
-// child's; the jar's starter, spyc, ignores it.
-fn default_ttou() {
-    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let _ = signal_hook::flag::register(signal_hook::consts::SIGTTOU, flag);
+/// Run `program` in this process's place with every signal at its default
+/// and none blocked (review finding B6, issue #1696): what it returns is why
+/// it couldn't. An ignored signal stays ignored across `exec`, as does the
+/// signal mask, and the jar's starter passes on both: spyc ignores `SIGTTOU`,
+/// so a jarred shell's `stty tostop` did nothing, and a `nohup` spyc
+/// ignores `SIGHUP`, so closing a tab couldn't hang its program up. macOS's
+/// `posix_spawn` sets both in an `exec` of its own (`POSIX_SPAWN_SETEXEC`),
+/// and runs a file `exec` refuses (`ENOEXEC`, a script with no `#!` line)
+/// through `/bin/sh`, as the `execvp` before it did.
+// SPYC-TRAP(jar-program-ttou-default): the program's signals are a plain
+// child's, every one at its default and the mask empty; the jar's starter,
+// spyc, ignores SIGTTOU, and may ignore SIGHUP or block signals. Linux can't
+// reset what signal-hook refuses (SIGILL, SIGFPE, SIGSEGV) or the C
+// library's own signals (32 and 33 under glibc, 32 to 34 under musl);
+// SIGKILL and SIGSTOP can't be ignored. Without a jar, portable-pty resets
+// SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGCHLD and SIGALRM and empties the mask,
+// so a jarless program inherits spyc's ignored SIGTTOU, and any other signal
+// spyc inherited ignored.
+#[cfg(target_os = "macos")]
+fn exec_at_defaults(program: &str, args: &[String]) -> std::io::Error {
+    let args = args.iter().map(String::as_str);
+    let words: Vec<&str> = std::iter::once(program).chain(args.clone()).collect();
+    let tried = match spawn_exec(program, &words) {
+        Err(nix::errno::Errno::ENOEXEC) if program.contains('/') => {
+            let words: Vec<&str> = ["sh", program].into_iter().chain(args).collect();
+            spawn_exec("/bin/sh", &words)
+        }
+        tried => tried,
+    };
+    match tried {
+        Err(errno) => errno.into(),
+        Ok(_) => std::io::Error::other("posix_spawn started a child, not an exec"),
+    }
+}
+
+/// `posix_spawn` `program` with `words` as its arguments, in this process's
+/// place, every signal at its default and the mask empty; `posix_spawnp` for
+/// a name with no `/`, which looks along `PATH`.
+#[cfg(target_os = "macos")]
+fn spawn_exec(program: &str, words: &[&str]) -> nix::Result<nix::unistd::Pid> {
+    use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags};
+    use nix::sys::signal::{SigSet, Signal};
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let c_string = |s: &[u8]| CString::new(s).map_err(|_| nix::errno::Errno::EINVAL);
+    let mut defaults = SigSet::all();
+    defaults.remove(Signal::SIGKILL);
+    defaults.remove(Signal::SIGSTOP);
+    let mut attr = PosixSpawnAttr::init()?;
+    attr.set_sigdefault(&defaults)?;
+    attr.set_sigmask(&SigSet::empty())?;
+    attr.set_flags(
+        PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF
+            | PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK
+            | PosixSpawnFlags::from_bits_retain(nix::libc::POSIX_SPAWN_SETEXEC),
+    )?;
+    let path = c_string(program.as_bytes())?;
+    let argv = words
+        .iter()
+        .map(|w| c_string(w.as_bytes()))
+        .collect::<nix::Result<Vec<_>>>()?;
+    let envp = std::env::vars_os()
+        .map(|(k, v)| c_string(&[k.as_bytes(), b"=", v.as_bytes()].concat()))
+        .collect::<nix::Result<Vec<_>>>()?;
+    let actions = PosixSpawnFileActions::init()?;
+    if program.contains('/') {
+        nix::spawn::posix_spawn(path.as_c_str(), &actions, &attr, &argv, &envp)
+    } else {
+        nix::spawn::posix_spawnp(&path, &actions, &attr, &argv, &envp)
+    }
+}
+
+/// [`exec_at_defaults`] elsewhere: a signal with a handler is reset to its
+/// default by `exec`, so each one ignored gets a handler, which signal-hook
+/// sets without `unsafe`; then the mask is emptied, which std's `exec`
+/// leaves as it was. signal-hook refuses `SIGILL`, `SIGFPE` and `SIGSEGV`,
+/// which Linux delivers at their defaults to a fault however they are set,
+/// and the C library refuses its own (32 and 33 under glibc, 32 to 34 under
+/// musl), so those stay as the jar's starter left them.
+#[cfg(not(target_os = "macos"))]
+fn exec_at_defaults(program: &str, args: &[String]) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    for signal in ignored() {
+        if !signal_hook::consts::FORBIDDEN.contains(&signal) {
+            let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let _ = signal_hook::flag::register(signal, flag);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::signal::{SigSet, SigmaskHow, pthread_sigmask};
+        if let Err(errno) = pthread_sigmask(SigmaskHow::SIG_SETMASK, Some(&SigSet::empty()), None) {
+            return errno.into();
+        }
+    }
+    Command::new(program).args(args).exec()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ignored() -> Vec<i32> {
+    let mask = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix("SigIgn:"))
+                .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+        })
+        .unwrap_or(u64::MAX);
+    (1..=64).filter(|n| mask & (1 << (n - 1)) != 0).collect()
 }
 
 /// How long a program's start may take before its tab is told it hasn't
@@ -132,7 +231,6 @@ pub fn child(argv: &[String]) -> anyhow::Result<()> {
     crate::pause::at("program-start");
     rustix::process::setsid().context("pty-child: setsid")?;
     rustix::process::ioctl_tiocsctty(std::io::stdin()).context("pty-child: TIOCSCTTY")?;
-    default_ttou();
-    let err = Command::new(program).args(&argv[1..]).exec();
+    let err = exec_at_defaults(program, &argv[1..]);
     Err(anyhow::anyhow!("{program}: {err}"))
 }

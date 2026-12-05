@@ -11,7 +11,8 @@
 //! as it makes it.
 //!
 //! Like std, the child keeps this process's signal mask and gets `SIGPIPE`
-//! at its default. No working directory can be set here (nix has no
+//! at its default; `pty-child` empties the program's mask before it runs it.
+//! No working directory can be set here (nix has no
 //! `addchdir`): a jar is told its program's in its start, and the jar starts
 //! the program with std's `Command`, which can.
 
