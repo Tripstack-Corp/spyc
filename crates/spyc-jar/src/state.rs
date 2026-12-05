@@ -315,6 +315,26 @@ mod tests {
         assert!(pair_fits(&[], "k", &big[1..]).is_ok());
     }
 
+    /// Round 4: a jar already past a bound (pairs an older jar kept, carried
+    /// across an upgrade) still lets the owner change a pair, so long as the
+    /// change adds nothing to the measure past its bound.
+    #[test]
+    #[ignore = "red until round 4: a jar past 256 pairs refuses every change"]
+    fn a_change_that_adds_nothing_goes_through_past_a_bound() {
+        use super::{MAX_PAIR_BYTES, MAX_PAIRS, pair_fits};
+        let many: Vec<(String, String)> = (0..MAX_PAIRS + 10)
+            .map(|i| (format!("k{i}"), "v".to_string()))
+            .collect();
+        assert!(pair_fits(&many, "k0", "w").is_ok(), "a changed pair adds no pair");
+        assert!(pair_fits(&many, "new", "v").is_err(), "a new pair adds one");
+        let big: Vec<(String, String)> = vec![
+            ("a".into(), "x".repeat(MAX_PAIR_BYTES)),
+            ("b".into(), "vv".into()),
+        ];
+        assert!(pair_fits(&big, "b", "v").is_ok(), "a smaller value adds no bytes");
+        assert!(pair_fits(&big, "b", "vvv").is_err(), "a larger one adds bytes");
+    }
+
     /// S5: 32 MiB of snapshots at most, of any formats, one of a format
     /// the jar has replaceable.
     #[test]
