@@ -13,11 +13,10 @@ use std::path::Path;
 /// crates/spyc-jar/src`. SPYC-TRAP `jar-signal-before-group`.
 #[test]
 fn every_signal_for_the_programs_group_reaches_its_first_instant() {
-    const ALLOWED: [(&str, &str); 4] = [
+    const ALLOWED: [(&str, &str); 3] = [
         ("jar/life.rs", "signal_group"),
         ("held.rs", "end"),
         ("upgrade.rs", "end_group"),
-        ("validation.rs", "validate"),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     let mut sends = Vec::new();
@@ -62,7 +61,7 @@ fn every_signal_for_the_programs_group_reaches_its_first_instant() {
         }
     }
     assert!(
-        sends.len() >= 5,
+        sends.len() >= 4,
         "premise: the scan finds the jar's group signals ({sends:?})"
     );
     let stray: Vec<_> = sends
@@ -179,11 +178,12 @@ fn a_new_image_holds_what_crossed_whatever_fails() {
 /// notified in between wakes nobody (a `replay` once waited out the writer's
 /// tick so). Found by `grep -rn notify_ crates/spyc-jar/src`. The two other
 /// condition variables are notified only after a change made under their
-/// own lock: the start's gate (`Gate::settle`) and the held mode's
-/// `childless` (`held.rs`'s `reap`).
+/// own lock: the start's gate (`Gate::settle`), the held mode's
+/// `childless` (`held.rs`'s `reap`) and a bounded step's slot
+/// (`threads::within`).
 #[test]
 fn every_wake_in_the_jar_takes_its_waiters_lock() {
-    const ALLOWED: [(&str, &str); 7] = [
+    const ALLOWED: [(&str, &str); 8] = [
         ("jar/mod.rs", "wake"),
         ("jar/mod.rs", "wake_held"),
         ("jar/mod.rs", "wake_parked"),
@@ -191,6 +191,7 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
         ("jar/mod.rs", "wake_inbox"),
         ("jar/mod.rs", "settle"),
         ("held.rs", "reap"),
+        ("threads.rs", "within"),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     let mut notifies = Vec::new();
