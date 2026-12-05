@@ -766,6 +766,36 @@ mod tests {
         ));
     }
 
+    /// Kinds 240 to 254 are never given to a released kind: tests, and the
+    /// jar built to differ, use them for kinds no release knows. So a shipped
+    /// build sends and decodes none of them, and the differ build's note is
+    /// one of them.
+    #[test]
+    fn kinds_240_to_254_are_kept_for_kinds_no_release_knows() {
+        const NO_RELEASE: std::ops::RangeInclusive<u8> = 240..=254;
+        for msg in every_kind() {
+            let kind = encode(&msg)[4];
+            assert!(
+                !NO_RELEASE.contains(&kind),
+                "{msg:?} is sent as kind {kind}"
+            );
+        }
+        for kind in NO_RELEASE {
+            if cfg!(feature = "differ") && kind == DIFFER {
+                continue;
+            }
+            let decoded = decode(kind, CRITICAL, &[]);
+            assert!(
+                matches!(decoded, Err(ReadError::UnknownCritical(k)) if k == kind),
+                "a shipped build knows kind {kind}: {decoded:?}"
+            );
+        }
+        assert!(
+            NO_RELEASE.contains(&DIFFER),
+            "the jar built to differ sends its note as kind {DIFFER}, which a release may take"
+        );
+    }
+
     #[test]
     fn an_oversized_or_short_frame_is_refused_before_reading_it() {
         let huge = u32::try_from(MAX_FRAME + 1).unwrap().to_be_bytes();
