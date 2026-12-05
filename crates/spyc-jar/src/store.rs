@@ -56,7 +56,12 @@ pub struct CopyLock {
 
 impl CopyLock {
     /// Lock the entry directory `entry`, never through a link.
-    fn take(entry: &Path) -> anyhow::Result<Self> {
+    ///
+    /// `None` where the file system refuses a directory's lock, which fails
+    /// the sweep's lock too, so the sweep leaves the copy alone. Any other
+    /// failure is an error: a copy kept unlocked on a file system that
+    /// takes locks would be swept by its age alone.
+    fn take(entry: &Path) -> anyhow::Result<Option<Self>> {
         use rustix::fs::{FlockOperation, Mode, OFlags};
         let fd = rustix::fs::open(
             entry,
@@ -64,10 +69,22 @@ impl CopyLock {
             Mode::empty(),
         )
         .with_context(|| format!("open {}", entry.display()))?;
-        rustix::fs::flock(&fd, FlockOperation::LockShared)
-            .with_context(|| format!("lock {}", entry.display()))?;
-        Ok(Self { _held: fd })
+        loop {
+            match rustix::fs::flock(&fd, FlockOperation::LockShared) {
+                Ok(()) => return Ok(Some(Self { _held: fd })),
+                Err(rustix::io::Errno::INTR) => {}
+                Err(e) if locks_refused(e) => return Ok(None),
+                Err(e) => return Err(e).with_context(|| format!("lock {}", entry.display())),
+            }
+        }
     }
+}
+
+/// Whether `e` is a file system refusing a directory's lock: `ENOLCK`, or
+/// `EOPNOTSUPP` (Linux), or `ENOTSUP` (macOS, where the two differ).
+fn locks_refused(e: rustix::io::Errno) -> bool {
+    use rustix::io::Errno;
+    e == Errno::NOLCK || e == Errno::OPNOTSUPP || e == Errno::NOTSUP
 }
 
 /// Copies an upgrade made or took and hasn't kept, and the locks it holds.
@@ -370,9 +387,7 @@ fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<(PathBuf, Option<CopyLo
         .create(&making)
         .with_context(|| format!("create {}", making.display()))?;
     let made = (|| -> anyhow::Result<Option<CopyLock>> {
-        // Best effort: a file system that refuses a directory's lock fails
-        // the sweep's lock too, which then leaves the copy alone.
-        let lock = CopyLock::take(&making).ok();
+        let lock = CopyLock::take(&making)?;
         let tmp = making.join(".spyc-jar.partial");
         let mut to = std::fs::OpenOptions::new()
             .write(true)
@@ -446,6 +461,32 @@ mod tests {
     fn binary(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"#!/bin/sh\n").unwrap();
+    }
+
+    /// Refuter round 4: only a file system's refusal of directory locks lets
+    /// a copy go unlocked. Any other failure fails the copy, which unlocked
+    /// would go by its age alone.
+    #[test]
+    fn a_copy_goes_unlocked_only_where_its_file_system_refuses_locks() {
+        use rustix::io::Errno;
+        for e in [Errno::NOLCK, Errno::OPNOTSUPP, Errno::NOTSUP] {
+            assert!(locks_refused(e), "{e:?} is a refusal");
+        }
+        for e in [
+            Errno::MFILE,
+            Errno::NFILE,
+            Errno::NOMEM,
+            Errno::BADF,
+            Errno::IO,
+        ] {
+            assert!(!locks_refused(e), "{e:?} fails the copy");
+        }
+        let tmp = Tmp::new("unlockable");
+        assert!(
+            CopyLock::take(&tmp.path().join("gone")).is_err(),
+            "a lock that can't be opened fails the copy"
+        );
+        assert!(CopyLock::take(tmp.path()).expect("a lock").is_some());
     }
 
     #[test]
