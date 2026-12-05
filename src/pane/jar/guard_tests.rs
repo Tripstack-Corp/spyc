@@ -262,3 +262,53 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
         "premise: the jar's wakes go through `wake` and its kin ({wakes} found)"
     );
 }
+
+/// The v1 inventory's F2: `JAR_PROTOCOL.md`'s version-1 text names every key
+/// a version-1 jar's description carries, a held jar's included, so a
+/// client knows what it may read. The keys are the `("key", …)` pairs
+/// `describe.rs` and `held.rs` build.
+#[test]
+#[ignore = "red until the version-1 frozen-text PR: the key list leaves out exit_linger"]
+fn the_protocol_names_every_key_a_jar_describes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let doc = std::fs::read_to_string(root.join("docs/JAR_PROTOCOL.md")).unwrap();
+    let v1 = doc
+        .split("### What freezes for good")
+        .nth(1)
+        .and_then(|rest| rest.split("### A jar's time limits").next())
+        .expect("premise: JAR_PROTOCOL.md has its version-1 sections");
+    let mut keys = Vec::new();
+    for file in [
+        "crates/spyc-jar/src/jar/describe.rs",
+        "crates/spyc-jar/src/held.rs",
+    ] {
+        let src = std::fs::read_to_string(root.join(file)).unwrap();
+        let mut opened = false;
+        for line in crate::guard_support::production_half(&src).lines() {
+            let t = line.trim();
+            // `("key", value)` on one line, or `(` then `"key",` on the next.
+            let key = t
+                .strip_prefix("(\"")
+                .or_else(|| t.strip_prefix('"').filter(|_| opened))
+                .and_then(|rest| rest.split_once("\","))
+                .map(|(k, _)| k)
+                .filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+            if let Some(k) = key {
+                keys.push((file, k.to_string()));
+            }
+            opened = t.ends_with('(');
+        }
+    }
+    assert!(
+        keys.len() >= 25 && keys.iter().any(|(_, k)| k == "program_pid"),
+        "premise: the scan finds the jar's description keys: {keys:?}"
+    );
+    let unnamed: Vec<_> = keys
+        .iter()
+        .filter(|(_, k)| !v1.contains(&format!("`{k}`")))
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "a key a version-1 jar describes that the protocol doesn't name: {unnamed:?}"
+    );
+}
