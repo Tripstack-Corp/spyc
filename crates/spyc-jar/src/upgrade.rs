@@ -59,6 +59,7 @@ use crate::holder::{HolderWent, holder_went, write_until};
 use crate::jar::{Conn, Shared, Who};
 use crate::proto::{Msg, Role, reason};
 use crate::state::ConnState;
+use crate::threads::Unrun;
 
 /// How often an upgrade looks for every thread to have reached its park.
 const PARK_POLL: Duration = Duration::from_millis(20);
@@ -149,14 +150,12 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
             if let Err(p) = ran
                 && !answered.load(Ordering::SeqCst)
             {
+                let (reason, err) = panicked(&crate::resume::panic_text(p.as_ref()));
                 reply.send(
                     &shared,
                     &Msg::Refused {
-                        reason: reason::UPGRADE_FAILED,
-                        why: format!(
-                            "upgrade refused: it panicked: {}",
-                            crate::resume::panic_text(p.as_ref())
-                        ),
+                        reason,
+                        why: format!("upgrade refused: {err:#}"),
                     },
                 );
             }
@@ -358,8 +357,15 @@ fn one_file_by(
             note_waiting(&format!("reading {binary}"), false);
             Err(busy(anyhow!("{binary} wasn't read within {FIRST_START:?}")))
         }
-        Err(e) => Err(busy(anyhow!("no thread to copy {binary}: {e}"))),
+        Err(Unrun::Refused(e)) => Err(busy(anyhow!("no thread to copy {binary}: {e}"))),
+        Err(Unrun::Panicked(text)) => Err(panicked(&text)),
     }
+}
+
+/// A panic in an upgrade, wherever it is, as its requester hears it: failed
+/// (7), which spyc doesn't ask again, since asking again repeats the bug.
+pub(crate) fn panicked(text: &str) -> (u16, anyhow::Error) {
+    (reason::UPGRADE_FAILED, anyhow!("it panicked: {text}"))
 }
 
 /// The one file an upgrade to `binary` runs (decision L, part 1), copied
@@ -840,10 +846,11 @@ pub(crate) fn start_by(
                 anyhow!("{} {subcommand} didn't start in time", binary.display()),
             ))
         }
-        Err(e) => Err((
+        Err(Unrun::Refused(e)) => Err((
             reason::UPGRADE_BUSY,
             anyhow!("no thread to start {} {subcommand}: {e}", binary.display()),
         )),
+        Err(Unrun::Panicked(text)) => Err(panicked(&text)),
     }
 }
 

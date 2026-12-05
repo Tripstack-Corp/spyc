@@ -89,7 +89,9 @@ pub const PANICKED: i32 = 101;
 /// ended alone would leave it half-alive, its PTY undrained or its input
 /// unwritten, with nothing to say why. An upgrade's own threads
 /// ([`crate::threads::start_contained`]) are the exception: their panic is
-/// written down and unwinds to the upgrade, which refuses it.
+/// written down and unwinds to the thread's end, and the jar runs on. An
+/// upgrade that is still to answer refuses it then; a thread that reaps a
+/// child or reads a validator's output ends alone.
 // SPYC-TRAP(jar-panic-ends-the-jar): a jar thread's panic ends the jar and
 // is written down, but for an upgrade's own threads, whose upgrade
 // contains it; one that ends its thread alone leaves a jar half-alive.
@@ -100,12 +102,13 @@ pub(super) fn on_panic(socket: PathBuf) {
             |n| format!("thread {n}"),
         );
         // One of an upgrade's own threads (S16, #1721): the panic unwinds
-        // to the upgrade, which refuses it, its validator and holder ended
-        // with it, and the jar runs on.
+        // to the thread's end, its validator and holder ended with it, and
+        // the jar runs on. Whether an upgrade is refused for it is the
+        // upgrade's to say: one already answered, or a reaper's, isn't.
         if crate::threads::contained() {
             crate::record::note(
                 &socket,
-                &format!("{thread} {info}; the upgrade is refused and the jar runs on"),
+                &format!("{thread} {info}; one of an upgrade's own threads, so the jar runs on"),
             );
             return;
         }

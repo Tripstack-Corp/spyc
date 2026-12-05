@@ -66,8 +66,16 @@ pub fn lingering() -> bool {
 enum Slot<T> {
     Waiting,
     Done(T),
-    Panicked,
+    Panicked(String),
     GaveUp,
+}
+
+/// Why [`within`] has no result from its step.
+pub enum Unrun {
+    /// The OS gave it no thread: the machine's, for now.
+    Refused(io::Error),
+    /// It panicked, saying this: the jar's bug, which asking again repeats.
+    Panicked(String),
 }
 
 /// Run `f` on a thread named `name` and wait for it until `until` at most:
@@ -75,10 +83,15 @@ enum Slot<T> {
 /// can't wait on (#1721). `Ok(None)` when it hasn't finished by then: the
 /// wait ends, and its result, whenever it comes, goes to `late` on its own
 /// thread, so nothing it made (a copy, a child) is left behind. `Err` when
-/// the OS refused the thread, or the step panicked. A step given up on
+/// the OS refused the thread, or the step panicked ([`Unrun`]). A step given up on
 /// counts as [`lingering`] until it ends. It runs as one of an upgrade's own
 /// threads ([`start_contained`]).
-pub fn within<T, F, L>(name: &'static str, until: Instant, f: F, late: L) -> io::Result<Option<T>>
+pub fn within<T, F, L>(
+    name: &'static str,
+    until: Instant,
+    f: F,
+    late: L,
+) -> Result<Option<T>, Unrun>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
@@ -99,8 +112,8 @@ where
                     *s = Slot::Done(done);
                     None
                 }
-                Err(_) => {
-                    *s = Slot::Panicked;
+                Err(p) => {
+                    *s = Slot::Panicked(crate::resume::panic_text(p.as_ref()));
                     None
                 }
             }
@@ -112,13 +125,14 @@ where
             }
             LINGERING.fetch_sub(1, Ordering::SeqCst);
         }
-    })?;
+    })
+    .map_err(Unrun::Refused)?;
     let (lock, cv) = &*slot;
     let mut s = lock.lock().unwrap_or_else(PoisonError::into_inner);
     loop {
         match std::mem::replace(&mut *s, Slot::Waiting) {
             Slot::Done(done) => return Ok(Some(done)),
-            Slot::Panicked => return Err(io::Error::other(format!("the {name} thread panicked"))),
+            Slot::Panicked(text) => return Err(Unrun::Panicked(text)),
             _ => {}
         }
         let left = until.saturating_duration_since(Instant::now());
