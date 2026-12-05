@@ -813,9 +813,8 @@ size-limit error; retrying that paste cannot help.
 
 A tab whose program runs in a jar counts what waits on its way to the jar
 toward the same 8 MiB. When the jar refuses input because its program has
-left 16 MiB unread, the tab says so in the same words, with the jar's reason:
-`child input queue full; input was not sent: the program isn't reading its
-input`.
+left 16 MiB unread, the tab says what the jar said: `its jar refused a
+request: the program isn't reading its input`.
 
 File piping (`^a P`) above 8 MiB shows the size and asks `y/N` before sending.
 Only an unmodified `y`/`Y` proceeds; Enter, Esc and other keys cancel without

@@ -1,6 +1,6 @@
 //! Input a jarred tab's program doesn't read (the 3.0 review, C4): past the
-//! jar's inbox the jar refuses it, and spyc says so as a tab without a jar
-//! says its full queue, "input was not sent", never dropping it unsaid.
+//! jar's inbox the jar refuses it, and spyc says the jar's refusal in the
+//! jar's words, never dropping it unsaid.
 
 use super::jar_start::{built_jar, jar_app, land, short_dir, shows, tabs};
 use std::time::Duration;
@@ -8,7 +8,7 @@ use std::time::Duration;
 /// A test's program is ended before the test is: a pane's jar outlives it.
 const END: Duration = Duration::from_millis(500);
 
-/// What a tab says of input it couldn't send, with a jar or without.
+/// What a tab without a jar says of input its full queue couldn't send.
 const NOT_SENT: &str = "input was not sent";
 
 /// The jar's reason for refusing input (version 1's text).
@@ -16,12 +16,12 @@ const UNREAD: &str = "the program isn't reading its input";
 
 /// C4: a program that never reads its input, sent more than the jar's inbox
 /// holds a megabyte at a time (each write a full input queue refuses is made
-/// again, as a user would): the jar refuses some, and the tab says so in a
-/// full queue's words, with the jar's reason. The program holds its terminal
-/// raw: a canonical one discards a line past its limit rather than fill, so
-/// the jar's writes never wait and its inbox fills only as a race.
+/// again, as a user would): the jar refuses some, and the tab says so in the
+/// jar's words. The program holds its terminal raw: a canonical one discards
+/// a line past its limit rather than fill, so the jar's writes never wait and
+/// its inbox fills only as a race.
 #[test]
-fn input_a_jarred_program_never_reads_is_said_not_sent() {
+fn input_a_jarred_program_never_reads_is_said_in_the_jars_words() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -36,7 +36,7 @@ fn input_a_jarred_program_never_reads_is_said_not_sent() {
         let most = 48;
         let mut sent = 0;
         let mut patience = crate::patience::Patience::new("the jar's refusal to be said");
-        let said = loop {
+        loop {
             if sent < most {
                 match tabs(&mut app).active_mut().send_bytes(&chunk) {
                     Ok(()) => sent += 1,
@@ -45,13 +45,12 @@ fn input_a_jarred_program_never_reads_is_said_not_sent() {
                 }
             }
             app.drain_pane_output();
-            if let Some(flash) = app.flash_text().filter(|t| t.contains(UNREAD)) {
-                break flash.to_string();
+            if app.flash_text().is_some_and(|t| t.contains(UNREAD)) {
+                break;
             }
             patience.tick(|| format!("{sent} MiB sent to a program that reads nothing"));
             std::thread::sleep(Duration::from_millis(20));
-        };
-        assert!(said.contains(NOT_SENT), "{said}");
+        }
         tabs(&mut app).active_mut().shutdown_reporting(END, || {});
     });
 }

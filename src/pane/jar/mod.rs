@@ -74,6 +74,8 @@ mod place_end_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]
+mod refusal_tests;
+#[cfg(test)]
 mod repaint_tests;
 #[cfg(test)]
 mod reply_tests;
