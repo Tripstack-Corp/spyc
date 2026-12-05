@@ -175,8 +175,14 @@ impl OwnJar {
                     }
                 }
             });
-        if let Err(e) = spawned {
-            crate::spyc_debug!("own jar: no watcher: {e:#}");
+        match spawned {
+            Ok(_) => {
+                crate::spyc_debug!(
+                    "own jar: linked as the program of {}",
+                    self.socket.display()
+                );
+            }
+            Err(e) => crate::spyc_debug!("own jar: no watcher: {e:#}"),
         }
     }
 }

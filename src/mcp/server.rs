@@ -380,6 +380,7 @@ pub(super) fn proxy_following(
     // What this session sent to bind itself to its pane, replayed to the
     // next spyc when it follows the jar.
     let mut binding: Vec<String> = Vec::new();
+    let mut jar = jar.map(super::follow::PaneJar::new);
     mcp_log("proxy: ready, waiting for stdin");
 
     loop {
@@ -428,7 +429,7 @@ pub(super) fn proxy_following(
             msg,
             is_request,
             wait,
-            (jar, &binding, io_timeout),
+            (jar.as_mut(), &binding, io_timeout),
         ) {
             Ok(reply) => reply,
             Err(e) => {
@@ -495,7 +496,11 @@ fn forward(
     msg: &str,
     is_request: bool,
     wait: std::time::Duration,
-    (jar, binding, io_timeout): (Option<&Path>, &[String], std::time::Duration),
+    (mut jar, binding, io_timeout): (
+        Option<&mut super::follow::PaneJar<'_>>,
+        &[String],
+        std::time::Duration,
+    ),
 ) -> Result<Option<String>, Unanswered> {
     let until = std::time::Instant::now() + wait;
     let mut followed = false;
@@ -507,7 +512,9 @@ fn forward(
             } else {
                 std::time::Instant::now()
             };
-            *upstream = jar.and_then(|jar| super::follow::follow(jar, binding, io_timeout, until));
+            *upstream = jar
+                .as_deref_mut()
+                .and_then(|jar| jar.follow(binding, io_timeout, until, is_request));
             followed = upstream.is_some();
         }
         let Some(up) = upstream.as_mut() else {

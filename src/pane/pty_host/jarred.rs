@@ -21,14 +21,23 @@ impl PtyHost {
 
     /// The jar and the offset this host had read it to, when the jar ended
     /// this spyc's lease while its program runs on (decision G, C6): what a
-    /// capture or task takes it back from. `None` for an exit, or no jar.
+    /// capture or task takes it back from. `None` for an exit, no jar, or a
+    /// jar the client rule closed the connection to, which spyc doesn't take
+    /// back on its own (SPYC-TRAP `jar-client-rule`).
     pub fn lapsed_lease(&mut self) -> Option<(std::path::PathBuf, u64)> {
-        let jar = self.jar.as_ref()?;
+        let jar = self.jar.as_ref().filter(|jar| jar.met().is_none())?;
         let status = self.child.try_wait().ok().flatten()?;
         if status.signal() != Some(crate::pane::jar::Lost::Held.label()) {
             return None;
         }
         Some((self.jar_socket.clone()?, jar.reached()))
+    }
+
+    /// The critical kind the program's jar sent that spyc doesn't know, once
+    /// the client rule closed the connection on it (SPYC-TRAP
+    /// `jar-client-rule`): the tab's fact. A new jar is a new host's.
+    pub fn jar_met(&self) -> Option<spyc_jar::client::UnknownKind> {
+        self.jar.as_ref().and_then(crate::pane::jar::Signals::met)
     }
 
     /// Whether the program's jar has answered nothing for a while after a

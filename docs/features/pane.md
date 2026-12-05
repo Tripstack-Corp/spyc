@@ -396,6 +396,19 @@ A live tab whose jar answers nothing for a few seconds (stopped, or starved) rea
 `[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab
 is live again with nothing typed.
 
+A tab whose jar sends a message this spyc doesn't know, as a jar of a newer spyc can, lets go
+of that jar and reads `[detached]`, its screen saying:
+
+```text
+[spyc: this tab's jar sent a message this spyc doesn't know (kind N), so the tab let go of it. Its program runs on in the jar. A newer spyc can take it back: :upgrade. ^a R ends the program and starts it again; ^a x closes the tab and leaves the program running.]
+```
+
+The program runs on untouched, and spyc doesn't try that jar again by itself. `:upgrade` to a
+newer spyc takes the tab back, still running. `^a R` asks first, then ends the program in its jar
+and starts it again; if the jar sends such a message again while `^a R` ends the program, `^a R`
+stops, says so with the kind, and starts nothing. `^a x` closes the tab and leaves the program
+running. A tab that `spyc -r` takes back from such a jar is left the same way.
+
 An agent in a jarred tab keeps spyc's tools when its spyc goes: after `spyc -r` takes the tab
 back, its next tool call reaches the new spyc, and a call made while no spyc has it waits for
 one, then fails without ending the agent's connection.

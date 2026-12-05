@@ -1336,6 +1336,30 @@ setting alike: nothing decides what a build does by its version
   spycs share: another user's process (`kill(pid, 0)` answers `EPERM`) or
   one whose start this user can't read is no jar of theirs. Such a tab is left `[detached]`, and `^a R` on it tries the
   take-back again once the jar answers.
+<!-- SPYC-TRAP: jar-client-rule -->
+- **A client that meets a critical kind it doesn't know closes its connection,
+  and connects again only when asked** (#1790, #1796, #1797). A version-1
+  client can't tell what such a frame orders, so it doesn't carry on as if it
+  could; and each caller once met one its own way: a tab taken back met it,
+  was retaken and met it again, every `LET_GO_POLL` (#1790); the attach
+  client said only that the connection closed (#1796); the MCP proxy asked
+  its jar every 250 ms and logged the wrong cause (#1797). Now `Client::recv`
+  hands the kind to `client/rule.rs`, which closes the connection, every half
+  and clone of it, so an owner's lease goes and an outbox's pings stop, and
+  returns an `UnknownKind` that names it. The fact lives on what held the
+  connection, never in a record of the process's, so a new jar is a new
+  fact. The tab's link keeps it (`Link::met`), and `lease_lapsed` is false
+  while it does, so nothing takes the tab back on its own: it stays
+  `[detached]`, naming the kind, its program running on, and `^a R` ends the
+  program in its jar through the never-twice check (`jar::held`, then
+  `end_held`) in one try: a jar that sends the kind again during that end
+  leaves the restart refused, naming it, with nothing started (`end_met`).
+  A take-back that meets one stops there, on its owner's connection
+  (`Try::Met`) or on a lookup of who owns the jar (`Holder::Met`). The MCP proxy (`PaneJar`) asks its jar again only for a
+  request it can't serve without it, once, and logs the kind once a session;
+  the attach client, one connection's life, ends saying it. A retry before
+  any welcome isn't covered. Guarded by
+  `every_client_meets_an_unknown_critical_kind_through_the_one_rule`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

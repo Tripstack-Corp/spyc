@@ -379,10 +379,12 @@ impl Pane {
 
     /// Whether the program's jar ended this spyc's lease while it ran (decision
     /// G), as it does a spyc stopped past its deadline: the jar holds the
-    /// program still, for this spyc to take back.
+    /// program still, for this spyc to take back. Never once the client rule
+    /// closed the connection (SPYC-TRAP `jar-client-rule`).
     pub fn lease_lapsed(&self) -> bool {
         self.host.jarred()
             && self.host.closed
+            && self.host.jar_met().is_none()
             && self
                 .host
                 .exit_status

@@ -12,12 +12,12 @@
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use portable_pty::{Child, ChildKiller, ExitStatus, MasterPty, PtySize};
-use spyc_jar::client::{Outbox, Receiver};
+use spyc_jar::client::{Outbox, Receiver, UnknownKind};
 use spyc_jar::proto::{JarSignal, Msg};
 
 use super::offsets::Offsets;
@@ -54,6 +54,10 @@ pub(super) struct Link {
     pub silent: AtomicBool,
     /// `silent` changed since the tab last looked.
     pub silence_changed: AtomicBool,
+    /// The critical kind the jar sent that spyc doesn't know, once the client
+    /// rule closed this connection on it: the tab's fact, which keeps it from
+    /// being taken back on spyc's own (SPYC-TRAP `jar-client-rule`).
+    pub met: OnceLock<UnknownKind>,
 }
 
 impl Link {
@@ -327,21 +331,7 @@ pub(super) fn read_frames(
             }
             Ok(_) => {}
             Err(e) => {
-                let lost = match state_after_end(socket) {
-                    SocketState::Live | SocketState::Unknown => Lost::Held,
-                    SocketState::Stale | SocketState::Missing => Lost::Gone,
-                };
-                crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());
-                if lost == Lost::Gone
-                    && let Some((note, record, text)) = record_note(socket)
-                {
-                    let _ = bytes.send(vec![RESYNC]);
-                    // Marked shown once the tab has it to show, and as read.
-                    if bytes.send(super::as_screen(&note).into_bytes()).is_ok() {
-                        super::place::record_shown_as(&record, &text);
-                    }
-                }
-                link.set_exit(ExitStatus::with_signal(lost.label()));
+                connection_lost(&e, link, bytes, socket);
                 break;
             }
         }
@@ -350,6 +340,53 @@ pub(super) fn read_frames(
     // one still mustn't leave a `wait` hanging.
     link.set_exit(ExitStatus::with_signal(Lost::Gone.label()));
     link.answer_upgrade(super::UpgradeAnswer::Lost);
+}
+
+/// The connection lost with `e`: the exit labels the tab `[detached]` while
+/// the jar runs, `[jar lost]` once it's gone, and the tab says why. Under the
+/// client rule (SPYC-TRAP `jar-client-rule`) a critical kind spyc doesn't
+/// know is kept on the link, the tab's fact, which keeps it from being taken
+/// back on spyc's own, and named on the tab's screen.
+fn connection_lost(
+    e: &anyhow::Error,
+    link: &Link,
+    bytes: &mpsc::SyncSender<Vec<u8>>,
+    socket: &std::path::Path,
+) {
+    let lost = match state_after_end(socket) {
+        SocketState::Live | SocketState::Unknown => Lost::Held,
+        SocketState::Stale | SocketState::Missing => Lost::Gone,
+    };
+    crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());
+    if let Some(met) = spyc_jar::client::met_in(e) {
+        let _ = link.met.set(met);
+        let note = format!("\n{}\n", met_screen(met));
+        let _ = bytes.send(vec![RESYNC]);
+        let _ = bytes.send(super::as_screen(&note).into_bytes());
+    }
+    if lost == Lost::Gone
+        && let Some((note, record, text)) = record_note(socket)
+    {
+        let _ = bytes.send(vec![RESYNC]);
+        // Marked shown once the tab has it to show, and as read.
+        if bytes.send(super::as_screen(&note).into_bytes()).is_ok() {
+            super::place::record_shown_as(&record, &text);
+        }
+    }
+    link.set_exit(ExitStatus::with_signal(lost.label()));
+}
+
+/// The screen of a tab whose jar sent a critical kind spyc doesn't know
+/// (SPYC-TRAP `jar-client-rule`), on the tab's own connection or a
+/// take-back's: the tab let go of the jar, whose program runs on.
+pub(super) fn met_screen(met: spyc_jar::client::UnknownKind) -> String {
+    format!(
+        "[spyc: this tab's jar sent a message this spyc doesn't know (kind {}), so the tab let go \
+         of it. Its program runs on in the jar. A newer spyc can take it back: :upgrade. ^a R \
+         ends the program and starts it again; ^a x closes the tab and leaves the program \
+         running.]",
+        met.kind
+    )
 }
 
 /// Output that jumped past bytes the jar dropped, handed over up to `end`:

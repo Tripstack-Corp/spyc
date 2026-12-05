@@ -15,7 +15,8 @@
 //! - [`lock`]: the lock a jar holds beside its socket for its life, which
 //!   tells a busy jar from a gone one; [`limits`]: the time limits a client
 //!   relies on.
-//! - [`client`]: the owner's end of the socket, for spyc and the tests.
+//! - [`client`]: the owner's end of the socket, for spyc and the tests, and
+//!   the client rule every client keeps through it (`client/rule.rs`).
 //! - [`attach`]: the attach client, a raw relay to a real terminal.
 //! - [`cli`]: the `spyc-jar` command line.
 //! - `threads`: every thread the crate starts, the OS's refusal an error.

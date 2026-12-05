@@ -82,31 +82,78 @@ pub(super) fn binds(msg: &Value) -> bool {
     )
 }
 
-// SPYC-TRAP(mcp-follows-jar): an agent finds spyc through its pane's jar
-// after the spyc that launched it goes; a proxy that ends with its first spyc
-// leaves the agent without spyc's tools, and nothing says so.
-/// The spyc that owns the jar at `jar` now, connected and bound by replaying
-/// `binding`; asked until `until`.
-pub(super) fn follow(
-    jar: &Path,
-    binding: &[String],
-    io_timeout: Duration,
-    until: Instant,
-) -> Option<Upstream> {
-    loop {
-        if let Some(upstream) = crate::pane::jar::owner_mcp(jar)
-            .and_then(|path| UnixStream::connect(&path).ok())
-            .and_then(|stream| Upstream::new(stream, io_timeout).ok())
-            .and_then(|up| bind(up, binding, io_timeout))
-        {
-            mcp_log("proxy: following the pane's jar to the spyc that owns it now");
-            return Some(upstream);
+/// The pane's jar, as its proxy follows it, and what the client rule has the
+/// proxy keep (SPYC-TRAP `jar-client-rule`): the critical kind a connection
+/// to the jar met that the proxy doesn't know, until the jar answers a lookup
+/// again, and whether that was logged in the proxy's session.
+pub(super) struct PaneJar<'a> {
+    socket: &'a Path,
+    met: Option<spyc_jar::client::UnknownKind>,
+    said: bool,
+}
+
+impl<'a> PaneJar<'a> {
+    pub(super) const fn new(socket: &'a Path) -> Self {
+        Self {
+            socket,
+            met: None,
+            said: false,
         }
-        if Instant::now() >= until {
-            mcp_log("proxy: the pane's jar names no spyc that answers");
+    }
+
+    // SPYC-TRAP(mcp-follows-jar): an agent finds spyc through its pane's jar
+    // after the spyc that launched it goes; a proxy that ends with its first
+    // spyc leaves the agent without spyc's tools, and nothing says so.
+    /// The spyc that owns the jar now, connected and bound by replaying
+    /// `binding`; asked until `until`. Once a connection to the jar met a
+    /// critical kind the proxy doesn't know, the jar is asked no more on a
+    /// timer, and only for a request the proxy can't serve without it
+    /// (`needed`), once; the kind is logged the first time.
+    pub(super) fn follow(
+        &mut self,
+        binding: &[String],
+        io_timeout: Duration,
+        until: Instant,
+        needed: bool,
+    ) -> Option<Upstream> {
+        if self.met.is_some() && !needed {
             return None;
         }
-        std::thread::sleep(FOLLOW_POLL);
+        let once = self.met.is_some();
+        loop {
+            match crate::pane::jar::owner_mcp_answered(self.socket) {
+                Ok(owner) => {
+                    self.met = None;
+                    if let Some(upstream) = owner
+                        .and_then(|path| UnixStream::connect(&path).ok())
+                        .and_then(|stream| Upstream::new(stream, io_timeout).ok())
+                        .and_then(|up| bind(up, binding, io_timeout))
+                    {
+                        mcp_log("proxy: following the pane's jar to the spyc that owns it now");
+                        return Some(upstream);
+                    }
+                }
+                Err(e) => {
+                    if let Some(met) = spyc_jar::client::met_in(&e) {
+                        self.met = Some(met);
+                        if !std::mem::replace(&mut self.said, true) {
+                            mcp_log(&format!(
+                                "proxy: the pane's jar closed its connection: {met}"
+                            ));
+                        }
+                        return None;
+                    }
+                }
+            }
+            if once {
+                return None;
+            }
+            if Instant::now() >= until {
+                mcp_log("proxy: the pane's jar names no spyc that answers");
+                return None;
+            }
+            std::thread::sleep(FOLLOW_POLL);
+        }
     }
 }
 
