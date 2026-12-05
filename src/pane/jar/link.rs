@@ -364,8 +364,9 @@ fn after_gap(link: &Link, repaint: &mut Repaint, end: u64) {
 }
 
 /// What a tab whose jar is gone says of the record the jar left (#1427):
-/// where it is and its last line, or, when that line is its program's end,
-/// that the jar went after its program ended, and how (#1792); with the
+/// where it is and its last line that says the jar failed, or, when its
+/// only lines are its program's end, that the jar went after its program
+/// ended, and how (#1792); with the
 /// record's path and the text the note was made from. `None` when the jar
 /// left none, as one that ended well doesn't.
 fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, Vec<u8>)> {
@@ -380,7 +381,7 @@ fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, 
         None => format!(
             "\n[spyc: this tab's jar failed; its record is {}: {}]\n",
             record.display(),
-            shown.lines().last().unwrap_or_default()
+            spyc_jar::record::failure(&shown).unwrap_or_default()
         ),
     };
     Some((note, record, text))
