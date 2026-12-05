@@ -579,7 +579,6 @@ fn a_panic_after_a_step_given_up_on_lets_upgrades_run_again() {
 /// jar's sockets until it chose to go. The jar is held at `holder-sent`
 /// until the holder has written its pid.
 #[test]
-#[ignore = "red until refuter round 3: the holder is a bare child until hold returns"]
 fn a_panic_before_the_holder_answers_ends_it() {
     let pause = Pause::new(&["holder-sent"]);
     let [paused, dir] = pause.env();
