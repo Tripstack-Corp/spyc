@@ -1040,14 +1040,32 @@ Another spyc's look for jars no spyc owns (S2c) ran into that window and
 offered the starting spyc's new tab as an orphan, where `d` then `Y` would
 end it (#1781). So `jar::spawn` writes a mark beside the jar's token
 (`jar::start_mark`), the starting spyc's pid and start, before it starts the
-jar, and removes it once it owns the jar, or the start fails or panics. The look skips a jar whose mark names a
-spyc that still runs, judged as a saved session's spyc is
-(`sessions::another_spyc_runs`, `proc_group::saved`), so a dead spyc's mark
-names nobody and its jar is offered as before. Written after the jar starts,
-or removed before the owner connects, the mark would leave the window open
-again, and nothing would say so. A mark a crashed spyc leaves goes with the
-jar's token (`tokens::forget`: a discard, an ending, the sweep of its stale
-socket), or when a spyc takes the jar back.
+jar. A start that fails or panics removes it; one that succeeds keeps it until
+a save of that spyc's session lists the jar (#1793), and a spyc that takes a
+jar back marks it the same way. The look skips a jar
+whose mark names a spyc that still runs, judged as a saved session's spyc is
+(`sessions::another_spyc_runs`, `proc_group::saved_exactly`), so a dead
+spyc's mark names nobody and its jar is offered as before. A jar a running
+spyc's saved session lists is that spyc's, though it stopped past its lease
+and the jar says it has no owner: the look names it as held by that spyc, not
+answering, and offers neither to restore nor to discard it. Between them the
+mark and the session cover a jar from before it runs for as long as its spyc
+runs, as long as that spyc's saves succeed: a save held back (a session
+handed on) or one that fails leaves the mark, which hides the jar rather
+than naming it. Written after the jar starts, or removed before a save lists
+the jar, the mark would leave a window open again, and nothing would say so.
+A mark a crashed spyc leaves goes with the jar's token (`tokens::forget`: a
+discard, an ending, the sweep of its stale socket), or when a spyc takes the
+jar back, whose mark takes its place.
+
+<!-- SPYC-TRAP: jar-look-reads-sessions-last -->
+The look asks each jar first, reads its mark next, and reads the running
+spycs' saved sessions last, once every jar has answered. A spyc drops a mark
+only after a save lists the jar, and a jar that says it has no owner belongs
+to a spyc stopped past its lease, which saves nothing more: so a jar found
+ownerless and then unmarked is in its running spyc's session by the time the
+sessions are read. Read in another order, a save made between two reads
+would leave the jar neither marked nor listed, offered as no spyc's.
 
 ## A jar's threads never wait on a peer under a lock
 

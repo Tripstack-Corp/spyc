@@ -50,6 +50,7 @@ pub mod session;
 pub mod shutdown;
 pub mod snapshots;
 mod start_mark;
+pub use start_mark::listed_in_a_save;
 pub mod store;
 mod take;
 mod tokens;
@@ -703,10 +704,10 @@ pub fn spawn(
     }
     let token = tokens::new()?;
     tokens::save(place, &socket, &token)?;
-    // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, unmarked
-    // once this spyc owns it, so another spyc's look never finds it ownerless
-    // and unmarked while this one starts it. A failure or a panic below drops
-    // the mark too.
+    // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, and kept
+    // past the welcome until a save of this spyc's session lists the jar, so
+    // another spyc's look never finds it ownerless, unmarked and unlisted
+    // while this one runs. A failure or a panic below drops the mark.
     let marked = start_mark::mark(place, &socket);
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
@@ -763,7 +764,6 @@ pub fn spawn(
             return Err(e);
         }
     };
-    drop(marked);
     let process = reap(jar, socket.clone());
     let Msg::Welcome {
         child_pid, base, ..
@@ -777,8 +777,9 @@ pub fn spawn(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
     };
-    connect(client, from, &socket, (rows, cols), place.repaint_hold)
-        .map(|jarred| jarred.or_process(process))
+    let jarred = connect(client, from, &socket, (rows, cols), place.repaint_hold)?;
+    marked.keep();
+    Ok(jarred.or_process(process))
 }
 
 /// Set aside the record the last jar at `socket` left when it failed

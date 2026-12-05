@@ -702,11 +702,38 @@ fn a_tabs_start_mark_stays_until_a_save_lists_its_jar() {
             kept.iter().any(|n| n.ends_with(".starting")),
             "the start's mark went before a save listed its jar: {kept:?}"
         );
+        // Another start's mark, of a jar no session here lists.
+        let other = dir.path().join("tokens").join(".0123456789abcdef.starting");
+        std::fs::write(&other, b"{}").unwrap();
         assert!(app.autosave_session(), "premise: the session saved");
-        let saved = names();
         assert!(
-            !saved.iter().any(|n| n.ends_with(".starting")),
+            other.exists(),
+            "a save took a mark of a jar it doesn't list"
+        );
+        let saved = names();
+        assert_eq!(
+            saved.iter().filter(|n| n.ends_with(".starting")).count(),
+            1,
             "the save that lists its jar left the start's mark: {saved:?}"
+        );
+        // Taken back once its lease lapsed, it is marked again until the
+        // next save lists it.
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "premise: the tab is taken back");
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise: taken back");
+        let retaken = names();
+        assert_eq!(
+            retaken.iter().filter(|n| n.ends_with(".starting")).count(),
+            2,
+            "a take-back left the jar unmarked before a save listed it: {retaken:?}"
+        );
+        assert!(app.autosave_session(), "premise: the session saved");
+        let resaved = names();
+        assert_eq!(
+            resaved.iter().filter(|n| n.ends_with(".starting")).count(),
+            1,
+            "the save that lists the jar taken back left its mark: {resaved:?}"
         );
     });
 }

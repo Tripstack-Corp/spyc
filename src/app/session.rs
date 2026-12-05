@@ -314,6 +314,7 @@ impl App {
         // `settle_autosave` doesn't immediately re-write the identical session.
         if save_result.is_ok() {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
+            self.listed_in_a_save(&manifest);
         }
         self.build_exit_summary(&manifest, &save_result);
     }
@@ -328,7 +329,11 @@ impl App {
             return false;
         }
         let manifest = self.build_manifest();
-        crate::state::sessions::save_session(&manifest).is_ok()
+        let saved = crate::state::sessions::save_session(&manifest).is_ok();
+        if saved {
+            self.listed_in_a_save(&manifest);
+        }
+        saved
     }
 
     /// Whether this spyc's session is no longer its own to save: let go to

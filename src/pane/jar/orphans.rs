@@ -1,10 +1,14 @@
 //! Jars no spyc owns (S2c): live jars whose owner went without a successor,
 //! whose token this spyc keeps, each as it describes itself (R31) and by
 //! what it holds (R18). A jar a running spyc is still starting has no owner
-//! yet either, and is left to that spyc (#1781, `start_mark`). A spyc's
-//! start offers to restore or discard them (`app::orphan_jars`); a discard
-//! ends one and its program.
+//! yet either, and is left to that spyc (#1781, `start_mark`). One a
+//! running spyc's saved session lists is that spyc's, stopped past its lease
+//! (#1793): it is found held by that spyc ([`Orphan::held_by`]), to be shown
+//! and never restored or discarded. A spyc's start offers to restore or
+//! discard the rest (`app::orphan_jars`); a discard ends one and its program.
 
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -29,6 +33,9 @@ pub struct Orphan {
     pub pane_id: String,
     /// Where its program started.
     pub cwd: String,
+    /// The running spyc whose saved session lists it, which isn't answering
+    /// it: the jar is that spyc's.
+    pub held_by: Option<u32>,
 }
 
 /// The jars in `place` (this user's when `None`) that no spyc owns. Waits
@@ -45,25 +52,60 @@ pub fn find(place: Option<Place>) -> Vec<Orphan> {
             return Vec::new();
         }
     };
-    sockets
+    let found: Vec<Orphan> = sockets
         .into_iter()
         .filter_map(|socket| orphan(&place, socket))
+        .collect();
+    if found.is_empty() {
+        return found;
+    }
+    // SPYC-TRAP(jar-look-reads-sessions-last): read once every jar has said
+    // it has no owner and been found unmarked. A spyc drops a jar's mark only
+    // after a save lists the jar, and an ownerless jar's spyc has stopped
+    // past its lease, so a jar of a running spyc is listed by now. Sessions
+    // read first could miss a save made between.
+    let listed = listed_by_running_spycs();
+    found
+        .into_iter()
+        .map(|mut o| {
+            o.held_by = o.socket.file_name().and_then(|n| listed.get(n)).copied();
+            if let Some(pid) = o.held_by {
+                crate::spyc_debug!(
+                    "orphans: {} held by spyc {pid}, whose saved session lists it",
+                    o.socket.display()
+                );
+            }
+            o
+        })
         .collect()
 }
 
-/// The jar at `socket`, when it runs, has no owner, and its token is here.
+/// The jars the saved sessions of spycs still running list, each by its
+/// socket's name, with that spyc's pid: judged as a restore judges a
+/// session (`Manifest::running`). A socket's name is the jar's in any
+/// spelling of its directory.
+fn listed_by_running_spycs() -> HashMap<OsString, u32> {
+    crate::state::sessions::load_manifests()
+        .iter()
+        .filter(|m| m.running())
+        .filter_map(|m| Some((m.pid?, m)))
+        .flat_map(|(pid, m)| {
+            m.jar_sockets()
+                .filter_map(|s| s.file_name().map(OsStr::to_os_string))
+                .map(move |name| (name, pid))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The jar at `socket`, when it runs, has no owner, its token is here, and
+/// no running spyc's mark says it is starting it. The jar is asked before
+/// its mark is read, for [`find`]'s order.
 fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
     if socket_state(&socket) != SocketState::Live {
         return None;
     }
     super::tokens::load(place, &socket)?;
-    if let Some(pid) = super::start_mark::starter_running(place, &socket) {
-        crate::spyc_debug!(
-            "orphans: {} left to spyc {pid}, which is starting it",
-            socket.display()
-        );
-        return None;
-    }
     let fields = super::place::describe(&socket).ok()?;
     let get = |key: &str| {
         fields
@@ -72,6 +114,13 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
             .map_or_else(String::new, |(_, v)| v.clone())
     };
     if !get("owner").starts_with("none") {
+        return None;
+    }
+    if let Some(pid) = super::start_mark::starter_running(place, &socket) {
+        crate::spyc_debug!(
+            "orphans: {} left to spyc {pid}, which is starting it",
+            socket.display()
+        );
         return None;
     }
     Some(Orphan {
@@ -84,6 +133,7 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
         project_home: get("project_home"),
         pane_id: get("pane_id"),
         cwd: get("cwd"),
+        held_by: None,
     })
 }
 

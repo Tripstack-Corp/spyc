@@ -245,6 +245,16 @@ fn judged(
 }
 
 impl Manifest {
+    /// Every jar this session lists: its projects' tabs', its closed
+    /// projects' and its captures' and tasks'.
+    pub fn jar_sockets(&self) -> impl Iterator<Item = &Path> {
+        let open = self.projects.iter();
+        let closed = self.closed_projects.iter().map(|c| &c.project);
+        open.chain(closed)
+            .flat_map(|p| p.tabs.iter().filter_map(|t| t.jar_socket.as_deref()))
+            .chain(self.tasks.iter().map(|t| t.jar_socket.as_path()))
+    }
+
     /// The project to restore: the one the user was in, else the first.
     pub fn active(&self) -> Option<&SavedProject> {
         self.active_project

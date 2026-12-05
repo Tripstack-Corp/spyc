@@ -445,3 +445,77 @@ fn a_pop_up_counts_keys_from_after_its_frame_is_written() {
         "the reader's count is read before the frame is written"
     );
 }
+
+/// #1793: a jar a running spyc that isn't answering holds is named in the
+/// offer, by that spyc, and is neither ended nor taken back with the rest.
+#[test]
+fn a_jar_a_stopped_spyc_holds_is_named_and_never_ended() {
+    use crate::pane::jar::orphans::Orphan;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let orphan = |name: &str, held_by| Orphan {
+            socket: dir.path().join(format!("{name}.sock")),
+            is: "pane".into(),
+            label: name.into(),
+            command: "cat".into(),
+            agent: String::new(),
+            project: String::new(),
+            project_home: String::new(),
+            pane_id: String::new(),
+            cwd: String::new(),
+            held_by,
+        };
+        let asked = |app: &App| {
+            if let Mode::Prompting(p) = &app.state.mode {
+                p.prefix.clone()
+            } else {
+                String::new()
+            }
+        };
+        app.runtime
+            .orphan_results
+            .land(vec![orphan("free", None), orphan("kept", Some(4242))]);
+        assert!(app.apply_orphan_jars());
+        assert!(offering(&app), "nothing offered");
+        let offer = asked(&app);
+        assert!(
+            offer.contains("kept, held by spyc 4242, not answering"),
+            "{offer}"
+        );
+        drawn(&mut app);
+        typed(&mut app, 'd');
+        assert!(asking_to_end(&app));
+        assert!(!asked(&app).contains("kept"), "asked to end a held jar");
+        drawn(&mut app);
+        typed(&mut app, 'n');
+        assert!(asking_again(&app, &asked), "the offer wasn't asked again");
+        drawn(&mut app);
+        typed(&mut app, 'd');
+        drawn(&mut app);
+        app.runtime
+            .inputs_read
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        app.runtime.inputs_handled += 1;
+        let fx = app.handle_key(key('Y')).unwrap();
+        let free = std::slice::from_ref(&dir.path().join("free.sock")).to_vec();
+        assert!(
+            matches!(fx.as_slice(), [Effect::DiscardOrphanJars { sockets }] if *sockets == free),
+            "ended other than the free jar: {fx:?}"
+        );
+
+        // Held alone, it is said in a flash, and nothing is offered.
+        app.runtime
+            .orphan_results
+            .land(vec![orphan("kept", Some(4242))]);
+        assert!(app.apply_orphan_jars());
+        assert!(!offering(&app), "offered a held jar");
+        let said = app.flash_text().unwrap_or_default();
+        assert!(said.contains("held by spyc 4242, not answering"), "{said}");
+    });
+}
+
+/// The offer is up again, naming the held jar.
+fn asking_again(app: &App, asked: &impl Fn(&App) -> String) -> bool {
+    offering(app) && asked(app).contains("held by spyc 4242")
+}

@@ -97,14 +97,17 @@ fn the_look_leaves_a_jar_another_running_spyc_is_starting() {
     let owns = || described(&socket, "owner_pid") == Some(next.pid().to_string());
     next.answer(&logs, b"r", "jars:takingback", owns);
     next.eventually("the next spyc owns the jar", owns);
-    let marks: Vec<_> = std::fs::read_dir(dirs.state.join("spyc").join("jar-tokens"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".starting"))
-        .collect();
-    assert!(marks.is_empty(), "a start is still marked: {marks:?}");
+    // It marks the jar it took back until its own save lists it (#1793).
+    next.eventually(
+        "the next spyc's save lists the jar and takes the mark",
+        || {
+            !std::fs::read_dir(dirs.state.join("spyc").join("jar-tokens"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().ends_with(".starting"))
+        },
+    );
 }
 
 /// What a spyc's debug log says of a jar its look leaves to the running

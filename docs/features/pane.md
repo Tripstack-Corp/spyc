@@ -366,7 +366,11 @@ spyc says so when your config turns jars off and when it offers. A tab sent
 to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash
 that no `spyc -r` took back, names them in a pop-up: `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
-`Y` (shift-y) does, and `Esc` leaves them running. Keys spyc had read
+`Y` (shift-y) does, and `Esc` leaves them running. A jar that
+another running spyc has saved in its session isn't offered, even when that
+spyc has stopped answering it (suspended, or held in a debugger): spyc names
+it as held by that spyc, by its pid, and leaves it to that spyc. One that
+spyc is still starting, or hasn't saved yet, is left out of the offer. Keys spyc had read
 before it drew the pop-up don't answer it, and no word typed by accident
 ends a program: that takes a lowercase `d`, then a capital `Y`. A letter
 typed with `Ctrl` or `Alt` held answers no pop-up of this kind, so `^d`

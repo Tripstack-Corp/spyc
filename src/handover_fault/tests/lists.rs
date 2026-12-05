@@ -952,14 +952,15 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/pane/jar/start_mark.rs",
         "mark",
-        "marks a jar's start beside its token before the jar runs: no session, token or socket, \
+        "marks a jar's start, or its take-back, beside its token: no session, token or socket, \
          and a mark names its spyc only while that spyc runs",
     ),
     (
         "src/pane/jar/start_mark.rs",
         "forget_in",
-        "removes a jar's start mark once its spyc owns the jar or forgets its token: no session, \
-         token or socket, and a mark left behind names its spyc only while that spyc runs",
+        "removes a jar's start mark once a save lists the jar, its start fails, or its token is \
+         forgotten: no session, token or socket, and a mark left behind names its spyc only \
+         while that spyc runs",
     ),
     (
         "src/pane/jar/store.rs",
