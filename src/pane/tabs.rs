@@ -1153,6 +1153,15 @@ mod tests {
         assert_eq!(strip_exit_suffix("claude [detached]"), "claude");
     }
 
+    /// #1792: a tab whose program a signal ended names the signal, never the
+    /// code 1 an exit status reads as without one.
+    #[test]
+    fn a_tab_ended_by_a_signal_names_it() {
+        let status = portable_pty::ExitStatus::with_signal("signal 15");
+        assert_eq!(super::exit_suffix(Some(&status)), "exited signal 15");
+        assert_eq!(strip_exit_suffix("cat [exited signal 15]"), "cat");
+    }
+
     #[test]
     fn passes_through_label_without_suffix() {
         assert_eq!(strip_exit_suffix("claude"), "claude");
