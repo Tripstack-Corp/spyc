@@ -384,7 +384,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 9] = [
+        const EXCEPTIONS: [(&str, usize, &str); 8] = [
             (
                 "src/clipboard.rs",
                 3,
@@ -415,12 +415,6 @@ mod checks {
                 2,
                 "the jar's handover, slice C's: the blob's pipe, its helper and its one \
                  call (made, then marked close-on-exec: the same race, filed as #1334)",
-            ),
-            (
-                "crates/spyc-jar/src/validation.rs",
-                2,
-                "the jar's validation of a new binary, slice C's: the validator's two \
-                 pipes, stdout and stderr",
             ),
             (
                 "crates/spyc-jar/src/jar/accept.rs",

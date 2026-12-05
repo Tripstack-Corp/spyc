@@ -39,7 +39,6 @@ fn threads_of(pid: u32) -> usize {
 /// lived as long as the child: each refusal leaked more. After three, the
 /// jar runs no more threads than before.
 #[test]
-#[ignore = "red until #1723: a validation's reading threads outlive it while a child holds its output"]
 fn s10_a_validators_child_that_leaves_its_group_leaks_no_thread() {
     let (mut jar, mut owner, mut seen) = counting();
     let pids = jar.dir.path().join("children.pid");

@@ -114,7 +114,7 @@ pub const PROOF: &str = "spyc-jar-handover-ok";
 /// fails. On success nothing is sent from here: the new image announces
 /// itself with `Upgraded` on every connection it carried.
 pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
-    if shared.upgrade_claimed.swap(true, Ordering::SeqCst) {
+    let Some(claim) = Claim::take(shared) else {
         reply.send(
             shared,
             &Msg::Refused {
@@ -123,16 +123,17 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
             },
         );
         return;
-    }
+    };
     let started = {
         let shared = Arc::clone(shared);
         let reply = Arc::clone(reply);
-        crate::threads::start("jar-upgrade", move || run_upgrade(&shared, &reply, &binary))
+        crate::threads::start("jar-upgrade", move || {
+            run_upgrade(claim, &shared, &reply, &binary);
+        })
     };
     // No thread for the upgrade (review finding B1): it is busy, and the
-    // claim goes, so the next one may run.
+    // claim went with the thread's closure, so the next one may run.
     if let Err(e) = started {
-        shared.upgrade_claimed.store(false, Ordering::SeqCst);
         reply.send(
             shared,
             &Msg::Refused {
@@ -143,9 +144,35 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
     }
 }
 
+/// The one upgrade a jar runs at a time, held from its request to its end.
+/// Dropped, however the upgrade ends (a refusal, a thread the OS refused),
+/// it unparks the jar and lets the next request run.
+// SPYC-TRAP(jar-upgrade-claim-released): every way out of an upgrade drops
+// its `Claim`; a way out that misses the release answers every later
+// request "already under way" for the jar's life.
+struct Claim(Arc<Shared>);
+
+impl Claim {
+    /// The jar's claim, unless an upgrade already holds it.
+    fn take(shared: &Arc<Shared>) -> Option<Self> {
+        (!shared.upgrade_claimed.swap(true, Ordering::SeqCst)).then(|| Self(Arc::clone(shared)))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let shared = &self.0;
+        shared.park_bell.hush();
+        shared.upgrading.store(false, Ordering::SeqCst);
+        shared.upgrade_claimed.store(false, Ordering::SeqCst);
+        shared.wake_parked();
+        shared.wake();
+    }
+}
+
 /// An upgrade's own thread: run it, and on failure unpark everything, let
 /// the claim go and tell `reply` why.
-fn run_upgrade(shared: &Shared, reply: &Conn, binary: &str) {
+fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str) {
     {
         // The blob always has a program (decision M): nothing is copied or
         // run for an upgrade asked before it has started.
@@ -168,11 +195,7 @@ fn run_upgrade(shared: &Shared, reply: &Conn, binary: &str) {
                 Err(e) => e,
             }
         };
-        shared.park_bell.hush();
-        shared.upgrading.store(false, Ordering::SeqCst);
-        shared.upgrade_claimed.store(false, Ordering::SeqCst);
-        shared.wake_parked();
-        shared.wake();
+        drop(claim);
         reply.send(
             shared,
             &Msg::Refused {
@@ -294,7 +317,7 @@ fn try_run(
         .collect();
     // SPYC-TRAP(jar-upgrade-holder): without these copies, macOS flushes
     // every connection while it is in flight across the `exec`.
-    let mut holder = hold(binary, &held, &blob)?;
+    let holder = hold(binary, &held, &blob)?;
     drop(blob_write);
     let mut fds: Vec<BorrowedFd<'_>> =
         vec![blob_read.as_fd(), listener.as_fd(), shared.master.as_fd()];
@@ -303,13 +326,13 @@ fn try_run(
         vec![std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
     let mut control = SendAncillaryBuffer::new(&mut space);
     if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
-        end_group(&mut holder);
+        end_group(holder);
         return Err(failed(anyhow!("the descriptors don't fit one message")));
     }
     let pid = holder.id().to_be_bytes();
     let iov = [IoSlice::new(FDS_TAG), IoSlice::new(&pid)];
     if let Err(e) = rustix::net::sendmsg(&to_image, &iov, &mut control, crate::jar::NO_SIGNAL) {
-        end_group(&mut holder);
+        end_group(holder);
         return Err(failed(anyhow!("send the descriptors: {e}")));
     }
     drop(to_image);
@@ -347,7 +370,7 @@ fn try_run(
         let _ = rustix::stdio::dup2_stdin(&null);
     }
     crate::lock::cross_exec(false);
-    end_group(&mut holder);
+    end_group(holder);
     drop(outs);
     drop(conns);
     drop(st);
@@ -486,7 +509,7 @@ fn hold(
     let (ours, theirs) = crate::jar::pair()
         .context("socketpair")
         .map_err(|e| (reason::UPGRADE_BUSY, e))?;
-    let mut child = Command::new(binary)
+    let child = Command::new(binary)
         .arg("hold-handover")
         .process_group(0)
         .stdin(Stdio::from(OwnedFd::from(theirs)))
@@ -524,7 +547,7 @@ fn hold(
         Ok(())
     })();
     if let Err(e) = given {
-        end_group(&mut child);
+        end_group(child);
         return Err(failed(e));
     }
     let until = Instant::now() + HOLDER_ANSWER;
@@ -544,7 +567,7 @@ fn hold(
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
             ) =>
         {
-            end_group(&mut child);
+            end_group(child);
             Err((
                 reason::UPGRADE_BUSY,
                 anyhow!(
@@ -557,7 +580,7 @@ fn hold(
             // Its exit status says why, read before it is reaped, so its
             // group can't be a stranger's yet when it is ended.
             let busy = exited_busy(&child, until);
-            end_group(&mut child);
+            end_group(child);
             if busy {
                 Err((
                     reason::UPGRADE_BUSY,
@@ -617,16 +640,27 @@ fn write_until(sock: &UnixStream, bytes: &[u8], until: Instant) -> std::io::Resu
     written
 }
 
-/// End `child`, which leads a process group of its own, with everything it
-/// started, and reap it.
-fn end_group(child: &mut std::process::Child) {
-    if let Some(group) = i32::try_from(child.id())
+/// End `child`, a validator or a holder, which leads a process group of its
+/// own, with everything it started, and reap it. The pid is killed as well
+/// as the group: a child that left its group (`setpgid`) isn't in it, and
+/// one the kill missed was waited on for good, the upgrade's claim with it
+/// (#1721). Until it is reaped its pid, and the group of that number, can
+/// be no one else's. The upgrade never waits for the reaping: a child not
+/// yet gone is reaped on a thread of its own, which holds nothing, and one
+/// the OS gives no thread is left a zombie.
+pub(crate) fn end_group(mut child: std::process::Child) {
+    if let Some(pid) = i32::try_from(child.id())
         .ok()
         .and_then(rustix::process::Pid::from_raw)
     {
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
     }
-    let _ = child.wait();
+    if matches!(child.try_wait(), Ok(None)) {
+        let _ = crate::threads::start("jar-reap", move || {
+            let _ = child.wait();
+        });
+    }
 }
 
 /// `spyc-jar hold-handover`: keep an upgrade's sockets alive across `exec`.
