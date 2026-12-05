@@ -37,7 +37,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 37] = [
+    const SHORTER: [(&str, &str, &str); 36] = [
         (
             "src/pane/jar/attach.rs",
             "UPGRADE_WAIT",
@@ -67,11 +67,6 @@ mod checks {
             "src/pane/jar/mod.rs",
             "UPGRADE_WAIT",
             "spyc's wait for a jar's answer to an upgrade: asserted beside it to outlast the jar's longest answer (`UPGRADE_AT_MOST`)",
-        ),
-        (
-            "src/pane/jar/mod.rs",
-            "ENDING_WAIT",
-            "a restart's wait for the last jar to end: running out starts nothing and says what was seen (`still runs`, `can't tell`), `[not started]`, and `^a R` tries again",
         ),
         (
             "src/pane/jar/mod.rs",
