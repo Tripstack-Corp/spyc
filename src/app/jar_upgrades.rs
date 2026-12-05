@@ -91,6 +91,16 @@ fn choose<'a>(
     (None, soonest)
 }
 
+/// What an upgrade may name: an entry of this session's store, never the
+/// `spyc-jar` beside spyc or any other path, so an upgrade reads no file
+/// system but the store's (the owner's ruling on a hung mount).
+fn upgrade_target(binary: Option<Binary>) -> Option<PathBuf> {
+    match binary? {
+        Binary::Entry(entry) => Some(entry),
+        Binary::Beside(..) | Binary::None(_) => None,
+    }
+}
+
 impl App {
     /// Look at the next tab's jar, when startup has settled, nothing is in
     /// flight, and the store has this build. Arms the busy retry's deadline
@@ -104,7 +114,7 @@ impl App {
         if ups.stopped.is_some() || ups.in_flight.is_some() || !self.startup_settled_for_jars() {
             return;
         }
-        let Some(Binary::Entry(entry)) = crate::pane::jar::store::ready() else {
+        let Some(entry) = upgrade_target(crate::pane::jar::store::ready()) else {
             return;
         };
         let Some((id, label, signals, socket)) = self.next_jar_to_look_at(now, ctx) else {
@@ -350,6 +360,74 @@ mod tests {
         let looked = looking.join().expect("the look ends");
         assert_eq!(looked, Looked::Upgraded(build));
         drop(host);
+    }
+
+    /// The owner's ruling on a hung mount, part (a): an upgrade names an
+    /// entry of the store, never the `spyc-jar` beside spyc, and nothing when
+    /// the store has no answer yet.
+    #[test]
+    fn an_upgrade_names_only_an_entry_of_the_store() {
+        let entry = PathBuf::from("/state/jar-store/2.5.0-test-0123456789ab/spyc-jar");
+        assert_eq!(
+            upgrade_target(Some(Binary::Entry(entry.clone()))),
+            Some(entry)
+        );
+        let beside = Binary::Beside(PathBuf::from("/opt/spyc/spyc-jar"), "noexec".into());
+        assert_eq!(upgrade_target(Some(beside)), None, "never beside spyc");
+        assert_eq!(upgrade_target(Some(Binary::None("missing".into()))), None);
+        assert_eq!(upgrade_target(None), None, "not before the store answers");
+    }
+
+    /// Part (a) for every request spyc sends: `Msg::Upgrade` is built in
+    /// `Signals::upgrade` alone, called by `look` alone, whose one caller
+    /// passes `upgrade_target`'s entry. Fails closed: each is found once.
+    #[test]
+    fn every_upgrade_spyc_asks_for_names_upgrade_targets_entry() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        let mut dirs = vec![src.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    if !name.contains("tests") {
+                        dirs.push(path);
+                    }
+                    continue;
+                }
+                if path.extension().is_none_or(|x| x != "rs") || name.ends_with("tests.rs") {
+                    continue;
+                }
+                let file = path.strip_prefix(&src).unwrap().display().to_string();
+                let text = std::fs::read_to_string(&path).unwrap();
+                for line in crate::guard_support::production_half(&text).lines() {
+                    let t = line.trim();
+                    if t.starts_with("//") {
+                        continue;
+                    }
+                    let built =
+                        t.contains("Msg::Upgrade {") && !t.contains("if let ") && !t.contains("=>");
+                    let asked = t.contains(".upgrade(") && t.contains(',');
+                    let looked = t.contains("look(&signals");
+                    let chosen = t.contains("= upgrade_target(");
+                    if built || asked || looked || chosen {
+                        found.push(format!("{file}: {t}"));
+                    }
+                }
+            }
+        }
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "app/jar_upgrades.rs: let Some(entry) = upgrade_target(crate::pane::jar::store::ready()) else {",
+                "app/jar_upgrades.rs: match signals.upgrade(entry, UPGRADE_WAIT) {",
+                "app/jar_upgrades.rs: move || (id, label, look(&signals, &socket, &entry, &build)),",
+                "pane/jar/mod.rs: let ask = Msg::Upgrade {",
+            ],
+            "an upgrade spyc asks for names upgrade_target's entry"
+        );
     }
 
     /// C11: the store's fallback to the `spyc-jar` beside spyc is said to
