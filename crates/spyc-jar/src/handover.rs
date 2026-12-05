@@ -28,6 +28,9 @@ pub const VERSION: u16 = if cfg!(feature = "differ") { 2 } else { 1 };
 const DIFFER_MARK: u16 = 0xD1FF;
 /// The most connections a blob may carry: one `SCM_RIGHTS` message holds them
 /// all, and Linux caps one at 253 descriptors.
+///
+/// A jar admits no more than this, one place kept for its owner
+/// (`jar::accept`'s `room_for`).
 pub const MAX_CONNS: usize = 200;
 
 /// Everything a jar is, apart from its descriptors.
