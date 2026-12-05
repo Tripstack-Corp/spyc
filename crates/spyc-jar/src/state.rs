@@ -205,21 +205,30 @@ pub const MAX_SNAPSHOT_BYTES: usize = 2 * crate::proto::MAX_FRAME;
 /// The pairs it would have then count against [`MAX_PAIRS`] and
 /// [`MAX_PAIR_BYTES`]. The jar's own pairs ([`OWNER_LEFT`], [`KITTY_OWNER`])
 /// aren't counted, and only the jar sets them: the owner's set of either is
-/// refused.
+/// refused. A set past a bound is refused only if it adds to what is past it.
 pub fn pair_fits(info: &[(String, String)], key: &str, value: &str) -> Result<(), &'static str> {
     let owners = |k: &str| k != OWNER_LEFT && k != KITTY_OWNER;
     if !owners(key) {
         return Err("a pair only the jar sets");
     }
-    let (n, bytes) = info
-        .iter()
-        .filter(|(k, _)| k != key && owners(k))
-        .fold((1, key.len() + value.len()), |(n, b), (k, v)| {
-            (n + 1, b + k.len() + v.len())
-        });
-    if n > MAX_PAIRS {
+    let (others, other_bytes, had) =
+        info.iter()
+            .filter(|(k, _)| owners(k))
+            .fold((0, 0, None), |(n, b, had), (k, v)| {
+                if k == key {
+                    (n, b, Some(k.len() + v.len()))
+                } else {
+                    (n + 1, b + k.len() + v.len(), had)
+                }
+            });
+    let (n, bytes) = (others + 1, other_bytes + key.len() + value.len());
+    // A jar already past a bound, its pairs carried from an older jar, still
+    // takes a change that adds nothing to what is past it.
+    let (n_before, bytes_before) =
+        had.map_or((others, other_bytes), |b| (others + 1, other_bytes + b));
+    if n > MAX_PAIRS && n > n_before {
         Err("more pairs than a jar keeps (256)")
-    } else if bytes > MAX_PAIR_BYTES {
+    } else if bytes > MAX_PAIR_BYTES && bytes > bytes_before {
         Err("more bytes of pairs than a jar keeps (1 MiB)")
     } else {
         Ok(())
@@ -319,20 +328,28 @@ mod tests {
     /// across an upgrade) still lets the owner change a pair, so long as the
     /// change adds nothing to the measure past its bound.
     #[test]
-    #[ignore = "red until round 4: a jar past 256 pairs refuses every change"]
     fn a_change_that_adds_nothing_goes_through_past_a_bound() {
         use super::{MAX_PAIR_BYTES, MAX_PAIRS, pair_fits};
         let many: Vec<(String, String)> = (0..MAX_PAIRS + 10)
             .map(|i| (format!("k{i}"), "v".to_string()))
             .collect();
-        assert!(pair_fits(&many, "k0", "w").is_ok(), "a changed pair adds no pair");
+        assert!(
+            pair_fits(&many, "k0", "w").is_ok(),
+            "a changed pair adds no pair"
+        );
         assert!(pair_fits(&many, "new", "v").is_err(), "a new pair adds one");
         let big: Vec<(String, String)> = vec![
             ("a".into(), "x".repeat(MAX_PAIR_BYTES)),
             ("b".into(), "vv".into()),
         ];
-        assert!(pair_fits(&big, "b", "v").is_ok(), "a smaller value adds no bytes");
-        assert!(pair_fits(&big, "b", "vvv").is_err(), "a larger one adds bytes");
+        assert!(
+            pair_fits(&big, "b", "v").is_ok(),
+            "a smaller value adds no bytes"
+        );
+        assert!(
+            pair_fits(&big, "b", "vvv").is_err(),
+            "a larger one adds bytes"
+        );
     }
 
     /// S5: 32 MiB of snapshots at most, of any formats, one of a format
