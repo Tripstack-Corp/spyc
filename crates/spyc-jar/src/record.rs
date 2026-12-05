@@ -106,7 +106,11 @@ pub(crate) fn note(socket: &Path, kind: Kind, line: &str) {
         std::process::id(),
         kind.marker()
     );
-    let text: String = line.lines().map(|l| format!("{head}: {l}\n")).collect();
+    let mut text = String::new();
+    for l in line.lines() {
+        use std::fmt::Write as _;
+        let _ = writeln!(text, "{head}: {l}");
+    }
     // One write, so a line is never split by another thread's.
     let _ = log.write_all(text.as_bytes());
 }
@@ -130,11 +134,12 @@ pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> St
     format!("its program, pid {pid}, {how}")
 }
 
-/// A record's `line` read: its kind, by its marker, and its text. A line
-/// with a header and no marker, as a jar wrote before markers, is a failure,
-/// which is all such a jar wrote. `None` for a line spyc doesn't know, a
-/// later jar's marker or one with no header such as a panic message's next:
-/// shown, it decides nothing.
+/// A record's `line` read: its kind, by its marker, and its text.
+///
+/// A line with a header and no marker, as a jar wrote before markers, is a
+/// failure, which is all such a jar wrote. `None` for a line spyc doesn't
+/// know, a later jar's marker or one with no header such as a panic
+/// message's next: shown, it decides nothing.
 pub fn read(line: &str) -> Option<(Kind, &str)> {
     let (head, text) = line.split_once(": ")?;
     match head.split(' ').collect::<Vec<_>>()[..] {
