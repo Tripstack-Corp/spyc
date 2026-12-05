@@ -1627,7 +1627,9 @@ setting alike: nothing decides what a build does by its version
   alone: a jar holds a shared lock on a copy from its making (under a hidden
   name, renamed once locked) until its upgrade ends, and on the copy it
   keeps after a busy upgrade for as long as it keeps it (the owner's ruling
-  on refuter round 3's sweep).
+  on refuter round 3's sweep). A copy goes unlocked only on a file system
+  that refuses a directory's lock, where the sweep can't lock it either;
+  any other failure to lock fails the copy.
 - **A pane's jar starts its program when spyc connects** (decision M, the
   start's `hold`): the jar opens the PTY and holds the program until its
   first owner's `hello` is accepted, then starts it before that owner's
