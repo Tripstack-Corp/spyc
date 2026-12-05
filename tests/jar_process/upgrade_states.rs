@@ -124,6 +124,28 @@ fn s05_the_owners_pairs_hold_1_mib_at_most() {
     upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
 }
 
+/// S5, round 4: `owner_left` and `kitty_owner` are the jar's to set. Set
+/// by the owner, they were never counted, so each could hold 16 MiB, and the
+/// owner could overwrite the kitty flags' owner that the jar keeps. The
+/// owner's set of either is refused.
+#[test]
+#[ignore = "red until round 4: the owner sets the jar's own pairs"]
+fn s05_the_owner_cant_set_the_jars_own_pairs() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    for key in [spyc_jar::state::OWNER_LEFT, spyc_jar::state::KITTY_OWNER] {
+        let kept = kept_until_refused(&mut owner, 1, |_| Msg::SetInfo {
+            key: key.into(),
+            value: "1".into(),
+        });
+        assert_eq!(kept, 0, "the owner's {key} is refused");
+        // The refused round's pong, read before the next key's round.
+        owner.send(&Msg::Ping { n: 99 }).expect("ping");
+        recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 99 }));
+    }
+    upgrade(&jar, &mut owner).expect("the jar upgrades after the refusals");
+}
+
 /// S5, the snapshots: one is kept for each format, and a format can be any
 /// u16, so their number had no limit either. The jar keeps twice a frame's
 /// worth of snapshots (32 MiB) at most, of any formats, since it never
