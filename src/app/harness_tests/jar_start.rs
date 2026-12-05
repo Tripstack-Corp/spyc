@@ -677,26 +677,36 @@ pub(super) fn jar_says(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
-/// #1781: once this spyc owns its tab's jar, no mark says a spyc is still
-/// starting it, so another spyc's look offers it once this one has gone.
+/// #1781, #1793: a tab's start stays marked until a save lists its jar, so
+/// no look takes the jar for one no spyc owns while this spyc runs, though it
+/// stops before it saves; the save that lists the jar takes the mark.
 #[test]
-fn a_tab_whose_jar_answered_leaves_no_start_mark() {
+fn a_tabs_start_mark_stays_until_a_save_lists_its_jar() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         live_tab(&mut app, dir.path());
-        let names: Vec<String> = std::fs::read_dir(dir.path().join("tokens"))
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
+        let names = || -> Vec<String> {
+            std::fs::read_dir(dir.path().join("tokens"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        let kept = names();
         assert!(
-            names.iter().any(|n| !n.starts_with('.')),
-            "premise: its token is kept there: {names:?}"
+            kept.iter().any(|n| !n.starts_with('.')),
+            "premise: its token is kept there: {kept:?}"
         );
         assert!(
-            !names.iter().any(|n| n.ends_with(".starting")),
-            "a start is still marked: {names:?}"
+            kept.iter().any(|n| n.ends_with(".starting")),
+            "the start's mark went before a save listed its jar: {kept:?}"
+        );
+        assert!(app.autosave_session(), "premise: the session saved");
+        let saved = names();
+        assert!(
+            !saved.iter().any(|n| n.ends_with(".starting")),
+            "the save that lists its jar left the start's mark: {saved:?}"
         );
     });
 }
