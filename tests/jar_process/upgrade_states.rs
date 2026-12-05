@@ -599,6 +599,33 @@ fn a_kept_copy_is_locked_while_the_jar_keeps_it() {
     assert_program_survives(&mut jar, owner, "a kept copy locked");
 }
 
+/// Refuter round 3's nit: an upgrade that took a kept copy and panicked
+/// (here at its second validation, the first upgrade's being the first)
+/// removes the copy as the panic unwinds, where it was left for a sweep.
+#[test]
+#[ignore = "red until refuter round 3: a panic in an upgrade leaves its copies"]
+fn a_panic_after_taking_a_kept_copy_removes_it() {
+    let at: &std::path::Path = "upgrade-validated#2".as_ref();
+    let mut jar = Jar::start_env(&[("SPYC_JAR_PANIC_AT", at)], &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let named = busy_once(&jar, "jar-busy-once", "panics");
+    kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &named, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_FAILED),
+        "the panic is answered: {answer:?}"
+    );
+    eventually("the kept copy to go with the panic", || {
+        copy_entries(&jar).is_empty()
+    });
+    assert_program_survives(&mut jar, owner, "a panic after taking a kept copy");
+}
+
 /// The owner's ruling on the storeless copy (refuter round 2's R2): a busy
 /// upgrade keeps its copy, and the next request naming the same file,
 /// unchanged by content, runs that copy, so a new file's first-run check on
