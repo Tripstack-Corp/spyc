@@ -389,7 +389,6 @@ fn a_copies_directory_others_could_reach_is_closed_and_the_upgrade_runs() {
 /// `copies-closing`), the link's target is left as it was, where a close
 /// by name followed the link and changed the target's mode.
 #[test]
-#[ignore = "red until refuter round 3: the close follows a link swapped in after the check"]
 fn a_copies_directory_swapped_for_a_link_as_it_is_closed_leaves_the_target_alone() {
     use std::os::unix::fs::PermissionsExt;
     let pause = super::pause_points::Pause::new(&["copies-closing"]);

@@ -62,18 +62,26 @@ pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
 /// link, that others could reach: the copies directory of a jar with no
 /// store, opened by someone since (the owner's ruling on #1723). One that
 /// isn't this user's, or is a link, is left alone for [`private_dir`] to
-/// refuse, naming it.
+/// refuse, naming it. Opened without following a link, it is checked and
+/// closed through that one descriptor: a link put in its place meanwhile is
+/// never followed.
 fn close_if_own(dir: &Path) {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let own = dir.symlink_metadata().is_ok_and(|m| {
-        m.file_type().is_dir()
-            && m.uid() == rustix::process::getuid().as_raw()
-            && m.mode() & 0o077 != 0
+    use rustix::fs::{Mode, OFlags};
+    let Ok(fd) = rustix::fs::open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) else {
+        return;
+    };
+    let own = rustix::fs::fstat(&fd).is_ok_and(|m| {
+        m.st_uid == rustix::process::getuid().as_raw()
+            && Mode::from_raw_mode(m.st_mode).intersects(Mode::RWXG | Mode::RWXO)
     });
     if own {
         // Checked, not yet closed.
         crate::pause::at("copies-closing");
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        let _ = rustix::fs::fchmod(&fd, Mode::RWXU);
     }
 }
 
