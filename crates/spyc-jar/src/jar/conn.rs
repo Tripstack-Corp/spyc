@@ -283,31 +283,6 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
             send(&Msg::Snapshot(None));
         }
         Msg::Upgrade { binary } => crate::upgrade::begin(shared, conn, binary),
-        Msg::Release { token } if owner && token.len() < MIN_TOKEN => {
-            send(&Msg::Refused {
-                reason: reason::INVALID,
-                why: format!("a token is {MIN_TOKEN} bytes or more"),
-            });
-        }
-        Msg::Release { token } if owner => {
-            let mut st = shared.lock();
-            st.token = token;
-            // The successor gets the time a first owner gets before the
-            // linger starts (finding 17): a pane that doesn't linger
-            // survives being handed on.
-            st.had_owner = false;
-            drop(st);
-            // The old token's holders go with it: every reader is closed.
-            for (other, c) in shared.conns().iter() {
-                if *other != id && c.role == Role::Reader {
-                    c.close();
-                }
-            }
-            // Nothing this connection sends after its release may act on
-            // the jar: whatever follows, a `Kill` from its tab closing
-            // among them, is never read.
-            return Next::End;
-        }
         Msg::SetInfo { key, value } if owner => set_info(&mut shared.lock(), &key, &value),
         Msg::Describe => {
             send(&Msg::Description {
@@ -468,10 +443,6 @@ pub(super) fn release(shared: &Shared, id: u64) {
 
 /// How long a lookup may wait to ask its one question, or to take its answer.
 pub(super) const LOOKUP_DEADLINE: Duration = Duration::from_secs(5);
-
-/// The shortest token a release may set (R26): an empty one would open the
-/// jar to anyone.
-pub const MIN_TOKEN: usize = 16;
 
 /// Stream the log to one connection from its cursor, after whatever waits in
 /// its outbox, then the exit once everything before it has gone out.
