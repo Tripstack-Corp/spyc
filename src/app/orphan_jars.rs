@@ -187,6 +187,8 @@ impl App {
     /// key typed before the pop-up appeared answers nothing.
     pub(in crate::app) fn handle_orphan_jars_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         if !self.typed_after_the_ask() {
+            // `Spyc::answer` in tests/jar_adopt.rs counts this exact line.
+            crate::spyc_debug!("orphan jars: key dropped: read before the pop-up was drawn");
             return Vec::new();
         }
         match key.code {
@@ -225,6 +227,8 @@ impl App {
     /// answers nothing.
     pub(in crate::app) fn handle_orphan_jars_discard_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         if !self.typed_after_the_ask() {
+            // `Spyc::answer` in tests/jar_adopt.rs counts this exact line.
+            crate::spyc_debug!("orphan jars: key dropped: read before the pop-up was drawn");
             return Vec::new();
         }
         if key.code != KeyCode::Char('Y') {

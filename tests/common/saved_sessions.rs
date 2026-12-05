@@ -46,3 +46,31 @@ pub fn saved_pids(state: &Path) -> Vec<Option<i64>> {
         .map(|v| v["pid"].as_i64())
         .collect()
 }
+
+/// Every `jar_socket` the session files in `state` record.
+pub fn saved_jar_sockets(state: &Path) -> Vec<String> {
+    fn collect(v: &serde_json::Value, found: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(o) => {
+                if let Some(s) = o.get("jar_socket").and_then(|s| s.as_str()) {
+                    found.push(s.to_string());
+                }
+                o.values().for_each(|v| collect(v, found));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| collect(v, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for text in saved_session_files(state)
+        .into_iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+    {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            collect(&v, &mut found);
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
