@@ -99,6 +99,9 @@ pub(super) struct ReplayGate {
     /// replay. `None`: nothing to replay.
     live_from: Option<u64>,
     open: AtomicBool,
+    /// Whether the kitty keyboard flags were on once the pane had parsed up
+    /// to the head: `None` until it has.
+    ended_with_flags: Mutex<Option<bool>>,
 }
 
 impl ReplayGate {
@@ -107,6 +110,7 @@ impl ReplayGate {
         Self {
             live_from: None,
             open: AtomicBool::new(true),
+            ended_with_flags: Mutex::new(None),
         }
     }
 
@@ -115,6 +119,7 @@ impl ReplayGate {
         Self {
             live_from: Some(head),
             open: AtomicBool::new(false),
+            ended_with_flags: Mutex::new(None),
         }
     }
 
@@ -147,6 +152,23 @@ impl ReplayGate {
             self.open.store(true, Ordering::Release);
         }
         live
+    }
+
+    /// The pane has parsed up to the head, the flags `on` there or not.
+    pub(super) fn replay_ended(&self, on: bool) {
+        self.ended_with_flags
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(on);
+    }
+
+    /// Whether the pane has parsed up to the head and found the flags off.
+    pub(super) fn ended_with_flags_off(&self) -> bool {
+        *self
+            .ended_with_flags
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            == Some(false)
     }
 }
 
