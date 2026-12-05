@@ -1,5 +1,5 @@
 //! The two small things an upgrade reads that the blob doesn't hold: the new
-//! image's handover head (`upgrade::holder_of`) and the validator's proof
+//! image's handover head (`resume::holder_of`) and the validator's proof
 //! line (`validation::proves`). Neither may panic; a head made of the tag
 //! and a pid names that pid, and a proof line made for a blob proves it.
 #![no_main]
