@@ -98,4 +98,26 @@ mod checks {
         age(&this);
         assert_eq!(sweep(), [this], "an entry let go and old goes");
     }
+
+    /// Refuter round 3 on #1721: a jar with no store keeps its copies in
+    /// `jar-bin` beside its socket, where one a jar kept after a busy
+    /// upgrade outlived it, swept by nothing. A session's sweep takes an old
+    /// copy there that no live jar runs, as it takes a store's entry.
+    #[test]
+    #[ignore = "red until refuter round 3: nothing sweeps the copies beside the sockets"]
+    fn an_old_copy_beside_the_sockets_is_swept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("jst");
+        let root = dir.path().join("store");
+        let sockets = sockets(dir.path());
+        let copies = sockets.join(spyc_jar::store::COPIES);
+        std::fs::create_dir(&copies).unwrap();
+        std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let old = entry(&copies, "spyc-jar.1f.2a");
+        let fresh = entry(&copies, "spyc-jar.1f.2b");
+        age(&old);
+        let removed = store::sweep(&root, &sockets, Path::new(""), store::UNTOUCHED);
+        assert_eq!(removed, [old], "the old copy goes, the fresh one stays");
+        assert!(fresh.join("spyc-jar").exists(), "a fresh copy was swept");
+    }
 }
