@@ -925,7 +925,18 @@ mod tests {
             assert_ne!(name, "SAME_NAME", "the refused name kept");
             assert_eq!(app.runtime.handover_names_taken, 1, "no new start asked");
             assert!(!app.state.should_quit, "left before a jar of its own ran");
-            app.runtime.handover_names_taken = NAME_TRIES;
+            // The last of NAME_TRIES names, NAME_TRIES - 1 of them taken in
+            // place of a refused one, is the last start.
+            app.runtime.handover_names_taken = NAME_TRIES - 2;
+            app.runtime.handover_starting = true;
+            refused_at(&app, &name);
+            app.apply_handover_starts();
+            assert_eq!(
+                app.runtime.handover_names_taken,
+                NAME_TRIES - 1,
+                "the name before the last refused"
+            );
+            let name = app.state.session_name.clone().unwrap_or_default();
             app.runtime.handover_starting = true;
             refused_at(&app, &name);
             app.apply_handover_starts();
@@ -1250,6 +1261,31 @@ mod tests {
             assert!(app.runtime.handover_asked);
             assert!(!app.state.should_quit);
             assert_eq!(app.take_handover(), None);
+        });
+    }
+
+    /// #1743's done-when: `:name` refuses a name a saved session no spyc
+    /// runs goes by, which `spyc -r` restores under it, and says so.
+    #[test]
+    fn a_name_a_saved_session_goes_by_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(tmp.path().join("sessions"));
+            app.state.session_name = Some("ANISE".into());
+            let mut other = app.build_manifest();
+            other.id += 1;
+            other.name = "SAVED_NAME".into();
+            other.pid = None;
+            crate::state::sessions::save_session(&other).unwrap();
+            app.name_session("SAVED_NAME".into());
+            assert_eq!(
+                app.state.session_name.as_deref(),
+                Some("ANISE"),
+                "renamed to a saved session's name"
+            );
+            let flash = app.flash_text().unwrap_or_default();
+            assert!(flash.contains("a saved session"), "{flash}");
         });
     }
 

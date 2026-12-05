@@ -898,6 +898,53 @@ fn a_detach_whose_name_another_session_bound_detaches_under_another_name() {
     );
 }
 
+/// #1742, the refuter's second round: a `^d` that takes another name, its
+/// own going by another running session, leaves that name's event log to
+/// that session, and writes its own under the name it takes.
+#[test]
+fn a_detach_that_takes_another_name_leaves_the_names_log_to_its_session() {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let mut first = Attached::start(&dirs, &[]);
+    let mut second = Attached::start(&dirs, &[]);
+    first.wait_drawn(&dirs.mark());
+    second.wait_drawn(&dirs.mark());
+    for spyc in [&first, &second] {
+        spyc.type_keys(b":name SAME_NAME\r");
+        spyc.wait_for("the session to take the name", "session name: SAME_NAME");
+    }
+    first.type_keys(b"\x04");
+    assert!(first.exit().success(), "{:?}", first.text());
+    second.type_keys(b"\x04");
+    assert!(second.exit().success(), "{:?}", second.text());
+    let other = session_sockets(&dirs)
+        .iter()
+        .map(|s| s.file_stem().unwrap().to_string_lossy().into_owned())
+        .find(|n| n != "SAME_NAME")
+        .expect("the second session under a name of its own");
+    let log = |name: &str| {
+        std::fs::read_to_string(dirs.state.join(format!("spyc/events/{name}.log")))
+            .unwrap_or_default()
+    };
+    let first_said = "starting SAME_NAME's own jar";
+    let second_said = format!("starting {other}'s own jar");
+    assert!(
+        log("SAME_NAME").contains(first_said),
+        "the first session's log was taken: {:?}",
+        log("SAME_NAME")
+    );
+    assert!(
+        !log("SAME_NAME").contains(&second_said) && log(&other).contains(&second_said),
+        "the second session's handover isn't in its own log: {:?}",
+        log(&other)
+    );
+    assert!(
+        !log(&other).contains(first_said),
+        "the first session's lines carried into the second's: {:?}",
+        log(&other)
+    );
+}
+
 /// D2, as #1742 relies on it: a `^d` whose session jar can't be bound (the
 /// sessions directory here takes no new socket) leaves spyc running, its
 /// tab's program with it, and says why.
