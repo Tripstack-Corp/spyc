@@ -478,8 +478,14 @@ fn a_slow_holder_is_busy_leaks_nothing_and_the_next_upgrade_works() {
     );
     let after = fds(jar_pid);
     let new: Vec<&String> = after.iter().filter(|f| !before.contains(f)).collect();
+    // The one the jar keeps on purpose: its lock on the copy it keeps for
+    // the next request (the owner's ruling on refuter round 3's sweep).
+    let kept = new
+        .iter()
+        .filter(|f| f.contains(&format!("/{}/", spyc_jar::store::COPIES)))
+        .count();
     assert!(
-        after.len() <= before.len(),
+        kept <= 1 && after.len() <= before.len() + kept,
         "the jar has {} descriptors open after the failed hold, {} before; new: {new:?}",
         after.len(),
         before.len()

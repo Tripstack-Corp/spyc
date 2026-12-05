@@ -35,10 +35,69 @@ pub const MAX_BINARY: u64 = 256 << 20;
 /// The one file an upgrade runs, and whether the jar made it for this
 /// upgrade (a copy, [`remove_copy`]'s once the upgrade fails) or found it
 /// (a store entry, never removed).
-#[derive(Debug, PartialEq, Eq)]
+///
+/// A copy made now comes with its lock.
+#[derive(Debug)]
 pub struct OneFile {
     pub path: PathBuf,
     pub copied: bool,
+    pub lock: Option<CopyLock>,
+}
+
+/// A shared lock on a copy's entry, held by the jar that made or keeps it.
+///
+/// It is held from the copy's making until its upgrade ends: spyc's sweep
+/// removes only a copy it can lock alone (the owner's ruling on refuter
+/// round 3's sweep). Let go when dropped, and at an `exec`.
+#[derive(Debug)]
+pub struct CopyLock {
+    _held: std::os::fd::OwnedFd,
+}
+
+impl CopyLock {
+    /// Lock the entry directory `entry`, never through a link.
+    fn take(entry: &Path) -> anyhow::Result<Self> {
+        use rustix::fs::{FlockOperation, Mode, OFlags};
+        let fd = rustix::fs::open(
+            entry,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .with_context(|| format!("open {}", entry.display()))?;
+        rustix::fs::flock(&fd, FlockOperation::LockShared)
+            .with_context(|| format!("lock {}", entry.display()))?;
+        Ok(Self { _held: fd })
+    }
+}
+
+/// Copies an upgrade made or took and hasn't kept: removed when dropped,
+/// however the upgrade ends, a panic's unwinding included.
+#[derive(Default)]
+pub struct Leftovers(Vec<PathBuf>);
+
+impl Leftovers {
+    /// `copy` goes when the upgrade ends.
+    pub fn add(&mut self, copy: &Path) {
+        if !self.0.iter().any(|c| c == copy) {
+            self.0.push(copy.to_path_buf());
+        }
+    }
+
+    /// `copy` is kept after all.
+    pub fn keep(&mut self, copy: &Path) {
+        self.0.retain(|c| c != copy);
+    }
+}
+
+impl Drop for Leftovers {
+    fn drop(&mut self) {
+        for copy in std::mem::take(&mut self.0) {
+            // A debug build's removal may be held here, as a hung file
+            // system would hold it.
+            crate::pause::at("copy-removing");
+            remove_copy(&copy);
+        }
+    }
 }
 
 /// `dir` is a directory, not a link, owned by this user and closed to
@@ -62,7 +121,8 @@ pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
 /// link, that others could reach: the copies directory of a jar with no
 /// store, opened by someone since (the owner's ruling on #1723). One that
 /// isn't this user's, or is a link, is left alone for [`private_dir`] to
-/// refuse, naming it. Opened without following a link, it is checked and
+/// refuse, naming it, and so is one its owner can't read, which can't be
+/// opened to close. Opened without following a link, it is checked and
 /// closed through that one descriptor: a link put in its place meanwhile is
 /// never followed.
 fn close_if_own(dir: &Path) {
@@ -134,6 +194,7 @@ pub fn one_file(
         return Ok(OneFile {
             path: named.to_path_buf(),
             copied: false,
+            lock: None,
         });
     }
     let dir = if let Some(s) = store {
@@ -154,9 +215,14 @@ pub fn one_file(
         return Ok(OneFile {
             path: kept.to_path_buf(),
             copied: true,
+            lock: None,
         });
     }
-    write_whole(named, &dir).map(|path| OneFile { path, copied: true })
+    write_whole(named, &dir).map(|(path, lock)| OneFile {
+        path,
+        copied: true,
+        lock: Some(lock),
+    })
 }
 
 /// Whether `kept`, a copy kept after a busy upgrade, may run for `named`.
@@ -254,8 +320,10 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 
 /// Copy `src` into a new entry of `dir`, named after it and made unique:
 /// written to a temporary name, synced, made `0555`, then renamed, so no
-/// partial binary ever sits under an entry's name.
-fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
+/// partial binary ever sits under an entry's name. The entry is made under
+/// a hidden name, which no sweep reads, and locked ([`CopyLock`]) before
+/// it takes its own.
+fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<(PathBuf, CopyLock)> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let stem = src
         .file_name()
@@ -263,14 +331,16 @@ fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let entry = dir.join(format!("{stem}.{:x}.{nanos:x}", std::process::id()));
+    let name = format!("{stem}.{:x}.{nanos:x}", std::process::id());
+    let (entry, making) = (dir.join(&name), dir.join(format!(".{name}.making")));
     let (from, _) = open_binary(src)?;
     std::fs::DirBuilder::new()
         .mode(0o700)
-        .create(&entry)
-        .with_context(|| format!("create {}", entry.display()))?;
-    let tmp = entry.join(".spyc-jar.partial");
-    let copied = (|| -> anyhow::Result<()> {
+        .create(&making)
+        .with_context(|| format!("create {}", making.display()))?;
+    let made = (|| -> anyhow::Result<CopyLock> {
+        let lock = CopyLock::take(&making)?;
+        let tmp = making.join(".spyc-jar.partial");
         let mut to = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -289,19 +359,20 @@ fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
         to.flush()?;
         to.sync_all()?;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o555))?;
-        let file = entry.join(ENTRY_FILE);
-        std::fs::rename(&tmp, &file)?;
-        if let Ok(d) = std::fs::File::open(&entry) {
+        std::fs::rename(&tmp, making.join(ENTRY_FILE))?;
+        std::fs::rename(&making, &entry).with_context(|| format!("name {}", entry.display()))?;
+        if let Ok(d) = std::fs::File::open(dir) {
             let _ = d.sync_all();
         }
-        Ok(())
+        Ok(lock)
     })();
-    if let Err(e) = copied {
-        let _ = std::fs::remove_file(&tmp);
-        let _ = std::fs::remove_dir(&entry);
-        return Err(e);
+    match made {
+        Ok(lock) => Ok((entry.join(ENTRY_FILE), lock)),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&making);
+            Err(e)
+        }
     }
-    Ok(entry.join(ENTRY_FILE))
 }
 
 #[cfg(test)]
@@ -379,13 +450,8 @@ mod tests {
         let entry = store.join("abc123").join(ENTRY_FILE);
         binary(&entry);
         let copies = tmp.path().join("copies");
-        assert_eq!(
-            one_file(&entry, Some(&store), &copies, None).unwrap(),
-            OneFile {
-                path: entry.clone(),
-                copied: false
-            }
-        );
+        let found = one_file(&entry, Some(&store), &copies, None).unwrap();
+        assert_eq!((found.path, found.copied), (entry, false));
 
         let loose = tmp.path().join("jar-next");
         std::fs::write(&loose, b"the new binary").unwrap();

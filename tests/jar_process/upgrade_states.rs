@@ -578,7 +578,6 @@ fn kept_after_busy(
 /// copy it keeps after a busy upgrade, so a sweep that may remove only a
 /// copy it can lock leaves it, however long it goes untouched.
 #[test]
-#[ignore = "red until the owner's ruling on the sweep: a kept copy is locked, and a copy goes only once locked"]
 fn a_kept_copy_is_locked_while_the_jar_keeps_it() {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
     let (mut jar, mut owner, mut seen) = counting();
@@ -603,7 +602,6 @@ fn a_kept_copy_is_locked_while_the_jar_keeps_it() {
 /// (here at its second validation, the first upgrade's being the first)
 /// removes the copy as the panic unwinds, where it was left for a sweep.
 #[test]
-#[ignore = "red until refuter round 3: a panic in an upgrade leaves its copies"]
 fn a_panic_after_taking_a_kept_copy_removes_it() {
     let at: &std::path::Path = "upgrade-validated#2".as_ref();
     let mut jar = Jar::start_env(&[("SPYC_JAR_PANIC_AT", at)], &[], &counter());

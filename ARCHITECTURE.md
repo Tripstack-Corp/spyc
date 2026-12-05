@@ -1621,7 +1621,13 @@ setting alike: nothing decides what a build does by its version
   runs as this build; a `spyc-jar` missing, unable to run or of another
   build is no usable jar. Its
   sweep removes only an entry no live jar reports, not spyc's own, a day
-  untouched, and nothing while any live jar won't say what it runs.
+  untouched, and nothing while any live jar won't say what it runs. It
+  sweeps the copies an upgrade made in `jar-bin/` beside the pane jars'
+  sockets and the sessions' alike, and removes only a copy it can lock
+  alone: a jar holds a shared lock on a copy from its making (under a hidden
+  name, renamed once locked) until its upgrade ends, and on the copy it
+  keeps after a busy upgrade for as long as it keeps it (the owner's ruling
+  on refuter round 3's sweep).
 - **A pane's jar starts its program when spyc connects** (decision M, the
   start's `hold`): the jar opens the PTY and holds the program until its
   first owner's `hello` is accepted, then starts it before that owner's
