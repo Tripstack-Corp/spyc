@@ -73,3 +73,43 @@ fn a_jar_that_ends_well_leaves_no_log() {
         log.display()
     );
 }
+
+/// What the record at `log` holds once the jar has seen its program end:
+/// its description has an `exit` then (#1792).
+fn once_its_program_ended(jar: &Jar, log: &std::path::Path) -> String {
+    eventually("the jar to see its program end", || {
+        spyc_jar::client::describe(&jar.socket).is_ok_and(|f| f.iter().any(|(k, _)| k == "exit"))
+    });
+    std::fs::read_to_string(log).unwrap_or_else(|e| format!("({}: {e})", log.display()))
+}
+
+/// Issue #1792: a jar's record says which signal ended its program, as the
+/// jar keeps the program's exit for an owner.
+#[test]
+fn a_jar_records_the_signal_that_ended_its_program() {
+    let jar = Jar::keeping_its_exit(&[], &["/bin/cat"]);
+    let log = PathBuf::from(described(&jar, "record"));
+    let program: i32 = described(&jar, "program_pid")
+        .parse()
+        .expect("the program's pid");
+    assert!(program > 0, "premise: the program runs");
+    let term = nix::sys::signal::Signal::SIGTERM;
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(program), term).expect("end the program");
+    let text = once_its_program_ended(&jar, &log);
+    assert!(
+        text.contains(&format!("signal {}", term as i32)),
+        "the record doesn't name the signal that ended the program: {text:?}"
+    );
+}
+
+/// Issue #1792: a jar's record says the code its program exited with.
+#[test]
+fn a_jar_records_the_code_its_program_exited_with() {
+    let jar = Jar::keeping_its_exit(&[], &sh("exit 3"));
+    let log = PathBuf::from(described(&jar, "record"));
+    let text = once_its_program_ended(&jar, &log);
+    assert!(
+        text.contains("code 3"),
+        "the record doesn't say the code the program exited with: {text:?}"
+    );
+}
