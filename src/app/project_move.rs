@@ -612,8 +612,13 @@ impl App {
             .running_sessions()
             .into_iter()
             .find(|r| r.name == name || r.address == name);
-        let own = self.state.session_name.as_deref() == Some(name)
-            || session.as_ref().is_some_and(|r| self.is_this_session(r));
+        // A running session that answers to the name is this one only when
+        // it is: a plain spyc going by the name of a session another spyc
+        // bound first takes it for that session (#1742).
+        let own = session.as_ref().map_or_else(
+            || self.state.session_name.as_deref() == Some(name),
+            |r| self.is_this_session(r),
+        );
         if own {
             self.state
                 .flash_error(format!("attach {word}: {name} is this session"));
@@ -627,12 +632,17 @@ impl App {
         session.map(|s| (s.name, s.socket))
     }
 
-    /// Whether `running` is this spyc's session: its own jar's, else one going
-    /// by its name.
+    /// Whether `running` is this spyc's session: its own jar's, else one whose
+    /// jar runs this spyc as its program. A name says nothing: a plain spyc
+    /// can go by the name of one another spyc bound (#1742).
     fn is_this_session(&self, running: &crate::pane::jar::attach::Running) -> bool {
         match &self.runtime.own_jar {
             Some(jar) => running.address == jar.address(),
-            None => self.state.session_name.as_deref() == Some(running.name.as_str()),
+            None => crate::pane::jar::place::describe(&running.socket).is_ok_and(|fields| {
+                fields
+                    .iter()
+                    .any(|(k, v)| k == "program_pid" && v.parse() == Ok(std::process::id()))
+            }),
         }
     }
 
