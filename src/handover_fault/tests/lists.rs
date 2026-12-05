@@ -32,10 +32,11 @@ pub(super) const KEPT: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/session.rs",
-        "super::tokens::forget(place, &socket);",
+        "give_back_token(place, &socket, prior.as_deref());",
         "the session's jar didn't come up (it failed to spawn, exited, or wasn't \
-         live in time and was killed), so the handover stays where it is and \
-         the token goes with that jar",
+         live in time and was killed), or another's is bound at the name, so the \
+         handover stays where it is: the token goes with that jar, and the token \
+         file holds what it held before the start",
     ),
 ];
 

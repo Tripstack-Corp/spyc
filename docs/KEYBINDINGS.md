@@ -333,7 +333,7 @@ appear on the top bar and persist across `spyc -r`.
 | `:project [.\|<path>\|clear\|config]` | Manage `PROJECT_HOME`; `config` opens the project's own config file |
 | `:startdir [.\|<path>]` | Manage start dir |
 | `:order [N]` | Move the project in view to place N of the open projects; bare, show their order |
-| `:name <NEW>` | Rename the active session, refused while another running session goes by that name |
+| `:name <NEW>` | Rename the active session, refused while another running session, or a saved one no spyc runs, goes by that name |
 | `:whoami` | Show `user@host` in the status line |
 | `Space s` / `I` | Session info (pid, rss, counts) |
 | `?` / `F1` / `Space ?` | This help overlay |

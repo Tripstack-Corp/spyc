@@ -83,8 +83,9 @@ pub(super) enum Refused {
     Failed(String),
 }
 
-/// How many names `^d` takes in turn when another session's jar is bound
-/// at each: more than one only when sessions start at the same moment.
+/// How many names `^d` starts its session's jar under in turn, each after
+/// the first taken because another session's jar was bound at the one
+/// before: more than one only when sessions start at the same moment.
 const NAME_TRIES: u8 = 8;
 
 /// The binary spyc runs from, as it was when spyc started: an install puts a
@@ -288,7 +289,7 @@ impl App {
                 Ok(()) => {}
                 // A session goes by a name once its jar is bound there
                 // (#1742): another's was, so this one takes another.
-                Err(Refused::NameTaken) if self.runtime.handover_names_taken < NAME_TRIES => {
+                Err(Refused::NameTaken) if self.runtime.handover_names_taken + 1 < NAME_TRIES => {
                     self.runtime.handover_names_taken += 1;
                     self.runtime
                         .handover_first_name
@@ -350,7 +351,12 @@ impl App {
     /// before the handover took others, and says why.
     fn handover_stays(&mut self, e: &anyhow::Error) {
         self.runtime.handover_names_taken = 0;
-        if let Some(first) = self.runtime.handover_first_name.take() {
+        if let Some(first) = self.runtime.handover_first_name.take()
+            && self.state.session_name.as_ref() != Some(&first)
+        {
+            // Its log stays apart from the one under that name, which
+            // another session writes too.
+            self.leave_event_log(None);
             self.state.session_name = Some(first);
         }
         let said = refused_detach(e);
@@ -686,11 +692,32 @@ impl App {
             .map(|_| generate())
             .find(|n| n != taken && !saved.contains(n) && !self.name_bound_elsewhere(n))
             .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()));
+        self.leave_event_log(Some(taken));
         let said = format!("{taken} is another session's; this one goes by {name}");
         self.state.note_event(&said);
         self.state.flash_info(said);
         self.state.session_name = Some(name.clone());
         name
+    }
+
+    /// Whether a saved session no spyc runs goes by `name`, this one's own
+    /// save aside: `spyc -r` restores it under that name (#1743).
+    fn name_saved_elsewhere(&self, name: &str) -> bool {
+        let sessions = self
+            .runtime
+            .sessions_dir
+            .clone()
+            .unwrap_or_else(crate::pane::jar::place::this_users_sessions);
+        let own = self
+            .runtime
+            .own_jar
+            .as_ref()
+            .map(|j| j.socket().to_path_buf());
+        crate::state::sessions::load_manifests().iter().any(|m| {
+            m.name == name
+                && Some(m.id) != self.state.session_id
+                && !m.running_in(&sessions, own.as_deref())
+        })
     }
 
     /// Have the session go by `name`, already normalized. A name its jar's
@@ -714,6 +741,12 @@ impl App {
         {
             self.state.flash_error(format!(
                 "name: another session goes by {name}; `spyc attach {name}` reaches it"
+            ));
+            return;
+        }
+        if self.name_saved_elsewhere(&name) {
+            self.state.flash_error(format!(
+                "name: a saved session goes by {name}; `spyc -r` restores it under that name"
             ));
             return;
         }
@@ -907,6 +940,28 @@ mod tests {
         });
     }
 
+    /// A place for jars in `dir` with no jar binary: each start `^d` asks
+    /// for fails, and never in this user's own sessions directory.
+    fn no_jars_in(app: &mut App, dir: &std::path::Path) {
+        app.runtime.jar_place = Some(crate::pane::jar::Place {
+            binary: dir.join("no-spyc-jar"),
+            dirs: vec![dir.join("run")],
+            tokens: dir.join("tokens"),
+            hold: std::time::Duration::from_secs(1),
+            repaint_hold: std::time::Duration::from_secs(1),
+        });
+    }
+
+    /// Wait for the start a `^d`'s new name asked for to land, and drop it:
+    /// these tests land each start's answer themselves.
+    fn drop_started(app: &mut App) {
+        let mut patience = crate::patience::Patience::new("the handover's start to land");
+        while app.runtime.handover_starts.drain().is_empty() {
+            patience.tick(String::new);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     /// #1742, the owner's direction: a bind decides a name. A `^d` whose
     /// session jar's bind was refused, another session's jar bound at its
     /// name first (as two `^d` at once meet it), takes another name and
@@ -917,10 +972,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
             app.state.session_name = Some("SAME_NAME".into());
             app.runtime.handover_starting = true;
             refused_at(&app, "SAME_NAME");
             app.apply_handover_starts();
+            drop_started(&mut app);
             let name = app.state.session_name.clone().unwrap_or_default();
             assert_ne!(name, "SAME_NAME", "the refused name kept");
             assert_eq!(app.runtime.handover_names_taken, 1, "no new start asked");
@@ -931,6 +988,7 @@ mod tests {
             app.runtime.handover_starting = true;
             refused_at(&app, &name);
             app.apply_handover_starts();
+            drop_started(&mut app);
             assert_eq!(
                 app.runtime.handover_names_taken,
                 NAME_TRIES - 1,
@@ -959,6 +1017,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let mut app = App::test_app(tmp.path().to_path_buf());
+            no_jars_in(&mut app, tmp.path());
             app.state.session_name = Some("SAME_NAME".into());
             app.runtime.handover_starting = true;
             refused_at(&app, "SAME_NAME");
