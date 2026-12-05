@@ -489,7 +489,7 @@ fn try_run(
         .collect();
     // SPYC-TRAP(jar-upgrade-holder): without these copies, macOS flushes
     // every connection while it is in flight across the `exec`.
-    let holder = Group::new(hold(binary, &held, &blob)?);
+    let holder = hold(binary, &held, &blob)?;
     // The holder holds the sockets, the `exec` not yet made.
     crate::pause::at("upgrade-held");
     drop(blob_write);
@@ -698,7 +698,7 @@ fn hold(
     binary: &Path,
     held: &[BorrowedFd<'_>],
     blob: &[u8],
-) -> Result<std::process::Child, (u16, anyhow::Error)> {
+) -> Result<Group, (u16, anyhow::Error)> {
     let busy = |e: anyhow::Error| (reason::UPGRADE_BUSY, e);
     let (ours, theirs) = crate::jar::pair().context("socketpair").map_err(busy)?;
     // Its start is inside its deadline.
@@ -761,7 +761,7 @@ fn hold(
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
             ) =>
         {
-            end_group(child);
+            child.end();
             Err((
                 reason::UPGRADE_BUSY,
                 anyhow!(
@@ -780,12 +780,12 @@ fn hold(
 /// group can't be a stranger's yet when it is ended.
 fn ended_unanswered(
     binary: &Path,
-    child: std::process::Child,
+    child: Group,
     until: Instant,
     e: &dyn std::fmt::Display,
 ) -> (u16, anyhow::Error) {
-    let went = holder_went(&child, until);
-    end_group(child);
+    let went = holder_went(child.child(), until);
+    child.end();
     match went {
         HolderWent::Busy => (
             reason::UPGRADE_BUSY,
@@ -827,13 +827,14 @@ impl Start {
 /// Start `binary`'s `what` with `stdio` (its standard input, output and
 /// error), leading a process group of its own, by `until`: a start that a
 /// file system that hangs holds is busy then (#1721), and ended if it ever
-/// starts. The OS's own refusal is the caller's to read.
+/// starts. The OS's own refusal is the caller's to read. What starts is a
+/// [`Group`] from its spawn on, so no way out leaves it running.
 pub(crate) fn start_by(
     binary: &Path,
     what: Start,
     stdio: [Stdio; 3],
     until: Instant,
-) -> Result<std::io::Result<std::process::Child>, (u16, anyhow::Error)> {
+) -> Result<std::io::Result<Group>, (u16, anyhow::Error)> {
     let Start(subcommand, point, thread) = what;
     let path = binary.to_path_buf();
     let started = crate::threads::within(
@@ -851,14 +852,13 @@ pub(crate) fn start_by(
                 .stdout(output)
                 .stderr(errors)
                 .spawn()
+                .map(Group::new)
         },
         {
             let what = format!("the start of {} {subcommand}", binary.display());
-            move |late: Result<std::io::Result<std::process::Child>, String>| {
+            move |late: Result<std::io::Result<Group>, String>| {
                 let step = Waited::landed(&late);
-                if let Ok(Ok(child)) = late {
-                    end_group(child);
-                }
+                drop(late);
                 note_waiting(&what, step);
             }
         },

@@ -88,7 +88,6 @@ pub fn validate(
     let child =
         crate::upgrade::start_by(binary, crate::upgrade::Start::VALIDATOR, stdio, start_until)?
             .map_err(|e| unstarted(binary, e))?;
-    let child = crate::upgrade::Group::new(child);
     // The validator runs, its output not yet read.
     crate::pause::at("validating");
     // Shut down when the validation ends, however it ends: a thread still
