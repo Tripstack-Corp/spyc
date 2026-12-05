@@ -10,7 +10,9 @@
 //! program ended, its exit code or the signal that ended it (#1792): never
 //! the program's output. It is bounded: once it holds [`CAP`] bytes,
 //! its older half goes, whole lines at a time. A jar that ends well, its
-//! program's exit collected or its linger run out, removes it.
+//! program's exit collected or its linger run out, removes it. Each line is
+//! marked with its [`Kind`]; `JAR_PROTOCOL.md`, "A jar's record", has the
+//! format and how a reader takes a line it doesn't know.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
