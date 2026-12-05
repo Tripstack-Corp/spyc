@@ -96,6 +96,11 @@ jobs:
   test:
     name: Tests (cargo test --all-targets)
     runs-on: ubuntu-latest
+    # actions: read lets the fixture script tell a tag release.yml still
+    # publishes from one whose release is gone.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain + C compiler
@@ -105,8 +110,10 @@ jobs:
         run: make test
       - name: Build-directory script tests
         run: make test-scripts
-      # Every released spyc-jar (3.0.0 on), fetched from its release, driven by
-      # this build's client: a released jar runs on under every later spyc.
+      # Every release's spyc and spyc-jar (3.0.0-rc.1 on, rcs included), Linux's
+      # static musl build, fetched from its release and driven beside this
+      # build: a released jar runs on under every later spyc, and a released
+      # spyc beside a later jar. macOS's: jar-compat.yml.
       - name: Released jars (jar_compat)
         env:
           GH_TOKEN: ${{ github.token }}
