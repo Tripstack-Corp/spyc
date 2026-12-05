@@ -16,8 +16,8 @@ use spyc_jar::client::Client;
 use spyc_jar::proto::{self, Msg, Role, reason};
 
 use super::upgrade::{
-    assert_program_survives, count_on, first_validation_ended, held_until, jar_script,
-    upgrade_answer,
+    assert_program_survives, count_on, held_until, holding_its_writers, jar_script,
+    parked_then_let_go, upgrade_answer,
 };
 use super::*;
 
@@ -326,34 +326,25 @@ fn a_binary_that_refuses_is_rejected_for_what_it_did() {
 /// spyc starved by load) keeps its connection: the upgrade is refused as
 /// busy rather than going ahead without it, and every frame still comes.
 ///
-/// The owner's thread guesses the park from a lookup's silence and must read
-/// within the jar's own 3 s park deadline; when it doesn't, the jar says so
-/// (busy: a thread didn't reach a safe point), the scenario never came
-/// about, and it is set up again, at most three times.
+/// The case needs answers waiting in the owner's outbox as the jar parks, and
+/// an owner that reads none of them. While the file a debug jar's
+/// `SPYC_JAR_HOLD_WRITERS` names exists, its writers take no new batch, so
+/// the answers to the owner's pings wait unsent until the upgrade parks the
+/// writer: what a starved owner leaves behind, without the owner having to
+/// read a batch inside the jar's park deadline to let its writer park, which
+/// a starved test thread can miss (#1368). The hold goes once every thread
+/// has parked (the jar's `upgrade-parked` pause); the flush that follows is
+/// the owner's to take, and it takes nothing until the upgrade is answered.
 #[test]
 fn an_owner_that_cant_take_its_last_frames_keeps_its_connection() {
-    let mut missed = Vec::new();
-    for _ in 0..3 {
-        match owner_cant_flush() {
-            None => return,
-            Some(why) => missed.push(why),
-        }
-    }
-    panic!("the owner never held its last frames through a park: {missed:?}");
-}
-
-/// One go at (5): `None` when the jar kept the owner and refused the
-/// upgrade for its last frames, the reason the jar gave when the park the
-/// scenario needs never came, and a panic for anything else.
-fn owner_cant_flush() -> Option<String> {
-    let mut jar = Jar::start(
+    let (mut jar, pause, hold) = holding_its_writers(
         &["--deadline-ms", "60000"],
-        &sh("yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c 2000000; exec cat"),
+        // No newline: a PTY prints each as `\r\n`, more than the program
+        // wrote, and the owner reads to the end of exactly what it printed.
+        &sh(
+            "yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | tr -d '\\n' | head -c 2000000; exec cat",
+        ),
     );
-    // The owner: replays the whole log a second time and queues answers to
-    // its pings behind it, then reads only the log's batch once the jar
-    // parks, so its writer parks with the answers waiting, and reads nothing
-    // more until the upgrade has been answered.
     // Its socket's file exists from its `bind`, a moment before it listens:
     // wait for a connection it takes.
     let mut sock = None;
@@ -376,8 +367,8 @@ fn owner_cant_flush() -> Option<String> {
         "premise: the owner is welcomed"
     );
     proto::write_msg(&mut sock, &Msg::Replay { from: 0 }).expect("replay");
-    // All of it first, acknowledged, so the program has printed everything
-    // and nothing paces it; then the whole log again, unread.
+    // All of it first, acknowledged, so the program has printed everything,
+    // nothing paces it, and its writer has nothing left to send.
     let mut head = 0;
     while head < 2_000_000 {
         if let Ok(Some(Msg::Output { offset, bytes })) = proto::read_msg(&mut sock) {
@@ -385,10 +376,12 @@ fn owner_cant_flush() -> Option<String> {
             proto::write_msg(&mut sock, &Msg::Ack { offset: head }).expect("ack");
         }
     }
-    proto::write_msg(&mut sock, &Msg::Replay { from: 0 }).expect("replay");
     let mut requester = jar.connect(Role::Reader);
     let mut seen = Seen::default();
-    let pings: Vec<u8> = (0..20_000u64)
+    // From here the writers hold their next batch: the answers to the pings
+    // wait in the owner's outbox, more than any socket's buffers take.
+    std::fs::write(&hold, "").expect("hold the writers");
+    let pings: Vec<u8> = (0..PINGS)
         .flat_map(|n| proto::encode(&Msg::Ping { n }))
         .collect();
     (&sock).write_all(&pings).expect("pings");
@@ -406,57 +399,34 @@ fn owner_cant_flush() -> Option<String> {
         described(&jar, "pings") == "read"
     });
     let answered = Arc::new(AtomicBool::new(false));
-    let first = jar.dir.path().join("first-run-paid");
     let owner = {
         let answered = Arc::clone(&answered);
-        let first = first.clone();
         std::thread::spawn(move || {
-            let until = Instant::now() + UPGRADE_AT_MOST;
-            while !first_validation_ended(&first) {
-                if Instant::now() > until {
-                    return Err("the jar never parked".to_string());
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let mut sock = sock;
-            loop {
-                match proto::read_msg(&mut sock) {
-                    Ok(Some(Msg::Pong { .. })) => break,
-                    Ok(_) => {}
-                    Err(e) => return Err(format!("the owner's connection ended: {e:?}")),
-                }
-            }
+            // Parked, the writers take no batch until the upgrade is
+            // answered: the hold can go.
+            parked_then_let_go(&pause, &hold, &sock)?;
             while !answered.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            // Now it reads again: every answer still comes, and the
-            // connection lives.
+            // Now it reads: every answer still comes, and the connection
+            // lives.
+            let mut sock = sock;
             let _ = sock.set_read_timeout(Some(SETTLE_GUARD));
             loop {
                 match proto::read_msg(&mut sock) {
-                    Ok(Some(Msg::Pong { n: 19_999 })) => return Ok(()),
+                    Ok(Some(Msg::Pong { n })) if n == PINGS - 1 => return Ok(()),
                     Ok(_) => {}
                     Err(e) => return Err(format!("the owner's connection ended: {e:?}")),
                 }
             }
         })
     };
-    let next = jar_script(
-        jar.dir.path(),
-        "jar-next",
-        &format!(
-            "validate-handover) [ -e {first} ] || {{ sleep 1; echo $$ > {first}; }};;",
-            first = first.display()
-        ),
-    );
-    let (answer, _) = upgrade_answer(&mut requester, &mut seen, &next, UPGRADE_AT_MOST);
+    let next = jar_script(jar.dir.path(), "jar-next", "");
+    // Twice the owner's wait for the park: one that ends unparked lets go of
+    // the hold, and a refusal the hold kept back still comes.
+    let (answer, _) = upgrade_answer(&mut requester, &mut seen, &next, 2 * UPGRADE_AT_MOST);
     answered.store(true, Ordering::SeqCst);
     let kept = owner.join().expect("the owner");
-    if let Some(Msg::Refused { why, .. }) = &answer
-        && why.contains("safe point")
-    {
-        return Some(why.clone());
-    }
     assert_eq!(
         reason_of(answer.as_ref()),
         Some(reason::UPGRADE_BUSY),
@@ -468,8 +438,11 @@ fn owner_cant_flush() -> Option<String> {
         "busy because the owner didn't take its last frames: {answer:?}"
     );
     kept.unwrap_or_else(|e| panic!("{e}"));
-    None
 }
+
+/// How many pings the owner of (5) sends: answers past any socket's buffers
+/// (about 1.4 MB), well inside the jar's outbox cap.
+const PINGS: u64 = 100_000;
 
 /// (6) A holder slow to say it has the sockets: busy, the holder ended with
 /// everything it started (which would otherwise keep the jar's sockets in
