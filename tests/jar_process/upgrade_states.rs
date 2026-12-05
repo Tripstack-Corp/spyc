@@ -368,7 +368,6 @@ fn copies_dir(jar: &Jar) -> PathBuf {
 /// socket. One of this user's that someone opened to others is closed again
 /// (the owner's ruling on #1723), and the upgrade runs.
 #[test]
-#[ignore = "red until the jar-bin ruling: a copies directory open to others refuses (6)"]
 fn a_copies_directory_others_could_reach_is_closed_and_the_upgrade_runs() {
     use std::os::unix::fs::PermissionsExt;
     let (mut jar, mut owner, mut seen) = counting();
