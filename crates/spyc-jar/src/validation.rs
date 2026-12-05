@@ -88,6 +88,8 @@ pub fn validate(
     let child =
         crate::upgrade::start_by(binary, crate::upgrade::Start::VALIDATOR, stdio, start_until)?
             .map_err(|e| unstarted(binary, e))?;
+    // The validator runs, its output not yet read.
+    crate::pause::at("validating");
     // Shut down when the validation ends, however it ends: a thread still
     // writing the blob or reading the output, for a child of the validator
     // that keeps either open, ends then rather than with that child (S10).
