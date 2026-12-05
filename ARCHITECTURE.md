@@ -1212,7 +1212,11 @@ before, which a starter that skipped the lock may have kept for the jar bound
 there. `^d` then takes another name and starts again, going back to its first
 name once eight have been refused. A session that leaves a name another goes by
 leaves that name's event log too: its lines stay where both sessions wrote
-them. The spyc a `^d` starts restores the save that `^d` made, by its id
+them. A `^d` trying another name writes that name's log from what the session
+holds, which the spyc in its jar reads back; when the try fails, what it noted
+meanwhile goes to the log it had, and the tried name's log goes. Read back
+from a shared log, the session's own lines came twice, and its try's lines
+stayed in a log no session went by. The spyc a `^d` starts restores the save that `^d` made, by its id
 (`--handed-over-session`), not the newest under the name, which the other
 `^d` saved under too. Nothing reports a wrong answer here: each spyc
 believes it has detached.

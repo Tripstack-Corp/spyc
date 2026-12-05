@@ -213,6 +213,7 @@ impl App {
         self.state.note_event(&format!(
             "detach: starting {name}'s own jar for spyc to move into, its tabs running on"
         ));
+        self.try_event_log(&name);
         self.flush_events();
         let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));
         let results = self
@@ -294,6 +295,7 @@ impl App {
                     self.runtime
                         .handover_first_name
                         .get_or_insert_with(|| name.clone());
+                    self.back_event_log();
                     self.take_unbound_name(&name);
                     self.prepare_handover();
                     continue;
@@ -351,17 +353,11 @@ impl App {
     /// before the handover took others, and says why.
     fn handover_stays(&mut self, e: &anyhow::Error) {
         self.runtime.handover_names_taken = 0;
-        if let Some(first) = self.runtime.handover_first_name.take()
-            && self.state.session_name.as_ref() != Some(&first)
-        {
-            // Its log stays apart from the one under that name, which
-            // another session writes too.
-            self.leave_event_log(None);
+        self.back_event_log();
+        if let Some(first) = self.runtime.handover_first_name.take() {
             self.state.session_name = Some(first);
         }
-        let said = refused_detach(e);
-        self.state.note_event(&said);
-        self.state.flash_error(said);
+        self.state.flash_error(refused_detach(e));
     }
 
     /// The session saved again as this spyc's, after a handover that stayed.
@@ -692,9 +688,11 @@ impl App {
             .map(|_| generate())
             .find(|n| n != taken && !saved.contains(n) && !self.name_bound_elsewhere(n))
             .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()));
-        self.leave_event_log(Some(taken));
+        // A `^d` trying names tells the log itself.
+        if self.runtime.handover_first_name.is_none() {
+            self.leave_event_log(taken);
+        }
         let said = format!("{taken} is another session's; this one goes by {name}");
-        self.state.note_event(&said);
         self.state.flash_info(said);
         self.state.session_name = Some(name.clone());
         name
@@ -725,6 +723,10 @@ impl App {
     /// renamed in its own jar keeps its address, but its name is the address
     /// of the next jar it starts, after `spyc -r`.
     pub(super) fn name_session(&mut self, name: String) {
+        if self.state.session_name.as_ref() == Some(&name) {
+            self.state.flash_info(format!("session name: {name}"));
+            return;
+        }
         let own = self
             .runtime
             .own_jar

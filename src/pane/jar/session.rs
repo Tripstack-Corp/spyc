@@ -595,7 +595,9 @@ pub(super) fn start_in(
 }
 
 /// Put back what the token file of the jar at `socket` held before a start
-/// wrote its own there, `prior`: none, or another starter's.
+/// wrote its own there, `prior`: none, or another starter's. A starter that
+/// skips the start lock and saves between that read and this write loses its
+/// token here; that race is not handled.
 fn give_back_token(place: &super::place::Place, socket: &Path, prior: Option<&[u8]>) {
     match prior {
         Some(prior) => {

@@ -1014,6 +1014,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the session's event log, which says where no program runs",
     ),
     (
+        "src/state/event_log.rs",
+        "back",
+        "the session's event log, which says where no program runs",
+    ),
+    (
         "src/state/frecency.rs",
         "save",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
