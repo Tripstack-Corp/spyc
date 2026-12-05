@@ -1475,11 +1475,13 @@ setting alike: nothing decides what a build does by its version
   `a_detached_owner_is_gone_once_its_connection_ends`.
 <!-- SPYC-TRAP: owner-shut-has-let-go -->
 - **An owner that shuts its side has let go** (#1602). The jar's writer
-  let an owner's lease go only when a write to its connection failed. A
-  write fails only once the client's socket is gone everywhere: a copy of it
-  living on in another process (on macOS, one a process spawned between
-  `socket()` and its close-on-exec took) takes the write, and macOS takes it
-  even after the client shut its side. The lease then waited on the reader
+  let an owner's lease go only when a write to its connection failed. On
+  macOS a write fails only once the client's socket is gone everywhere: a
+  copy of it living on in another process (one a process spawned between
+  `socket()` and its close-on-exec took) takes the write, even after the
+  client shut both its sides. On Linux a write after the client shut both
+  sides fails though a copy lives, but one after it shut only its sending
+  lands. The lease then waited on the reader
   reaching the end, which a reader held at a pause point, or behind frames
   not yet read, never did. After each write the writer looks at the socket
   once, no clock deciding (`conn::shut_its_side`: `POLLRDHUP` on Linux,

@@ -215,6 +215,33 @@ mod checks {
         waited_for("the acknowledged jar to end", || !socket.exists());
     }
 
+    /// The owner shuts its side while the jar's writer is stopped between
+    /// writing the exit and recording whom it went to, its acknowledgement
+    /// sent first and its reader stopped before it decides on it. The writer
+    /// records the exit's sending before it looks at the socket and lets the
+    /// lease go, so the acknowledgement read after still counts.
+    fn acked_as_it_shuts_its_side() {
+        use std::io::Write as _;
+        let dir = short_dir();
+        let place = place_in(
+            dir.path(),
+            paused_jar(dir.path(), "exit-written,ack-decides"),
+        );
+        let socket = ownerless_jar(&place, dir.path(), "acked-shut-its-side");
+        let exit_written = pause_point(dir.path(), "exit-written");
+        let ack_decides = pause_point(dir.path(), "ack-decides");
+        let mut owner = hand_made_owner(&place, &socket);
+        let writer = stopped_at(&exit_written);
+        owner.write_all(&proto::encode(&Msg::AckExit)).unwrap();
+        owner.shutdown(std::net::Shutdown::Write).unwrap();
+        let reader = stopped_at(&ack_decides);
+        drop(writer);
+        waited_for("the lease to go", || ownerless(&socket));
+        drop(reader);
+        waited_for("the acknowledged jar to end", || !socket.exists());
+        drop(owner);
+    }
+
     /// The exit acknowledged before the jar's writer has recorded that it sent
     /// it (stopped between the write and the record), the reader stopped just
     /// before it decides on the ack, and the lease let go by that writer
@@ -254,6 +281,7 @@ mod checks {
             Ok("as-its-lease-goes") => acked_as_its_lease_goes(),
             Ok("before-its-record") => acked_before_its_record(),
             Ok("as-its-lease-goes-socket-kept") => acked_as_its_lease_goes_its_socket_kept(),
+            Ok("as-it-shuts-its-side") => acked_as_it_shuts_its_side(),
             Ok(other) => panic!("no case {other:?} here"),
             Err(_) => {}
         }
@@ -307,6 +335,15 @@ mod checks {
     #[test]
     fn an_exit_acknowledged_as_its_lease_goes_ends_the_jar_though_its_socket_lives_on() {
         let (passed, said) = alone("as-its-lease-goes-socket-kept");
+        assert!(passed, "{said}");
+    }
+
+    /// #1602 (a), the refuter's round: an owner that shuts its side as the
+    /// jar writes it the exit loses its lease only once the jar has recorded
+    /// whom the exit went to, so its acknowledgement still ends the jar.
+    #[test]
+    fn an_exit_acknowledged_by_an_owner_that_shuts_its_side_as_it_is_sent_ends_the_jar() {
+        let (passed, said) = alone("as-it-shuts-its-side");
         assert!(passed, "{said}");
     }
 }
