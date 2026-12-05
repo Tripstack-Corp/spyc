@@ -684,9 +684,20 @@ impl App {
     pub(super) fn take_unbound_name(&mut self, taken: &str) -> String {
         use crate::state::session_names::generate;
         let saved = crate::state::sessions::names_saved(self.state.session_id);
+        // A `^d`'s try writes the session's history to the name's log, which
+        // must be no other session's. One another session binds in a race
+        // still gets it: only a starter that skips the start lock can.
+        let logs = crate::state::state_root().map(|root| root.join("events"));
+        let logged = |n: &str| {
+            logs.as_deref()
+                .and_then(|dir| crate::state::event_log::file_for(dir, n))
+                .is_some_and(|log| log.symlink_metadata().is_ok())
+        };
         let name = (0..64)
             .map(|_| generate())
-            .find(|n| n != taken && !saved.contains(n) && !self.name_bound_elsewhere(n))
+            .find(|n| {
+                n != taken && !saved.contains(n) && !logged(n) && !self.name_bound_elsewhere(n)
+            })
             .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()));
         // A `^d` trying names tells the log itself.
         if self.runtime.handover_first_name.is_none() {
