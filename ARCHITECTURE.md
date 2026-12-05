@@ -960,7 +960,7 @@ The proof line refuses a binary that isn't a jar, or one that stops
 parsing partway, but not one that validates and then can't resume. By the
 time that shows, the old image is gone, and a new image that just exited
 would close the PTY's master and send the program `SIGHUP`. So
-`upgrade::resume` keeps every descriptor that came whatever fails after
+`resume::resume` keeps every descriptor that came whatever fails after
 (review finding A5: a failure receiving them, or reading the handover's
 head, once ended the image), ends the holder as soon as it has its
 descriptors and the blob, or knows the blob won't come, and decodes and sets the jar up
@@ -1409,7 +1409,7 @@ setting alike: nothing decides what a build does by its version
   that ignored the signal held it for the holder's 600 s backstop, and a
   stopped one for good, the program's PTY undrained throughout. The holder
   holds nothing the new image needs once it has its descriptors, so
-  `upgrade::end_holder` sends `SIGKILL`, which ends a stopped process too;
+  `resume::end_holder` sends `SIGKILL`, which ends a stopped process too;
   and the blob's read gives up after 2 s without a byte (`BLOB_WAIT`, part
   of `PARKED_AT_MOST`), after which the new image holds the program. A debug build's
   `SPYC_JAR_HOLDER_FAULT=stop` stops a holder for
