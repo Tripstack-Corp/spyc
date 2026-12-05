@@ -364,25 +364,28 @@ fn after_gap(link: &Link, repaint: &mut Repaint, end: u64) {
 }
 
 /// What a tab whose jar is gone says of the record the jar left (#1427):
-/// where it is and its last line that says the jar failed, or, when its
-/// only lines are its program's end, that the jar went after its program
-/// ended, and how (#1792); with the
-/// record's path and the text the note was made from. `None` when the jar
-/// left none, as one that ended well doesn't.
+/// where it is and its last failure, or, with none, that the jar went
+/// after its program ended and how, or, with neither, its last line, which
+/// decides nothing (#1792). Lines are read by their marker
+/// (`spyc_jar::record::read`). With the record's path and the text the note
+/// was made from; `None` when the jar left none, as one that ended well
+/// doesn't.
 fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, Vec<u8>)> {
+    use spyc_jar::record::Kind;
     let record = spyc_jar::record::path(socket);
     let text = std::fs::read(&record).ok()?;
     let shown = String::from_utf8_lossy(&text);
-    let note = match spyc_jar::record::program_end(&shown) {
-        Some(end) => format!(
-            "\n[spyc: this tab's jar was lost after its program ended: {end}; its record is {}]\n",
-            record.display()
-        ),
-        None => format!(
-            "\n[spyc: this tab's jar failed; its record is {}: {}]\n",
-            record.display(),
-            spyc_jar::record::failure(&shown).unwrap_or_default()
-        ),
+    let at = record.display();
+    let note = if let Some(failure) = spyc_jar::record::last(&shown, Kind::Failure) {
+        format!("\n[spyc: this tab's jar failed; its record is {at}: {failure}]\n")
+    } else if let Some(end) = spyc_jar::record::last(&shown, Kind::ProgramEnd) {
+        format!(
+            "\n[spyc: this tab's jar was lost after its program ended: {end}; its record is {at}]\n"
+        )
+    } else {
+        // Nothing in it spyc knows: shown, deciding nothing.
+        let last = shown.lines().last().unwrap_or_default();
+        format!("\n[spyc: this tab's jar went; its record is {at}: {last}]\n")
     };
     Some((note, record, text))
 }
@@ -811,7 +814,7 @@ mod tests {
         let record = spyc_jar::record::path(&socket);
         std::fs::write(
             &record,
-            "1 spyc-jar 3.0.0 pid 7: its program, pid 8, exited with code 0\n",
+            "1 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, exited with code 0\n",
         )
         .unwrap();
         let (note, ..) = super::record_note(&socket).expect("a note");
@@ -822,7 +825,7 @@ mod tests {
         );
         std::fs::write(
             &record,
-            "1 spyc-jar 3.0.0 pid 7: thread jar-input panicked\n",
+            "1 spyc-jar 3.0.0 pid 7 failure: thread jar-input panicked\n",
         )
         .unwrap();
         let (note, ..) = super::record_note(&socket).expect("a note");
@@ -882,7 +885,7 @@ mod tests {
             std::fs::write(
                 &record,
                 format!(
-                    "1 spyc-jar 3.0.0 pid 7: {failure}\n2 spyc-jar 3.0.0 pid 7: its program, pid 8, exited with code 0\n"
+                    "1 spyc-jar 3.0.0 pid 7 failure: {failure}\n2 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, exited with code 0\n"
                 ),
             )
             .unwrap();

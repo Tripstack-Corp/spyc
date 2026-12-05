@@ -831,9 +831,7 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         assert!(
             alive(first),
             "its program was ended: {}",
-            record
-                .lines()
-                .rfind(|l| l.contains(spyc_jar::record::PROGRAM_END))
+            spyc_jar::record::last(&record, spyc_jar::record::Kind::ProgramEnd)
                 .unwrap_or("its jar's record doesn't say how")
         );
         rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
