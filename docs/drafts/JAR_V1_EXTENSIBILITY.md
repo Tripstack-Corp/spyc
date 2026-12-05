@@ -304,7 +304,7 @@ is a prediction from reading the code, not a result.
 | round 2: a store entry without its execute bits is rejected, 6 | `tests/jar_process/answers.rs` `an_upgrade_to_a_store_entry_without_its_execute_bits_is_rejected` | jar, run from a store of its own | (c) | `the_binarys_fault` no longer counting `PermissionDenied` (`validation.rs:37`) | green: an entry of the jar's store runs as it is (`store.rs:96-103`), and its start is refused with `EACCES` |
 | round 2: a jar's binary outside the store without its execute bits is never busy | `tests/jar_process/answers.rs` `an_upgrade_to_a_jar_without_its_execute_bits_is_never_busy` | jar | (c) | the copy left `0600` (`store.rs:199`) with `the_binarys_fault` no longer counting `PermissionDenied` | green, as an upgrade: the copy is made `0555` and runs (F17) |
 | round 2: a held jar's lookup skips an unknown ancillary kind and answers an unknown critical one `unsupported`, then answers its question | `tests/jar_process/contain.rs` `a_held_jars_lookup_skips_or_answers_a_kind_it_does_not_know` | held jar: lookup | (c) | once #1788 is fixed: the held lookup returning on `Ok(None)` again | **red**: the held lookup returns on either (`held.rs:381-391`), and the test fails "the held jar closed the lookup instead" |
-| round 4: the compatibility fixture's second direction fails at once, naming the kind, its flags and the connection's role, when a released spyc, its MCP proxy or its `spyc attach` is sent a kind version 1 doesn't name, critical; the setup (this build against its own jar, before a tap can go in) fails the same way through one lookup | `tests/jar_compat/released_spyc.rs`: `Tap` and `relay` (a relay at the jar's path: `Tap::over` moves the jar's socket to `tap-jar` beside it, `Tap::at` serves the proxy's `SPYC_JAR_SOCKET`); `no_unnamed_kind`, asked at every look of `Spyc::eventually`, `found` and `Proxy::reply` and at each test's end; `probe` in `this_spyc_with_a_jarred_tab`; `owns` for the owner checks, since through a tap the jar names the test as its owner | rule 2's three tests: `a_released_spyc_takes_back_a_tab_this_builds_jar_holds` (owner), `a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar` (lookups), `a_released_spyc_attach_brings_back_this_builds_session` (owner) | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome` once the jar has recorded an `owner_left`: each test fails at its next look with "kind 251, flags 0x80, on a connection of role N". The same greeting unconditioned fails the setup's `probe` naming kind 251. The differ greeting sent critical (`proto.rs:451-457` without `DIFFER`) doesn't reach this fixture: its jar is the one this build's spyc starts, built without `differ` | green: no released jar-to-client kind is outside 64 to 77, and the default build adds none |
+| round 4, reshaped in round 5: beside rule 2's three direct tests, unchanged from `main` (their owner-pid checks included), three tapped tests run the same flows and fail at once, naming the kind, its flags and the connection's role, when a released spyc, its MCP proxy or its `spyc attach` is sent a kind version 1 doesn't name, critical; their setup (this build against its own jar, before a tap can go in) fails the same way through one lookup | `tests/jar_compat/released_spyc.rs`, additions only: `Tap` and `relay` (`Tap::over` gives the jar's socket a second name, `tap-jar`, by a hard link, then takes its path; `Tap::at` serves the proxy's `SPYC_JAR_SOCKET`); `no_unnamed_kind`, asked at every look of `watched` and `Proxy::reply_watched` and at each test's end; `probe` in `this_spyc_with_a_probed_jarred_tab`; `owned_through` for the owner checks | `a_released_spyc_taking_back_a_tab_is_sent_no_kind_version_1_does_not_name` (owner), `a_released_mcp_proxy_following_its_jar_is_sent_no_kind_version_1_does_not_name` (lookups), `a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name` (owner) | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome` once the jar has recorded an `owner_left`: each tapped test fails at its next look with "kind 251, flags 0x80, on a connection of role N". The same greeting unconditioned fails the tapped tests' setup `probe` naming kind 251 (the direct tests then time out at their setup, as on `main`). The differ greeting sent critical (`proto.rs:451-457` without `DIFFER`) doesn't reach this fixture: its jar is the one this build's spyc starts, built without `differ` | green: no released jar-to-client kind is outside 64 to 77, and the default build adds none |
 | round 3: no frame the jar sends carries a kind version 1 doesn't name with `0x80` set, to an owner, a reader and lookups whose `hello`s list no capability, over replay, input, a resize, a snapshot, a ping, descriptions, an upgrade (the owner and reader then carried, a lookup after it), a signal and the exit | `tests/jar_growth.rs` `a_jar_sends_no_unnamed_critical_kind_to_a_connection_that_asked_for_none` (each connection through a tap that notes every frame's kind and flags; premise: `upgraded`, 74, seen) | jar: owner, reader, lookup, before and after an upgrade | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome`; for the carried half, the new image sending one after `upgraded` (`jar/mod.rs:663`). Either fails the owner's next read inside `client_until`, before the last assertion | green: version 1's jar-to-client kinds are 64 to 77; only the differ build adds one, 120, sent ancillary (`proto.rs:451-457`), and only at accept; a carried connection hears `upgraded` and is then served (`jar/mod.rs:654-664`) |
 
 Notes on B:
@@ -350,9 +350,37 @@ Notes on B:
   drives this build's jar; the released-jar direction
   (`a_later_spyc_drives_a_released_jar`) has its own unknown kinds and is
   not the question.
-- **Round 4: the fixture asserts.** The owner ruled that the second direction
-  must fail naming the kind, not time out; the round-4 row above is that
-  change, and the direct test stays.
+- **Round 4: the fixture asserts; round 5: beside the direct tests.** The
+  owner ruled that the second direction must fail naming the kind, not time
+  out, and then that the direct tests keep their owner-pid checks: they are
+  `main`'s again, and `git diff 3133294d6^..HEAD -- tests/jar_compat/released_spyc.rs`
+  is additions only. The tapped tests are new, beside them. What a tapped
+  test gives up: through a tap the jar names the test as its owner (P11), so
+  the take-back and attach tests check an owner connection through the tap
+  where the direct ones compare the released spyc's pid; the proxy test
+  gives up nothing, as a lookup has no owner and the pids it compares are
+  the spycs' own. The direct test at `jar_growth.rs:1302` stays too.
+- **The jar's upkeep and the tap** (round 5, read). Every socket check, a
+  minute apart (`SOCKET_CHECK`, `crates/spyc-jar/src/jar/mod.rs:790-793`), the
+  acceptor (`:716-737`), or a held jar's keeper (`held.rs:229-238`), calls
+  `check_address` (`jar/mod.rs:875-887`). `keep_socket` (`:836-867`): a path
+  with anything at it is left be, whatever it names (`:839-841`, "one whose
+  path holds something else leaves it be", `:830`); only a missing path is
+  bound again, and the new listener then replaces the old one (`:727-734`),
+  which drops it. The jar never checks that its path still names its own
+  socket, so a socket moved or renamed is neither noticed nor re-created;
+  it serves on through its listener at whatever name that file has.
+  `lock::keep` remakes only a missing lock file (`lock.rs:104-106`), and
+  `freshen` sets the times of whatever is at the two paths (`:173-186`): the
+  tap's socket, then. At its end the jar removes whatever is at its path
+  (`end.rs:75-82`), the tap's file. So the tap survives the upkeep, with one
+  window: round 4 moved the jar's socket by `rename`, leaving the path empty
+  until the tap's `rename` filled it. A check in that instant would bind a
+  new socket, drop the listener `tap-jar` names, and then lose its new file
+  to the tap's `rename`: a jar reachable by no path. Round 5 closes it: a
+  hard link gives the jar's socket its second name first, then the tap's
+  socket is renamed over the path, which never stands empty.
+
 - **Where pending work changes an answer.** #1773 and #1779 (a client shows a
   refusal's text, bounded, never matches it) change what the owner link's
   note says, not whether it carries on; the refusal test checks only that the
@@ -1011,15 +1039,15 @@ a store entry or the jar's own copy.
   whether the store-entry test's jar, run from a copy, takes a first-run scan
   long enough on macOS to matter (it waits through `Jar::until_bound`).
 - **Round 4's fixture change, by reading only:**
-  - Moving a listening socket's file by `rename` keeps it reachable at the
-    new name, the usual Unix behaviour, but no test here has done it.
+  - A second name for a listening socket by `hard_link` reaches the same
+    socket, as `link(2)` allows any file but a directory on macOS and Linux,
+    but no test here has done it.
   - The setup's `probe` depends on the session naming the tab's jar before
     its output shows. The debounced autosave after any change suggests it
     does (`src/app/pre_recv.rs:337-342`), but that wasn't followed through.
-  - Through a tap the jar names the test as its owner (P11), so `owns`
-    reads an open owner connection through the tap instead of a pid: weaker
-    than the pid check it replaces, and only the spyc under test makes such
-    a connection.
+  - Through a tap the jar names the test as its owner (P11), so the tapped
+    tests' `owned_through` reads an open owner connection through the tap
+    instead of a pid; the direct tests keep the pid checks (round 5).
   - spyc takes a jar's process from the socket's peer when it has no saved
     one (`take.rs:239-244`). Through a tap that is the test. Whether these
     restored tabs carry a saved process wasn't read; nothing they do signals
