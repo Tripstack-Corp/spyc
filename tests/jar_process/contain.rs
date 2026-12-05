@@ -323,3 +323,61 @@ fn a_held_jar_bound_again_keeps_one_acceptor() {
         "the held jar has {after} descriptors open after three rebinds, {before} before"
     );
 }
+
+/// The kind a later version might send: no release knows it.
+const LATER_KIND: u8 = 250;
+
+/// A frame of [`LATER_KIND`], with `flags`.
+fn later_frame(flags: u8) -> Vec<u8> {
+    let payload = b"later";
+    let len = u32::try_from(payload.len() + 2).expect("a short frame");
+    [&len.to_be_bytes()[..], &[LATER_KIND, flags], payload].concat()
+}
+
+/// What a held jar's lookup says next that `want` takes, or a failure saying
+/// the jar closed it.
+fn heard_by_lookup(lookup: &mut Client, what: &str, want: impl Fn(&Msg) -> bool) -> Msg {
+    let mut patience = Patience::new(what);
+    loop {
+        patience.tick(String::new);
+        match lookup.recv(Duration::from_millis(200)) {
+            Ok(Some(m)) if want(&m) => return m,
+            Ok(_) => {}
+            Err(e) => panic!("{what}: the held jar closed the lookup instead: {e:#}"),
+        }
+    }
+}
+
+/// A held jar's lookup keeps the frame rule a live jar's does (#1788): a
+/// kind it doesn't know that isn't critical is skipped, and a critical one
+/// is answered `unsupported` with the connection kept, so the lookup's
+/// question that follows is still answered.
+#[test]
+fn a_held_jars_lookup_skips_or_answers_a_kind_it_does_not_know() {
+    let h = held_by("error");
+    assert_failed(&h, "held");
+    for (flags, what) in [
+        (0, "an ancillary kind skipped"),
+        (spyc_jar::proto::CRITICAL, "a critical kind answered"),
+    ] {
+        let (mut lookup, _) = Client::connect(&h.jar.socket, Role::Lookup, WAIT, &[])
+            .unwrap_or_else(|e| panic!("{what}: a lookup is welcomed: {e:#}"));
+        lookup.send_raw(&later_frame(flags)).expect("a later kind");
+        if flags != 0 {
+            let said = heard_by_lookup(&mut lookup, what, |m| matches!(m, Msg::Unsupported { .. }));
+            assert!(
+                matches!(said, Msg::Unsupported { kind: LATER_KIND }),
+                "{what}: {said:?}"
+            );
+        }
+        lookup.send(&Msg::Describe).expect("describe");
+        let said = heard_by_lookup(&mut lookup, what, |m| matches!(m, Msg::Description { .. }));
+        let Msg::Description { fields } = said else {
+            unreachable!("matched a description")
+        };
+        assert!(
+            !field(&fields, "held").is_empty(),
+            "{what}: the description says the jar is held: {fields:?}"
+        );
+    }
+}

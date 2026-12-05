@@ -57,9 +57,10 @@ const SIGTERM: i32 = 15;
 /// on the wire").
 const HELLO: u8 = 1;
 const WELCOME: u8 = 64;
-/// Kinds no version-1 jar knows: one critical, one ancillary.
-const UNKNOWN_CRITICAL: u8 = 59;
-const UNKNOWN_ANCILLARY: u8 = 60;
+/// Kinds no version-1 jar knows, from 240 to 254, which no released kind
+/// takes: one critical, one ancillary.
+const UNKNOWN_CRITICAL: u8 = 240;
+const UNKNOWN_ANCILLARY: u8 = 241;
 /// The program: an echo of each line it reads, until its input ends.
 const PROGRAM: &str = "stty -echo; while read l; do echo got=$l; done";
 
