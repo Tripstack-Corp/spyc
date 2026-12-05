@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use crate::upgrade::{
-    BLOB_WAIT, FIRST_VALIDATION, FLUSH_DEADLINE, HOLDER_ANSWER, OUTPUT_GRACE, PARK_DEADLINE,
-    PARKED_VALIDATION,
+    BLOB_WAIT, FIRST_START, FIRST_VALIDATION, FLUSH_DEADLINE, HOLDER_ANSWER, OUTPUT_GRACE,
+    PARK_DEADLINE, PARKED_VALIDATION,
 };
 
 /// The longest a jar reads nothing from its clients and answers none of them.
@@ -30,10 +30,11 @@ pub const PARKED_AT_MOST: Duration = PARK_DEADLINE
 
 /// The longest a jar takes to answer an upgrade with `upgraded` or `refused`.
 ///
-/// The first validation of the new binary and its output, while the program
-/// is still served, then the parked path. A requester that waits less reports
+/// The new binary's copy and first start, then the first validation and its
+/// output, while the program is still served, then the parked path. A requester that waits less reports
 /// a failed upgrade that then succeeds.
-pub const UPGRADE_AT_MOST: Duration = FIRST_VALIDATION
+pub const UPGRADE_AT_MOST: Duration = FIRST_START
+    .saturating_add(FIRST_VALIDATION)
     .saturating_add(OUTPUT_GRACE)
     .saturating_add(PARKED_AT_MOST);
 

@@ -178,11 +178,12 @@ fn a_new_image_holds_what_crossed_whatever_fails() {
 /// notified in between wakes nobody (a `replay` once waited out the writer's
 /// tick so). Found by `grep -rn notify_ crates/spyc-jar/src`. The two other
 /// condition variables are notified only after a change made under their
-/// own lock: the start's gate (`Gate::settle`) and the held mode's
-/// `childless` (`held.rs`'s `reap`).
+/// own lock: the start's gate (`Gate::settle`), the held mode's
+/// `childless` (`held.rs`'s `reap`) and a bounded step's slot
+/// (`threads::within`).
 #[test]
 fn every_wake_in_the_jar_takes_its_waiters_lock() {
-    const ALLOWED: [(&str, &str); 7] = [
+    const ALLOWED: [(&str, &str); 8] = [
         ("jar/mod.rs", "wake"),
         ("jar/mod.rs", "wake_held"),
         ("jar/mod.rs", "wake_parked"),
@@ -190,6 +191,7 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
         ("jar/mod.rs", "wake_inbox"),
         ("jar/mod.rs", "settle"),
         ("held.rs", "reap"),
+        ("threads.rs", "within"),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     let mut notifies = Vec::new();

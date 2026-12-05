@@ -248,7 +248,6 @@ fn s16_a_panic_in_the_upgrade_gives_its_claim_back() {
 /// shortage) a moment after it was answered failed (7), and spyc stops
 /// upgrading for the session on a 7.
 #[test]
-#[ignore = "red until #1721's round 1: a holder still running at its deadline is answered failed"]
 fn a_holder_still_running_at_its_deadline_is_busy_though_its_socket_closed() {
     let (mut jar, mut owner, mut seen) = counting();
     let pid = jar.dir.path().join("holder.pid");
@@ -320,21 +319,18 @@ fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
 /// The copy of the new binary into the jar's store, or beside its socket,
 /// shares the first validation's deadline.
 #[test]
-#[ignore = "red until #1721's round 1: the copy of the new binary has no deadline"]
 fn a_copy_that_never_finishes_is_busy() {
     a_step_that_never_finishes_is_busy("upgrade-copying", "a copy that never finishes");
 }
 
 /// The validator's start is inside its validation's deadline.
 #[test]
-#[ignore = "red until #1721's round 1: a validator's start has no deadline"]
 fn a_validator_that_never_starts_is_busy() {
     a_step_that_never_finishes_is_busy("validator-starting", "a validator that never starts");
 }
 
 /// The holder's start is inside its deadline to answer.
 #[test]
-#[ignore = "red until #1721's round 1: a holder's start has no deadline"]
 fn a_holder_that_never_starts_is_busy() {
     a_step_that_never_finishes_is_busy("holder-starting", "a holder that never starts");
 }

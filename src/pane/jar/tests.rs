@@ -2564,7 +2564,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         AfterExec, Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served,
         Start, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 49] = [
+    const TIMERS: [(&str, Kind); 50] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
@@ -2587,6 +2587,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("END_GRACE", Ending),
         ("END_POLL", Poll),
         ("FIRST_VALIDATION", Served),
+        ("FIRST_START", Served),
         ("UNTIL_READ", Unbounded),
         ("PARK_DEADLINE", Parked),
         ("FLUSH_DEADLINE", Parked),
