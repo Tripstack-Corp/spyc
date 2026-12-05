@@ -1161,6 +1161,17 @@ mod tests {
         assert_eq!(strip_exit_suffix("cat [exited signal 15]"), "cat");
     }
 
+    /// #1792: a jarless tab's signal reads as a jarred one's when its text
+    /// has the number, as macOS's `strsignal` gives it, and keeps the code
+    /// when it hasn't, as Linux's doesn't.
+    #[test]
+    fn a_jarless_tab_ended_by_a_signal_names_it_as_a_jarred_one_does() {
+        let label =
+            |text: &str| super::exit_suffix(Some(&portable_pty::ExitStatus::with_signal(text)));
+        assert_eq!(label("Terminated: 15"), "exited signal 15");
+        assert_eq!(label("Terminated"), "exited 1");
+    }
+
     #[test]
     fn passes_through_label_without_suffix() {
         assert_eq!(strip_exit_suffix("claude"), "claude");

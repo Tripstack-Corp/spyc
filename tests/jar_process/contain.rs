@@ -243,6 +243,22 @@ fn a_held_jar_ends_with_its_program() {
     assert!(!h.jar.socket.exists(), "the held jar left its socket");
 }
 
+/// #1792: a held jar's record says how its program ended, as a running
+/// jar's does.
+#[test]
+fn a_held_jar_records_how_its_program_ended() {
+    let mut h = held_by("error");
+    assert_failed(&h, "held");
+    std::fs::write(&h.stop, "").expect("stop the program");
+    assert!(h.jar.ended(), "the held jar outlived its program");
+    let record = spyc_jar::record::path(&h.jar.socket);
+    let text = std::fs::read_to_string(&record).unwrap_or_else(|e| format!("({e})"));
+    assert!(
+        text.contains("its program, pid") && text.contains("exited with code 0"),
+        "the record doesn't say how the program ended: {text:?}"
+    );
+}
+
 /// Nothing can attach to a held jar, so once its last connection has gone
 /// it ends its program, as a closed terminal would, and goes. The program
 /// ignores the hangup, so it takes the kill that follows.
