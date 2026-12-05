@@ -26,6 +26,8 @@
 //! restarted in that jar read it. A name another running session goes by, or
 //! has for its address, is refused, so `spyc attach NAME` means one.
 
+mod adopted_name;
+
 use anyhow::Context;
 
 use super::App;
@@ -71,8 +73,21 @@ pub(super) struct HandoverStart {
     name: String,
     exe: std::path::PathBuf,
     saved: SavedReleased,
-    started: Result<(), String>,
+    started: Result<(), Refused>,
 }
+
+/// Why `^d`'s session jar didn't start.
+pub(super) enum Refused {
+    /// Another session's jar is bound at the name (`session::NameTaken`):
+    /// the session takes another and starts again.
+    NameTaken,
+    /// Anything else: spyc stays, its tabs with it.
+    Failed(String),
+}
+
+/// How many names `^d` takes in turn when another session's jar is bound
+/// at each: more than one only when sessions start at the same moment.
+const NAME_TRIES: u8 = 8;
 
 /// The binary spyc runs from, as it was when spyc started: an install puts a
 /// new file at the path, with another inode or a later modification time.
@@ -134,7 +149,7 @@ impl App {
             self.state.flash_error(why);
             return;
         }
-        self.runtime.handover_asked = true;
+        self.runtime.handover_state.asked = true;
     }
 
     /// Why `^d` in a plain spyc would be refused, when it would.
@@ -168,13 +183,18 @@ impl App {
     /// stays, its tabs its own, and says why.
     pub(super) fn prepare_handover(&mut self) {
         let _step = crate::handover_fault::step();
-        let Some(name) = self.state.session_name.clone() else {
+        let Some(mut name) = self.state.session_name.clone() else {
             return;
         };
-        if self.runtime.handover_starting {
+        if self.runtime.handover_state.starting {
             self.state
                 .flash_info(format!("detach: {name}'s jar is starting"));
             return;
+        }
+        // Bound by another session's jar already: never saved under it, where
+        // that session's spyc could take this save for its own.
+        if self.name_bound_elsewhere(&name) {
+            name = self.take_unbound_name(&name);
         }
         let ready = crate::paths::installed_spyc().and_then(|exe| {
             let cwd = std::env::current_dir().context("spyc's directory")?;
@@ -214,7 +234,13 @@ impl App {
                 let started =
                     crate::pane::jar::session::start(place, &named, handover_argv(&at), &cwd, size)
                         .map(drop)
-                        .map_err(|e| format!("{e:#}"));
+                        .map_err(|e| {
+                            if e.is::<crate::pane::jar::session::NameTaken>() {
+                                Refused::NameTaken
+                            } else {
+                                Refused::Failed(format!("{e:#}"))
+                            }
+                        });
                 if started.is_ok() {
                     handover_fault::reached(Point::DetachJarStarted);
                 }
@@ -229,10 +255,10 @@ impl App {
                 name,
                 exe,
                 saved,
-                started: Err(why),
+                started: Err(Refused::Failed(why)),
             },
         );
-        self.runtime.handover_starting = true;
+        self.runtime.handover_state.starting = true;
         self.state
             .flash_progress("detach: starting the session's own jar");
     }
@@ -251,16 +277,33 @@ impl App {
             started,
         } in landed
         {
-            self.runtime.handover_starting = false;
+            self.runtime.handover_state.starting = false;
             self.state.clear_progress_flash();
-            if let Err(why) = started {
-                self.keep_session();
-                self.state
-                    .flash_error(refused_detach(&anyhow::anyhow!("{why}")));
-                continue;
+            match started {
+                Ok(()) => {}
+                // A session goes by a name once its jar is bound there
+                // (#1742): another's was, so this one takes another.
+                Err(Refused::NameTaken) if self.runtime.handover_state.names_taken < NAME_TRIES => {
+                    self.runtime.handover_state.names_taken += 1;
+                    self.take_unbound_name(&name);
+                    self.prepare_handover();
+                    continue;
+                }
+                Err(why) => {
+                    self.runtime.handover_state.names_taken = 0;
+                    let why = match why {
+                        Refused::NameTaken => format!("{name} already runs in a jar of its own"),
+                        Refused::Failed(why) => why,
+                    };
+                    self.keep_session();
+                    self.state
+                        .flash_error(refused_detach(&anyhow::anyhow!("{why}")));
+                    continue;
+                }
             }
+            self.runtime.handover_state.names_taken = 0;
             self.runtime.released = true;
-            self.runtime.handover = Some(Handover {
+            self.runtime.handover_state.handover = Some(Handover {
                 name,
                 in_place: false,
                 exe,
@@ -275,11 +318,11 @@ impl App {
     /// starts restores the session as saved, so nothing may change it
     /// meanwhile. The loop still draws and answers agents.
     pub(super) fn input_held_for_handover(&mut self) -> bool {
-        if self.runtime.handover_starting {
+        if self.runtime.handover_state.starting {
             self.state
                 .flash_progress("detach: starting the session's own jar; keys are dropped");
         }
-        self.runtime.handover_starting
+        self.runtime.handover_state.starting
     }
 
     /// An MCP call refused while `^d`'s session jar starts: one that changes
@@ -289,7 +332,7 @@ impl App {
         &self,
         command: &crate::mcp_cmd::McpCommand,
     ) -> Option<crate::mcp_cmd::McpResponse> {
-        (self.runtime.handover_starting && command.changes_the_session()).then(|| {
+        (self.runtime.handover_state.starting && command.changes_the_session()).then(|| {
             crate::mcp_cmd::McpResponse::Error {
                 message: MID_HANDOVER.into(),
             }
@@ -397,7 +440,7 @@ impl App {
                     }
                 };
                 self.runtime.released = true;
-                self.runtime.handover = Some(Handover {
+                self.runtime.handover_state.handover = Some(Handover {
                     name,
                     in_place: true,
                     exe: at.path,
@@ -489,7 +532,7 @@ impl App {
 
     /// The handover the loop ended for, if it did.
     pub const fn take_handover(&mut self) -> Option<Handover> {
-        self.runtime.handover.take()
+        self.runtime.handover_state.handover.take()
     }
 
     /// Hand the session over, once the loop has ended and the terminal is
@@ -586,7 +629,7 @@ impl App {
         if upgrade {
             self.upgrade();
         }
-        let handover = std::mem::take(&mut self.runtime.handover_asked);
+        let handover = std::mem::take(&mut self.runtime.handover_state.asked);
         if handover {
             self.prepare_handover();
         }
@@ -658,6 +701,37 @@ impl App {
             ));
         }
         self.runtime.ssh_agent = Some(agent);
+    }
+
+    /// Whether another session's jar is bound at `name`, or may be, in the
+    /// sessions directory: a session goes by a name once its jar is bound
+    /// there (#1742).
+    pub(super) fn name_bound_elsewhere(&self, name: &str) -> bool {
+        let own = self
+            .runtime
+            .own_jar
+            .as_ref()
+            .map(|j| j.address().to_string());
+        self.runtime
+            .sessions_dir
+            .as_deref()
+            .is_some_and(|s| crate::pane::jar::attach::named_elsewhere(s, name, own.as_deref()))
+    }
+
+    /// Have the session go by a name no other session's jar is bound at, in
+    /// place of `taken`, which one is, and say so: two sessions never go by
+    /// one name (#1742, #1743). The name it takes.
+    pub(super) fn take_unbound_name(&mut self, taken: &str) -> String {
+        use crate::state::session_names::generate;
+        let name = (0..64)
+            .map(|_| generate())
+            .find(|n| n != taken && !self.name_bound_elsewhere(n))
+            .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()));
+        let said = format!("{taken} is another session's; this one goes by {name}");
+        self.state.note_event(&said);
+        self.state.flash_info(said);
+        self.state.session_name = Some(name.clone());
+        name
     }
 
     /// Have the session go by `name`, already normalized. A name its jar's
@@ -931,7 +1005,7 @@ mod tests {
             let capture = app.runtime.pending_capture.as_ref().expect("a capture");
             assert!(!capture.host.jarred(), "premise: no jar");
             app.detach();
-            let asked = app.runtime.handover_asked;
+            let asked = app.runtime.handover_state.asked;
             let flash = app.flash_text().unwrap_or_default();
             assert!(!asked, "a handover was asked with a capture outside a jar");
             assert!(flash.contains("outside a jar"), "{flash}");
@@ -985,7 +1059,7 @@ mod tests {
             released.pid = None;
             released.process_started = None;
             crate::state::sessions::save_session(&released).unwrap();
-            app.runtime.handover_starting = true;
+            app.runtime.handover_state.starting = true;
 
             app.save_session();
             assert!(!app.autosave_session(), "an autosave wrote the session");
@@ -1011,7 +1085,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let mut app = App::test_app(tmp.path().to_path_buf());
-            app.runtime.handover_starting = true;
+            app.runtime.handover_state.starting = true;
             // A double quit, as a Lua `spyc.action("quit", 2)` sends it.
             app.request_quit();
             app.request_quit();
@@ -1043,7 +1117,7 @@ mod tests {
                 claimed_at_secs: 0,
             });
             let dir = app.state.cur().listing.dir.clone();
-            app.runtime.handover_starting = true;
+            app.runtime.handover_state.starting = true;
             let elsewhere = tmp.path().join("sub").display().to_string();
             let changing = vec![
                 McpCommand::NavigateTo {
@@ -1109,7 +1183,7 @@ mod tests {
             let mut app = App::test_app(tmp.path().to_path_buf());
             app.state.session_name = Some("ANISE".into());
             app.detach();
-            assert!(app.runtime.handover_asked);
+            assert!(app.runtime.handover_state.asked);
             assert!(!app.state.should_quit);
             assert_eq!(app.take_handover(), None);
         });

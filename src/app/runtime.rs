@@ -73,6 +73,22 @@ pub(super) struct PendingScopeWait {
     pub(super) reply: std::sync::mpsc::Sender<crate::mcp_cmd::McpResponse>,
 }
 
+/// One `^d`'s handover, from its ask to the handover once its session jar
+/// is bound: what it carries across the names it tries and the starts it
+/// waits on.
+#[derive(Default)]
+pub(super) struct HandoverState {
+    /// `^d` in a plain spyc, for the loop to save the session and start its
+    /// jar before it hands over (`App::prepare_handover`).
+    pub(super) asked: bool,
+    /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
+    pub(super) starting: bool,
+    /// How many names this `^d` found another session's jar bound at.
+    pub(super) names_taken: u8,
+    /// A handover, for `lib.rs` once the loop ends.
+    pub(super) handover: Option<super::detach::Handover>,
+}
+
 /// MVU Phase 5: the **Runtime** cluster — IO handles (channels, worker
 /// endpoints, pty hosts, threads) held disjointly from the domain Model
 /// (`App.state`) and the render/derived `ViewState`. Fields migrate in
@@ -118,15 +134,10 @@ pub(super) struct Runtime {
     /// (`orphan_jars`).
     pub(super) inputs_read: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(super) inputs_handled: u64,
-    /// `^d` in a plain spyc, for the loop to save the session and start its
-    /// jar before it hands over (`App::prepare_handover`).
-    pub(super) handover_asked: bool,
-    /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
-    pub(super) handover_starting: bool,
+    /// `^d`'s handover ([`HandoverState`]).
+    pub(super) handover_state: HandoverState,
     /// Where that worker's start lands.
     pub(super) handover_starts: Landing<super::detach::HandoverStart>,
-    /// A handover, for `lib.rs` once the loop ends.
-    pub(super) handover: Option<super::detach::Handover>,
     /// `:upgrade`, for the loop to look for the new binary.
     pub(super) upgrade_pending: bool,
     /// The binary spyc started from, to tell a new install (`:upgrade`).
@@ -458,10 +469,8 @@ impl Runtime {
             detach_pending: false,
             inputs_read: std::sync::Arc::default(),
             inputs_handled: 0,
-            handover_asked: false,
-            handover_starting: false,
+            handover_state: HandoverState::default(),
             handover_starts: Landing::default(),
-            handover: None,
             upgrade_pending: false,
             started_from: None,
             loop_wake: std::sync::Arc::default(),

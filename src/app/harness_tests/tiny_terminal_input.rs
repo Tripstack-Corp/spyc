@@ -94,7 +94,7 @@ fn what_input_could_change(app: &App) -> String {
         app.view.pane_selection.is_some(),
         app.state.resolver.is_pending(),
         app.state.quit_pending.is_some(),
-        app.runtime.handover_asked,
+        app.runtime.handover_state.asked,
     )
 }
 
@@ -332,7 +332,10 @@ fn below_the_floor_detach_still_works() {
                 for k in keys {
                     input_key(app, *k);
                 }
-                assert!(app.runtime.handover_asked, "{name} at {size:?} detached");
+                assert!(
+                    app.runtime.handover_state.asked,
+                    "{name} at {size:?} detached"
+                );
             });
         }
         // From the pane, whose tabs run outside a jar here, so detach answers
@@ -547,7 +550,7 @@ fn below_the_floor_detach_passes_through_a_prompt() {
         );
         input_key(app, ctrl('d'));
         assert!(
-            app.runtime.handover_asked,
+            app.runtime.handover_state.asked,
             "^d did not detach through the prompt"
         );
     });
@@ -567,7 +570,7 @@ fn below_the_floor_a_key_bound_to_command_detach_detaches() {
         drawn(app);
         input_key(app, press_key(KeyCode::F(8)));
         assert!(
-            app.runtime.handover_asked,
+            app.runtime.handover_state.asked,
             "F8, bound to command detach, detached"
         );
     });
@@ -637,7 +640,7 @@ fn below_the_floor_a_key_mapped_to_detach_passes_through_a_prompt() {
         drawn(app);
         input_key(app, press_key(KeyCode::F(8)));
         assert!(
-            app.runtime.handover_asked,
+            app.runtime.handover_state.asked,
             "F8, mapped to detach, did not detach through the prompt"
         );
     });
@@ -677,7 +680,7 @@ fn detach_below_the_floor_over(
             for k in keys {
                 input_key(app, *k);
             }
-            if !app.runtime.handover_asked {
+            if !app.runtime.handover_state.asked {
                 kept.push(format!("{name} over {what}"));
             }
         });

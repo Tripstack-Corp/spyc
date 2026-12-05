@@ -630,7 +630,7 @@ impl App {
         // Keep the startup-generated name when an older session file
         // has no name field; otherwise take the saved one.
         if !manifest.name.is_empty() {
-            self.state.session_name = Some(manifest.name.clone());
+            self.adopt_name(&manifest.name);
         }
         // Continue overwriting the restored session's own `<id>.json` on
         // subsequent saves/autosaves (P3-2), rather than forking a new file.
@@ -692,7 +692,7 @@ impl App {
             .open_projects()
             .map(|p| p.deferred_tabs.len())
             .sum();
-        let mut parts = vec![headline];
+        let mut parts = self.restored_parts(headline, &manifest.name);
         if !others.held.is_empty() {
             parts.push(format!(
                 "{} tab(s) start fresh: another spyc has their conversations",
@@ -1152,16 +1152,32 @@ mod tests {
     #[test]
     fn a_restore_under_a_running_sessions_name_takes_another() {
         let tmp = tempfile::tempdir().unwrap();
-        let sockets = tempfile::Builder::new()
-            .prefix("sn")
-            .tempdir_in("/tmp")
-            .unwrap();
+        let dir = crate::pane::jar::test_dir::TestDir::new("jrn");
+        let binary = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc-jar"))
+            .find(|j| j.is_file())
+            .expect("a built spyc-jar: make test builds it");
+        let place = crate::pane::jar::Place {
+            binary: crate::pane::jar::warmed(binary),
+            dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+            tokens: dir.path().join("tokens"),
+            hold: crate::pane::jar::place::HOLD,
+            repaint_hold: std::time::Duration::from_secs(2),
+        };
+        let socket = crate::pane::jar::session::start(
+            Some(place),
+            "SAME_NAME",
+            vec!["sleep".into(), "300".into()],
+            dir.path(),
+            (24, 80),
+        )
+        .expect("a session jar starts");
         crate::state::with_state_root(&tmp.path().join("state"), || {
-            let _running =
-                std::os::unix::net::UnixListener::bind(sockets.path().join("SAME_NAME.sock"))
-                    .unwrap();
             let mut app = App::test_app(tmp.path().to_path_buf());
-            app.runtime.sessions_dir = Some(sockets.path().to_path_buf());
+            app.runtime.sessions_dir = Some(socket.parent().unwrap().to_path_buf());
             let mut saved = app.build_manifest();
             saved.name = "SAME_NAME".into();
             app.adopt_session(&saved);
@@ -1174,6 +1190,16 @@ mod tests {
             assert!(
                 flash.contains("SAME_NAME") && flash.contains(&name),
                 "the restore didn't say so: {flash:?}"
+            );
+            // The restore's own flash, once its session is restored, says the
+            // rename in full too, apart from the rename's own.
+            app.state.flash = None;
+            app.flash_restored(&saved, false, &RestoreOutcome::default());
+            let restored = app.flash_text().unwrap_or_default().to_string();
+            let note = format!("SAME_NAME is another session's; this one goes by {name}");
+            assert!(
+                restored.contains(&note),
+                "the restore's flash doesn't say {note:?}: {restored:?}"
             );
         });
     }
