@@ -166,4 +166,35 @@ mod checks {
             "an old copy nobody holds goes, from either folder"
         );
     }
+
+    /// Refuter round 3's nit: a copy a jar was making when it was killed
+    /// keeps its hidden `.<name>.making` name; old and lockable alone, it
+    /// goes, and one a jar is making (locked) stays.
+    #[test]
+    fn a_copy_left_half_made_goes_once_old_and_unlocked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("jst");
+        let sockets = sockets(dir.path());
+        let copies = sockets.join(spyc_jar::store::COPIES);
+        std::fs::create_dir_all(&copies).unwrap();
+        std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let left = entry(&copies, ".spyc-jar.1f.1a.making");
+        let making = entry(&copies, ".spyc-jar.1f.1b.making");
+        age(&left);
+        age(&making);
+        let lock = std::fs::File::open(&making).unwrap();
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockShared).unwrap();
+        let removed = store::sweep(
+            &dir.path().join("store"),
+            &sockets,
+            Path::new(""),
+            store::UNTOUCHED,
+        );
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).unwrap();
+        assert_eq!(
+            removed,
+            [left],
+            "the half-made copy nobody holds goes, not the one being made"
+        );
+    }
 }

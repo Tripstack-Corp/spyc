@@ -629,7 +629,6 @@ fn a_panic_before_the_holder_answers_ends_it() {
 /// removal holds a thread of its own. Before, the removal ran first and
 /// held the jar parked, its program unserved, until the mount came back.
 #[test]
-#[ignore = "red until refuter round 3: a panic's copy removal runs before the claim goes"]
 fn a_panic_whose_copy_removal_hangs_is_answered_and_the_jar_runs_on() {
     let pause = Pause::new(&["copy-removing"]);
     let [paused, dir] = pause.env();
