@@ -29,6 +29,7 @@
 use anyhow::Context;
 
 use super::App;
+use super::landing::Progress;
 use super::proc::ForegroundExec;
 use super::tasks::TaskStatus;
 use crate::Tui;
@@ -180,11 +181,9 @@ impl App {
                 .flash_info(format!("detach: {name}'s jar is starting"));
             return;
         }
-        let first = self
-            .runtime
+        self.runtime
             .handover_first_name
-            .get_or_insert_with(|| name.clone())
-            .clone();
+            .get_or_insert_with(|| name.clone());
         // Bound by another session's jar already: never saved under it, where
         // that session's spyc could take this save for its own.
         if self.name_bound_elsewhere(&name) {
@@ -220,18 +219,25 @@ impl App {
             .runtime
             .handover_starts
             .sender_waking(self.loop_waker(super::Wake::PaneStart));
+        let waits = self
+            .runtime
+            .handover_starts
+            .sender_waking(self.loop_waker(super::Wake::PaneStart));
         let (named, at, kept) = (name.clone(), exe.clone(), saved.clone());
         let place = self.runtime.jar_place.clone();
         super::landing::spawn_worker(
             results,
             move || {
                 let _step = crate::handover_fault::step();
-                let started = crate::pane::jar::session::start(
+                let started = crate::pane::jar::session::start_noting(
                     place,
                     &named,
                     handover_argv(&at, kept.id()),
                     &cwd,
                     size,
+                    || {
+                        let _ = waits.send(Progress::Waiting);
+                    },
                 )
                 .map(drop)
                 .map_err(|e| {
@@ -244,30 +250,38 @@ impl App {
                 if started.is_ok() {
                     handover_fault::reached(Point::DetachJarStarted);
                 }
-                HandoverStart {
+                Progress::Done(HandoverStart {
                     name: named,
                     exe: at,
                     saved: kept,
                     started,
-                }
+                })
             },
-            move |why| HandoverStart {
-                name,
-                exe,
-                saved,
-                started: Err(Refused::Failed(why)),
+            move |why| {
+                Progress::Done(HandoverStart {
+                    name,
+                    exe,
+                    saved,
+                    started: Err(Refused::Failed(why)),
+                })
             },
         );
         self.runtime.handover_starting = true;
-        // Says a rename too: a flash of its own would be gone at once.
-        let renamed = if first == self.state.session_name.clone().unwrap_or_default() {
-            String::new()
-        } else {
-            format!("{first} is another session's; ")
-        };
         let starting = self.state.session_name.clone().unwrap_or_default();
+        let renamed = self
+            .handover_renamed()
+            .map_or_else(String::new, |(renamed, _)| renamed);
         self.state
             .flash_progress(format!("detach: {renamed}starting {starting}'s own jar"));
+    }
+
+    /// The rename `^d` made, as its progress says it, with the name it took
+    /// instead: each progress flash says it, a flash of its own being gone at
+    /// once.
+    fn handover_renamed(&self) -> Option<(String, String)> {
+        let first = self.runtime.handover_first_name.as_deref()?;
+        let name = self.state.session_name.as_deref()?;
+        (first != name).then(|| (format!("{first} is another session's; "), name.to_string()))
     }
 
     /// `^d`'s session jar has started, its spyc running and waiting for this
@@ -277,13 +291,27 @@ impl App {
     pub(crate) fn apply_handover_starts(&mut self) -> bool {
         let landed = self.runtime.handover_starts.drain();
         let drawn = !landed.is_empty();
-        for HandoverStart {
-            name,
-            exe,
-            saved,
-            started,
-        } in landed
-        {
+        for landed in landed {
+            let HandoverStart {
+                name,
+                exe,
+                saved,
+                started,
+            } = match landed {
+                Progress::Done(start) => start,
+                Progress::Waiting => {
+                    if self.runtime.handover_starting {
+                        let said = match self.handover_renamed() {
+                            Some((renamed, name)) => format!(
+                                "detach: {renamed}waiting for another session's jar to start {name}'s"
+                            ),
+                            None => "detach: waiting for another session's jar to start".into(),
+                        };
+                        self.state.flash_progress(said);
+                    }
+                    continue;
+                }
+            };
             self.runtime.handover_starting = false;
             self.state.clear_progress_flash();
             match started {
@@ -945,12 +973,14 @@ mod tests {
     /// The start of `^d`'s session jar under `name`, landed as refused
     /// because another session's jar is bound there.
     fn refused_at(app: &App, name: &str) {
-        app.runtime.handover_starts.land(HandoverStart {
-            name: name.into(),
-            exe: std::path::PathBuf::from("/nowhere/spyc"),
-            saved: SavedReleased { id: 1 },
-            started: Err(Refused::NameTaken),
-        });
+        app.runtime
+            .handover_starts
+            .land(Progress::Done(HandoverStart {
+                name: name.into(),
+                exe: std::path::PathBuf::from("/nowhere/spyc"),
+                saved: SavedReleased { id: 1 },
+                started: Err(Refused::NameTaken),
+            }));
     }
 
     /// A place for jars in `dir` with no jar binary: each start `^d` asks
@@ -967,9 +997,29 @@ mod tests {
 
     /// #1742, the owner's ask: a `^d` whose start waits for another session's
     /// jar to start (the start lock held) says so on the status line while it
-    /// waits, not only once the wait gives up.
+    /// waits, not only once the wait gives up; and a rename the `^d` made, as
+    /// the start's own flash did.
     #[test]
     fn a_detach_waiting_for_another_sessions_start_says_so() {
+        let wait = "waiting for another session's jar to start";
+        let shown = waited_flash(None);
+        assert!(
+            shown.contains(wait),
+            "the status line didn't name the wait: {shown:?}"
+        );
+        let shown = waited_flash(Some("FIRST_NAME"));
+        assert!(
+            shown.contains(&format!(
+                "FIRST_NAME is another session's; {wait} WAITING_NAME's"
+            )),
+            "the wait covers the rename: {shown:?}"
+        );
+    }
+
+    /// What the status line shows once a `^d` under `WAITING_NAME`, taken in
+    /// place of `first` when given, waits for the start lock another start
+    /// holds, or once its start lands if it never says it waits.
+    fn waited_flash(first: Option<&str>) -> String {
         let tmp = tempfile::Builder::new()
             .prefix("dw")
             .tempdir_in("/tmp")
@@ -993,19 +1043,17 @@ mod tests {
                 .unwrap();
             rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).unwrap();
             app.state.session_name = Some("WAITING_NAME".into());
+            app.runtime.handover_first_name = first.map(String::from);
             app.prepare_handover();
             assert!(
                 app.runtime.handover_starting,
                 "no start asked: {:?}",
                 app.flash_text()
             );
-            let wait = "waiting for another session's jar to start";
             let mut patience = crate::patience::Patience::new("the ^d to say it waits, or land");
-            let mut said = false;
             while app.runtime.handover_starting {
                 app.apply_handover_starts();
-                if app.flash_text().unwrap_or_default().contains(wait) {
-                    said = true;
+                if app.flash_text().unwrap_or_default().contains("waiting for") {
                     break;
                 }
                 patience.tick(String::new);
@@ -1018,8 +1066,8 @@ mod tests {
                 patience.tick(String::new);
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            assert!(said, "the status line didn't name the wait: {shown:?}");
-        });
+            shown
+        })
     }
 
     /// Wait for the start a `^d`'s new name asked for to land, and drop it:

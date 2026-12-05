@@ -14,7 +14,7 @@ pub(super) const KEPT: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/session.rs",
-        "let _starting = starting(&sessions, place.hold.saturating_mul(2))?;",
+        "let _starting = starting(&sessions, place.hold.saturating_mul(2), waiting)?;",
         "the start lock's empty file, which no later spyc reads to find or take a \
          session",
     ),

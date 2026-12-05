@@ -124,7 +124,7 @@ pub(super) struct Runtime {
     /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
     pub(super) handover_starting: bool,
     /// Where that worker's start lands.
-    pub(super) handover_starts: Landing<super::detach::HandoverStart>,
+    pub(super) handover_starts: Landing<super::landing::Progress<super::detach::HandoverStart>>,
     /// How many names this `^d` found another session's jar bound at.
     pub(super) handover_names_taken: u8,
     /// The name the session went by before this `^d` took another, which
@@ -328,7 +328,7 @@ pub(super) struct Runtime {
     /// What each look at a tab's jar came to: the tab's id and label too.
     pub(super) jar_upgrade_results: Landing<(String, String, super::jar_upgrades::Looked)>,
     /// A detached project's session jar, started or not (`project_move`).
-    pub(super) moved_starts: Landing<super::project_move::MovedStart>,
+    pub(super) moved_starts: Landing<super::landing::Progress<super::project_move::MovedStart>>,
     /// Another session's spyc, asked to let its session go (`:attach project`).
     pub(super) attach_releases: Landing<super::project_move::Released>,
     /// This spyc let its session go to another (`spyc/release`): it saves

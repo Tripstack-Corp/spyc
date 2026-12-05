@@ -95,9 +95,9 @@ mod checks {
                 return super::super::session::start_in(
                     &place,
                     "leak",
-                    vec!["/bin/sh".into(), "-c".into(), command],
-                    &cwd,
+                    (vec!["/bin/sh".into(), "-c".into(), command], &cwd),
                     (24, 80),
+                    || {},
                 )
                 .map(Started::Session)
                 .map_err(|e| format!("{e:#}"));

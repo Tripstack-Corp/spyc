@@ -37,7 +37,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::landing::spawn_worker;
+use super::landing::{Progress, spawn_worker};
 use super::message::Wake;
 use super::state::ProjectId;
 use super::{App, Effect};
@@ -266,6 +266,10 @@ impl App {
             .runtime
             .moved_starts
             .sender_waking(self.loop_waker(Wake::PaneStart));
+        let waits = self
+            .runtime
+            .moved_starts
+            .sender_waking(self.loop_waker(Wake::PaneStart));
         let (for_work, named) = (label.clone(), name.clone());
         let place = self.runtime.jar_place.clone();
         spawn_worker(
@@ -273,9 +277,14 @@ impl App {
             move || {
                 let _step = crate::handover_fault::step();
                 let argv = vec![exe.display().to_string()];
-                let started = crate::pane::jar::session::start(place, &named, argv, &cwd, size)
-                    .map(drop)
-                    .map_err(|e| format!("{e:#}"));
+                let waiting = || {
+                    let _ = waits.send(Progress::Waiting);
+                };
+                let started = crate::pane::jar::session::start_noting(
+                    place, &named, argv, &cwd, size, waiting,
+                )
+                .map(drop)
+                .map_err(|e| format!("{e:#}"));
                 if started.is_ok() {
                     handover_fault::reached(Point::MoveJarStarted);
                 }
@@ -286,16 +295,18 @@ impl App {
                         let _ = crate::state::sessions::save_session_durably(saved);
                     }
                 }
-                MovedStart {
+                Progress::Done(MovedStart {
                     label: for_work,
                     name: named,
                     started,
-                }
+                })
             },
-            move |why| MovedStart {
-                label,
-                name,
-                started: Err(why),
+            move |why| {
+                Progress::Done(MovedStart {
+                    label,
+                    name,
+                    started: Err(why),
+                })
             },
         );
     }
@@ -305,12 +316,19 @@ impl App {
     pub(crate) fn apply_moved_starts(&mut self) -> bool {
         let landed = self.runtime.moved_starts.drain();
         let drawn = !landed.is_empty();
-        for MovedStart {
-            label,
-            name,
-            started,
-        } in landed
-        {
+        for landed in landed {
+            let MovedStart {
+                label,
+                name,
+                started,
+            } = match landed {
+                Progress::Done(start) => start,
+                Progress::Waiting => {
+                    self.state
+                        .flash_progress("detach: waiting for another session's jar to start");
+                    continue;
+                }
+            };
             match started {
                 Ok(()) => self.state.flash_info(format!(
                     "{label} runs on as session {name}: `spyc attach {name}` reaches it"
