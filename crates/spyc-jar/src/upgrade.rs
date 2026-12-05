@@ -187,19 +187,42 @@ struct Kept {
 /// up waiting on: set as the first upgrade begins.
 static RECORD_AT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Write in the jar's record that an upgrade gave up waiting on `what`
-/// (`done` false), or that it has since finished (`done` true): a step a
-/// file system that hangs holds (the owner's ruling on a hung mount).
-fn note_waiting(what: &str, done: bool) {
+/// Where a step an upgrade waited on stands, for the jar's record.
+#[derive(Clone, Copy)]
+enum Waited {
+    /// The upgrade gave up waiting on it.
+    GaveUp,
+    /// Given up on, it has finished.
+    Finished,
+    /// Given up on, it panicked.
+    Panicked,
+}
+
+impl Waited {
+    /// A step given up on that has ended, as `late` hears it.
+    const fn landed<T>(late: &Result<T, String>) -> Self {
+        match late {
+            Ok(_) => Self::Finished,
+            Err(_) => Self::Panicked,
+        }
+    }
+}
+
+/// Write in the jar's record that an upgrade gave up waiting on `what`, or
+/// that it has since finished or panicked (`step`): a step a file system
+/// that hangs holds (the owner's ruling on a hung mount).
+fn note_waiting(what: &str, step: Waited) {
     if let Some(socket) = RECORD_AT.get() {
-        let line = if done {
-            format!(
-                "{what}, which an upgrade gave up waiting on, has finished; upgrades may run again"
-            )
-        } else {
-            format!(
+        let line = match step {
+            Waited::GaveUp => format!(
                 "an upgrade gave up waiting on {what} (a file system that hangs?); it goes on on a thread of its own, and every upgrade is busy until it ends"
-            )
+            ),
+            Waited::Finished => format!(
+                "{what}, which an upgrade gave up waiting on, has finished; upgrades may run again"
+            ),
+            Waited::Panicked => format!(
+                "{what}, which an upgrade gave up waiting on, panicked; upgrades may run again"
+            ),
         };
         crate::record::note(socket, &line);
     }
@@ -342,20 +365,20 @@ fn one_file_by(
         },
         {
             let what = format!("reading {binary}");
-            move |late: Result<crate::store::OneFile, (u16, anyhow::Error)>| {
-                if let Ok(image) = late
+            move |late: Result<Result<crate::store::OneFile, (u16, anyhow::Error)>, String>| {
+                if let Ok(Ok(image)) = &late
                     && image.copied
                 {
                     crate::store::remove_copy(&image.path);
                 }
-                note_waiting(&what, true);
+                note_waiting(&what, Waited::landed(&late));
             }
         },
     );
     match copied {
         Ok(Some(done)) => done,
         Ok(None) => {
-            note_waiting(&format!("reading {binary}"), false);
+            note_waiting(&format!("reading {binary}"), Waited::GaveUp);
             Err(busy(anyhow!("{binary} wasn't read within {FIRST_START:?}")))
         }
         Err(Unrun::Refused(e)) => Err(busy(anyhow!("no thread to copy {binary}: {e}"))),
@@ -827,11 +850,12 @@ pub(crate) fn start_by(
         },
         {
             let what = format!("the start of {} {subcommand}", binary.display());
-            move |late| {
-                if let Ok(child) = late {
+            move |late: Result<std::io::Result<std::process::Child>, String>| {
+                let step = Waited::landed(&late);
+                if let Ok(Ok(child)) = late {
                     end_group(child);
                 }
-                note_waiting(&what, true);
+                note_waiting(&what, step);
             }
         },
     );
@@ -840,7 +864,7 @@ pub(crate) fn start_by(
         Ok(None) => {
             note_waiting(
                 &format!("the start of {} {subcommand}", binary.display()),
-                false,
+                Waited::GaveUp,
             );
             Err((
                 reason::UPGRADE_BUSY,

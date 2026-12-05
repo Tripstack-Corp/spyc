@@ -57,6 +57,16 @@ pub fn contained() -> bool {
 /// Steps [`within`] gave up on that still run.
 static LINGERING: AtomicUsize = AtomicUsize::new(0);
 
+/// A step [`within`] gave up on, counted in [`LINGERING`] until dropped:
+/// however what follows its end goes, a panic included, it stops counting.
+struct Lingered;
+
+impl Drop for Lingered {
+    fn drop(&mut self) {
+        LINGERING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Whether a step [`within`] gave up on still runs.
 pub fn lingering() -> bool {
     LINGERING.load(Ordering::SeqCst) > 0
@@ -82,10 +92,11 @@ pub enum Unrun {
 /// a step a file system that hangs could hold for good, which an upgrade
 /// can't wait on (#1721). `Ok(None)` when it hasn't finished by then: the
 /// wait ends, and its result, whenever it comes, goes to `late` on its own
-/// thread, so nothing it made (a copy, a child) is left behind. `Err` when
-/// the OS refused the thread, or the step panicked ([`Unrun`]). A step given up on
-/// counts as [`lingering`] until it ends. It runs as one of an upgrade's own
-/// threads ([`start_contained`]).
+/// thread, so nothing it made (a copy, a child) is left behind: `Err` with
+/// its text if it panicked. `Err` when the OS refused the thread, or the
+/// step panicked ([`Unrun`]). A step given up on counts as [`lingering`]
+/// until it and `late` end, however they end. It runs as one of an
+/// upgrade's own threads ([`start_contained`]).
 pub fn within<T, F, L>(
     name: &'static str,
     until: Instant,
@@ -95,7 +106,7 @@ pub fn within<T, F, L>(
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
-    L: FnOnce(T) + Send + 'static,
+    L: FnOnce(Result<T, String>) + Send + 'static,
 {
     let slot = Arc::new((Mutex::new(Slot::Waiting), Condvar::new()));
     let theirs = Arc::clone(&slot);
@@ -106,8 +117,8 @@ where
             let mut s = lock.lock().unwrap_or_else(PoisonError::into_inner);
             let gave_up = matches!(*s, Slot::GaveUp);
             match done {
-                Ok(done) if gave_up => Some(Some(done)),
-                Err(_) if gave_up => Some(None),
+                Ok(done) if gave_up => Some(Ok(done)),
+                Err(p) if gave_up => Some(Err(crate::resume::panic_text(p.as_ref()))),
                 Ok(done) => {
                     *s = Slot::Done(done);
                     None
@@ -119,14 +130,12 @@ where
             }
         };
         cv.notify_all();
-        if let Some(done) = gave_up {
+        if let Some(landed) = gave_up {
+            let _lingered = Lingered;
             // A step given up on has ended: a debug build's fault point for
             // a panic in what `late` does.
             crate::pause::at("step-landed");
-            if let Some(done) = done {
-                late(done);
-            }
-            LINGERING.fetch_sub(1, Ordering::SeqCst);
+            late(landed);
         }
     })
     .map_err(Unrun::Refused)?;
