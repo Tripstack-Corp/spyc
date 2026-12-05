@@ -197,6 +197,9 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str) {
                     // Review finding A3: a copy made for an upgrade that
                     // didn't happen goes; a store entry stays.
                     if image.copied {
+                        // A debug build's removal may be held here, as a
+                        // hung file system would hold it.
+                        crate::pause::at("copy-removing");
                         crate::store::remove_copy(&image.path);
                     }
                     failed
