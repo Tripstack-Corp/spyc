@@ -88,10 +88,15 @@ pub(super) fn hold(dir: &Path) -> Option<std::fs::File> {
 /// [`HELD_FILE`] can't be locked alone. One with no such file is held by
 /// nobody. The lock, when taken, is let go on return.
 fn held_by_a_spyc(dir: &Path) -> bool {
+    use rustix::fs::{FlockOperation, flock};
     let Ok(file) = std::fs::File::open(dir.join(HELD_FILE)) else {
         return false;
     };
-    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err()
+    let held = flock(&file, FlockOperation::NonBlockingLockExclusive).is_err();
+    // Let go on every copy of the descriptor: a child forked meanwhile has
+    // one until its exec, and would hold the lock that long.
+    let _ = flock(&file, FlockOperation::Unlock);
+    held
 }
 
 /// How long an entry may go untouched before a sweep may take it.
