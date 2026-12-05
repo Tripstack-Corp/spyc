@@ -1,0 +1,2 @@
+1796530349 spyc-jar 2.5.0-CURRENT pid 8357 failure: the upgrade's new image holds its program: a decoding fault, as asked
+1796530349 spyc-jar 2.5.0-CURRENT pid 8357 program-end: its program, pid 8360, exited with code 0
