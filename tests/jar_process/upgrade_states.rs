@@ -34,14 +34,11 @@ fn allow_open_files(n: u64) {
 }
 
 /// S7: a handover carries at most 200 connections. With an owner and 200
-/// readers the jar is busy, naming why; with one reader fewer it upgrades,
-/// and every connection crosses: the most descriptors a handover ever
-/// carries, run end to end. The jar counted its connections only once
-/// parked, after the first validation, whose blob carried all 201: the new
-/// binary refused that blob, and the jar answered rejected (reason 6), on
-/// which spyc stops upgrading for the session.
+/// readers the jar is busy (`upgrade::OVER_A_HANDOVER`), naming why, never
+/// rejected (6), on which spyc stops upgrading for the session; with one
+/// reader fewer it upgrades, and every connection crosses: the most
+/// descriptors a handover ever carries, run end to end.
 #[test]
-#[ignore = "red until #1723: the first validation's blob carries more than 200 connections, refused (6)"]
 fn s07_a_handover_carries_200_connections_and_no_more() {
     allow_open_files(2048);
     let mut jar = Jar::start(&[], &["/bin/cat"]);

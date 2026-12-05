@@ -334,7 +334,7 @@ fn try_run(
     // is still served. The parked validation below is the one that counts.
     crate::validation::validate(
         binary,
-        &blob_now(shared),
+        &blob_now(shared)?,
         shared.cfg.instance,
         crate::limits::stretched(crate::limits::Stretch::Validation, FIRST_VALIDATION),
         Some(started_by),
@@ -359,12 +359,7 @@ fn try_run(
     let ids = flush_all(&conns, st.owner).map_err(busy)?;
     let outs: Vec<&UnixStream> = ids.iter().map(|id| &*conns[id].sock).collect();
     let states = conn_states(&conns, &ids);
-    if states.len() > handover::MAX_CONNS {
-        return Err(busy(anyhow!(
-            "{} connections, more than a handover carries",
-            states.len()
-        )));
-    }
+    fits(states.len())?;
     let blob = handover::encode_parts(&shared.cfg, shared.child_pid(), &st, &states);
     crate::validation::validate(binary, &blob, shared.cfg.instance, PARKED_VALIDATION, None)?;
 
@@ -470,13 +465,38 @@ fn conn_states(conns: &HashMap<u64, Arc<Conn>>, ids: &[u64]) -> Vec<ConnState> {
 }
 
 /// The jar as a blob now, nothing parked: what the first validation checks.
-fn blob_now(shared: &Shared) -> Vec<u8> {
+/// One with more connections than a handover carries is never made: a new
+/// binary would refuse it, and the jar answer rejected (6) for what is only
+/// its connections now.
+fn blob_now(shared: &Shared) -> Result<Vec<u8>, (u16, anyhow::Error)> {
     let st = shared.lock();
     let states = {
         let conns = shared.conns();
         conn_states(&conns, &carried(&conns))
     };
-    handover::encode_parts(&shared.cfg, shared.child_pid(), &st, &states)
+    fits(states.len())?;
+    Ok(handover::encode_parts(
+        &shared.cfg,
+        shared.child_pid(),
+        &st,
+        &states,
+    ))
+}
+
+/// What a jar answers when it has more connections than a handover carries
+/// ([`handover::MAX_CONNS`]): busy (5), since connections go, and the jar
+/// can upgrade once they have.
+pub(crate) const OVER_A_HANDOVER: u16 = reason::UPGRADE_BUSY;
+
+/// Whether `n` connections fit one handover, or [`OVER_A_HANDOVER`].
+fn fits(n: usize) -> Result<(), (u16, anyhow::Error)> {
+    if n > handover::MAX_CONNS {
+        return Err((
+            OVER_A_HANDOVER,
+            anyhow!("{n} connections, more than a handover carries"),
+        ));
+    }
+    Ok(())
 }
 
 /// Every writer is parked: what waits in an outbox goes out now, ahead of
