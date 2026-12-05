@@ -264,20 +264,19 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
     crate::threads::panic_if_asked("jar-upgrade");
     // What the upgrade leaves goes as it ends, however it ends.
     let mut gone = crate::store::Leftovers::default();
+    // Declared after `gone`, so a panic's unwinding lets the claim go, the
+    // jar unparked, before `gone` is dropped (refuter round 3's blocker).
+    let claim = claim;
     let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner).take();
-    // A kept copy of another file goes; one of this file may run again,
-    // locked meanwhile.
-    let (reusable, mut lock) = match kept {
-        Some(k) if k.named == binary => {
-            gone.add(&k.copy);
-            (Some(k.copy), k.lock)
+    // A kept copy of another file goes; one of this file may run again.
+    // Either's lock goes with `gone`, after the claim, unless kept again.
+    let reusable = kept.and_then(|k| {
+        gone.add(&k.copy);
+        if let Some(lock) = k.lock {
+            gone.hold(&k.copy, lock);
         }
-        Some(k) => {
-            gone.add(&k.copy);
-            (None, None)
-        }
-        None => (None, None),
-    };
+        (k.named == binary).then_some(k.copy)
+    });
     let mut copied = None;
     // The blob always has a program (decision M): nothing is copied or run
     // for an upgrade asked before it has started.
@@ -296,7 +295,9 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
                     gone.add(&image.path);
                     copied = Some(image.path.clone());
                 }
-                lock = image.lock.or(lock);
+                if let Some(lock) = image.lock {
+                    gone.hold(&image.path, lock);
+                }
                 run(shared, &image.path, started_by)
             }
             Err(e) => e,
@@ -309,7 +310,7 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
     if why == reason::UPGRADE_BUSY
         && let Some(copy) = copied
     {
-        gone.keep(&copy);
+        let lock = gone.keep(&copy);
         *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept {
             named: binary.to_string(),
             copy,
@@ -325,10 +326,11 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
         },
     );
     answered.store(true, Ordering::SeqCst);
-    // What goes is removed after the answer and the claim, which a file
-    // system that hangs can then hold neither of (#1721). Such a removal
-    // holds this thread alone, and the next request's copy, on the same
-    // file system, lingers and keeps every later one busy.
+    // What goes is removed, and the locks let go, after the answer and the
+    // claim, which a file system that hangs can then hold neither of
+    // (#1721). Such a removal holds this thread alone, and the next
+    // request's copy, on the same file system, lingers and keeps every
+    // later one busy.
     drop(gone);
 }
 

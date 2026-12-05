@@ -327,6 +327,8 @@ pub fn sweep(root: &Path, sockets: &Path, ours: &Path, untouched: Duration) -> V
         .chain(sessions)
         .collect();
     let mut reported = std::collections::HashSet::new();
+    // A jar in either folder that won't say what it runs (a session's
+    // too) leaves everything: it may run from any entry or copy.
     for dir in jars.iter().filter(|d| d.symlink_metadata().is_ok()) {
         let Some(builds) = reported_builds(dir) else {
             return Vec::new();
@@ -374,7 +376,10 @@ fn sweep_entries(
         let Some(name) = dir.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             continue;
         };
-        if name.starts_with('.') || !dir.is_dir() {
+        // A copy a jar was making when it was killed keeps its hidden
+        // name: it goes like any other, old and lockable alone.
+        let making = name.starts_with('.') && name.ends_with(".making");
+        if (name.starts_with('.') && !making) || !dir.is_dir() {
             continue;
         }
         if reported.contains(&name) {
