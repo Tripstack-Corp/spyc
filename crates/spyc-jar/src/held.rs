@@ -81,6 +81,7 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
     if let Some(socket) = &socket {
         crate::record::note(
             socket,
+            crate::record::Kind::Failure,
             &format!("the upgrade's new image holds its program: {cause}"),
         );
     }
@@ -174,7 +175,7 @@ fn reap(held: &Held) {
             Ok(Some((pid, status))) => {
                 if let Some(socket) = &held.socket {
                     let line = crate::record::program_ended(pid.as_raw_nonzero().get(), status);
-                    crate::record::note(socket, &line);
+                    crate::record::note(socket, crate::record::Kind::ProgramEnd, &line);
                 }
             }
             Ok(None) | Err(rustix::io::Errno::INTR) => {}

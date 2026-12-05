@@ -192,7 +192,7 @@ pub(super) fn wait_child(shared: &Shared) {
         }
     };
     // Before the exit is kept, so whoever sees the exit finds the line.
-    crate::record::note(&shared.cfg.socket, &how);
+    crate::record::note(&shared.cfg.socket, crate::record::Kind::ProgramEnd, &how);
     let mut st = shared.lock();
     st.exit = Some(exit);
     shared.waiter_done.store(true, Ordering::SeqCst);
