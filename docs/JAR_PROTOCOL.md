@@ -979,7 +979,8 @@ decision M),
 of how it failed, `<socket>.log`: why it ended, if not well, a panic in
 any of its threads, which ends it with code 101, and how its program ended,
 its exit code or the signal that ended it and whether that dumped core; a
-jar that ends well removes it), `owner`,
+jar that ends well removes it; its lines are in "A jar's record" below),
+`owner`,
 `owner_pid` (the owner's process, when there is one), `log`, `snapshots`, and
 `exit` once its program has ended, then every pair its owner set (spyc's `is`,
 `command`, `pane_id`, `label`, `agent`, `project`, `project_home` and
@@ -1000,6 +1001,49 @@ it until the program next changes its flags.
 it names (and the token of 16 bytes or more on standard input, which then
 closes); where spyc keeps tokens; and the wording of a description's values
 and of a refusal's text, which are for people to read.
+
+### A jar's record
+
+A jar writes why it failed, and how its program ended, to its record,
+`<socket>.log` beside its socket, private to its user (`spyc_jar::record`).
+Each line is:
+
+```text
+<secs> spyc-jar <version> pid <pid> <kind>: <text>
+```
+
+`<secs>` is the time in seconds since the epoch, `<version>` the jar's,
+`<pid>` the jar process's, and `<kind>` one of:
+
+| Kind | What its line says |
+|---|---|
+| `failure` | Why the jar failed: it ended other than well (`ended with code N: why`), one of its threads panicked, it didn't start, or an upgrade's new image holds its program. |
+| `program-end` | How its program ended: `its program, pid N, exited with code C`, `was ended by signal S` (with `, dumping core` when it did), `ended with status 0x…` for a status that is neither, or `couldn't be reaped: e` when the jar couldn't read its end. |
+
+A note of several lines, a panic's message, takes a line each, every one with
+the header. The text is for people: a reader decides by the kind, never the
+wording. A jar from before #1792 marked no kind
+(`<secs> spyc-jar <version> pid <pid>: <text>`), and every line it wrote is a
+failure, so a line with that header reads as one. Jars built from a
+`-CURRENT` stream before the markers also wrote unmarked program-end lines,
+which a spyc that reads markers takes for failures. A line a reader doesn't
+know, a kind a later jar adds or a line with no header, decides nothing: it
+stays in the file, and is shown only when the record has no failure and no
+program-end line. So a tab whose jar went says the jar failed when any line
+is a failure, quoting the last; else that the jar went after its program
+ended, and how; else it shows the record's last line. A jar that ends well removes
+its record, and past 64 KiB a record drops its older half, whole lines at a
+time. For example:
+
+```text
+1796511911 spyc-jar <x.y.z> pid 79647 failure: thread jar-input panicked at crates/spyc-jar/src/threads.rs:130:5:
+1796511911 spyc-jar <x.y.z> pid 79647 failure: a panic in jar-input, as SPYC_JAR_PANIC asks
+1796511911 spyc-jar <x.y.z> pid 79647 failure: ended with code 101: thread jar-input panicked
+1796512040 spyc-jar <x.y.z> pid 80112 program-end: its program, pid 80113, was ended by signal 15
+```
+
+None of this is in "What freezes for good": a later jar may add a kind,
+which an earlier spyc shows and decides nothing from.
 
 ### A jar's time limits
 
