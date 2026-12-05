@@ -146,7 +146,11 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     // a directory that is this user's alone.
     start_jar(cfg, start).inspect_err(|e| {
         if socket.parent().is_some_and(|d| private_dir(d).is_ok()) {
-            crate::record::note(&socket, &format!("didn't start: {e:#}"));
+            crate::record::note(
+                &socket,
+                crate::record::Kind::Failure,
+                &format!("didn't start: {e:#}"),
+            );
         }
     })
 }
