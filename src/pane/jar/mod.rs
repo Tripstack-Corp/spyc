@@ -54,6 +54,7 @@ mod repaint;
 pub mod session;
 pub mod shutdown;
 pub mod snapshots;
+mod start_mark;
 pub mod store;
 mod take;
 mod tokens;
@@ -702,6 +703,8 @@ pub fn spawn(
     }
     let token = tokens::new()?;
     tokens::save(place, &socket, &token)?;
+    // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, unmarked once this spyc owns it.
+    let marked = start_mark::mark(place, &socket);
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).
@@ -768,6 +771,7 @@ pub fn spawn(
             return Err(e);
         }
     };
+    drop(marked);
     let process = reap(jar, socket.clone());
     let Msg::Welcome {
         child_pid, base, ..

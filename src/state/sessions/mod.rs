@@ -15,7 +15,7 @@ mod program_state;
 mod saved_path;
 pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedProject, SavedTask,
-    label_of, parse_manifest, project_list_label,
+    another_spyc_runs, label_of, parse_manifest, project_list_label,
 };
 pub use program_state::SavedProgramState;
 
