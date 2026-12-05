@@ -5,8 +5,12 @@
 //! spyc runs on a PTY of the test's own, with every directory the test's own.
 //! The released spyc is `SPYC_OLD_BIN` when it is set, else this build's.
 
+use std::cell::RefCell;
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -116,8 +120,13 @@ impl Spyc {
     }
 
     /// Poll until `done` holds, saying what spyc last drew and logged if the
-    /// hang guard ends the wait: a clock never decides that it won't.
-    fn eventually(&self, what: &str, done: impl FnMut() -> bool) {
+    /// hang guard ends the wait: a clock never decides that it won't. Each
+    /// look first fails the test on what a tap saw ([`no_unnamed_kind`]).
+    fn eventually(&self, what: &str, mut done: impl FnMut() -> bool) {
+        let done = || {
+            no_unnamed_kind();
+            done()
+        };
         patience::until_seen(what, POLL, done, || {
             let seen = String::from_utf8_lossy(&lock(&self.seen)).into_owned();
             let from = seen.char_indices().rev().nth(3000).map_or(0, |(at, _)| at);
@@ -177,6 +186,7 @@ fn alive(pid: i32) -> bool {
 fn found<T>(what: &str, mut find: impl FnMut() -> Option<T>) -> T {
     let mut got = None;
     patience::until(what, POLL, || {
+        no_unnamed_kind();
         got = find();
         got.is_some()
     });
@@ -272,17 +282,22 @@ impl Dirs {
     /// The tab's jar, once the session records it.
     fn tab_jar(&self) -> PathBuf {
         found("the session records the tab's jar", || {
-            saved_sessions::saved_session_files(&self.state)
-                .into_iter()
-                .filter_map(|path| std::fs::read_to_string(path).ok())
-                .find_map(|text| {
-                    let at = text.find("\"jar_socket\"")?;
-                    let rest = &text[at + "\"jar_socket\"".len()..];
-                    let start = rest.find('"')? + 1;
-                    let end = start + rest[start..].find('"')?;
-                    Some(PathBuf::from(&rest[start..end]))
-                })
+            self.recorded_tab_jar()
         })
+    }
+
+    /// The tab's jar, if the session records it yet.
+    fn recorded_tab_jar(&self) -> Option<PathBuf> {
+        saved_sessions::saved_session_files(&self.state)
+            .into_iter()
+            .filter_map(|path| std::fs::read_to_string(path).ok())
+            .find_map(|text| {
+                let at = text.find("\"jar_socket\"")?;
+                let rest = &text[at + "\"jar_socket\"".len()..];
+                let start = rest.find('"')? + 1;
+                let end = start + rest[start..].find('"')?;
+                Some(PathBuf::from(&rest[start..end]))
+            })
     }
 
     /// The session jar a `^d` started, once one answers: its name and socket.
@@ -353,6 +368,235 @@ fn described(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
+/// The kinds version 1 names from a jar to a client (`JAR_PROTOCOL.md`, the
+/// kind table): `welcome` 64 to `detached` 77.
+const VERSION_1_JAR_KINDS: std::ops::RangeInclusive<u8> = 64..=77;
+/// A `hello`'s role byte for an owner.
+const OWNER_ROLE: u8 = 1;
+
+/// A frame from a jar that a client which listed no capability may never be
+/// sent (P2's jar half): a kind version 1 doesn't name, sent critical. Every
+/// connection in this file lists none.
+fn unnamed(kind: u8, flags: u8) -> Option<String> {
+    (!VERSION_1_JAR_KINDS.contains(&kind) && flags & proto::CRITICAL != 0)
+        .then(|| format!("kind {kind}, flags {flags:#04x}"))
+}
+
+/// One frame off `from`: its length's four bytes and its body.
+fn read_frame(from: &mut UnixStream) -> Option<([u8; 4], Vec<u8>)> {
+    let mut len = [0u8; 4];
+    from.read_exact(&mut len).ok()?;
+    let mut body = vec![0; usize::try_from(u32::from_be_bytes(len)).ok()?];
+    from.read_exact(&mut body).ok()?;
+    Some((len, body))
+}
+
+thread_local! {
+    /// What each tap the running test put in saw first that a client may
+    /// never be sent. A test runs on a thread of its own, so its waits read
+    /// only its own taps.
+    static TAPPED: RefCell<Vec<Arc<Mutex<Option<String>>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Fail the test at once if any of its taps saw a jar send a released spyc
+/// a kind version 1 doesn't name, critical. Every wait in this file asks
+/// first, at each look, so the test fails naming the kind instead of waiting
+/// out what the kind broke.
+fn no_unnamed_kind() {
+    let seen = TAPPED.with(|t| t.borrow().iter().find_map(|slot| lock(slot).clone()));
+    if let Some(seen) = seen {
+        panic!("a released spyc was sent a kind version 1 doesn't name, critical, unasked: {seen}");
+    }
+}
+
+/// A relay in front of a jar, at the path a released spyc reaches it by,
+/// passing every byte on and noting the first frame from the jar that
+/// [`unnamed`] names. Through it the jar's `owner_pid` is this test's own
+/// process, the relay's (P11): see [`owns`]. Nothing these tests do signals
+/// an owner a jar names: `spyc attach` signals one only when the jar has an
+/// owner as it starts, and none has.
+struct Tap {
+    at: PathBuf,
+    seen: Arc<Mutex<Option<String>>>,
+    owners: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Tap {
+    /// A tap at `socket`, where a jar listens: the jar's socket moves to
+    /// `tap-jar` beside it, a name no spyc lists (it has no `.sock`), and
+    /// the tap's takes its place. A jar finding a file at its path leaves it
+    /// be (`keep_socket`, `crates/spyc-jar/src/jar/mod.rs`), and the lock
+    /// beside the path stays the jar's.
+    fn over(socket: &Path) -> Self {
+        let dir = socket.parent().expect("the socket's directory");
+        let jar = dir.join("tap-jar");
+        let fresh = dir.join("tap-new");
+        let listener = UnixListener::bind(&fresh).expect("bind the tap");
+        std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o600))
+            .expect("the tap's socket private");
+        std::fs::rename(socket, &jar).expect("the jar's socket moved aside");
+        std::fs::rename(&fresh, socket).expect("the tap in the jar's place");
+        Self::serve(listener, socket, jar)
+    }
+
+    /// A tap at `at`, a path of its own, in front of the jar at `jar`.
+    fn at(at: &Path, jar: PathBuf) -> Self {
+        let listener = UnixListener::bind(at).expect("bind the tap");
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o600))
+            .expect("the tap's socket private");
+        Self::serve(listener, at, jar)
+    }
+
+    fn serve(listener: UnixListener, at: &Path, jar: PathBuf) -> Self {
+        let tap = Self {
+            at: at.to_path_buf(),
+            seen: Arc::new(Mutex::new(None)),
+            owners: Arc::new(AtomicUsize::new(0)),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        TAPPED.with(|t| t.borrow_mut().push(Arc::clone(&tap.seen)));
+        let (seen, owners, stop) = (
+            Arc::clone(&tap.seen),
+            Arc::clone(&tap.owners),
+            Arc::clone(&tap.stop),
+        );
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Ok(client) = client else { return };
+                let Ok(upstream) = UnixStream::connect(&jar) else {
+                    continue;
+                };
+                relay(client, upstream, Arc::clone(&seen), Arc::clone(&owners));
+            }
+        });
+        tap
+    }
+
+    /// How many owner connections pass through it now.
+    fn owners(&self) -> usize {
+        self.owners.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // Wake the accept, which then sees `stop`.
+        let _ = UnixStream::connect(&self.at);
+    }
+}
+
+/// Carry one connection both ways: the client's `hello` read first, for its
+/// role, and every frame the jar sends looked at before it is passed on.
+fn relay(
+    client: UnixStream,
+    jar: UnixStream,
+    seen: Arc<Mutex<Option<String>>>,
+    owners: Arc<AtomicUsize>,
+) {
+    let role = Arc::new(AtomicU8::new(0));
+    let (Ok(mut from_client), Ok(mut to_jar)) = (client.try_clone(), jar.try_clone()) else {
+        return;
+    };
+    let (noted, counted) = (Arc::clone(&role), Arc::clone(&owners));
+    std::thread::spawn(move || {
+        // The `hello`: kind, flags, version (u16), role (u8). Its role is
+        // noted before the jar can answer it.
+        if let Some((len, body)) = read_frame(&mut from_client) {
+            if let [super::HELLO, _, _, _, r, ..] = body[..] {
+                noted.store(r, Ordering::SeqCst);
+                if r == OWNER_ROLE {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            if to_jar
+                .write_all(&len)
+                .and_then(|()| to_jar.write_all(&body))
+                .is_ok()
+            {
+                let _ = std::io::copy(&mut from_client, &mut to_jar);
+            }
+        }
+        let _ = to_jar.shutdown(std::net::Shutdown::Write);
+    });
+    std::thread::spawn(move || {
+        let (mut from_jar, mut to_client) = (jar, client);
+        while let Some((len, body)) = read_frame(&mut from_jar) {
+            if let [kind, flags, ..] = body[..]
+                && let Some(what) = unnamed(kind, flags)
+            {
+                let r = role.load(Ordering::SeqCst);
+                lock(&seen).get_or_insert_with(|| format!("{what}, on a connection of role {r}"));
+            }
+            if to_client
+                .write_all(&len)
+                .and_then(|()| to_client.write_all(&body))
+                .is_err()
+            {
+                break;
+            }
+        }
+        let _ = to_client.shutdown(std::net::Shutdown::Write);
+        if role.load(Ordering::SeqCst) == OWNER_ROLE {
+            owners.fetch_sub(1, Ordering::SeqCst);
+        }
+    });
+}
+
+/// Whether `pid` owns the jar at `socket`. Through `tap` the jar names the
+/// tap's process, this test's own, as its owner; there the owner is the
+/// tap's open owner connection, which only the spyc under test makes, so
+/// `pid` isn't asked of the jar.
+fn owns(socket: &Path, pid: i32, tap: Option<&Tap>) -> bool {
+    let named = described(socket, "owner_pid");
+    match tap {
+        Some(tap) => named == Some(std::process::id().to_string()) && tap.owners() > 0,
+        None => named == Some(pid.to_string()),
+    }
+}
+
+/// Ask the jar at `socket` to describe itself, as a lookup, reading every
+/// frame before its `description`: the test fails at once on one
+/// [`unnamed`] names. The jar queues what greets a connection before it
+/// reads the `describe`, so no timing decides what is seen.
+fn probe(socket: &Path) {
+    let Ok(mut s) = UnixStream::connect(socket) else {
+        return;
+    };
+    let _ = s.set_read_timeout(Some(super::WAIT));
+    let hello = proto::encode(&Msg::Hello {
+        version: 1,
+        role: Role::Lookup,
+        token: Vec::new(),
+    });
+    if s.write_all(&hello)
+        .and_then(|()| s.write_all(&proto::encode(&Msg::Describe)))
+        .is_err()
+    {
+        return;
+    }
+    while let Some((_, body)) = read_frame(&mut s) {
+        let [kind, flags, payload @ ..] = body.as_slice() else {
+            return;
+        };
+        if let Some(what) = unnamed(*kind, *flags) {
+            panic!(
+                "this build's jar sent a lookup a kind version 1 doesn't name, critical: {what}"
+            );
+        }
+        if matches!(
+            proto::decode(*kind, *flags, payload),
+            Ok(Some(Msg::Description { .. }))
+        ) {
+            return;
+        }
+    }
+}
+
 /// Ends whatever the test leaves running, even when it fails.
 #[derive(Default)]
 struct Leftovers(Vec<i32>);
@@ -372,7 +616,17 @@ fn this_spyc_with_a_jarred_tab(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i32,
     left.0.push(first.pid());
     let program = dirs.program();
     left.0.push(program);
-    first.eventually("the tab's output shows", || first.shows("ready-mark"));
+    // This build's spyc meets this build's jar before any tap can be put in;
+    // a lookup asked once the session names the jar fails the test on a kind
+    // a released spyc would then meet, rather than leave this wait to time out.
+    let mut probed = false;
+    first.eventually("the tab's output shows", || {
+        if !probed && let Some(socket) = dirs.recorded_tab_jar() {
+            probe(&socket);
+            probed = true;
+        }
+        first.shows("ready-mark")
+    });
     let socket = dirs.tab_jar();
     left.0
         .extend(described(&socket, "pid").and_then(|p| p.parse::<i32>().ok()));
@@ -382,7 +636,13 @@ fn this_spyc_with_a_jarred_tab(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i32,
 /// `spyc -r` from `binary`, Enter typed until the restore takes the jar at
 /// `socket` back: a startup probe still waiting on its answer may take a
 /// key typed meanwhile, so Enter goes again every [`RETYPE`] looks.
-fn restore_into(binary: &Path, dirs: &Dirs, socket: &Path, left: &mut Leftovers) -> Spyc {
+fn restore_into(
+    binary: &Path,
+    dirs: &Dirs,
+    socket: &Path,
+    left: &mut Leftovers,
+    tap: Option<&Tap>,
+) -> Spyc {
     let second = Spyc::start(binary, dirs, &["-r"]);
     left.0.push(second.pid());
     let mut looks = 0;
@@ -391,7 +651,7 @@ fn restore_into(binary: &Path, dirs: &Dirs, socket: &Path, left: &mut Leftovers)
             second.type_keys(b"\r");
         }
         looks += 1;
-        described(socket, "owner_pid") == Some(second.pid().to_string())
+        owns(socket, second.pid(), tap)
     });
     second
 }
@@ -463,7 +723,9 @@ fn a_released_spyc_takes_back_a_tab_this_builds_jar_holds() {
         "this build's jar refuses a released spyc's version {version} (reason 3): rule 2's \
          refused half, the tab left detached with nothing started, needs its test"
     );
-    let second = restore_into(&released_spyc(), &dirs, &socket, &mut left);
+    // Every frame the jar sends the released spyc passes a tap.
+    let tap = Tap::over(&socket);
+    let second = restore_into(&released_spyc(), &dirs, &socket, &mut left, Some(&tap));
     second.eventually("the restored tab shows the program's output", || {
         second.shows("ready-mark")
     });
@@ -478,6 +740,7 @@ fn a_released_spyc_takes_back_a_tab_this_builds_jar_holds() {
         vec![program],
         "the tab's program was started again"
     );
+    no_unnamed_kind();
 }
 
 /// An agent's MCP proxy, `spyc --mcp` from `binary`, run with the
@@ -533,6 +796,7 @@ impl Proxy {
     fn reply(&mut self) -> Option<serde_json::Value> {
         let mut patience = patience::Patience::new("the proxy's reply");
         loop {
+            no_unnamed_kind();
             match self.replies.recv_timeout(Duration::from_millis(200)) {
                 Ok(line) => return Some(serde_json::from_str(&line).expect("a JSON reply")),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return None,
@@ -582,7 +846,7 @@ fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
     ));
     let mut left = Leftovers::default();
     let (first, _, socket) = this_spyc_with_a_jarred_tab(&dirs, &mut left);
-    let agent_env: Vec<(String, String)> = std::fs::read_to_string(probe.path())
+    let mut agent_env: Vec<(String, String)> = std::fs::read_to_string(probe.path())
         .expect("the tab's environment")
         .lines()
         .filter_map(|l| l.split_once('='))
@@ -595,6 +859,14 @@ fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
         "the tab's program sees its spyc, pane and jar: {agent_env:?}"
     );
 
+    // The proxy reaches the jar only through a tap.
+    let (_, jar) = agent_env
+        .iter_mut()
+        .find(|(k, _)| k == "SPYC_JAR_SOCKET")
+        .expect("the tab's jar in its environment");
+    let tapped = dirs.root.path().join("tap");
+    let tap = Tap::at(&tapped, PathBuf::from(&*jar));
+    *jar = tapped.display().to_string();
     let mut proxy = Proxy::start(&released_spyc(), &dirs, &agent_env);
     proxy.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
     let init = proxy.reply().expect("the proxy initialized");
@@ -603,12 +875,14 @@ fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
     assert_eq!(proxy.answering_spyc(2), Ok(i64::from(first.pid())));
 
     first.crash();
-    let second = restore_into(&this_spyc(), &dirs, &socket, &mut left);
+    let second = restore_into(&this_spyc(), &dirs, &socket, &mut left, None);
     assert_eq!(
         proxy.answering_spyc(3),
         Ok(i64::from(second.pid())),
         "the agent's next tool call reaches the spyc that took its jar back"
     );
+    no_unnamed_kind();
+    drop(tap);
 }
 
 /// A released `spyc attach` brings back a session this build's spyc handed
@@ -632,14 +906,15 @@ fn a_released_spyc_attach_brings_back_this_builds_session() {
         described(&tab_socket, "owner_pid").as_deref() == Some(jar_spyc.as_str())
     });
 
+    // Every frame the session's jar sends the released client passes a tap.
+    let tap = Tap::over(&socket);
     let back = Spyc::start(&released_spyc(), &dirs, &["attach"]);
     left.0.push(back.pid());
     back.eventually("the session drawn", || {
         back.shows(&name) && back.shows("ready-mark")
     });
-    assert_eq!(
-        described(&socket, "owner_pid"),
-        Some(back.pid().to_string()),
+    assert!(
+        owns(&socket, back.pid(), Some(&tap)),
         "the released client owns the session's jar"
     );
     assert!(alive(program), "the tab's program was ended");
@@ -648,4 +923,5 @@ fn a_released_spyc_attach_brings_back_this_builds_session() {
         vec![program],
         "the tab's program was started again"
     );
+    no_unnamed_kind();
 }
