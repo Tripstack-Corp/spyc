@@ -1057,15 +1057,35 @@ fn debug_logs(dirs: &Dirs) -> Vec<PathBuf> {
     found
 }
 
-/// Whether the session's spyc linked to its own jar as its program. It
-/// links once, at its start, before its loop (`take_terminal`, `src/lib.rs`,
-/// after `debug_log::init`), so one that has taken a tab back has linked or
-/// failed; a failure is written to its debug log as "own jar: … won't take
-/// this spyc" (`link_own`, `src/pane/jar/session.rs`). Its debug log must be
-/// there, and say no such thing. A spyc that finds no session socket in its
-/// environment doesn't try and writes nothing (`own_session`); that case
-/// isn't told apart.
-fn own_jar_link(dirs: &Dirs) -> Result<(), String> {
+/// The start of the line the session's spyc writes to its debug log once it
+/// has linked to its own jar as the jar's program, the jar's socket after it
+/// (`OwnJar::watch`, `src/pane/jar/session.rs`). The line comes with branch
+/// `fix/jar-client-rule`: a spyc built without it never writes it, so this
+/// test fails its premise on such a build and lands after that branch.
+const LINKED_AS_PROGRAM: &str = "own jar: linked as the program of";
+
+/// Whether `a` and `b` name one socket: the same path, or the same name in
+/// directories that resolve alike (a temporary directory on macOS is under
+/// `/var`, which is `/private/var`).
+fn same_socket(a: &Path, b: &Path) -> bool {
+    let place = |p: &Path| {
+        Some((
+            std::fs::canonicalize(p.parent()?).ok()?,
+            p.file_name()?.to_owned(),
+        ))
+    };
+    a == b || place(a).is_some_and(|at| place(b) == Some(at))
+}
+
+/// Whether the session's spyc linked to its own jar, at `socket`, as its
+/// program, on its own word: a line of its debug log that starts with
+/// [`LINKED_AS_PROGRAM`] and names `socket`. It links once, at its start
+/// (`take_terminal`, `src/lib.rs`, after `debug_log::init`), and writes the
+/// line when it starts hearing that jar, before it takes any tab back
+/// (`start_own_jar`, `src/app/detach.rs`), so one that owns a tab's jar has
+/// written it or never will. A failed link's line, "own jar: … won't take this
+/// spyc", is quoted in the error when there is one.
+fn own_jar_link(dirs: &Dirs, socket: &Path) -> Result<(), String> {
     let logs = debug_logs(dirs);
     if logs.is_empty() {
         return Err(
@@ -1074,16 +1094,28 @@ fn own_jar_link(dirs: &Dirs) -> Result<(), String> {
                 .into(),
         );
     }
-    for log in logs {
-        let text = std::fs::read_to_string(&log).unwrap_or_default();
-        if let Some(line) = text
-            .lines()
-            .find(|l| l.contains("own jar: ") && l.contains("won't take this spyc"))
-        {
-            return Err(format!("{}: {line}", log.display()));
+    let mut linked = Vec::new();
+    let mut failed = Vec::new();
+    for log in &logs {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix(LINKED_AS_PROGRAM) {
+                let named = Path::new(rest.trim_start());
+                if same_socket(named, socket) {
+                    return Ok(());
+                }
+                linked.push(named.display().to_string());
+            } else if line.starts_with("own jar: ") && line.contains("won't take this spyc") {
+                failed.push(format!("{}: {line}", log.display()));
+            }
         }
     }
-    Ok(())
+    let logs: Vec<String> = logs.iter().map(|l| l.display().to_string()).collect();
+    Err(format!(
+        "no line \"{LINKED_AS_PROGRAM} {}\" in {logs:?}; linked as the program of {linked:?}; \
+         failed links {failed:?}",
+        socket.display()
+    ))
 }
 
 /// [`restore_into`], through `tap` at `socket`.
@@ -1234,7 +1266,7 @@ fn a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name() {
     let dirs = Dirs::running("printf ready-mark; exec cat");
     let mut left = Leftovers::default();
     // `SPYC_DEBUG` reaches the session's spyc, whose debug log then says
-    // whether its link to its own jar failed ([`own_jar_link`]).
+    // that it linked to its own jar ([`own_jar_link`]).
     let (mut first, program, tab_socket) = probed_jarred_tab(
         Spyc::start_with_env(&this_spyc(), &dirs, &[], &[("SPYC_DEBUG", "1")]),
         &dirs,
@@ -1260,10 +1292,13 @@ fn a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name() {
     });
 
     // Premise: the session's spyc reached its jar as its program directly,
-    // before the tap. The jar knows its program by the pid of the process
-    // that connected (`crates/spyc-jar/src/jar/accept.rs`, `Role::Program`),
-    // so a program's connection through a tap would be refused.
-    if let Err(why) = own_jar_link(&dirs) {
+    // before the tap, and says so in its debug log ([`own_jar_link`], which
+    // needs branch `fix/jar-client-rule`'s line). The jar knows its program
+    // by the pid of the process that connected
+    // (`crates/spyc-jar/src/jar/accept.rs`, `Role::Program`), so a program's
+    // connection through a tap would be refused. Its jar is the session's,
+    // at `socket`; the tab's jar's program is the tab's `cat`.
+    if let Err(why) = own_jar_link(&dirs, &socket) {
         panic!("premise: the session's spyc isn't linked to its jar before the tap: {why}");
     }
     let tap = Tap::over(&socket);
