@@ -307,11 +307,11 @@ fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
     assert_busy(answer.as_ref(), what);
     // The owner's ruling on a hung mount: the jar's record says what the
-    // upgrade gave up waiting on.
+    // upgrade gave up waiting on, a note, as the jar runs on (#1792).
     let record = std::fs::read_to_string(spyc_jar::record::path(&jar.socket)).unwrap_or_default();
     assert!(
-        record.contains("gave up waiting on"),
-        "{what}: the record says what it waits on: {record:?}"
+        noted_only(&record, "gave up waiting on"),
+        "{what}: the record says what it waits on, as a note: {record:?}"
     );
     drop(held);
     count_on(&mut owner, &mut seen, 20, "after the busy refusal");
@@ -325,7 +325,23 @@ fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
         assert_busy(answer.as_ref(), what);
         patience.tick(String::new);
     }
+    // Upgrades are busy until the step has ended and its end is written.
+    let record = std::fs::read_to_string(spyc_jar::record::path(&jar.socket)).unwrap_or_default();
+    assert!(
+        noted_only(&record, "has finished; upgrades may run again"),
+        "{what}: the record says the step has finished, as a note: {record:?}"
+    );
     assert_program_survives(&mut jar, owner, what);
+}
+
+/// Whether `record`, a jar's record, has a line holding `what` marked a
+/// note, and no line marked a failure: the jar ran on (#1792).
+fn noted_only(record: &str, what: &str) -> bool {
+    use super::record::marked_kind;
+    record
+        .lines()
+        .any(|l| l.contains(what) && marked_kind(l) == Some("note"))
+        && record.lines().all(|l| marked_kind(l) != Some("failure"))
 }
 
 /// The copy of the new binary into the jar's store, or beside its socket,
@@ -487,6 +503,11 @@ fn a_panic_at_any_upgrade_step_is_refused_and_the_jar_runs_on() {
         eventually(&format!("{point}: the panic in the jar's record"), || {
             std::fs::read_to_string(&record).is_ok_and(|r| r.contains(point))
         });
+        let text = std::fs::read_to_string(&record).unwrap_or_default();
+        assert!(
+            noted_only(&text, point),
+            "{point}: the panic is a note in the jar's record: {text:?}"
+        );
         for pid in std::fs::read_to_string(&pids).unwrap_or_default().lines() {
             let pid: u32 = pid.trim().parse().expect("a pid");
             eventually(&format!("{point}: its child {pid} to be ended"), || {
