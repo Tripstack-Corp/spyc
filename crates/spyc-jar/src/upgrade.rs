@@ -342,7 +342,7 @@ fn one_file_by(
             one_file(&named, &into, kept.as_deref())
         },
         {
-            let what = format!("the copy of {binary}");
+            let what = format!("reading {binary}");
             move |late: Result<crate::store::OneFile, (u16, anyhow::Error)>| {
                 if let Ok(image) = late
                     && image.copied
@@ -356,10 +356,8 @@ fn one_file_by(
     match copied {
         Ok(Some(done)) => done,
         Ok(None) => {
-            note_waiting(&format!("the copy of {binary}"), false);
-            Err(busy(anyhow!(
-                "{binary} wasn't copied within {FIRST_START:?}"
-            )))
+            note_waiting(&format!("reading {binary}"), false);
+            Err(busy(anyhow!("{binary} wasn't read within {FIRST_START:?}")))
         }
         Err(e) => Err(busy(anyhow!("no thread to copy {binary}: {e}"))),
     }
