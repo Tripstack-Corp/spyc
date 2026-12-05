@@ -39,6 +39,11 @@ struct Held {
     why: String,
     socket: Option<PathBuf>,
     master: Option<OwnedFd>,
+    /// The program's pid, the leader of the PTY's session (`pty-child`
+    /// calls `setsid` and `exec`s it), read as the hold begins: a held jar
+    /// knows it without the blob (#1722), and lives no longer than it.
+    /// `0` if the PTY can't say.
+    program_pid: u32,
     /// Bytes the program printed that nobody will read.
     drained: AtomicU64,
     /// Connections that crossed and are still open.
@@ -84,6 +89,11 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
             &format!("the upgrade's new image holds its program: {cause}"),
         );
     }
+    let program_pid = master
+        .as_ref()
+        .and_then(crate::process::session_of_terminal)
+        .and_then(|p| u32::try_from(p).ok())
+        .unwrap_or(0);
     let held = Arc::new(Held {
         uid: rustix::process::geteuid().as_raw(),
         why: format!(
@@ -91,6 +101,7 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
         ),
         socket,
         master,
+        program_pid,
         drained: AtomicU64::new(0),
         open: Mutex::new(conns.len()),
         childless: Mutex::new(false),
@@ -417,6 +428,7 @@ fn describe(held: &Held) -> Vec<(String, String)> {
         ("build", crate::store::build_of(&image, &copies)),
         ("commit", crate::cli::commit().to_string()),
         ("pid", std::process::id().to_string()),
+        ("program_pid", held.program_pid.to_string()),
         (
             "record",
             held.socket.as_deref().map_or_else(String::new, |s| {
@@ -489,6 +501,7 @@ mod tests {
             why: "a test".into(),
             socket: None,
             master: None,
+            program_pid: 0,
             drained: AtomicU64::new(0),
             open: Mutex::new(0),
             childless: Mutex::new(false),
