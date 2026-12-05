@@ -1676,6 +1676,16 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
             })
             .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("elsewhere-proj")))
     });
+    // Its startup tab is this spyc's before the move, so what the moved
+    // session's spyc asks at its start is about its own tabs alone (#1781).
+    let jars = dirs.runtime.join("spyc").join("jars");
+    let this_spyc = first.pid().to_string();
+    first.eventually("the second project's tab is this spyc's", || {
+        sockets_under(&jars)
+            .iter()
+            .filter(|s| **s != tab_socket)
+            .any(|s| described(s, "owner_pid").as_deref() == Some(this_spyc.as_str()))
+    });
     let project = dirs
         .project
         .file_name()

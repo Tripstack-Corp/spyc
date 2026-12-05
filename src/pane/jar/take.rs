@@ -234,6 +234,8 @@ fn try_once(
             };
         }
     };
+    // Its owner now: a mark a starter that crashed left goes (#1781).
+    super::start_mark::unmark(place, socket);
     // The jar's pid from the connection itself: a lookup could go unanswered
     // under load, and would hold the adoption's replay back meanwhile.
     if known.is_none() {

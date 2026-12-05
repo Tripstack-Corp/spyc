@@ -944,6 +944,18 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "removes a gone jar's record once shown, and a trim's leftover: no session, token or socket",
     ),
     (
+        "src/pane/jar/start_mark.rs",
+        "mark",
+        "marks a jar's start beside its token before the jar runs: no session, token or socket, \
+         and a mark names its spyc only while that spyc runs",
+    ),
+    (
+        "src/pane/jar/start_mark.rs",
+        "forget_in",
+        "removes a jar's start mark once its spyc owns the jar or forgets its token: no session, \
+         token or socket, and a mark left behind names its spyc only while that spyc runs",
+    ),
+    (
         "src/pane/jar/store.rs",
         "put",
         "the store of spyc-jar binaries",

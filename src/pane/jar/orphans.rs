@@ -1,7 +1,9 @@
 //! Jars no spyc owns (S2c): live jars whose owner went without a successor,
 //! whose token this spyc keeps, each as it describes itself (R31) and by
-//! what it holds (R18). A spyc's start offers to restore or discard them
-//! (`app::orphan_jars`); a discard ends one and its program.
+//! what it holds (R18). A jar a running spyc is still starting has no owner
+//! yet either, and is left to that spyc (#1781, `start_mark`). A spyc's
+//! start offers to restore or discard them (`app::orphan_jars`); a discard
+//! ends one and its program.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -55,6 +57,13 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
         return None;
     }
     super::tokens::load(place, &socket)?;
+    if let Some(pid) = super::start_mark::starter_running(place, &socket) {
+        crate::spyc_debug!(
+            "orphans: {} left to spyc {pid}, which is starting it",
+            socket.display()
+        );
+        return None;
+    }
     let fields = super::place::describe(&socket).ok()?;
     let get = |key: &str| {
         fields
