@@ -2951,43 +2951,5 @@ fn discarding_a_jar_no_spyc_owns_asks_first() {
     second.eventually("the program ends", || !alive(program));
 }
 
-/// S2c: a tab's jar a `kill -9` of spyc left, which no `spyc -r` took back,
-/// is offered at the next spyc's start; `r` takes it back, the same program
-/// running, never started again.
-#[test]
-fn the_next_spyc_offers_a_jar_no_spyc_owns_and_takes_it_back() {
-    let dirs = dirs();
-    let mut left = Leftovers(Vec::new());
-    let first = Spyc::start(&dirs, &[]);
-    left.0.push(first.pid());
-    eventually("the tab's program starts", || {
-        !noted(&dirs.pidfile).is_empty()
-    });
-    let program = noted(&dirs.pidfile)[0];
-    left.0.push(program);
-    eventually("the tab's output shows", || first.shows("ready-mark"));
-    let socket = sockets_under(&dirs.runtime.join("spyc").join("jars"))
-        .pop()
-        .expect("the tab's jar");
-    if let Some(jar) = described(&socket, "pid").and_then(|p| p.parse().ok()) {
-        left.0.push(jar);
-    }
-    eventually("the jar knows its tab", || {
-        described(&socket, "is").as_deref() == Some("pane")
-    });
-    first.crash();
-
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\n").unwrap();
-    let second = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
-    left.0.push(second.pid());
-    eventually("the offer", || second.shows("no spyc owns"));
-    let owns = || described(&socket, "owner_pid") == Some(second.pid().to_string());
-    second.answer(&dirs.state.join("spyc"), b"r", "jars:takingback", owns);
-    second.eventually("the new spyc owns the jar", owns);
-    assert!(alive(program), "the program was ended");
-    assert_eq!(
-        noted(&dirs.pidfile),
-        [program],
-        "the program was started again"
-    );
-}
+#[path = "jar_adopt/starting.rs"]
+mod starting;
