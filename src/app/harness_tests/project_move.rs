@@ -153,6 +153,109 @@ fn the_moved_session_holds_the_project_its_claims_and_its_agents_reports() {
     });
 }
 
+/// #1732: a spyc never starts going by a running session's name or address.
+/// One that did took `:attach project NAME` of that session for its own and
+/// refused it ("NAME is this session"), and `tests/handover_faults.rs`'s
+/// `take_removed`, which attached a session whose name its taker drew too,
+/// waited past its hang guard for a fault that never came.
+#[test]
+fn a_spyc_never_starts_with_a_running_sessions_name() {
+    let root = tempfile::tempdir().unwrap();
+    let name = crate::state::with_state_root(root.path(), || {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = root.path().join("spyc").join("sessions");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .unwrap();
+        let live = |address: &str| {
+            std::os::unix::net::UnixListener::bind(dir.join(format!("{address}.sock"))).unwrap()
+        };
+        let (_clove, _anise) = (live("CLOVE_TARRAGON"), live("ANISE"));
+        crate::pane::jar::session::write_name(&dir.join("ANISE.sock"), "GENERAL_WORK").unwrap();
+        crate::state::session_names::FORCED.with(|f| {
+            f.borrow_mut().extend(
+                ["CLOVE_TARRAGON", "GENERAL_WORK", "ANISE", "GINGER_MACE"].map(String::from),
+            );
+        });
+        let name = crate::app::bootstrap::launch_name(&dir);
+        crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
+        name
+    });
+    assert_eq!(
+        name, "GINGER_MACE",
+        "a spyc started going by a running session's name"
+    );
+}
+
+/// #1732, the refuter's: a running session's jar holds its lock, and the
+/// lock is what a launch reads; a dead session's name, its lock free, can
+/// be drawn again.
+#[test]
+fn a_launch_reads_a_sessions_lock_and_draws_a_dead_ones_name_again() {
+    use std::time::Duration;
+    let dir = crate::pane::jar::test_dir::TestDir::new("jln");
+    let binary = std::env::current_exe()
+        .unwrap()
+        .ancestors()
+        .skip(1)
+        .map(|d| d.join("spyc-jar"))
+        .find(|j| j.is_file())
+        .expect("a built spyc-jar: make test builds it");
+    let place = crate::pane::jar::Place {
+        binary: crate::pane::jar::warmed(binary),
+        dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+        tokens: dir.path().join("tokens"),
+        hold: crate::pane::jar::place::HOLD,
+        repaint_hold: Duration::from_secs(2),
+    };
+    let socket = crate::pane::jar::session::start(
+        Some(place),
+        "CLOVE_TARRAGON",
+        vec!["sleep".into(), "300".into()],
+        dir.path(),
+        (24, 80),
+    )
+    .expect("a session jar starts");
+    let sessions = socket.parent().unwrap().to_path_buf();
+    assert_eq!(
+        spyc_jar::lock::state(&socket),
+        spyc_jar::lock::LockState::Held,
+        "premise: the running session's jar holds its lock"
+    );
+    // A session that ended: its socket and lock file left, the lock free.
+    // Something still listens there, so a connect would call it running:
+    // only its lock says it has gone.
+    let dead = sessions.join("SAGE_MACE.sock");
+    let _listening = std::os::unix::net::UnixListener::bind(&dead).unwrap();
+    std::fs::write(spyc_jar::lock::path(&dead), "").unwrap();
+    assert_eq!(
+        spyc_jar::lock::state(&dead),
+        spyc_jar::lock::LockState::Free,
+        "premise: the dead session's lock is free"
+    );
+    let draw = |names: &[&str]| {
+        crate::state::session_names::FORCED.with(|f| {
+            f.borrow_mut()
+                .extend(names.iter().map(|n| (*n).to_string()));
+        });
+        let name = crate::app::bootstrap::launch_name(&sessions);
+        crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
+        name
+    };
+    let past_the_live = draw(&["CLOVE_TARRAGON", "GINGER_MACE"]);
+    let the_dead = draw(&["SAGE_MACE", "GINGER_MACE"]);
+    assert_eq!(
+        past_the_live, "GINGER_MACE",
+        "a running session's name, by its lock"
+    );
+    assert_eq!(
+        the_dead, "SAGE_MACE",
+        "a dead session's name isn't drawn again"
+    );
+}
+
 #[test]
 fn attaching_this_sessions_own_projects_is_refused() {
     with_two(|app, _, _, _| {
