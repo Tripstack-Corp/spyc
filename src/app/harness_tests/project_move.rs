@@ -284,6 +284,33 @@ fn a_plain_spyc_named_as_a_running_session_takes_it_for_another() {
             (24, 80),
         )
         .expect("a session jar starts");
+        let again = crate::pane::jar::session::start(
+            Some(crate::pane::jar::Place {
+                binary: crate::pane::jar::warmed(
+                    std::env::current_exe()
+                        .unwrap()
+                        .ancestors()
+                        .skip(1)
+                        .map(|d| d.join("spyc-jar"))
+                        .find(|j| j.is_file())
+                        .unwrap(),
+                ),
+                dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+                tokens: dir.path().join("tokens"),
+                hold: crate::pane::jar::place::HOLD,
+                repaint_hold: std::time::Duration::from_secs(2),
+            }),
+            "SAME_NAME",
+            vec!["sleep".into(), "300".into()],
+            dir.path(),
+            (24, 80),
+        );
+        assert!(
+            again
+                .as_ref()
+                .is_err_and(anyhow::Error::is::<crate::pane::jar::session::NameTaken>),
+            "a second jar at a bound name: {again:?}"
+        );
         app.runtime.sessions_dir = Some(socket.parent().unwrap().to_path_buf());
         app.state.session_name = Some("SAME_NAME".into());
         assert!(app.runtime.own_jar.is_none(), "premise: a plain spyc");
