@@ -26,6 +26,22 @@ unknown kinds moved into 240 to 254; and new B tests, every one in state (c):
 the tab's end state after F1, an upgrade target for another machine or
 without its execute bits (F17), and the held jar's lookup.
 
+**Round 3, after the second rulings.** F15 is #1796, F16 #1797 and F18
+#1798, all 3.0.x, clause 1. P1 is approved with the input growing at its
+end, which is #1798's code change, so P1's text describes the rule as it
+will be once #1798 lands. P2 is approved with two edits: after such a close a
+client doesn't connect again until told to, a retry before any `welcome` is
+outside the rule, and a connection carried across an upgrade keeps what its
+`welcome` granted and no more, which reading confirms (under P2). F17 is
+accepted as frozen text (P13). P8 stands as written, with no carve-out;
+kind 120's move into 240 to 254 is pending its own `fix(jar)` by another
+agent. Answered by reading this round: the compatibility fixture fails on a
+jar that sends an unnamed critical kind, but at its setup and with no
+assertion on kinds, so a new test asserts it (part B); a jar finishes an
+upgrade after its requester closes (under P2); spyc's program-role link meets
+the rule at start and not while it watches (F19); and `spyc-jar` prints an
+error from before its `welcome` (the client rule's attach table).
+
 ## Findings, in short
 
 | # | Finding | Where | Evidence |
@@ -44,16 +60,18 @@ without its execute bits (F17), and the held jar's lookup.
 | F12 | The owner link matches a refusal's text, against "acts on the reason, never the text" (#1773 and #1779, open, remove it). A refusal names no request, so a later reason during an upgrade leaves the upgrade waiting its whole wait | `link.rs:167-171`, `link.rs:219`, `src/pane/jar/mod.rs:480-509` | code read. **#1779** |
 | F13 | A frame must arrive whole by a deadline (a `hello` 5 s from accept, a reader's frame 5 s, an owner's within its lease): a large snapshot over a slow forwarded link costs the owner its lease | `jar/mod.rs:423`, `accept.rs:216`, `conn.rs:159-163` | code read |
 | F14 | spyc's own client code assumes one host where the frozen text doesn't: the jar's process taken from the socket's peer, a takeover's signal to `owner_pid`, a lock read beside the socket's path | `take.rs:239-244`, `src/pane/jar/attach.rs:4-11` and `:495`, `client.rs:396-402` | code read. Waits for a remote design (the owner's ruling) |
-| F15 | The attach client, meeting a critical kind it doesn't know once welcomed, closes its connection, so the lease goes, and doesn't attach again, but says only `[the connection closed]`: the kind goes with the dropped error. Before its `welcome` it does say it, as the command's error | crate `attach.rs:250`, `:181-182`, `:443`, `:95`; `:152`, `proto.rs:276` | code read; no test holds "says which kind". Clause 1, as the brief sorts the attach client |
-| F16 | The MCP proxy's lookup, meeting one, drops its connection and asks again every 250 ms until its wait ends, then logs that the jar "names no spyc that answers": the kind is never said, and the log names another cause | `client.rs:413-423`, `src/pane/jar/mod.rs:472-478`, `src/mcp/follow.rs:96-110` | code read; no test holds "says which kind". Clause 1, as the brief sorts the proxy |
-| F17 | An upgrade to a binary outside the store that lacks its execute bits isn't refused: the jar's copy of it is made `0555` and runs. Only a store entry, which runs as it is, is refused for its bits (reason 6). A question for the owner, not a defect | `store.rs:92-117`, `store.rs:199`, `validation.rs:30-40`, `validation.rs:178-186` | code read; tests written, not run |
-| F18 | Version 1's start can't grow: a field after the last argument, bytes without a NUL, or a flag version 1 doesn't name, each fails the start before the jar binds its socket | `cli.rs:349-381`, `cli.rs:233-256`, `cli.rs:121-127` | code read. Feeds P1 |
+| F15 | The attach client, meeting a critical kind it doesn't know once welcomed, closes its connection, so the lease goes, and doesn't attach again, but says only `[the connection closed]`: the kind goes with the dropped error. Before its `welcome` it does say it, as the command's error | crate `attach.rs:250`, `:181-182`, `:443`, `:95`; `:152`, `proto.rs:276` | code read; no test holds "says which kind". **#1796**, 3.0.x, clause 1. Ruled: it names the kind it met; its lookup's ask again before a `welcome` stays (P2) |
+| F16 | The MCP proxy's lookup, meeting one, drops its connection and asks again every 250 ms until its wait ends, then logs that the jar "names no spyc that answers": the kind is never said, and the log names another cause | `client.rs:413-423`, `src/pane/jar/mod.rs:472-478`, `src/mcp/follow.rs:96-110` | code read; no test holds "says which kind". **#1797**, 3.0.x, clause 1. Ruled: it names the kind, stops asking again after such a close and logs the real cause |
+| F17 | An upgrade to a binary outside the store that lacks its execute bits isn't refused: the jar's copy of it is made `0555` and runs. Only a store entry, which runs as it is, is refused for its bits (reason 6). A question for the owner, not a defect | `store.rs:92-117`, `store.rs:199`, `validation.rs:30-40`, `validation.rs:178-186` | code read; tests written, not run. Round 3: accepted, to be said in the frozen text (P13) |
+| F18 | Version 1's start can't grow on `main`: a field after the last argument, bytes without a NUL, or a flag version 1 doesn't name, each fails the start before the jar binds its socket | `cli.rs:349-381`, `cli.rs:233-256`, `cli.rs:121-127` | code read. **#1798**, 3.0.x, clause 1: a jar ignores NUL-ended fields after the last argument, and an unknown flag still fails. Feeds P1 |
+| F19 | spyc's program-role link to its own session jar, meeting a critical kind it doesn't know while it watches, stops reading and says nothing, but its connection stays open: the watcher's sending half stays in `OwnJar`, so nothing reads the jar and `attached` keeps its last value. Met while it links, at start, the connection is dropped, the kind said only in the debug log, and spyc runs on as if it had no jar | `src/pane/jar/session.rs:149-181` (`:157`, `:174`), `:240-252`, `:257-287`, `src/lib.rs:430`, `src/app/proc.rs:463`, `client.rs:245-248`, `:373-375` | code read, round 3; no test. Not among the clients the brief sorts to clause 1: for the owner to sort |
 
 Where a path has no directory: `proto.rs`, `client.rs`, `cli.rs`, `held.rs`,
 `validation.rs`, `state.rs`, `store.rs` and the crate's `attach.rs` are in
 `crates/spyc-jar/src/`; `conn.rs`, `accept.rs`, `describe.rs` and `jar/mod.rs` in
 `crates/spyc-jar/src/jar/`; `link.rs` and `take.rs` in `src/pane/jar/`;
-`pre_recv.rs` and `pane_starts.rs` in `src/app/`.
+`pre_recv.rs` and `pane_starts.rs` in `src/app/`. `upgrade.rs`, `handover.rs` and `resume.rs` are in
+`crates/spyc-jar/src/` too.
 `JAR_PROTOCOL.md` is `docs/JAR_PROTOCOL.md`.
 
 ## A. Seven futures
@@ -272,6 +290,7 @@ is a prediction from reading the code, not a result.
 | round 2: a store entry without its execute bits is rejected, 6 | `tests/jar_process/answers.rs` `an_upgrade_to_a_store_entry_without_its_execute_bits_is_rejected` | jar, run from a store of its own | (c) | `the_binarys_fault` no longer counting `PermissionDenied` (`validation.rs:37`) | green: an entry of the jar's store runs as it is (`store.rs:96-103`), and its start is refused with `EACCES` |
 | round 2: a jar's binary outside the store without its execute bits is never busy | `tests/jar_process/answers.rs` `an_upgrade_to_a_jar_without_its_execute_bits_is_never_busy` | jar | (c) | the copy left `0600` (`store.rs:199`) with `the_binarys_fault` no longer counting `PermissionDenied` | green, as an upgrade: the copy is made `0555` and runs (F17) |
 | round 2: a held jar's lookup skips an unknown ancillary kind and answers an unknown critical one `unsupported`, then answers its question | `tests/jar_process/contain.rs` `a_held_jars_lookup_skips_or_answers_a_kind_it_does_not_know` | held jar: lookup | (c) | once #1788 is fixed: the held lookup returning on `Ok(None)` again | **red**: the held lookup returns on either (`held.rs:381-391`), and the test fails "the held jar closed the lookup instead" |
+| round 3: no frame the jar sends carries a kind version 1 doesn't name with `0x80` set, to an owner, a reader and lookups whose `hello`s list no capability, over replay, input, a resize, a snapshot, a ping, descriptions, an upgrade (the owner and reader then carried, a lookup after it), a signal and the exit | `tests/jar_growth.rs` `a_jar_sends_no_unnamed_critical_kind_to_a_connection_that_asked_for_none` (each connection through a tap that notes every frame's kind and flags; premise: `upgraded`, 74, seen) | jar: owner, reader, lookup, before and after an upgrade | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome`; for the carried half, the new image sending one after `upgraded` (`jar/mod.rs:663`). Either fails the owner's next read inside `client_until`, before the last assertion | green: version 1's jar-to-client kinds are 64 to 77; only the differ build adds one, 120, sent ancillary (`proto.rs:451-457`), and only at accept; a carried connection hears `upgraded` and is then served (`jar/mod.rs:654-664`) |
 
 Notes on B:
 
@@ -281,16 +300,41 @@ Notes on B:
   kernel's pid (`accept.rs:235-243`). Jar-to-client covers the three clients
   the brief names. A fourth 3.0 client is untested: spyc's program-role link
   to its own session jar (`src/pane/jar/session.rs:257-279`), which reads
-  through the same `Client::recv` and ignores what it doesn't match.
+  through the same `Client::recv` and ignores what it doesn't match; round 3
+  read it against the client rule (F19).
 - **Not covered:** a released 3.0 jar (these drive this build;
   `tests/jar_compat.rs` drives released ones, and round 2 moved its unknown
   kinds from 59 and 60 to 240 and 241, where P8 keeps numbers no release
   takes); "says which kind" for the attach client and the proxy (F15, F16),
   which round 1's tests don't assert; spyc's program-role link to its own
-  session jar against P2's client rule. A binary for another machine was
+  session jar (read in round 3, F19; no test). A binary for another machine was
   already tested on `main` as a PowerPC Mach-O header
   (`tests/jar_process/answers.rs:357-380`), which this branch neither ran nor
   changed.
+- **The compatibility fixture's second direction** (round 3: would it fail
+  if a jar sent an unnamed critical kind to a connection that didn't ask?).
+  By reading, it fails, but not by an assertion about kinds, and not in the
+  direction it is for. Take the round-3 test's mutation, the greeting adding a
+  critical kind after each `welcome`. Every test in
+  `tests/jar_compat/released_spyc.rs` starts with `this_spyc_with_a_jarred_tab`
+  (`:370-380`): this build's spyc against this build's jar, whatever
+  `SPYC_OLD_BIN` says. Its owner link meets the kind before any output, since
+  the greeting comes before the replay it asks for, and goes `detached` (F1).
+  So `:375`, `first.eventually("the tab's output shows", …)`, ends at its hang
+  guard, with spyc's standard error and last screen in the message. The kind is
+  named nowhere: the link doesn't say it (F1), and nothing asserts on kinds.
+  Past the setup, if it were reached, `described` (`:348-354`) would read
+  `None` (every lookup meets the kind after its `welcome`, `client.rs:418`), so
+  `restore_into`'s wait (`:389-395`) and the asserts at `:470-474` and
+  `:640-644` would fail. `serves` (`:415-443`) reads only the `welcome` and
+  would pass. And a critical kind sent anywhere but the greeting goes unseen:
+  none of the three tests upgrades, so a carried connection is never met.
+  So no assertion there catches it as such, and the round-3 row above is the
+  smallest test that does: a tap on each connection and one assertion on
+  kind and flag, over the whole flow, the carried connections included. It
+  drives this build's jar; the released-jar direction
+  (`a_later_spyc_drives_a_released_jar`) has its own unknown kinds and is
+  not the question.
 - **Where pending work changes an answer.** #1773 and #1779 (a client shows a
   refusal's text, bounded, never matches it) change what the owner link's
   note says, not whether it carries on; the refusal test checks only that the
@@ -317,8 +361,10 @@ Notes on B:
 P2's client half against the two 3.0 clients the brief sorts to clause 1, by
 reading `main`, for every frame each one reads. The rule's parts: **(R1)** skip
 a kind it doesn't know that isn't critical; **(R2)** on a critical kind it
-doesn't know, close, so a lease goes, say which kind, and don't connect again
-on its own to meet it; **(R3)** read a fixed payload grown at its end as before.
+doesn't know, close, so a lease goes, say which kind, and after such a close
+don't connect again until told to, a retry before any `welcome` being outside
+the rule (round 3's wording); **(R3)** read a fixed payload grown at its end
+as before.
 Every frame goes through `Client::recv`, which skips what the decoder skips
 (`client.rs:212`) and returns the decoder's error for a critical kind it
 doesn't know (`client.rs:213`, `proto.rs:570`).
@@ -327,7 +373,7 @@ doesn't know (`client.rs:213`, `proto.rs:570`).
 
 | Where it reads | Case | What the code does | Where | Meets the rule |
 |---|---|---|---|---|
-| the first connection's `welcome` | (a) unknown critical | `recv` errs, so `connect` errs, and `relay` returns the error: the command ends with it, and the error names the kind; the connection is dropped, and the jar lets go of the lease it granted at the `hello` | `attach.rs:152`, `client.rs:109`, `proto.rs:276`, `cli.rs:90-96`, `accept.rs:273-275`, `conn.rs:442-458` | R2: yes (the printing is assumed, see "not settled") |
+| the first connection's `welcome` | (a) unknown critical | `recv` errs, so `connect` errs, and `relay` returns the error: the command ends with it, and the error names the kind; the connection is dropped, and the jar lets go of the lease it granted at the `hello` | `attach.rs:152`, `client.rs:109`, `proto.rs:276`, `cli.rs:90-96`, `accept.rs:273-275`, `conn.rs:442-458` | R2: yes. Round 3 read the printing: the binary's `main` returns the `anyhow::Result` (`src/bin/spyc-jar.rs:5-7`, through `cli.rs:50-53`, `:90-96`); `attach::run` gives the terminal back before the `?` (crate `attach.rs:92-94`); the standard library then prints `Error: ` and the error's chain to standard error, "unknown critical frame kind N" in it, and exits 1. That last step is the standard library's, not this repository's |
 | | (b) unknown ancillary | skipped; the `welcome` still read | `client.rs:212` | R1: yes |
 | | (c) grown `welcome` | its six fields read, the rest never looked at | `proto.rs:520-527`, `:576-601` | R3: yes |
 | | `refused`, a reason it doesn't know | ends, "refused: TEXT"; the reason isn't acted on | `client.rs:111`, `:27-31` | n/a |
@@ -338,7 +384,7 @@ doesn't know (`client.rs:213`, `proto.rs:570`).
 | | (c) `output` | not a fixed payload: its bytes run to the frame's end, so bytes added would be shown as output. It can't grow; only a new kind can | `proto.rs:528-531` | n/a |
 | the reconnect's `welcome`, after `silent` | (a) unknown critical | `connect` errs with no `Refusal` in it, so it ends `[the connection closed]`; the connection is dropped | `attach.rs:452-462` | R2: closes, yes; says which kind, **no** (F15) |
 | | (b), (c) | as the first `welcome` | `client.rs:212`, `proto.rs:520-527` | R1, R3: yes |
-| the lookup it asks why (`described`, over `client::describe`) | (a) unknown critical | the lookup errs and is dropped; asked again while the jar's lock is held, for at most 20 s, then it ends `[the connection closed]` | `attach.rs:311-323`, `:49`, `:443`, `client.rs:413-423` | R2: closes, yes; asks again within its own bound, which "on its own" allows only if read as the client's question; says which kind, **no** (F15) |
+| the lookup it asks why (`described`, over `client::describe`) | (a) unknown critical | the lookup errs and is dropped; asked again while the jar's lock is held, for at most 20 s, then it ends `[the connection closed]` | `attach.rs:311-323`, `:49`, `:443`, `client.rs:413-423` | R2: closes, yes; says which kind, **no** (F15). It asks again on any error while the lock is held, the kind met after a `welcome` included: by round 3's ruling, the ask before a `welcome` stays (a parked jar answers nothing, review finding B11) and the one after such a close goes (#1796) |
 | | (b) unknown ancillary | skipped | `client.rs:212` | R1: yes |
 | | (c) grown `welcome`; a `description` grown by a pair it doesn't know, or an `owner_left` word it doesn't know | the `welcome` as above; pairs read to the end and a key it doesn't know passed over; a word it doesn't know reads as none, and it ends | `proto.rs:631-639`, `attach.rs:434-443`, `state.rs:227-231` | R3: yes |
 
@@ -347,7 +393,7 @@ doesn't know (`client.rs:213`, `proto.rs:570`).
 
 | Where it reads | Case | What the code does | Where | Meets the rule |
 |---|---|---|---|---|
-| the `welcome` | (a) unknown critical | `connect` errs; `describe` returns the error; `owner_mcp` makes it `None`; `follow` asks again every 250 ms until its wait ends, then logs "the pane's jar names no spyc that answers" and returns `None`; each lookup's connection is dropped | `client.rs:414`, `:109`, `src/pane/jar/place.rs:328-330`, `src/pane/jar/mod.rs:472-474`, `src/mcp/follow.rs:96-110`, `:21` | R2: closes, yes (no lease); asks again, bounded by its wait; says which kind, **no**, and the log names another cause (F16) |
+| the `welcome` | (a) unknown critical | `connect` errs; `describe` returns the error; `owner_mcp` makes it `None`; `follow` asks again every 250 ms until its wait ends, then logs "the pane's jar names no spyc that answers" and returns `None`; each lookup's connection is dropped | `client.rs:414`, `:109`, `src/pane/jar/place.rs:328-330`, `src/pane/jar/mod.rs:472-474`, `src/mcp/follow.rs:96-110`, `:21` | R2: closes, yes (no lease); asks again, bounded by its wait: **no**, by round 3's ruling; says which kind, **no**, and the log names another cause (F16, #1797) |
 | | (b) unknown ancillary | skipped | `client.rs:212` | R1: yes |
 | | (c) grown `welcome` | read as before | `proto.rs:520-527` | R3: yes |
 | | `refused`, any reason | an error, so `None`, and asked again | `client.rs:111`, `src/pane/jar/mod.rs:474` | n/a |
@@ -356,16 +402,29 @@ doesn't know (`client.rs:213`, `proto.rs:570`).
 | | (c) a `description` grown by a pair it doesn't know | pairs read to the end; `owner_mcp` found by its key | `proto.rs:631-639`, `src/pane/jar/mod.rs:475-477` | R3: yes |
 | | a `description` with bytes after its last pair that aren't a whole pair | malformed: an error, `None`, asked again | `proto.rs:641-645` | n/a: a `description` grows by whole pairs only |
 
-**What the tables find.** Both clients skip, close and read grown payloads as
-the rule asks, and neither keeps a connection it stopped reading. Neither says
-which kind it met once welcomed: F15 (the attach client) and F16 (the proxy),
-each clause 1 as the brief sorts it. Both fixes are a line or two of saying
-what the code already holds, and neither changes the wire. One note on
-"doesn't connect again on its own": the attach client's lookup and the proxy
-each ask again within a bound of their own (20 s; the proxy's wait), each ask
-meeting the kind once more. If the owner reads the rule as forbidding that,
-it is a third finding; this draft reads those asks as the client's own
-questions, bounded, and so allowed.
+**spyc's program-role link** (`src/pane/jar/session.rs`; holds no lease;
+linked once, at start, `src/lib.rs:430`, and watched from `src/app/proc.rs:463`):
+
+| Where it reads | Case | What the code does | Where | Meets the rule |
+|---|---|---|---|---|
+| `link`: the `welcome`, then the answer to its `describe` | (a) unknown critical | `recv` errs and `link` returns the error; `link_own` logs it with `spyc_debug!`, the kind in its text, and returns `None`; the client is dropped, so the connection closes, and spyc runs on as if it had no jar, never linking again | `session.rs:257-265`, `:240-252` | R2: closes, yes; doesn't connect again, yes; says which kind, only in the debug log |
+| | (b) unknown ancillary | skipped | `client.rs:212`, `session.rs:272` | R1: yes |
+| | (c) grown `welcome`; a `description` grown by a pair | read as before; `owner` found by its key | `proto.rs:520-527`, `:631-639`, `session.rs:268-269` | R3: yes |
+| `watch`, once linked | (a) unknown critical | `Err(_) => return`: the watcher ends and says nothing. Its receiving half drops, but the sending half stays in `OwnJar.tx` (`:157`), a stream on the same socket (`client.rs:245-248`, `:373-375`; no `Drop` shuts it), so the connection stays open with nothing reading it, and `attached` keeps its last value | `session.rs:149-181` | R2: **no** (F19): doesn't close, doesn't say |
+| | (b) unknown ancillary | skipped, and `Ok(_) => {}` passes over the rest | `client.rs:212`, `session.rs:173` | R1: yes |
+| | (c) `attached`, `detached` grown | neither has a field (`proto.rs:391-392`); bytes after are never read | `proto.rs:556-557`, `:576-601` | R3: yes |
+
+**What the tables find.** All three clients skip and read grown payloads as
+the rule asks. The attach client and the proxy close; neither says which
+kind it met once welcomed: F15 (#1796) and F16 (#1797). Round 3 ruled on
+connecting again: after such a close a client doesn't connect again until
+told to, and a retry before any `welcome` is outside the rule. So the attach
+client's lookup keeps its ask before a `welcome` and drops the one after such
+a close (#1796), and the proxy stops asking after such a close and logs the
+real cause (#1797). Each can tell the case apart: the error carries
+`ReadError::UnknownCritical` (`client.rs:213`, `proto.rs:276`). spyc's
+program-role link closes and doesn't relink at start, but while it watches
+it neither closes nor says (F19). None of this changes the rule or the wire.
 
 ## C. Same-host assumptions in the frozen text
 
@@ -440,9 +499,9 @@ freezes:
 > the others to 0 and a reader ignores them.
 
 What it implies outside the frozen text: the jar built to differ's kind moves
-from 120 (`proto.rs:315`) into 240 to 254, as do `tests/jar_compat.rs`'s 59 and
-60 (`:61-62`), which a later version would otherwise assign; this branch's
-tests already use 250 and 251. The decoder already ignores every flag bit but
+from 120 (`proto.rs:315`) into 240 to 254 (decided in round 3; pending its own
+`fix(jar)`, by another agent), as `tests/jar_compat.rs`'s 59 and 60 have in
+this branch (240 and 241, `:62-63`); this branch's other tests use 250 and 251. The decoder already ignores every flag bit but
 `0x80` (`proto.rs:570`).
 
 ## Proposed changes to `docs/JAR_PROTOCOL.md`
@@ -451,9 +510,11 @@ Line numbers are `main`'s at `2f799544e`. Each says what supports it. None
 rests on a test (all of B is unrun); **pending B** marks those a test is meant
 to confirm before the ruling.
 
-**P1, lines 656-657 and 998-999 (F3, F18).** Code read: `cli.rs:104-130`,
-`:233-256`, `:341-404`, `:410-422`. The owner sees the old and the new text
-before it goes in.
+**P1, lines 656-657, 998-1000 and 1239 (F3, F18, #1798).** Code read:
+`cli.rs:104-130`, `:233-256`, `:341-404`, `:410-422`. Approved in round 3,
+with the input growing at its end. **This text describes the rule as it will
+be once #1798 lands:** on `main` a field after the last argument still fails
+the start (below), and #1798 is the code change that makes the jar ignore it.
 
 Lines 656-657, old, exactly:
 
@@ -463,11 +524,13 @@ Lines 656-657, old, exactly:
 New:
 
 > none of it on the command line, which `ps` shows. A jar reads version 1's
-> flags and input as version 1 lays them out, whichever build started it, and
-> fails a start with a flag or a field version 1 doesn't name before it binds
-> its socket, so neither grows within the version. A start that needs more
-> names a later version, and a starter whose jar exits with 75 may start it
-> again with version 1's.
+> flags and input as version 1 lays them out, whichever build started it. A
+> flag version 1 doesn't name fails the start before the jar binds its
+> socket. The input grows at its end, as a payload does: a version-1 jar
+> ignores NUL-ended fields after the last argument, so a later build may add
+> optional ones there. A field the jar must understand, or a new flag, names
+> a later version, and a starter whose jar exits with 75 may start it again
+> with version 1's.
 
 Lines 998-1000, old, exactly:
 
@@ -479,16 +542,20 @@ New (P6 also changes the rest of this sentence):
 
 > **Not frozen:** which of its version's flags a start passes after `--wire`,
 > and their values (the token, 16 bytes or more, is on standard input, which
-> then closes); where spyc keeps tokens; and the wording of a description's values
+> then closes); the optional fields a later build appends after the last
+> argument, which a version-1 jar ignores; where spyc keeps tokens; and the
+> wording of a description's values
 
-And line 1239, in decision M's record, which says the same as 998 and would
-then contradict it:
+Line 1239, in decision M's record, which says the same as 998 and would then
+contradict it. Unchanged from round 2: it speaks of flags only, and the
+input's growth is said at 656 and 998.
 
 > Old: The start's flags after `--wire` aren't frozen, and an upgrade
 >
 > New: Which of its flags a start passes isn't frozen, and an upgrade
 
-**Can version 1's start grow? No (F18).** Read in `cli.rs` on `main`:
+**Can version 1's start grow? Not on `main` (F18); at its end once #1798
+lands.** Read in `cli.rs` on `main`:
 
 - **It neither ignores nor waits on more input; it refuses it.** The jar reads
   its whole standard input to its end, at most 1 MiB, before it parses any of
@@ -509,8 +576,17 @@ then contradict it:
   (`cli.rs:121-127`), and the failure is an error, not status 75, which only
   the `--wire` check gives (`:106-119`).
 
-So a later starter that needs a new start field can't add it to version 1. Its
-alternatives:
+**What #1798 changes:** the first bullet's count check. The jar takes the
+count's arguments and ignores whole NUL-ended fields after them. The rest
+stays: the last piece must still be empty, so bytes without a NUL still fail;
+the whole input stays within 1 MiB; a field can't go inside the head; and the
+flags stay strict. A jar without #1798 refuses an appended field, and a
+starter can't tell the two apart before it starts one, so #1798 has to be in
+the first released jar for "may add optional ones" to hold of every
+version-1 jar.
+
+So once #1798 lands, a later starter adds an optional start field at the
+input's end. A field the jar must understand, or a new flag, takes one of:
 
 1. **A new `--wire` version** with its own layout. A 3.0 jar exits 75 before it
    reads anything (`cli.rs:106-119`, `JAR_PROTOCOL.md:646-650`), and the starter
@@ -522,17 +598,17 @@ alternatives:
    owner): a new owner kind sent critical, which a 3.0 jar answers
    `unsupported` (P2), so the starter learns at once and goes without.
 
-What it can't be is a field appended to version 1's input, or a flag added to
-version 1's set: both fail the start on every 3.0 jar.
-
-**P2, lines 660-662 (F1, F2, F15, F16): the frame rule, with the client's
-half.** Code read for the jar's side (`conn.rs:164-177`, ahead of the role check
-at `:184`), and for each client in "The client rule, client by client" below.
-**Pending B** for the jar in every role
+**P2, lines 660-662 (F1, F2, F15, F16, F19): the frame rule, with the
+client's half.** Approved in round 3 with two edits, both made below. Code
+read for the jar's side (`conn.rs:164-177`, ahead of the role check at
+`:184`), for a carried connection (below), and for each client in "The
+client rule, client by client". **Pending B** for the jar in every role
 (`an_unknown_ancillary_kind_is_skipped_in_every_role`,
 `an_unknown_critical_kind_is_answered_unsupported_and_the_connection_kept`,
-`a_program_meets_the_growth_rules`) and for each client (the round-1 client
-tests and `a_tab_that_meets_a_critical_kind_it_does_not_know_lets_go_and_settles`).
+`a_program_meets_the_growth_rules`), for what it sends
+(`a_jar_sends_no_unnamed_critical_kind_to_a_connection_that_asked_for_none`),
+and for each client (the round-1 client tests and
+`a_tab_that_meets_a_critical_kind_it_does_not_know_lets_go_and_settles`).
 
 > Old: Flag `0x80` marks a frame critical: a jar that doesn't know a critical
 > kind answers `unsupported` and keeps the connection, and one it doesn't know
@@ -542,11 +618,39 @@ tests and `a_tab_that_meets_a_critical_kind_it_does_not_know_lets_go_and_settles
 > kind answers `unsupported` and keeps the connection, and one it doesn't know
 > that isn't critical it skips, whatever the connection's role. A jar sends a
 > critical kind version 1 doesn't name only to a connection whose `hello`
-> listed the capability that brings it. A client skips a kind it doesn't know
-> that isn't critical. A client that meets a critical kind it doesn't know
-> closes its connection, so an owner's lease goes with it, and says which kind
-> it met; it doesn't answer `unsupported`, which only a jar sends, and doesn't
-> connect again on its own to meet the same kind.
+> listed the capability that brings it. A connection carried across an
+> upgrade keeps what its `welcome` granted and no more: version 1 records no
+> capabilities, so the new image sends it nothing version 1 doesn't name. A
+> client skips a kind it doesn't know that isn't critical. A client that
+> meets a critical kind it doesn't know closes its connection, so an owner's
+> lease goes with it, and says which kind it met; it doesn't answer
+> `unsupported`, which only a jar sends, and after such a close it doesn't
+> connect again until told to. A retry before any `welcome` is not covered.
+
+**The carried connection, checked by reading.** The sentence holds of the
+code:
+
+- **No capabilities are kept, even live.** `Cursor::hello` reads the bytes
+  after the token and drops them (`proto.rs:609-613`): `Msg::Hello` holds only
+  `version`, `role` and `token` (`proto.rs:614-618`), and no other code in the
+  crate names a capability.
+- **What crosses an upgrade** for each connection is its `ConnState`: id,
+  role, the writer's place in the log, and whether `exited` and which
+  `foreground` were sent (`state.rs:234-244`), written into the blob by
+  `put_conns` (`handover.rs:162-178`). Nothing a `hello` listed is in it.
+- **What the new image sends it.** It registers each carried connection with
+  those fields (`jar/mod.rs:588-597`), sends it `upgraded`, kind 74, a version-1
+  kind, and serves it (`jar/mod.rs:654-664`). The greeting, where a jar built
+  to differ adds kind 120 (ancillary), runs only when a connection is
+  accepted (`accept.rs:310-321`), never for a carried one. A held jar's carried
+  connections hear only version-1 kinds (`held.rs:183-212`).
+- **Two notes, neither a defect.** A carried connection's negotiated version
+  isn't in `ConnState` either: harmless while every client speaks 1, and
+  version 2's handover will need it. And "nothing version 1 doesn't name"
+  also rules out an unnamed **ancillary** kind on a carried connection, which
+  the sentence before it allows on any other. If the owner meant only
+  critical kinds, the words are "sends it no critical kind version 1 doesn't
+  name"; as written, it is stricter, and today's code meets either.
 
 Why closing, by role, and where closing loses something:
 
@@ -565,29 +669,47 @@ Why closing, by role, and where closing loses something:
   owner goes, at once for 0 (`cli.rs:244-250`), so there closing ends the
   program. spyc passes no such flag (nothing in `src/` names it), and a
   starter that passes one chose that ending, so the rule can stand, though the
-  text may want to say so beside the flag. An upgrade the owner asked for
-  answers on that connection; whether the jar goes on with it after its
-  requester closes wasn't read this round.
-- **"Doesn't connect again on its own."** Without it, spyc's tab loops: it
-  reads `detached`, is taken back at the next pre-`recv` step, and meets the
-  kind again (F1's round-2 reading). With P2's second sentence a jar that
-  keeps the text never sends a 3.0 client such a kind, so the rule governs a
-  faulty jar, or a capability misread, where settling and saying is safest.
+  text may want to say so beside the flag.
+- **An upgrade whose requester closes is finished** (round 3, read; it
+  doesn't change the rule). The upgrade runs on a thread of its own that
+  never looks at its requester again (`upgrade.rs:116-144`, `:148-184`). An
+  owner gone before the park has been removed when its reader saw the close
+  (`conn.rs:448`), so the park doesn't wait on it (`upgrade.rs:705-740`) and
+  it isn't carried (`:358`, `:400-418`); the jar goes on ownerless. One whose
+  reader had already parked is carried, and the new image's reader finds it
+  closed. Either way the answer is lost: a refusal written to a closed
+  connection (`:176-182`), or an `upgraded` to one. The only owner that stops
+  an upgrade is one still connected that doesn't take its last frames in
+  time: busy, 5 (`:409-411`). So a client closing on an unknown kind costs
+  itself the answer, never the upgrade.
+- **"Until told to."** Without it, spyc's tab loops: it reads `detached`, is
+  taken back at the next pre-`recv` step, and meets the kind again (F1's
+  round-2 reading). With the jar-side sentence a jar that keeps the text
+  never sends a 3.0 client such a kind, so the rule governs a faulty jar, or
+  a capability misread, where settling and saying is safest. **A retry before
+  any `welcome`** met no such kind and is outside the rule: the attach
+  client's lookup asked again while a parked jar answers nothing (crate
+  `attach.rs:306-323`, review finding B11) stays, by the owner's ruling.
 - **Reader:** holds nothing, loses nothing.
-- **Lookup** (the MCP proxy's): holds nothing; its question goes unanswered,
-  and the proxy asks again within its own wait (`src/mcp/follow.rs:96-110`).
-  Each ask meets the kind again, bounded by that wait, which the rule's "on its
-  own" allows: the proxy asks for a request the agent made.
-- **Program** (spyc's link to its own session jar,
-  `src/pane/jar/session.rs:257-279`): closing loses `attached` and `detached`
-  until it connects again. Not read further this round.
+- **Lookup** (the MCP proxy's): holds nothing; its question goes unanswered.
+  Ruled in round 3 (#1797): the proxy stops asking again after such a close
+  and logs the real cause. Today it asks every 250 ms until its wait ends,
+  then logs that the jar "names no spyc that answers" (`src/mcp/follow.rs:96-110`).
+- **Program** (spyc's link to its own session jar): holds nothing; closing
+  loses `attached` and `detached` for the rest of the run, since spyc links
+  once, at start (`src/lib.rs:430`). Today it closes when it meets the kind
+  while linking, and not while it watches (F19).
 
 What this asks of code, not of the text: the owner link, when its reader meets
 such a kind, ends its connection (an `abort` of `link.out` beside `set_exit` in
 `link.rs:329-346`), ends the tab with a status that names the kind and isn't
 `detached`, so `retake_lapsed_tabs` leaves it (#1790); the attach client keeps
-the error it drops at `attach.rs:250` to say it (F15); the proxy says it in its
-log (F16).
+the error it drops at `attach.rs:250` and says it, and its `described` stops
+asking again when its error is such a kind met after a `welcome`, keeping its
+asks before one (#1796); the proxy stops asking after such a close and logs
+the kind (#1797); spyc's program link closes when its watcher meets one, and
+says so (F19). Each can tell the case from a jar that isn't there: the error
+carries `ReadError::UnknownCritical` (`client.rs:213`, `proto.rs:276`).
 
 **P3, lines 665-666 (F6, F7).** Code read: `proto.rs:607-613`, `accept.rs:212-220`,
 `held.rs:343-349`; **pending B** (`a_role_the_jar_does_not_know_is_refused`).
@@ -667,22 +789,14 @@ and the greeting are compiled into the differ build alone (`proto.rs:249`,
 `:393`, `:568`, `accept.rs:316`), but the constant and the flag choice are in
 every build: **a shipped jar contains it**, though none sends 120, and one
 that meets 120 reads it as a kind it doesn't know (ancillary, so skipped). It
-isn't test-only, so this branch leaves it. Two ways:
-
-1. **Move it into 240 to 254** (`proto.rs:315`, and the comment at `:283`).
-   A change to the jar crate, so a jar PR with its refuter, but no change on
-   the wire of any shipped jar: none sends or decodes 120. The differ build is
-   made from the tree under test each run (`Makefile:136`, `:148`), so no
-   fixture holds the old number, and no 3.0 release is tagged yet.
-2. **Keep 120 and carve it out** in the note ("64 to 127 from a jar to a
-   client, but 120, which only a jar built to differ sends"). No code change,
-   but frozen text then names a CI-only build and keeps a hole in a
-   direction's range for good.
-
-Recommended: 1, before rc.1, as its own `fix(jar)` commit beside the
-frozen-text PR, so the note holds without an exception. (It stays free after
-the tag too, since no release decodes 120, but the note should not name a
-number it doesn't keep.) What this branch did change, test-only: the
+isn't test-only, so this branch leaves it. **Decided in round 3: the note
+stands as written, with no carve-out,** and 120 moves into 240 to 254
+(`proto.rs:315`, and the comment at `:283`) as its own `fix(jar)`, by another
+agent. **The move is pending that fix:** until it lands, a jar built to differ
+sends a kind the note's jar-to-client range would one day give to a released
+kind. The move changes the wire of no shipped jar (none sends or decodes 120),
+and the differ build is made from the tree under test each run
+(`Makefile:136`, `:148`), so no fixture holds the old number. What this branch did change, test-only: the
 compatibility test's unknown kinds, 59 and 60, which version 1's own
 client-to-jar range would one day assign, are 240 and 241
 (`tests/jar_compat.rs`, `UNKNOWN_CRITICAL` and `UNKNOWN_ANCILLARY`); its
@@ -733,6 +847,50 @@ lease at the deadline.
 > New: code (i32), whether a signal ended it (u8); a signal's number is the
 > jar host's own
 
+**P13, lines 825-831, part 1 of "The old image" (F17).** Accepted in round 3
+as frozen text. Code read: `store.rs:92-117`, `:199`; `upgrade.rs:158-160`,
+`:247-252`, `:280`, `:297`, `:338-343`; `validation.rs:30-40`, `:69-85`,
+`:178-186`. **Pending B** (the round-2 rows on execute bits).
+
+The owner's sentence: "a named file outside the store is copied, made
+executable and run only if its validator accepts the handover". **Checked,
+and not quite so:** the copy is run before anything accepts it, as its own
+validator, twice: `validate` spawns `BINARY validate-handover`
+(`validation.rs:78-85`), first while the program is served
+(`upgrade.rs:247-252`), then parked (`:280`). What waits on the validator's
+acceptance is running it as the jar: the holder (`:297`) and the `exec`
+(`:338-343`) both come after the parked validation's `?` at `:280`. The rest
+holds: a file outside the store is copied whole and made `0555` whatever its
+own bits (`store.rs:104-116`, `:199`), and a store entry runs as it is
+(`:96-103`), so one without its execute bits can't start and is rejected,
+reason 6 (`validation.rs:37`, `:178-186`). So the sentence below names both
+runs. Its place is part 1, which already says "made `0555`" but not what
+follows from it; lines 696-702 need nothing, as they already say `BINARY` is
+a store entry or the jar's own copy.
+
+> Old:
+>
+> 1. **One file, in the store.** A binary `upgrade` names that is already an
+>    entry of the jar's own store is used as it is. Anything else is copied in
+>    once (into the store, or beside the socket for a jar with none; part 8),
+>    under a unique private name, and written whole: to a temporary name there,
+>    synced, made `0555`, then renamed into place. The jar
+>    then validates, holds and `exec`s that one file and never looks the
+>    named path up again.
+>
+> New:
+>
+> 1. **One file, in the store.** A binary `upgrade` names that is already an
+>    entry of the jar's own store is used as it is, so one without its execute
+>    bits is rejected (reason 6). Anything else is copied in once (into the
+>    store, or beside the socket for a jar with none; part 8), under a unique
+>    private name, and written whole: to a temporary name there, synced, made
+>    `0555`, then renamed into place, whatever the named file's execute bits.
+>    So a named file outside the store is copied, made executable, run as its
+>    own validator, and run as the jar only if that validator accepts the
+>    handover. The jar then validates, holds and `exec`s that one file and
+>    never looks the named path up again.
+
 ## Code findings, described and not made
 
 - **The owner link keeps a connection it stopped reading, and its tab loops**
@@ -746,13 +904,24 @@ lease at the deadline.
 - **Same-host assumptions in spyc** (F14): `take.rs:239-244` and the takeover in
   `src/pane/jar/attach.rs` identify processes by the socket's peer. Waits for a
   remote design, as the owner ruled.
-- **The attach client and the proxy don't say which kind** (F15, F16): keep the
-  error the attach client drops at `attach.rs:250` and print it with its end;
-  have the proxy log the lookup's error rather than "names no spyc that
-  answers". Clause 1 as the brief sorts both; no issue yet.
-- **Kind 120** (P8): move it into 240 to 254, a one-line `fix(jar)` before rc.1.
-- **A binary without its execute bits** (F17): no change proposed; the owner
-  says whether the jar should honour the bits of a file it copies.
+- **The attach client doesn't say which kind** (F15, **#1796**, 3.0.x, clause
+  1): keep the error it drops at `attach.rs:250` and print it with its end;
+  its `described` (`attach.rs:311-323`) stops asking again on such a kind met
+  after a `welcome` and keeps its asks before one.
+- **The proxy doesn't say which kind, and asks again** (F16, **#1797**, 3.0.x,
+  clause 1): stop asking after such a close and log the lookup's error, not
+  "names no spyc that answers" (`src/mcp/follow.rs:96-110`; `owner_mcp` at
+  `src/pane/jar/mod.rs:472-478` drops the error today).
+- **Version 1's start grows at its end** (F18, **#1798**, 3.0.x, clause 1):
+  `Start::parse` ignores whole NUL-ended fields after the count's arguments
+  (`cli.rs:376-378`); the flags stay strict. P1's text assumes it.
+- **spyc's program link while it watches** (F19, round 3, unsorted): on an
+  error, end the connection (drop `OwnJar.tx` or shut the socket) and log the
+  kind, at `src/pane/jar/session.rs:174`.
+- **Kind 120** (P8): moves into 240 to 254, a one-line `fix(jar)` by another
+  agent; pending.
+- **A binary without its execute bits** (F17): no code change; accepted as
+  frozen text, P13.
 
 ## What wasn't run, and what isn't sure
 
@@ -763,12 +932,18 @@ lease at the deadline.
   that reads `detached`, by taking the tab back (`pane_starts.rs:383`), so the
   lasting failure is the loop, which the round-2 app test counts; the host-level
   test still predicts the lease kept with no app around it.
-- **Round 2, not settled by reading:** what the `spyc-jar` binary prints for an
-  error `relay` returns before its `welcome` (F15 assumes the error's text,
-  "unknown critical frame kind N", reaches the terminal, as a `main` returning
-  an `anyhow::Result` prints it; the binary's `main` wasn't read); whether a
-  jar finishes an upgrade whose requester closed; how spyc's program-role link
-  to its session jar meets P2; whether a retake's `take` meets the relay's
+- **Round 2's open questions, settled by reading in round 3:** what
+  `spyc-jar` prints for an error before its `welcome` (the error, by the
+  standard library's printing of a `main` that returns an `Err`: the attach
+  table); whether a jar finishes an upgrade whose requester closed (yes, under
+  P2); how spyc's program-role link meets the rule (F19). None changes the
+  client rule.
+- **Not settled by reading:** the exact words the standard library prints
+  (`Error: ` and the error's `Debug` form) are its own, outside this
+  repository, and no test captures `spyc-jar attach`'s standard error on that
+  path; whether the program-role connection F19 leaves open costs the jar
+  anything, since frames for it queue unread (its outbox's bound wasn't read);
+  whether a retake's `take` meets the relay's
   kind itself (then it is asked again inside one retake, `take.rs:281-300`)
   or hands the link a connection that meets it (then the tab is taken back
   again): the app test counts owner connections, which grow either way; and
