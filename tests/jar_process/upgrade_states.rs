@@ -146,33 +146,31 @@ fn allow_open_files(n: u64) {
     }
 }
 
-/// S7: a handover carries at most 200 connections. With an owner and 200
-/// readers the jar is busy (`upgrade::OVER_A_HANDOVER`), naming why, never
-/// rejected (6), on which spyc stops upgrading for the session; with one
-/// reader fewer it upgrades, and every connection crosses: the most
-/// descriptors a handover ever carries, run end to end.
+/// S7: a handover carries at most 200 connections (`handover::MAX_CONNS`),
+/// and the jar admits no more than that, one place kept for its owner, so
+/// an upgrade's connections always fit (S7(b), #1723). With 199 readers the
+/// 200th reader is refused, saying why; an owner is welcomed; and the
+/// upgrade carries all 200, each reader hearing it and answered after it.
 #[test]
-fn s07_a_handover_carries_200_connections_and_no_more() {
+#[ignore = "red until S7(b): the jar admits more connections than a handover carries"]
+fn s07_the_jar_admits_what_a_handover_carries_its_owner_included() {
     allow_open_files(2048);
     let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut readers: Vec<Client> = (0..199).map(|_| jar.connect(Role::Reader)).collect();
+    let refused = answered_at(&jar.socket, Role::Reader, TOKEN).map(|_| ());
+    let full = refused
+        .as_ref()
+        .err()
+        .and_then(|e| e.downcast_ref::<spyc_jar::client::Refusal>())
+        .is_some_and(|r| {
+            r.reason == reason::UNSPECIFIED
+                && r.why.contains("as many connections as an upgrade carries")
+        });
+    assert!(full, "the 200th reader is refused, saying why: {refused:?}");
     let mut owner = jar.connect(Role::Owner);
-    let mut readers: Vec<Client> = (0..200).map(|_| jar.connect(Role::Reader)).collect();
     let next = next_binary(jar.dir.path());
     let mut seen = Seen::default();
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
-    let too_many = |a: &Option<Msg>| matches!(a, Some(Msg::Refused { reason: reason::UPGRADE_BUSY, why }) if why.contains("more than a handover carries"));
-    assert!(too_many(&answer), "201 connections are busy: {answer:?}");
-    readers.pop();
-    // The jar sees the reader go on its own thread: until it has, it counts
-    // 201 still, and says so.
-    let mut patience = Patience::new("the jar to count one connection fewer");
-    let answer = loop {
-        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
-        if !too_many(&answer) {
-            break answer;
-        }
-        patience.tick(String::new);
-    };
     assert!(
         upgraded(answer.as_ref()),
         "200 connections cross: {answer:?}"
