@@ -1236,3 +1236,167 @@ fn a_lookup_meeting_an_unknown_critical_kind_ends_or_carries_on() {
         Err(e) => eprintln!("the lookup ended: {e:#}"),
     }
 }
+
+// The jar-side sentence of the frame rule, for every client that asked for
+// nothing.
+
+/// The kinds version 1 names from a jar to a client (`JAR_PROTOCOL.md`, the
+/// kind table): `welcome` 64 to `detached` 77.
+const VERSION_1_JAR_KINDS: std::ops::RangeInclusive<u8> = 64..=77;
+
+/// Listen at `listen` and carry every connection to the jar at `jar`
+/// unchanged, noting the kind and the flags of each frame the jar sends.
+fn tap(listen: &Path, jar: PathBuf) -> std::sync::Arc<std::sync::Mutex<Vec<(u8, u8)>>> {
+    let listener = UnixListener::bind(listen).expect("bind the tap");
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let noted = std::sync::Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let Ok(client) = client else { return };
+            let Ok(upstream) = UnixStream::connect(&jar) else {
+                return;
+            };
+            let (Ok(mut from_client), Ok(mut to_jar)) = (client.try_clone(), upstream.try_clone())
+            else {
+                return;
+            };
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut from_client, &mut to_jar);
+                let _ = to_jar.shutdown(std::net::Shutdown::Write);
+            });
+            let noted = std::sync::Arc::clone(&noted);
+            std::thread::spawn(move || {
+                let (mut from_jar, mut to_client) = (upstream, client);
+                loop {
+                    let mut len = [0u8; 4];
+                    if from_jar.read_exact(&mut len).is_err() {
+                        break;
+                    }
+                    let mut body = vec![0; u32::from_be_bytes(len) as usize];
+                    if from_jar.read_exact(&mut body).is_err() {
+                        break;
+                    }
+                    if let [kind, flags, ..] = body[..] {
+                        noted.lock().unwrap().push((kind, flags));
+                    }
+                    if to_client.write_all(&len).is_err() || to_client.write_all(&body).is_err() {
+                        break;
+                    }
+                }
+                let _ = to_client.shutdown(std::net::Shutdown::Write);
+            });
+        }
+    });
+    seen
+}
+
+/// The frame rule's jar-side sentence: a jar sends a critical kind version 1
+/// doesn't name only to a connection whose `hello` listed the capability that
+/// brings it. An owner, a reader and lookups that list none, through a tap
+/// that notes every frame the jar sends them, over the owner's whole flow:
+/// replay, input, a resize, a snapshot, a ping, descriptions, an upgrade, a
+/// signal, the exit. Every frame is of a kind version 1 names, or ancillary.
+/// Mutation that turns it red: the jar's greeting (`accept.rs`, `greeting`)
+/// adding a critical frame of kind 251 after each `welcome`.
+#[test]
+fn a_jar_sends_no_unnamed_critical_kind_to_a_connection_that_asked_for_none() {
+    let mut jar = Jar::start(&["/bin/sh", "-c", ECHO]);
+    let tapped = jar.dir.path().join("t.sock");
+    let seen = tap(&tapped, jar.socket.clone());
+
+    let (mut owner, _) = Client::connect(&tapped, Role::Owner, WAIT, TOKEN).expect("an owner");
+    let (reader, _) = Client::connect(&tapped, Role::Reader, WAIT, TOKEN).expect("a reader");
+    reader.send(&Msg::Replay { from: 0 }).unwrap();
+    let mut reader = reader;
+    std::thread::spawn(move || while reader.recv(POLL).is_ok() {});
+    let mut output = Vec::new();
+    owner.send(&Msg::Replay { from: 0 }).unwrap();
+    owner
+        .send(&Msg::Input {
+            bytes: b"one\n".to_vec(),
+        })
+        .unwrap();
+    client_until(&mut owner, &mut output, "the first answer", |_, s| {
+        String::from_utf8_lossy(s).contains("got=one")
+    });
+    owner
+        .send(&Msg::Resize {
+            rows: 30,
+            cols: 90,
+            px_w: 0,
+            px_h: 0,
+        })
+        .unwrap();
+    client_until(&mut owner, &mut output, "the resize", |m, _| {
+        matches!(
+            m,
+            Msg::Resized {
+                rows: 30,
+                cols: 90,
+                ..
+            }
+        )
+    });
+    let snap = Snapshot {
+        format: SNAPSHOT_VT,
+        offset: 0,
+        rows: 30,
+        cols: 90,
+        blob: b"\x1b[H".to_vec(),
+    };
+    owner.send(&Msg::StoreSnapshot(snap.clone())).unwrap();
+    owner.send(&Msg::FetchSnapshot).unwrap();
+    client_until(
+        &mut owner,
+        &mut output,
+        "the snapshot",
+        |m, _| matches!(m, Msg::Snapshot(Some(s)) if *s == snap),
+    );
+    owner.send(&Msg::Ping { n: 3 }).unwrap();
+    client_until(&mut owner, &mut output, "the pong", |m, _| {
+        matches!(m, Msg::Pong { n: 3 })
+    });
+    owner.send(&Msg::Describe).unwrap();
+    client_until(
+        &mut owner,
+        &mut output,
+        "the owner's description",
+        |m, _| matches!(m, Msg::Description { .. }),
+    );
+    spyc_jar::client::describe(&tapped).expect("a lookup's description");
+    let next = jar.dir.path().join("jar-next");
+    std::fs::copy(env!("CARGO_BIN_EXE_spyc-jar"), &next).expect("copy the jar");
+    owner
+        .send(&Msg::Upgrade {
+            binary: next.display().to_string(),
+        })
+        .unwrap();
+    client_until(&mut owner, &mut output, "the upgrade", |m, _| {
+        matches!(m, Msg::Upgraded { .. })
+    });
+    spyc_jar::client::describe(&tapped).expect("a lookup after the upgrade");
+    owner
+        .send(&Msg::Signal {
+            signal: JarSignal::Terminate as i32,
+        })
+        .unwrap();
+    client_until(&mut owner, &mut output, "the exit", |m, _| {
+        matches!(m, Msg::Exited { .. })
+    });
+    owner.send(&Msg::AckExit).unwrap();
+    jar.ends();
+
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+        seen.iter().any(|(kind, _)| *kind == 74),
+        "premise: the tap saw the upgrade's `upgraded`: {seen:?}"
+    );
+    let unnamed: Vec<_> = seen
+        .iter()
+        .filter(|(kind, flags)| !VERSION_1_JAR_KINDS.contains(kind) && flags & CRITICAL != 0)
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "critical kinds version 1 doesn't name, sent unasked: {unnamed:?}"
+    );
+}
