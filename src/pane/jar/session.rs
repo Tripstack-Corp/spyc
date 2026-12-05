@@ -710,7 +710,11 @@ pub(super) fn start_in(
     (rows, cols): (u16, u16),
 ) -> anyhow::Result<PathBuf> {
     use super::place::{SocketState, socket_state};
-    let socket = socket_in(&place.prepare_sessions()?, name)?;
+    let sessions = place.prepare_sessions()?;
+    let socket = socket_in(&sessions, name)?;
+    // Held until the jar is bound, or its start given up: a second start of
+    // the name then finds the first's jar there.
+    let _starting = starting(&sessions, place.hold.saturating_mul(2))?;
     match socket_state(&socket) {
         // Another jar may be bound at the name: it is that session's, and
         // only a bind of this one's own could make it this one's (#1742).
@@ -760,6 +764,7 @@ pub(super) fn start_in(
     // once this returns with the jar live.
     crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionJar);
     let until = Instant::now() + place.hold;
+    let ours = |token: &[u8]| super::tokens::load(place, &socket).as_deref() == Some(token);
     while socket_state(&socket) != SocketState::Live {
         if Instant::now() >= until || jar.try_wait().is_ok_and(|exit| exit.is_some()) {
             let _ = jar.kill();
@@ -767,7 +772,9 @@ pub(super) fn start_in(
             // The jar never came up: it, and its token, are for no spyc to
             // read, and the handover stays where it is.
             crate::handover_fault::kept();
-            super::tokens::forget(place, &socket);
+            if ours(&start.token) {
+                super::tokens::forget(place, &socket);
+            }
             crate::handover_fault::kept();
             // Another session's jar bound the name first.
             if socket_state(&socket) == SocketState::Live {
@@ -776,6 +783,20 @@ pub(super) fn start_in(
             anyhow::bail!("{name}'s jar didn't start");
         }
         std::thread::sleep(START_POLL);
+    }
+    // SPYC-TRAP(session-bound-by-its-own-jar): a live socket at the name is
+    // this start's only once the kernel says the end a connection there
+    // reached is the jar this start spawned; else a starter that skipped the
+    // lock bound it first, and its token is its own.
+    if !bound_by(&socket, jar.id(), place.hold) {
+        let _ = jar.kill();
+        let _ = jar.wait();
+        crate::handover_fault::kept();
+        if ours(&start.token) {
+            super::tokens::forget(place, &socket);
+        }
+        crate::handover_fault::kept();
+        return Err(NameTaken(name.to_string()).into());
     }
     Ok(socket)
 }
@@ -792,6 +813,51 @@ fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
 #[cfg(not(test))]
 const fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
     spawn
+}
+
+/// The lock file every session jar's start in a sessions directory takes.
+const STARTING: &str = "starting.lock";
+
+/// Take the lock every session jar's start in `sessions` holds from the look
+/// at its name to its jar bound there (#1742), waiting up to `wait` for
+/// another start to finish: two starts of one name at once each found it
+/// free, and each took the jar that bound first for its own. A `flock`, so
+/// two starts in one process exclude each other as two processes do. A lock
+/// replaced while held (set aside as open to others, or linked twice) lets a
+/// second start in, and the bind decides.
+fn starting(sessions: &Path, wait: Duration) -> anyhow::Result<std::fs::File> {
+    use rustix::fs::{FlockOperation, flock};
+    let at = sessions.join(STARTING);
+    // Through `state::private`: made `0600`, never opened through a link,
+    // a FIFO refused at once, and never emptied. A `flock` needs no read
+    // access.
+    let file = crate::state::private::open_file(&at, rustix::fs::OFlags::empty())
+        .with_context(|| format!("open {}", at.display()))?;
+    let until = Instant::now() + wait;
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(rustix::io::Errno::WOULDBLOCK) if Instant::now() < until => {
+                std::thread::sleep(START_POLL);
+            }
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                anyhow::bail!("another session's jar is still starting")
+            }
+            Err(e) => return Err(e).with_context(|| format!("lock {}", at.display())),
+        }
+    }
+}
+
+/// Whether the jar bound at `socket` is the process `pid`, as the kernel
+/// recorded the end a connection there reached: nothing is asked of the
+/// jar, whose first description may wait on its file system (#1742). False
+/// when no connection there is welcomed within `wait`, or its peer's pid
+/// can't be read.
+fn bound_by(socket: &Path, pid: u32, wait: Duration) -> bool {
+    super::place::connect(socket, spyc_jar::proto::Role::Lookup, wait, &[])
+        .ok()
+        .and_then(|(client, _)| client.peer_pid().ok())
+        .is_some_and(|peer| peer == pid)
 }
 
 /// A session jar's start refused because another session's jar is bound at
@@ -1122,6 +1188,96 @@ mod tests {
         assert!(socket_in(&deep, "CORIANDER_CLOVE").is_err());
     }
 
+    /// Refuter round 3's l5: a start lock made open to others, or linked
+    /// twice, while one start holds it is set aside by the next start, which
+    /// goes past it. Two starts both past the lock: the bind decides, and
+    /// never do both count one jar as their own.
+    #[test]
+    fn two_starts_past_a_start_lock_replaced_while_held_never_own_one_jar() {
+        use rustix::fs::{FlockOperation, OFlags, flock};
+        use rustix::io::Errno;
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut seen = Vec::new();
+        for how in ["kept", "made 0666 while held", "linked twice while held"] {
+            let state = tempfile::tempdir().unwrap();
+            let dir = super::super::test_dir::TestDir::new("r5");
+            let slow = dir.path().join("slow-jar");
+            crate::fork_lock::write_program(
+                &slow,
+                format!(
+                    "#!/bin/sh\necho $$ >> '{}/jar-pids'\nsleep 2\nexec '{}' \"$@\"\n",
+                    dir.path().display(),
+                    super::super::test_dir::built_jar().display()
+                ),
+            )
+            .unwrap();
+            let place = super::super::place::Place {
+                binary: slow,
+                dirs: vec![
+                    dir.path().join("spyc"),
+                    dir.path().join("spyc").join("jars"),
+                ],
+                tokens: state.path().join("jar-tokens"),
+                hold: Duration::from_secs(30),
+                repaint_hold: Duration::from_secs(1),
+            };
+            let lock = place.prepare_sessions().unwrap().join(STARTING);
+            let start_one = |place: super::super::place::Place| {
+                let (state, cwd) = (state.path().to_path_buf(), dir.path().to_path_buf());
+                std::thread::spawn(move || {
+                    crate::state::with_state_root(&state, || {
+                        start(
+                            Some(place),
+                            "CORIANDER_CLOVE",
+                            vec!["/bin/sh".into()],
+                            &cwd,
+                            (24, 80),
+                        )
+                        .map_err(|e| format!("{e:#}"))
+                    })
+                })
+            };
+            let first = start_one(place.clone());
+            let held = || match crate::state::private::open_file(&lock, OFlags::empty()) {
+                Ok(f) => {
+                    flock(&f, FlockOperation::NonBlockingLockExclusive) == Err(Errno::WOULDBLOCK)
+                }
+                Err(_) => false,
+            };
+            crate::patience::until("the first start to hold the start lock", START_POLL, || {
+                first.is_finished() || held()
+            });
+            match how {
+                "made 0666 while held" => {
+                    let open = std::fs::Permissions::from_mode(0o666);
+                    std::fs::set_permissions(&lock, open).unwrap();
+                }
+                "linked twice while held" => {
+                    std::fs::hard_link(&lock, dir.path().join("second-link")).unwrap();
+                }
+                _ => {}
+            }
+            let second = start_one(place);
+            let ended = [first, second].map(|started| {
+                crate::patience::until("a start to end", START_POLL, || started.is_finished());
+                started.join().unwrap()
+            });
+            let pids = dir.path().join("jar-pids");
+            let pids = std::fs::read_to_string(pids).unwrap_or_default();
+            for pid in pids.lines().filter_map(|p| p.trim().parse().ok()) {
+                if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                    let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                }
+            }
+            seen.push(format!("{how}: {ended:?}"));
+            assert_eq!(
+                ended.iter().filter(|e| e.is_ok()).count(),
+                1,
+                "two starts past a start lock {how} didn't leave the name to one: {seen:#?}"
+            );
+        }
+    }
+
     #[test]
     fn a_panes_jar_is_never_spycs_own() {
         let sessions = Path::new("/run/u/spyc/sessions");
@@ -1354,5 +1510,54 @@ mod tests {
             ended.starts_with("given up: ") && ended.contains("Connection refused"),
             "a stopped session jar killed mid-wait: {ended}"
         );
+    }
+
+    /// The start lock is opened through `state::private`: a link planted at
+    /// its path is refused, and the start with it, never followed to make or
+    /// open a file where it leads.
+    #[test]
+    fn a_link_at_the_start_lock_is_refused_and_its_target_left() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = super::super::test_dir::TestDir::new("ll");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let target = elsewhere.join("planted");
+        crate::state::with_state_root(state.path(), || {
+            let place = super::super::place::Place {
+                binary: dir.path().join("no-jar"),
+                dirs: vec![
+                    dir.path().join("spyc"),
+                    dir.path().join("spyc").join("jars"),
+                ],
+                tokens: state.path().join("jar-tokens"),
+                hold: Duration::from_secs(2),
+                repaint_hold: Duration::from_secs(1),
+            };
+            let lock = place.prepare_sessions().unwrap().join(STARTING);
+            std::os::unix::fs::symlink(&target, &lock).unwrap();
+            let started = start(
+                Some(place),
+                "CORIANDER_CLOVE",
+                vec!["/bin/sh".into()],
+                dir.path(),
+                (24, 80),
+            );
+            assert!(
+                target.symlink_metadata().is_err(),
+                "a start opened its lock through the link at {}: it made {}",
+                lock.display(),
+                target.display()
+            );
+            let err = started.expect_err("a start whose lock is a link starts nothing");
+            assert!(
+                format!("{err:#}").contains(STARTING),
+                "a start refused at its lock didn't name it: {err:#}"
+            );
+            assert!(
+                lock.symlink_metadata()
+                    .is_ok_and(|m| m.file_type().is_symlink()),
+                "the link at the start lock was removed"
+            );
+        });
     }
 }

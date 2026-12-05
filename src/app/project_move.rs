@@ -289,7 +289,7 @@ impl App {
             results,
             move || {
                 let _step = crate::handover_fault::step();
-                let argv = super::detach::handover_argv(&exe);
+                let argv = super::detach::handover_argv(&exe, None);
                 let started = crate::pane::jar::session::start(place, &named, argv, &cwd, size)
                     .map(drop)
                     .map_err(|e| format!("{e:#}"));

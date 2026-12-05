@@ -160,12 +160,13 @@ projects are open, their chips take the project's place) and persist across
   (open in the current listing dir, "open here").
 - **Session names** are generated at session creation from ~30
   spices, joined pairwise: `CUMIN_SAFFRON`, `HARISSA_SUMAC`, etc.,
-  never one a running session already goes by. Shown as the primary
-  column in the `-r` session picker so you can pick by memory instead of
-  by timestamp. A name belongs to the session whose jar is running under
-  it: a `^d` that finds another session's jar under its name, or a `-r`
-  restore of a name another running session goes by, takes a new name and
-  says so.
+  never one a running or saved session already goes by. Shown as the
+  primary column in the `-r` session picker so you can pick by memory
+  instead of by timestamp. A name belongs to the session whose jar is
+  running under it: a `^d` that finds another session's jar under its
+  name, or a `-r` restore of a name another running session goes by, takes
+  a new name and says so. A `^d` that can't start a jar under eight names
+  in turn stays, under the name it had.
 
 ## Session management
 

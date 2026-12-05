@@ -85,6 +85,9 @@ pub(super) struct HandoverState {
     pub(super) starting: bool,
     /// How many names this `^d` found another session's jar bound at.
     pub(super) names_taken: u8,
+    /// The name the session went by before this `^d` took another, which
+    /// it goes by again when the `^d` stays.
+    pub(super) first_name: Option<String>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
 }
@@ -138,6 +141,8 @@ pub(super) struct Runtime {
     pub(super) handover_state: HandoverState,
     /// Where that worker's start lands.
     pub(super) handover_starts: Landing<super::detach::HandoverStart>,
+    /// The id of the save the `^d` that started this spyc made.
+    pub(super) handed_save: Option<u64>,
     /// `:upgrade`, for the loop to look for the new binary.
     pub(super) upgrade_pending: bool,
     /// The binary spyc started from, to tell a new install (`:upgrade`).
@@ -452,8 +457,6 @@ impl Runtime {
         mcp_cmd_rx: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
         active: super::state::ProjectId,
     ) -> Self {
-        let mut projects = std::collections::HashMap::new();
-        projects.insert(active, ProjectRuntime::default());
         Self {
             git_result_rx,
             git_worker_tx,
@@ -470,6 +473,7 @@ impl Runtime {
             inputs_read: std::sync::Arc::default(),
             inputs_handled: 0,
             handover_state: HandoverState::default(),
+            handed_save: None,
             handover_starts: Landing::default(),
             upgrade_pending: false,
             started_from: None,
@@ -482,7 +486,7 @@ impl Runtime {
             scope_waiters: Vec::new(),
             cooking: super::cooking::Cooking::default(),
             cooking_since: None,
-            projects,
+            projects: std::collections::HashMap::from([(active, ProjectRuntime::default())]),
             active,
             lua: None,
             lua_registry: lua::LuaRegistry::default(),
