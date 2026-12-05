@@ -829,6 +829,44 @@ mod tests {
         assert!(note.contains("this tab's jar failed"), "{note}");
     }
 
+    /// The owner's ruling on #1792: a line is read by its marker, never its
+    /// wording, and a line spyc doesn't know, a later jar's marker or none,
+    /// is shown and decides nothing.
+    #[test]
+    fn a_records_lines_are_read_by_their_marker_and_an_unknown_one_decides_nothing() {
+        let dir = TestDir::new("jlk");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        let note_for = |text: &str| {
+            std::fs::write(&record, text).unwrap();
+            super::record_note(&socket).expect("a note").0
+        };
+        let end = "1 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, exited with code 0\n";
+        let later = "2 spyc-jar 3.1.0 pid 7 something-new: what a later jar says\n";
+        // A line of a kind spyc doesn't know, alone: shown, and neither a
+        // failure nor a program's end.
+        let note = note_for(later);
+        assert!(note.contains("what a later jar says"), "{note}");
+        assert!(
+            !note.contains("failed") && !note.contains("after its program ended"),
+            "{note}"
+        );
+        // After a program's end, it changes nothing.
+        let note = note_for(&format!("{end}{later}"));
+        assert!(
+            note.contains("after its program ended") && note.contains("exited with code 0"),
+            "{note}"
+        );
+        // A failure is one by its marker, whatever its wording.
+        let failed =
+            "1 spyc-jar 3.0.0 pid 7 failure: didn't start: its program, pid 8, can't run\n";
+        let note = note_for(failed);
+        assert!(
+            note.contains("this tab's jar failed") && note.contains("can't run"),
+            "{note}"
+        );
+    }
+
     /// #1792, the refuter's round 2: a record that says the jar failed, a
     /// held jar's or a panic's, then that its program ended, is a failure's:
     /// the tab quotes the failure, not the program's end.
