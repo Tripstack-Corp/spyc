@@ -384,6 +384,59 @@ fn a_copies_directory_others_could_reach_is_closed_and_the_upgrade_runs() {
     assert_program_survives(&mut jar, owner, "a copies directory closed again");
 }
 
+/// Refuter round 3: the copies directory is closed through what was
+/// checked. Swapped for a link between the check and the close (held at
+/// `copies-closing`), the link's target is left as it was, where a close
+/// by name followed the link and changed the target's mode.
+#[test]
+#[ignore = "red until refuter round 3: the close follows a link swapped in after the check"]
+fn a_copies_directory_swapped_for_a_link_as_it_is_closed_leaves_the_target_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let pause = super::pause_points::Pause::new(&["copies-closing"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let copies = copies_dir(&jar);
+    let elsewhere = jar.dir.path().join("elsewhere");
+    for dir in [&copies, &elsewhere] {
+        std::fs::create_dir(dir).expect("a directory");
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let fifo = pause.dir.path().join("copies-closing");
+    let (swapped, target) = (copies, elsewhere.clone());
+    let swap = std::thread::spawn(move || {
+        // The open returns once the jar is at the point; closing it lets
+        // the jar go.
+        let at = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&fifo)
+            .expect("the pause's FIFO");
+        std::fs::remove_dir(&swapped).expect("the checked directory goes");
+        std::os::unix::fs::symlink(&target, &swapped).expect("a link in its place");
+        drop(at);
+    });
+    let (answer, _) = upgrade_answer(
+        &mut owner,
+        &mut seen,
+        &next_binary(jar.dir.path()),
+        UPGRADE_AT_MOST,
+    );
+    swap.join().expect("the swap");
+    let mode = std::fs::metadata(&elsewhere)
+        .expect("the link's target")
+        .permissions()
+        .mode();
+    assert_eq!(
+        mode & 0o777,
+        0o755,
+        "the link's target is left alone: {mode:o}; the upgrade: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a copies directory swapped for a link");
+}
+
 /// A copies directory the jar can't make its own (here a link, which it
 /// never follows) refuses the upgrade (reason 6), naming the folder, and
 /// leaves it alone.
