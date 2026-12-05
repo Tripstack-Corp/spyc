@@ -4,8 +4,9 @@
 //! build panics (the jar did, on a CI runner's kernel thread, #1517) and a
 //! release build's behaviour is undefined. Linux answers 0 for a kernel
 //! thread, and for a session or a peer outside the caller's pid namespace.
-//! `spyc_jar::process::session_of` and nix's `PeerCredentials` read them as
-//! plain numbers; a call through nix (`nix::unistd::`) is allowed.
+//! `spyc_jar::process::session_of`, `session_of_terminal` and nix's
+//! `PeerCredentials` read them as plain numbers; a call through nix
+//! (`nix::unistd::`, `nix::sys::termios::`) is allowed.
 //!
 //! Scans the production half of every `.rs` file under `src/` and
 //! `crates/spyc-jar/src/`, and fails if it scanned neither crate's
@@ -22,8 +23,8 @@ const UNCHECKED: &[&str] = &[
     "from_raw_unchecked(",
 ];
 
-/// The path a call may come by.
-const CHECKED_PATH: &str = "nix::unistd::";
+/// The paths a call may come by: nix's, whose `Pid` is a plain number.
+const CHECKED_PATHS: &[&str] = &["nix::unistd::", "nix::sys::termios::"];
 
 /// The unchecked calls on `line`.
 fn offenders(line: &str) -> Vec<&'static str> {
@@ -37,7 +38,7 @@ fn offenders(line: &str) -> Vec<&'static str> {
                     .chars()
                     .next_back()
                     .is_some_and(|c| c.is_alphanumeric() || c == '_');
-                !part_of_longer && !before.ends_with(CHECKED_PATH)
+                !part_of_longer && !CHECKED_PATHS.iter().any(|p| before.ends_with(p))
             })
         })
         .copied()
