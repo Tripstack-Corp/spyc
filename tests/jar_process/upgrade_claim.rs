@@ -37,6 +37,7 @@ use std::path::Path;
 
 use spyc_jar::proto::reason;
 
+use super::pause_points::Pause;
 use super::timers::{counting, on_call};
 use super::upgrade::{assert_program_survives, count_on, jar_script, upgrade_answer};
 use super::*;
@@ -86,6 +87,22 @@ fn assert_left_for(jar: &Jar, left: &Path) {
     );
 }
 
+/// The binary whose pid is in `pid`, which left its group, is ended: the jar
+/// kills its pid, not only the group it left. Not ended, it runs on, a
+/// stranger the jar can no longer reach.
+fn assert_ended(pid: &Path, what: &str) {
+    let pid: u32 = std::fs::read_to_string(pid)
+        .expect("its pid")
+        .trim()
+        .parse()
+        .expect("a pid");
+    let mut patience = Patience::new("the binary that left its group to be ended");
+    while running(pid) {
+        patience.tick(|| format!("{what}: pid {pid} runs on"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// The answer to an upgrade that must come within the bound the jar
 /// promises, and be busy (reason 5): the jar gave its claim back.
 fn assert_busy(answer: Option<&Msg>, what: &str) {
@@ -120,6 +137,7 @@ fn s09_a_validator_that_leaves_its_group_cannot_keep_the_upgrade_claimed() {
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &leaving, UPGRADE_AT_MOST);
     assert_left_for(&jar, &left);
     assert_busy(answer.as_ref(), "a validator out of its group");
+    assert_ended(&pid, "a validator out of its group");
     count_on(&mut owner, &mut seen, 20, "after the busy refusal");
     let next = next_binary(jar.dir.path());
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
@@ -151,6 +169,7 @@ fn s09_a_parked_validator_that_leaves_its_group_cannot_hold_the_jar_parked() {
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &leaving, UPGRADE_AT_MOST);
     assert_left_for(&jar, &left);
     assert_busy(answer.as_ref(), "a parked validator out of its group");
+    assert_ended(&pid, "a parked validator out of its group");
     count_on(&mut owner, &mut seen, 20, "after the busy refusal");
     let next = next_binary(jar.dir.path());
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
@@ -178,6 +197,7 @@ fn s09_a_holder_that_leaves_its_group_cannot_hold_the_jar_parked() {
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &leaving, UPGRADE_AT_MOST);
     assert_left_for(&jar, &left);
     assert_busy(answer.as_ref(), "a holder out of its group");
+    assert_ended(&pid, "a holder out of its group");
     count_on(&mut owner, &mut seen, 20, "after the busy refusal");
     let next = next_binary(jar.dir.path());
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
@@ -219,4 +239,102 @@ fn s16_a_panic_in_the_upgrade_gives_its_claim_back() {
         count_on(&mut owner, &mut seen, 20, "after the panic's refusal");
     }
     assert_program_survives(&mut jar, owner, "a panic in the upgrade");
+}
+
+/// Refuter round 1 on #1721: a holder whose socket closes before its
+/// deadline and that hasn't gone by then ran out of its deadline, and the
+/// upgrade is busy (5), as for one that never answers. Its status was read
+/// only until the deadline, so a holder that exits 71 (the machine's
+/// shortage) a moment after it was answered failed (7), and spyc stops
+/// upgrading for the session on a 7.
+#[test]
+#[ignore = "red until #1721's round 1: a holder still running at its deadline is answered failed"]
+fn a_holder_still_running_at_its_deadline_is_busy_though_its_socket_closed() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let pid = jar.dir.path().join("holder.pid");
+    let _strays = Strays(vec![pid.clone()]);
+    let late = jar_script(
+        jar.dir.path(),
+        "jar-late-71",
+        &format!(
+            "hold-handover) echo $$ > {}; exec 0<&-; sleep 6; exit 71;;",
+            pid.display()
+        ),
+    );
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &late, UPGRADE_AT_MOST);
+    assert_busy(answer.as_ref(), "a holder still running at its deadline");
+    count_on(&mut owner, &mut seen, 20, "after the busy refusal");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "asked again, the upgrade goes through: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a holder late with its 71");
+}
+
+/// Hold a debug build's pause point `name` of the jar `pause` serves until
+/// the returned end is dropped. Opened to read and write, so it never
+/// waits, even for a jar that never reaches the point.
+fn holding(pause: &Pause, name: &str) -> std::fs::File {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(pause.dir.path().join(name))
+        .expect("the pause's FIFO")
+}
+
+/// A jar running [`counter`] with `pause`'s points, its owner having seen
+/// the count start.
+fn counting_paused(pause: &Pause) -> (Jar, Client, Seen) {
+    let mut jar = Jar::start_env(&pause.env(), &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    (jar, owner, seen)
+}
+
+/// Refuter round 1 on #1721, every wait in the old image bounded: a step
+/// that never finishes, as on a file system that hangs, held here at its
+/// debug pause point `point`, is busy by `what`'s deadline, its claim given
+/// back and the program served. Let go, the next request upgrades.
+fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
+    let pause = Pause::new(&[point]);
+    let (mut jar, mut owner, mut seen) = counting_paused(&pause);
+    let held = holding(&pause, point);
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_busy(answer.as_ref(), what);
+    drop(held);
+    count_on(&mut owner, &mut seen, 20, "after the busy refusal");
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "{what}: asked again, the upgrade goes through: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, what);
+}
+
+/// The copy of the new binary into the jar's store, or beside its socket,
+/// shares the first validation's deadline.
+#[test]
+#[ignore = "red until #1721's round 1: the copy of the new binary has no deadline"]
+fn a_copy_that_never_finishes_is_busy() {
+    a_step_that_never_finishes_is_busy("upgrade-copying", "a copy that never finishes");
+}
+
+/// The validator's start is inside its validation's deadline.
+#[test]
+#[ignore = "red until #1721's round 1: a validator's start has no deadline"]
+fn a_validator_that_never_starts_is_busy() {
+    a_step_that_never_finishes_is_busy("validator-starting", "a validator that never starts");
+}
+
+/// The holder's start is inside its deadline to answer.
+#[test]
+#[ignore = "red until #1721's round 1: a holder's start has no deadline"]
+fn a_holder_that_never_starts_is_busy() {
+    a_step_that_never_finishes_is_busy("holder-starting", "a holder that never starts");
 }
