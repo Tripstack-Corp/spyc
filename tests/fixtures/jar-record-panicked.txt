@@ -1,0 +1,3 @@
+1796511911 spyc-jar 2.5.0-CURRENT pid 79647: thread jar-input panicked at crates/spyc-jar/src/threads.rs:130:5:
+a panic in jar-input, as SPYC_JAR_PANIC asks
+1796511911 spyc-jar 2.5.0-CURRENT pid 79647: ended with code 101: thread jar-input panicked

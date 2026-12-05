@@ -870,6 +870,32 @@ mod tests {
         );
     }
 
+    /// #1792: a record a jar wrote before its lines were marked reads as it
+    /// did: every line of one with a header says the jar failed.
+    #[test]
+    fn an_unmarked_record_reads_as_a_failure_as_it_did() {
+        let dir = TestDir::new("jlu");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        for (text, failure) in [
+            (
+                include_str!("../../../tests/fixtures/jar-record-panicked.txt"),
+                "ended with code 101: thread jar-input panicked",
+            ),
+            (
+                include_str!("../../../tests/fixtures/jar-record-held.txt"),
+                "the upgrade's new image holds its program",
+            ),
+        ] {
+            std::fs::write(&record, text).unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(
+                note.contains("this tab's jar failed") && note.contains(failure),
+                "{note}"
+            );
+        }
+    }
+
     /// #1792, the refuter's round 2: a record that says the jar failed, a
     /// held jar's or a panic's, then that its program ended, is a failure's:
     /// the tab quotes the failure, not the program's end.
