@@ -25,7 +25,6 @@ const FRAMES: &[(&str, &str)] = &[
     ("reply", "000000060b801b5b306e"),
     ("upgrade", "000000080c802f62696e2f6a"),
     ("describe", "000000020d80"),
-    ("release", "000000120e8066656463626139383736353433323130"),
     ("set_info", "0000000c0f8000000002697370616e65"),
     (
         "welcome",
@@ -139,12 +138,6 @@ fn messages() -> Vec<(&'static str, Msg)> {
         ),
         ("describe", Msg::Describe),
         (
-            "release",
-            Msg::Release {
-                token: b"fedcba9876543210".to_vec(),
-            },
-        ),
-        (
             "set_info",
             Msg::SetInfo {
                 key: "is".into(),
@@ -246,4 +239,32 @@ fn a_hello_with_capabilities_after_its_token_still_reads() {
     frame[..4].copy_from_slice(&len.to_be_bytes());
     let back = proto::read_msg(&mut frame.as_slice()).expect("reads");
     assert_eq!(back, Some(messages().remove(0).1));
+}
+
+/// Kind 14 was `release`, cut before version 1 shipped (nothing sent it),
+/// and is never used again: its old frame, critical as every client kind
+/// is, reads as a kind version 1 doesn't know, which a jar answers
+/// `unsupported`; sent ancillary, it is skipped.
+#[test]
+fn the_cut_release_kind_is_one_version_1_doesnt_know() {
+    assert_eq!(proto::RESERVED_KINDS, &[14]);
+    let critical = unhex("000000120e8066656463626139383736353433323130");
+    assert!(
+        matches!(
+            proto::read_msg(&mut critical.as_slice()),
+            Err(proto::ReadError::UnknownCritical(14))
+        ),
+        "a critical frame of kind 14 is unknown"
+    );
+    let ancillary = unhex("000000120e0066656463626139383736353433323130");
+    assert!(
+        matches!(proto::read_msg(&mut ancillary.as_slice()), Ok(None)),
+        "an ancillary frame of kind 14 is skipped"
+    );
+    for (name, hex) in FRAMES {
+        assert!(
+            !proto::RESERVED_KINDS.contains(&unhex(hex)[4]),
+            "{name} uses a reserved kind"
+        );
+    }
 }
