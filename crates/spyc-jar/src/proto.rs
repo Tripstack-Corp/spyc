@@ -280,7 +280,8 @@ impl std::fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
-// Kinds. Client to jar below 64, jar to client from 64.
+// Kinds. Client to jar below 64, jar to client from 64; 240 to 254 are never
+// given to a released kind, so tests and the jar built to differ use them.
 const HELLO: u8 = 1;
 const INPUT: u8 = 2;
 const RESIZE: u8 = 3;
@@ -311,8 +312,9 @@ const UPGRADED: u8 = 74;
 const DESCRIPTION: u8 = 75;
 const ATTACHED: u8 = 76;
 const DETACHED: u8 = 77;
-/// The note only a jar built to differ sends: unknown to version 1.
-const DIFFER: u8 = 120;
+/// The note only a jar built to differ sends: unknown to version 1, and to
+/// every release. The top of 240 to 254, apart from the numbers tests use.
+const DIFFER: u8 = 254;
 
 /// Every kind this version knows is critical: a reader that doesn't know one
 /// can't safely carry on without it.
