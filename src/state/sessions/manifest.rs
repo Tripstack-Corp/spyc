@@ -158,16 +158,27 @@ impl SavedProject {
 /// still running and isn't this one: [`Manifest::running`], and the prune's
 /// test of a file it may not be able to read whole.
 pub fn another_spyc_runs(pid: Option<u32>, started: Option<u64>) -> bool {
-    let (Some(pid), Some(started)) = (pid, started) else {
+    let Some(pid) = pid else {
         return false;
     };
-    // A live spyc of this user's whose start can't be read just now is taken
-    // for one: no lock can be read here to say otherwise.
+    // A live spyc of this user's whose start can't be read just now, or was
+    // saved without one (#1697), is taken for one: no lock can be read here
+    // to say otherwise.
     pid != std::process::id()
         && matches!(
-            crate::proc_group::saved(pid, started),
+            judged(pid, started),
             crate::proc_group::Saved::Ours | crate::proc_group::Saved::Unconfirmed
         )
+}
+
+/// What became of the spyc a manifest saves as `pid`, started at `started`
+/// or saved without its start: one that couldn't read it (#1697) is held,
+/// never taken for gone while a process of this user's has its pid.
+fn judged(pid: u32, started: Option<u64>) -> crate::proc_group::Saved {
+    started.map_or_else(
+        || crate::proc_group::saved_without_start(pid),
+        |started| crate::proc_group::saved(pid, started),
+    )
 }
 
 impl Manifest {
@@ -188,7 +199,8 @@ impl Manifest {
     /// Then the lock of the session jar going by this file's name decides:
     /// held, that session's spyc runs; free, it doesn't; with no such lock
     /// to read (a plain spyc has none), it is no spyc of this user's. A live
-    /// process of this user's whose start can't be read just now runs unless
+    /// process of this user's whose start can't be read just now, or was
+    /// saved without one by a spyc that couldn't read it (#1697), runs unless
     /// that lock is free.
     pub fn running(&self) -> bool {
         let own = crate::pane::jar::session::own_session();
@@ -202,13 +214,13 @@ impl Manifest {
     /// `own`.
     pub fn running_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
         use crate::proc_group::Saved;
-        let (Some(pid), Some(started)) = (self.pid, self.process_started) else {
+        let Some(pid) = self.pid else {
             return false;
         };
         if pid == std::process::id() {
             return false;
         }
-        let saved = crate::proc_group::saved(pid, started);
+        let saved = judged(pid, self.process_started);
         let lock = match saved {
             Saved::NotOurs | Saved::Unconfirmed => {
                 crate::pane::jar::session::lock_named(sessions, &self.name, own)
@@ -710,7 +722,8 @@ mod tests {
     }
 
     /// A manifest is running only while its pid is alive with the start time it
-    /// recorded, in a process other than this one.
+    /// recorded, or with none recorded (#1697), in a process other than this
+    /// one.
     #[test]
     fn running_needs_the_pid_and_its_start_time() {
         let mut m = parse_manifest(v1()).unwrap();
@@ -723,7 +736,16 @@ mod tests {
         m.process_started = Some(started + crate::proc_group::START_SLACK_SECS + 1);
         assert!(!m.running(), "the pid belongs to a later process");
         m.process_started = None;
-        assert!(!m.running());
+        assert!(
+            m.running(),
+            "a live spyc saved without its start (#1697) is held, with no lock to say otherwise"
+        );
+        let mut gone = std::process::Command::new("true")
+            .spawn()
+            .expect("spawn true");
+        m.pid = Some(gone.id());
+        let _ = gone.wait();
+        assert!(!m.running(), "a gone spyc saved without its start");
         m.pid = Some(std::process::id());
         m.process_started = crate::proc_group::own_start_secs();
         assert!(!m.running(), "this spyc's own file");
