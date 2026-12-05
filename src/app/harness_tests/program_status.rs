@@ -383,7 +383,7 @@ fn a_background_jobs_report_stays_while_it_runs() {
         let job = dir.join("job.sh");
         std::fs::write(
             &job,
-            "printf '\\033]7501;state=working:app=job\\033\\\\'\nexec sleep 30\n",
+            "printf '\\033]7501;state=working:app=job\\033\\\\'\nexec tail -f /dev/null\n",
         )
         .unwrap();
         let mut tab = ShellTab::open(&dir);
