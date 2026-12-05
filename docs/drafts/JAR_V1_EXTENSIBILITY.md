@@ -1081,9 +1081,7 @@ frozen-text PR, and neither lands without the other. Code read: as for P14
 `accept.rs:158`). Its place is after "What it doesn't cover", which already
 puts a same-user process that sets out to do harm outside the token's reach
 (lines 607-613); the new paragraph says what such a process can do to a
-client, which nothing there names. "The `0700` directories … and nothing
-else" follows line 586-587's "Same-uid checks and a `0700` directory keep
-out other users, and nothing else". Lines 611-613, old, exactly:
+client, which nothing there names. Lines 611-613, old, exactly:
 
 > an agent runs in a sandbox (Claude Code's, Codex's seatbelt profile), denying
 > it the runtime directory is the stronger mitigation, and the spyc skill can say
@@ -1095,12 +1093,17 @@ New:
 > it the runtime directory is the stronger mitigation, and the spyc skill can say
 > so.
 >
-> **Nothing in version 1 proves to a client that it reached a jar.** A client
-> finds a jar by its socket's path, and sends its `hello` and any token in it
-> before it reads anything back. A process of the same user can bind its own
-> socket at that path, pass each connection on to the jar and read every frame
-> either way, the token in each `hello` included. The `0700` directories keep
-> other users from that path, and nothing else does.
+> **Nothing in version 1 proves to a client that it reached a jar.** A process
+> of the same user can bind its own socket at a jar's path, pass each
+> connection on to the jar and read every frame either way, the token in each
+> `hello` included.
+
+Round 8: trimmed to say what P14 says and no more, which the owner approved
+for folding with P14. Two sentences from round 7 are held for the owner's
+ruling on the whole frozen-text PR, not folded: "A client finds a jar by its
+socket's path, and sends its `hello` and any token in it before it reads
+anything back." and "The `0700` directories keep other users from that path,
+and nothing else does."
 
 ## Code findings, described and not made
 
