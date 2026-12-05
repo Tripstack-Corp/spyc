@@ -1069,8 +1069,8 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/store.rs",
-        "sweep",
-        "the store of spyc-jar binaries",
+        "sweep_entries",
+        "the store of spyc-jar binaries, and the copies beside the sockets",
     ),
     (
         "src/pane/scroll.rs",
