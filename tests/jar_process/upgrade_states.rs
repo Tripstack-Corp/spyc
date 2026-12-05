@@ -129,7 +129,6 @@ fn s05_the_owners_pairs_hold_1_mib_at_most() {
 /// owner could overwrite the kitty flags' owner that the jar keeps. The
 /// owner's set of either is refused.
 #[test]
-#[ignore = "red until round 4: the owner sets the jar's own pairs"]
 fn s05_the_owner_cant_set_the_jars_own_pairs() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);

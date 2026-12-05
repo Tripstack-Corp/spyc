@@ -203,12 +203,13 @@ pub const MAX_SNAPSHOT_BYTES: usize = 2 * crate::proto::MAX_FRAME;
 /// Whether the owner may set `key` to `value` among `info`.
 ///
 /// The pairs it would have then count against [`MAX_PAIRS`] and
-/// [`MAX_PAIR_BYTES`]. The jar's own pairs ([`OWNER_LEFT`], [`KITTY_OWNER`]) aren't counted, and
-/// the jar may always set them.
+/// [`MAX_PAIR_BYTES`]. The jar's own pairs ([`OWNER_LEFT`], [`KITTY_OWNER`])
+/// aren't counted, and only the jar sets them: the owner's set of either is
+/// refused.
 pub fn pair_fits(info: &[(String, String)], key: &str, value: &str) -> Result<(), &'static str> {
     let owners = |k: &str| k != OWNER_LEFT && k != KITTY_OWNER;
     if !owners(key) {
-        return Ok(());
+        return Err("a pair only the jar sets");
     }
     let (n, bytes) = info
         .iter()
@@ -297,7 +298,7 @@ pub struct ConnState {
 #[cfg(test)]
 mod tests {
     /// S5: 256 pairs and 1 MiB of them at most, a pair the owner has still
-    /// changeable, the jar's own pairs not counted.
+    /// changeable, the jar's own pairs not counted and not the owner's to set.
     #[test]
     fn the_owners_pairs_are_bounded_and_the_jars_own_are_not_counted() {
         use super::{KITTY_OWNER, MAX_PAIR_BYTES, MAX_PAIRS, OWNER_LEFT, pair_fits};
@@ -307,7 +308,8 @@ mod tests {
         info.push((OWNER_LEFT.into(), "closed".into()));
         assert!(pair_fits(&info, "one-more", "v").is_err());
         assert!(pair_fits(&info, "k0", "changed").is_ok());
-        assert!(pair_fits(&info, KITTY_OWNER, "5").is_ok());
+        assert!(pair_fits(&info, KITTY_OWNER, "5").is_err());
+        assert!(pair_fits(&[], OWNER_LEFT, "closed").is_err());
         let big = "x".repeat(MAX_PAIR_BYTES);
         assert!(pair_fits(&[], "k", &big).is_err());
         assert!(pair_fits(&[], "k", &big[1..]).is_ok());
