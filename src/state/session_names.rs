@@ -42,12 +42,20 @@ const SPICES: &[&str] = &[
 /// Two distinct spices, separated by an underscore.
 #[must_use]
 pub fn generate() -> String {
-    let seed = seed();
-    let a = (seed as usize) % SPICES.len();
-    // Use a different slice of the seed so a and b aren't correlated.
-    let mut b = ((seed >> 24) as usize) % SPICES.len();
-    if b == a {
-        b = (b + 1) % SPICES.len();
+    #[cfg(test)]
+    if let Some(name) = FORCED.with(|f| f.borrow_mut().pop_front()) {
+        return name;
+    }
+    // Each draw from the system's random source (a v4 UUID's bits), so
+    // draws in a row, as a launch's redraws come (#1732), are each their
+    // own: a seed of the clock and the pid gave about 15 names in a launch.
+    let bits = uuid::Uuid::new_v4().as_u128();
+    let n = SPICES.len() as u128;
+    let a = (bits % n) as usize;
+    // The second of the other spices, so the pair is uniform over all 870.
+    let mut b = ((bits >> 64) % (n - 1)) as usize;
+    if b >= a {
+        b += 1;
     }
     format!("{}_{}", SPICES[a], SPICES[b])
 }
@@ -79,13 +87,12 @@ pub fn normalize(input: &str) -> Option<String> {
     }
 }
 
-fn seed() -> u64 {
-    // Nanoseconds since the epoch — good enough entropy for a picker
-    // label. XOR in the PID to decorrelate siblings spawned in the
-    // same nanosecond.
-    let ns = crate::sysinfo::epoch_nanos();
-    let mixed = (ns as u64) ^ ((ns >> 64) as u64);
-    mixed ^ u64::from(std::process::id())
+#[cfg(test)]
+thread_local! {
+    /// A test's names for [`generate`] to give on this thread, in order,
+    /// before it draws its own: a name a running session has, say (#1732).
+    pub static FORCED: std::cell::RefCell<std::collections::VecDeque<String>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
 }
 
 #[cfg(test)]
@@ -100,6 +107,20 @@ mod tests {
         assert_ne!(parts[0], "");
         assert_ne!(parts[1], "");
         assert_ne!(parts[0], parts[1], "spices should differ");
+    }
+
+    /// #1732: each draw is its own: 64 in a row, as a launch's redraws come,
+    /// give nearly as many names. A seed of the clock and the pid gave about
+    /// 15 in a launch. Of the 870 names, 64 random draws repeat about 2.3
+    /// times; 16 repeats are a chance below one in a million.
+    #[test]
+    fn draws_in_a_row_are_each_their_own() {
+        let names: std::collections::HashSet<String> = (0..64).map(|_| generate()).collect();
+        assert!(
+            names.len() >= 48,
+            "64 draws gave {} names: {names:?}",
+            names.len()
+        );
     }
 
     #[test]
