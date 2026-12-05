@@ -5,7 +5,7 @@
 
 use spyc_jar::proto::reason;
 
-use super::timers::counting;
+use super::timers::{counting, on_call};
 use super::upgrade::{assert_program_survives, count_on, held_until, jar_script, upgrade_answer};
 use super::*;
 use crate::programs::Fork;
@@ -461,4 +461,123 @@ fn the_proof_is_read_within_the_first_4096_bytes() {
         "a proof line that runs on past 4,096 bytes: {answer:?}"
     );
     assert_program_survives(&mut jar, owner, "a long proof line");
+}
+
+/// The entries of the copies directory a jar with no store keeps beside
+/// its socket, by name.
+fn copy_entries(jar: &Jar) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(copies_dir(jar)).map_or_else(
+        |_| Vec::new(),
+        |d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        },
+    );
+    names.sort();
+    names
+}
+
+/// A binary at `name` whose holder exits 71, the machine's shortage (busy),
+/// the first time it holds, and that otherwise runs the real jar. `mark`
+/// is a comment in it: another mark, another content. Its new image writes
+/// the path it was run as ([`ran_entry`]).
+fn busy_once(jar: &Jar, name: &str, mark: &str) -> PathBuf {
+    let holds = jar.dir.path().join(format!("{name}.holds"));
+    let ran = jar.dir.path().join(format!("{name}.ran"));
+    jar_script(
+        jar.dir.path(),
+        name,
+        &format!(
+            "hold-handover) # {mark}\n{};;\nresume-handover) echo \"$0\" > {};;",
+            on_call(&holds, 1, "exit 71"),
+            ran.display()
+        ),
+    )
+}
+
+/// The copies-directory entry the new image of [`busy_once`]'s `name` ran
+/// from.
+fn ran_entry(jar: &Jar, name: &str) -> String {
+    let ran = std::fs::read_to_string(jar.dir.path().join(format!("{name}.ran")))
+        .expect("the new image says where it ran from");
+    std::path::Path::new(ran.trim())
+        .parent()
+        .and_then(std::path::Path::file_name)
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// A jar with no store, its binary's first upgrade busy: the copy it made
+/// is kept, and the single entry of its copies directory is its name.
+fn kept_after_busy(
+    jar: &Jar,
+    owner: &mut Client,
+    seen: &mut Seen,
+    named: &std::path::Path,
+) -> String {
+    let (answer, _) = upgrade_answer(owner, seen, named, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_BUSY),
+        "premise: the first upgrade is busy: {answer:?}"
+    );
+    let kept = copy_entries(jar);
+    assert_eq!(kept.len(), 1, "the busy upgrade's copy is kept: {kept:?}");
+    kept[0].clone()
+}
+
+/// The owner's ruling on the storeless copy (refuter round 2's R2): a busy
+/// upgrade keeps its copy, and the next request naming the same file,
+/// unchanged by content, runs that copy, so a new file's first-run check on
+/// macOS is paid once. Each request copied anew, and a check slower than
+/// `FIRST_START` made every one busy.
+#[test]
+#[ignore = "red until the storeless ruling: every request copies the binary anew"]
+fn a_busy_upgrades_copy_runs_the_next_request_for_the_same_file() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let named = busy_once(&jar, "jar-busy-once", "first");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &named, UPGRADE_AT_MOST);
+    assert!(upgraded(answer.as_ref()), "{answer:?}");
+    assert_eq!(ran_entry(&jar, "jar-busy-once"), kept, "the kept copy runs");
+    assert_program_survives(&mut jar, owner, "a kept copy");
+}
+
+/// A file named again whose content has changed since its copy was kept is
+/// copied anew: the kept copy is not the file named now.
+#[test]
+fn a_kept_copy_of_a_file_since_changed_is_not_run() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let named = busy_once(&jar, "jar-changing", "first");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    busy_once(&jar, "jar-changing", "second");
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &named, UPGRADE_AT_MOST);
+    assert!(upgraded(answer.as_ref()), "{answer:?}");
+    assert_ne!(ran_entry(&jar, "jar-changing"), kept, "a new copy runs");
+    assert_program_survives(&mut jar, owner, "a changed file");
+}
+
+/// A kept copy that has changed since it was made is checked before it
+/// runs, as any store entry is, and isn't run: the file named is copied
+/// anew.
+#[test]
+#[ignore = "red until the storeless ruling: every request copies the binary anew"]
+fn a_kept_copy_changed_since_it_was_made_is_not_run() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let (mut jar, mut owner, mut seen) = counting();
+    let named = busy_once(&jar, "jar-tampered", "first");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    let copy = copies_dir(&jar).join(&kept).join("spyc-jar");
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&copy)
+        .and_then(|mut f| f.write_all(b"\n# changed\n"))
+        .expect("change the kept copy");
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &named, UPGRADE_AT_MOST);
+    assert!(upgraded(answer.as_ref()), "{answer:?}");
+    assert_ne!(ran_entry(&jar, "jar-tampered"), kept, "a new copy runs");
+    assert_program_survives(&mut jar, owner, "a changed copy");
 }
