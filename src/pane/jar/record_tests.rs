@@ -149,4 +149,47 @@ mod checks {
             "the old jar's unshown record went with the new jar's good end"
         );
     }
+
+    /// #1792: the protocol says what a record's lines are, for a reader of
+    /// any later release: each kind's marker, what a line spyc doesn't know
+    /// does, and example lines that read as their markers say.
+    #[test]
+    fn the_protocol_documents_a_records_format() {
+        let doc =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/JAR_PROTOCOL.md"))
+                .expect("docs/JAR_PROTOCOL.md");
+        let section = doc
+            .split("\n### A jar's record\n")
+            .nth(1)
+            .expect("JAR_PROTOCOL.md has a section on a jar's record");
+        let section = section.split("\n### ").next().unwrap_or_default();
+        let section = section.split("\n## ").next().unwrap_or_default();
+        for kind in spyc_jar::record::Kind::ALL {
+            assert!(
+                section.contains(&format!("`{}`", kind.marker())),
+                "the record's section doesn't name {kind:?}'s marker"
+            );
+        }
+        assert!(
+            section.contains("decides nothing"),
+            "the record's section doesn't say what an unknown line does"
+        );
+        let example = section
+            .split("```text\n")
+            .nth(2)
+            .and_then(|b| b.split("```").next())
+            .expect("the record's section has an example after its format");
+        assert!(!example.trim().is_empty(), "an empty example");
+        for line in example.lines() {
+            let marker = line
+                .split_once(": ")
+                .and_then(|(head, _)| head.rsplit(' ').next())
+                .unwrap_or_default();
+            assert_eq!(
+                spyc_jar::record::read(line).map(|(k, _)| k.marker()),
+                Some(marker),
+                "an example line doesn't read as its marker says: {line}"
+            );
+        }
+    }
 }
