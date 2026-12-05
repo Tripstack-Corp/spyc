@@ -36,7 +36,7 @@ use super::{
 };
 
 /// How often a wait for a jar to let a connection of this spyc's go asks it.
-const LET_GO_POLL: Duration = Duration::from_millis(100);
+pub(super) const LET_GO_POLL: Duration = Duration::from_millis(100);
 
 /// How long a restored tab waits for its jar to let go of a connection of
 /// this spyc's, as one an `:upgrade`'s `exec` closed: past the jar's
@@ -620,7 +620,15 @@ pub fn end_held(
             socket.display()
         );
         match super::place::connect(socket, Role::Owner, left, &token) {
-            Ok((client, _)) => return end_through(client, socket, process, until),
+            Ok((client, _)) => {
+                if end_through(client, socket, process, until)? {
+                    return Ok(());
+                }
+                // Closed before the exit came: the loop's head looks again, a
+                // poll on, so a jar that drops each owner isn't asked in a spin.
+                unanswered = true;
+                std::thread::sleep(LET_GO_POLL);
+            }
             Err(e) => match e.downcast_ref::<Refusal>() {
                 Some(r) if r.reason == reason::OWNER_PRESENT => match holder(socket) {
                     Some(Holder::Other(pid)) => return Err(OwnedElsewhere(pid).into()),
@@ -653,40 +661,61 @@ pub fn end_held(
 fn closed_unanswered(e: &anyhow::Error) -> bool {
     use std::io::ErrorKind;
     e.chain().any(|cause| {
-        let kind = cause
-            .downcast_ref::<std::io::Error>()
-            .map(std::io::Error::kind)
-            .or_else(
-                || match cause.downcast_ref::<spyc_jar::proto::ReadError>() {
-                    Some(spyc_jar::proto::ReadError::Io(e)) => Some(e.kind()),
+        let io =
+            cause.downcast_ref::<std::io::Error>().or_else(|| {
+                match cause.downcast_ref::<spyc_jar::proto::ReadError>() {
+                    Some(spyc_jar::proto::ReadError::Io(e)) => Some(e),
                     _ => None,
-                },
-            );
-        matches!(
-            kind,
-            Some(
+                }
+            });
+        io.is_some_and(|e| {
+            matches!(
+                e.kind(),
                 ErrorKind::UnexpectedEof
                     | ErrorKind::ConnectionReset
                     | ErrorKind::BrokenPipe
                     | ErrorKind::NotConnected
-            )
-        )
+            ) || peer_closing(e)
+        })
     })
 }
 
+/// Whether `e` is XNU's `EPROTOTYPE`, which it gives a send to a Unix
+/// socket whose peer is closing.
+#[cfg(target_os = "macos")]
+fn peer_closing(e: &std::io::Error) -> bool {
+    e.raw_os_error() == Some(rustix::io::Errno::PROTOTYPE.raw_os_error())
+}
+
+#[cfg(not(target_os = "macos"))]
+const fn peer_closing(_: &std::io::Error) -> bool {
+    false
+}
+
 /// End the program of the jar `client` owns, and see the jar go, by
-/// `until`.
+/// `until`. False when the jar closed the connection before the program's
+/// exit came: a jar whose exit the replaced tab acknowledged ends at once,
+/// and can welcome this connection just before it does (#1695). The caller
+/// looks at it again; nothing here concludes the program ended.
 fn end_through(
     mut client: Client,
     socket: &Path,
     process: Option<JarProcess>,
     until: Instant,
-) -> anyhow::Result<()> {
-    client.send(&Msg::Signal {
-        signal: JarSignal::Kill as i32,
-    })?;
-    // From the newest byte: only the exit matters now.
-    client.send(&Msg::Replay { from: u64::MAX })?;
+) -> anyhow::Result<bool> {
+    let asked = client
+        .send(&Msg::Signal {
+            signal: JarSignal::Kill as i32,
+        })
+        // From the newest byte: only the exit matters now.
+        .and_then(|()| client.send(&Msg::Replay { from: u64::MAX }));
+    if let Err(e) = asked {
+        let e = anyhow::Error::from(e);
+        if !closed_unanswered(&e) {
+            return Err(e);
+        }
+        return Ok(false);
+    }
     loop {
         let left = until.saturating_duration_since(Instant::now());
         anyhow::ensure!(
@@ -694,17 +723,20 @@ fn end_through(
             "its program didn't end in its jar at {}; nothing was started",
             socket.display()
         );
-        match client.recv(left)? {
-            Some(Msg::Exited { .. }) => break,
-            Some(Msg::Output { offset, bytes }) => {
+        match client.recv(left) {
+            Ok(Some(Msg::Exited { .. })) => break,
+            Ok(Some(Msg::Output { offset, bytes })) => {
                 let _ = client.send(&Msg::Ack {
                     offset: offset + bytes.len() as u64,
                 });
             }
-            Some(_) | None => {}
+            Ok(Some(_) | None) => {}
+            Err(e) if closed_unanswered(&e) => return Ok(false),
+            Err(e) => return Err(e),
         }
     }
-    client.send(&Msg::AckExit)?;
+    // A jar already gone needs no ack: the wait below sees it went.
+    let _ = client.send(&Msg::AckExit);
     // The jar ends once its exit is collected.
     while held(Some(socket), process).is_some() {
         anyhow::ensure!(
@@ -714,7 +746,7 @@ fn end_through(
         );
         std::thread::sleep(ENDING_POLL);
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
