@@ -87,15 +87,28 @@ pub const PANICKED: i32 = 101;
 /// From now on, a panic in any of this jar's threads is written to its log
 /// and ends the jar with [`PANICKED`] (review finding B2): a thread that
 /// ended alone would leave it half-alive, its PTY undrained or its input
-/// unwritten, with nothing to say why.
+/// unwritten, with nothing to say why. An upgrade's own threads
+/// ([`crate::threads::start_contained`]) are the exception: their panic is
+/// written down and unwinds to the upgrade, which refuses it.
 // SPYC-TRAP(jar-panic-ends-the-jar): a jar thread's panic ends the jar and
-// is written down; one that ends its thread alone leaves a jar half-alive.
+// is written down, but for an upgrade's own threads, whose upgrade
+// contains it; one that ends its thread alone leaves a jar half-alive.
 pub(super) fn on_panic(socket: PathBuf) {
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current().name().map_or_else(
             || "an unnamed thread".to_string(),
             |n| format!("thread {n}"),
         );
+        // One of an upgrade's own threads (S16, #1721): the panic unwinds
+        // to the upgrade, which refuses it, its validator and holder ended
+        // with it, and the jar runs on.
+        if crate::threads::contained() {
+            crate::record::note(
+                &socket,
+                &format!("{thread} {info}; the upgrade is refused and the jar runs on"),
+            );
+            return;
+        }
         crate::record::note(&socket, &format!("{thread} {info}"));
         end(&socket, PANICKED, &format!("{thread} panicked"));
     }));
