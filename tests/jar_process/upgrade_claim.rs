@@ -308,11 +308,16 @@ fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
     assert_busy(answer.as_ref(), what);
     drop(held);
     count_on(&mut owner, &mut seen, 20, "after the busy refusal");
-    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
-    assert!(
-        matches!(answer, Some(Msg::Upgraded { .. })),
-        "{what}: asked again, the upgrade goes through: {answer:?}"
-    );
+    // Busy until the step let go has ended: then the upgrade goes through.
+    let mut patience = Patience::new("the step let go to end and the next request to upgrade");
+    loop {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        if matches!(answer, Some(Msg::Upgraded { .. })) {
+            break;
+        }
+        assert_busy(answer.as_ref(), what);
+        patience.tick(String::new);
+    }
     assert_program_survives(&mut jar, owner, what);
 }
 
@@ -341,7 +346,6 @@ fn a_holder_that_never_starts_is_busy() {
 /// again and again can't leave a thread each behind. Once the step ends,
 /// the next request upgrades.
 #[test]
-#[ignore = "red until #1721's round 2: each request starts its own copy, however many still hang"]
 fn a_step_still_running_from_an_earlier_request_keeps_the_next_busy() {
     let pause = Pause::new(&["upgrade-copying"]);
     let (mut jar, mut owner, mut seen) = counting_paused(&pause);
@@ -369,7 +373,6 @@ fn a_step_still_running_from_an_earlier_request_keeps_the_next_busy() {
 /// after the answer and the claim's release: the requester hears the
 /// refusal, and the next request runs.
 #[test]
-#[ignore = "red until #1721's round 2: the copy is removed before the claim is given back"]
 fn a_copy_whose_removal_hangs_holds_neither_the_answer_nor_the_claim() {
     let pause = Pause::new(&["copy-removing"]);
     let (mut jar, mut owner, mut seen) = counting_paused(&pause);
