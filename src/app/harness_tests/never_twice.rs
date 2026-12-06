@@ -902,6 +902,96 @@ const fn stopped(_: rustix::process::Pid) -> bool {
     true
 }
 
+/// Whether the program in the jar at `socket` answers an owner: a
+/// connection with the token at `token` types a line, and the program's
+/// copy of it comes back, after the terminal's echo. False once the jar says
+/// its program has ended, or can't be owned.
+fn answers(socket: &Path, token: &Path) -> bool {
+    use spyc_jar::proto::Msg;
+    let token = spyc_jar::client::read_token_file(token).unwrap();
+    let Ok((client, _)) = spyc_jar::client::Client::connect(
+        socket,
+        spyc_jar::proto::Role::Owner,
+        Duration::from_secs(20),
+        &token,
+    ) else {
+        return false;
+    };
+    let (mut rx, out) = client
+        .split_queued(Duration::from_secs(1), Duration::from_secs(20))
+        .unwrap();
+    out.send(&Msg::Replay { from: u64::MAX }).unwrap();
+    out.send(&Msg::Input {
+        bytes: b"still here\n".to_vec(),
+    })
+    .unwrap();
+    let mut seen = String::new();
+    let mut patience = crate::patience::Patience::new("the program's copy of a line, or its exit");
+    loop {
+        match rx.recv(Duration::from_millis(100)) {
+            Ok(Some(Msg::Output { offset, bytes })) => {
+                let _ = out.send(&Msg::Ack {
+                    offset: offset + bytes.len() as u64,
+                });
+                seen.push_str(&String::from_utf8_lossy(&bytes));
+                if seen.matches("still here").count() >= 2 {
+                    return true;
+                }
+            }
+            Ok(Some(Msg::Exited { .. })) | Err(_) => return false,
+            Ok(_) => {}
+        }
+        patience.tick(|| format!("it showed {seen:?}"));
+    }
+}
+
+/// A restart that refuses sends the program nothing (#1792): the restart
+/// above, refused, its jar stopped with neither socket nor lock file, once
+/// the jar runs again and has read the tab's old connection to its end (it
+/// says it has no owner), still holds the program, which answers. A restart
+/// that sent its kill before deciding left it queued for the jar to act on
+/// when it ran again.
+#[test]
+fn a_restart_that_refuses_sends_its_program_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        // Once it runs again, the jar binds its socket within a tenth of a second.
+        let checking = checking_every(dir.path(), 100);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let token = token_of(&app, &socket);
+        let scene = Relogin {
+            first,
+            socket: socket.clone(),
+            jar,
+        };
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        stop(scene.jar_pid());
+        let sockets = socket.parent().unwrap();
+        std::fs::remove_dir_all(sockets).unwrap();
+        std::fs::create_dir(sockets).unwrap();
+        std::fs::set_permissions(sockets, std::fs::Permissions::from_mode(0o700)).unwrap();
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to refuse, its wait run out", || {
+            app.apply_pane_starts();
+            screen(&mut app).contains("can't be reached")
+        });
+        assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
+        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::CONT).unwrap();
+        eventually(
+            "the jar to read the tab's old connection to its end, or to go",
+            || owner_none(&socket) || !alive(jar),
+        );
+        assert!(
+            alive(jar) && answers(&socket, &token),
+            "a restart that refused ended its program"
+        );
+    });
+}
+
 /// A detached tab's restart confirmed after its jar's token went (a
 /// cleaner, another spyc's `--remove`) can't end the program there: the tab
 /// stays `[detached]`, its screen says why and promises nothing `^a R`
