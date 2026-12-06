@@ -1962,7 +1962,10 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   debounced autosave: one per spyc process, holding every open project's
   columns (column `a`'s directory included), split, pane and tabs, plus the
   writer's pid and start time (#99). A file without a `version` is a version 1
-  session and reads as a manifest with one project.
+  session and reads as a manifest with one project. Every path is written as
+  its text, with U+FFFD for a byte that isn't UTF-8, and a path that isn't
+  UTF-8 also as its exact bytes in `<field>_bytes` beside it, which a reader
+  takes over the text and a 3.0 spyc ignores (#1720): no path fails a save.
 - `mcp-<pid>.sock` — PID-scoped MCP socket.
 - `.spyc-context-<pid>-<project>.json` — the MCP context, one per open
   project (#99): that project's focused column's state and its root,
