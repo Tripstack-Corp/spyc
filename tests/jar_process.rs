@@ -2714,3 +2714,6 @@ mod test_programs;
 
 #[path = "jar_process/programs.rs"]
 mod programs;
+
+#[path = "jar_process/drops.rs"]
+mod drops;
