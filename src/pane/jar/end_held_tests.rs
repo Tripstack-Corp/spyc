@@ -118,7 +118,7 @@ mod checks {
         let socket = place.socket("dddd");
         super::super::tokens::save(&place, &socket, b"t").unwrap();
         let (hellos, stop, jar) = jar_that_drops_each_owner(&socket);
-        let ended = super::super::end_held(&place, &socket, None, None);
+        let ended = super::super::end_held(&place, &socket, None, None, None);
         let asked = hellos.load(SeqCst);
         stop.store(true, SeqCst);
         let _ = std::os::unix::net::UnixStream::connect(&socket);
@@ -148,7 +148,7 @@ mod checks {
         let socket = place.socket("eeee");
         super::super::tokens::save(&place, &socket, b"t").unwrap();
         let jar = jar_that_ends_once_it_welcomes(&socket);
-        let ended = super::super::end_held(&place, &socket, None, None);
+        let ended = super::super::end_held(&place, &socket, None, None, None);
         jar.join().unwrap();
         assert!(
             ended.is_ok(),

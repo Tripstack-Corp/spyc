@@ -402,7 +402,8 @@ impl App {
     /// Respawn `cmd` (an agent) into the tab at `tab_idx`, replacing whatever
     /// is there, with the agent env (`SPYC_MCP_SOCK` + `SPYC_PANE_ID`) injected
     /// so the fresh process can report status — the same env `open_pane_tab_in`
-    /// gives a launched agent. The CALLER kills the prior child first. When
+    /// gives a launched agent. The CALLER kills a prior child on a PTY of
+    /// spyc's first; one in a jar the start ends there (#1792). When
     /// `resume_sid` is `Some`, arms the `/resume <sid>` stdin injection (shared
     /// with session restore) so a Claude conversation is recovered after the
     /// banner settles. Returns whether the spawn succeeded; prunes any orphaned
@@ -744,12 +745,15 @@ impl App {
         let replaced = self.held_jar_of(idx);
         // Kill the outgoing child before its replacement spawns, so two agents
         // never briefly share the cwd; `replace_at` reaps the rest of the tree.
-        if let Some(entry) = self
-            .runtime
-            .project_mut()
-            .pane_tabs
-            .as_mut()
-            .and_then(|tabs| tabs.tabs_mut().get_mut(idx))
+        // A program in a jar is ended there by the start, over the tab's own
+        // connection, once nothing refuses the restart (#1792).
+        if replaced.is_none()
+            && let Some(entry) = self
+                .runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .and_then(|tabs| tabs.tabs_mut().get_mut(idx))
         {
             entry.pane.try_kill();
         }

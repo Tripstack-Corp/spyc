@@ -62,6 +62,10 @@ pub(super) struct Link {
     /// rule closed this connection on it: the tab's fact, which keeps it from
     /// being taken back on spyc's own (SPYC-TRAP `jar-client-rule`).
     pub met: OnceLock<UnknownKind>,
+    /// The tab's restart holds this connection (`take::OwnLink`): the pane
+    /// signals nothing through it, and output the pane is gone for is read
+    /// and dropped, so the program's exit still comes.
+    pub handed: AtomicBool,
 }
 
 impl Link {
@@ -280,6 +284,9 @@ pub(super) fn read_frames(
     let mut heard = Instant::now();
     let mut asked: Option<Instant> = None;
     let mut pings = 0u64;
+    let pane_gone = |sent: Result<(), mpsc::SendError<Vec<u8>>>| {
+        sent.is_err() && !link.handed.load(Ordering::Acquire)
+    };
     loop {
         let now = Instant::now();
         if repaint.ran_out(now) {
@@ -316,7 +323,7 @@ pub(super) fn read_frames(
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .hand(offset, b.len() as u64);
-                if jumped && bytes.send(vec![RESYNC]).is_err() {
+                if jumped && pane_gone(bytes.send(vec![RESYNC])) {
                     break;
                 }
                 if jumped {
@@ -327,10 +334,10 @@ pub(super) fn read_frames(
                 // answers a replayed query and a live one from one chunk.
                 let cut = link.gate.cut_in(offset, end);
                 let (replayed, live) = b.split_at(cut);
-                if !replayed.is_empty() && bytes.send(replayed.to_vec()).is_err() {
+                if !replayed.is_empty() && pane_gone(bytes.send(replayed.to_vec())) {
                     break;
                 }
-                if !live.is_empty() && bytes.send(live.to_vec()).is_err() {
+                if !live.is_empty() && pane_gone(bytes.send(live.to_vec())) {
                     break;
                 }
                 let _ = link.out.send(&Msg::Ack { offset: end });

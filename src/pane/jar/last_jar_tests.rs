@@ -126,7 +126,7 @@ mod checks {
         rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
         let listener = UnixListener::bind(&socket).unwrap();
         listener.set_nonblocking(true).unwrap();
-        let ending = std::thread::spawn(move || end_held(&place, &socket, None, None));
+        let ending = std::thread::spawn(move || end_held(&place, &socket, None, None, None));
         // The restart connects, unless it read the lock free (on Linux) and
         // has nothing to end.
         let mut first = None;
@@ -162,7 +162,7 @@ mod checks {
         let dir = TestDir::new("eu");
         let (place, socket) = place_with_token(dir.path());
         let jar = listening_jar(&socket, |_, _| false);
-        let ended = end_held(&place, &socket, None, None);
+        let ended = end_held(&place, &socket, None, None, None);
         stop_jar(&socket, jar);
         let e = ended.expect_err("a restart whose jar never answered started nothing");
         assert!(
@@ -192,7 +192,7 @@ mod checks {
             counted.fetch_add(1, SeqCst);
             false
         });
-        let ended = end_held(&place, &socket, None, None);
+        let ended = end_held(&place, &socket, None, None, None);
         stop_jar(&socket, jar);
         let e = ended.expect_err("a restart its jar refused started nothing");
         assert!(format!("{e:#}").contains("not this jar's token"), "{e:#}");

@@ -1418,6 +1418,19 @@ setting alike: nothing decides what a build does by its version
   its connection ended takes one for the answer of a jar that runs
   (`state_after_end`). A retry before any welcome isn't covered. Guarded by
   `every_client_meets_an_unknown_critical_kind_through_the_one_rule`.
+<!-- SPYC-TRAP: restart-refuses-before-kill -->
+- **A restart that refuses sends the program nothing** (#1792). `^a R` on a
+  live jarred tab once killed the program over the tab's own connection
+  before `jar::end_held` decided whether to go ahead. A jar that was stopped
+  (its socket and lock file gone, as a logout leaves them) got the kill
+  queued, the restart refused, saying nothing was started, and the jar
+  carried the kill out once it ran again. Now the restart sends no signal of
+  its own: the tab's connection is handed to the start (`jar::OwnLink`), the
+  replaced pane signals nothing through it, and `end_held` kills over it
+  only past every check that can refuse, then sees the exit and the jar go
+  before anything starts. A restart that refuses drops the connection as a
+  crash would, and the jar holds the program. Guarded by
+  `a_restart_that_refuses_sends_its_program_nothing`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

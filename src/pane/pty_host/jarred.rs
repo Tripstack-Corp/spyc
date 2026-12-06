@@ -94,6 +94,22 @@ impl PtyHost {
         }
     }
 
+    /// The program's connection to its jar, for the restart that replaces
+    /// the tab to end the program over once nothing refuses it
+    /// (`jar::OwnLink`); `None` without a jar, or once an exit or a loss came
+    /// over it.
+    pub fn own_link(&self) -> Option<crate::pane::jar::OwnLink> {
+        self.jar.as_ref().and_then(crate::pane::jar::OwnLink::of)
+    }
+
+    /// Whether the tab's restart holds its jar's connection: the restart
+    /// ends the program, if it goes ahead, and nothing here signals it.
+    pub(super) fn handed_to_restart(&self) -> bool {
+        self.jar
+            .as_ref()
+            .is_some_and(crate::pane::jar::Signals::handed_over)
+    }
+
     /// Whether the tab's jar runs on for another spyc, and nothing runs here.
     pub const fn detached(&self) -> bool {
         self.jar_socket.is_some() && self.jar.is_none()

@@ -775,13 +775,12 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     first.write_all(b"still\n").unwrap();
     read_until(&first, "still");
 
-    // As a tab's restart does: the kill over the tab's own connection
-    // (`Pane::try_kill`), then `end_held`, which waits for the jar to go on
-    // its lock (the worker's `Taking::Start` with the jar it replaces), then
-    // the new start. Started at once instead, a jar slow to end under load
-    // was taken for a running one (#1454).
+    // A program ended over the tab's own connection, then `end_held`, which
+    // waits for the jar to go on its lock (the worker's `Taking::Start` with
+    // the jar it replaces), then the new start. Started at once instead, a
+    // jar slow to end under load was taken for a running one (#1454).
     first.child.kill().unwrap();
-    end_held(&place, &place.socket("0123456789abcdef"), None, None)
+    end_held(&place, &place.socket("0123456789abcdef"), None, None, None)
         .expect("the restart sees its last jar go");
     let mut restarted = spawn_in(&place, "exec cat", dir.path()).unwrap();
     assert!(restarted.jarred(), "a restart gets a jar");

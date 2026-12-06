@@ -105,10 +105,12 @@ enum Taking {
         replacing: Option<PathBuf>,
         /// The process of the jar at `replacing`, when known.
         replacing_process: Option<jar::JarProcess>,
+        /// The replaced tab's own connection to the jar at `replacing`.
+        own: Option<jar::OwnLink>,
     },
     /// End the program in the jar at this socket, then start the tab's on a
     /// PTY of spyc's: a restart with jars off.
-    Native(PathBuf, Option<jar::JarProcess>),
+    Native(PathBuf, Option<jar::JarProcess>, Option<jar::OwnLink>),
     /// Take back the jar at this socket, which ended the tab's lease or
     /// couldn't be reached.
     Retake(PathBuf, Option<jar::JarProcess>),
@@ -125,7 +127,22 @@ impl Taking {
             } => replacing
                 .as_deref()
                 .or_else(|| restoring.as_ref()?.jar_socket.as_deref()),
-            Self::Native(socket, _) | Self::Retake(socket, _) => Some(socket),
+            Self::Native(socket, ..) | Self::Retake(socket, _) => Some(socket),
+        }
+    }
+
+    /// The replaced tab's own connection to the jar this start ends first.
+    const fn own(&self) -> Option<&jar::OwnLink> {
+        match self {
+            Self::Start { own, .. } | Self::Native(_, _, own) => own.as_ref(),
+            Self::Retake(..) => None,
+        }
+    }
+
+    /// Hand that connection to this start (`jar::OwnLink::hand_over`).
+    fn hand_over(&mut self) {
+        if let Self::Start { own: Some(own), .. } | Self::Native(_, _, Some(own)) = self {
+            own.hand_over();
         }
     }
 
@@ -136,11 +153,12 @@ impl Taking {
                 restoring,
                 replacing,
                 replacing_process,
+                ..
             } => match replacing {
                 Some(_) => *replacing_process,
                 None => restoring.as_ref()?.jar_process,
             },
-            Self::Native(_, process) | Self::Retake(_, process) => *process,
+            Self::Native(_, process, _) | Self::Retake(_, process) => *process,
         }
     }
 
@@ -190,7 +208,7 @@ impl JarredLaunch {
                 Some(place) => place.clone(),
                 None => jar::Place::for_this_user()?,
             };
-            jar::end_held(&place, old, taking.process(), Some(watch))
+            jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))
         };
         // SPYC-TRAP(jar-off-the-loop): a jar's spec is made only on this
         // worker; with one, the launch waits on the jar.
@@ -208,7 +226,7 @@ impl JarredLaunch {
                         .watched(Some(watch.clone())),
                 )
             }
-            Taking::Native(old, _) => {
+            Taking::Native(old, ..) => {
                 end_replaced(old)?;
                 None
             }
@@ -318,14 +336,21 @@ impl App {
                 let left = jar::detached(&socket, &why, size).or_process(record.process());
                 return Pane::standing_in(left, false, size, wake);
             }
-            (false, Some(socket), Record::Replacing(_, process)) => Taking::Native(socket, process),
-            (true, held, record) => Taking::Start {
-                restoring: record.restoring().cloned().map(Box::new),
-                replacing: held.filter(|_| matches!(record, Record::Replacing(..))),
-                replacing_process: record
-                    .process()
-                    .filter(|_| matches!(record, Record::Replacing(..))),
-            },
+            (false, Some(socket), Record::Replacing(_, process)) => {
+                let own = self.own_link_to(&socket);
+                Taking::Native(socket, process, own)
+            }
+            (true, held, record) => {
+                let replacing = held.filter(|_| matches!(record, Record::Replacing(..)));
+                Taking::Start {
+                    restoring: record.restoring().cloned().map(Box::new),
+                    own: replacing.as_deref().and_then(|s| self.own_link_to(s)),
+                    replacing,
+                    replacing_process: record
+                        .process()
+                        .filter(|_| matches!(record, Record::Replacing(..))),
+                }
+            }
         };
         self.start_jarred_pane(self.state.active, owned, tab, taking, wake)
     }
@@ -423,7 +448,7 @@ impl App {
         project: ProjectId,
         launch: JarredLaunch,
         tab: &str,
-        taking: Taking,
+        mut taking: Taking,
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
         let size = (launch.rows, launch.cols);
@@ -432,6 +457,9 @@ impl App {
         let retake = matches!(taking, Taking::Retake(..));
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
         let stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?;
+        // The replaced tab's connection is the start's from here: its pane,
+        // replaced next, signals nothing through it (#1792).
+        taking.hand_over();
         // A startup tab starts before `run()`: its landing wakes the loop
         // once it runs.
         let results = self
@@ -758,6 +786,20 @@ impl App {
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
         let process = entry.pane.host.jar_facts.process;
         jar::held(entry.pane.jar_socket(), process).map(|s| (s.to_path_buf(), process))
+    }
+
+    /// The connection of the active project's tab whose program runs in the
+    /// jar at `socket`, for the restart that replaces that tab to end the
+    /// program over.
+    fn own_link_to(&self, socket: &Path) -> Option<jar::OwnLink> {
+        self.runtime
+            .project()
+            .pane_tabs
+            .as_ref()?
+            .tabs()
+            .iter()
+            .filter(|entry| entry.pane.jar_socket() == Some(socket))
+            .find_map(|entry| entry.pane.host.own_link())
     }
 
     /// `^a R` on the active tab whose jar may still hold its program, with

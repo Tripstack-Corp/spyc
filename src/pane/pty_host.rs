@@ -589,7 +589,9 @@ impl PtyHost {
         // SPYC-TRAP(jar-signals-through-the-jar): never `pid` for a jarred
         // program; after its exit the pid may be anyone's.
         if let Some(jar) = &self.jar {
-            let _ = jar.send(signal);
+            if !jar.handed_over() {
+                let _ = jar.send(signal);
+            }
             return;
         }
         kill_group(pid, local_signal(signal));
@@ -686,6 +688,10 @@ impl PtyHost {
     /// is stalling the exit. `on_linger` never fires on a fast path
     /// (already-closed, no PID, or a child that exits promptly on SIGTERM).
     pub fn shutdown_reporting(&mut self, grace: std::time::Duration, on_linger: impl FnOnce()) {
+        if self.handed_to_restart() {
+            self.closed = true;
+            return;
+        }
         if self.closed {
             // Reader thread already saw EOF; harvest exit_status if
             // we haven't yet. Non-blocking.

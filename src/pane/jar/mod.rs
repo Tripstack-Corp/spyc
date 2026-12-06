@@ -116,7 +116,9 @@ pub use link::{EXIT_UNKNOWN, Lost, Watch};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use take::{NoToken, OtherSpyc, OwnedElsewhere, end_held, owned_elsewhere_now, took_over_from};
+pub use take::{
+    NoToken, OtherSpyc, OwnLink, OwnedElsewhere, end_held, owned_elsewhere_now, took_over_from,
+};
 pub use tokens::take_notes as take_token_notes;
 pub use upgrade_answer::UpgradeAnswer;
 pub use welcome::Unwelcomed;
@@ -965,6 +967,7 @@ fn connect(
         #[cfg(test)]
         closed_until: Mutex::new(None),
         met: std::sync::OnceLock::new(),
+        handed: std::sync::atomic::AtomicBool::new(false),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {
