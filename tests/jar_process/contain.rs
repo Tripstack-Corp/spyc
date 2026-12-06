@@ -272,6 +272,55 @@ fn a_held_jars_lookup_is_closed_however_long_it_sends_what_isnt_its_question() {
     }
 }
 
+/// Write `bytes` to `s` a byte at a time, `pace` before each, while it
+/// takes them.
+fn trickled(s: &UnixStream, bytes: &[u8], pace: Duration) {
+    for b in bytes {
+        std::thread::sleep(pace);
+        if (&*s).write_all(&[*b]).is_err() {
+            return;
+        }
+    }
+}
+
+/// The refuter on #1788, a question that trickles: a held jar's lookup is
+/// closed unasked once its welcome is 5 s old, though its question comes a
+/// byte at a time, each well inside the wait, and is whole only past it.
+#[test]
+#[ignore = "red until #1788: each read of a trickled frame starts its wait over"]
+fn a_held_jars_lookup_is_closed_though_its_question_trickles() {
+    let h = held_by("error");
+    assert_failed(&h, "held");
+    let raw = raw_lookup(&h.jar.socket);
+    trickled(
+        &raw,
+        &spyc_jar::proto::encode(&Msg::Describe),
+        Duration::from_secs(2),
+    );
+    let answer = spyc_jar::proto::read_msg(&mut &raw);
+    assert!(
+        !matches!(answer, Ok(Some(Msg::Description { .. }))),
+        "a held jar answered a lookup's question whole only past its 5 s"
+    );
+}
+
+/// A held jar's lookup that sends its `hello` a byte at a time, whole only
+/// past the lookup's 5 s, is closed unwelcomed.
+#[test]
+#[ignore = "red until #1788: each read of a trickled frame starts its wait over"]
+fn a_held_jars_lookup_is_closed_though_its_hello_trickles() {
+    let h = held_by("error");
+    assert_failed(&h, "held");
+    let raw = UnixStream::connect(&h.jar.socket).expect("connect");
+    raw.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
+    trickled(&raw, &LOOKUP_HELLO, Duration::from_secs(1));
+    let answer = spyc_jar::proto::read_msg(&mut &raw);
+    assert!(
+        !matches!(answer, Ok(Some(Msg::Welcome { .. }))),
+        "a held jar welcomed a hello whole only past its 5 s"
+    );
+}
+
 /// A held jar has nothing left to keep once its program ends: it goes, and
 /// takes its socket with it.
 #[test]
