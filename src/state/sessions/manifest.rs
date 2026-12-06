@@ -71,6 +71,10 @@ pub struct Manifest {
     pub pid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_started: Option<u64>,
+    /// That spyc's exact start (#1708), which decides over the seconds where
+    /// both it and the read now have one.
+    #[serde(flatten)]
+    pub process_exact: ProcessExact,
     /// The project the user was in. An id names a project within this file
     /// only: the project a restore opens keeps the id it was given at launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,10 +160,63 @@ impl SavedProject {
     }
 }
 
+/// The exact start (#1708) of the spyc a manifest saves, flat beside
+/// `process_started` as `process_boot_id`, `process_start_ticks` and
+/// `process_start_us`: 3.0 ignores them, and a file of 3.0's lacks them.
+/// Each is read leniently (`proc_group::exact::lenient`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessExact {
+    #[serde(
+        rename = "process_boot_id",
+        default,
+        deserialize_with = "crate::proc_group::exact::lenient::boot_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub boot_id: Option<uuid::Uuid>,
+    #[serde(
+        rename = "process_start_ticks",
+        default,
+        deserialize_with = "crate::proc_group::exact::lenient::count",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub start_ticks: Option<u64>,
+    #[serde(
+        rename = "process_start_us",
+        default,
+        deserialize_with = "crate::proc_group::exact::lenient::count",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub start_us: Option<u64>,
+}
+
+impl From<crate::proc_group::Exact> for ProcessExact {
+    fn from(exact: crate::proc_group::Exact) -> Self {
+        Self {
+            boot_id: exact.boot_id,
+            start_ticks: exact.start_ticks,
+            start_us: exact.start_us,
+        }
+    }
+}
+
+impl From<ProcessExact> for crate::proc_group::Exact {
+    fn from(exact: ProcessExact) -> Self {
+        Self {
+            boot_id: exact.boot_id,
+            start_ticks: exact.start_ticks,
+            start_us: exact.start_us,
+        }
+    }
+}
+
 /// Whether the spyc that saved a session as `pid`, started at `started`, is
 /// still running and isn't this one: [`Manifest::running`], and the prune's
 /// test of a file it may not be able to read whole.
-pub fn another_spyc_runs(pid: Option<u32>, started: Option<u64>) -> bool {
+pub fn another_spyc_runs(
+    pid: Option<u32>,
+    started: Option<u64>,
+    exact: crate::proc_group::Exact,
+) -> bool {
     let Some(pid) = pid else {
         return false;
     };
@@ -168,18 +225,24 @@ pub fn another_spyc_runs(pid: Option<u32>, started: Option<u64>) -> bool {
     // to say otherwise.
     pid != std::process::id()
         && matches!(
-            judged(pid, started),
+            judged(pid, started, exact),
             crate::proc_group::Saved::Ours | crate::proc_group::Saved::Unconfirmed
         )
 }
 
 /// What became of the spyc a manifest saves as `pid`, started at `started`
-/// or saved without its start: one that couldn't read it (#1697) is held,
-/// never taken for gone while a process of this user's has its pid.
-fn judged(pid: u32, started: Option<u64>) -> crate::proc_group::Saved {
+/// or saved without its seconds, and with its exact start where saved
+/// (#1708): one that couldn't read its seconds (#1697) is held, never taken
+/// for gone while a process of this user's has its pid, unless its exact
+/// start says otherwise.
+fn judged(
+    pid: u32,
+    started: Option<u64>,
+    exact: crate::proc_group::Exact,
+) -> crate::proc_group::Saved {
     started.map_or_else(
-        || crate::proc_group::saved_without_start(pid),
-        |started| crate::proc_group::saved(pid, started),
+        || crate::proc_group::saved_without_start(pid, exact),
+        |started| crate::proc_group::saved_exactly(pid, started, exact),
     )
 }
 
@@ -222,7 +285,7 @@ impl Manifest {
         if pid == std::process::id() {
             return false;
         }
-        let saved = judged(pid, self.process_started);
+        let saved = judged(pid, self.process_started, self.process_exact.into());
         let lock = match saved {
             Saved::NotOurs | Saved::Unconfirmed => {
                 crate::pane::jar::session::lock_named(sessions, &self.name, own)
@@ -256,6 +319,7 @@ impl Manifest {
             name: v1.name,
             pid: None,
             process_started: None,
+            process_exact: ProcessExact::default(),
             active_project: Some(project.id),
             projects: vec![project],
             scope_claims: v1.scope_claims,
@@ -300,6 +364,7 @@ impl Manifest {
             name: name.into(),
             pid: None,
             process_started: None,
+            process_exact: ProcessExact::default(),
             active_project: Some(project.id),
             projects: vec![project],
             scope_claims: Vec::new(),
@@ -751,6 +816,30 @@ mod tests {
         m.pid = Some(std::process::id());
         m.process_started = crate::proc_group::own_start_secs();
         assert!(!m.running(), "this spyc's own file");
+    }
+
+    /// #1708: a manifest whose pid a later process took within the same
+    /// second isn't running, by its exact start, though seconds and slack
+    /// read it as the spyc; with the spyc's own exact start, it is.
+    #[test]
+    fn a_manifest_whose_pid_has_another_exact_start_isnt_running() {
+        let parent = std::os::unix::process::parent_id();
+        let started = crate::proc_group::started_epoch_secs(parent).expect("the parent runs");
+        let with = |bump| {
+            let mut json = serde_json::to_value(parse_manifest(v1()).unwrap()).unwrap();
+            let fields = json.as_object_mut().unwrap();
+            fields.insert("pid".into(), parent.into());
+            fields.insert("process_started".into(), started.into());
+            for (k, v) in crate::proc_group::exact_tests::exact_fields(parent, bump) {
+                fields.insert(format!("process_{k}"), v);
+            }
+            parse_manifest(json).unwrap()
+        };
+        assert!(with(0).running(), "the spyc itself");
+        assert!(
+            !with(1).running(),
+            "a later process within the slack read as the manifest's spyc"
+        );
     }
 
     /// #1352: a readable start time is decided by the slack; a live

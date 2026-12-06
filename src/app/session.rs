@@ -369,6 +369,7 @@ impl App {
             name: self.state.session_name.clone().unwrap_or_default(),
             pid: Some(std::process::id()),
             process_started: crate::proc_group::own_start_secs(),
+            process_exact: crate::proc_group::own_exact().into(),
             active_project: Some(users),
             projects,
             scope_claims: self.state.scope_registry.clone(),
