@@ -1206,6 +1206,14 @@ fn an_upgrade_keeps_the_program_its_pty_and_every_connection() {
     assert!(!s.frames.is_empty(), "the resize is in the log");
 }
 
+/// The new binary an upgrade-refusal test hands the jar, which should mark
+/// `mark` as it refuses, so the refusal is known to be its own:
+/// `/usr/bin/false`, a system binary, which marks nothing.
+fn refusing_jar(dir: &std::path::Path, mark: &std::path::Path) -> std::path::PathBuf {
+    let _ = (dir, mark);
+    std::path::PathBuf::from("/usr/bin/false")
+}
+
 #[test]
 fn an_upgrade_the_new_binary_refuses_leaves_the_old_jar_running() {
     let mut jar = Jar::start(&[], &counter());
@@ -1214,7 +1222,10 @@ fn an_upgrade_the_new_binary_refuses_leaves_the_old_jar_running() {
     let mut seen = read_while_it_comes(&mut owner, true, |s| {
         counts(s).last().is_some_and(|n| *n >= 10)
     });
-    for binary in ["/usr/bin/false", "/nonexistent/spyc-jar"] {
+    // The refusal must be the new binary's own: one that ran, and said no.
+    let refused = jar.dir.path().join("refused");
+    let refusing = refusing_jar(jar.dir.path(), &refused);
+    for binary in [refusing.to_str().expect("a path"), "/nonexistent/spyc-jar"] {
         owner
             .send(&Msg::Upgrade {
                 binary: binary.into(),
@@ -1248,6 +1259,10 @@ fn an_upgrade_the_new_binary_refuses_leaves_the_old_jar_running() {
     );
     more.text.splice(0..0, seen.text.clone());
     assert_unbroken(&more);
+    assert!(
+        refused.exists(),
+        "the refusing binary never ran: the refusal wasn't its own"
+    );
 }
 
 #[test]
@@ -2001,12 +2016,19 @@ fn a_failed_exec_leaves_a_jar_that_survives_the_next_refusal() {
         ),
         "{m:?}"
     );
+    // The refusal must be the new binary's own: one that ran, and said no.
+    let refused = jar.dir.path().join("refused");
+    let refusing = refusing_jar(jar.dir.path(), &refused);
     owner
         .send(&Msg::Upgrade {
-            binary: "/usr/bin/false".into(),
+            binary: refusing.display().to_string(),
         })
         .unwrap();
     let m = upgrade_answer_pinging(&mut owner, |m| matches!(m, Msg::Refused { .. }));
+    assert!(
+        refused.exists(),
+        "the refusing binary never ran: the refusal wasn't its own"
+    );
     assert!(
         matches!(
             m,
