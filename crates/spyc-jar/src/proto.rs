@@ -281,7 +281,9 @@ impl std::error::Error for ReadError {}
 pub const RESERVED_KINDS: &[u8] = &[14];
 
 // Kinds. Client to jar below 64, jar to client from 64; 240 to 254 are never
-// given to a released kind, so tests and the jar built to differ use them.
+// given to a released kind. A test of a released binary standing in for a
+// later kind uses an unassigned number from that kind's range; a test of this
+// build uses 240 to 254, as the jar built to differ does.
 const HELLO: u8 = 1;
 const INPUT: u8 = 2;
 const RESIZE: u8 = 3;
