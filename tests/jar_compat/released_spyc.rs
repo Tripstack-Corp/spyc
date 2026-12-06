@@ -1045,11 +1045,9 @@ fn debug_logs(dirs: &Dirs) -> Vec<PathBuf> {
             let path = entry.path();
             if path.is_dir() {
                 dirs_left.push(path);
-            } else if path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("spyc-debug-") && n.ends_with(".log"))
-            {
+            } else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with("spyc-debug-") && Path::new(n).extension().is_some_and(|x| x == "log")
+            }) {
                 found.push(path);
             }
         }

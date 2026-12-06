@@ -285,7 +285,7 @@ impl Raw {
     }
 
     /// Whether the connection has ended, without waiting.
-    fn has_ended(&mut self) -> bool {
+    fn has_ended(&self) -> bool {
         while let Ok(h) = self.rx.try_recv() {
             if let Heard::Ended(_) = h {
                 return true;
