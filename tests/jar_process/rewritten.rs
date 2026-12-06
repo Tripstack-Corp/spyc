@@ -79,6 +79,18 @@ fn upgrade_after_its_file_is_replaced(how: Replaced) {
         Replaced::InPlace => assert_eq!(now, inode, "the file is rewritten in place"),
         Replaced::Renamed => assert_ne!(now, inode, "a new file is at the path"),
     }
+    // The image the jar runs from is a file of its own: a copy that shared
+    // the named file's inode (a hard link) would hold the new bytes now, as
+    // would a link to the path. Checked before the next upgrade, so that
+    // such a copy fails here and not on a refusal macOS may give that one.
+    let first_image = dir
+        .join(spyc_jar::store::COPIES)
+        .join(&first)
+        .join(spyc_jar::store::ENTRY_FILE);
+    assert!(
+        std::fs::read(&first_image).expect("read the jar's first image") == was,
+        "{how:?}: the image the jar runs from keeps its own bytes"
+    );
     // What the named file itself comes to when started now, for the record:
     // the upgrade below never starts it.
     let direct = ran(&named);
