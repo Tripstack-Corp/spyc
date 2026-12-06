@@ -257,3 +257,186 @@ fn the_last_frames_of_an_owner_that_closes_are_acted_on() {
 fn the_last_frames_of_an_owner_that_closes_with_output_unread_are_acted_on() {
     an_owners_last_frames_are_acted_on(End::ClosedUnread);
 }
+/// The answers an owner leaves unread past its outbox's cap.
+fn questions_past_the_outbox() -> Vec<u8> {
+    let big = Snapshot {
+        format: SNAPSHOT_VT,
+        offset: 0,
+        rows: 24,
+        cols: 80,
+        blob: vec![b'x'; 4 << 20],
+    };
+    let mut frames = spyc_jar::proto::encode(&Msg::StoreSnapshot(big));
+    for _ in 0..10 {
+        frames.extend(spyc_jar::proto::encode(&Msg::FetchSnapshot));
+    }
+    frames
+}
+
+/// Read `s` to the end of what the jar sends it. Its read timeout is the
+/// hang guard.
+fn read_to_the_end(s: &mut UnixStream) {
+    loop {
+        match spyc_jar::proto::read_msg(s) {
+            Ok(_) => {}
+            Err(spyc_jar::proto::ReadError::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                panic!("hang guard, not a verdict: the jar's side didn't end in {SETTLE_GUARD:?}")
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+/// The owner's ruling of 2026-12-06 on a full outbox (#1827): the jar stops
+/// writing to an owner whose outbox fills, as to one it can't write to, and
+/// that ends neither the lease nor the reading of what the owner sends. The
+/// owner asks for more answers than its outbox holds and reads none until
+/// the jar has read a pair behind its questions, unread when the jar stops
+/// (on macOS a close of the reading half discards it). The owner reads to
+/// the end of the jar's side, then sends another pair: it is kept, and the
+/// lease stays until the owner closes.
+#[test]
+fn an_owner_whose_outbox_fills_keeps_its_connection() {
+    let jar = Jar::start(&["--deadline-ms", "60000"], &["/bin/cat"]);
+    let mut owner = raw_owner(&jar.socket);
+    let mut frames = questions_past_the_outbox();
+    frames.extend(spyc_jar::proto::encode(&Msg::SetInfo {
+        key: "before".into(),
+        value: "kept".into(),
+    }));
+    owner.write_all(&frames).expect("the owner's questions");
+    // Nothing read until the jar has read every question: their answers
+    // pass the outbox's cap while the jar's first write waits on the owner.
+    eventually("the pair behind the questions to be kept", || {
+        described(&jar, "before") == "kept"
+    });
+    read_to_the_end(&mut owner);
+    let after = spyc_jar::proto::write_msg(
+        &mut owner,
+        &Msg::SetInfo {
+            key: "after".into(),
+            value: "kept".into(),
+        },
+    );
+    assert!(
+        after.is_ok(),
+        "the jar stopped reading an owner whose outbox filled: {after:?}"
+    );
+    eventually(
+        "the pair sent after the jar stopped writing to be kept",
+        || described(&jar, "after") == "kept",
+    );
+    assert_eq!(
+        described(&jar, "owner"),
+        "connected",
+        "an owner whose outbox filled keeps its lease"
+    );
+    drop(owner);
+    eventually("the lease to go once the owner closes", || {
+        described(&jar, "owner").starts_with("none")
+    });
+}
+
+/// An owner that takes nothing more (it shuts its reading side) stops the
+/// jar's writes to it, and nothing more (R21): whole frames it sent that the
+/// jar hadn't read when a write failed are acted on, and so are frames it
+/// sends after, its lease kept until it closes. Its first frame, a line,
+/// holds the jar's reader (`owner-acts`), with a snapshot and a pair behind
+/// it unread; the owner shuts its reading side and the program prints, so
+/// the jar's next write to it fails (`writer-stops`). Linux only: macOS
+/// isn't known to fail a write to a client that shut only its reading side.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_owner_that_takes_nothing_more_keeps_its_connection() {
+    let files = socket_dir();
+    let (said, out) = (files.path().join("say"), files.path().join("out"));
+    let made = Command::new("mkfifo").arg(&said).status().expect("mkfifo");
+    assert!(made.success(), "mkfifo say");
+    // The program prints each line the test says, and writes its input to
+    // a file.
+    let program = format!(
+        "stty raw -echo; exec 3<>'{}'; (while IFS= read -r l <&3; do echo \"$l\"; done) & \
+         echo READY; exec cat > '{}'",
+        said.display(),
+        out.display()
+    );
+    let pause = Pause::new(&["owner-acts", "writer-stops"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &sh(&program));
+    let mut owner = raw_owner(&jar.socket);
+    let mut seen = Vec::new();
+    assert!(
+        output_until(&mut owner, &mut seen, "READY"),
+        "the program started"
+    );
+    let (line, snap, (key, value)) = last_frames();
+    spyc_jar::proto::write_msg(&mut owner, &Msg::Input { bytes: line }).expect("a line");
+    let reader = pause.reached("owner-acts");
+    for msg in [
+        Msg::StoreSnapshot(snap.clone()),
+        Msg::SetInfo {
+            key: key.clone(),
+            value: value.clone(),
+        },
+    ] {
+        spyc_jar::proto::write_msg(&mut owner, &msg).expect("a frame the jar hasn't read");
+    }
+    owner
+        .shutdown(std::net::Shutdown::Read)
+        .expect("shut the reading side");
+    let mut fifo = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&said)
+        .expect("the program's FIFO");
+    fifo.write_all(b"ONE\n").expect("say a line");
+    drop(pause.reached("writer-stops"));
+    drop(reader);
+    // The reader acts on the owner's frames in order: once the pair, sent
+    // last, is kept, the snapshot before it has been acted on. A lease gone
+    // instead ends the wait too, for the checks below to name.
+    eventually("the frames the jar hadn't read to be acted on", || {
+        described(&jar, &key) == value || described(&jar, "owner").starts_with("none")
+    });
+    let mut next = jar.connect(Role::Reader);
+    next.send(&Msg::FetchSnapshot).expect("fetch");
+    assert_eq!(
+        next_msg(&mut next).expect("the snapshot"),
+        Some(Msg::Snapshot(Some(snap))),
+        "the snapshot the jar hadn't read when its write failed is stored"
+    );
+    assert_eq!(
+        described(&jar, &key),
+        value,
+        "the pair the jar hadn't read when its write failed is kept"
+    );
+    let after = spyc_jar::proto::write_msg(
+        &mut owner,
+        &Msg::SetInfo {
+            key: "after".into(),
+            value: "kept".into(),
+        },
+    );
+    assert!(
+        after.is_ok(),
+        "the jar ended the connection of an owner that only stopped reading: {after:?}"
+    );
+    eventually("the pair sent after the failed write to be kept", || {
+        described(&jar, "after") == "kept"
+    });
+    eventually("the owner's line to reach the program", || {
+        std::fs::read_to_string(&out).is_ok_and(|s| s.contains("LAST"))
+    });
+    assert_eq!(
+        described(&jar, "owner"),
+        "connected",
+        "an owner that only stopped reading keeps its lease"
+    );
+    drop(owner);
+    eventually("the lease to go once the owner closes", || {
+        described(&jar, "owner").starts_with("none")
+    });
+}
