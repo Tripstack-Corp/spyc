@@ -112,6 +112,52 @@ fn an_owner_sending_kinds_the_jar_doesnt_know_keeps_its_lease() {
     }
 }
 
+/// #1789's frame keeps an owner's lease alone: a lookup sent frames that
+/// aren't its question, of a kind the jar doesn't know, ancillary or
+/// critical, or one a lookup may not send, is still closed unasked at its
+/// deadline (`JAR_PROTOCOL.md`: a lookup's one question, "closed unasked
+/// after 5 seconds").
+#[test]
+#[ignore = "red until #1789: any whole frame keeps a lookup open too"]
+fn a_lookup_sent_what_isnt_its_question_is_closed_at_its_deadline() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let frames = [
+        unknown_frame(false),
+        unknown_frame(true),
+        spyc_jar::proto::encode(&Msg::Ack { offset: 0 }),
+    ];
+    for frame in &frames {
+        let mut lookup = jar.connect(Role::Lookup);
+        let mut patience = Patience::new("the jar to close a lookup that never asks");
+        while lookup.send_raw(frame).is_ok() && lookup.recv(Duration::from_secs(1)).is_ok() {
+            patience.tick(|| format!("the lookup sent {frame:?} is still open"));
+        }
+    }
+}
+
+/// A lookup's question is whole within 5 s of its welcome: one begun inside
+/// them and trickled past them is not answered. Begun 3 s on, a byte every
+/// 600 ms, it is whole about 6 s on, where a frame's own 5 s from its start
+/// would run to 8.
+#[test]
+#[ignore = "red until #1789: a lookup's question begun in time has a frame's 5 s more"]
+fn a_lookup_whose_question_trickles_past_its_deadline_is_closed() {
+    let jar = Jar::start(&[], &["/bin/cat"]);
+    let raw = raw_lookup(&jar.socket);
+    std::thread::sleep(Duration::from_secs(3));
+    for b in proto::encode(&Msg::Describe) {
+        if (&raw).write_all(&[b]).is_err() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(600));
+    }
+    let answer = proto::read_msg(&mut &raw);
+    assert!(
+        !matches!(answer, Ok(Some(Msg::Description { .. }))),
+        "a lookup's question whole only past its 5 s was answered"
+    );
+}
+
 /// An owner paused partway through a frame (a large paste or snapshot, its
 /// spyc stopped or starved) is waited for as long as its liveness deadline,
 /// not cut sooner by the frame deadline that bounds a tokenless trickle.
