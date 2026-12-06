@@ -1893,6 +1893,15 @@ back in front) keys go the legacy way and the flags stay for the owner's
 return; once no process is left in the owner's group, the flags are popped.
 `pane::kitty_route` is that decision, pure and tested.
 
+A tab taken back from its jar learns the owner from the jar's description,
+asked on a thread of its own so a jar parked in an upgrade never holds the
+tab's return. Until the answer lands, `pane::send` holds what the program is
+sent, keys, pastes and mouse reports in the order they came, and the loop goes
+on drawing; the asking thread wakes the loop when it is done, and the pane
+then sends what it held, each key encoded by the owner named. No answer within
+the jar's describe bound falls back to the group in front, and the event log
+says so. A replay that ends with the flags off drops the question.
+
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
 `settle_key_event_types` adds repeats and releases to that entry
