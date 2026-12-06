@@ -149,10 +149,23 @@ pub fn end_held(
     };
     ending.say("Ending its program in its jar first…");
     match end_in(place, own, &mut ending) {
-        // A kill went: whatever stopped the restart since, the tab mustn't
-        // say its program still runs.
+        // A kill went, and a whole frame written is acted on: whatever
+        // stopped the restart since, all the tab says is that the program
+        // was told to end and its end wasn't seen. The cause goes, since a
+        // flash shows the whole chain (client site C). A kind the jar sent
+        // that this spyc doesn't know is still named, as the client rule has
+        // it (SPYC-TRAP `jar-client-rule`).
         Err(e) if ending.killed && e.downcast_ref::<ToldToEnd>().is_none() => {
-            Err(e.context(ToldToEnd(socket.to_path_buf())))
+            crate::spyc_debug!("restart at {} after its kill: {e:#}", socket.display());
+            let told = anyhow::Error::from(ToldToEnd(socket.to_path_buf()));
+            Err(match spyc_jar::client::met_in(&e) {
+                Some(met) => told.context(format!(
+                    "this tab's jar sent a message this spyc doesn't know (kind {}), so the \
+                     restart let go of it",
+                    met.kind
+                )),
+                None => told,
+            })
         }
         ended => ended,
     }
