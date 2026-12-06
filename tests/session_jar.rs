@@ -18,6 +18,8 @@ use spyc_jar::proto::{Msg, Role};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
@@ -251,12 +253,8 @@ impl Jar {
 
 impl Drop for Jar {
     fn drop(&mut self) {
-        let pid = |key| self.described(key).and_then(|p| p.parse().ok());
-        if let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw) {
-            let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
-        }
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        let program = self.described("program_pid").and_then(|p| p.parse().ok());
+        test_jars::end_jar(&mut self.process, program);
     }
 }
 

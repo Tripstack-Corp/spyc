@@ -20,6 +20,8 @@ use spyc_jar::proto::{self, Msg, Role, reason};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
@@ -35,8 +37,7 @@ struct Jar {
 
 impl Drop for Jar {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        test_jars::end_jar(&mut self.process, None);
     }
 }
 

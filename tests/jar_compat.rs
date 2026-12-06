@@ -32,6 +32,8 @@ use spyc_jar::proto::{self, JarSignal, Msg, Role, SNAPSHOT_VT, Snapshot};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
@@ -455,13 +457,7 @@ impl Drop for OldJar {
                 std::fs::read_to_string(self.stderr.path()).unwrap_or_else(|e| format!("({e})"))
             );
         }
-        if let Some(pid) = self.program.and_then(|p| i32::try_from(p).ok())
-            && let Some(pid) = rustix::process::Pid::from_raw(pid)
-        {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        test_jars::end_jar(&mut self.process, self.program);
     }
 }
 
