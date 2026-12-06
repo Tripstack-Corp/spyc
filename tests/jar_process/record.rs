@@ -56,7 +56,7 @@ fn a_jar_whose_thread_panics_ends_and_says_why() {
 /// leaves no log behind: there is nothing to say.
 #[test]
 fn a_jar_that_ends_well_leaves_no_log() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::exits(0)));
+    let mut jar = Jar::start(&[], &sh("exit 0"));
     let log = PathBuf::from(described(&jar, "record"));
     assert!(
         log.is_absolute(),

@@ -139,7 +139,7 @@ fn sentinel(owner: &mut Client, screen: &mut Screen, line: &str) {
 /// receives only what the owner typed, and the token still opens the jar.
 #[test]
 fn no_sequence_lets_a_reader_type() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::raw_cat()));
+    let mut jar = Jar::start(&[], &sh("stty raw -echo; exec cat"));
     let owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let binary = next_binary(jar.dir.path()).display().to_string();
@@ -310,7 +310,10 @@ fn any_ask() -> impl Strategy<Value = Ask> {
 #[test]
 fn no_sequence_answers_a_replayed_query() {
     const QUERIES: &[u8] = b"\x1b[c\x1b[6n\x1b]11;?\x07";
-    let mut jar = Jar::start(&[], &sh(&test_programs::raw_queries_then_cats()));
+    let mut jar = Jar::start(
+        &[],
+        &sh("stty raw -echo; printf '\\033[c\\033[6n\\033]11;?\\007'; exec cat"),
+    );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     // Once the queries are out, the terminal no longer echoes: what

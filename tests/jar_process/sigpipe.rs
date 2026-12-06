@@ -69,7 +69,7 @@ fn script(jar: &Jar, name: &str, arm: &str) -> PathBuf {
 /// `SO_NOSIGPIPE` that keeps the jar alive (SPYC-TRAP `jar-no-sigpipe`).
 #[test]
 fn a_validator_gone_mid_blob_does_not_end_a_jar_whose_exec_failed() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::prints_then_cats(2_000_000)));
+    let mut jar = Jar::start(&[], &sh("head -c 2000000 /dev/zero | tr '\\0' a; cat"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     read_until(&mut owner, true, |s| s.text.len() >= 2_000_000);
@@ -112,7 +112,7 @@ fn the_tracer_takes_a_thread_it_already_traces() {
     let jar = Jar::start_env(
         &[("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("600000"))],
         &[],
-        &sh(&test_programs::cat()),
+        &sh("cat"),
     );
     // Traced once it answers: a jar answers only from its accept loop, which
     // runs once every thread of its has started (#1491).
@@ -141,7 +141,7 @@ fn the_tracer_takes_a_thread_it_already_traces() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_holder_gone_before_its_handshake_does_not_end_a_jar_whose_exec_failed() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
+    let mut jar = Jar::start(&[], &sh("cat"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     fail_an_exec(&jar, &mut owner);
