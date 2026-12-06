@@ -264,7 +264,6 @@ fn a_held_jars_lookup_keeps_the_frame_rule() {
 /// welcome is 5 s old, as `JAR_PROTOCOL.md` says, however many frames it
 /// is sent that aren't its question.
 #[test]
-#[ignore = "red until a held jar's lookup has one deadline for its question"]
 fn a_held_jars_lookup_is_closed_however_long_it_sends_what_isnt_its_question() {
     let mut h = held_by("error");
     assert_failed(&h, "held");

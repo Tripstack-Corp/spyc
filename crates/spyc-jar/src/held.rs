@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::proto::{self, Msg, Role, reason};
 
@@ -64,7 +64,8 @@ struct Acceptor {
     thread: Option<thread::JoinHandle<()>>,
 }
 
-/// How long a connection's write, and a lookup's question, may take.
+/// How long a connection's write may take, and a lookup's question from its
+/// welcome.
 const WAIT: Duration = Duration::from_secs(5);
 /// How long the program has to go after `SIGHUP` before `SIGKILL`.
 const HANGUP_GRACE: Duration = Duration::from_secs(2);
@@ -390,8 +391,14 @@ fn lookup(held: &Held, sock: &UnixStream) {
         return;
     }
     // The frame rule, as `carried` keeps it: an unknown kind is skipped if
-    // ancillary and answered if critical, and the question is still to come.
+    // ancillary and answered if critical, and the question is still to come,
+    // within one deadline however many frames come first.
+    let until = Instant::now() + WAIT;
     let reply = loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || sock.set_read_timeout(Some(left)).is_err() {
+            return;
+        }
         match proto::read_msg(&mut s) {
             Ok(Some(Msg::Ping { n })) => break Msg::Pong { n },
             Ok(Some(Msg::Describe)) => {
