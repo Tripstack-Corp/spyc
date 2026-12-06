@@ -1465,13 +1465,31 @@ setting alike: nothing decides what a build does by its version
   lock: its reader lets the lease go as it sees the end. The other is an
   ack of the exit (#1602): the connection's writer can let the lease go on
   a failed write to a client that acked and closed before its reader reads
-  the ack, so the owner's connection the exit was sent to
+  the ack, or on a write that lands after the client shut its side, so the
+  owner's connection the exit was sent to
   (`State::exit_sent_to`, recorded under the state's lock before any
   failed write) acks it while no other owner has taken the lease, decided
   under one look at the lock. A debug build's
   pause point `owner-closed` holds the reader just after the end, for
   `a_successor_is_welcomed_once_the_released_owners_connection_ends` and
   `a_detached_owner_is_gone_once_its_connection_ends`.
+<!-- SPYC-TRAP: owner-shut-has-let-go -->
+- **An owner that shuts its side has let go** (#1602). The jar's writer
+  let an owner's lease go only when a write to its connection failed. On
+  macOS a write fails only once the client's socket is gone everywhere: a
+  copy of it living on in another process (one a process spawned between
+  `socket()` and its close-on-exec took) takes the write, even after the
+  client shut both its sides. On Linux a write after the client shut both
+  sides fails though a copy lives, but one after it shut only its sending
+  lands. The lease then waited on the reader
+  reaching the end, which a reader held at a pause point, or behind frames
+  not yet read, never did. After each write the writer looks at the socket
+  once, no clock deciding (`conn::shut_its_side`: `POLLRDHUP` on Linux,
+  `POLLHUP` on macOS), and a client that has shut its side loses the lease
+  through the one `conn::release` its reader's end calls too; releasing
+  twice is harmless. Only a connection the jar accepted has a writer: the
+  half-close in `validation.rs` is the jar's own socketpair to an upgrade's
+  validator, which holds no lease.
 <!-- SPYC-TRAP: jar-start-told-never-concluded -->
 - **A program slow to start is reported, never taken for failed** (issue
   #1473). The jar starts its program through its own helper,
