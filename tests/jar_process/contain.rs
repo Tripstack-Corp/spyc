@@ -260,6 +260,23 @@ fn a_held_jars_lookup_keeps_the_frame_rule() {
     recv_matching(&mut refused, |m| matches!(m, Msg::Description { .. }));
 }
 
+/// The refuter on #1788: a held jar's lookup is closed unasked once its
+/// welcome is 5 s old, as `JAR_PROTOCOL.md` says, however many frames it
+/// is sent that aren't its question.
+#[test]
+#[ignore = "red until a held jar's lookup has one deadline for its question"]
+fn a_held_jars_lookup_is_closed_however_long_it_sends_what_isnt_its_question() {
+    let mut h = held_by("error");
+    assert_failed(&h, "held");
+    let mut lookup = h.jar.connect(Role::Lookup);
+    let mut patience = Patience::new("the held jar to close a lookup that never asks");
+    while lookup.send_raw(&unknown_frame(false)).is_ok()
+        && lookup.recv(Duration::from_millis(500)).is_ok()
+    {
+        patience.tick(|| "the lookup is still open".into());
+    }
+}
+
 /// A held jar has nothing left to keep once its program ends: it goes, and
 /// takes its socket with it.
 #[test]
