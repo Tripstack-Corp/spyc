@@ -729,6 +729,9 @@ mod pid_guard;
 mod test_program_guard;
 
 #[cfg(test)]
+mod lifeline_guard;
+
+#[cfg(test)]
 mod size_guard;
 
 #[cfg(test)]
