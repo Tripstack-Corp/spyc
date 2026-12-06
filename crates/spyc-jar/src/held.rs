@@ -389,16 +389,30 @@ fn lookup(held: &Held, sock: &UnixStream) {
     if !welcomed {
         return;
     }
-    let reply = match proto::read_msg(&mut s) {
-        Ok(Some(Msg::Ping { n })) => Msg::Pong { n },
-        Ok(Some(Msg::Describe)) => Msg::Description {
-            fields: describe(held),
-        },
-        Ok(Some(_)) => Msg::Refused {
-            reason: reason::ROLE_NOT_PERMITTED,
-            why: "a lookup asks only what the jar is".into(),
-        },
-        _ => return,
+    // The frame rule, as `carried` keeps it: an unknown kind is skipped if
+    // ancillary and answered if critical, and the question is still to come.
+    let reply = loop {
+        match proto::read_msg(&mut s) {
+            Ok(Some(Msg::Ping { n })) => break Msg::Pong { n },
+            Ok(Some(Msg::Describe)) => {
+                break Msg::Description {
+                    fields: describe(held),
+                };
+            }
+            Ok(Some(_)) => {
+                break Msg::Refused {
+                    reason: reason::ROLE_NOT_PERMITTED,
+                    why: "a lookup asks only what the jar is".into(),
+                };
+            }
+            Ok(None) => {}
+            Err(proto::ReadError::UnknownCritical(kind)) => {
+                if !answer(&Msg::Unsupported { kind }) {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
     };
     answer(&reply);
 }

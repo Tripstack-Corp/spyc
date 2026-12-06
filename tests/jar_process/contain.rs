@@ -241,7 +241,6 @@ fn a_held_jar_describes_its_program() {
 /// skipped if ancillary and answered `unsupported` if critical, and the
 /// question is answered after either.
 #[test]
-#[ignore = "red until #1788: a held jar's lookup closes on a kind it doesn't know"]
 fn a_held_jars_lookup_keeps_the_frame_rule() {
     let mut h = held_by("error");
     assert_failed(&h, "held");
