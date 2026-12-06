@@ -22,10 +22,15 @@ mod checks {
     const POLL: Duration = Duration::from_millis(10);
 
     /// More looks than a start makes at its last jar in 2 s, one each
-    /// [`ENDING_POLL`] at most: a jar still there after this many, or silent
-    /// through this many, was waited for past any 2 s cut-off, with no clock
-    /// read here.
+    /// [`ENDING_POLL`] at most: a jar still there after this many was waited
+    /// for past any 2 s cut-off, with no clock read here.
     const LOOKS_PAST_TWO_SECONDS: usize = (2000 / ENDING_POLL.as_millis()) as usize + 2;
+
+    /// Just past 2 s: a jar silent this long, timed by a sleep from its first
+    /// lookup, was waited for past any 2 s cut-off. A count of lookups would
+    /// take as long as the code's rounds, which are slow on some machines
+    /// (#1823).
+    const SILENT_PAST_TWO_SECONDS: Duration = Duration::from_millis(2100);
 
     /// A place for a tab's jar in `dir`, with this spyc's token for its socket.
     fn place_with_token(dir: &Path) -> (Place, PathBuf) {
@@ -206,29 +211,39 @@ mod checks {
         looks_after: AtomicUsize,
     }
 
-    /// A [`listening_jar`] that closes its first `silent` lookups unanswered,
-    /// then describes itself to each, with `exit` when its program has
-    /// `ended`; once it has, it goes after `gone_after` more looks (never,
-    /// for `None`).
+    /// A [`listening_jar`] that closes each lookup unanswered for `silent`
+    /// from its first, then describes itself to each, with `exit` when its
+    /// program has `ended`; once it has, it goes after `gone_after` more
+    /// looks (never, for `None`).
     fn describing_jar(
         socket: &Path,
-        silent: usize,
+        silent: Duration,
         ended: bool,
         gone_after: Option<usize>,
     ) -> ((Arc<AtomicBool>, std::thread::JoinHandle<()>), Arc<Seen>) {
         let seen = Arc::new(Seen::default());
         let seeing = Arc::clone(&seen);
-        let mut lookups = 0;
+        // Set when its silence is over, by a thread that sleeps through it.
+        let spoken = Arc::new(AtomicBool::new(silent.is_zero()));
+        let mut timed = false;
         let jar = listening_jar(socket, move |role, conn| {
             match role {
                 None if seeing.described.load(SeqCst) => {
                     let n = seeing.looks_after.fetch_add(1, SeqCst) + 1;
                     return gone_after.is_some_and(|after| n > after);
                 }
-                Some(Role::Lookup) => lookups += 1,
+                Some(Role::Lookup) => {}
                 _ => return false,
             }
-            if lookups <= silent {
+            if !timed && !spoken.load(SeqCst) {
+                timed = true;
+                let speaking = Arc::clone(&spoken);
+                std::thread::spawn(move || {
+                    std::thread::sleep(silent);
+                    speaking.store(true, SeqCst);
+                });
+            }
+            if !spoken.load(SeqCst) {
                 return false;
             }
             let welcome = Msg::Welcome {
@@ -274,7 +289,7 @@ mod checks {
     fn a_start_waits_for_a_last_jar_that_says_its_program_has_ended() {
         let dir = TestDir::new("sw");
         let (place, socket) = place_with_token(dir.path());
-        let (jar, _) = describing_jar(&socket, 0, true, Some(LOOKS_PAST_TWO_SECONDS));
+        let (jar, _) = describing_jar(&socket, Duration::ZERO, true, Some(LOOKS_PAST_TWO_SECONDS));
         let e = start_beside(place, dir.path(), &socket, jar).expect_err("a jar at /nonexistent");
         // Its last jar gone, the start goes on to the jar this place names,
         // which doesn't exist.
@@ -290,12 +305,7 @@ mod checks {
     fn a_start_waits_for_a_last_jar_silent_a_while_then_ending() {
         let dir = TestDir::new("ss");
         let (place, socket) = place_with_token(dir.path());
-        let (jar, _) = describing_jar(
-            &socket,
-            LOOKS_PAST_TWO_SECONDS,
-            true,
-            Some(LOOKS_PAST_TWO_SECONDS),
-        );
+        let (jar, _) = describing_jar(&socket, SILENT_PAST_TWO_SECONDS, true, Some(1));
         let e = start_beside(place, dir.path(), &socket, jar).expect_err("a jar at /nonexistent");
         assert!(
             e.downcast_ref::<NoUsableJar>().is_some(),
@@ -309,7 +319,7 @@ mod checks {
     fn a_start_whose_last_jar_says_its_program_runs_is_refused_at_once() {
         let dir = TestDir::new("sr");
         let (place, socket) = place_with_token(dir.path());
-        let (jar, seen) = describing_jar(&socket, 0, false, None);
+        let (jar, seen) = describing_jar(&socket, Duration::ZERO, false, None);
         let e = start_beside(place, dir.path(), &socket, jar).expect_err("started beside its jar");
         assert!(
             seen.described.load(SeqCst),
