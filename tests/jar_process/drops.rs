@@ -98,19 +98,21 @@ impl Drop for Left {
 #[test]
 fn a_jar_ends_once_the_test_that_started_it_is_killed() {
     let marks = tempfile::tempdir().expect("tempdir");
-    let mut helper = Command::new(std::env::current_exe().expect("this test binary"))
-        .args([
-            "--exact",
-            "drops::a_killed_tests_helper",
-            "--ignored",
-            "--nocapture",
-        ])
-        .env(HELPER_DIR, marks.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .fork_spawn()
-        .expect("start the helper");
+    let mut helper = test_jars::in_this_slot(&mut Command::new(
+        std::env::current_exe().expect("this test binary"),
+    ))
+    .args([
+        "--exact",
+        "drops::a_killed_tests_helper",
+        "--ignored",
+        "--nocapture",
+    ])
+    .env(HELPER_DIR, marks.path())
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .fork_spawn()
+    .expect("start the helper");
     let jar = noted(&marks.path().join("jar"));
     let program = noted(&marks.path().join("pid"));
     let _left = Left(jar, program);
