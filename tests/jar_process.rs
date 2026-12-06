@@ -1210,12 +1210,13 @@ fn an_upgrade_keeps_the_program_its_pty_and_every_connection() {
     assert!(!s.frames.is_empty(), "the resize is in the log");
 }
 
-/// The new binary an upgrade-refusal test hands the jar, which should mark
-/// `mark` as it refuses, so the refusal is known to be its own:
-/// `/usr/bin/false`, a system binary, which marks nothing.
+/// A new binary for an upgrade, in `dir`, that refuses it, marking `mark`
+/// as it does. Built here, not a system binary: macOS kills a copy of
+/// `/usr/bin/false` for its signature, a refusal the binary never made.
 fn refusing_jar(dir: &std::path::Path, mark: &std::path::Path) -> std::path::PathBuf {
-    let _ = (dir, mark);
-    std::path::PathBuf::from("/usr/bin/false")
+    let path = dir.join("jar-refusing");
+    write_program(&path, test_programs::refuses_every_start(mark)).expect("write the refusing jar");
+    path
 }
 
 #[test]
