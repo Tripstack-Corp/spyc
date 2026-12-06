@@ -10,11 +10,7 @@ use super::*;
 #[test]
 fn a_signal_sent_before_the_program_has_its_own_group_reaches_it() {
     let pause = Pause::new(&["program-start"]);
-    let mut jar = Jar::start_env(
-        &pause.env(),
-        &[],
-        &sh(&test_programs::says_then_waits("started")),
-    );
+    let mut jar = Jar::start_env(&pause.env(), &[], &sh("echo started; exec sleep 100"));
     let mut owner = jar.connect(Role::Owner);
     let at = pause.reached("program-start");
     owner.send(&Msg::Replay { from: 0 }).expect("replay");

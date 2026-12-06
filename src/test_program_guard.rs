@@ -171,8 +171,9 @@ fn every_test_program_loops_or_ignores_the_hangup() {
     assert!(programs.len() > 10, "premise: the catalogue was read");
     let single: Vec<&str> = programs
         .iter()
-        .filter(|p| !is_shell_loop(&p.script) && !ignores_the_hangup(&p.script))
-        .map(|p| p.name)
+        .map(|p| (p.name, p.script.replace(crate::test_programs::CAP_JOB, "")))
+        .filter(|(_, script)| !is_shell_loop(script) && !ignores_the_hangup(script))
+        .map(|(name, _)| name)
         .collect();
     assert!(
         single.is_empty(),

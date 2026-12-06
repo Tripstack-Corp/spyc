@@ -149,7 +149,7 @@ fn timers(jar: &Jar) -> Vec<Wait> {
 /// minute off.
 #[test]
 fn an_idle_jar_with_no_owner_sets_no_timer() {
-    let jar = Jar::start(&[], &sh(&test_programs::says_then_idles("idle")));
+    let jar = Jar::start(&[], &sh("echo idle; exec sleep 100000"));
     // Read once it answers: a jar answers only from its accept loop, which
     // runs once every thread of its has started (#1491).
     describe_within(&jar.socket).expect("the jar answers");
@@ -164,7 +164,7 @@ fn an_idle_jar_with_no_owner_sets_no_timer() {
 /// owner's reader waits until its owner's deadline, which a ping moves.
 #[test]
 fn an_idle_jar_with_an_owner_waits_only_on_its_owners_deadline() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::says_then_idles("idle")));
+    let mut jar = Jar::start(&[], &sh("echo idle; exec sleep 100000"));
     let owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let found = timers(&jar);

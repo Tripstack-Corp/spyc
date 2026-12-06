@@ -573,7 +573,7 @@ fn a_live_owner_paces_the_program_and_loses_nothing() {
     let window = 65_536u64;
     let mut jar = Jar::start(
         &["--window", &window.to_string()],
-        &sh(&test_programs::on_go_prints(2_000_000, 'a')),
+        &sh("read go; head -c 2000000 /dev/zero | tr '\\000' a; echo; echo END"),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).unwrap();
@@ -658,7 +658,7 @@ fn a_new_owner_replays_from_what_the_last_one_acknowledged() {
 fn an_ownerless_jar_drops_the_oldest_bytes_and_says_which() {
     let mut jar = Jar::start(
         &["--ring", "65536", "--window", "32768"],
-        &sh(&test_programs::prints_then_sleeps(1_000_000, 'b', 5)),
+        &sh("head -c 1000000 /dev/zero | tr '\\000' b; echo; echo END; sleep 5"),
     );
     // Until the program has printed it all, as the jar describes its log:
     // the million `b`s, then `\r\n` and `END\r\n`.
@@ -696,10 +696,13 @@ fn an_ownerless_jar_drops_the_oldest_bytes_and_says_which() {
 fn a_captures_jar_with_no_owner_holds_its_program_rather_than_drop_output() {
     let mut jar = Jar::keeping_its_exit(
         &["--ring", "65536", "--window", "32768"],
-        &sh(&test_programs::prints(1_000_000, 'b')),
+        &sh(&format!("{MILLION_BS}; echo; echo END")),
     );
     assert_every_byte_replays(&mut jar);
 }
+
+/// Prints a million `b`s.
+const MILLION_BS: &str = "head -c 1000000 /dev/zero | tr '\\000' b";
 
 /// The bytes the program has printed, from a jar's `log` description
 /// (`HELD of CAP bytes held, PRINTED printed, from BASE`).
@@ -767,7 +770,7 @@ pub(crate) fn assert_every_byte_replays(jar: &mut Jar) {
 
 #[test]
 fn the_exit_is_reported_and_collecting_it_ends_the_jar() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::says_then_exits("bye", 7)));
+    let mut jar = Jar::start(&[], &sh("echo bye; exit 7"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).unwrap();
     let seen = read_until(&mut owner, true, |s| {
@@ -795,10 +798,7 @@ fn the_exit_is_reported_and_collecting_it_ends_the_jar() {
 /// the jar's own exit linger; then it ends.
 #[test]
 fn a_captures_exit_is_kept_until_an_owner_collects_it() {
-    let mut jar = Jar::keeping_its_exit(
-        &["--linger-ms", "300"],
-        &sh(&test_programs::says_then_exits("RESULT=42", 7)),
-    );
+    let mut jar = Jar::keeping_its_exit(&["--linger-ms", "300"], &sh("echo RESULT=42; exit 7"));
     eventually("the program ended", || {
         spyc_jar::client::describe(&jar.socket).is_ok_and(|f| field(&f, "exit") == "7")
     });
@@ -822,7 +822,7 @@ fn a_captures_exit_is_kept_until_an_owner_collects_it() {
 /// R9a: a resize is logged at the offset it took effect.
 #[test]
 fn a_resize_is_logged_where_it_happened() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::on_go_says_its_size()));
+    let mut jar = Jar::start(&[], &sh("read go; stty size; sleep 1"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).unwrap();
     owner
@@ -1212,8 +1212,11 @@ fn an_upgrade_keeps_the_program_its_pty_and_every_connection() {
 fn refusing_jar(dir: &std::path::Path, mark: &std::path::Path) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join("jar-refusing");
-    std::fs::write(&path, test_programs::refuses_every_start(mark))
-        .expect("write the refusing jar");
+    std::fs::write(
+        &path,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", mark.display()),
+    )
+    .expect("write the refusing jar");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     path
 }
@@ -1373,7 +1376,7 @@ fn field(fields: &[(String, String)], key: &str) -> String {
 #[test]
 fn a_finite_linger_ends_the_program_once_its_owner_has_gone() {
     for (program, why) in [
-        (test_programs::sleeps(), "a program that ends on a hangup"),
+        ("sleep 1000".to_string(), "a program that ends on a hangup"),
         (test_programs::ignores_hangup(), "a program that ignores it"),
     ] {
         let mut jar = Jar::start(&["--linger-ownerless-ms", "300"], &sh(&program));
@@ -1401,7 +1404,7 @@ fn a_finite_linger_ends_the_program_once_its_owner_has_gone() {
 
 #[test]
 fn without_a_linger_the_program_waits_for_an_owner() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::sleeps()));
+    let mut jar = Jar::start(&[], &sh("sleep 1000"));
     jar.connect(Role::Owner).drop_connection();
     std::thread::sleep(Duration::from_secs(2));
     assert!(
@@ -1417,10 +1420,7 @@ fn without_a_linger_the_program_waits_for_an_owner() {
 
 #[test]
 fn a_jar_describes_itself_and_keeps_its_identity_across_an_upgrade() {
-    let mut jar = Jar::start(
-        &["--linger-ownerless-ms", "60000"],
-        &sh(&test_programs::sleeps()),
-    );
+    let mut jar = Jar::start(&["--linger-ownerless-ms", "60000"], &sh("sleep 1000"));
     let _owner = jar.connect(Role::Owner);
     let before = spyc_jar::client::describe(&jar.socket).expect("describe");
     assert_eq!(
@@ -1461,10 +1461,7 @@ fn a_jar_describes_itself_and_keeps_its_identity_across_an_upgrade() {
 
 #[test]
 fn without_the_token_a_client_can_only_ask_what_the_jar_is() {
-    let mut jar = Jar::start(
-        &[],
-        &sh(&test_programs::says_then_sleeps("secret-on-screen")),
-    );
+    let mut jar = Jar::start(&[], &sh("echo secret-on-screen; sleep 1000"));
     let _owner = jar.connect(Role::Owner);
     for role in [Role::Owner, Role::Reader] {
         for token in [&b""[..], b"test-token-0123456780", b"test-token-012345678"] {
@@ -1568,7 +1565,7 @@ fn a_jar_whose_socket_was_deleted_binds_it_again() {
     let mut jar = Jar::start_env(
         &[("SPYC_JAR_SOCKET_CHECK_MS", std::path::Path::new("100"))],
         &[],
-        &sh(&test_programs::sleeps()),
+        &sh("sleep 1000"),
     );
     let owner = jar.connect(Role::Owner);
     // The directory goes in one step, its socket and lock file with it, as a
@@ -1685,7 +1682,7 @@ fn a_jar_asked_for_a_wire_version_it_doesnt_speak_exits_75() {
             cmd.args(["--wire", w]);
         }
         let mark = dir.path().join("ran");
-        let script = test_programs::marks(&mark);
+        let script = format!("touch {}", mark.display());
         let mut jar = cmd
             .stdin(Stdio::piped())
             .stderr(Stdio::null())
@@ -1735,7 +1732,7 @@ fn a_jar_refuses_a_socket_directory_others_could_reach() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let touch = test_programs::marks(&mark);
+        let touch = format!("touch {}", mark.display());
         let started = start(&socket, None, &["/bin/sh", "-c", &touch]);
         jar.stdin
             .take()
@@ -1762,7 +1759,7 @@ fn a_jar_refuses_a_socket_directory_others_could_reach() {
 /// `SPYC_JAR_SOCKET`, not by working the path out again (finding 14).
 #[test]
 fn a_program_knows_its_jars_socket() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::names_its_jar_then_cats()));
+    let mut jar = Jar::start(&[], &sh("echo \"sock=$SPYC_JAR_SOCKET.\"; exec cat"));
     let want = format!("sock={}.", jar.socket.display());
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).unwrap();
@@ -1961,7 +1958,7 @@ fn a_snapshot_past_the_head_is_refused_and_the_jar_still_upgrades() {
 #[test]
 fn a_signal_after_the_exit_is_refused() {
     use spyc_jar::proto::reason;
-    let mut jar = Jar::start(&[], &sh(&test_programs::exits(3)));
+    let mut jar = Jar::start(&[], &sh("exit 3"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).unwrap();
     recv_matching(&mut owner, |m| matches!(m, Msg::Exited { .. }));
@@ -2395,7 +2392,7 @@ fn tokenless_connections_cannot_exhaust_the_jars_descriptors() {
 /// program.
 #[test]
 fn a_paste_the_program_never_reads_does_not_block_its_owner() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::raw_ready_then_sleeps()));
+    let mut jar = Jar::start(&[], &sh("stty raw -echo; echo READY; exec sleep 1000"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     read_until(&mut owner, true, |s| s.contains("READY"));
@@ -2464,7 +2461,7 @@ fn a_window_must_fit_inside_the_ring() {
 
     let mut jar = Jar::start(
         &["--ring", "65536", "--window", "32768"],
-        &sh(&test_programs::on_go_prints(1_000_000, 'a')),
+        &sh("read go; head -c 1000000 /dev/zero | tr '\\000' a; echo; echo END"),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
@@ -2503,7 +2500,7 @@ fn a_window_must_fit_inside_the_ring() {
 fn an_exit_with_nobody_there_is_kept_from_the_exit() {
     let mut jar = Jar::start(
         &["--linger-ms", "2000"],
-        &sh(&test_programs::sleeps_then_exits(3, "RESULT=42", 7)),
+        &sh("sleep 3; echo RESULT=42; exit 7"),
     );
     let owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
@@ -2541,7 +2538,7 @@ fn an_exit_with_nobody_there_is_kept_from_the_exit() {
 /// the frozen `exited` fixture has it.
 #[test]
 fn a_signalled_exit_reports_its_signal() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::kills_itself()));
+    let mut jar = Jar::start(&[], &sh("kill -TERM $$"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let exit = recv_matching(&mut owner, |m| matches!(m, Msg::Exited { .. }));
@@ -2562,7 +2559,9 @@ fn a_reader_that_falls_behind_is_told_what_it_missed() {
     use spyc_jar::proto::{self, VERSION};
     let mut jar = Jar::start(
         &["--ring", "65536", "--window", "32768"],
-        &sh(&test_programs::on_go_prints_lines(3_000_000)),
+        &sh(
+            "read go; yes line-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c 3000000; echo; echo END",
+        ),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
