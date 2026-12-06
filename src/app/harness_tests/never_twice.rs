@@ -1195,6 +1195,60 @@ fn a_restart_closed_once_its_kill_is_sent_starts_nothing() {
     });
 }
 
+/// `^a x` as the user presses it, confirmed when it asks.
+fn close_tab(app: &mut App) {
+    app.close_active_tab();
+    if matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::ClosePane)) {
+        app.handle_key(key('y')).unwrap();
+    }
+}
+
+/// `^a x` on a restart that has sent its kill closes the tab, the ordinary
+/// way, and starts nothing: the close says the program was told to end and
+/// its end wasn't seen, naming its jar, never only that a tab closed (the
+/// owner's ruling, #1792).
+#[test]
+fn a_restart_closed_once_its_kill_is_sent_says_so_and_names_its_jar() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (scene, _) = restart_asked_of(&mut app, dir.path());
+        app.handle_key(key('y')).unwrap();
+        let holding = reached(&dir.path().join("signal-looked"));
+        eventually("the restart to say it told its program to end", || {
+            screen(&mut app).replace('\n', "").contains("told to end")
+        });
+        close_tab(&mut app);
+        let said = app.flash_text().unwrap_or_default().to_string();
+        drop(holding);
+        land(&mut app);
+        assert!(
+            app.runtime.project().pane_tabs.is_none(),
+            "^a x left the tab"
+        );
+        assert!(
+            said.contains("told to end")
+                && said.contains("wasn't seen")
+                && said.contains(&scene.socket.display().to_string()),
+            "{said}"
+        );
+        assert_eq!(
+            jars_started(dir.path()),
+            1,
+            "a closed restart started a jar"
+        );
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "a closed restart started"
+        );
+        eventually("its program to end, its kill standing", || {
+            !alive(scene.first)
+        });
+    });
+}
+
 /// A restart whose jar goes once its kill is sent, before the program's
 /// exit came over the tab's connection, starts nothing, and the tab says the
 /// program was told to end and its end wasn't seen, never that it still
@@ -1220,6 +1274,95 @@ fn a_restart_whose_jar_goes_before_its_programs_exit_starts_nothing_and_says_so(
             screen(&mut app).contains("told to end")
         });
         let shown = screen(&mut app);
+        assert!(
+            shown.contains("told to end") && !shown.contains("still runs"),
+            "{shown}"
+        );
+    });
+}
+
+/// A detached tab running `program`, which ignores the hangup, its jar
+/// owned by no one, so its restart ends the program with this spyc's
+/// token: its program's pid and its jar's socket.
+fn detached_running(app: &mut App, dir: &Path, program: &str) -> (i32, PathBuf) {
+    assert!(app.open_pane_tab_in(program, dir));
+    land(app);
+    eventually("its program started", || !starts(dir).is_empty());
+    let first = starts(dir)[0];
+    let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
+    let saved = saved_tab(app, dir, &socket);
+    let token = token_of(app, &socket);
+    crash_away(app, &socket);
+    let other = OtherSpyc::owning(&socket, &token);
+    assert!(app.spawn_pane_tab(
+        &saved.command,
+        dir,
+        super::super::pane_tabs::TabSlot::Append,
+        None,
+        Some(&saved),
+        None,
+    ));
+    land(app);
+    app.drain_pane_output();
+    assert!(tabs(app).active().detached(), "premise: detached");
+    drop(other);
+    eventually("the jar has no owner", || owner_none(&socket));
+    (first, socket)
+}
+
+/// The processes named, killed with the test however it ends.
+struct Ends(Vec<i32>);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        for &pid in &self.0 {
+            if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            }
+        }
+    }
+}
+
+/// A restart that ends its program with this spyc's token, whose jar dies
+/// holding the kill unacted on, starts nothing beside the program, which
+/// outlives its jar: the tab says the program was told to end and its end
+/// wasn't seen, never that it still runs (the refuter's round 2, #1792).
+#[test]
+fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
+    let dir = short_dir();
+    let jar_bin = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar_bin, crate::pane::jar::place::HOLD);
+        let program = format!(
+            "sh -c 'trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null'",
+            dir.path().join("pid").display()
+        );
+        let (first, socket) = detached_running(&mut app, dir.path(), &program);
+        let _ends = Ends(vec![first]);
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        let holding = reached(&dir.path().join("signal-looked"));
+        let jar = rustix::process::Pid::from_raw(jar).unwrap();
+        rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
+        drop(holding);
+        eventually("the restart to start or refuse", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 1
+                || screen(&mut app)
+                    .replace('\n', "")
+                    .contains("nothing was started")
+        });
+        let _started = Ends(starts(dir.path()));
+        let shown = screen(&mut app).replace('\n', "");
+        assert!(alive(first), "premise: the program outlived its jar");
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "a second copy started beside the first: {shown}"
+        );
         assert!(
             shown.contains("told to end") && !shown.contains("still runs"),
             "{shown}"

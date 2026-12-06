@@ -20,6 +20,17 @@ mod checks {
     use super::super::test_dir::TestDir;
     use super::super::tests::host_in_fake_jar_gated;
 
+    /// What `rx` brings, waited for through `crate::patience`: only its hang
+    /// guard ends the wait.
+    fn arrived<T>(what: &str, rx: &std::sync::mpsc::Receiver<T>) -> T {
+        let mut got = None;
+        crate::patience::until(what, Duration::from_millis(20), || {
+            got = got.take().or_else(|| rx.try_recv().ok());
+            got.is_some()
+        });
+        got.expect("until returns once it has come")
+    }
+
     /// A place in `dir` whose jars this test never starts.
     fn place_in(dir: &Path) -> Place {
         Place {
@@ -103,6 +114,191 @@ mod checks {
             }
         });
         (hellos, stop, thread)
+    }
+
+    /// A jar at `socket` whose program runs on, which welcomes each owner,
+    /// reads what it sends until a signal comes, and then closes its
+    /// connection, its socket answering throughout: each owner's hello
+    /// counted, and its stop.
+    fn jar_that_drops_each_owner_once_signalled(
+        socket: &Path,
+    ) -> (
+        Arc<AtomicUsize>,
+        Arc<AtomicBool>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let listener = UnixListener::bind(socket).unwrap();
+        let hellos = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (counted, stopped) = (hellos.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                if stopped.load(SeqCst) {
+                    return;
+                }
+                let Ok(mut conn) = conn else { continue };
+                let Ok(Some(Msg::Hello {
+                    role: Role::Owner, ..
+                })) = proto::read_msg(&mut conn)
+                else {
+                    continue;
+                };
+                counted.fetch_add(1, SeqCst);
+                let welcome = Msg::Welcome {
+                    version: proto::VERSION,
+                    child_pid: 0,
+                    head: 0,
+                    base: 0,
+                    rows: 24,
+                    cols: 80,
+                };
+                let _ = proto::write_msg(&mut conn, &welcome);
+                while let Ok(Some(msg)) = proto::read_msg(&mut conn) {
+                    if matches!(msg, Msg::Signal { .. }) {
+                        break;
+                    }
+                }
+                let _ = conn.shutdown(std::net::Shutdown::Both);
+            }
+        });
+        (hellos, stop, thread)
+    }
+
+    /// A jar at `socket` that sees its program's end only once its owner has
+    /// been heard from `times` times after the kill, and lets an owner silent
+    /// past the jar's deadline go, as a jar does; the end acknowledged, its
+    /// socket goes, then the jar. Each owner's hello counted, and its stop.
+    fn jar_slow_to_see_its_programs_end(
+        socket: &Path,
+        times: usize,
+    ) -> (
+        Arc<AtomicUsize>,
+        Arc<AtomicBool>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let listener = UnixListener::bind(socket).unwrap();
+        let socket = socket.to_path_buf();
+        let hellos = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (counted, stopped) = (hellos.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                if stopped.load(SeqCst) {
+                    return;
+                }
+                let Ok(mut conn) = conn else { continue };
+                let Ok(Some(Msg::Hello {
+                    role: Role::Owner, ..
+                })) = proto::read_msg(&mut conn)
+                else {
+                    continue;
+                };
+                counted.fetch_add(1, SeqCst);
+                let welcome = Msg::Welcome {
+                    version: proto::VERSION,
+                    child_pid: 0,
+                    head: 0,
+                    base: 0,
+                    rows: 24,
+                    cols: 80,
+                };
+                let _ = proto::write_msg(&mut conn, &welcome);
+                conn.set_read_timeout(Some(spyc_jar::limits::OWNER_DEADLINE))
+                    .unwrap();
+                let mut since_kill = None;
+                while let Ok(Some(msg)) = proto::read_msg(&mut conn) {
+                    match (msg, since_kill.as_mut()) {
+                        (Msg::Signal { .. }, _) => since_kill = Some(0),
+                        (_, Some(heard)) => *heard += 1,
+                        (_, None) => {}
+                    }
+                    if since_kill == Some(times) {
+                        let exited = Msg::Exited {
+                            code: 9,
+                            signaled: true,
+                        };
+                        let _ = proto::write_msg(&mut conn, &exited);
+                        let _ = proto::read_msg(&mut conn);
+                        std::fs::remove_file(&socket).unwrap();
+                        return;
+                    }
+                }
+                let _ = conn.shutdown(std::net::Shutdown::Both);
+            }
+        });
+        (hellos, stop, thread)
+    }
+
+    /// Once the kill has gone, no timer decides the restart: a jar that
+    /// takes the kill and closes the connection, its socket still answering,
+    /// leaves the restart saying the program was told to end and its end
+    /// wasn't seen, never that it still runs, and starting nothing.
+    #[test]
+    fn a_jar_that_drops_its_owner_once_told_to_end_is_said_to_have_been_told() {
+        let dir = TestDir::new("jk");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("kkkk");
+        super::super::tokens::save(&place, &socket, b"t").unwrap();
+        let (_, stop, jar) = jar_that_drops_each_owner_once_signalled(&socket);
+        // A restart that waits on, as one told to end without a timer would
+        // whatever happens, fails at the hang guard, not by hanging the run.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (at, ending) = (place, socket.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(super::super::end_held(&at, &ending, None, None, None));
+        });
+        let ended = arrived("the restart to end", &rx);
+        stop.store(true, SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&socket);
+        jar.join().unwrap();
+        let said = format!(
+            "{:#}",
+            ended.expect_err("a dropped connection was read as the program's end")
+        );
+        assert!(
+            said.contains("told to end") && !said.contains("still runs"),
+            "{said}"
+        );
+        assert!(said.contains("nothing was started"), "{said}");
+    }
+
+    /// Once the kill has gone, the restart's connection outlasts the jar's
+    /// deadline, however long the program's end takes to come: the restart
+    /// is heard from, so the jar keeps it, and no timer refuses it (the
+    /// refuter's round 2, #1792). The end comes over that one connection.
+    #[test]
+    fn a_restart_waiting_on_its_programs_end_keeps_its_connection() {
+        let dir = TestDir::new("jw");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("wwww");
+        super::super::tokens::save(&place, &socket, b"t").unwrap();
+        let past_the_deadline = usize::try_from(
+            spyc_jar::limits::OWNER_DEADLINE.as_millis() / super::super::PING_EVERY.as_millis(),
+        )
+        .unwrap()
+            + 2;
+        let (hellos, stop, jar) = jar_slow_to_see_its_programs_end(&socket, past_the_deadline);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (at, ending) = (place, socket.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(super::super::end_held(&at, &ending, None, None, None));
+        });
+        let ended = arrived("the restart to end", &rx);
+        stop.store(true, SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&socket);
+        jar.join().unwrap();
+        assert!(
+            ended.is_ok(),
+            "the restart didn't wait for its program's end: {:#}",
+            ended.unwrap_err()
+        );
+        assert_eq!(
+            hellos.load(SeqCst),
+            1,
+            "the jar let the restart's connection go"
+        );
     }
 
     /// A live tab's restart whose jar reads its own connection but never
