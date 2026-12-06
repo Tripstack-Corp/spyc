@@ -439,3 +439,141 @@ fn an_owner_that_takes_nothing_more_keeps_its_connection() {
         described(&jar, "owner").starts_with("none")
     });
 }
+
+/// How an owner whose last frame is a line for the program ends.
+#[derive(Clone, Copy, Debug)]
+enum Going {
+    /// It shuts its sending side: the jar reads to an end of file.
+    Shut,
+    /// It closes having read all the jar sent.
+    Closed,
+    /// It closes with the jar's output unread: on Linux the jar's read meets
+    /// a reset after the line.
+    ClosedUnread,
+    /// It closes after the start of one more frame, never finished.
+    ClosedMidFrame,
+    /// The jar stops writing to it, its outbox full of answers the owner
+    /// never read, with the line sent after the questions; then it closes.
+    OutboxFull,
+}
+
+/// The owner's ruling of 2026-12-06 on input left unwritten: an owner's last
+/// frame is a line, and its connection ends (`going`) while the program
+/// reads, the jar's input thread holding the line (`input-chunk`) before it
+/// writes it. The lease goes at the end of what the owner sent, and the
+/// program must get the line all the same, once, ahead of a successor's.
+fn an_owners_last_line_reaches_a_program_that_reads(going: Going) {
+    let out = tempfile::NamedTempFile::new().expect("a file for the program's input");
+    let unread = matches!(going, Going::ClosedUnread);
+    let program = if unread {
+        test_programs::says_ready_and_lines_then_copies_to(200, out.path())
+    } else {
+        format!(
+            "stty raw -echo; echo READY; exec cat > '{}'",
+            out.path().display()
+        )
+    };
+    let pause = Pause::new(&["input-chunk"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &sh(&program));
+    let mut owner = raw_owner(&jar.socket);
+    let mut seen = Vec::new();
+    assert!(
+        output_until(&mut owner, &mut seen, "READY"),
+        "the program started"
+    );
+    let mut frames = if matches!(going, Going::OutboxFull) {
+        questions_past_the_outbox()
+    } else {
+        Vec::new()
+    };
+    frames.extend(spyc_jar::proto::encode(&Msg::Input {
+        bytes: b"LINE\n".to_vec(),
+    }));
+    if matches!(going, Going::ClosedMidFrame) {
+        let partial = spyc_jar::proto::encode(&Msg::SetInfo {
+            key: "partial".into(),
+            value: "dropped".into(),
+        });
+        frames.extend(&partial[..partial.len() - 1]);
+    }
+    owner.write_all(&frames).expect("the owner's last frames");
+    let held = pause.reached("input-chunk");
+    let kept = match going {
+        Going::Shut => {
+            owner.shutdown(std::net::Shutdown::Write).expect("shut");
+            Some(owner)
+        }
+        Going::Closed => {
+            while readable(&owner) {
+                let _ = spyc_jar::proto::read_msg(&mut owner);
+            }
+            drop(owner);
+            None
+        }
+        Going::ClosedUnread => {
+            eventually("output left unread on the owner's side", || {
+                readable(&owner)
+            });
+            drop(owner);
+            None
+        }
+        Going::ClosedMidFrame => {
+            drop(owner);
+            None
+        }
+        Going::OutboxFull => {
+            read_to_the_end(&mut owner);
+            drop(owner);
+            None
+        }
+    };
+    eventually("the owner's lease to go", || {
+        described(&jar, "owner").starts_with("none")
+    });
+    drop(held);
+    let successor = jar.connect(Role::Owner);
+    successor
+        .send(&Msg::Input {
+            bytes: b"NEXT\n".to_vec(),
+        })
+        .expect("the successor's line");
+    let read = || std::fs::read_to_string(out.path()).unwrap_or_default();
+    eventually("the successor's line read", || read().contains("NEXT"));
+    assert_eq!(
+        read(),
+        "LINE\nNEXT\n",
+        "the program got its gone owner's last line once, ahead of the successor's ({going:?})"
+    );
+    drop(kept);
+}
+
+/// An owner that shuts its sending side after its last line.
+#[test]
+fn the_last_line_of_an_owner_that_shuts_its_side_reaches_the_program() {
+    an_owners_last_line_reaches_a_program_that_reads(Going::Shut);
+}
+
+/// An owner that closes after its last line, having read all the jar sent.
+#[test]
+fn the_last_line_of_an_owner_that_closes_reaches_the_program() {
+    an_owners_last_line_reaches_a_program_that_reads(Going::Closed);
+}
+
+/// An owner that closes after its last line with the jar's output unread.
+#[test]
+fn the_last_line_of_an_owner_that_closes_with_output_unread_reaches_the_program() {
+    an_owners_last_line_reaches_a_program_that_reads(Going::ClosedUnread);
+}
+
+/// An owner that closes after its last line and the start of one more frame.
+#[test]
+fn the_last_line_of_an_owner_that_closes_mid_frame_reaches_the_program() {
+    an_owners_last_line_reaches_a_program_that_reads(Going::ClosedMidFrame);
+}
+
+/// An owner the jar stops writing to on a full outbox, its line sent after
+/// the questions that filled it, that then closes.
+#[test]
+fn the_last_line_of_an_owner_closed_on_a_full_outbox_reaches_the_program() {
+    an_owners_last_line_reaches_a_program_that_reads(Going::OutboxFull);
+}
