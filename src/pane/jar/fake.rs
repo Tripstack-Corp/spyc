@@ -55,6 +55,12 @@ impl FakeJar {
 
 /// A host whose program runs in a fake jar that names `pid` as its program.
 pub fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
+    host_in_fake_jar_at(pid, 0)
+}
+
+/// [`host_in_fake_jar`], taken back from a jar whose head is `head`: the
+/// bytes the test sends before it are the replay.
+pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
     let dir = test_dir::TestDir::new("jf");
     let socket = dir.path().join("fake.sock");
     let listener = UnixListener::bind(&socket).expect("bind the fake jar's socket");
@@ -72,7 +78,7 @@ pub fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
         let welcome = Msg::Welcome {
             version: proto::VERSION,
             child_pid: pid,
-            head: 0,
+            head,
             base: 0,
             rows: 24,
             cols: 80,
@@ -115,7 +121,11 @@ pub fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
         pid: child_pid,
         replay: 0,
         offsets: offsets::Offsets::new(0),
-        gate: ReplayGate::open(),
+        gate: if head == 0 {
+            ReplayGate::open()
+        } else {
+            ReplayGate::until(head)
+        },
     };
     let jarred = connect(
         client,

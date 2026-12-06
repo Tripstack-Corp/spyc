@@ -14,14 +14,22 @@ use super::{Pane, input, preview_bytes};
 pub(super) enum Held {
     Key(crossterm::event::KeyEvent),
     Bytes(Vec<u8>),
+    /// A confirmed file-pipe's payload.
+    Pipe(Vec<u8>),
 }
+
+/// What a pane holds for its jar's answer, in the order it came. A tab taken
+/// back again while it holds some hands it on to the pane that replaces it
+/// ([`Pane::take_held_input`], [`Pane::carry_held_input`]).
+#[derive(Default)]
+pub struct HeldInput(pub(super) Vec<Held>);
 
 impl Pane {
     /// Forward a crossterm key to the child as ANSI bytes; held, in order,
     /// while a taken-back tab awaits its jar's answer.
     pub fn send_key(&mut self, key: crossterm::event::KeyEvent) -> anyhow::Result<()> {
         if self.holding() {
-            self.held_input.push(Held::Key(key));
+            self.held_input.0.push(Held::Key(key));
             return Ok(());
         }
         self.send_key_now(key)
@@ -31,10 +39,33 @@ impl Pane {
     /// held, in order, while a taken-back tab awaits its jar's answer.
     pub fn send_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
         if self.holding() {
-            self.held_input.push(Held::Bytes(bytes.to_vec()));
+            self.held_input.0.push(Held::Bytes(bytes.to_vec()));
             return Ok(());
         }
         self.send_bytes_now(bytes)
+    }
+
+    /// Deliver the payload of a confirmed file-pipe prompt through the same
+    /// worker; held, in order, like the rest.
+    pub(crate) fn send_confirmed_pipe(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
+        if self.holding() {
+            self.held_input.0.push(Held::Pipe(bytes));
+            return Ok(());
+        }
+        self.host.write_confirmed_pipe(bytes)
+    }
+
+    /// What this pane holds for its jar's answer, taken: for the pane that
+    /// takes its place when its tab is taken back again.
+    pub fn take_held_input(&mut self) -> HeldInput {
+        std::mem::take(&mut self.held_input)
+    }
+
+    /// Hold `earlier`, what the pane this one replaces held, ahead of what
+    /// this one holds, and send it as this pane's own once nothing is awaited.
+    pub fn carry_held_input(&mut self, earlier: HeldInput) {
+        let later = std::mem::replace(&mut self.held_input, earlier);
+        self.held_input.0.extend(later.0);
     }
 
     /// [`Self::send_key`], now.
@@ -78,23 +109,22 @@ impl Pane {
     /// Whether input waits for the jar's answer, taken first if it has come.
     fn holding(&mut self) -> bool {
         self.settle_kitty_answer();
-        self.kitty_owner_asked.is_some()
+        self.kitty_answer_pending()
     }
 
     /// Take the jar's answer if it has come, or drop it once moot, and with
-    /// none awaited send what was held, in the order it came.
+    /// none awaited send what was held, in the order it came. A stand-in holds
+    /// what it was handed for the pane that replaces it, and sends nothing.
     pub(super) fn settle_kitty_answer(&mut self) {
-        self.drop_moot_kitty_answer();
-        if self.kitty_keyboard_flags() != 0 {
-            self.land_kitty_owner();
-        }
-        if self.kitty_owner_asked.is_some() || self.held_input.is_empty() {
+        self.take_kitty_answer();
+        if self.starting || self.kitty_answer_pending() || self.held_input.0.is_empty() {
             return;
         }
-        for held in std::mem::take(&mut self.held_input) {
+        for held in std::mem::take(&mut self.held_input).0 {
             let sent = match held {
                 Held::Key(key) => self.send_key_now(key),
                 Held::Bytes(bytes) => self.send_bytes_now(&bytes),
+                Held::Pipe(bytes) => self.host.write_confirmed_pipe(bytes),
             };
             if let Err(e) = sent {
                 crate::spyc_debug!("input held for the jar's answer not sent: {e:#}");
