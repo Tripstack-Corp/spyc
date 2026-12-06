@@ -32,7 +32,7 @@ mod input_writer;
 mod jarred;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
-pub use input_writer::{NOT_SENT, ReplyWriter};
+pub use input_writer::ReplyWriter;
 
 /// How long [`PtyHost::reap_exit`] polls for a cleanly-exiting child after
 /// EOF before it concludes the child is the EOF-but-alive case and SIGKILLs
