@@ -285,7 +285,11 @@ impl Jar {
         let waiting = || process.try_wait().ok().flatten().is_none() && !patience.over();
         let (client, welcome) =
             Client::connect_while(&socket, role, WAIT, TOKEN, waiting).expect("connect");
-        if let Msg::Welcome { child_pid, .. } = welcome {
+        // A held jar's lookup is welcomed with no program (pid 0): the jar's
+        // program stays the one this test's drop kills.
+        if let Msg::Welcome { child_pid, .. } = welcome
+            && child_pid != 0
+        {
             self.program = Some(child_pid);
         }
         (client, welcome)
