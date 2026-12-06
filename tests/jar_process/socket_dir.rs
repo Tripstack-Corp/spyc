@@ -13,7 +13,7 @@ fn a_jar_never_binds_its_socket_again_in_a_directory_open_to_others() {
     let mut jar = Jar::start_env(
         &[("SPYC_JAR_SOCKET_CHECK_MS", std::path::Path::new("100"))],
         &[],
-        &sh(&test_programs::sleeps()),
+        &sh("sleep 1000"),
     );
     let _owner = jar.connect(Role::Owner);
     let dir = jar.socket.parent().expect("its directory").to_path_buf();
@@ -63,7 +63,7 @@ fn a_jar_whose_directory_comes_back_listens_there_again_at_a_short_check() {
         std::path::Path::new("100"),
     ));
     env.push(("SPYC_JAR_SOCKET_CHECK_MS", std::path::Path::new("3600000")));
-    let jar = Jar::start_env(&env, &[], &sh(&test_programs::sleeps()));
+    let jar = Jar::start_env(&env, &[], &sh("sleep 1000"));
     let dir = jar.dir.path().to_path_buf();
     let lock = spyc_jar::lock::path(&jar.socket);
 

@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use super::test_programs::{Ends, Program, catalog};
+use super::test_programs::{self, Ends, Program, catalog};
 use super::*;
 use crate::programs::Fork;
 
@@ -148,10 +148,6 @@ fn every_test_program_ends_once_its_terminal_has() {
     );
 }
 
-/// The variable that sets a program's cap, in seconds, which a test of the
-/// cap shortens.
-const CAP: &str = "SPYC_TEST_PROGRAM_CAP";
-
 /// Every program ends on its own within its cap, its terminal alive and
 /// owned and its directory there: a program that waits on a live terminal
 /// for ever is ended by its cap, never by a look at its terminal. The cap
@@ -159,7 +155,7 @@ const CAP: &str = "SPYC_TEST_PROGRAM_CAP";
 #[test]
 fn every_test_program_ends_on_its_own_within_its_cap() {
     let root = tempfile::tempdir().expect("tempdir");
-    let started = start_each(root.path(), &[(CAP, Path::new("2"))]);
+    let started = start_each(root.path(), &[(test_programs::CAP_VAR, Path::new("2"))]);
     let _leftovers = Leftovers(&started);
     until_none_left(
         &started,
@@ -183,7 +179,7 @@ fn the_catalog_names_every_program() {
         .filter(|name| !["sh_c", "catalog"].contains(name))
         .collect();
     assert!(
-        defined.len() > 40,
+        defined.len() > 20,
         "premise: the module's programs were read ({})",
         defined.len()
     );

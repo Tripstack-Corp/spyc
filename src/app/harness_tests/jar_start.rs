@@ -89,7 +89,7 @@ fn assert_started_once(app: &mut App, dir: &Path, noted: &Path) {
 /// A program that notes its pid in `pid`, a line a start, then echoes what's
 /// typed.
 fn noting_pid(pid: &Path) -> String {
-    crate::test_programs::notes_pid_then_cats(pid)
+    format!("sh -c 'echo $$ >> {}; exec cat'", pid.display())
 }
 
 /// Wait until no jar under `dir` is live, none if none ever bound its

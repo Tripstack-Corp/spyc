@@ -68,7 +68,11 @@ fn number_after(text: &[u8], tag: &str) -> Option<u32> {
 /// that isn't interactive doesn't go on past a job that stops.)
 #[test]
 fn a_jar_names_the_group_that_turned_on_the_kitty_keyboard_flags() {
-    let mut jar = Jar::start(&[], &sh(&test_programs::pushes_kitty_flags_in_a_job()));
+    let script = r#"set -m
+sh -c 'printf "\033[>1u"; echo "PUSHED $$"; read line; exit 0'
+echo "BACK $$"
+exec sleep 1000"#;
+    let mut jar = Jar::start(&[], &sh(script));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let seen = read_until(&mut owner, true, |s| {

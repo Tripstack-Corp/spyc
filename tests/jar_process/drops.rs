@@ -133,11 +133,7 @@ fn a_jar_whose_lifeline_nothing_holds_ends() {
         .fork_status()
         .expect("run mkfifo");
     assert!(made.success(), "premise: the FIFO is made");
-    let mut jar = Jar::start_env(
-        &[(test_jars::LIFELINE, &fifo)],
-        &[],
-        &sh(&test_programs::cat()),
-    );
+    let mut jar = Jar::start_env(&[(test_jars::LIFELINE, &fifo)], &[], &sh("cat"));
     assert!(jar.ended(), "the jar ends, its lifeline held by nothing");
 }
 
@@ -146,10 +142,6 @@ fn a_jar_whose_lifeline_nothing_holds_ends() {
 fn a_jar_whose_lifeline_is_missing_ends() {
     let marks = tempfile::tempdir().expect("tempdir");
     let missing = marks.path().join("gone");
-    let mut jar = Jar::start_env(
-        &[(test_jars::LIFELINE, &missing)],
-        &[],
-        &sh(&test_programs::cat()),
-    );
+    let mut jar = Jar::start_env(&[(test_jars::LIFELINE, &missing)], &[], &sh("cat"));
     assert!(jar.ended(), "the jar ends, its lifeline missing");
 }

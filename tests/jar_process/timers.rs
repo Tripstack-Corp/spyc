@@ -342,7 +342,9 @@ fn an_owner_that_cant_take_its_last_frames_keeps_its_connection() {
         &["--deadline-ms", "60000"],
         // No newline: a PTY prints each as `\r\n`, more than the program
         // wrote, and the owner reads to the end of exactly what it printed.
-        &sh(&test_programs::prints_a_run_then_cats(2_000_000)),
+        &sh(
+            "yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | tr -d '\\n' | head -c 2000000; exec cat",
+        ),
     );
     // Its socket's file exists from its `bind`, a moment before it listens:
     // wait for a connection it takes.

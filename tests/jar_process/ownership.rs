@@ -114,7 +114,7 @@ fn a_jar_sits_idle_in_every_idle_state() {
     drop(ownerless.connect(Role::Owner));
     let mut lingering = Jar::start(&["--linger-ownerless-ms", "60000"], &["/bin/sleep", "120"]);
     drop(lingering.connect(Role::Owner));
-    let mut exited = Jar::start(&["--linger-ms", "60000"], &sh(&test_programs::exits(3)));
+    let mut exited = Jar::start(&["--linger-ms", "60000"], &["/bin/sh", "-c", "exit 3"]);
     {
         let mut owner = exited.connect(Role::Owner);
         owner.send(&Msg::Replay { from: 0 }).expect("replay");
