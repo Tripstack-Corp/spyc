@@ -10,7 +10,10 @@
 //! program ended, its exit code or the signal that ended it (#1792): never
 //! the program's output. It is bounded: once it holds [`CAP`] bytes,
 //! its older half goes, whole lines at a time. A jar that ends well, its
-//! program's exit collected or its linger run out, removes it.
+//! program's exit collected or its linger run out, removes it. Each line is
+//! marked with its [`Kind`], and a reader decides by the marker alone: a
+//! line it doesn't know is shown and decides nothing ([`read`]), as does a
+//! note, which says something happened and the jar ran on.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -69,6 +72,9 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Every kind a line can be marked with.
+    pub const ALL: [Self; 3] = [Self::Failure, Self::ProgramEnd, Self::Note];
+
     /// The marker a line of this kind carries.
     pub const fn marker(self) -> &'static str {
         match self {
@@ -114,9 +120,6 @@ pub(crate) fn note(socket: &Path, kind: Kind, line: &str) {
     let _ = log.write_all(text.as_bytes());
 }
 
-/// What begins the line a jar's record takes as it reaps its program (#1792).
-pub const PROGRAM_END: &str = "its program, pid ";
-
 /// The record's line for program `pid`'s end, `status` as `waitpid` gave
 /// it: its code, or the signal that ended it and whether it dumped core.
 pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> String {
@@ -133,24 +136,39 @@ pub(crate) fn program_ended(pid: i32, status: rustix::process::WaitStatus) -> St
         }
         _ => format!("ended with status {:#x}", status.as_raw()),
     };
-    format!("{PROGRAM_END}{pid}, {how}")
+    format!("its program, pid {pid}, {how}")
 }
 
-/// How the program ended, when `text`, a record, says nothing else: a
-/// record with a line that says the jar failed is a failure's, whatever came
-/// after it.
-pub fn program_end(text: &str) -> Option<&str> {
-    if failure(text).is_some() {
-        return None;
+/// A record's `line` read: its kind, by its marker, and its text.
+///
+/// `None` for a line spyc doesn't know, a later jar's marker, an unmarked
+/// line, one with no header such as a panic message's next, or one whose
+/// header isn't whole (its time and pid in digits, `spyc-jar` and a
+/// version): shown, it decides nothing.
+pub fn read(line: &str) -> Option<(Kind, &str)> {
+    let (head, text) = line.split_once(": ")?;
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    match head.split(' ').collect::<Vec<_>>()[..] {
+        [secs, "spyc-jar", version, "pid", pid, marker]
+            if number(secs)
+                && number(pid)
+                && !version.is_empty()
+                && version.bytes().all(|b| b.is_ascii_graphic()) =>
+        {
+            Kind::ALL
+                .into_iter()
+                .find(|k| k.marker() == marker)
+                .map(|k| (k, text))
+        }
+        _ => None,
     }
-    let last = text.lines().last()?;
-    last.find(PROGRAM_END).map(|at| &last[at..])
 }
 
-/// The last line of `text`, a record, that says the jar failed: any line
-/// other than its program's end.
-pub fn failure(text: &str) -> Option<&str> {
-    text.lines().rev().find(|l| !l.contains(PROGRAM_END))
+/// The text of the last line of `kind` in `text`, a record.
+pub fn last(text: &str, kind: Kind) -> Option<&str> {
+    text.lines()
+        .rev()
+        .find_map(|l| read(l).filter(|(k, _)| *k == kind).map(|(_, t)| t))
 }
 
 /// Remove the log of a jar that ended well.
