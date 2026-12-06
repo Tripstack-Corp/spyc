@@ -347,6 +347,10 @@ mod tests {
             "a smaller value adds no bytes"
         );
         assert!(
+            pair_fits(&big, "b", "ww").is_ok(),
+            "a value of the same size adds no bytes"
+        );
+        assert!(
             pair_fits(&big, "b", "vvv").is_err(),
             "a larger one adds bytes"
         );
