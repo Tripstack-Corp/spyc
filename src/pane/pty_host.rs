@@ -227,6 +227,9 @@ impl PtyHost {
     /// Same machinery that `Pane::spawn_with_env` and `spawn_capture`
     /// used pre-v1.5; consumers now share it.
     pub fn spawn(spec: PtySpec) -> anyhow::Result<Self> {
+        // A test's program runs in the run's slot (`crate::test_jars`).
+        #[cfg(test)]
+        crate::test_jars::take_slot();
         let (shell, mut shell_args) =
             crate::shell::pane_invocation(spec.command, spec.exec_replace);
         let launch_env = if spec.capture_launch_env && !spec.command.trim().is_empty() {

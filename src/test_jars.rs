@@ -5,7 +5,8 @@
 //! children lead, its program's among them, whether or not the test learned
 //! the program's pid. A program that ignores the hangup its terminal's end
 //! sends outlives its jar else. And a jar whose test was killed, so dropped
-//! nothing, ends itself: [`lifeline`]. One file for every test crate, as
+//! nothing, ends itself: [`lifeline`]. And no test process starts a jar or
+//! a program before it holds the Mac's one-run slot: [`take_slot`]. One file for every test crate, as
 //! `crate::patience` is: the library's tests reach it as `crate::test_jars`,
 //! an integration test includes it with
 //! `#[path = "../src/test_jars.rs"] mod test_jars;`. Each crate uses only
@@ -106,6 +107,7 @@ pub fn lifeline() -> &'static Path {
     static MADE: OnceLock<(PathBuf, Option<File>)> = OnceLock::new();
     &MADE
         .get_or_init(|| {
+            take_slot();
             let dir = std::env::temp_dir();
             remove_gone_lifelines(&dir);
             let path = dir.join(format!("{LIFELINE_PREFIX}{}", std::process::id()));
@@ -160,4 +162,170 @@ fn remove_gone_lifelines(dir: &Path) {
 /// process by [`lifeline`].
 pub fn tie(command: &mut Command) -> &mut Command {
     command.env(LIFELINE, lifeline())
+}
+
+/// The variable a run that holds the slot already names its descriptor on
+/// it in, as `heavy.sh` does for a run on the Mac.
+pub const SLOT_FD: &str = "SPYC_TEST_SLOT_FD";
+
+/// The slot's file, under `home`.
+fn slot_path(home: &Path) -> PathBuf {
+    home.join(".cache/spyc/mac-slot.lock")
+}
+
+/// Take the Mac's one-run slot for this test process, the first time it is
+/// asked, and hold it until the process ends: a kernel `flock` on
+/// `$HOME/.cache/spyc/mac-slot.lock`, as `heavy.sh` takes it, so two test
+/// runs never load the machine at once. In a container it is the
+/// container's own, under its `HOME`. A run that holds it already says so
+/// in [`SLOT_FD`], and nothing is taken; nor is it when a test process this
+/// one descends from holds it (a test run again as a helper). A wait says who holds it; a slot
+/// that can't be taken is said once, and the test carries on.
+pub fn take_slot() {
+    static TAKEN: OnceLock<Option<File>> = OnceLock::new();
+    TAKEN.get_or_init(|| {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            eprintln!("no HOME, so no test slot: this test process runs beside any other");
+            return None;
+        };
+        let path = slot_path(&home);
+        if let Some(fd) = std::env::var_os(SLOT_FD) {
+            let numbered = fd.to_str().is_some_and(|f| f.parse::<u32>().is_ok());
+            if numbered && !names(&fd, &path) {
+                eprintln!(
+                    "{SLOT_FD}={} names no descriptor on {}: taken as held by the run that set it",
+                    fd.to_string_lossy(),
+                    path.display()
+                );
+            }
+            return None;
+        }
+        match hold(&path) {
+            Ok(file) => file,
+            Err(e) => {
+                eprintln!(
+                    "the test slot {} can't be taken ({e:#}): this test process runs beside any other",
+                    path.display()
+                );
+                None
+            }
+        }
+    });
+}
+
+/// Whether descriptor `fd` of this process is open on the file at `path`.
+fn names(fd: &std::ffi::OsStr, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(fd) = fd.to_str().and_then(|f| f.parse::<u32>().ok()) else {
+        return false;
+    };
+    match (
+        std::fs::metadata(format!("/dev/fd/{fd}")),
+        std::fs::metadata(path),
+    ) {
+        (Ok(open), Ok(slot)) => open.dev() == slot.dev() && open.ino() == slot.ino(),
+        _ => false,
+    }
+}
+
+/// The slot at `path`, locked: at once when it is free, else once its
+/// holder, named on standard error meanwhile, lets it go. None when its
+/// holder is a test process this one descends from, a test run again as a
+/// helper: the run is its ancestor's, which a wait would never end.
+fn hold(path: &Path) -> anyhow::Result<Option<File>> {
+    use anyhow::Context;
+    use rustix::fs::{FlockOperation, flock};
+    use rustix::io::Errno;
+    let dir = path.parent().context("the slot's directory")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    let holder = path.with_extension("lock.holder");
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(Errno::WOULDBLOCK) => {
+            let said = std::fs::read_to_string(&holder).unwrap_or_default();
+            if held_by_an_ancestor(&said) {
+                return Ok(None);
+            }
+            wait_for(&file, path, &said)?;
+        }
+        Err(e) => return Err(e).context("lock the slot"),
+    }
+    let exe = std::env::current_exe().map_or_default(|e| e.display().to_string());
+    let _ = std::fs::write(
+        &holder,
+        format!("a test process, pid {}: {exe}\n", std::process::id()),
+    );
+    Ok(Some(file))
+}
+
+/// Whether `said`, the slot's holder as its `.holder` file names it
+/// (`... pid N ...`), is an ancestor of this process.
+fn held_by_an_ancestor(said: &str) -> bool {
+    let Some(holder) = said
+        .split_once("pid ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|n| n.parse::<u32>().ok())
+    else {
+        return false;
+    };
+    let mut at = std::process::id();
+    // A helper is a test's child; a few generations more allow for a shell
+    // between them.
+    for _ in 0..8 {
+        let Some(parent) = parent_of(at) else {
+            return false;
+        };
+        if parent == holder {
+            return true;
+        }
+        if parent <= 1 {
+            return false;
+        }
+        at = parent;
+    }
+    false
+}
+
+/// Process `pid`'s parent, as `ps` reads it.
+fn parent_of(pid: u32) -> Option<u32> {
+    ps_says(&["-o", "ppid=", "-p", &pid.to_string()])
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// Lock `file`, the slot at `path`, once its holder, `said`, named on
+/// standard error meanwhile, lets it go.
+fn wait_for(file: &File, path: &Path, said: &str) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use rustix::fs::{FlockOperation, flock};
+    use rustix::io::Errno;
+    eprintln!(
+        "waiting for the test slot {}, held by: {}",
+        path.display(),
+        if said.trim().is_empty() {
+            "(not said)"
+        } else {
+            said.trim()
+        }
+    );
+    loop {
+        match flock(file, FlockOperation::LockExclusive) {
+            Err(Errno::INTR) => {}
+            done => return done.context("lock the slot"),
+        }
+    }
+}
+
+/// `command`, a test process this one starts, told that it runs in this
+/// one's slot, so it takes none of its own (and waits on no parent).
+pub fn in_this_slot(command: &mut Command) -> &mut Command {
+    command.env(SLOT_FD, "held by the test process that started this one")
 }
