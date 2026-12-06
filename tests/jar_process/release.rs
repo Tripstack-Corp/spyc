@@ -109,15 +109,28 @@ fn a_detached_owner_is_gone_once_its_connection_ends() {
 /// taken for the owner's never acts once the lease has gone, even when
 /// another thread let it go between the jar's look and the act. The owner
 /// sends a line; the jar's reader stands just before acting on it
-/// (`owner-acts`) while the owner's connection goes and its writer, failing
-/// to write, lets the lease go. Let on, the line must not reach the
-/// program: a successor's line, which the program does get, comes alone.
+/// (`owner-acts`) while the program has the jar detach the owner, which
+/// lets the lease go on another thread. Let on, the line must not reach the
+/// program's terminal: a successor's line, which the terminal echoes, comes
+/// alone.
 #[test]
 fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
-    let out = tempfile::NamedTempFile::new().expect("a file for what the program reads");
+    let files = socket_dir();
+    let asks = files.path().join("asks");
+    let made = Command::new("mkfifo").arg(&asks).status().expect("mkfifo");
+    assert!(made.success(), "mkfifo asks");
+    // Read and written here, so neither end waits for the other to open.
+    let mut ask = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&asks)
+        .expect("the program's FIFO");
+    // The program asks for the detach when `detach` comes on the FIFO; what
+    // it is typed, its terminal echoes into the log.
     let program = format!(
-        "stty -echo; (while :; do echo tick; sleep 0.1; done) & exec cat > {}",
-        out.path().display()
+        "exec '{}' program-events < '{}'",
+        env!("CARGO_BIN_EXE_spyc-jar"),
+        asks.display()
     );
     let pause = Pause::new(&["owner-acts", "owner-closed"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &sh(&program));
@@ -125,30 +138,33 @@ fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     // Unacknowledged: an acknowledgement is an owner's message too, and the
     // line must be the first the jar takes for the owner's.
-    read_until(&mut owner, false, |s| s.contains("tick"));
+    read_until(&mut owner, false, |s| s.contains("program: attached"));
     owner
         .send(&Msg::Input {
             bytes: b"late\n".to_vec(),
         })
         .expect("a line");
     let at = pause.reached("owner-acts");
-    drop(owner);
-    eventually("the gone owner's lease let go", || {
+    ask.write_all(b"detach\n")
+        .expect("ask the program to detach its owner");
+    eventually("the detached owner's lease let go", || {
         field(&describe_within(&jar.socket).unwrap_or_default(), "owner").starts_with("none")
     });
     drop(at);
     drop(pause.reached("owner-closed"));
-    let successor = jar.connect(Role::Owner);
+    let mut successor = jar.connect(Role::Owner);
+    successor
+        .send(&Msg::Replay { from: 0 })
+        .expect("the successor's replay");
     successor
         .send(&Msg::Input {
             bytes: b"next\n".to_vec(),
         })
         .expect("the successor's line");
-    let read = || std::fs::read_to_string(out.path()).unwrap_or_default();
-    eventually("the successor's line read", || read().contains("next"));
+    let seen = read_until(&mut successor, false, |s| s.contains("next"));
     assert!(
-        !read().contains("late"),
+        !seen.contains("late"),
         "a line taken before its owner went reached the program: {:?}",
-        read()
+        String::from_utf8_lossy(&seen.text)
     );
 }

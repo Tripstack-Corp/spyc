@@ -1,7 +1,8 @@
-//! #1602: an exit is acknowledged by the connection it was sent to, though
-//! that connection's lease went before the acknowledgement was read. A jar's
-//! writer lets the lease go when a write to its closed connection fails, and
-//! a discard closes its connection right after it acknowledges the exit.
+//! #1602: an exit is acknowledged by the connection it was sent to, its
+//! connection ending as the jar writes to it. A discard closes its connection
+//! right after it acknowledges the exit, and the jar's writer, finding it
+//! gone, stops: the lease stays until the reader reaches the end of what the
+//! owner sent, the acknowledgement among it.
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -122,8 +123,8 @@ mod checks {
         });
     }
 
-    /// A discard's acknowledgement of the exit, read after the jar's writer let
-    /// the lease go on an answer it wrote to the closed connection.
+    /// A discard's acknowledgement of the exit, read after the jar's writer
+    /// wrote an answer to the closed connection: the lease is still its own.
     fn acked_as_its_lease_goes() {
         let dir = short_dir();
         let place = place_in(
@@ -148,9 +149,12 @@ mod checks {
         owner.drop_connection();
         drop(held);
         // The reader takes the ping, then stops at the acknowledgement, which
-        // it reads after its writer let the lease go.
+        // it reads after its writer found the connection gone.
         let held = stopped_at(&ack_heard);
-        waited_for("the lease to go", || ownerless(&socket));
+        assert!(
+            !ownerless(&socket),
+            "the lease went while its reader held frames the owner sent"
+        );
         drop(held);
         waited_for("the acknowledged jar to end", || !socket.exists());
     }
@@ -209,7 +213,10 @@ mod checks {
         drop(owner);
         drop(held);
         let held = stopped_at(&ack_heard);
-        waited_for("the lease to go", || ownerless(&socket));
+        assert!(
+            !ownerless(&socket),
+            "the lease went while its reader held frames the owner sent"
+        );
         drop(held);
         drop(kept);
         waited_for("the acknowledged jar to end", || !socket.exists());
@@ -217,9 +224,8 @@ mod checks {
 
     /// The owner shuts its side while the jar's writer is stopped between
     /// writing the exit and recording whom it went to, its acknowledgement
-    /// sent first and its reader stopped before it decides on it. The writer
-    /// records the exit's sending before it looks at the socket and lets the
-    /// lease go, so the acknowledgement read after still counts.
+    /// sent first and its reader stopped before it decides on it. The lease
+    /// stays while the reader holds the acknowledgement, which still counts.
     fn acked_as_it_shuts_its_side() {
         use std::io::Write as _;
         let dir = short_dir();
@@ -236,7 +242,10 @@ mod checks {
         owner.shutdown(std::net::Shutdown::Write).unwrap();
         let reader = stopped_at(&ack_decides);
         drop(writer);
-        waited_for("the lease to go", || ownerless(&socket));
+        assert!(
+            !ownerless(&socket),
+            "the lease went while its reader held frames the owner sent"
+        );
         drop(reader);
         waited_for("the acknowledged jar to end", || !socket.exists());
         drop(owner);
@@ -244,8 +253,8 @@ mod checks {
 
     /// The exit acknowledged before the jar's writer has recorded that it sent
     /// it (stopped between the write and the record), the reader stopped just
-    /// before it decides on the ack, and the lease let go by that writer
-    /// meanwhile.
+    /// before it decides on the ack, that writer writing to the closed
+    /// connection meanwhile.
     fn acked_before_its_record() {
         let dir = short_dir();
         let place = place_in(
@@ -258,13 +267,16 @@ mod checks {
         let mut owner = hanging_up(&place, &socket);
         let writer = stopped_at(&exit_written);
         exited(&mut owner);
-        // A ping answered after the connection closes lets the lease go.
+        // A ping answered after the connection closes.
         owner.send(&Msg::Ping { n: 1 }).unwrap();
         owner.send(&Msg::AckExit).unwrap();
         owner.drop_connection();
         let reader = stopped_at(&ack_decides);
         drop(writer);
-        waited_for("the lease to go", || ownerless(&socket));
+        assert!(
+            !ownerless(&socket),
+            "the lease went while its reader held frames the owner sent"
+        );
         drop(reader);
         waited_for("the acknowledged jar to end", || !socket.exists());
     }
@@ -310,9 +322,9 @@ mod checks {
     }
 
     /// #1602: a discard's acknowledgement of the exit ends the jar though the
-    /// jar's writer let the lease go first, on an answer it wrote to the closed
-    /// connection. The jar's exit lingers an hour unacknowledged, so only the
-    /// acknowledgement ends it.
+    /// jar's writer wrote an answer to the closed connection first. The jar's
+    /// exit lingers an hour unacknowledged, so only the acknowledgement ends
+    /// it.
     #[test]
     fn an_exit_acknowledged_as_its_lease_goes_ends_the_jar() {
         let (passed, said) = alone("as-its-lease-goes");
@@ -320,8 +332,8 @@ mod checks {
     }
 
     /// #1602, the refuter's second round: an ack read before the jar's writer
-    /// recorded the exit's sending, the lease let go by that writer before the
-    /// reader decides, still ends the jar.
+    /// recorded the exit's sending, that writer writing to the closed
+    /// connection before the reader decides, still ends the jar.
     #[test]
     fn an_exit_acknowledged_before_its_sending_is_recorded_ends_the_jar() {
         let (passed, said) = alone("before-its-record");
@@ -330,8 +342,9 @@ mod checks {
 
     /// #1602 (a): an owner that ended its connection while a copy of its
     /// socket lives on elsewhere (on macOS, one a process spawned between
-    /// `socket()` and its close-on-exec took) still loses its lease to the
-    /// jar's writer, and its acknowledgement of the exit still ends the jar.
+    /// `socket()` and its close-on-exec took) keeps its lease until its reader
+    /// reaches the end of what it sent, and its acknowledgement of the exit
+    /// ends the jar.
     #[test]
     fn an_exit_acknowledged_as_its_lease_goes_ends_the_jar_though_its_socket_lives_on() {
         let (passed, said) = alone("as-its-lease-goes-socket-kept");
@@ -339,8 +352,8 @@ mod checks {
     }
 
     /// #1602 (a), the refuter's round: an owner that shuts its side as the
-    /// jar writes it the exit loses its lease only once the jar has recorded
-    /// whom the exit went to, so its acknowledgement still ends the jar.
+    /// jar writes it the exit keeps its lease while its reader holds the
+    /// acknowledgement, which ends the jar.
     #[test]
     fn an_exit_acknowledged_by_an_owner_that_shuts_its_side_as_it_is_sent_ends_the_jar() {
         let (passed, said) = alone("as-it-shuts-its-side");
