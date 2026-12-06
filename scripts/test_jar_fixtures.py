@@ -2,6 +2,7 @@
 fails on a release tag left with no release, and fetches this machine's
 `spyc` and `spyc-jar` from the tarball that holds them."""
 
+import contextlib
 import importlib.util
 import io
 from pathlib import Path
@@ -99,7 +100,8 @@ class JarFixtures(unittest.TestCase):
     def run_main(self, releases, tags, runs=(), codes=()):
         """`main()` against a GitHub of `releases` and `tags`, every release
         tag's runs `runs`, each `compat` run answering the next of `codes`:
-        its result, and what `compat` was asked."""
+        its result, what `compat` was asked, and what it printed, kept out of
+        the test run's own output."""
         asked = []
         answers = iter(codes)
 
@@ -110,7 +112,8 @@ class JarFixtures(unittest.TestCase):
         def fetch(tag, cache):
             return {"spyc": cache / tag / "spyc", "spyc-jar": cache / tag / "spyc-jar"}
 
-        with tempfile.NamedTemporaryFile() as differ, \
+        out = io.StringIO()
+        with tempfile.NamedTemporaryFile() as differ, contextlib.redirect_stdout(out), \
                 mock.patch.object(jar_fixtures, "gh_json", return_value=releases), \
                 mock.patch.object(jar_fixtures, "remote_tags", return_value=tags), \
                 mock.patch.object(jar_fixtures, "release_runs", return_value=list(runs)), \
@@ -118,16 +121,18 @@ class JarFixtures(unittest.TestCase):
                 mock.patch.object(jar_fixtures, "compat", side_effect=compat), \
                 mock.patch.object(jar_fixtures.sys, "argv",
                                   ["jar_fixtures.py", "--cache", "/c", "--differ", differ.name]):
-            return jar_fixtures.main(), asked
+            code = jar_fixtures.main()
+        return code, asked, out.getvalue()
 
     def test_with_no_release_this_builds_own_binaries_are_driven(self):
-        code, asked = self.run_main([release("v2.4.0")], ["v2.4.0"])
+        code, asked, printed = self.run_main([release("v2.4.0")], ["v2.4.0"])
         self.assertEqual(code, 0)
         self.assertEqual(asked, [("this build", None, None)])
+        self.assertIn("no release from 3.0.0-rc.1 on yet", printed)
 
     def test_each_release_is_driven_and_the_first_failure_ends_the_run(self):
         releases = [release("v3.0.0-rc.1", pre=True), release("v3.0.0"), release("v3.1.0")]
-        code, asked = self.run_main(releases, ["v3.0.0-rc.1", "v3.0.0", "v3.1.0"], codes=(0, 3))
+        code, asked, _ = self.run_main(releases, ["v3.0.0-rc.1", "v3.0.0", "v3.1.0"], codes=(0, 3))
         self.assertEqual(code, 3)
         self.assertEqual([a[1] for a in asked], ["/c/v3.0.0-rc.1/spyc-jar", "/c/v3.0.0/spyc-jar"])
         self.assertEqual(asked[0][2], "/c/v3.0.0-rc.1/spyc")
@@ -139,10 +144,11 @@ class JarFixtures(unittest.TestCase):
         self.assertIn("v3.0.0-rc.1", str(raised.exception))
 
     def test_a_tag_release_yml_still_publishes_is_not_lost(self):
-        code, asked = self.run_main([release("v3.0.0-rc.1", pre=True)], ["v3.0.0-rc.1", "v3.0.0-rc.2"],
-                                    runs=[{"status": "in_progress"}])
+        code, asked, printed = self.run_main([release("v3.0.0-rc.1", pre=True)], ["v3.0.0-rc.1", "v3.0.0-rc.2"],
+                                              runs=[{"status": "in_progress"}])
         self.assertEqual(code, 0)
         self.assertEqual([a[1] for a in asked], ["/c/v3.0.0-rc.1/spyc-jar"])
+        self.assertIn("v3.0.0-rc.2: release.yml is still publishing it", printed)
 
     def test_the_binaries_are_handed_over_by_the_names_the_test_reads(self):
         test = (ROOT / "tests/jar_compat.rs").read_text(encoding="utf-8")
