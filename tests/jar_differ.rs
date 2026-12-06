@@ -52,7 +52,7 @@ impl Jar {
             .tempdir_in("/tmp")
             .unwrap();
         let socket = dir.path().join("j.sock");
-        let mut process = Command::new(binary)
+        let mut process = test_jars::tie(&mut Command::new(binary))
             .args(["--wire", "1"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

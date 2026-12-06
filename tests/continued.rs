@@ -22,6 +22,8 @@ use saved_sessions::saved_session_files;
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
@@ -55,6 +57,7 @@ impl Shell {
         cmd.arg("-i");
         cmd.cwd(project);
         cmd.env_clear();
+        cmd.env(test_jars::LIFELINE, test_jars::lifeline());
         for (k, v) in [
             ("HOME", home.as_os_str()),
             ("XDG_STATE_HOME", home.join("state").as_os_str()),

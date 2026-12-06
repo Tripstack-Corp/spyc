@@ -730,6 +730,9 @@ pub fn spawn(
             .stdin(input),
         |cmd, (k, v)| cmd.env(k, v),
     );
+    // A test's jar ends once the test process has (`crate::test_jars`).
+    #[cfg(test)]
+    let cmd = cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
     let mut jar = match cmd.spawn() {
         Ok(jar) => jar,
         Err(e) => {

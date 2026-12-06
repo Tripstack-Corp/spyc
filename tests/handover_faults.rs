@@ -465,6 +465,7 @@ impl Spyc {
         cmd.args(args);
         cmd.cwd(cwd);
         cmd.env_clear();
+        cmd.env(test_jars::LIFELINE, test_jars::lifeline());
         for (k, v) in world.env(home) {
             cmd.env(k, v);
         }
@@ -828,13 +829,15 @@ fn a_jar_slow_to_answer_has_not_lost_its_program() {
     use rustix::process::{Pid, Signal, kill_process};
     let world = World::new();
     let socket = world.runtime().join("spyc/jars/slow.sock");
-    let jar = std::process::Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
-        .args(["--wire", "1"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let jar = test_jars::tie(&mut std::process::Command::new(env!(
+        "CARGO_BIN_EXE_spyc-jar"
+    )))
+    .args(["--wire", "1"])
+    .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .unwrap();
     let mut jar = test_jars::Ending(jar);
     jar.0
         .stdin

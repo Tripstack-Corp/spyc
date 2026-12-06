@@ -177,6 +177,7 @@ impl Jar {
             .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
             .args(flags)
             .env_clear()
+            .env(test_jars::LIFELINE, test_jars::lifeline())
             .envs(dirs.env())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -560,6 +561,7 @@ impl Attached {
         cmd.args(args);
         cmd.cwd(&dirs.project);
         cmd.env_clear();
+        cmd.env(test_jars::LIFELINE, test_jars::lifeline());
         for (k, v) in dirs.env() {
             cmd.env(k, v);
         }
@@ -788,6 +790,7 @@ impl Drop for EndSessions<'_> {
                 let _ = Command::new(env!("CARGO_BIN_EXE_spyc"))
                     .args(["shutdown", "-y", &name])
                     .env_clear()
+                    .env(test_jars::LIFELINE, test_jars::lifeline())
                     .envs(self.0.env())
                     .stdin(Stdio::null())
                     .output();
@@ -856,6 +859,7 @@ fn spyc_attach_says_what_runs_when_no_session_matches() {
         let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
             .args(args)
             .env_clear()
+            .env(test_jars::LIFELINE, test_jars::lifeline())
             .envs(dirs.env())
             .stdin(Stdio::null())
             .output()
@@ -890,6 +894,7 @@ fn spyc_attach_from_inside_spyc_is_refused_unless_forced() {
         let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
             .args(args)
             .env_clear()
+            .env(test_jars::LIFELINE, test_jars::lifeline())
             .envs(dirs.env())
             .env(inside.0, inside.1)
             .stdin(Stdio::null())
@@ -1159,6 +1164,7 @@ fn a_session_shut_down_forgets_its_token() {
     let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
         .args(["shutdown", NAME, "-y"])
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .envs(dirs.env())
         .stdin(Stdio::null())
         .output()
@@ -1282,6 +1288,7 @@ fn spyc_shutdown_refuses_a_sessions_directory_open_to_others() {
     let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
         .args(["shutdown", NAME, "-y"])
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .envs(dirs.env())
         .stdin(Stdio::null())
         .output()
@@ -1303,6 +1310,7 @@ fn spyc_jars_refuses_a_directory_open_to_others() {
     let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
         .arg("--jars")
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .envs(dirs.env())
         .stdin(Stdio::null())
         .output()
@@ -1595,6 +1603,7 @@ fn spyc_shutdown_from_inside_spyc_is_refused() {
     let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
         .args(["shutdown", NAME, "-y"])
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .envs(dirs.env())
         .env("SPYC_PANE_ID", "a-pane")
         .stdin(Stdio::null())
@@ -1620,6 +1629,7 @@ fn spyc_shutdown_refuses_with_only_a_live_jar_socket_in_its_env() {
     let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
         .args(["shutdown", NAME, "-y"])
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .envs(dirs.env())
         .env("SPYC_JAR_SOCKET", jar.socket.as_os_str())
         .stdin(Stdio::null())

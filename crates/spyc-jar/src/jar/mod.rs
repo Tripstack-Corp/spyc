@@ -48,6 +48,8 @@ mod end;
 mod input;
 mod kitty;
 mod life;
+#[cfg(debug_assertions)]
+mod lifeline;
 mod outbox;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -707,6 +709,8 @@ impl Ready {
         }
         end::on_panic(shared.cfg.socket.clone());
         gate.settle(true);
+        #[cfg(debug_assertions)]
+        lifeline::watch(&shared);
         Ok(shared)
     }
 }

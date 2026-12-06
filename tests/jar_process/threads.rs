@@ -145,8 +145,9 @@ fn an_owner_the_jar_has_no_writer_for_leaves_the_lease_to_the_next() {
         &sh(&test_programs::cat()),
     );
     // A jar not held for its owner runs its acceptor and four threads: the
-    // PTY's reader and writer, the program's waiter and the reaper.
-    let idle = 5;
+    // PTY's reader and writer, the program's waiter and the reaper; and,
+    // tied to this test (`SPYC_JAR_TEST_LIFELINE`), the lifeline's.
+    let idle = 6;
     eventually("the jar to listen, idle", || {
         jar.socket.exists() && tasks(&jar) == idle
     });

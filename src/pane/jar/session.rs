@@ -543,10 +543,14 @@ pub(super) fn start_in(
     // (`crate::child_io`).
     let input = crate::child_io::input(&start.encode()).context("hand the jar its start")?;
     // Only its start, of spyc's descriptors (#1614).
-    let mut jar = spyc_jar::spawn::Spawn::new(&place.binary)
+    let spawn = spyc_jar::spawn::Spawn::new(&place.binary)
         .arg0(format!("spyc-jar {name}"))
         .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
-        .stdin(input)
+        .stdin(input);
+    // A test's jar ends once the test process has (`crate::test_jars`).
+    #[cfg(test)]
+    let spawn = spawn.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
+    let mut jar = spawn
         .spawn()
         .with_context(|| format!("start {}", place.binary.display()))?;
     // Its point is the caller's (`detach.jar-started`, `move.jar-started`),
