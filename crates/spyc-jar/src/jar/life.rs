@@ -182,10 +182,7 @@ pub(super) fn wait_child(shared: &Shared) {
                 break (ended(status), crate::record::program_ended(raw, status));
             }
             Err(e) => {
-                let line = format!(
-                    "{}{raw}, couldn't be reaped: {e}",
-                    crate::record::PROGRAM_END
-                );
+                let line = format!("its program, pid {raw}, couldn't be reaped: {e}");
                 break ((-1, false), line);
             }
         }
