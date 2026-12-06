@@ -348,11 +348,14 @@ fn lookup(held: &Held, sock: &UnixStream) {
     }
     crate::jar::no_sigpipe(sock);
     let _ = sock.set_nonblocking(false);
-    let _ = sock.set_read_timeout(Some(WAIT));
     let _ = sock.set_write_timeout(Some(WAIT));
-    let mut s = sock;
     let answer = |msg: &Msg| proto::write_msg(&mut &*sock, msg).is_ok();
-    let Ok(Some(Msg::Hello { version, role, .. })) = proto::read_msg_max(&mut s, proto::MAX_HELLO)
+    // Each read waits for what is left of one deadline, polled again after a
+    // signal, rather than a socket's read timeout, which each read of a frame
+    // starts over.
+    let mut hello = crate::jar::By::until(sock, Instant::now() + WAIT);
+    let Ok(Some(Msg::Hello { version, role, .. })) =
+        proto::read_msg_max(&mut hello, proto::MAX_HELLO)
     else {
         answer(&Msg::Refused {
             reason: reason::INVALID,
@@ -393,13 +396,9 @@ fn lookup(held: &Held, sock: &UnixStream) {
     // The frame rule, as `carried` keeps it: an unknown kind is skipped if
     // ancillary and answered if critical, and the question is still to come,
     // within one deadline however many frames come first.
-    let until = Instant::now() + WAIT;
+    let mut question = crate::jar::By::until(sock, Instant::now() + WAIT);
     let reply = loop {
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() || sock.set_read_timeout(Some(left)).is_err() {
-            return;
-        }
-        match proto::read_msg(&mut s) {
+        match proto::read_msg(&mut question) {
             Ok(Some(Msg::Ping { n })) => break Msg::Pong { n },
             Ok(Some(Msg::Describe)) => {
                 break Msg::Description {
