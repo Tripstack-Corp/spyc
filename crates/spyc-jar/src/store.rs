@@ -16,6 +16,10 @@
 //! copied, opened without blocking (a FIFO would wait for a writer, a device
 //! never ends), and a copy for an upgrade that didn't happen is removed
 //! ([`remove_copy`]): review finding A3.
+//!
+//! A debug build's first lock of a copy fails once with the error
+//! `SPYC_JAR_LOCK_FAULT` names ([`lock_fault`]); a release build has no
+//! such hook.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -70,7 +74,7 @@ impl CopyLock {
         )
         .with_context(|| format!("open {}", entry.display()))?;
         loop {
-            match rustix::fs::flock(&fd, FlockOperation::LockShared) {
+            match lock_fault().and_then(|()| rustix::fs::flock(&fd, FlockOperation::LockShared)) {
                 Ok(()) => return Ok(Some(Self { _held: fd })),
                 Err(rustix::io::Errno::INTR) => {}
                 Err(e) if locks_refused(e) => return Ok(None),
@@ -78,6 +82,34 @@ impl CopyLock {
             }
         }
     }
+}
+
+/// The error a debug build's first lock of a copy fails with, once, when
+/// `SPYC_JAR_LOCK_FAULT` names it (`INTR`, `NOLCK` or `MFILE`): a signal,
+/// a file system's refusal, and any other failure, which no test's file
+/// system gives at will.
+#[cfg(debug_assertions)]
+fn lock_fault() -> rustix::io::Result<()> {
+    use rustix::io::Errno;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FAILED: AtomicBool = AtomicBool::new(false);
+    let e = match std::env::var("SPYC_JAR_LOCK_FAULT").as_deref() {
+        Ok("INTR") => Errno::INTR,
+        Ok("NOLCK") => Errno::NOLCK,
+        Ok("MFILE") => Errno::MFILE,
+        _ => return Ok(()),
+    };
+    if FAILED.swap(true, Ordering::SeqCst) {
+        Ok(())
+    } else {
+        Err(e)
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[allow(clippy::unnecessary_wraps)]
+const fn lock_fault() -> rustix::io::Result<()> {
+    Ok(())
 }
 
 /// Whether `e` is a file system refusing a directory's lock: `ENOLCK`, or

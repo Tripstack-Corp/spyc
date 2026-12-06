@@ -635,6 +635,77 @@ fn a_kept_copy_is_locked_while_the_jar_keeps_it() {
     assert_program_survives(&mut jar, owner, "a kept copy locked");
 }
 
+/// A jar whose first lock of a copy fails with `fault`
+/// (`SPYC_JAR_LOCK_FAULT`), its owner, and what the owner has seen.
+fn lock_failing(fault: &str) -> (Jar, Client, Seen) {
+    let at: &std::path::Path = fault.as_ref();
+    let mut jar = Jar::start_env(&[("SPYC_JAR_LOCK_FAULT", at)], &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    (jar, owner, seen)
+}
+
+/// Whether someone holds a lock on the copy `kept`: no exclusive lock can
+/// be had on its entry.
+fn copy_locked(jar: &Jar, kept: &str) -> bool {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+    let entry = open(
+        copies_dir(jar).join(kept),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .expect("the kept copy's entry");
+    let free = flock(&entry, FlockOperation::NonBlockingLockExclusive).is_ok();
+    let _ = flock(&entry, FlockOperation::Unlock);
+    !free
+}
+
+/// A copy's lock that fails other than by its file system's refusal
+/// (`EMFILE`, injected) fails the copy, and the upgrade: a copy kept
+/// unlocked where locks are taken would be swept by its age alone.
+#[test]
+fn a_copys_lock_that_fails_otherwise_fails_the_copy() {
+    let (mut jar, mut owner, mut seen) = lock_failing("MFILE");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(&answer, Some(Msg::Refused { why, .. }) if why.contains("lock ")),
+        "the copy fails, naming its lock: {answer:?}"
+    );
+    let left = copy_entries(&jar);
+    assert!(left.is_empty(), "no copy is left: {left:?}");
+    assert_program_survives(&mut jar, owner, "a copy's lock that failed");
+}
+
+/// A file system that refuses a directory's lock (`ENOLCK`, injected) lets
+/// the copy go on unlocked, as the sweep can't lock it there either: a busy
+/// upgrade's copy is kept, and nobody holds its lock.
+#[test]
+fn a_copy_goes_unlocked_where_its_file_system_refuses_locks() {
+    let (mut jar, mut owner, mut seen) = lock_failing("NOLCK");
+    let named = busy_once(&jar, "jar-busy-once", "refused");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    assert!(
+        !copy_locked(&jar, &kept),
+        "the copy {kept} is kept unlocked"
+    );
+    assert_program_survives(&mut jar, owner, "a copy kept unlocked");
+}
+
+/// A copy's lock that a signal interrupts (`EINTR`, injected) is taken
+/// again: a busy upgrade's copy is kept, locked.
+#[test]
+fn a_copys_lock_that_a_signal_interrupts_is_taken_again() {
+    let (mut jar, mut owner, mut seen) = lock_failing("INTR");
+    let named = busy_once(&jar, "jar-busy-once", "interrupted");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    assert!(copy_locked(&jar, &kept), "the copy {kept} is kept locked");
+    assert_program_survives(&mut jar, owner, "a copy's lock interrupted");
+}
+
 /// Refuter round 3's nit: an upgrade that took a kept copy and panicked
 /// (here at its second validation, the first upgrade's being the first)
 /// removes the copy as the panic unwinds, where it was left for a sweep.
