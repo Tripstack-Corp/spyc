@@ -189,7 +189,7 @@ fn spans(chars: &[char]) -> Vec<Span> {
 /// `src` with the contents of every comment, string, raw string and char
 /// literal blanked, each char a space and each line where it was: what is
 /// left is code, line for line.
-fn code_only(src: &str) -> String {
+pub fn code_only(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();
     let mut out = chars.clone();
     for span in spans(&chars) {
