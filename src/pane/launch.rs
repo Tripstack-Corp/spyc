@@ -145,6 +145,22 @@ impl Pane {
         Ok(pane)
     }
 
+    /// A stand-in, watched by the worker `start` starting its tab.
+    #[must_use]
+    pub fn started_by(mut self, start: jar::Watch) -> Self {
+        self.start = Some(start);
+        self
+    }
+
+    /// The jar whose program this stand-in's restart has told to end, its
+    /// end not yet seen.
+    pub fn restart_told_to_end(&self) -> Option<std::path::PathBuf> {
+        self.start
+            .as_ref()
+            .filter(|_| self.starting)
+            .and_then(jar::Watch::told_to_end_at)
+    }
+
     /// A tab's stand-in pane, around `jar`'s stand-ins (`jar::starting`,
     /// `jar::unstarted`): `starting` while the tab's jar starts or is taken
     /// back.

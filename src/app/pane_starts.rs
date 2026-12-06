@@ -459,7 +459,8 @@ impl App {
         let process = taking.process();
         let retake = matches!(taking, Taking::Retake(..));
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
-        let stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?;
+        let stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?
+            .started_by(watch.clone());
         // The replaced tab's connection is the start's from here: its pane,
         // replaced next, signals nothing through it (#1792).
         taking.hand_over();

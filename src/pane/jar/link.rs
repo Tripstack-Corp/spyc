@@ -790,7 +790,7 @@ pub(super) fn stand_in(
     (rows, cols): (u16, u16),
 ) -> (super::Jarred, Watch) {
     let (open, held) = mpsc::channel();
-    let tab = Arc::new(());
+    let tab = Arc::new(Starting::default());
     let watch = Watch {
         notes: open.clone(),
         tab: Arc::downgrade(&tab),
@@ -826,12 +826,19 @@ pub(super) fn stand_in(
     (jarred, watch)
 }
 
+/// What a starting tab's stand-in and the worker starting it share.
+#[derive(Debug, Default)]
+struct Starting {
+    /// The jar whose program the restart has sent a kill.
+    told_to_end: std::sync::OnceLock<PathBuf>,
+}
+
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
 /// tab still wants what's being started, and lines to add to its screen.
 #[derive(Clone, Debug)]
 pub struct Watch {
     notes: mpsc::Sender<Vec<u8>>,
-    tab: std::sync::Weak<()>,
+    tab: std::sync::Weak<Starting>,
 }
 
 impl Watch {
@@ -839,6 +846,20 @@ impl Watch {
     /// meanwhile wants nothing.
     pub fn wanted(&self) -> bool {
         self.tab.strong_count() > 0
+    }
+
+    /// The restart has sent the program in the jar at `socket` a kill.
+    pub(super) fn told_to_end(&self, socket: &std::path::Path) {
+        if let Some(tab) = self.tab.upgrade() {
+            let _ = tab.told_to_end.set(socket.to_path_buf());
+        }
+    }
+
+    /// The jar whose program the restart has sent a kill, once it has.
+    pub fn told_to_end_at(&self) -> Option<PathBuf> {
+        self.tab
+            .upgrade()
+            .and_then(|tab| tab.told_to_end.get().cloned())
     }
 
     /// Add `line` to the stand-in's screen.
@@ -924,7 +945,7 @@ struct GoneChild {
     ended: Option<Lost>,
     /// What a [`Watch`] sees go once the stand-in is killed, as a tab's
     /// close does at once (`Pane::shutdown_detached`), or dropped.
-    tab: Option<Arc<()>>,
+    tab: Option<Arc<Starting>>,
 }
 
 impl ChildKiller for GoneChild {

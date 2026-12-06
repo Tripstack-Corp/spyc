@@ -1436,9 +1436,18 @@ setting alike: nothing decides what a build does by its version
   over that connection (`link::RESTART_PING`); one that doesn't is refused
   with nothing sent. Once the kill has gone, no timer refuses: the restart
   waits for the exit and for the jar to go, saying so, and ends only when
-  the tab closes or the connection is lost first (`jar::ToldToEnd`, nothing
-  started). Guarded by `a_restart_whose_jar_doesnt_answer_sends_its_program_nothing`
-  and `a_restart_that_has_sent_its_kill_waits_for_its_program_to_end`.
+  the tab closes (its close says the kill was sent and the end wasn't seen,
+  naming the jar) or the connection is lost first (`jar::ToldToEnd`, nothing
+  started). That holds on the token path too: the restart pings while it
+  waits, so the jar keeps its connection past the jar's deadline, and a
+  connection that closes is looked at again only once the jar has taken
+  its socket away, as one ending does (#1695); a jar killed leaves its
+  socket. Guarded by `a_restart_whose_jar_doesnt_answer_sends_its_program_nothing`,
+  `a_restart_whose_jar_doesnt_answer_its_own_connection_sends_nothing`,
+  `a_restart_that_has_sent_its_kill_waits_for_its_program_to_end`,
+  `a_restart_closed_once_its_kill_is_sent_says_so_and_names_its_jar`,
+  `a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing` and
+  `a_restart_waiting_on_its_programs_end_keeps_its_connection`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

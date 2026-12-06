@@ -143,6 +143,8 @@ pub struct Pane {
     /// A stand-in for a tab whose jar is starting or being taken back, which
     /// spyc replaces when the worker's pane lands (`app::pane_starts`).
     starting: bool,
+    /// The worker starting it, as a stand-in's restart sees it.
+    start: Option<jar::Watch>,
 }
 
 impl Pane {
@@ -218,6 +220,7 @@ impl Pane {
             scroll_offset: 0,
             scrolling: false,
             starting: false,
+            start: None,
         }
     }
 

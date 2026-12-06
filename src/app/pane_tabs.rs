@@ -659,6 +659,14 @@ impl App {
             .pane_tabs
             .as_ref()
             .map(|t| t.active_info().claim_owner.clone());
+        // A restart that has sent its kill starts nothing once its tab
+        // closes, and the close says so, naming the jar.
+        let told = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|t| t.active().restart_told_to_end());
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && !tabs.close_active()
         {
@@ -667,6 +675,12 @@ impl App {
             self.state.active_project_mut().focus = state::Focus::FileList;
             self.view.needs_full_repaint = true;
             self.state.flash_info("pane: last tab closed");
+        }
+        if let Some(socket) = told {
+            self.state.flash_info(format!(
+                "pane: tab closed: {}",
+                crate::pane::jar::ToldToEnd(socket)
+            ));
         }
         if let Some(owner) = closing_owner {
             self.state.scope_registry.retain(|c| c.owner != owner);

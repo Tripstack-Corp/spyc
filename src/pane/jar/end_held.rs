@@ -11,10 +11,14 @@
 //!
 //! Once the kill is sent, no timer refuses the restart: it waits for the
 //! program's exit, then for the jar to go, saying so on the tab's screen.
-//! The tab closing ends the wait, and nothing starts. So does the tab's own
-//! connection closing before the exit came ([`ToldToEnd`]). A connection
-//! made with the token that closes first is looked at again, as a jar whose
-//! program had already ended closes one it has just welcomed (#1695).
+//! It pings the jar meanwhile, so a jar keeps a connection that has nothing
+//! else to say. The tab closing ends the wait, and nothing starts: its close
+//! says the kill was sent and the end wasn't seen, naming the jar. So does
+//! the connection the kill went over closing before the exit came, while the
+//! jar may still be there ([`ToldToEnd`]). One made with the token that
+//! closes as its jar goes is looked at again: a jar whose program had
+//! already ended takes its socket and lock away, then closes one it has just
+//! welcomed (#1695).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -26,12 +30,13 @@ use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{JarSignal, Msg, Role, reason};
 
 use super::link::{Link, Lost, RESTART_PING, Watch};
+use super::place::{SocketState, socket_state};
 use super::take::{Holder, LET_GO_POLL, NoToken, OwnedElsewhere, holder};
-use super::{END_HELD_WAIT, ENDING_POLL, JarProcess, Place, REBIND_WAIT, held, tokens};
+use super::{END_HELD_WAIT, ENDING_POLL, JarProcess, PING_EVERY, Place, REBIND_WAIT, held, tokens};
 
-/// A restart's kill went to the program, but the connection it went over
-/// closed before the program's exit came: whether the program ended, nothing
-/// saw, and nothing was started.
+/// A restart's kill went to the program, but its exit didn't come: the
+/// connection the kill went over closed first, or the tab closed. Whether
+/// the program ended, nothing saw, and nothing was started.
 #[derive(Debug)]
 pub struct ToldToEnd(pub PathBuf);
 
@@ -39,8 +44,8 @@ impl std::fmt::Display for ToldToEnd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "its program was told to end in its jar at {}, but its end wasn't seen before the \
-             connection closed; nothing was started",
+            "its program was told to end in its jar at {}, but its end wasn't seen; nothing was \
+             started",
             self.0.display()
         )
     }
@@ -71,13 +76,18 @@ impl Ending<'_> {
         Ok(())
     }
 
-    /// Refused, saying `why`, once the checks' time is up.
+    /// Refused, saying `why`, once the checks' time is up, while no kill
+    /// has gone: once one has, no timer refuses, and the restart waits.
     fn due(&self, why: impl FnOnce() -> String) -> anyhow::Result<()> {
-        anyhow::ensure!(Instant::now() < self.until, "{}", why());
+        anyhow::ensure!(self.killed || Instant::now() < self.until, "{}", why());
         Ok(())
     }
 
+    /// The checks' time left; once a kill has gone, a connection's own wait.
     fn left(&self) -> Duration {
+        if self.killed {
+            return END_HELD_WAIT;
+        }
         self.until.saturating_duration_since(Instant::now())
     }
 
@@ -94,6 +104,9 @@ impl Ending<'_> {
     /// The kill has gone: from now on, the restart waits for its program.
     fn told_to_end(&mut self) {
         self.killed = true;
+        if let Some(w) = self.watch {
+            w.told_to_end(self.socket);
+        }
         self.say("Its program was told to end: waiting for it to end…");
     }
 
@@ -246,6 +259,13 @@ fn end_as_owner(
             if end_through(client, ending)? {
                 return Ok(true);
             }
+            // The kill went, and the connection closed before the exit came
+            // while the jar may still be there: the end wasn't seen. Only a
+            // jar ending has taken its socket away first (#1695), and the
+            // loop's head waits for it to go. One killed leaves its socket.
+            if ending.killed && socket_state(socket) != SocketState::Missing {
+                return Err(ToldToEnd(socket.to_path_buf()).into());
+            }
             // Closed before the exit came: the loop's head looks again, a
             // poll on, so a jar that drops each owner isn't asked in a spin.
             *unanswered = true;
@@ -354,8 +374,17 @@ fn end_through(mut client: Client, ending: &mut Ending<'_>) -> anyhow::Result<bo
     if let Err(e) = client.send(&Msg::Replay { from: u64::MAX }) {
         return closed(e.into());
     }
+    // The jar lets an owner silent past its deadline go, closing the
+    // connection: one waiting on the exit is heard from as the tab's is.
+    let mut sent = Instant::now();
     loop {
         ending.wanted()?;
+        if sent.elapsed() >= PING_EVERY {
+            if let Err(e) = client.send(&Msg::Ping { n: 0 }) {
+                return closed(e.into());
+            }
+            sent = Instant::now();
+        }
         match client.recv(LET_GO_POLL) {
             Ok(Some(Msg::Exited { .. })) => break,
             Ok(Some(Msg::Output { offset, bytes })) => {

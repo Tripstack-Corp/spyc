@@ -328,9 +328,10 @@ mod checks {
     }
 
     /// A connection's end is no exit: a jar that drops each owner while it
-    /// still runs, and so may its program, is refused at the restart's
-    /// bound, never read as ended (the refuter's probe). It is asked again
-    /// at most once a `LET_GO_POLL`, never in a spin: each ask
+    /// still runs, and so may its program, is refused, never read as ended
+    /// (the refuter's probe): at the restart's bound while no kill has
+    /// reached it, and as its connection closes once one has. It is asked
+    /// again at most once a `LET_GO_POLL`, never in a spin: each ask
     /// after the first comes a poll after the one before, and none comes past
     /// the restart's bound, so there are at most as many as polls fit in it,
     /// and one more. Load only makes fewer.
