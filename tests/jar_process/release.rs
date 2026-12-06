@@ -168,3 +168,82 @@ fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
         String::from_utf8_lossy(&seen.text)
     );
 }
+/// An exit acknowledged by the owner it went to ends the jar when a detach
+/// lets that owner's lease go between the ack's read and its decision
+/// (`State::exit_sent_to`). The program has the jar detach its owner, held
+/// as it lets the lease go (`owner-leaving`); the program exits, and the
+/// owner reads the exit and acknowledges it, its reader held about to decide
+/// (`ack-decides`). The lease goes, the detach held before it ends the
+/// connection (`owner-released`), then the reader decides: the ack is the
+/// owner's, so the jar refuses nothing and, lingering an hour for an ack,
+/// ends.
+#[test]
+fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
+    let files = socket_dir();
+    let asks = files.path().join("asks");
+    let made = Command::new("mkfifo").arg(&asks).status().expect("mkfifo");
+    assert!(made.success(), "mkfifo asks");
+    // Read and written here, so neither end waits for the other to open.
+    let mut ask = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&asks)
+        .expect("the program's FIFO");
+    let program = format!(
+        "exec '{}' program-events < '{}'",
+        env!("CARGO_BIN_EXE_spyc-jar"),
+        asks.display()
+    );
+    let pause = Pause::with_later(&["ack-decides", "owner-released"], &["owner-leaving"]);
+    let mut jar = Jar::spawn_with(
+        None,
+        &pause.env(),
+        None,
+        &[],
+        &sh(&program),
+        Some(Duration::from_secs(3600)),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, false, |s| s.contains("program: attached"));
+    pause.make("owner-leaving");
+    ask.write_all(b"detach\n")
+        .expect("ask the program to detach its owner");
+    let mut leaving = pause.reached("owner-leaving");
+    owner
+        .send(&Msg::Signal {
+            signal: spyc_jar::proto::JarSignal::Hangup as i32,
+        })
+        .expect("end the program");
+    loop {
+        match next_msg(&mut owner) {
+            Ok(Some(Msg::Exited { .. })) => break,
+            Ok(Some(_)) => {}
+            other => panic!("the owner wasn't sent the exit: {other:?}"),
+        }
+    }
+    owner.send(&Msg::AckExit).expect("acknowledge the exit");
+    let deciding = pause.reached("ack-decides");
+    leaving
+        .write_all(b"!")
+        .expect("let the detach's release go");
+    let released = pause.reached("owner-released");
+    assert!(
+        described(&jar, "owner").starts_with("none"),
+        "premise: the detached owner's lease has gone"
+    );
+    drop(deciding);
+    // Its connection still open, the owner hears a refusal of its ack, or
+    // the end of the jar.
+    loop {
+        match next_msg(&mut owner) {
+            Ok(Some(Msg::Refused { reason, why })) => {
+                panic!("the jar refused the ack of the owner its exit went to: {reason} {why}")
+            }
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    drop(released);
+    eventually("the acknowledged jar to end", || !jar.socket.exists());
+}
