@@ -1,6 +1,7 @@
-"""Each shipped binary is held to its size budget (#933): scripts/binary-size.sh,
-run on stand-in binaries of chosen sizes against a budgets file of the test's
-own, and the checked-in budgets file names every binary a release ships.
+"""Each shipped binary is held to its size budget (#933) and carries no test's
+variable: scripts/binary-size.sh, run on stand-in binaries of chosen sizes and
+bytes against a budgets file of the test's own, and the checked-in budgets
+file names every binary a release ships.
 """
 
 from pathlib import Path
@@ -20,7 +21,9 @@ def run(budgets, binaries, summary=None):
         args = []
         for name, size in binaries:
             path = Path(d, name)
-            if size is not None:
+            if isinstance(size, bytes):
+                path.write_bytes(size)
+            elif size is not None:
                 path.write_bytes(b"\0" * size)
             args.append(f"{name}={path}")
         env = {"PATH": "/usr/bin:/bin", "SPYC_SIZE_BUDGETS": str(budget_file)}
@@ -50,6 +53,15 @@ class BinarySizeBudget(unittest.TestCase):
         r, _ = run("spyc-x 1000\n", [("spyc-x", None)])
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("no binary", r.stdout)
+
+    def test_a_binary_carrying_the_test_lifeline_fails(self):
+        # A debug build's jar reads SPYC_JAR_TEST_LIFELINE, and a debug
+        # spyc's tests set it: neither may reach a release binary.
+        carrying = b"\0" * 100 + b"SPYC_JAR_TEST_LIFELINE" + b"\0" * 100
+        r, _ = run("spyc-x 1000\nspyc-y 1000\n", [("spyc-x", carrying), ("spyc-y", 10)])
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("spyc-x: carries SPYC_JAR_TEST_LIFELINE", r.stdout)
+        self.assertNotIn("spyc-y: carries", r.stdout)
 
     def test_every_binary_release_yml_ships_has_a_budget_and_is_checked(self):
         budgets = (ROOT / "scripts/binary-size-budgets").read_text(encoding="utf-8")
