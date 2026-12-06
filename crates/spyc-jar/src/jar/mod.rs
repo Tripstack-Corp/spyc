@@ -87,6 +87,9 @@ pub(crate) struct Conn {
     pub(crate) fg_sent: AtomicU32,
     pub(crate) closed: AtomicBool,
     pub(crate) writer_done: AtomicBool,
+    /// Let go (`conn::release`): an owner's connection holds the lease from
+    /// its welcome until then.
+    pub(crate) released: AtomicBool,
 }
 
 /// A thread that may hold bytes in flight, and so parks for an upgrade.

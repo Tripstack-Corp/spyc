@@ -21,13 +21,14 @@ pub struct Outbox {
     bytes: usize,
 }
 
-/// The most a connection's outbox holds when a frame is added: a client that
-/// has left this much unread loses its connection.
+/// The most a connection's outbox holds when a frame is added: past it the
+/// jar stops writing to the client, which has left this much unread.
 const OUTBOX_CAP: usize = proto::MAX_FRAME;
 
 impl Conn {
     /// Send `msg` on this connection. A client that has let its outbox fill
-    /// is closed, and a lookup that won't take its answer too.
+    /// is written no more (`Conn::close`), and a lookup that won't take its
+    /// answer is closed.
     pub(crate) fn send(&self, shared: &Shared, msg: &Msg) {
         // SPYC-TRAP(jar-one-writer): only the writer writes a connection's
         // socket; a thread that writes it under a lock wedges the jar.
@@ -87,11 +88,26 @@ impl Conn {
         out.frames.drain(..).flatten().collect()
     }
 
-    /// End the connection: its reader and writer see the socket shut, and
-    /// any write blocked on it returns.
+    /// End the jar's writing to the connection: its writer stops, any write
+    /// blocked on it returns, what waits in its outbox is dropped, and the
+    /// client sees the end of what the jar sends. A connection holding the
+    /// lease is read on: only its reader ends it, at the end of what the
+    /// owner sent (R21). Any other is shut both ways, so its reader ends too.
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let _ = self.sock.shutdown(std::net::Shutdown::Both);
+        let mut out = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        out.frames.clear();
+        out.bytes = 0;
+        drop(out);
+        // SPYC-TRAP(owner-read-to-its-end): the jar never shuts the reading
+        // half of an owner's connection; on macOS that discards what the
+        // owner sent and the jar hasn't read.
+        let how = if self.role == Role::Owner && !self.released.load(Ordering::SeqCst) {
+            std::net::Shutdown::Write
+        } else {
+            std::net::Shutdown::Both
+        };
+        let _ = self.sock.shutdown(how);
     }
 }
 

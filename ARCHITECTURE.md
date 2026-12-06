@@ -1483,19 +1483,25 @@ setting alike: nothing decides what a build does by its version
   `a_successor_is_welcomed_once_the_released_owners_connection_ends` and
   `a_detached_owner_is_gone_once_its_connection_ends`.
 <!-- SPYC-TRAP: owner-read-to-its-end -->
-- **An owner's last frames are its own** (#1602, the owner's ruling of
-  2026-12-06). A connection is an ordered stream. A client that takes
-  nothing more (a failed write, a hangup) stops its connection's writer,
-  and only that: every whole frame it sent before its end is still its own,
-  and its reader ends the connection, and an owner's lease, at the end of
-  what it sent (an end of file, or on Linux a reset after the frames when
-  the client closed with the jar's output unread), or at the deadline. A
-  partial frame at the end is dropped. A connection whose writer has
-  stopped queues nothing more (`Conn::queue`), so a full outbox can't
-  close it first. The writer once let the lease go and closed the
-  connection itself, on a failed write or a hangup it saw after a write
-  that landed, and frames its reader still held (a quitting spyc's
-  snapshot) were refused, or on macOS flushed by the close (#1827).
+- **An owner's last frames are its own** (#1602, #1827, the owner's rulings
+  of 2026-12-06). An owner's connection is an ordered stream: every whole
+  frame the owner sent before it shut its side or closed is acted on as the
+  owner's, in order, before that close takes effect, and a partial frame at
+  the end is dropped. Only the connection's reader ends it, and an owner's
+  lease with it, at the end of what the owner sent (an end of file, or on
+  Linux a reset after the frames when the owner closed with the jar's output
+  unread), or at the deadline. A jar that can't write to an owner's
+  connection stops writing to it, and that ends neither the lease nor the
+  reading: a failed write stops the writer, and a full outbox closes the
+  connection (`Conn::close`), which drops what waits in it and shuts only
+  its writing half, so the owner sees the end. The jar never shuts the
+  reading half of a connection holding the lease: on macOS that discards
+  what the owner sent and the jar hasn't read. A connection whose writer has
+  stopped queues nothing more (`Conn::queue`). The writer once let the lease
+  go and closed the connection itself, on a failed write or a hangup it saw
+  after a write that landed, and frames its reader still held (a quitting
+  spyc's snapshot) were refused; a full outbox shut the connection both
+  ways, and on macOS discarded the frames the jar hadn't read (#1827).
 <!-- SPYC-TRAP: jar-start-told-never-concluded -->
 - **A program slow to start is reported, never taken for failed** (issue
   #1473). The jar starts its program through its own helper,

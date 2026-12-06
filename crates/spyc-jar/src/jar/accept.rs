@@ -34,6 +34,7 @@ pub(super) fn register(shared: &Shared, id: u64, role: Role, sock: Arc<UnixStrea
         closed: AtomicBool::new(false),
         // A lookup has no writer.
         writer_done: AtomicBool::new(role == Role::Lookup),
+        released: AtomicBool::new(false),
     });
     shared.conns().insert(id, Arc::clone(&conn));
     conn

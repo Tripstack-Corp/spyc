@@ -419,7 +419,10 @@ pub(super) fn release(shared: &Shared, id: u64) {
         crate::pause::at_once_ready("owner-leaving");
     }
     let mut st = shared.lock();
-    shared.conns().remove(&id);
+    let gone = shared.conns().remove(&id);
+    if let Some(conn) = gone {
+        conn.released.store(true, Ordering::SeqCst);
+    }
     let was_owner = st.owner == Some(id);
     if was_owner {
         st.owner = None;
