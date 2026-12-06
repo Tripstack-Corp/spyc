@@ -14,9 +14,11 @@ mod checks {
 
     use spyc_jar::proto::{self, Msg, Role};
 
+    use super::super::ReplayGate;
     use super::super::place::{HOLD, Place};
     use super::super::take::LET_GO_POLL;
     use super::super::test_dir::TestDir;
+    use super::super::tests::host_in_fake_jar_gated;
 
     /// A place in `dir` whose jars this test never starts.
     fn place_in(dir: &Path) -> Place {
@@ -101,6 +103,32 @@ mod checks {
             }
         });
         (hellos, stop, thread)
+    }
+
+    /// A live tab's restart whose jar reads its own connection but never
+    /// answers the restart's ping, as a stopped jar doesn't, is refused
+    /// having sent the program nothing: no kill waits in the connection for
+    /// the jar to carry out when it reads again (#1792, the refuter's RF-A).
+    #[test]
+    fn a_restart_whose_jar_doesnt_answer_its_own_connection_sends_nothing() {
+        let (jar, host) = host_in_fake_jar_gated(4242, ReplayGate::open());
+        let own = host
+            .own_link()
+            .expect("premise: the tab's connection stands");
+        let dir = TestDir::new("jn");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let ended = super::super::end_held(&place, jar.socket(), None, Some(&own), None);
+        let heard = jar.heard();
+        let refused = ended.expect_err("ended over a jar that never answered");
+        assert!(
+            !heard.iter().any(|m| matches!(m, Msg::Signal { .. })),
+            "a kill went to a jar that never answered: {heard:?}: {refused:#}"
+        );
+        assert!(
+            format!("{refused:#}").contains("nothing was started"),
+            "{refused:#}"
+        );
     }
 
     /// A connection's end is no exit: a jar that drops each owner while it

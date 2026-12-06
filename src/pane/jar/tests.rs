@@ -49,6 +49,16 @@ pub(super) struct FakeJar {
 }
 
 impl FakeJar {
+    /// Every frame heard and not yet taken, pings and all.
+    pub(super) fn heard(&self) -> Vec<Msg> {
+        self.frames.try_iter().collect()
+    }
+
+    /// The jar's socket.
+    pub(super) fn socket(&self) -> &Path {
+        &self.socket
+    }
+
     /// The next frame that isn't a ping.
     pub(super) fn next(&self) -> Msg {
         let until = Instant::now() + WAIT;
