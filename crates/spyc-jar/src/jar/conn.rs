@@ -162,7 +162,12 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
         } else {
             By::frame(&conn.sock)
         };
-        let msg = match proto::read_msg(&mut frame) {
+        let read = proto::read_msg(&mut frame);
+        // Any whole frame is word from the client, one of a kind the jar
+        // doesn't know included (#1789). A read that ends the loop below
+        // never counts.
+        last_heard = Instant::now();
+        let msg = match read {
             Ok(Some(m)) => m,
             Ok(None) => continue,
             Err(proto::ReadError::UnknownCritical(kind)) => {
@@ -176,7 +181,6 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             }
             Err(_) => break,
         };
-        last_heard = Instant::now();
         // R4: a job started without printing shows at the owner's next word,
         // a ping at most its interval away, rather than on a timer (#1425).
         if owner {
