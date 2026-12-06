@@ -7,10 +7,7 @@ use super::*;
 /// however the joins fall between its batches.
 #[test]
 fn output_printed_a_byte_at_a_time_reaches_a_live_owner_whole() {
-    let mut jar = Jar::start(
-        &[],
-        &sh("i=0; while [ $i -lt 3000 ]; do i=$((i+1)); printf '%d,' $i; done; echo end"),
-    );
+    let mut jar = Jar::start(&[], &sh(&test_programs::counts_to(3000)));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let seen = read_while_it_comes(&mut owner, true, |s| s.contains("end"));
@@ -35,7 +32,7 @@ fn output_printed_a_byte_at_a_time_reaches_a_live_owner_whole() {
 /// sent back to back come back as two, in order, each where the PTY took it.
 #[test]
 fn every_resize_the_jar_applies_comes_back_to_its_owner() {
-    let mut jar = Jar::start(&[], &sh("exec sleep 100"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::exec_sleeps()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let resized = |s: &Seen| -> Vec<(u16, u16)> {

@@ -54,17 +54,14 @@ fn lock_becomes(socket: &Path, want: Lock, what: &str) {
     }
 }
 
-/// A program that outlives its jar: it ignores the hangup the jar's end
-/// sends its terminal.
-fn outliving() -> Vec<&'static str> {
-    sh("trap '' HUP; echo hangups-ignored; exec sleep 120")
-}
-
 /// Held while the jar runs; free within a moment of the jar being killed,
 /// though the program it started runs on.
 #[test]
 fn a_jar_holds_its_lock_while_it_runs_and_its_program_never_does() {
-    let mut jar = Jar::start(&[], &outliving());
+    // A program that outlives its jar, until this test's directory goes.
+    let marks = tempfile::tempdir().expect("tempdir");
+    let program = test_programs::outlives_its_terminal(marks.path());
+    let mut jar = Jar::start(&[], &sh(&program));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     read_until(&mut owner, true, |s| s.contains("hangups-ignored"));

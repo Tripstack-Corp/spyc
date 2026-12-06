@@ -76,16 +76,7 @@ pub fn upgrade_answer(
     (None, at.elapsed())
 }
 
-/// A shell loop that waits for `go` to exist: a step held until the test
-/// lets it go. It ends with the test's directory too, so a test that fails
-/// first leaves nothing waiting behind it.
-pub fn held_until(go: &std::path::Path) -> String {
-    format!(
-        "while [ -d {dir} ] && [ ! -e {go} ]; do sleep 0.05; done",
-        dir = go.parent().expect("a directory").display(),
-        go = go.display()
-    )
-}
+pub use super::test_programs::held_until;
 
 /// Read on `owner`, acknowledging, until `more` counts have come past the
 /// last one `seen` holds: the program runs and the jar serves it.
@@ -491,7 +482,7 @@ fn a_jars_name_crosses_an_upgrade() {
 fn a_captures_jar_still_loses_no_output_after_an_upgrade() {
     let mut jar = Jar::keeping_its_exit(
         &["--ring", "65536", "--window", "32768"],
-        &sh(&format!("read go; {MILLION_BS}; echo; echo END")),
+        &sh(&test_programs::on_go_prints(1_000_000, 'b')),
     );
     let mut owner = jar.connect(Role::Owner);
     upgrade(&jar, &mut owner).expect("the jar upgrades");
@@ -614,9 +605,7 @@ fn trickling_reader() {
         &["--deadline-ms", "60000"],
         // No newline: a PTY prints each as `\r\n`, more than the program
         // wrote, and the owner reads to the end of exactly what it printed.
-        &sh(
-            "yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | tr -d '\\n' | head -c 2000000; exec cat",
-        ),
+        &sh(&test_programs::prints_a_run_then_cats(2_000_000)),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
@@ -784,14 +773,7 @@ pub fn parked_then_let_go(
 fn a_jar_started_on_owner_runs_its_program_once_the_owner_is_there() {
     let dir = socket_dir();
     let mark = dir.path().join("started");
-    let mut jar = Jar::holding(
-        10000,
-        &[],
-        &sh(&format!(
-            "touch {}; printf first-words; exec cat",
-            mark.display()
-        )),
-    );
+    let mut jar = Jar::holding(10000, &[], &sh(&test_programs::marks_says_then_cats(&mark)));
     // A jar answers a lookup only once it serves, which is after it would
     // have started a program it doesn't hold: `program_pid` is the fact.
     eventually("the jar's socket", || jar.socket.exists());
@@ -818,11 +800,7 @@ fn a_jar_started_on_owner_runs_its_program_once_the_owner_is_there() {
 fn a_jar_no_owner_comes_for_ends_having_started_nothing() {
     let dir = socket_dir();
     let mark = dir.path().join("started");
-    let mut jar = Jar::holding(
-        400,
-        &[],
-        &sh(&format!("touch {}; exec cat", mark.display())),
-    );
+    let mut jar = Jar::holding(400, &[], &sh(&test_programs::marks_then_cats(&mark)));
     assert!(jar.ended(), "the jar waited on for an owner");
     assert!(!mark.exists(), "the program started with no owner");
     assert!(!jar.socket.exists(), "its socket was left behind");
@@ -834,11 +812,7 @@ fn a_jar_no_owner_comes_for_ends_having_started_nothing() {
 fn an_upgrade_before_the_program_starts_is_refused() {
     let dir = socket_dir();
     let mark = dir.path().join("started");
-    let mut jar = Jar::holding(
-        10000,
-        &[],
-        &sh(&format!("touch {}; exec cat", mark.display())),
-    );
+    let mut jar = Jar::holding(10000, &[], &sh(&test_programs::marks_then_cats(&mark)));
     let mut reader = jar.connect(Role::Reader);
     let next = next_binary(jar.dir.path());
     reader
@@ -935,7 +909,7 @@ fn a_new_image_resumes_past_a_stopped_holder() {
 #[test]
 fn input_typed_as_the_jar_parks_reaches_the_program_and_the_upgrade_goes_ahead() {
     let pause = Pause::new(&["input-queues", "upgrade-rang"]);
-    let mut jar = Jar::start_env(&pause.env(), &[], &sh("exec cat"));
+    let mut jar = Jar::start_env(&pause.env(), &[], &sh(&test_programs::exec_cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     owner

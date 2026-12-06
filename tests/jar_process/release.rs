@@ -40,10 +40,7 @@ fn a_gone_owners_input_never_reaches_the_program() {
     let mut jar = Jar::start_env(
         &pause.env(),
         &[],
-        &sh(&format!(
-            "stty raw -echo; echo READY; exec cat > {}",
-            out.path().display()
-        )),
+        &sh(&test_programs::raw_ready_then_copies_to(out.path())),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");

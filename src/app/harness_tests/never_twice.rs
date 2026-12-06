@@ -17,7 +17,7 @@ const END: Duration = Duration::from_millis(500);
 /// A program that adds its pid to `dir/pid` each time it starts, then
 /// echoes what's typed.
 fn marking(dir: &Path) -> String {
-    format!("sh -c 'echo $$ >> {}; exec cat'", dir.join("pid").display())
+    crate::test_programs::notes_pid_then_cats(&dir.join("pid"))
 }
 
 /// The pid of each start `dir/pid` has seen, in order.

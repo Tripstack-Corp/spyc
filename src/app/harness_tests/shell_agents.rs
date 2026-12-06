@@ -101,18 +101,12 @@ pub(super) fn fake_agents(dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// The line that runs the fake agent at `path` in a shell tab, in the
-/// foreground until `^C` ends it. It draws a dot a second, as an agent's screen
-/// draws: a tab looks at its foreground only after output, so a fake that
-/// never drew was seen only when the look its line's echo scheduled came
-/// after it started. Bash runs the loop itself rather than replacing itself
-/// with `sleep`, which would rename the process. It traps `^C`: untrapped,
-/// bash takes a `sleep` that ended normally as the `^C` came to have
-/// handled it and runs on, which a loaded machine makes likely.
+/// foreground until `^C` ends it (`test_programs::dots_until_interrupted`).
+/// A fake that never drew was seen only when the look its line's echo
+/// scheduled came after it started; untrapped, a `^C` is lost often on a
+/// loaded machine.
 pub(super) fn run_fake_agent(path: &std::path::Path) -> String {
-    format!(
-        "{} -c 'trap \"exit 130\" INT; while :; do printf .; sleep 1; done'\r",
-        path.display()
-    )
+    crate::test_programs::dots_until_interrupted(path)
 }
 
 /// Type `text` into the tab, then drain output and settle until `done` holds.

@@ -41,9 +41,9 @@ fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() 
     let _ended = Starts(dir.path());
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let program = format!(
-            "sh -c 'trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null'",
-            dir.path().join("pid").display()
+        let program = crate::test_programs::outlives_its_terminal_noting_pid(
+            &dir.path().join("pid"),
+            dir.path(),
         );
         assert!(app.open_pane_tab_in(&program, dir.path()));
         land(&mut app);
@@ -95,9 +95,9 @@ fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
     let _ended = Starts(dir.path());
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let program = format!(
-            "sh -c 'trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null'",
-            dir.path().join("pid").display()
+        let program = crate::test_programs::outlives_its_terminal_noting_pid(
+            &dir.path().join("pid"),
+            dir.path(),
         );
         assert!(app.open_pane_tab_in(&program, dir.path()));
         land(&mut app);

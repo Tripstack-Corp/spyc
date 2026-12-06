@@ -35,7 +35,7 @@ fn placed_in_latin1(argv: &[&str]) -> Jar {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_jar_in_a_directory_that_isnt_utf8_starts_its_program_there() {
-    let mut jar = placed_in_latin1(&sh("pwd > ../where; exec cat"));
+    let mut jar = placed_in_latin1(&sh(&test_programs::notes_where_then_cats()));
     let mut owner = jar.connect(Role::Owner);
     let cwd = jar.dir.path().join(OsStr::from_bytes(NOT_UTF8));
     let where_ = jar.dir.path().join("where");

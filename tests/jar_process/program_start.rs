@@ -34,7 +34,7 @@ fn a_jar_holds_no_directory_and_its_program_starts_where_it_was_started() {
     let here = std::env::current_dir()
         .and_then(std::fs::canonicalize)
         .expect("the test's directory");
-    let mut jar = Jar::start(&[], &sh("echo \"cwd=$(pwd -P)\"; exec sleep 100"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::says_where_it_runs()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let want = format!("cwd={}", here.display());
@@ -72,10 +72,7 @@ fn a_jarred_program_ignores_what_a_plain_child_ignores() {
         .fork_output()
         .expect("a plain child");
     let plain = ignores_ttou(&String::from_utf8_lossy(&plain.stdout));
-    let mut jar = Jar::start_after(
-        "trap '' TTOU",
-        &sh("grep SigIgn /proc/self/status; echo status-done; exec sleep 100"),
-    );
+    let mut jar = Jar::start_after("trap '' TTOU", &sh(&test_programs::says_what_it_ignores()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let seen = read_until(&mut owner, true, |s| s.contains("status-done"));
@@ -169,7 +166,7 @@ fn a_hangup_ends_a_program_whose_jars_starter_ignored_it() {
     let mut jar = Jar::start_blocking(
         &[Signal::SIGHUP],
         "trap '' HUP TTOU",
-        &sh("echo ready; exec sleep 100"),
+        &sh(&test_programs::says_then_waits("ready")),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
@@ -237,7 +234,7 @@ fn a_jar_starts_from_a_directory_since_deleted() {
         &[],
         None,
         &[],
-        &sh("echo started-in-$(pwd -P); exec sleep 100"),
+        &sh(&test_programs::says_where_it_started()),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
@@ -256,7 +253,7 @@ fn a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for() {
     let pause = Pause::new(&["program-start"]);
     let mut env = pause.env().to_vec();
     env.push(("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("200")));
-    let mut jar = Jar::start_env(&env, &[], &sh("echo running; exec sleep 100"));
+    let mut jar = Jar::start_env(&env, &[], &sh(&test_programs::says_then_waits("running")));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let at = pause.reached("program-start");
@@ -321,11 +318,7 @@ fn a_start_notice_never_follows_the_programs_own_output() {
     let pause = Pause::new(&["program-start", "start-checked", "start-watched"]);
     let mut env = pause.env().to_vec();
     env.push(("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("200")));
-    let mut jar = Jar::start_env(
-        &env,
-        &[],
-        &sh("stty -echo; echo running; read l; echo after-$l; exec sleep 100"),
-    );
+    let mut jar = Jar::start_env(&env, &[], &sh(&test_programs::reads_a_line_then_waits()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let held = pause.reached("program-start");

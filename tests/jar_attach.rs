@@ -16,6 +16,8 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 #[path = "common/programs.rs"]
 mod programs;
@@ -67,7 +69,7 @@ impl Jar {
 
     /// [`Self::start`], with the jar's flags after `--wire 1`.
     fn start_with(flags: &[&str]) -> Self {
-        Self::start_running(flags, "while read l; do echo got=$l; done")
+        Self::start_running(flags, &test_programs::echoes_lines())
     }
 
     /// A jar with `flags` after `--wire 1`, running `script` in `/bin/sh`.
@@ -391,7 +393,7 @@ impl Drop for Attached {
 fn a_terminal_slow_to_read_keeps_its_session() {
     let jar = Jar::start_running(
         &["--deadline-ms", "4000"],
-        "while read l; do if [ \"$l\" = flood ]; then yes | head -c 2000000; fi; echo got=$l; done",
+        &test_programs::echoes_lines_flooding_on_request(),
     );
     let mut term = Attached::start(&jar);
     term.pause(true);
@@ -555,7 +557,7 @@ fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
     let pauses = Pauses::new(&["upgrade-parked", "describe-unanswered"]);
     let jar = Jar::start_env(
         &["--deadline-ms", "3000"],
-        "while read l; do echo got=$l; done",
+        &test_programs::echoes_lines(),
         &pauses.env("upgrade-parked"),
     );
     let mut term = Attached::start_env(&jar, &pauses.env("describe-unanswered"));

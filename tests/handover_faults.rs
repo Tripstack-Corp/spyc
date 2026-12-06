@@ -21,6 +21,8 @@ use spyc_jar::proto::{Msg, Role};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 #[path = "common/programs.rs"]
 mod programs;
@@ -1927,14 +1929,7 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     let stand_in = bin.join("spyc.new");
     write_program(
         &stand_in,
-        format!(
-            "#!/bin/sh\n\
-             for a in \"$@\"; do\n\
-             case \"$a\" in -r) ;; *) echo \"refused $a\" > {said}; exit 2 ;; esac\n\
-             done\n\
-             echo \"ran $$ told ${{SPYC_UPGRADED_IN_PLACE-}}\" > {said}\n",
-            said = said.display()
-        ),
+        test_programs::spyc_refusing_all_but_restore(&said),
     )
     .unwrap();
     std::fs::rename(&stand_in, &installed).unwrap();
