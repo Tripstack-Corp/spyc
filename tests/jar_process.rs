@@ -2722,3 +2722,6 @@ mod on_dead_terminals;
 
 #[path = "jar_process/drops.rs"]
 mod drops;
+
+#[path = "jar_process/slot.rs"]
+mod slot;
