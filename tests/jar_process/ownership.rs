@@ -118,7 +118,6 @@ fn an_owner_sending_kinds_the_jar_doesnt_know_keeps_its_lease() {
 /// deadline (`JAR_PROTOCOL.md`: a lookup's one question, "closed unasked
 /// after 5 seconds").
 #[test]
-#[ignore = "red until #1789: any whole frame keeps a lookup open too"]
 fn a_lookup_sent_what_isnt_its_question_is_closed_at_its_deadline() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let frames = [
@@ -140,7 +139,6 @@ fn a_lookup_sent_what_isnt_its_question_is_closed_at_its_deadline() {
 /// 600 ms, it is whole about 6 s on, where a frame's own 5 s from its start
 /// would run to 8.
 #[test]
-#[ignore = "red until #1789: a lookup's question begun in time has a frame's 5 s more"]
 fn a_lookup_whose_question_trickles_past_its_deadline_is_closed() {
     let jar = Jar::start(&[], &["/bin/cat"]);
     let raw = raw_lookup(&jar.socket);
