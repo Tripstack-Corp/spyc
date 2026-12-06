@@ -90,7 +90,6 @@ fn an_owner_that_pings_keeps_its_lease_while_it_stops_reading() {
 /// deadlines of each, sent ten times a deadline (counted in frames, not read
 /// off a clock), then a ping the jar still answers.
 #[test]
-#[ignore = "red until #1789: only a kind the jar knows keeps an owner's lease"]
 fn an_owner_sending_kinds_the_jar_doesnt_know_keeps_its_lease() {
     let deadline = Duration::from_millis(2000);
     let mut jar = Jar::start(&["--deadline-ms", "2000"], &["/bin/cat"]);
