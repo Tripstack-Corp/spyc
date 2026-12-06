@@ -2081,6 +2081,9 @@ mod program_start;
 mod record;
 #[path = "jar_process/release.rs"]
 mod release;
+#[cfg(target_os = "macos")]
+#[path = "jar_process/rewritten.rs"]
+mod rewritten;
 #[path = "jar_process/room.rs"]
 mod room;
 #[path = "jar_process/upgrade_claim.rs"]
