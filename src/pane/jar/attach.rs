@@ -125,7 +125,7 @@ fn session_ended(socket: &Path) -> bool {
 /// `spyc attach` checks once it has returned, since the jar of a spyc that
 /// died removes its socket and lock once its exit is read, and leaves
 /// nothing else to judge.
-fn session_spyc(socket: &Path) -> Option<(u32, u64)> {
+fn session_spyc(socket: &Path) -> Option<(u32, u64, crate::proc_group::Exact)> {
     let fields = super::place::describe(socket).ok()?;
     let pid: u32 = fields
         .iter()
@@ -133,17 +133,19 @@ fn session_spyc(socket: &Path) -> Option<(u32, u64)> {
         .1
         .parse()
         .ok()?;
-    Some((pid, crate::proc_group::started_epoch_secs(pid)?))
+    let (started, exact) = identity(pid)?;
+    Some((pid, started, exact))
 }
 
 /// Whether the process `spyc` names has gone: no process at its pid, or
 /// another, started at another time, as the one judge of a saved process
 /// says (`proc_group::saved`, with its slack). A live one of this user's
-/// whose start can't be read just now hasn't. An upgrade in place keeps both.
-fn gone((pid, started): (u32, u64)) -> bool {
+/// whose start can't be read just now hasn't. An upgrade in place keeps both,
+/// and its exact start (#1708).
+fn gone((pid, started, exact): (u32, u64, crate::proc_group::Exact)) -> bool {
     use crate::proc_group::Saved;
     matches!(
-        crate::proc_group::saved(pid, started),
+        crate::proc_group::saved_exactly(pid, started, exact),
         Saved::Gone | Saved::NotOurs
     )
 }
@@ -373,7 +375,7 @@ fn address_of(socket: &Path) -> Option<String> {
 /// jar's client only while the jar names it, so the jar is asked on each
 /// side of reading the start time. A session whose jar has gone, or holds
 /// only its spyc's exit, ended while `spyc attach` asked.
-fn attached_now(session: &Running) -> anyhow::Result<Option<(i32, u64)>> {
+fn attached_now(session: &Running) -> anyhow::Result<Option<(i32, Identity)>> {
     let until = Instant::now() + TAKEOVER_WAIT;
     loop {
         let gone = matches!(
@@ -389,7 +391,7 @@ fn attached_now(session: &Running) -> anyhow::Result<Option<(i32, u64)>> {
             let Some(pid) = first else {
                 return Ok(None);
             };
-            if let Some(started) = started_secs(pid)
+            if let Some(started) = u32::try_from(pid).ok().and_then(identity)
                 && client_of(&session.socket).ok().flatten() == Some(pid)
             {
                 return Ok(Some((pid, started)));
@@ -404,11 +406,18 @@ fn attached_now(session: &Running) -> anyhow::Result<Option<(i32, u64)>> {
     }
 }
 
-/// When process `pid` started, in epoch seconds.
-fn started_secs(pid: i32) -> Option<u64> {
-    u32::try_from(pid)
-        .ok()
-        .and_then(crate::proc_group::started_epoch_secs)
+/// When a process started: in epoch seconds, and exactly (#1708).
+type Identity = (u64, crate::proc_group::Exact);
+
+/// When process `pid` started, in epoch seconds and exactly: two reads
+/// name one process only when they are equal, so a pid reused within the
+/// same second is told apart.
+fn identity(pid: u32) -> Option<Identity> {
+    let read = crate::proc_group::read_of(pid);
+    match read.start {
+        crate::proc_group::Start::At(secs) => Some((secs, read.exact)),
+        crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
+    }
 }
 
 /// The pid of the client attached to the jar at `socket`, as it describes it.
@@ -504,7 +513,7 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
     );
     // SPYC-TRAP(takeover-signals-the-client-now): the process the jar named,
     // by its start time, just before the signal; one gone since needs none.
-    let signalled = if started_secs(pid) == Some(started) {
+    let signalled = if u32::try_from(pid).ok().and_then(identity) == Some(started) {
         rustix::process::kill_process(target, rustix::process::Signal::TERM)
     } else {
         Ok(())
@@ -543,6 +552,26 @@ mod tests {
 
     /// The start_of refuter's m1: a live spyc whose start can't be read just
     /// now hasn't gone, so `spyc attach` keeps its session's token rather
+    /// #1708: `take_over` signals the client only while its pid reads the
+    /// identity the jar named, exactly: a process that took the pid within
+    /// the same second reads another exact start and isn't signalled.
+    #[test]
+    fn a_client_whose_exact_start_differs_isnt_the_one_named() {
+        let me = std::process::id();
+        let (secs, exact) = identity(me).expect("premise: this process's start reads");
+        assert_eq!(identity(me), Some((secs, exact)), "the same process");
+        let later = crate::proc_group::Exact {
+            start_ticks: exact.start_ticks.map(|t| t + 1),
+            start_us: exact.start_us.map(|us| us + 1),
+            ..exact
+        };
+        assert_ne!(
+            identity(me),
+            Some((secs, later)),
+            "a later process, same second"
+        );
+    }
+
     /// than forget it.
     #[test]
     fn a_live_spyc_whose_start_cant_be_read_isnt_gone() {
@@ -550,7 +579,7 @@ mod tests {
         let started =
             crate::proc_group::started_epoch_secs(me).expect("premise: this process's start reads");
         crate::proc_group::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
-        let judged = gone((me, started));
+        let judged = gone((me, started, crate::proc_group::Exact::NONE));
         crate::proc_group::READ_FAILS.set(None);
         assert!(
             !judged,
