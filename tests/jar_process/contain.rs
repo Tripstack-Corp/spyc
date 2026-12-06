@@ -289,7 +289,6 @@ fn trickled(s: &UnixStream, bytes: &[u8], pace: Duration) {
 /// closed unasked once its welcome is 5 s old, though its question comes a
 /// byte at a time, each well inside the wait, and is whole only past it.
 #[test]
-#[ignore = "red until #1788: each read of a trickled frame starts its wait over"]
 fn a_held_jars_lookup_is_closed_though_its_question_trickles() {
     let h = held_by("error");
     assert_failed(&h, "held");
@@ -309,7 +308,6 @@ fn a_held_jars_lookup_is_closed_though_its_question_trickles() {
 /// A held jar's lookup that sends its `hello` a byte at a time, whole only
 /// past the lookup's 5 s, is closed unwelcomed.
 #[test]
-#[ignore = "red until #1788: each read of a trickled frame starts its wait over"]
 fn a_held_jars_lookup_is_closed_though_its_hello_trickles() {
     let h = held_by("error");
     assert_failed(&h, "held");
