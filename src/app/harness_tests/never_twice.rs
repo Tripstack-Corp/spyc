@@ -285,7 +285,7 @@ fn a_tab_whose_jar_is_silent_past_one_welcome_is_taken_back_once_it_answers() {
         let (program, socket) = marked_tab(&mut app, dir.path());
         let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
         let jar = Pid::from_raw(jar).unwrap();
-        kill_process(jar, Signal::STOP).unwrap();
+        stop(jar);
         tabs(&mut app).active().host.sever_jar();
         eventually("the tab's lease lapsed", || {
             app.drain_pane_output();
@@ -537,7 +537,7 @@ fn a_restored_tab_whose_jar_lost_its_socket_file_is_not_started_again() {
         let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
         let jar = Pid::from_raw(jar).unwrap();
         crash_away(&mut app, &socket);
-        kill_process(jar, Signal::STOP).unwrap();
+        stop(jar);
         std::fs::remove_file(&socket).unwrap();
         assert!(app.spawn_pane_tab(
             &saved.command,
@@ -592,7 +592,7 @@ fn restarting_a_tab_whose_jar_lost_its_socket_file_waits_for_it_to_come_back() {
             tabs(&mut app).active().lease_lapsed()
         });
         eventually("the jar let that connection go", || owner_none(&socket));
-        kill_process(jar, Signal::STOP).unwrap();
+        stop(jar);
         std::fs::remove_file(&socket).unwrap();
 
         app.restart_active_tab();
@@ -1166,7 +1166,7 @@ fn relogin(app: &mut App, dir: &Path, stopped: bool) -> Relogin {
     crate::state::sessions::save_session(&saved).unwrap();
     crash_away(app, &scene.socket);
     if stopped {
-        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::STOP).unwrap();
+        stop(scene.jar_pid());
     }
     let sockets = scene.socket.parent().unwrap();
     std::fs::remove_dir_all(sockets).unwrap();
