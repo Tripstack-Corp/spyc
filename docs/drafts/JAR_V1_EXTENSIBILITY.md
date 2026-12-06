@@ -779,8 +779,11 @@ Why closing, by role, and where closing loses something:
   sends it is refused for with reason 8 (`conn.rs:426-431`) and any other role
   with 4 (`conn.rs:320-325`). So "says" means to the client's own user: the
   tab, the terminal, the log.
-- **Owner** (spyc's owner link; the attach client). Closing ends the lease and
-  nothing else: the jar records `owner_left` `closed`, tells the program
+- **Owner** (spyc's owner link; the attach client). A connection is an
+  ordered stream: every whole frame the owner sent before it shut its side or
+  closed is acted on, a partial last frame is dropped, and the lease goes when
+  the jar's reader reaches the end of what the owner sent. Beyond that,
+  closing ends the lease and nothing else: the jar records `owner_left` `closed`, tells the program
   `detached`, and keeps the program running and its output for the next
   owner's replay (`conn.rs:442-467`); an `exited` not yet acknowledged goes to
   the next owner (`accept.rs:276`). **Where it loses something:** a jar
