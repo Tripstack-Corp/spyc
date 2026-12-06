@@ -21,6 +21,8 @@ use saved_sessions::{saved_jar_socket, saved_jar_sockets, saved_pids, saved_sess
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
@@ -137,6 +139,7 @@ impl Spyc {
         cmd.args(args);
         cmd.cwd(&dirs.project);
         cmd.env_clear();
+        cmd.env(test_jars::LIFELINE, test_jars::lifeline());
         for (k, v) in dirs.env() {
             cmd.env(k, v);
         }
@@ -396,6 +399,7 @@ impl Dirs {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_spyc"))
             .arg("--jars")
             .env_clear()
+            .env(test_jars::LIFELINE, test_jars::lifeline())
             .envs(self.env())
             .output()
             .unwrap();
@@ -625,6 +629,7 @@ impl Proxy {
             .arg("--mcp")
             .current_dir(&dirs.project)
             .env_clear()
+            .env(test_jars::LIFELINE, test_jars::lifeline())
             .envs(dirs.env())
             .envs(agent_env.iter().map(|(k, v)| (k, v)))
             .stdin(std::process::Stdio::piped())
@@ -786,6 +791,7 @@ fn an_agents_mcp_proxy_follows_its_jar_to_the_spyc_that_takes_it_back() {
         .args(["--report-status", "working", "--status-trace"])
         .current_dir(&dirs.home)
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .envs(dirs.env())
         .envs(
             agent_env
@@ -810,6 +816,7 @@ fn an_agents_mcp_proxy_follows_its_jar_to_the_spyc_that_takes_it_back() {
         .args(["--report-status", "working", "--status-trace"])
         .current_dir(&dirs.home)
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .envs(dirs.env())
         .envs(agent_env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
@@ -1464,6 +1471,7 @@ fn ctrl_d_keeps_a_tabs_last_status_report() {
         .args(["--report-status", "blocked"])
         .current_dir(&dirs.home)
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .envs(dirs.env())
         .envs(agent_env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
@@ -1652,6 +1660,7 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
         .args(["--report-status", "blocked"])
         .current_dir(&dirs.home)
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .envs(dirs.env())
         .envs(agent_env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
@@ -2296,6 +2305,7 @@ fn spyc_shutdown_ends_a_detached_session_and_its_tabs() {
             .args(args)
             .current_dir(&dirs.home)
             .env_clear()
+            .env(test_jars::LIFELINE, test_jars::lifeline())
             .envs(dirs.env())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -2480,6 +2490,7 @@ fn a_flash_is_in_the_sessions_event_log_and_outlives_spyc() {
             .args(args)
             .current_dir(&dirs.home)
             .env_clear()
+            .env(test_jars::LIFELINE, test_jars::lifeline())
             .envs(dirs.env());
         cmd
     };

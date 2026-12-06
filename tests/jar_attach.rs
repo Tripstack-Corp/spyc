@@ -83,7 +83,7 @@ impl Jar {
             .tempdir_in("/tmp")
             .unwrap();
         let socket = dir.path().join("j.sock");
-        let mut process = Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+        let mut process = test_jars::tie(&mut Command::new(env!("CARGO_BIN_EXE_spyc-jar")))
             .envs(env.iter().copied())
             .args(["--wire", "1"])
             .args(flags)

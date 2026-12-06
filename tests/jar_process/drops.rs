@@ -119,9 +119,6 @@ fn a_jar_ends_once_the_test_that_started_it_is_killed() {
     eventually("the program's end, its test killed", || !running(program));
 }
 
-/// The variable that names a jar's lifeline.
-const LIFELINE: &str = "SPYC_JAR_TEST_LIFELINE";
-
 /// A jar given a lifeline that nothing held when it looked, its test gone
 /// before the jar began to watch, ends.
 #[test]
@@ -133,7 +130,11 @@ fn a_jar_whose_lifeline_nothing_holds_ends() {
         .status()
         .expect("run mkfifo");
     assert!(made.success(), "premise: the FIFO is made");
-    let mut jar = Jar::start_env(&[(LIFELINE, &fifo)], &[], &sh(&test_programs::cat()));
+    let mut jar = Jar::start_env(
+        &[(test_jars::LIFELINE, &fifo)],
+        &[],
+        &sh(&test_programs::cat()),
+    );
     assert!(jar.ended(), "the jar ends, its lifeline held by nothing");
 }
 
@@ -142,6 +143,10 @@ fn a_jar_whose_lifeline_nothing_holds_ends() {
 fn a_jar_whose_lifeline_is_missing_ends() {
     let marks = tempfile::tempdir().expect("tempdir");
     let missing = marks.path().join("gone");
-    let mut jar = Jar::start_env(&[(LIFELINE, &missing)], &[], &sh(&test_programs::cat()));
+    let mut jar = Jar::start_env(
+        &[(test_jars::LIFELINE, &missing)],
+        &[],
+        &sh(&test_programs::cat()),
+    );
     assert!(jar.ended(), "the jar ends, its lifeline missing");
 }
