@@ -453,6 +453,16 @@ fn no_number_is_signalled_outside_the_listed_sites() {
             "let _ = kill_process(getpid(), Signal::KILL);",
             "a debug build's handover fault: spyc ends itself, as a crash would",
         ),
+        (
+            "src/test_jars.rs",
+            "let _ = kill_process_group(group, Signal::CONT);",
+            "a test ending the groups its own jar's children lead, and its program's",
+        ),
+        (
+            "src/test_jars.rs",
+            "let _ = kill_process_group(group, Signal::KILL);",
+            "a test ending the groups its own jar's children lead, and its program's",
+        ),
     ];
     const CALLS: &[&str] = &[
         "kill_process_group(",

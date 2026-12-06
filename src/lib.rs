@@ -57,6 +57,8 @@ mod taskfile;
 mod term_title;
 mod terminal;
 #[cfg(test)]
+mod test_jars;
+#[cfg(test)]
 mod test_programs;
 mod ui;
 mod wiring;

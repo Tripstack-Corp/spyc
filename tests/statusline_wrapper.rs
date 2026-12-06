@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 
 /// macOS scans a new executable on its first run; spend that outside any wait.
 fn warm_binary() {
@@ -197,7 +199,7 @@ fn a_pane_forwards_the_projection_to_the_spyc_that_owns_its_jar_now() {
             .encode(),
         )
         .unwrap();
-    let ended = Ends(jar);
+    let ended = test_jars::Ending(jar);
     let (owner, _) =
         Client::connect(&jar_socket, Role::Owner, patience::HANG_GUARD, token).unwrap();
     let now = dir.path().join("now.sock");
@@ -237,14 +239,4 @@ fn a_pane_forwards_the_projection_to_the_spyc_that_owns_its_jar_now() {
     assert_eq!(sent["params"]["statusline"]["context"]["used_percent"], 34);
     drop(owner);
     drop(ended);
-}
-
-/// A process killed when the test ends, passing or not.
-struct Ends(std::process::Child);
-
-impl Drop for Ends {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
 }
