@@ -1249,6 +1249,51 @@ fn a_restart_closed_once_its_kill_is_sent_says_so_and_names_its_jar() {
     });
 }
 
+/// Once a restart's kill has gone and its end isn't seen, nothing the tab
+/// shows says its program still runs, or may still run: its screen, its
+/// label, the flash and the events say the kill was sent and the end wasn't
+/// seen (client site C). Its jar dies holding the kill, unacted on.
+#[test]
+fn a_restart_whose_kill_went_never_says_its_program_still_runs() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (scene, _) = restart_asked_of(&mut app, dir.path());
+        app.handle_key(key('y')).unwrap();
+        let holding = reached(&dir.path().join("signal-looked"));
+        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::KILL).unwrap();
+        drop(holding);
+        eventually("the restart to start or refuse", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 1
+                || screen(&mut app)
+                    .replace('\n', "")
+                    .contains("nothing was started")
+        });
+        let mut shown = screen(&mut app);
+        shown.push_str(
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest),
+        );
+        if let Some(flash) = &app.state.flash {
+            shown.push_str(&flash.text);
+        }
+        for event in app.state.events.take_pending() {
+            shown.push_str(&event.text);
+        }
+        // A screen's line may break inside a phrase.
+        let shown = shown.replace('\n', "");
+        assert!(
+            !shown.contains("still runs") && !shown.contains("may still run"),
+            "{shown}"
+        );
+        assert!(shown.contains("told to end"), "{shown}");
+    });
+}
+
 /// A restart whose jar goes once its kill is sent, before the program's
 /// exit came over the tab's connection, starts nothing, and the tab says the
 /// program was told to end and its end wasn't seen, never that it still
