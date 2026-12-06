@@ -1,0 +1,76 @@
+# Released binaries beside this build, on macOS (the 3.0 review's A8). Every
+# release's spyc and spyc-jar from 3.0.0-rc.1 on is a fixture
+# (`scripts/jar_fixtures.py`); `ci.yml`'s test job drives Linux's, the
+# static musl build each release ships, and this job drives the Apple
+# silicon one. With no release yet, it runs `tests/jar_compat.rs` against
+# this build's own binaries; once one exists, a release it can't fetch fails
+# the job rather than skip it.
+#
+# It runs when what it checks can change, as `macos.yml`'s jobs do (macOS
+# runners are often short): a PR that touches the jar, its clients or this
+# harness; each release `release.yml` publishes, once it is published, so
+# its binaries are driven as a fixture the day they ship; weekly; and by hand
+# (`gh workflow run jar-compat.yml --ref <branch>`). No rust-cache: the
+# repo's Actions cache sits near its 10 GB limit.
+name: Released jars (macOS)
+
+on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - "crates/spyc-jar/**"
+      - "src/pane/**"
+      - "src/mcp/**"
+      - "src/state/sessions/**"
+      - "src/app/detach.rs"
+      - "src/app/session*.rs"
+      - "src/app/jar_*.rs"
+      - "src/app/orphan_jars.rs"
+      - src/lib.rs
+      - src/main.rs
+      - tests/jar_compat.rs
+      - "tests/jar_compat/**"
+      - tests/common/saved_sessions.rs
+      - scripts/jar_fixtures.py
+      - Makefile
+      - .github/workflows/jar-compat.yml
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: jar-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+# actions: read lets the fixture script tell a tag release.yml still
+# publishes from one whose release is gone.
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: full
+
+jobs:
+  jar-compat-macos:
+    name: Released jars on macOS (jar_compat)
+    # After any release run but a cancelled one: one that failed after
+    # publishing (its crates.io job, its rc pruning) still shipped the
+    # binaries, and one that failed before has no release, which the fixture
+    # script fails.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: rustc --version && cargo --version && cc --version
+      - name: Released spyc and spyc-jar beside this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make test-jar-compat

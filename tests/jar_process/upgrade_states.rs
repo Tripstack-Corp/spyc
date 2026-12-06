@@ -1,0 +1,440 @@
+//! #1723: the upgrade analysis's suggested tests. Each puts a jar in one of
+//! its upgrade's states and shows it can be asked again, or held: a released
+//! jar that can't be upgraded is stuck for good. `upgrade_claim`'s module
+//! doc maps all 19 states to their tests.
+
+use spyc_jar::proto::reason;
+
+use super::timers::counting;
+use super::upgrade::{assert_program_survives, count_on, held_until, jar_script, upgrade_answer};
+use super::*;
+
+/// The reason in a refusal, or `None` for anything else.
+fn reason_of(answer: Option<&Msg>) -> Option<u16> {
+    match answer {
+        Some(Msg::Refused { reason, .. }) => Some(*reason),
+        _ => None,
+    }
+}
+
+/// Whether `answer` is an upgrade done.
+fn upgraded(answer: Option<&Msg>) -> bool {
+    matches!(answer, Some(Msg::Upgraded { .. }))
+}
+
+/// S1: asked before its program starts (decision M's hold), a jar is busy
+/// and copies or runs nothing; once its first owner has started the
+/// program, the next request upgrades it.
+#[test]
+fn s01_a_jar_asked_before_its_program_starts_upgrades_once_it_has() {
+    let mut jar = Jar::holding(600_000, &[], &counter());
+    let mut reader = jar.connect(Role::Reader);
+    let next = next_binary(jar.dir.path());
+    let mut seen = Seen::default();
+    let (answer, _) = upgrade_answer(&mut reader, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_BUSY),
+        "busy before the program starts: {answer:?}"
+    );
+    let mut owner = jar.connect(Role::Owner);
+    eventually("the program to start", || {
+        described(&jar, "program_pid") != "0"
+    });
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(upgraded(answer.as_ref()), "{answer:?}");
+    assert_program_survives(&mut jar, owner, "an upgrade after the hold");
+}
+
+/// S3: a jar whose token is lost can still be found and ended: a lookup's
+/// description names the jar's pid and its program's, before an upgrade and
+/// after. The jar itself stays askable by whoever holds the token.
+#[test]
+fn s03_a_jar_found_by_a_lookup_names_itself_and_its_program() {
+    let mut jar = Jar::start(&[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    let program = jar.program.expect("the program's pid").to_string();
+    let pid = jar.process.id().to_string();
+    assert_eq!(described(&jar, "pid"), pid);
+    assert_eq!(described(&jar, "program_pid"), program);
+    upgrade(&jar, &mut owner).expect("the token's holder upgrades it");
+    assert_eq!(described(&jar, "pid"), pid, "after the upgrade");
+    assert_eq!(described(&jar, "program_pid"), program, "after the upgrade");
+}
+
+/// The total of what `send` gave the jar that it kept, until it refused
+/// one: the answer to a ping after each tells which.
+fn kept_until_refused(owner: &mut Client, budget: u64, send: impl Fn(u64) -> Msg) -> u64 {
+    let mut kept = 0;
+    for i in 0..budget {
+        owner.send(&send(i)).expect("send");
+        owner.send(&Msg::Ping { n: i }).expect("ping");
+        let answer = recv_matching(owner, |m| {
+            matches!(m, Msg::Pong { n } if *n == i) || matches!(m, Msg::Refused { .. })
+        });
+        if matches!(answer, Msg::Refused { .. }) {
+            return kept;
+        }
+        kept += 1;
+    }
+    kept
+}
+
+/// One MiB, the size of each pair and snapshot `s05_` gives the jar.
+const MIB: usize = 1 << 20;
+/// What `s05_` gives the jar at most, in MiB: far under the 1 GiB a blob
+/// may carry, and past any limit the jar should keep.
+const S05_BUDGET: u64 = 64;
+
+/// S5, the owner's pairs: `set_info` keys can't be removed and there was no
+/// limit on them, so an owner could grow the blob past what any new image
+/// reads, and every upgrade after was refused for the jar's life. The jar
+/// refuses a pair past its limit.
+#[test]
+#[ignore = "red until #1723: the owner's pairs have no limit (the limit is the owner's ruling)"]
+fn s05_the_owners_pairs_are_bounded() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let value = "x".repeat(MIB);
+    let kept = kept_until_refused(&mut owner, S05_BUDGET, |i| Msg::SetInfo {
+        key: format!("key-{i}"),
+        value: value.clone(),
+    });
+    assert!(
+        kept < S05_BUDGET,
+        "the jar kept all {kept} pairs of 1 MiB and refused none"
+    );
+    upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
+}
+
+/// S5, the snapshots: one is kept for each format, and a format can be any
+/// u16, so their number had no limit either. The jar refuses a snapshot
+/// past its limit.
+#[test]
+#[ignore = "red until #1723: the snapshots kept have no limit (the limit is the owner's ruling)"]
+fn s05_the_snapshots_kept_are_bounded() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let kept = kept_until_refused(&mut owner, S05_BUDGET, |i| {
+        Msg::StoreSnapshot(Snapshot {
+            format: u16::try_from(i + 3).expect("a format"),
+            offset: 0,
+            rows: 24,
+            cols: 80,
+            blob: vec![0; MIB],
+        })
+    });
+    assert!(
+        kept < S05_BUDGET,
+        "the jar kept all {kept} snapshots of 1 MiB and refused none"
+    );
+    upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
+}
+
+/// Raise this process's open-file limit to `n`, if its hard limit allows,
+/// for a test and the jars it starts, which inherit it.
+fn allow_open_files(n: u64) {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    let mut limit = getrlimit(Resource::Nofile);
+    if limit.current.is_some_and(|c| c < n) {
+        limit.current = Some(limit.maximum.map_or(n, |m| m.min(n)));
+        setrlimit(Resource::Nofile, limit).expect("raise the open-file limit");
+    }
+}
+
+/// S7: a handover carries at most 200 connections. With an owner and 200
+/// readers the jar is busy (`upgrade::OVER_A_HANDOVER`), naming why, never
+/// rejected (6), on which spyc stops upgrading for the session; with one
+/// reader fewer it upgrades, and every connection crosses: the most
+/// descriptors a handover ever carries, run end to end.
+#[test]
+fn s07_a_handover_carries_200_connections_and_no_more() {
+    allow_open_files(2048);
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let mut readers: Vec<Client> = (0..200).map(|_| jar.connect(Role::Reader)).collect();
+    let next = next_binary(jar.dir.path());
+    let mut seen = Seen::default();
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    let too_many = |a: &Option<Msg>| matches!(a, Some(Msg::Refused { reason: reason::UPGRADE_BUSY, why }) if why.contains("more than a handover carries"));
+    assert!(too_many(&answer), "201 connections are busy: {answer:?}");
+    readers.pop();
+    // The jar sees the reader go on its own thread: until it has, it counts
+    // 201 still, and says so.
+    let mut patience = Patience::new("the jar to count one connection fewer");
+    let answer = loop {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        if !too_many(&answer) {
+            break answer;
+        }
+        patience.tick(String::new);
+    };
+    assert!(
+        upgraded(answer.as_ref()),
+        "200 connections cross: {answer:?}"
+    );
+    for (i, reader) in readers.iter_mut().enumerate() {
+        let heard = recv_matching(reader, |m| matches!(m, Msg::Upgraded { .. }));
+        assert!(matches!(heard, Msg::Upgraded { .. }), "reader {i}");
+        reader.send(&Msg::Ping { n: 7 }).expect("ping");
+        recv_matching(reader, |m| matches!(m, Msg::Pong { n: 7 }));
+    }
+}
+
+/// The threads process `pid` runs.
+fn threads_of(pid: u32) -> usize {
+    if cfg!(target_os = "linux") {
+        std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, Iterator::count)
+    } else {
+        let out = Command::new("ps")
+            .args(["-M", "-p", &pid.to_string()])
+            .output()
+            .expect("ps");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .count()
+            .saturating_sub(1)
+    }
+}
+
+/// S10: a validator whose child leaves its group (`setsid`), keeping the
+/// validator's output open, and which refuses. The jar answers, and is asked
+/// again, but its threads reading that output, and a copy of the blob,
+/// lived as long as the child: each refusal leaked more. After three, the
+/// jar runs no more threads than before.
+#[test]
+fn s10_a_validators_child_that_leaves_its_group_leaks_no_thread() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let pids = jar.dir.path().join("children.pid");
+    let _strays = super::upgrade_claim::Strays(vec![pids.clone()]);
+    let leaving = jar_script(
+        jar.dir.path(),
+        "jar-leaving-child",
+        &format!(
+            "validate-handover) ( exec perl -e 'use POSIX; POSIX::setsid() or die; sleep 3600' ) & echo $! >> {}; exit 1;;",
+            pids.display()
+        ),
+    );
+    let before = threads_of(jar.process.id());
+    for round in 1..=3 {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &leaving, UPGRADE_AT_MOST);
+        assert_eq!(
+            reason_of(answer.as_ref()),
+            Some(reason::UPGRADE_REJECTED),
+            "round {round}: refused for what it did: {answer:?}"
+        );
+        count_on(&mut owner, &mut seen, 10, "after the refusal");
+    }
+    let mut patience = Patience::new("the validations' threads to end");
+    let pid = jar.process.id();
+    while threads_of(pid) > before {
+        patience.tick(|| format!("{} threads, {before} before", threads_of(pid)));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_program_survives(&mut jar, owner, "a validator's child out of its group");
+}
+
+/// S12: after an `exec` that failed (the new binary lost its execute bit
+/// while it held the sockets), the jar upgrades, and its new image upgrades
+/// again: `SIGPIPE` at its default, the signal mask cleared and standard
+/// input on `/dev/null` cost it nothing.
+#[test]
+fn s12_a_jar_whose_exec_failed_upgrades_after() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let flaky = jar_script(
+        jar.dir.path(),
+        "jar-flaky",
+        "hold-handover) chmod -x \"$0\";;",
+    );
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &flaky, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_FAILED),
+        "premise: the exec fails: {answer:?}"
+    );
+    count_on(&mut owner, &mut seen, 20, "after the failed exec");
+    for round in 1..=2 {
+        let next = next_binary(jar.dir.path());
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        assert!(upgraded(answer.as_ref()), "upgrade {round}: {answer:?}");
+        count_on(&mut owner, &mut seen, 20, "after the upgrade");
+    }
+    assert_unbroken(&seen);
+    assert_program_survives(&mut jar, owner, "upgrades after a failed exec");
+}
+
+/// S17: parked and unparked again and again, by a validator that refuses
+/// each parked validation, the jar wakes every thread each time: the
+/// program counts on unbroken after each, and the last request upgrades.
+#[test]
+fn s17_a_jar_parked_and_unparked_again_and_again_still_upgrades() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let calls = jar.dir.path().join("validations");
+    let parked_no = jar_script(
+        jar.dir.path(),
+        "jar-parked-no",
+        &format!(
+            "validate-handover) c=$(cat {f} 2>/dev/null || echo 0); c=$((c+1)); echo $c > {f}; [ $((c % 2)) -ne 0 ] || exit 1;;",
+            f = calls.display()
+        ),
+    );
+    for round in 1..=5 {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &parked_no, UPGRADE_AT_MOST);
+        assert_eq!(
+            reason_of(answer.as_ref()),
+            Some(reason::UPGRADE_REJECTED),
+            "round {round}: the parked validation refuses: {answer:?}"
+        );
+        count_on(&mut owner, &mut seen, 10, "after the park");
+    }
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(upgraded(answer.as_ref()), "{answer:?}");
+    assert_unbroken(&seen);
+    assert_program_survives(&mut jar, owner, "five parks");
+}
+
+/// S18: a capture's program that has ended, its exit kept until an owner
+/// collects it (an exit linger of 2^64 - 1). The jar upgrades, the blob
+/// carrying the exit; the new image replays the output and the exit, and
+/// collecting the exit ends the jar.
+#[test]
+fn s18_a_jar_whose_program_has_ended_upgrades() {
+    let mut jar = Jar::keeping_its_exit(&[], &sh("echo bye"));
+    eventually("the program's exit", || !described(&jar, "exit").is_empty());
+    let mut reader = jar.connect(Role::Reader);
+    upgrade(&jar, &mut reader).expect("a jar whose program has ended upgrades");
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_until(&mut owner, true, |s| {
+        s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
+    });
+    assert!(seen.contains("bye"), "the output crossed");
+    owner.send(&Msg::AckExit).expect("collect the exit");
+    assert!(jar.ended(), "collecting the exit ends the jar");
+}
+
+/// S19: a second request while one runs is busy ("already under way"),
+/// the first goes ahead, and a third, after it, upgrades the new image.
+#[test]
+fn s19_a_second_request_is_busy_and_the_first_goes_ahead() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let mut reader = jar.connect(Role::Reader);
+    let began = jar.dir.path().join("began");
+    let go = jar.dir.path().join("go");
+    let slow = jar_script(
+        jar.dir.path(),
+        "jar-slow-first",
+        &format!(
+            "validate-handover) [ -e {began} ] || {{ touch {began}; {held}; }};;",
+            began = began.display(),
+            held = held_until(&go)
+        ),
+    );
+    owner
+        .send(&Msg::Upgrade {
+            binary: slow.display().to_string(),
+        })
+        .expect("upgrade");
+    eventually("the first validation to begin", || began.exists());
+    let next = next_binary(jar.dir.path());
+    let mut seen = Seen::default();
+    let (second, _) = upgrade_answer(&mut reader, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(&second, Some(Msg::Refused { reason: reason::UPGRADE_BUSY, why }) if why.contains("already under way")),
+        "{second:?}"
+    );
+    std::fs::write(&go, "").expect("let the first validation go");
+    let first = upgrade_answer_pinging(&mut owner, |m| {
+        matches!(m, Msg::Upgraded { .. } | Msg::Refused { .. })
+    });
+    assert!(matches!(first, Msg::Upgraded { .. }), "{first:?}");
+    let third = upgrade(&jar, &mut owner);
+    assert!(third.is_ok(), "{third:?}");
+}
+
+/// The jar's copies, kept beside its socket when it has no store.
+fn copies_dir(jar: &Jar) -> PathBuf {
+    jar.dir.path().join(spyc_jar::store::COPIES)
+}
+
+/// A jar with no store keeps its copies in a `0700` directory beside its
+/// socket. One someone opened to others refuses the upgrade (reason 6
+/// today, for a fault that isn't the binary's: see #1723), and once it is
+/// private again the next request upgrades.
+#[test]
+fn a_copies_directory_others_could_reach_refuses_and_the_next_upgrade_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let (mut jar, mut owner, mut seen) = counting();
+    let copies = copies_dir(&jar);
+    std::fs::create_dir(&copies).expect("the copies' directory");
+    std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_REJECTED),
+        "{answer:?}"
+    );
+    count_on(&mut owner, &mut seen, 10, "after the refusal");
+    std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(upgraded(answer.as_ref()), "{answer:?}");
+    assert_program_survives(&mut jar, owner, "a copies directory made private again");
+}
+
+/// The proof is the validator's first line, read within its first 4,096
+/// bytes (#1722, the frozen text's): a validator that prints anything
+/// before it is refused (reason 6) by every version-1 jar.
+#[test]
+fn a_line_before_the_proof_is_a_refusal() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let chatty = jar_script(
+        jar.dir.path(),
+        "jar-chatty",
+        "validate-handover) echo hello; exec \"$REAL\" \"$@\";;",
+    );
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &chatty, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_REJECTED),
+        "{answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a line before the proof");
+}
+
+/// A proof whose three fields lie in the first 4,096 bytes proves, however
+/// long the line runs on with fields a later validator adds; three fields
+/// past them are no proof (reason 6).
+#[test]
+fn the_proof_is_read_within_the_first_4096_bytes() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let past = jar_script(
+        jar.dir.path(),
+        "jar-proof-past",
+        "validate-handover) set -- $(\"$REAL\" validate-handover); printf '%5000s%s %s %s\\n' '' $1 $2 $3; exit 0;;",
+    );
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &past, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_REJECTED),
+        "a proof past the first 4,096 bytes: {answer:?}"
+    );
+    count_on(&mut owner, &mut seen, 10, "after the refusal");
+    let long = jar_script(
+        jar.dir.path(),
+        "jar-proof-long",
+        "validate-handover) set -- $(\"$REAL\" validate-handover); printf '%s %s %s %5000s\\n' $1 $2 $3 more; exit 0;;",
+    );
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &long, UPGRADE_AT_MOST);
+    assert!(
+        upgraded(answer.as_ref()),
+        "a proof line that runs on past 4,096 bytes: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a long proof line");
+}

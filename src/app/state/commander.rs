@@ -90,7 +90,7 @@ pub struct Commander {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoredCursor {
     pub dir: PathBuf,
-    pub name: String,
+    pub name: std::ffi::OsString,
     pub at: usize,
 }
 

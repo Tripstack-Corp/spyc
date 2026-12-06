@@ -526,10 +526,33 @@ fn take(
             pixel_height: 0,
         })?;
     }
+    // Asked once this spyc owns the jar: who turned the kitty flags on.
+    let kitty_owner = ask_kitty_owner(socket);
     Ok(Jarred {
-        adoption: Some(Adoption { snapshot }),
+        adoption: Some(Adoption {
+            snapshot,
+            kitty_owner,
+        }),
         ..jarred
     })
+}
+
+/// Ask the jar at `socket` which process group turned the kitty keyboard
+/// flags on, on a thread of its own: a jar busy for seconds (parked in an
+/// upgrade) holds nothing up, and its answer lands in the pane when it comes.
+/// A thread that can't start leaves the answer closed, which is none.
+fn ask_kitty_owner(socket: &Path) -> super::KittyOwnerAnswer {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let socket = socket.to_path_buf();
+    let _ = std::thread::Builder::new()
+        .name("jar-kitty-owner".into())
+        .spawn(move || {
+            let owner = super::place::describe(&socket)
+                .ok()
+                .and_then(|fields| super::kitty_owner::kitty_owner_of(&fields));
+            let _ = tx.send(owner);
+        });
+    rx
 }
 
 /// End the program the jar at `socket` holds, through the jar, and see the
@@ -752,6 +775,27 @@ fn end_through(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A jar that names the kitty keyboard flags' owner gives the pane it;
+    /// one too old to say, or with none on, names none, and the pane takes
+    /// the group in front, as it always did.
+    #[test]
+    fn a_tab_taken_back_takes_the_kitty_owner_its_jar_names() {
+        let fields = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect()
+        };
+        let owner =
+            |pairs: &[(&str, &str)]| super::super::kitty_owner::kitty_owner_of(&fields(pairs));
+        assert_eq!(
+            owner(&[("owner", "connected"), ("kitty_owner", "4242")]),
+            Some(4242)
+        );
+        assert_eq!(owner(&[("owner", "connected")]), None, "an old jar");
+        assert_eq!(owner(&[("kitty_owner", "")]), None);
+    }
 
     /// A jar the spyc this session came from still holds is waited for, however
     /// long it holds it: that spyc lets go once this one runs, or the jar drops

@@ -109,7 +109,9 @@ fn an_upgrade_naming_a_fifo_is_refused_and_the_next_one_runs() {
     assert!(again.is_ok(), "the next upgrade runs: {again:?}");
 }
 
-/// A3: a copy the jar made for an upgrade that didn't happen is removed.
+/// A3: a copy the jar made for an upgrade that didn't happen is removed,
+/// after the answer (#1721: a removal a hung file system holds must hold
+/// neither the answer nor the claim).
 #[test]
 fn a_refused_upgrade_leaves_no_copy_behind() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -122,11 +124,7 @@ fn a_refused_upgrade_leaves_no_copy_behind() {
         Ok(reason::UPGRADE_REJECTED),
         "{answer:?}"
     );
-    assert_eq!(
-        copies(&jar),
-        Vec::<String>::new(),
-        "the refused copy is gone"
-    );
+    eventually("the refused copy to go", || copies(&jar).is_empty());
 }
 
 /// Whether process `pid` runs: there, and not a zombie waiting to be reaped.

@@ -155,6 +155,93 @@ mod checks {
         waited_for("the acknowledged jar to end", || !socket.exists());
     }
 
+    /// An owner of the jar at `socket`, connected by hand so the test holds
+    /// its socket, as a discard takes it: its program hung up, its exit read.
+    fn hand_made_owner(place: &Place, socket: &Path) -> std::os::unix::net::UnixStream {
+        let token = tokens::load(place, socket).expect("its token");
+        let mut sock = std::os::unix::net::UnixStream::connect(socket).unwrap();
+        sock.set_read_timeout(Some(WAIT)).unwrap();
+        let hello = Msg::Hello {
+            version: proto::VERSION,
+            role: Role::Owner,
+            token,
+        };
+        proto::write_msg(&mut sock, &hello).unwrap();
+        let head = match proto::read_msg(&mut sock).unwrap() {
+            Some(Msg::Welcome { head, .. }) => head,
+            other => panic!("expected a welcome, got {other:?}"),
+        };
+        proto::write_msg(&mut sock, &Msg::Replay { from: head }).unwrap();
+        let hangup = Msg::Signal {
+            signal: JarSignal::Hangup as i32,
+        };
+        proto::write_msg(&mut sock, &hangup).unwrap();
+        waited_for("the program's exit", || {
+            matches!(proto::read_msg(&mut sock), Ok(Some(Msg::Exited { .. })))
+        });
+        sock
+    }
+
+    /// #1602 (a): [`acked_as_its_lease_goes`], the client's socket living on
+    /// past its close in a copy, as one leaked into another process does. The
+    /// client ends its sending and closes, so the jar can tell it has gone, but
+    /// the ping's answer, written after, lands on the copy.
+    fn acked_as_its_lease_goes_its_socket_kept() {
+        use std::io::Write as _;
+        let dir = short_dir();
+        let place = place_in(
+            dir.path(),
+            paused_jar(dir.path(), "frame-waits,exit-ack-heard"),
+        );
+        let socket = ownerless_jar(&place, dir.path(), "acked-socket-kept");
+        let mut owner = hand_made_owner(&place, &socket);
+        let kept = owner.try_clone().unwrap();
+        let ack_heard = pause_point(dir.path(), "exit-ack-heard");
+        let frame_waits = pause_point(dir.path(), "frame-waits");
+        let ping = proto::encode(&Msg::Ping { n: 1 });
+        let (head_of, last) = ping.split_at(ping.len() - 1);
+        owner.write_all(head_of).unwrap();
+        let held = stopped_at(&frame_waits);
+        let mut rest = last.to_vec();
+        rest.extend(proto::encode(&Msg::AckExit));
+        owner.write_all(&rest).unwrap();
+        owner.shutdown(std::net::Shutdown::Write).unwrap();
+        drop(owner);
+        drop(held);
+        let held = stopped_at(&ack_heard);
+        waited_for("the lease to go", || ownerless(&socket));
+        drop(held);
+        drop(kept);
+        waited_for("the acknowledged jar to end", || !socket.exists());
+    }
+
+    /// The owner shuts its side while the jar's writer is stopped between
+    /// writing the exit and recording whom it went to, its acknowledgement
+    /// sent first and its reader stopped before it decides on it. The writer
+    /// records the exit's sending before it looks at the socket and lets the
+    /// lease go, so the acknowledgement read after still counts.
+    fn acked_as_it_shuts_its_side() {
+        use std::io::Write as _;
+        let dir = short_dir();
+        let place = place_in(
+            dir.path(),
+            paused_jar(dir.path(), "exit-written,ack-decides"),
+        );
+        let socket = ownerless_jar(&place, dir.path(), "acked-shut-its-side");
+        let exit_written = pause_point(dir.path(), "exit-written");
+        let ack_decides = pause_point(dir.path(), "ack-decides");
+        let mut owner = hand_made_owner(&place, &socket);
+        let writer = stopped_at(&exit_written);
+        owner.write_all(&proto::encode(&Msg::AckExit)).unwrap();
+        owner.shutdown(std::net::Shutdown::Write).unwrap();
+        let reader = stopped_at(&ack_decides);
+        drop(writer);
+        waited_for("the lease to go", || ownerless(&socket));
+        drop(reader);
+        waited_for("the acknowledged jar to end", || !socket.exists());
+        drop(owner);
+    }
+
     /// The exit acknowledged before the jar's writer has recorded that it sent
     /// it (stopped between the write and the record), the reader stopped just
     /// before it decides on the ack, and the lease let go by that writer
@@ -193,6 +280,8 @@ mod checks {
         match std::env::var("JAR_TEST_EXIT_ACK").as_deref() {
             Ok("as-its-lease-goes") => acked_as_its_lease_goes(),
             Ok("before-its-record") => acked_before_its_record(),
+            Ok("as-its-lease-goes-socket-kept") => acked_as_its_lease_goes_its_socket_kept(),
+            Ok("as-it-shuts-its-side") => acked_as_it_shuts_its_side(),
             Ok(other) => panic!("no case {other:?} here"),
             Err(_) => {}
         }
@@ -236,6 +325,25 @@ mod checks {
     #[test]
     fn an_exit_acknowledged_before_its_sending_is_recorded_ends_the_jar() {
         let (passed, said) = alone("before-its-record");
+        assert!(passed, "{said}");
+    }
+
+    /// #1602 (a): an owner that ended its connection while a copy of its
+    /// socket lives on elsewhere (on macOS, one a process spawned between
+    /// `socket()` and its close-on-exec took) still loses its lease to the
+    /// jar's writer, and its acknowledgement of the exit still ends the jar.
+    #[test]
+    fn an_exit_acknowledged_as_its_lease_goes_ends_the_jar_though_its_socket_lives_on() {
+        let (passed, said) = alone("as-its-lease-goes-socket-kept");
+        assert!(passed, "{said}");
+    }
+
+    /// #1602 (a), the refuter's round: an owner that shuts its side as the
+    /// jar writes it the exit loses its lease only once the jar has recorded
+    /// whom the exit went to, so its acknowledgement still ends the jar.
+    #[test]
+    fn an_exit_acknowledged_by_an_owner_that_shuts_its_side_as_it_is_sent_ends_the_jar() {
+        let (passed, said) = alone("as-it-shuts-its-side");
         assert!(passed, "{said}");
     }
 }

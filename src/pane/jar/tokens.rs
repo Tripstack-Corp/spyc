@@ -168,7 +168,7 @@ fn note(notes: &NoteBook, dir: &Path, text: String) {
 }
 
 /// What repairs said since the last take, to flash.
-pub(super) fn take_notes() -> Vec<String> {
+pub fn take_notes() -> Vec<String> {
     std::mem::take(
         &mut NOTES
             .lock()

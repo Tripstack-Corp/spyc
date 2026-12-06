@@ -143,8 +143,43 @@ impl Jar {
         argv: &[&str],
         exit_linger: Option<Duration>,
     ) -> Self {
+        Self::spawn_placed(
+            Placed::default(),
+            (prelude, env),
+            hold,
+            extra,
+            argv,
+            exit_linger,
+        )
+    }
+
+    /// [`Jar::start`], its socket and its program's directory where `placed`
+    /// puts them.
+    #[cfg(target_os = "linux")]
+    fn start_placed(placed: Placed, argv: &[&str]) -> Self {
+        Self::spawn_placed(placed, (None, &[]), None, &[], argv, None)
+    }
+
+    fn spawn_placed(
+        placed: Placed,
+        (prelude, env): (Option<String>, &[(&str, &std::path::Path)]),
+        hold: Option<u64>,
+        extra: &[&str],
+        argv: &[&str],
+        exit_linger: Option<Duration>,
+    ) -> Self {
+        use std::os::unix::fs::DirBuilderExt;
         let dir = socket_dir();
-        let socket = dir.path().join("j.sock");
+        let socket = dir
+            .path()
+            .join(placed.socket.unwrap_or_else(|| "j.sock".into()));
+        let cwd = placed.cwd.map(|c| dir.path().join(c));
+        if let Some(cwd) = &cwd {
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(cwd)
+                .expect("the program's directory");
+        }
         let stderr = tempfile::Builder::new()
             .prefix("jar-stderr")
             .tempfile()
@@ -161,6 +196,7 @@ impl Jar {
             &start_at,
             spyc_jar::cli::Start {
                 exit_linger,
+                cwd,
                 ..start(&socket, hold, argv)
             }
             .encode(),
@@ -258,6 +294,16 @@ impl Jar {
         }
         false
     }
+}
+
+/// Where a test's jar puts its socket and its program, under its directory.
+#[derive(Default)]
+struct Placed {
+    /// The socket's path, `j.sock` when `None`.
+    socket: Option<PathBuf>,
+    /// The program's directory, made `0700` before the jar starts; the
+    /// jar's own when `None`.
+    cwd: Option<PathBuf>,
 }
 
 impl Drop for Jar {
@@ -1399,71 +1445,7 @@ fn a_jar_describes_itself_and_keeps_its_identity_across_an_upgrade() {
     assert!(field(&after, "build").starts_with("jar-next"));
 }
 
-// Stage 6: a jar handed on (R22), where its owner's MCP socket is (R18,
-// R30a), and the token every role but a lookup presents (R26).
-
-#[test]
-fn a_released_jar_opens_only_to_its_new_token() {
-    let mut jar = Jar::start(&[], &sh("sleep 1000"));
-    let mut first = jar.connect(Role::Owner);
-    let mut reader = jar.connect(Role::Reader);
-    first
-        .send(&Msg::SetInfo {
-            key: "owner_mcp".into(),
-            value: "/tmp/spyc/a.sock".into(),
-        })
-        .expect("set info");
-    eventually("the owner's MCP socket to be stored", || {
-        described(&jar, "owner_mcp") == "/tmp/spyc/a.sock"
-    });
-
-    // The release, then the Kill a closing tab sends, on the same connection.
-    first
-        .send(&Msg::Release {
-            token: b"successor-token-0001".to_vec(),
-        })
-        .expect("release");
-    let _ = first.send(&Msg::Signal {
-        signal: spyc_jar::proto::JarSignal::Kill as i32,
-    });
-    // The jar ends the connection at the release: past this, the Kill can
-    // never be read.
-    assert!(
-        next_msg(&mut first).is_err(),
-        "the release ends the owner's connection"
-    );
-    let pid = jar
-        .program
-        .and_then(|p| i32::try_from(p).ok())
-        .and_then(rustix::process::Pid::from_raw)
-        .expect("pid");
-    assert!(
-        rustix::process::test_kill_process(pid).is_ok(),
-        "the Kill after a release never acts"
-    );
-    eventually("the old owner's socket to be forgotten", || {
-        described(&jar, "owner_mcp").is_empty()
-    });
-    let closed = (0..20).any(|_| reader.recv(Duration::from_millis(100)).is_err());
-    assert!(closed, "a reader that came in on the old token is closed");
-
-    let old = answered_at(&jar.socket, Role::Owner, TOKEN);
-    assert!(
-        old.is_err_and(|e| e.to_string().contains("wrong token")),
-        "the old token opens nothing"
-    );
-    let (next, welcome) =
-        answered_at(&jar.socket, Role::Owner, b"successor-token-0001").expect("successor");
-    assert!(matches!(welcome, Msg::Welcome { .. }));
-    next.send(&Msg::SetInfo {
-        key: "owner_mcp".into(),
-        value: "/tmp/spyc/b.sock".into(),
-    })
-    .expect("set info");
-    eventually("the successor's MCP socket to be stored", || {
-        described(&jar, "owner_mcp") == "/tmp/spyc/b.sock"
-    });
-}
+// Stage 6: the token every role but a lookup presents (R26).
 
 #[test]
 fn without_the_token_a_client_can_only_ask_what_the_jar_is() {
@@ -1487,9 +1469,6 @@ fn without_the_token_a_client_can_only_ask_what_the_jar_is() {
         },
         Msg::Upgrade {
             binary: "/bin/sh".into(),
-        },
-        Msg::Release {
-            token: b"mine-mine-mine-mine".to_vec(),
         },
     ] {
         lookup.send(&msg).expect("send");
@@ -1606,39 +1585,6 @@ fn a_jar_whose_socket_was_deleted_binds_it_again() {
         .expect("the owner's connection is untouched");
 }
 
-#[test]
-fn a_released_jars_new_token_crosses_an_upgrade() {
-    let mut jar = Jar::start(&[], &sh("sleep 1000"));
-    let first = jar.connect(Role::Owner);
-    first
-        .send(&Msg::Release {
-            token: b"successor-token-0002".to_vec(),
-        })
-        .expect("release");
-    let next = next_binary(jar.dir.path());
-    let mut reader = None;
-    eventually("the new token to open the jar", || {
-        reader = answered_at(&jar.socket, Role::Reader, b"successor-token-0002").ok();
-        reader.is_some()
-    });
-    let (mut upgrader, _) = reader.expect("a reader on the new token");
-    upgrader
-        .send(&Msg::Upgrade {
-            binary: next.display().to_string(),
-        })
-        .expect("upgrade");
-    let done = recv_matching_within(&mut upgrader, UPGRADE_AT_MOST, |m| {
-        matches!(m, Msg::Upgraded { .. } | Msg::Refused { .. })
-    });
-    assert!(matches!(done, Msg::Upgraded { .. }), "{done:?}");
-    let old = answered_at(&jar.socket, Role::Owner, TOKEN);
-    assert!(
-        old.is_err_and(|e| e.to_string().contains("wrong token")),
-        "the old token still opens nothing"
-    );
-    answered_at(&jar.socket, Role::Owner, b"successor-token-0002").expect("the new one does");
-}
-
 // The reopened version 1, after the review of 2026-11-12.
 
 fn refusal(r: anyhow::Result<Client>) -> u16 {
@@ -1690,9 +1636,13 @@ fn a_refusal_says_why() {
         "{m:?}"
     );
     owner
-        .send(&Msg::Release {
-            token: b"short".to_vec(),
-        })
+        .send(&Msg::StoreSnapshot(Snapshot {
+            format: SNAPSHOT_VT,
+            offset: 1 << 40,
+            rows: 24,
+            cols: 80,
+            blob: b"x".to_vec(),
+        }))
         .unwrap();
     let m = recv_matching(&mut owner, |m| matches!(m, Msg::Refused { .. }));
     assert!(
@@ -1954,23 +1904,11 @@ fn a_lookup_is_answered_once_and_closed() {
 /// Finding 15: a jar refuses what its own upgrade would reject, so it can
 /// still be upgraded after.
 #[test]
-fn a_short_token_and_a_snapshot_past_the_head_are_refused_and_the_jar_still_upgrades() {
+fn a_snapshot_past_the_head_is_refused_and_the_jar_still_upgrades() {
     use spyc_jar::proto::reason;
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).unwrap();
-    owner.send(&Msg::Release { token: Vec::new() }).unwrap();
-    let m = recv_matching(&mut owner, |m| matches!(m, Msg::Refused { .. }));
-    assert!(
-        matches!(
-            m,
-            Msg::Refused {
-                reason: reason::INVALID,
-                ..
-            }
-        ),
-        "{m:?}"
-    );
     owner
         .send(&Msg::StoreSnapshot(Snapshot {
             format: SNAPSHOT_VT,
@@ -2135,6 +2073,8 @@ mod cleaner;
 #[cfg(target_os = "linux")]
 #[path = "jar_process/idle.rs"]
 mod idle;
+#[path = "jar_process/paths.rs"]
+mod paths;
 #[path = "jar_process/program_start.rs"]
 mod program_start;
 #[path = "jar_process/record.rs"]
@@ -2143,14 +2083,15 @@ mod record;
 mod release;
 #[path = "jar_process/room.rs"]
 mod room;
+#[path = "jar_process/upgrade_claim.rs"]
+mod upgrade_claim;
+#[path = "jar_process/upgrade_states.rs"]
+mod upgrade_states;
 
 // The review's probes, as requirements. A jar can't be wedged by a client
 // that stops reading or a program that stops reading (finding 4), nor held by
 // connections without its token (finding 5), and it keeps what an owner yet
-// to come will need (findings 16, 17 and 18).
-
-/// The token a release hands to the next owner.
-const NEXT_TOKEN: &[u8] = b"the-next-owners-token-0001";
+// to come will need (findings 16 and 18).
 
 /// [`try_connect`], giving up after `wait`.
 fn connect_within(jar: &Jar, role: Role, token: &[u8], wait: Duration) -> anyhow::Result<Client> {
@@ -2304,44 +2245,6 @@ fn a_silent_owner_loses_the_lease_while_its_program_prints() {
         "the jar can still be upgraded: {answer:?}"
     );
     drop(silent);
-}
-
-/// Finding 4: a reader that has stopped reading can't freeze the jar when its
-/// owner hands it on. The release, a lookup and the successor are answered.
-#[test]
-fn a_stalled_reader_does_not_freeze_a_release() {
-    let mut jar = Jar::start(
-        &[],
-        &["yes", "line-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
-    );
-    let mut owner = jar.connect(Role::Owner);
-    owner.send(&Msg::Replay { from: 0 }).expect("replay");
-    let stalled = jar.connect(Role::Reader);
-    stalled.send(&Msg::Replay { from: 0 }).expect("replay");
-    // The owner reads on until far more has gone by than any socket holds, so
-    // the jar's writes to the reader are stuck.
-    read_while_it_comes(&mut owner, true, |s| s.text.len() > 4 << 20);
-    owner
-        .send(&Msg::Release {
-            token: NEXT_TOKEN.to_vec(),
-        })
-        .expect("release");
-    // The release is done when the jar ends the owner's connection: it is read
-    // after every acknowledgement queued before it, so a successor that comes
-    // sooner may still meet the old token.
-    let mut patience = Patience::new("the release to end the owner's connection");
-    while owner.recv(Duration::from_millis(200)).is_ok() {
-        patience.tick(String::new);
-    }
-    let described = describe_within(&jar.socket);
-    assert!(described.is_ok(), "a lookup is answered: {described:?}");
-    let next = answered(&jar, Role::Owner, NEXT_TOKEN);
-    assert!(
-        next.is_ok(),
-        "the successor is welcomed: {next:?}",
-        next = next.err()
-    );
-    drop(stalled);
 }
 
 /// Finding 5: a connection without the token can't hold off an upgrade by
@@ -2569,30 +2472,6 @@ fn a_window_must_fit_inside_the_ring() {
         "{:?}",
         seen.frames
     );
-}
-
-/// Finding 17 (R22, R32a): a pane that doesn't linger survives being handed
-/// on. A release grants the successor the time a first owner gets.
-#[test]
-fn a_pane_that_does_not_linger_survives_a_handover() {
-    let mut jar = Jar::start(
-        &["--linger-ownerless-ms", "0"],
-        &sh("trap 'exit 9' HUP; echo READY; while :; do sleep 0.05; done"),
-    );
-    let mut owner = jar.connect(Role::Owner);
-    owner.send(&Msg::Replay { from: 0 }).expect("replay");
-    read_until(&mut owner, true, |s| s.contains("READY"));
-    let pid = jar.program.expect("welcomed");
-    owner
-        .send(&Msg::Release {
-            token: NEXT_TOKEN.to_vec(),
-        })
-        .expect("release");
-    // The successor is another spyc, which takes a moment to arrive.
-    std::thread::sleep(Duration::from_millis(500));
-    let next = answered(&jar, Role::Owner, NEXT_TOKEN);
-    assert!(next.is_ok(), "the successor is welcomed: {:?}", next.err());
-    assert!(running(pid), "the program runs on");
 }
 
 /// Finding 16 (R2): a program that ends while nobody is there keeps its exit

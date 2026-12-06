@@ -650,6 +650,14 @@ impl PtyHost {
         self.snapshots.clone()
     }
 
+    /// Whether the pane, taken back from its jar, has parsed up to where the
+    /// jar was and found the kitty keyboard flags off there.
+    pub fn replay_ended_with_flags_off(&self) -> bool {
+        self.snapshots
+            .as_ref()
+            .is_some_and(super::jar::SnapshotSink::replay_ended_with_flags_off)
+    }
+
     /// Orderly shutdown: SIGTERM the child's process group, wait up
     /// to `grace` for voluntary exit, then SIGKILL the group and
     /// reap. Mirrors `Pane::shutdown` from before the refactor —

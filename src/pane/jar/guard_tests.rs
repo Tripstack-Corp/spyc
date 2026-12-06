@@ -13,11 +13,10 @@ use std::path::Path;
 /// crates/spyc-jar/src`. SPYC-TRAP `jar-signal-before-group`.
 #[test]
 fn every_signal_for_the_programs_group_reaches_its_first_instant() {
-    const ALLOWED: [(&str, &str); 4] = [
+    const ALLOWED: [(&str, &str); 3] = [
         ("jar/life.rs", "signal_group"),
         ("held.rs", "end"),
         ("upgrade.rs", "end_group"),
-        ("validation.rs", "validate"),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     let mut sends = Vec::new();
@@ -62,7 +61,7 @@ fn every_signal_for_the_programs_group_reaches_its_first_instant() {
         }
     }
     assert!(
-        sends.len() >= 5,
+        sends.len() >= 4,
         "premise: the scan finds the jar's group signals ({sends:?})"
     );
     let stray: Vec<_> = sends
@@ -179,11 +178,12 @@ fn a_new_image_holds_what_crossed_whatever_fails() {
 /// notified in between wakes nobody (a `replay` once waited out the writer's
 /// tick so). Found by `grep -rn notify_ crates/spyc-jar/src`. The two other
 /// condition variables are notified only after a change made under their
-/// own lock: the start's gate (`Gate::settle`) and the held mode's
-/// `childless` (`held.rs`'s `reap`).
+/// own lock: the start's gate (`Gate::settle`), the held mode's
+/// `childless` (`held.rs`'s `reap`) and a bounded step's slot
+/// (`threads::within`).
 #[test]
 fn every_wake_in_the_jar_takes_its_waiters_lock() {
-    const ALLOWED: [(&str, &str); 7] = [
+    const ALLOWED: [(&str, &str); 8] = [
         ("jar/mod.rs", "wake"),
         ("jar/mod.rs", "wake_held"),
         ("jar/mod.rs", "wake_parked"),
@@ -191,6 +191,7 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
         ("jar/mod.rs", "wake_inbox"),
         ("jar/mod.rs", "settle"),
         ("held.rs", "reap"),
+        ("threads.rs", "within"),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     let mut notifies = Vec::new();
@@ -259,5 +260,56 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
     assert!(
         wakes >= 15,
         "premise: the jar's wakes go through `wake` and its kin ({wakes} found)"
+    );
+}
+
+/// The v1 inventory's F2: `JAR_PROTOCOL.md`'s version-1 text names every key
+/// a version-1 jar's description carries, a held jar's included, so a
+/// client knows what it may read. The keys are the `("key", …)` pairs
+/// `describe.rs` and `held.rs` build.
+#[test]
+#[ignore = "red until the version-1 frozen-text PR: the key list leaves out exit_linger"]
+fn the_protocol_names_every_key_a_jar_describes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let doc = std::fs::read_to_string(root.join("docs/JAR_PROTOCOL.md")).unwrap();
+    let (_, rest) = doc
+        .split_once("### What freezes for good")
+        .expect("premise: JAR_PROTOCOL.md has its version-1 sections' opening heading");
+    let (v1, _) = rest
+        .split_once("### A jar's time limits")
+        .expect("premise: JAR_PROTOCOL.md has the heading that closes its version-1 sections");
+    let mut keys = Vec::new();
+    for file in [
+        "crates/spyc-jar/src/jar/describe.rs",
+        "crates/spyc-jar/src/held.rs",
+    ] {
+        let src = std::fs::read_to_string(root.join(file)).unwrap();
+        let mut opened = false;
+        for line in crate::guard_support::production_half(&src).lines() {
+            let t = line.trim();
+            // `("key", value)` on one line, or `(` then `"key",` on the next.
+            let key = t
+                .strip_prefix("(\"")
+                .or_else(|| t.strip_prefix('"').filter(|_| opened))
+                .and_then(|rest| rest.split_once("\","))
+                .map(|(k, _)| k)
+                .filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+            if let Some(k) = key {
+                keys.push((file, k.to_string()));
+            }
+            opened = t.ends_with('(');
+        }
+    }
+    assert!(
+        keys.len() >= 25 && keys.iter().any(|(_, k)| k == "program_pid"),
+        "premise: the scan finds the jar's description keys: {keys:?}"
+    );
+    let unnamed: Vec<_> = keys
+        .iter()
+        .filter(|(_, k)| !v1.contains(&format!("`{k}`")))
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "a key a version-1 jar describes that the protocol doesn't name: {unnamed:?}"
     );
 }

@@ -39,6 +39,7 @@
 
 pub mod attach;
 mod ending;
+mod kitty_owner;
 mod link;
 pub mod listing;
 mod offsets;
@@ -55,6 +56,8 @@ mod welcome;
 
 #[cfg(test)]
 mod build_info_tests;
+#[cfg(test)]
+mod connect_refusal_tests;
 #[cfg(test)]
 mod end_held_tests;
 #[cfg(test)]
@@ -103,11 +106,13 @@ use std::path::PathBuf;
 
 pub use crate::state::sessions::JarProcess;
 use attach::TAKEOVER_WAIT;
+pub use kitty_owner::KittyOwnerAnswer;
 pub use link::{Lost, Watch};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use take::{NoToken, OtherSpyc, OwnedElsewhere, end_held, owned_elsewhere_now, took_over_from};
+pub use tokens::take_notes as take_token_notes;
 pub use welcome::Unwelcomed;
 use welcome::{closed_after_hello, jar_ended};
 
@@ -401,6 +406,9 @@ pub struct Adoption {
     /// The snapshot the pane's engine starts from; the replay begins at its
     /// offset. `None`: the replay begins at the oldest byte the jar holds.
     pub snapshot: Option<Snapshot>,
+    /// The jar's answer to who turned the kitty keyboard flags on, asked off
+    /// the take-back (`kitty_owner.rs`).
+    pub kitty_owner: KittyOwnerAnswer,
 }
 
 /// A tab's stand-ins while its jar starts or is taken back: `note` on its
@@ -432,12 +440,6 @@ pub fn ended_at(why: &str, lost: Lost, socket: Option<&Path>, size: (u16, u16)) 
 /// screen, the tab labelled `[detached]`, nothing started.
 pub fn detached(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
     link::detached(socket, why, size)
-}
-
-/// What closing an open `jar-tokens/` said since the last take, to flash
-/// (`tokens::repair`).
-pub fn take_token_notes() -> Vec<String> {
-    tokens::take_notes()
 }
 
 /// Whether this spyc has the token of the jar at `socket`, kept in `place`

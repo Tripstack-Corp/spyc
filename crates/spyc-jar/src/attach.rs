@@ -459,7 +459,6 @@ fn reconnect(
                 std::thread::sleep(RECONNECT_RETRY);
             }
             Some(reason::OWNER_PRESENT) => return Err("another terminal attached"),
-            Some(reason::PROGRAM_EXITED) => return Err("the program exited"),
             _ => return Err("the connection closed"),
         }
     }

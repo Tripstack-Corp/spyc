@@ -318,3 +318,24 @@ fn both_columns_know_their_place_however_its_path_is_written() {
         assert_eq!(picked(&app, Side::Right), ["y.txt"], "column b");
     });
 }
+
+/// #1720: a pick whose path isn't UTF-8 is saved, its bytes kept, and put
+/// back while it is listed: no pick is left out of the session.
+#[test]
+fn a_pick_whose_path_isnt_utf8_is_saved_with_its_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut app = App::test_app(dir.clone());
+    app.state.chdir_side(Side::Left, &dir).unwrap();
+    let odd = dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"));
+    app.state.col_mut(Side::Left).picks.insert(&odd);
+    let saved = app
+        .state
+        .saved_column(Side::Left)
+        .expect("a column to keep");
+    assert_eq!(saved.picks, std::slice::from_ref(&odd));
+    let json = serde_json::to_string(&saved).expect("it saves");
+    let back: crate::state::sessions::SavedColumn = serde_json::from_str(&json).expect("and loads");
+    assert_eq!(back.picks, [odd]);
+}

@@ -1,17 +1,27 @@
-//! A later spyc drives a released jar (the 3.0 review's A8 and F4). A jar
+//! Released binaries beside this build (the 3.0 review's A8 and F4). A jar
 //! released with version 1 runs, and speaks version 1, for as long as its
-//! program does, across every spyc installed after it; each must still start
-//! one, talk to it (every request spyc sends a jar it owns), and upgrade it
-//! to its own build.
+//! program does, across every spyc installed after it, and a released spyc
+//! runs on beside a later install. Three rules, each driven here:
 //!
-//! The jar under test is `SPYC_JAR_OLD_BIN` when it is set, a released
-//! `spyc-jar` (`make test-jar-compat` fetches each stable release's from 3.0.0
-//! on and runs this with it), and otherwise the one this crate builds. Every
-//! wait is bounded by a limit the jar keeps (`spyc_jar::limits`).
+//! 1. This build drives a released jar: starts one, talks to it (every request
+//!    spyc sends a jar it owns), and upgrades it to its own build.
+//! 2. A released spyc drives this build's jar: welcomed at its version or
+//!    refused with reason 3, never starting the tab's program twice; and a
+//!    released MCP proxy and `spyc attach` work against this build's spyc
+//!    (`jar_compat/released_spyc.rs`).
+//! 3. A released jar as an upgrade's target takes a blob of a version it
+//!    reads, and refuses a later one with reason 6, the jar running on
+//!    (`jar_compat/downgrade.rs`).
+//!
+//! The released binaries are `SPYC_JAR_OLD_BIN` and `SPYC_OLD_BIN` when they
+//! are set (`make test-jar-compat` fetches every release's from 3.0.0-rc.1 on
+//! and runs this with each), and otherwise the ones this crate builds. Every
+//! wait is bounded by a limit the jar keeps (`spyc_jar::limits`), or only by
+//! a hang guard.
 
 use std::io::Read;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -23,6 +33,11 @@ use spyc_jar::proto::{self, JarSignal, Msg, Role, SNAPSHOT_VT, Snapshot};
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "jar_compat/downgrade.rs"]
+mod downgrade;
+#[path = "jar_compat/released_spyc.rs"]
+mod released_spyc;
+
 /// How long the test waits for any answer but an upgrade's: the jar's own
 /// deadline for its owner. Out of an upgrade a jar answers well inside it,
 /// and its start holds the program that long for a first owner.
@@ -30,9 +45,12 @@ const WAIT: Duration = OWNER_DEADLINE;
 /// How long one read for a frame waits before its wait's bound is looked at.
 const READ_POLL: Duration = Duration::from_millis(200);
 const TOKEN: &[u8] = b"jar-compat-token-0123456789";
-/// The variable naming a released jar; `scripts/jar_fixtures.py` sets it,
-/// and its test checks it names this one.
+/// The variables naming a released jar and a released spyc, and a jar built
+/// to differ; `scripts/jar_fixtures.py` sets them, and its test checks it
+/// names these.
 const OLD_BIN: &str = "SPYC_JAR_OLD_BIN";
+const OLD_SPYC: &str = "SPYC_OLD_BIN";
+const DIFFER_BIN: &str = "SPYC_JAR_DIFFER_BIN";
 /// The signal the program ends of: `SIGTERM`, 15 on macOS and Linux alike.
 const SIGTERM: i32 = 15;
 /// The kinds of a `hello` and a `welcome` (`JAR_PROTOCOL.md`, "Version 1
@@ -297,12 +315,12 @@ impl OldJar {
 
     /// A jar started with `extra` after `--wire 1`, running `program`.
     fn start_with(extra: &[&str], program: &str) -> Self {
-        let named = std::env::var_os(OLD_BIN);
-        let released = named.is_some();
-        let binary = named.map_or_else(
-            || PathBuf::from(env!("CARGO_BIN_EXE_spyc-jar")),
-            PathBuf::from,
-        );
+        let (binary, released) = released_jar();
+        Self::start_from(binary, released, extra, program)
+    }
+
+    /// [`Self::start_with`], from `binary`, a released jar's or not.
+    fn start_from(binary: PathBuf, released: bool, extra: &[&str], program: &str) -> Self {
         // Under `/tmp`, because macOS caps a socket's path at about 104 bytes,
         // and `0700`, as a jar requires.
         let dir = tempfile::Builder::new()
@@ -406,8 +424,13 @@ impl OldJar {
 
     /// A copy of this crate's jar, under another name, to upgrade to.
     fn next_binary(&self) -> PathBuf {
+        self.copy_of(Path::new(env!("CARGO_BIN_EXE_spyc-jar")))
+    }
+
+    /// A copy of the jar `binary`, under another name, to upgrade to.
+    fn copy_of(&self, binary: &Path) -> PathBuf {
         let next = self.dir.path().join("jar-next");
-        std::fs::copy(env!("CARGO_BIN_EXE_spyc-jar"), &next).expect("copy the jar binary");
+        std::fs::copy(binary, &next).expect("copy the jar binary");
         next
     }
 
@@ -440,6 +463,15 @@ impl Drop for OldJar {
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
+}
+
+/// The released jar, `SPYC_JAR_OLD_BIN`, else this crate's; and whether it
+/// is a released one.
+fn released_jar() -> (PathBuf, bool) {
+    std::env::var_os(OLD_BIN).map_or_else(
+        || (PathBuf::from(env!("CARGO_BIN_EXE_spyc-jar")), false),
+        |named| (PathBuf::from(named), true),
+    )
 }
 
 #[derive(Debug)]

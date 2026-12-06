@@ -8,9 +8,10 @@
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::process::CommandExt;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
@@ -71,63 +72,63 @@ pub fn validate(
     blob: &[u8],
     instance: u64,
     deadline: Duration,
+    started_by: Option<Instant>,
 ) -> Result<(), (u16, anyhow::Error)> {
     let busy = |e: anyhow::Error| (reason::UPGRADE_BUSY, e);
     let rejected = |e: anyhow::Error| (reason::UPGRADE_REJECTED, e);
-    let (ours, theirs) = crate::jar::pair().context("socketpair").map_err(busy)?;
-    let mut child = Command::new(binary)
-        .arg("validate-handover")
-        .process_group(0)
-        .stdin(Stdio::from(OwnedFd::from(theirs)))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| unstarted(binary, e))?;
-    let group = i32::try_from(child.id())
-        .ok()
-        .and_then(rustix::process::Pid::from_raw);
-    let end_group = || {
-        if let Some(g) = group {
-            let _ = rustix::process::kill_process_group(g, rustix::process::Signal::KILL);
-        }
-    };
+    let pair = || crate::jar::pair().context("socketpair").map_err(busy);
+    let (blob_ours, blob_theirs) = pair()?;
+    let (out_ours, out_theirs) = pair()?;
+    let (err_ours, err_theirs) = pair()?;
+    // Its start is bounded, by `started_by` or else inside its deadline:
+    // one a hung file system holds is busy then (#1721), and ended if it
+    // ever starts.
+    let start_until = started_by.unwrap_or_else(|| Instant::now() + deadline);
+    let stdio = [blob_theirs, out_theirs, err_theirs].map(|s| Stdio::from(OwnedFd::from(s)));
+    let child =
+        crate::upgrade::start_by(binary, crate::upgrade::Start::VALIDATOR, stdio, start_until)?
+            .map_err(|e| unstarted(binary, e))?;
+    // Shut down when the validation ends, however it ends: a thread still
+    // writing the blob or reading the output, for a child of the validator
+    // that keeps either open, ends then rather than with that child (S10).
+    let ends = Ends([blob_ours, out_ours, err_ours].map(Arc::new));
+    let [blob_ours, out, err] = ends.0.clone();
     // A thread the OS refuses (review finding B1) makes the upgrade busy,
     // the validator ended with its group.
-    let no_thread = |child: &mut std::process::Child, e: std::io::Error| {
-        end_group();
-        let _ = child.wait();
+    let no_thread = |child: std::process::Child, e: std::io::Error| {
+        crate::upgrade::end_group(child);
         busy(anyhow!("no thread to validate {}: {e}", binary.display()))
     };
     let blob_owned = blob.to_vec();
     if let Err(e) = crate::threads::start("jar-blob-in", move || {
-        let _ = (&ours).write_all(&blob_owned);
-        let _ = ours.shutdown(std::net::Shutdown::Write);
+        let _ = (&*blob_ours).write_all(&blob_owned);
+        let _ = blob_ours.shutdown(std::net::Shutdown::Write);
     }) {
-        return Err(no_thread(&mut child, e));
+        return Err(no_thread(child, e));
     }
     // Read on threads of their own: a child of the validator may hold either
     // stream open long after the validator has gone.
     let (line_tx, line_rx) = std::sync::mpsc::channel();
-    if let Some(out) = child.stdout.take()
-        && let Err(e) = crate::threads::start("jar-proof", move || {
-            let mut first = String::new();
-            let _ = std::io::BufReader::new(out.take(4096)).read_line(&mut first);
-            let _ = line_tx.send(first);
-        })
-    {
-        return Err(no_thread(&mut child, e));
+    if let Err(e) = crate::threads::start("jar-proof", move || {
+        let mut first = String::new();
+        let _ = std::io::BufReader::new((&*out).take(4096)).read_line(&mut first);
+        let _ = line_tx.send(first);
+    }) {
+        return Err(no_thread(child, e));
     }
     let (err_tx, err_rx) = std::sync::mpsc::channel();
-    if let Some(err) = child.stderr.take()
-        && let Err(e) = crate::threads::start("jar-why", move || {
-            let mut why = String::new();
-            let _ = err.take(4096).read_to_string(&mut why);
-            let _ = err_tx.send(why);
-        })
-    {
-        return Err(no_thread(&mut child, e));
+    if let Err(e) = crate::threads::start("jar-why", move || {
+        let mut why = String::new();
+        let _ = (&*err).take(4096).read_to_string(&mut why);
+        let _ = err_tx.send(why);
+    }) {
+        return Err(no_thread(child, e));
     }
-    let until = Instant::now() + deadline;
+    // A deadline given apart from the start runs from it.
+    let until = match started_by {
+        Some(_) => Instant::now() + deadline,
+        None => start_until,
+    };
     let left = || until.saturating_duration_since(Instant::now());
     // Its exit is seen without reaping it: until it is reaped, its pid can't
     // name another process group, so ending its group reaches no stranger.
@@ -139,14 +140,12 @@ pub fn validate(
             Ok(Some(s)) => break s.exit_status() == Some(0),
             Ok(None) | Err(rustix::io::Errno::INTR) => {}
             Err(e) => {
-                end_group();
-                let _ = child.wait();
+                crate::upgrade::end_group(child);
                 return Err(busy(anyhow!("wait for {}: {e}", binary.display())));
             }
         }
         if left().is_zero() {
-            end_group();
-            let _ = child.wait();
+            crate::upgrade::end_group(child);
             return Err(busy(anyhow!(
                 "{} didn't answer within {deadline:?}",
                 binary.display()
@@ -168,9 +167,22 @@ pub fn validate(
             why.trim()
         )))
     };
-    end_group();
-    let _ = child.wait();
+    crate::upgrade::end_group(child);
+    drop(ends);
     answer
+}
+
+/// The jar's ends of a validator's standard input, output and error, each
+/// shared with the thread that writes or reads it: shut down as the
+/// validation ends, which ends those threads.
+struct Ends([Arc<UnixStream>; 3]);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        for end in &self.0 {
+            let _ = end.shutdown(std::net::Shutdown::Both);
+        }
+    }
 }
 
 /// Why `binary`'s validator didn't start: its own fault (reason 6), or the

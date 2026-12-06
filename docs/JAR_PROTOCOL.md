@@ -183,7 +183,7 @@ in the output.
 | | Requirement | Verdict | Why | For |
 |---|---|---|---|---|
 | R20 | Roles in the `hello`: **owner**, **keyboard**, **reader** ([below](#who-may-connect)) | the field, the owner and a read-only reader v1; the keyboard later | The role field has to exist from the first byte. A reader that only watches and describes is v1 because `spyc --jars` and an upgrade request already use it (decision D). | U5, U6, U7 |
-| R21 | The owner's lease ends when its connection drops **or** it misses a liveness deadline | v1 | A dead process closes its socket, but a hung or `SIGSTOP`ped spyc doesn't, and neither does a forwarded socket whose far end vanished. | U2, U4 |
+| R21 | The owner's lease ends when its connection drops **or** it misses a liveness deadline | v1 | A dead process closes its socket, but a hung or `SIGSTOP`ped spyc doesn't, and neither does a forwarded socket whose far end vanished. An owner that shuts its side has let go: its lease ends at the jar's next write to it, though a copy of its socket lives on elsewhere and the write lands (#1602). | U2, U4 |
 | R22 | The owner hands its lease to a named successor | v1 | An upgrade is a handover, not a race. Built in stage 6: `Release` ends the owner's connection, so nothing it sends afterwards acts (a closing tab's `Kill` among them). Before the freeze it became a change of token: the token in `Release` replaces the jar's own (R26), the old one opens nothing from then on, and every reader that came in on it is closed. The minute's hold that stage 6 built goes, and with it a gap: the hold didn't cross an upgrade, and the token does. A release gives the successor the ten seconds a first owner gets before a linger starts, so a pane that doesn't linger survives a handover. | U1 |
 | R23 | Taking over: a connection asks for the owner's lease; the current owner is told and drops to reader | later | Decision D. | U5 |
 | R24 | The keyboard lease: taken by the first input frame when free, kept while input keeps coming, freed after an idle gap the owner sets | later | Decision D. | U7 |
@@ -388,20 +388,16 @@ elsewhere and pick it back up.
 | `:attach` | List what is detached (whole spycs, projects and tabs) and pick one to attach. |
 | `:attach project NAME`, `:attach tab NAME` | Attach a detached session's projects, or its tabs into the project in view, so this spyc owns them. |
 | `spyc attach [name]`, from a shell | Reattach a terminal to a detached spyc. |
-| `^D`, `Q`, `ZZ`, `:q` | **Quit.** End this spyc's jars, and spyc with them. Asks first while an agent or task is running, as quitting does today. Jars owned by another spyc are untouched. |
+| `Q`, `ZZ`, `:q` | **Quit.** End this spyc's jars, and spyc with them. Asks first while an agent or task is running, as quitting does today. Jars owned by another spyc are untouched. |
 
-`^d` quits today, alongside `Q`, `ZZ` and `:q`; detaching takes it over, and
-the other three stay a full quit. **`^d` detaches only when something is
-running that's worth keeping:** an agent, a tab or a task. With nothing
-running it quits exactly as it does today, so a file-commander user who
-presses `^d` from habit never leaves a spyc running out of sight.
+`^d` quit before 3.0, alongside `Q`, `ZZ` and `:q`; detaching took it over,
+and the other three stay a full quit. `^d` detaches whatever runs, nothing
+included.
 
-**`^D` needs the kitty keyboard protocol.** `^d` and `^D` are the same byte
-(`0x04`) unless the terminal reports Shift with a control key, as Ghostty,
-Kitty and WezTerm do through the kitty keyboard protocol (the same limit as
-`Shift-Esc` for the `Esc` guard). Elsewhere `^D` arrives as `^d` and detaches.
-The fallback is the harmless one, and `Q`, `ZZ` and `:q` quit on every
-terminal.
+**`^D` detaches too.** `^d` and `^D` are the same byte (`0x04`) unless the
+terminal reports Shift with a control key, as Ghostty, Kitty and WezTerm do
+through the kitty keyboard protocol, so neither can mean quit. `Q`, `ZZ` and
+`:q` quit on every terminal.
 
 **A detached project or tab still has an owner.** With decision B nothing is
 left ownerless except by a crash, so detaching a project or a tab hands its

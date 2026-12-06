@@ -98,6 +98,15 @@ fn sources() -> Vec<Source> {
         whole("tests/jar_process/timers.rs", include_str!("timers.rs")),
         whole("tests/jar_process/threads.rs", include_str!("threads.rs")),
         whole("tests/jar_process/upgrade.rs", include_str!("upgrade.rs")),
+        whole(
+            "tests/jar_process/upgrade_claim.rs",
+            include_str!("upgrade_claim.rs"),
+        ),
+        whole(
+            "tests/jar_process/upgrade_states.rs",
+            include_str!("upgrade_states.rs"),
+        ),
+        whole("tests/jar_process/paths.rs", include_str!("paths.rs")),
         whole("tests/jar_adopt.rs", include_str!("../jar_adopt.rs")),
         whole("tests/jar_attach.rs", include_str!("../jar_attach.rs")),
         whole("tests/jar_differ.rs", include_str!("../jar_differ.rs")),
@@ -352,14 +361,6 @@ const KEPT: &[Kept] = &[
         "std::thread::sleep(Duration::from_secs(3));",
         1,
         "a CPU sample: the span is what is measured, and the jar's own CPU time doesn't grow with load",
-    ),
-    kept(
-        "tests/jar_process.rs",
-        "a_pane_that_does_not_linger_survives_a_handover",
-        Shape::SleepThenAssert,
-        "std::thread::sleep(Duration::from_millis(500));",
-        1,
-        "past the linger of 0 the scenario sets: a successor that arrives late is the case",
     ),
     kept(
         "tests/jar_process/ownership.rs",

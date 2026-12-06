@@ -3,6 +3,7 @@
 //! its cursor.
 
 use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::thread;
@@ -283,31 +284,6 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
             send(&Msg::Snapshot(None));
         }
         Msg::Upgrade { binary } => crate::upgrade::begin(shared, conn, binary),
-        Msg::Release { token } if owner && token.len() < MIN_TOKEN => {
-            send(&Msg::Refused {
-                reason: reason::INVALID,
-                why: format!("a token is {MIN_TOKEN} bytes or more"),
-            });
-        }
-        Msg::Release { token } if owner => {
-            let mut st = shared.lock();
-            st.token = token;
-            // The successor gets the time a first owner gets before the
-            // linger starts (finding 17): a pane that doesn't linger
-            // survives being handed on.
-            st.had_owner = false;
-            drop(st);
-            // The old token's holders go with it: every reader is closed.
-            for (other, c) in shared.conns().iter() {
-                if *other != id && c.role == Role::Reader {
-                    c.close();
-                }
-            }
-            // Nothing this connection sends after its release may act on
-            // the jar: whatever follows, a `Kill` from its tab closing
-            // among them, is never read.
-            return Next::End;
-        }
         Msg::SetInfo { key, value } if owner => set_info(&mut shared.lock(), &key, &value),
         Msg::Describe => {
             send(&Msg::Description {
@@ -469,10 +445,6 @@ pub(super) fn release(shared: &Shared, id: u64) {
 /// How long a lookup may wait to ask its one question, or to take its answer.
 pub(super) const LOOKUP_DEADLINE: Duration = Duration::from_secs(5);
 
-/// The shortest token a release may set (R26): an empty one would open the
-/// jar to anyone.
-pub const MIN_TOKEN: usize = 16;
-
 /// Stream the log to one connection from its cursor, after whatever waits in
 /// its outbox, then the exit once everything before it has gone out.
 ///
@@ -491,31 +463,47 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
                 bytes.extend(proto::encode(f));
             }
         }
-        if !send_all(shared, conn, &bytes) {
+        let sent = send_all(shared, conn, &bytes);
+        if sent && let Some((frames, next)) = batch {
+            if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
+                // Written, not yet recorded as sent.
+                crate::pause::at("exit-written");
+                conn.exit_sent.store(true, Ordering::SeqCst);
+                // Before this writer lets the lease go, under the lock its
+                // reader decides an ack under (`State::exit_sent_to`).
+                let mut st = shared.lock();
+                if conn.role == Role::Owner && st.owner == Some(id) {
+                    st.exit_sent_to = Some(id);
+                }
+                drop(st);
+            }
+            let mut c = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
+            if c.is_some_and(|(seq, _)| seq <= next.0) {
+                *c = Some(next);
+            }
+        }
+        // SPYC-TRAP(owner-shut-has-let-go): an owner that shuts its side has
+        // let go. A write that lands is no proof the owner is there: a copy
+        // of its socket living on elsewhere takes it (#1602).
+        if !sent || (conn.role == Role::Owner && shut_its_side(&conn.sock)) {
             release(shared, id);
             conn.close();
             return;
         }
-        let Some((frames, next)) = batch else {
-            continue;
-        };
-        if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
-            // Written, not yet recorded as sent.
-            crate::pause::at("exit-written");
-            conn.exit_sent.store(true, Ordering::SeqCst);
-            // Before any failed write lets this lease go, under the lock its
-            // reader decides an ack under (`State::exit_sent_to`).
-            let mut st = shared.lock();
-            if conn.role == Role::Owner && st.owner == Some(id) {
-                st.exit_sent_to = Some(id);
-            }
-            drop(st);
-        }
-        let mut c = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
-        if c.is_some_and(|(seq, _)| seq <= next.0) {
-            *c = Some(next);
-        }
     }
+}
+
+/// Whether the client at the other end of `sock` has shut its side: it
+/// sends nothing more, whatever of what it sent is still to be read. No
+/// clock: the socket's state, looked at once. Linux says it as `POLLRDHUP`,
+/// macOS as `POLLHUP`; either is the client's end, and an error on the
+/// socket is too.
+fn shut_its_side(sock: &UnixStream) -> bool {
+    #[cfg(target_os = "linux")]
+    let gone = rustix::event::PollFlags::RDHUP;
+    #[cfg(not(target_os = "linux"))]
+    let gone = rustix::event::PollFlags::HUP;
+    super::ready(sock, gone, Duration::ZERO)
 }
 
 /// Write `bytes` whole, or say the connection is over. A reader that takes
