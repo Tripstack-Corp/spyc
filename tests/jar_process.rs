@@ -219,6 +219,7 @@ impl Jar {
             c.arg0(NAME);
             c
         };
+        test_jars::tie(&mut command);
         let process = command
             .envs(env.iter().copied())
             .args(["--wire", "1"])
@@ -1664,6 +1665,7 @@ fn a_jar_asked_for_a_wire_version_it_doesnt_speak_exits_75() {
         let dir = socket_dir();
         let socket = dir.path().join("j.sock");
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_spyc-jar"));
+        test_jars::tie(&mut cmd);
         if let Some(w) = wire {
             cmd.args(["--wire", w]);
         }
@@ -1711,7 +1713,7 @@ fn a_jar_refuses_a_socket_directory_others_could_reach() {
         let socket = sockets.join(format!("j{i}.sock"));
         let mark = dir.path().join("ran");
         let _ = std::fs::remove_file(&mark);
-        let mut jar = Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+        let mut jar = test_jars::tie(&mut Command::new(env!("CARGO_BIN_EXE_spyc-jar")))
             .args(["--wire", "1"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -2414,7 +2416,7 @@ fn a_paste_the_program_never_reads_does_not_block_its_owner() {
 #[test]
 fn a_window_must_fit_inside_the_ring() {
     let dir = socket_dir();
-    let mut refused = Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+    let mut refused = test_jars::tie(&mut Command::new(env!("CARGO_BIN_EXE_spyc-jar")))
         .args(["--wire", "1", "--ring", "65536"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

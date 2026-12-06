@@ -179,7 +179,7 @@ fn a_pane_forwards_the_projection_to_the_spyc_that_owns_its_jar_now() {
         .unwrap();
     let jar_socket = dir.path().join("jars").join("j.sock");
     let token = b"test-token-0123456789";
-    let mut jar = Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+    let mut jar = test_jars::tie(&mut Command::new(env!("CARGO_BIN_EXE_spyc-jar")))
         .args(["--wire", "1"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

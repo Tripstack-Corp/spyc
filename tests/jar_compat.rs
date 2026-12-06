@@ -359,7 +359,7 @@ impl OldJar {
             .prefix("jar-stderr")
             .tempfile()
             .expect("the jar's stderr file");
-        let process = Command::new(&binary)
+        let process = test_jars::tie(&mut Command::new(&binary))
             .args(["--wire", "1"])
             .args(extra)
             .stdin(stdin)
