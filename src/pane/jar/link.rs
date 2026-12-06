@@ -430,24 +430,28 @@ fn after_gap(link: &Link, repaint: &mut Repaint, end: u64) {
 /// where it is and its last failure, or, with none, that the jar went
 /// after its program ended and how, or, with neither, its last line, which
 /// decides nothing (#1792). Lines are read by their marker
-/// (`spyc_jar::record::read`). With the record's path and the text the note
-/// was made from; `None` when the jar left none, as one that ended well
-/// doesn't.
+/// (`spyc_jar::record::read`), and what the note quotes of one goes on the
+/// tab's screen as a client shows a refusal's text (`client::shown`). With
+/// the record's path and the text the note was made from; `None` when the
+/// jar left none, as one that ended well doesn't.
 fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, Vec<u8>)> {
     use spyc_jar::record::Kind;
     let record = spyc_jar::record::path(socket);
     let text = std::fs::read(&record).ok()?;
     let shown = String::from_utf8_lossy(&text);
     let at = record.display();
+    let quote = spyc_jar::client::shown;
     let note = if let Some(failure) = spyc_jar::record::last(&shown, Kind::Failure) {
+        let failure = quote(failure);
         format!("\n[spyc: this tab's jar failed; its record is {at}: {failure}]\n")
     } else if let Some(end) = spyc_jar::record::last(&shown, Kind::ProgramEnd) {
+        let end = quote(end);
         format!(
             "\n[spyc: this tab's jar was lost after its program ended: {end}; its record is {at}]\n"
         )
     } else {
         // Nothing in it spyc knows: shown, deciding nothing.
-        let last = shown.lines().last().unwrap_or_default();
+        let last = quote(shown.lines().last().unwrap_or_default());
         format!("\n[spyc: this tab's jar went; its record is {at}: {last}]\n")
     };
     Some((note, record, text))
