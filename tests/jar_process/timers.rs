@@ -341,9 +341,7 @@ fn an_owner_that_cant_take_its_last_frames_keeps_its_connection() {
         &["--deadline-ms", "60000"],
         // No newline: a PTY prints each as `\r\n`, more than the program
         // wrote, and the owner reads to the end of exactly what it printed.
-        &sh(
-            "yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | tr -d '\\n' | head -c 2000000; exec cat",
-        ),
+        &sh(&test_programs::prints_a_run_then_cats(2_000_000)),
     );
     // Its socket's file exists from its `bind`, a moment before it listens:
     // wait for a connection it takes.
@@ -499,9 +497,7 @@ fn a_slow_holder_is_busy_leaks_nothing_and_the_next_upgrade_works() {
 fn a_holder_that_never_takes_the_blob_cannot_hold_the_jar_parked() {
     let mut jar = Jar::start(
         &[],
-        &sh(
-            "yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c 1000000; while read l; do echo got=$l; done",
-        ),
+        &sh(&test_programs::prints_lines_then_echoes(1_000_000)),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");

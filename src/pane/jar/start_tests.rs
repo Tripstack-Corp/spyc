@@ -62,12 +62,7 @@ mod checks {
         let gated = dir.path().join("gated-jar");
         std::fs::write(
             &gated,
-            format!(
-                "#!/bin/sh\n: > '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\nexec '{}' \"$@\"\n",
-                began.display(),
-                go.display(),
-                jar.display()
-            ),
+            crate::test_programs::gated_jar(Some(&began), &go, &jar),
         )
         .unwrap();
         {

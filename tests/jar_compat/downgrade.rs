@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use spyc_jar::limits::UPGRADE_AT_MOST;
 use spyc_jar::proto::{JarSignal, Msg, reason};
 
-use super::{DIFFER_BIN, OldJar, Owner, PROGRAM, released_jar};
+use super::{DIFFER_BIN, OldJar, Owner, released_jar, test_programs};
 
 /// Ask `owner`'s jar to upgrade into `binary`: its build, or its refusal.
 fn upgrade_into(owner: &mut Owner, binary: &Path) -> Result<String, (u16, String)> {
@@ -79,7 +79,7 @@ fn end(jar: &mut OldJar, owner: &mut Owner) {
 fn a_released_jar_as_the_upgrade_target_takes_a_blob_it_reads() {
     let (released, _) = released_jar();
     let this = PathBuf::from(env!("CARGO_BIN_EXE_spyc-jar"));
-    let mut jar = OldJar::start_from(this, false, &[], PROGRAM);
+    let mut jar = OldJar::start_from(this, false, &[], &test_programs::echoes_lines_quietly());
     let mut owner = jar.owner();
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     echoes(&mut owner, "one");
@@ -118,7 +118,12 @@ fn a_released_jar_as_the_upgrade_target_refuses_a_later_blob_and_the_jar_runs_on
     let differ = PathBuf::from(
         std::env::var_os(DIFFER_BIN).expect("SPYC_JAR_DIFFER_BIN names a jar built to differ"),
     );
-    let mut jar = OldJar::start_from(differ.clone(), false, &[], PROGRAM);
+    let mut jar = OldJar::start_from(
+        differ.clone(),
+        false,
+        &[],
+        &test_programs::echoes_lines_quietly(),
+    );
     let mut owner = jar.owner();
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     echoes(&mut owner, "one");

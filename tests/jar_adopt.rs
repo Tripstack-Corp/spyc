@@ -21,6 +21,8 @@ use saved_sessions::{saved_jar_socket, saved_jar_sockets, saved_pids, saved_sess
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
 /// Linux), its sender dropped then. A process can exit with what it wrote
@@ -1246,13 +1248,12 @@ fn an_autosave_due_while_the_session_jar_starts_leaves_the_session_to_it() {
     let stand_in = bin.join("spyc-jar");
     std::fs::write(
         &stand_in,
-        format!(
-            "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\nif [ -e '{told}' ]; then\n rm -f '{told}'\n until grep -qsE '^  \"pid\": [0-9]' '{sessions}'/*.json || grep -qs 'autosave held' '{logs}'/spyc-debug-*.log; do\n  [ -d '{logs}' ] || exit 1; sleep 0.1\n done\n echo $PPID > '{stopped}'; kill -STOP $PPID\nfi\nexec '{jar}' \"$@\"\n",
-            jar = built.with_file_name("spyc-jar").display(),
-            told = told.display(),
-            stopped = stopped.display(),
-            sessions = sessions.display(),
-            logs = dirs.state.join("spyc").display(),
+        test_programs::jar_stopping_its_spyc_once_saved(
+            &told,
+            &sessions,
+            &dirs.state.join("spyc"),
+            &stopped,
+            &built.with_file_name("spyc-jar"),
         ),
     )
     .unwrap();
@@ -1514,12 +1515,11 @@ fn ctrl_d_with_a_slow_session_jar_keeps_spyc_drawing_and_answering() {
         dirs.root.path().join("waiting"),
         dirs.root.path().join("go"),
     );
-    let script = format!(
-        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\necho $$ > '{waiting}'\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] || exit 1; sleep 0.05; done\nexec '{jar}' \"$@\"\n",
-        jar = built.with_file_name("spyc-jar").display(),
-        waiting = waiting.display(),
-        go = go.display(),
-        root = dirs.root.path().display(),
+    let script = test_programs::jar_starting_on_go(
+        &waiting,
+        &go,
+        dirs.root.path(),
+        &built.with_file_name("spyc-jar"),
     );
     let stand_in = bin.join("spyc-jar");
     std::fs::write(&stand_in, script).unwrap();
@@ -2617,10 +2617,7 @@ fn tab_jar(dirs: &Dirs) -> PathBuf {
 #[test]
 fn a_spyc_stopped_past_the_deadline_takes_its_tabs_back() {
     let go = std::env::temp_dir().join(format!("jar-go-{}", std::process::id()));
-    let dirs = dirs_running(&format!(
-        "printf ready-mark; while [ ! -e {} ]; do sleep 0.1; done; printf while-stopped-mark; exec cat",
-        go.display()
-    ));
+    let dirs = dirs_running(&test_programs::marks_then_waits_for(&go));
     let mut left = Leftovers(Vec::new());
     let spyc = Spyc::start(&dirs, &[]);
     left.0.push(spyc.pid());

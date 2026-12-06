@@ -58,7 +58,7 @@ One line per module: its `//!` doc has the rest, ARCHITECTURE.md the decisions b
 - **`src/fs/`** — listing, entries, file ops, `F`, `:grep`. **`src/git/`** — 100% in-process via gix, no subprocess in production (`no_subprocess_git_in_production`).
 - **`src/mcp/`** — the MCP server. A connection binds at `initialize` to its agent's pane and project; `tool_schemas` is the catalogue; `SERVER_INSTRUCTIONS` stays short.
 - **`src/state/`** — persisted state: marks, picks, inventory, history, sessions, harpoon, graveyard, frecency, transcript readers, the scope registry, consent records.
-- Leaves — `mcp_cmd.rs`, `project_id.rs`, `context.rs`, `merge_driver.rs`, `config/`, `shell/`, `paths.rs`, `clipboard.rs`, `envset.rs`, `key_trace.rs`, `sysinfo.rs`, `proc_cwd.rs`, `proc_group.rs`, `stderr_capture.rs` (fd 2 to a per-run log while the TUI is up), `term_title.rs`, `terminal.rs`, `notifications.rs`, `debug_log.rs`, `patience.rs` (a test's wait), and `main.rs`, a shim over `spyc::run()`; and the `*_guard.rs` guards.
+- Leaves — `mcp_cmd.rs`, `project_id.rs`, `context.rs`, `merge_driver.rs`, `config/`, `shell/`, `paths.rs`, `clipboard.rs`, `envset.rs`, `key_trace.rs`, `sysinfo.rs`, `proc_cwd.rs`, `proc_group.rs`, `stderr_capture.rs` (fd 2 to a per-run log while the TUI is up), `term_title.rs`, `terminal.rs`, `notifications.rs`, `debug_log.rs`, `patience.rs` (a test's wait), `test_programs.rs` (a test's programs), and `main.rs`, a shim over `spyc::run()`; and the `*_guard.rs` guards.
 
 ## MVU invariants (don't erode)
 

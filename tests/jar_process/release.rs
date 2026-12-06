@@ -39,10 +39,7 @@ fn a_gone_owners_input_never_reaches_the_program() {
     let mut jar = Jar::start_env(
         &pause.env(),
         &[],
-        &sh(&format!(
-            "stty raw -echo; echo READY; exec cat > {}",
-            out.path().display()
-        )),
+        &sh(&test_programs::raw_ready_then_copies_to(out.path())),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
@@ -115,10 +112,7 @@ fn a_detached_owner_is_gone_once_its_connection_ends() {
 #[test]
 fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
     let out = tempfile::NamedTempFile::new().expect("a file for what the program reads");
-    let program = format!(
-        "stty -echo; (while :; do echo tick; sleep 0.1; done) & exec cat > {}",
-        out.path().display()
-    );
+    let program = test_programs::ticks_and_copies_to(out.path());
     let pause = Pause::new(&["owner-acts", "owner-closed"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &sh(&program));
     let mut owner = jar.connect(Role::Owner);

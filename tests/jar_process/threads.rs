@@ -91,7 +91,7 @@ fn assert_closed_unanswered(s: &mut UnixStream) {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_connection_closed_before_its_hello_is_closed_unanswered() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     {
         let _refused = NoThreads::on(&jar);
@@ -114,7 +114,7 @@ fn a_connection_closed_before_its_hello_is_closed_unanswered() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_connection_the_jar_has_no_thread_for_is_closed_and_the_jar_serves_on() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     {
         let _refused = NoThreads::on(&jar);
@@ -142,7 +142,7 @@ fn an_owner_the_jar_has_no_writer_for_leaves_the_lease_to_the_next() {
     let jar = Jar::start_env(
         &[("SPYC_JAR_START_NOTICE_MS", std::path::Path::new("0"))],
         &[],
-        &sh("cat"),
+        &sh(&test_programs::cat()),
     );
     // A jar not held for its owner runs its acceptor and four threads: the
     // PTY's reader and writer, the program's waiter and the reaper.
@@ -178,7 +178,7 @@ fn an_owner_the_jar_has_no_writer_for_leaves_the_lease_to_the_next() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_upgrade_the_jar_has_no_thread_for_is_busy_and_the_next_one_runs() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let next = next_binary(jar.dir.path());
@@ -220,7 +220,7 @@ fn refusing(names: &str, argv: &[&str]) -> Jar {
 /// served.
 #[test]
 fn a_connection_whose_thread_is_refused_is_closed_and_the_next_served() {
-    let jar = refusing("jar-conn", &sh("cat"));
+    let jar = refusing("jar-conn", &sh(&test_programs::cat()));
     let first = try_connect(&jar, Role::Owner, TOKEN);
     assert!(first.is_err(), "the first connection is closed");
     let next = try_connect(&jar, Role::Owner, TOKEN);
@@ -230,7 +230,7 @@ fn a_connection_whose_thread_is_refused_is_closed_and_the_next_served() {
 /// An owner whose writer is refused leaves the lease to the next.
 #[test]
 fn an_owner_whose_writer_is_refused_leaves_the_lease_to_the_next() {
-    let jar = refusing("jar-writer", &sh("cat"));
+    let jar = refusing("jar-writer", &sh(&test_programs::cat()));
     let first = try_connect(&jar, Role::Owner, TOKEN);
     assert!(first.is_err(), "the first owner is closed");
     let next = try_connect(&jar, Role::Owner, TOKEN);
@@ -242,7 +242,7 @@ fn an_owner_whose_writer_is_refused_leaves_the_lease_to_the_next() {
 #[test]
 fn an_upgrade_whose_threads_are_refused_is_busy_and_the_next_one_runs() {
     for name in ["jar-upgrade", "jar-blob-in", "jar-proof", "jar-why"] {
-        let mut jar = refusing(name, &sh("cat"));
+        let mut jar = refusing(name, &sh(&test_programs::cat()));
         let mut owner = jar.connect(Role::Owner);
         owner.send(&Msg::Replay { from: 0 }).expect("replay");
         let first = upgrade(&jar, &mut owner);
@@ -265,7 +265,7 @@ fn an_upgrade_whose_threads_are_refused_is_busy_and_the_next_one_runs() {
 /// jar runs on.
 #[test]
 fn a_holder_whose_thread_is_refused_is_busy_and_the_jar_runs_on() {
-    let mut jar = refusing("jar-blob-out", &sh("cat"));
+    let mut jar = refusing("jar-blob-out", &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let answer = upgrade(&jar, &mut owner);
@@ -283,7 +283,7 @@ fn a_holder_whose_thread_is_refused_is_busy_and_the_jar_runs_on() {
 #[test]
 fn a_new_image_whose_threads_are_refused_holds_the_program() {
     // Only a new image starts a thread for each connection that crossed.
-    let mut jar = refusing("jar-resumed", &sh("cat"));
+    let mut jar = refusing("jar-resumed", &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let program = jar.program.expect("the program's pid");

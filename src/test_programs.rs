@@ -148,7 +148,7 @@ pub fn prints_lines_then_echoes(n: u64) -> String {
 /// Echoes each line it reads as `got=LINE`, until its input ends or a
 /// write fails.
 pub fn echoes_lines() -> String {
-    "while read l; do echo got=$l; done".into()
+    "while read l; do echo got=$l || exit 1; done".into()
 }
 
 /// [`echoes_lines`], the terminal not echoing what's typed.
@@ -158,23 +158,22 @@ pub fn echoes_lines_quietly() -> String {
 
 /// [`echoes_lines`], a line `flood` printing 2 MB of `y` lines first.
 pub fn echoes_lines_flooding_on_request() -> String {
-    "while read l; do if [ \"$l\" = flood ]; then yes | head -c 2000000; fi; echo got=$l; done"
-        .into()
+    "while read l; do if [ \"$l\" = flood ]; then yes | head -c 2000000; fi; echo got=$l || exit 1; done".into()
 }
 
 /// Prints `line0` to `line{n-1}`, one a line, and `END`.
 pub fn numbered_lines(n: u32) -> String {
-    format!("i=0; while [ $i -lt {n} ]; do echo line$i; i=$((i+1)); done; echo END")
+    format!("i=0; while [ $i -lt {n} ]; do echo line$i || exit 1; i=$((i+1)); done; echo END")
 }
 
 /// Prints `1,2,…,n,` and `end`.
 pub fn counts_to(n: u32) -> String {
-    format!("i=0; while [ $i -lt {n} ]; do i=$((i+1)); printf '%d,' $i; done; echo end")
+    format!("i=0; while [ $i -lt {n} ]; do i=$((i+1)); printf '%d,' $i || exit 1; done; echo end")
 }
 
 /// Prints `n=1`, `n=2`… as fast as the terminal takes them.
 pub fn counts_flat_out() -> String {
-    "i=0; while :; do i=$((i+1)); echo n=$i; done".into()
+    "i=0; while :; do i=$((i+1)); echo n=$i || exit 1; done".into()
 }
 
 /// Counts in the background, `n=1`, `n=2`… every 5 ms, and
@@ -182,7 +181,7 @@ pub fn counts_flat_out() -> String {
 /// repeated byte shows as a broken count.
 pub fn counts_and_echoes() -> String {
     format!(
-        "stty -echo; (i=0; while :; do i=$((i+1)); echo n=$i; sleep 0.005; done) & {}",
+        "stty -echo; (i=0; while :; do i=$((i+1)); echo n=$i || exit 1; sleep 0.005; done) & {}",
         echoes_lines()
     )
 }
@@ -191,7 +190,7 @@ pub fn counts_and_echoes() -> String {
 /// `out`, the terminal not echoing what's typed.
 pub fn ticks_and_copies_to(out: &Path) -> String {
     format!(
-        "stty -echo; (while :; do echo tick; sleep 0.1; done) & exec cat > {}",
+        "stty -echo; (while :; do echo tick || exit 1; sleep 0.1; done) & exec cat > {}",
         out.display()
     )
 }
@@ -202,22 +201,23 @@ pub fn ticks_and_copies_to(out: &Path) -> String {
 /// doesn't pace it).
 pub fn floods_until(stop: &Path, rounds: &Path) -> String {
     format!(
-        "trap '' HUP; i=0; while [ ! -e {stop} ]; do i=$((i+1)); [ $((i % 100)) -ne 0 ] || echo $i > {rounds}; printf '%0500d\\n' 0; done",
+        "trap '' HUP; i=0; while [ ! -e {stop} ]; do i=$((i+1)); [ $((i % 100)) -ne 0 ] || echo $i > {rounds}; printf '%0500d\\n' 0 || exit 1; done",
         stop = stop.display(),
         rounds = rounds.display()
     )
 }
 
-/// Ignores the hangup and sleeps: a kill ends it, or its terminal's end.
+/// Ignores the hangup and reads its input, dropping it, until the input
+/// ends: a kill ends it, or its terminal's end.
 pub fn ignores_hangup() -> String {
-    "trap '' HUP; while :; do sleep 1; done".into()
+    "trap '' HUP; while read l; do :; done".into()
 }
 
 /// Ignores `SIGTERM` and waits for `go` to exist, then prints `bye` and
 /// ends.
 pub fn ignores_terminate_until(go: &Path) -> String {
     format!(
-        "trap '' TERM; while [ ! -e {go} ]; do sleep 0.05; done; echo bye",
+        "trap '' TERM; while [ ! -e {go} ]; do [ -t 0 ] || exit 1; sleep 0.05; done; echo bye",
         go = go.display()
     )
 }
@@ -225,17 +225,18 @@ pub fn ignores_terminate_until(go: &Path) -> String {
 /// Ignores the hangup, prints `hangups-ignored`, and runs on past its
 /// terminal's end, until `dir` goes.
 pub fn outlives_its_terminal(dir: &Path) -> String {
-    let _ = dir;
-    "trap '' HUP; echo hangups-ignored; exec sleep 120".into()
+    format!("trap '' HUP; echo hangups-ignored; {}", until_gone(dir))
 }
 
 /// A pane's command that ignores the hangup, notes its pid in `pid` (a
-/// line each start), and runs on past its terminal's end, until `dir` goes.
+/// line each start), and runs on past its terminal's end as
+/// `tail -f /dev/null`, the name a test sees it by, until a job it leaves
+/// behind sees `dir` gone and ends it.
 pub fn outlives_its_terminal_noting_pid(pid: &Path, dir: &Path) -> String {
-    let _ = dir;
     sh_c(&format!(
-        "trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null",
-        pid.display()
+        "trap \"\" HUP; echo $$ >> {}; ({}; kill $$) & exec tail -f /dev/null",
+        pid.display(),
+        until_gone(dir)
     ))
 }
 
@@ -250,7 +251,7 @@ fn until_gone(dir: &Path) -> String {
 /// Starts a job in a process group of its own, which holds the terminal
 /// until its end, prints the job's pid as `bg=PID`, then ends with 3.
 pub fn leaves_a_job_on_its_terminal() -> String {
-    "set -m; sleep 300 & echo \"bg=$!\"; exit 3".into()
+    "set -m; sh -c \"while [ -t 0 ]; do sleep 1; done\" & echo \"bg=$!\"; exit 3".into()
 }
 
 /// Waits for a line, prints its terminal's size, then sleeps a second.
@@ -284,6 +285,11 @@ pub fn raw_cat() -> String {
 /// cursor's place, the background colour), then [`exec_cat`].
 pub fn raw_queries_then_cats() -> String {
     "stty raw -echo; printf '\\033[c\\033[6n\\033]11;?\\007'; exec cat".into()
+}
+
+/// Touches `mark` and ends.
+pub fn marks(mark: &Path) -> String {
+    format!("touch {}", mark.display())
 }
 
 /// Touches `mark`, then [`exec_cat`].
@@ -334,7 +340,7 @@ pub fn pushes_kitty_flags_in_a_job() -> String {
 /// `while-stopped-mark`, then [`exec_cat`].
 pub fn marks_then_waits_for(go: &Path) -> String {
     format!(
-        "printf ready-mark; while [ ! -e {go} ]; do sleep 0.1; done; printf while-stopped-mark; exec cat",
+        "printf ready-mark; while [ ! -e {go} ]; do [ -t 0 ] || exit 1; sleep 0.1; done; printf while-stopped-mark; exec cat",
         go = go.display()
     )
 }
@@ -342,7 +348,7 @@ pub fn marks_then_waits_for(go: &Path) -> String {
 /// A pane's command: prints `ready`, then each second looks for `go` in
 /// its directory, printing `back` and removing it when it's there.
 pub fn ticks_until_told() -> String {
-    sh_c("printf ready; while :; do sleep 1; [ -e go ] && printf back && rm go; done")
+    sh_c("printf ready; while [ -t 0 ]; do sleep 1; [ -e go ] && printf back && rm go; done")
 }
 
 /// The line typed into a shell tab that runs the fake agent at `agent` in
@@ -353,7 +359,7 @@ pub fn ticks_until_told() -> String {
 /// normally as the `^C` came to have handled it and runs on.
 pub fn dots_until_interrupted(agent: &Path) -> String {
     format!(
-        "{} -c 'trap \"exit 130\" INT; while :; do printf .; sleep 1; done'\r",
+        "{} -c 'trap \"exit 130\" INT; while :; do printf . || exit 1; sleep 1; done'\r",
         agent.display()
     )
 }
@@ -364,10 +370,10 @@ pub fn repaints_on_resize_after(go: &Path) -> String {
     format!(
         "trap 'stty size' WINCH\n\
          printf 'ready\\n'\n\
-         while [ ! -e {go} ]; do sleep 0.05; done\n\
+         while [ ! -e {go} ]; do [ -t 0 ] || exit 1; sleep 0.05; done\n\
          head -c 6000000 /dev/zero | tr '\\0' x\n\
          printf '\\nflooded\\n'\n\
-         while :; do sleep 0.05; done\n",
+         while [ -t 0 ]; do sleep 0.05; done\n",
         go = go.display()
     )
 }
@@ -379,42 +385,43 @@ pub fn notes_pid_then_cats(pid: &Path) -> String {
 }
 
 // Stand-ins a jar is started through, and their parts: not on a terminal,
-// each gives up once its test's directory goes.
+// each gives up once its test's directory goes, or its test's process.
 
 /// A `case` arm's wait for `go` to exist, given up once `go`'s directory
-/// has gone: a step held until the test lets it go.
+/// or the test process has gone: a step held until the test lets it go.
 pub fn held_until(go: &Path) -> String {
     format!(
-        "while [ -d {dir} ] && [ ! -e {go} ]; do sleep 0.05; done",
+        "while [ -d {dir} ] && kill -0 {test} 2>/dev/null && [ ! -e {go} ]; do sleep 0.05; done",
         dir = go.parent().expect("a directory").display(),
+        test = std::process::id(),
         go = go.display()
     )
 }
 
 /// A `spyc-jar` that touches `began` (when given) and runs `jar` once `go`
-/// exists, giving up once `go`'s directory has gone.
+/// exists, giving up once `go`'s directory or the test process has gone.
 pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {
     format!(
-        "#!/bin/sh\n{began}while [ ! -e '{go}' ]; do [ -d '{dir}' ] || exit 1; sleep 0.05; done\nexec '{jar}' \"$@\"\n",
-        began = began
-            .map(|b| format!(": > '{}'\n", b.display()))
-            .unwrap_or_default(),
+        "#!/bin/sh\n{began}while [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nexec '{jar}' \"$@\"\n",
+        began = began.map_or_default(|b| format!(": > '{}'\n", b.display())),
         go = go.display(),
         dir = go.parent().expect("a directory").display(),
+        test = std::process::id(),
         jar = jar.display(),
     )
 }
 
 /// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); a
 /// start notes its pid in `waiting` and waits for `go`, giving up once
-/// `root` has gone.
+/// `root` or the test process has gone.
 pub fn jar_starting_on_go(waiting: &Path, go: &Path, root: &Path, jar: &Path) -> String {
     format!(
-        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\necho $$ > '{waiting}'\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] || exit 1; sleep 0.05; done\nexec '{jar}' \"$@\"\n",
+        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\necho $$ > '{waiting}'\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nexec '{jar}' \"$@\"\n",
         jar = jar.display(),
         waiting = waiting.display(),
         go = go.display(),
         root = root.display(),
+        test = std::process::id(),
     )
 }
 
@@ -422,7 +429,7 @@ pub fn jar_starting_on_go(waiting: &Path, go: &Path, root: &Path, jar: &Path) ->
 /// exists removes it and waits until the spyc that started it has saved its
 /// session (a session file in `sessions` names a pid, or its debug log in
 /// `logs` says its autosave was held), then stops that spyc, noting its pid
-/// in `stopped`. It gives up once `logs` has gone.
+/// in `stopped`. It gives up once `logs` or the test process has gone.
 pub fn jar_stopping_its_spyc_once_saved(
     told: &Path,
     sessions: &Path,
@@ -431,8 +438,9 @@ pub fn jar_stopping_its_spyc_once_saved(
     jar: &Path,
 ) -> String {
     format!(
-        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\nif [ -e '{told}' ]; then\n rm -f '{told}'\n until grep -qsE '^  \"pid\": [0-9]' '{sessions}'/*.json || grep -qs 'autosave held' '{logs}'/spyc-debug-*.log; do\n  [ -d '{logs}' ] || exit 1; sleep 0.1\n done\n echo $PPID > '{stopped}'; kill -STOP $PPID\nfi\nexec '{jar}' \"$@\"\n",
+        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\nif [ -e '{told}' ]; then\n rm -f '{told}'\n until grep -qsE '^  \"pid\": [0-9]' '{sessions}'/*.json || grep -qs 'autosave held' '{logs}'/spyc-debug-*.log; do\n  [ -d '{logs}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.1\n done\n echo $PPID > '{stopped}'; kill -STOP $PPID\nfi\nexec '{jar}' \"$@\"\n",
         jar = jar.display(),
+        test = std::process::id(),
         told = told.display(),
         stopped = stopped.display(),
         sessions = sessions.display(),
@@ -474,10 +482,20 @@ pub struct Program {
 /// and `stop` never made), its script as `sh -c` runs it: a pane's command
 /// is a command line, `sh -c` and all, which `sh -c` runs too.
 pub fn catalog(dir: &Path) -> Vec<Program> {
-    use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
-    let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
-    let jar = Path::new("/bin/true");
-    let p = |name, script, ends| Program { name, script, ends };
+    let mut all = programs(dir);
+    all.extend(the_rest(dir));
+    all
+}
+
+/// One entry of the [`catalog`].
+fn p(name: &'static str, script: String, ends: Ends) -> Program {
+    Program { name, script, ends }
+}
+
+/// The [`catalog`]'s programs before [`floods_until`].
+fn programs(dir: &Path) -> Vec<Program> {
+    use Ends::WithItsTerminal as Term;
+    let file = dir.join("file");
     vec![
         p("cat", cat(), Term),
         p("exec_cat", exec_cat(), Term),
@@ -522,6 +540,16 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p("counts_flat_out", counts_flat_out(), Term),
         p("counts_and_echoes", counts_and_echoes(), Term),
         p("ticks_and_copies_to", ticks_and_copies_to(&file), Term),
+    ]
+}
+
+/// The rest of the [`catalog`], from [`floods_until`] on: the programs that
+/// ignore the hangup or outlive their terminal, then the stand-ins.
+fn the_rest(dir: &Path) -> Vec<Program> {
+    use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
+    let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
+    let jar = Path::new("/bin/true");
+    vec![
         p("floods_until", floods_until(&stop, &file), Term),
         p("ignores_hangup", ignores_hangup(), Term),
         p(
@@ -550,6 +578,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         ),
         p("raw_cat", raw_cat(), Term),
         p("raw_queries_then_cats", raw_queries_then_cats(), Term),
+        p("marks", marks(&file), Term),
         p("marks_then_cats", marks_then_cats(&file), Term),
         p("marks_says_then_cats", marks_says_then_cats(&file), Term),
         p("notes_where_then_cats", notes_where_then_cats(), Term),

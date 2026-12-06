@@ -31,24 +31,6 @@ const MEANT: &[(&str, &str, usize, &str)] = &[
         "a stand-in jar that ends a second in, never having answered (#1652)",
     ),
     (
-        "harness_tests/jar_start.rs",
-        "sleep 0.05; done",
-        1,
-        "the pace of a stand-in jar's wait for the test's go",
-    ),
-    (
-        "harness_tests/jar_silence.rs",
-        "do sleep 1;",
-        1,
-        "the pace of a loop that never ends",
-    ),
-    (
-        "harness_tests/shell_agents.rs",
-        "printf .; sleep 1; done",
-        1,
-        "the pace of a fake agent's loop, which runs until `^C`",
-    ),
-    (
         "harness_tests/shell_agents.rs",
         "sleep 1 && {}",
         1,

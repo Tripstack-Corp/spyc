@@ -43,7 +43,7 @@ fn an_owner_that_pings_keeps_its_lease_while_it_stops_reading() {
     let deadline = Duration::from_millis(1000);
     let mut jar = Jar::start(
         &["--deadline-ms", "1000"],
-        &sh("i=0; while :; do i=$((i+1)); echo n=$i; done"),
+        &sh(&test_programs::counts_flat_out()),
     );
     let owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
@@ -114,7 +114,7 @@ fn a_jar_sits_idle_in_every_idle_state() {
     drop(ownerless.connect(Role::Owner));
     let mut lingering = Jar::start(&["--linger-ownerless-ms", "60000"], &["/bin/sleep", "120"]);
     drop(lingering.connect(Role::Owner));
-    let mut exited = Jar::start(&["--linger-ms", "60000"], &["/bin/sh", "-c", "exit 3"]);
+    let mut exited = Jar::start(&["--linger-ms", "60000"], &sh(&test_programs::exits(3)));
     {
         let mut owner = exited.connect(Role::Owner);
         owner.send(&Msg::Replay { from: 0 }).expect("replay");

@@ -38,17 +38,13 @@ pub(super) fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 /// directory has gone: a test that ends first never makes `go`, and a jar
 /// that hasn't bound its socket is one its `TestDir` can't find to end.
 pub(super) fn gated_jar(dir: &Path) -> PathBuf {
-    script(
-        dir,
-        "gated-jar",
-        &format!(
-            ": > '{began}'\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] || exit 1; sleep 0.05; done\nexec '{jar}' \"$@\"\n",
-            began = dir.join("began").display(),
-            go = dir.join("go").display(),
-            dir = dir.display(),
-            jar = built_jar().display(),
-        ),
-    )
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("gated-jar");
+    let body =
+        crate::test_programs::gated_jar(Some(&dir.join("began")), &dir.join("go"), &built_jar());
+    std::fs::write(&path, body).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
 }
 
 pub(super) fn jar_app(dir: &Path, binary: PathBuf, hold: Duration) -> App {
@@ -93,7 +89,7 @@ fn assert_started_once(app: &mut App, dir: &Path, noted: &Path) {
 /// A program that notes its pid in `pid`, a line a start, then echoes what's
 /// typed.
 fn noting_pid(pid: &Path) -> String {
-    format!("sh -c 'echo $$ >> {}; exec cat'", pid.display())
+    crate::test_programs::notes_pid_then_cats(pid)
 }
 
 /// Wait until no jar under `dir` is live, none if none ever bound its

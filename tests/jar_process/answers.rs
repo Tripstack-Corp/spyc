@@ -65,7 +65,7 @@ fn copies(jar: &Jar) -> Vec<String> {
 /// spyc then stopped upgrading every jar for the session.
 #[test]
 fn a_proof_that_comes_after_the_deadline_is_busy_and_the_next_upgrade_runs() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     // The second validation, the parked one, proves its blob only after
@@ -93,7 +93,7 @@ fn a_proof_that_comes_after_the_deadline_is_busy_and_the_next_upgrade_runs() {
 /// the next upgrade runs.
 #[test]
 fn an_upgrade_naming_a_fifo_is_refused_and_the_next_one_runs() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let fifo = jar.dir.path().join("jar-fifo");
@@ -114,7 +114,7 @@ fn an_upgrade_naming_a_fifo_is_refused_and_the_next_one_runs() {
 /// neither the answer nor the claim).
 #[test]
 fn a_refused_upgrade_leaves_no_copy_behind() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let junk = script(&jar, "jar-junk", "validate-handover) exit 3 ;;");
@@ -145,7 +145,7 @@ fn alive(pid: u32) -> bool {
 /// validator that ran out of time had its group ended.
 #[test]
 fn a_validators_children_end_with_the_validation() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let leaving = script(
@@ -228,7 +228,7 @@ fn free_descriptors(jar: &Jar, n: usize) -> Vec<u64> {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_upgrade_that_cant_copy_for_want_of_a_descriptor_is_busy() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let next = next_binary(jar.dir.path());
@@ -253,7 +253,7 @@ fn an_upgrade_that_cant_copy_for_want_of_a_descriptor_is_busy() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_upgrade_whose_validator_cant_start_for_want_of_a_descriptor_is_busy() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let next = next_binary(jar.dir.path());
@@ -305,7 +305,7 @@ fn give_back(jar: &Jar, resource: rustix::process::Resource) {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_handover_short_of_a_descriptor_is_busy() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let starved = starving(
@@ -333,7 +333,7 @@ fn a_handover_short_of_a_descriptor_is_busy() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_holder_the_os_wont_start_is_busy() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let starved = starving(
@@ -359,7 +359,7 @@ fn a_holder_the_os_wont_start_is_busy() {
 #[test]
 fn a_binary_for_another_machine_is_rejected() {
     use std::os::unix::fs::PermissionsExt;
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let foreign = jar.dir.path().join("jar-foreign");
@@ -383,7 +383,7 @@ fn a_binary_for_another_machine_is_rejected() {
 /// exit status `HOLDER_BUSY`) makes it busy.
 #[test]
 fn a_holder_that_fails_on_its_own_fails_the_upgrade() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let failing = script(&jar, "jar-failing-holder", "hold-handover) exit 3 ;;");
@@ -404,7 +404,7 @@ fn a_holder_that_fails_on_its_own_fails_the_upgrade() {
 /// busy and retry it for the session.
 #[test]
 fn a_holder_that_doesnt_know_its_subcommand_fails_the_upgrade() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start(&[], &sh(&test_programs::cat()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let later = script(
