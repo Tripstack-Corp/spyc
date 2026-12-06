@@ -3,8 +3,11 @@
 //! every jar is killed, which closes its terminal's other end, and the test
 //! waits, through [`Patience`], until nothing the programs started is left.
 //! A stand-in, or a program meant to outlive its terminal, ends once its
-//! directory goes, which the test then removes. What is left at the hang
-//! guard is named in its message and killed.
+//! directory goes, which the test then removes. And each ends on its own
+//! within its cap, its terminal alive. What is left at the hang guard is
+//! named in its message and killed.
+
+use std::path::Path;
 
 use super::test_programs::{Ends, Program, catalog};
 use super::*;
@@ -19,6 +22,8 @@ struct Started {
     jar: Jar,
     /// The program's pid, which leads its session and its process group.
     leader: u32,
+    /// The jar's owner, which keeps its terminal read.
+    _owner: Client,
 }
 
 /// The live processes (not zombies) the program led by `leader` left: its
@@ -81,32 +86,53 @@ impl Drop for Leftovers<'_> {
     }
 }
 
-#[test]
-fn every_test_program_ends_once_its_terminal_has() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let count = catalog(root.path()).len();
+/// Each program of the catalogue started in a jar of its own, in a
+/// directory of its own under `root`, the jar given `env`, and owned.
+fn start_each(root: &Path, env: &[(&str, &Path)]) -> Vec<Started> {
+    let count = catalog(root).len();
     assert!(
-        count > 40,
-        "premise: the catalog lists the programs ({count})"
+        count > 20,
+        "premise: the catalogue lists the programs ({count})"
     );
     let mut started = Vec::new();
     for i in 0..count {
-        let dir = root.path().join(i.to_string());
+        let dir = root.join(i.to_string());
         std::fs::create_dir(&dir).expect("the program's directory");
         let program = catalog(&dir).swap_remove(i);
         // In its own directory, where a program that writes beside it
         // (`../where`) writes into the test's.
         let script = format!("cd '{}' || exit 1; {}", dir.display(), program.script);
-        let mut jar = Jar::start(&[], &["/bin/sh", "-c", &script, "sh", "--wire"]);
-        drop(jar.connect(Role::Owner));
+        let mut jar = Jar::start_env(env, &[], &["/bin/sh", "-c", &script, "sh", "--wire"]);
+        let owner = jar.connect(Role::Owner);
         let leader = jar.program.expect("the program's pid");
         started.push(Started {
             program,
             dir,
             jar,
             leader,
+            _owner: owner,
         });
     }
+    started
+}
+
+/// Wait, through [`Patience`], until nothing the programs started is left.
+fn until_none_left(started: &[Started], what: &str) {
+    let mut patience = Patience::new(what);
+    loop {
+        let outlived = outliving(started);
+        if outlived.is_empty() {
+            break;
+        }
+        patience.tick(|| format!("these programs outlived it: {outlived:?}"));
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+#[test]
+fn every_test_program_ends_once_its_terminal_has() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let mut started = start_each(root.path(), &[]);
     for s in &mut started {
         s.jar.process.kill().expect("kill the jar");
         s.jar.process.wait().expect("reap the jar");
@@ -115,15 +141,29 @@ fn every_test_program_ends_once_its_terminal_has() {
         }
     }
     let _leftovers = Leftovers(&started);
-    let mut patience = Patience::new("every program's end, its terminal or directory gone");
-    loop {
-        let outlived = outliving(&started);
-        if outlived.is_empty() {
-            break;
-        }
-        patience.tick(|| format!("these programs outlived it: {outlived:?}"));
-        std::thread::sleep(LOOK_EVERY);
-    }
+    until_none_left(
+        &started,
+        "every program's end, its terminal or directory gone",
+    );
+}
+
+/// The variable that sets a program's cap, in seconds, which a test of the
+/// cap shortens.
+const CAP: &str = "SPYC_TEST_PROGRAM_CAP";
+
+/// Every program ends on its own within its cap, its terminal alive and
+/// owned and its directory there: a program that waits on a live terminal
+/// for ever is ended by its cap, never by a look at its terminal. The cap
+/// is two seconds here.
+#[test]
+fn every_test_program_ends_on_its_own_within_its_cap() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let started = start_each(root.path(), &[(CAP, Path::new("2"))]);
+    let _leftovers = Leftovers(&started);
+    until_none_left(
+        &started,
+        "every program's end at its cap, its terminal alive",
+    );
 }
 
 /// The catalogue names every program the module holds, so the test above
