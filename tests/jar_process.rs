@@ -2709,3 +2709,9 @@ fn a_snapshot_too_big_to_hand_back_is_refused() {
 // checking the property after every sequence.
 #[path = "jar_process/sequences.rs"]
 mod sequences;
+
+#[path = "../src/test_programs.rs"]
+mod test_programs;
+
+#[path = "jar_process/programs.rs"]
+mod programs;

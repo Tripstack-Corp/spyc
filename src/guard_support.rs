@@ -88,24 +88,23 @@ pub fn production_half(src: &str) -> String {
     out.join("\n")
 }
 
-/// `src` with the contents of every comment, string, raw string and char
-/// literal blanked, each char a space and each line where it was: what is
-/// left is code, line for line.
-fn code_only(src: &str) -> String {
-    let chars: Vec<char> = src.chars().collect();
-    let mut out = chars.clone();
+/// One comment or literal of a file, by char index: `from..to` all of it,
+/// and for a string or a raw string the chars between its quotes.
+struct Span {
+    from: usize,
+    to: usize,
+    inner: Option<(usize, usize)>,
+}
+
+/// Every comment, string, raw string and char literal of `chars`, in order.
+fn spans(chars: &[char]) -> Vec<Span> {
     let ident = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
-    let blank = |out: &mut Vec<char>, from: usize, to: usize| {
-        for c in &mut out[from..to.min(chars.len())] {
-            if *c != '\n' {
-                *c = ' ';
-            }
-        }
-    };
+    let mut found = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let next = chars.get(i + 1).copied();
         let start = i;
+        let mut inner = None;
         match chars[i] {
             '/' if next == Some('/') => {
                 while i < chars.len() && chars[i] != '\n' {
@@ -145,8 +144,10 @@ fn code_only(src: &str) -> String {
                 }
                 let hashes = j - i - 1;
                 j += 1;
+                let open = j;
                 while j < chars.len() {
                     if chars[j] == '"' && (1..=hashes).all(|h| chars.get(j + h) == Some(&'#')) {
+                        inner = Some((open, j));
                         j += 1 + hashes;
                         break;
                     }
@@ -159,6 +160,7 @@ fn code_only(src: &str) -> String {
                 while i < chars.len() && chars[i] != '"' {
                     i += if chars[i] == '\\' { 2 } else { 1 };
                 }
+                inner = Some((start + 1, i.min(chars.len())));
                 i += 1;
             }
             // A char literal, not a lifetime: an escape, or one char and a quote.
@@ -175,9 +177,49 @@ fn code_only(src: &str) -> String {
                 continue;
             }
         }
-        blank(&mut out, start, i);
+        found.push(Span {
+            from: start,
+            to: i.min(chars.len()),
+            inner,
+        });
+    }
+    found
+}
+
+/// `src` with the contents of every comment, string, raw string and char
+/// literal blanked, each char a space and each line where it was: what is
+/// left is code, line for line.
+fn code_only(src: &str) -> String {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = chars.clone();
+    for span in spans(&chars) {
+        for c in &mut out[span.from..span.to] {
+            if *c != '\n' {
+                *c = ' ';
+            }
+        }
     }
     out.into_iter().collect()
+}
+
+/// Every string and raw string literal in `src`, outside comments: the
+/// 1-based line it starts on, and its text as source spells it, escapes
+/// and all.
+pub fn string_literals(src: &str) -> Vec<(usize, String)> {
+    let chars: Vec<char> = src.chars().collect();
+    let (mut line, mut counted) = (1, 0);
+    let mut found = Vec::new();
+    for span in spans(&chars) {
+        line += chars[counted..span.from]
+            .iter()
+            .filter(|c| **c == '\n')
+            .count();
+        counted = span.from;
+        if let Some((from, to)) = span.inner {
+            found.push((line, chars[from..to].iter().collect()));
+        }
+    }
+    found
 }
 
 /// Every markdown file under `root`, as sorted repo-relative paths with `/`
