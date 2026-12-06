@@ -477,6 +477,12 @@ pub fn jar_stopping_its_spyc_once_saved(
     )
 }
 
+/// A `spyc-jar` stand-in for an upgrade that refuses whatever it is asked,
+/// touching `mark` first, so a test can tell its refusal from a system's.
+pub fn refuses_every_start(mark: &Path) -> String {
+    format!("#!/bin/sh\ntouch '{}'\nexit 1\n", mark.display())
+}
+
 /// A `spyc` stand-in for an upgrade: an argument but `-r` is refused,
 /// `refused ARG` written to `said` and 2 its exit; else it writes
 /// `ran PID told VALUE` there, `VALUE` its `SPYC_UPGRADED_IN_PLACE`.
@@ -619,6 +625,7 @@ fn the_rest(dir: &Path) -> Vec<Program> {
         p("raw_cat", raw_cat(), Term),
         p("raw_queries_then_cats", raw_queries_then_cats(), Term),
         p("marks", marks(&file), Term),
+        p("refuses_every_start", refuses_every_start(&file), Term),
         p("marks_then_cats", marks_then_cats(&file), Term),
         p("marks_says_then_cats", marks_says_then_cats(&file), Term),
         p("notes_where_then_cats", notes_where_then_cats(), Term),
