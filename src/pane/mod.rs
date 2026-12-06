@@ -997,4 +997,6 @@ fn preview_bytes(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
+mod kitty_take_back_tests;
+#[cfg(test)]
 mod tests;
