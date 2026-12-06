@@ -2721,3 +2721,6 @@ mod test_programs;
 
 #[path = "jar_process/programs.rs"]
 mod on_dead_terminals;
+
+#[path = "jar_process/drops.rs"]
+mod drops;
