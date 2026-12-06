@@ -304,7 +304,7 @@ fn s17_a_jar_parked_and_unparked_again_and_again_still_upgrades() {
 /// collecting the exit ends the jar.
 #[test]
 fn s18_a_jar_whose_program_has_ended_upgrades() {
-    let mut jar = Jar::keeping_its_exit(&[], &sh("echo bye"));
+    let mut jar = Jar::keeping_its_exit(&[], &sh(&test_programs::says("bye")));
     eventually("the program's exit", || !described(&jar, "exit").is_empty());
     let mut reader = jar.connect(Role::Reader);
     upgrade(&jar, &mut reader).expect("a jar whose program has ended upgrades");

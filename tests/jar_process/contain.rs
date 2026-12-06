@@ -35,10 +35,10 @@ fn rounds(path: &Path) -> u64 {
 }
 
 /// Upgrade a jar to its own binary, resumed with `SPYC_JAR_RESUME_FAULT` set
-/// to `fault`. Its program prints as fast as the PTY takes it, counting its
-/// rounds (written down every hundredth, so a loaded disk doesn't pace it),
-/// until a stop file appears: a PTY nobody reads holds a few hundred of its
-/// rounds at most. It ignores `SIGHUP`, so only a kill ends it early.
+/// to `fault`. Its program (`test_programs::floods_until`) prints as fast
+/// as the PTY takes it, counting its rounds, until a stop file appears: a
+/// PTY nobody reads holds a few hundred of its rounds at most. It ignores
+/// `SIGHUP`, so only a kill, or its terminal's end, ends it early.
 fn held_by(fault: &str) -> Held {
     held_by_env(fault, &[])
 }
@@ -49,11 +49,7 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
     let marks = tempfile::tempdir().expect("tempdir");
     let rounds_at = marks.path().join("rounds");
     let stop = marks.path().join("stop");
-    let program = format!(
-        "trap '' HUP; i=0; while [ ! -e {stop} ]; do i=$((i+1)); [ $((i % 100)) -ne 0 ] || echo $i > {rounds}; printf '%0500d\\n' 0; done",
-        stop = stop.display(),
-        rounds = rounds_at.display()
-    );
+    let program = test_programs::floods_until(&stop, &rounds_at);
     let mut jar = Jar::start_env(env, &[], &sh(&program));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");

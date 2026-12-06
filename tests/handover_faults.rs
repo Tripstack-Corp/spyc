@@ -21,6 +21,8 @@ use spyc_jar::proto::{Msg, Role};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
@@ -1912,14 +1914,7 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     let stand_in = bin.join("spyc.new");
     std::fs::write(
         &stand_in,
-        format!(
-            "#!/bin/sh\n\
-             for a in \"$@\"; do\n\
-             case \"$a\" in -r) ;; *) echo \"refused $a\" > {said}; exit 2 ;; esac\n\
-             done\n\
-             echo \"ran $$ told ${{SPYC_UPGRADED_IN_PLACE-}}\" > {said}\n",
-            said = said.display()
-        ),
+        test_programs::spyc_refusing_all_but_restore(&said),
     )
     .unwrap();
     std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();

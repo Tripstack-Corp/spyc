@@ -20,6 +20,8 @@ use spyc_jar::proto::{self, Msg, Role, reason};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 const WAIT: Duration = Duration::from_secs(60);
 const TOKEN: &[u8] = b"differ-test-token-0123456789";
@@ -69,9 +71,7 @@ impl Jar {
                     cols: 80,
                     hold: None,
                     exit_linger: None,
-                    argv: ["/bin/sh", "-c", "while read l; do echo got=$l; done"]
-                        .map(String::from)
-                        .to_vec(),
+                    argv: vec!["/bin/sh".into(), "-c".into(), test_programs::echoes_lines()],
                 }
                 .encode(),
             )

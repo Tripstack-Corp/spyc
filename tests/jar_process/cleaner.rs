@@ -53,7 +53,7 @@ fn a_jar_keeps_its_files_from_looking_old_to_a_cleaner() {
     let mut env = pause.env().to_vec();
     // A debug build looks at its socket this often, not once a minute.
     env.push(("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100")));
-    let mut jar = Jar::start_env(&env, &[], &sh("sleep 1000"));
+    let mut jar = Jar::start_env(&env, &[], &sh(&test_programs::sleeps()));
     let _owner = jar.connect(Role::Owner);
     let lock = spyc_jar::lock::path(&jar.socket);
     let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(LONG_AGO.unsigned_abs());

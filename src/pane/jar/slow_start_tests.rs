@@ -160,12 +160,7 @@ mod checks {
         let slow = dir.join("slow-jar");
         std::fs::write(
             &slow,
-            format!(
-                "#!/bin/sh\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] || exit 1; sleep 0.05; done\nexec '{jar}' \"$@\"\n",
-                go = dir.join("go").display(),
-                dir = dir.display(),
-                jar = built_jar().display()
-            ),
+            crate::test_programs::gated_jar(None, &dir.join("go"), &built_jar()),
         )
         .unwrap();
         std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();

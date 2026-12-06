@@ -73,10 +73,7 @@ fn descriptors_spyc_left_inheritable() {
     let high = rustix::io::fcntl_dupfd_cloexec(&null, at).expect("a high descriptor");
     rustix::io::fcntl_setfd(&high, FdFlags::empty()).expect("make it inheritable");
     let fds = [low.as_raw_fd(), high.as_raw_fd()];
-    let check = format!(
-        "for fd in {} {}; do if [ -e /dev/fd/$fd ]; then echo held $fd; fi; done; echo checked",
-        fds[0], fds[1]
-    );
+    let check = crate::test_programs::says_which_it_holds(fds);
     let plain = Command::new("/bin/sh")
         .args(["-c", &check])
         .output()

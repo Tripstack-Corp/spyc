@@ -32,6 +32,8 @@ use spyc_jar::proto::{self, JarSignal, Msg, Role, SNAPSHOT_VT, Snapshot};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 #[path = "jar_compat/downgrade.rs"]
 mod downgrade;
@@ -64,8 +66,6 @@ const WELCOME: u8 = 64;
 /// them picks another unassigned number below 64 here.
 const UNKNOWN_CRITICAL: u8 = 59;
 const UNKNOWN_ANCILLARY: u8 = 60;
-/// The program: an echo of each line it reads, until its input ends.
-const PROGRAM: &str = "stty -echo; while read l; do echo got=$l; done";
 
 #[test]
 fn a_later_spyc_drives_a_released_jar() {
@@ -314,7 +314,7 @@ struct OldJar {
 
 impl OldJar {
     fn start() -> Self {
-        Self::start_with(&[], PROGRAM)
+        Self::start_with(&[], &test_programs::echoes_lines_quietly())
     }
 
     /// A jar started with `extra` after `--wire 1`, running `program`.

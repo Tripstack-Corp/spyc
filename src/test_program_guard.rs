@@ -47,10 +47,11 @@ fn unescaped(text: &str) -> String {
 
 /// Whether `script` holds a shell loop: a command starting `while`, `until`
 /// or `for`, one starting `do` and one starting `done`, a command being
-/// what a `;`, a newline, `&`, `|`, `(` or `)` starts.
+/// what a `;`, a newline, `&`, `|`, `(` or `)` starts, or a quote, so a
+/// loop in an `sh -c '…'` on a command line is seen too.
 fn is_shell_loop(script: &str) -> bool {
     let firsts: Vec<&str> = script
-        .split([';', '\n', '&', '|', '(', ')'])
+        .split([';', '\n', '&', '|', '(', ')', '\'', '"'])
         .filter_map(|command| command.split_whitespace().next())
         .collect();
     let has = |word: &str| firsts.contains(&word);
@@ -93,8 +94,7 @@ fn no_test_writes_a_shell_loop_outside_the_programs_module() {
     let programs = sources
         .iter()
         .find(|(p, _)| p == "src/test_programs.rs")
-        .map(|(_, src)| loops_in(src).len())
-        .unwrap_or_default();
+        .map_or_default(|(_, src)| loops_in(src).len());
     assert!(
         sources.len() > 300 && programs > 10,
         "read {} files, and {programs} loops in src/test_programs.rs: the guard would check nothing",
@@ -124,6 +124,8 @@ fn the_scan_tells_a_shell_loop_from_prose() {
         "stty -echo; (i=0; while :; do echo n=$i; done) & exec cat",
         "#!/bin/sh\nfor a in \"$@\"; do\n case $a in -r) ;; esac\ndone\n",
         "until grep -q x f; do\n sleep 0.1\n done",
+        "sh -c 'printf ready; while :; do sleep 1; done'",
+        "{} -c 'trap \"exit 130\" INT; while :; do printf .; sleep 1; done'\r",
     ] {
         assert!(is_shell_loop(script), "{script}");
     }
@@ -133,6 +135,7 @@ fn the_scan_tells_a_shell_loop_from_prose() {
         "what to do while it's done",
         "sleep 0.05; done",
         "spyc --report-status done 2>/dev/null || true",
+        "it's done while you do",
     ] {
         assert!(!is_shell_loop(text), "{text}");
     }

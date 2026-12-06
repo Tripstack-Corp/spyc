@@ -123,12 +123,7 @@ fn an_owners_last_frames_are_acted_on(end: End) {
     assert!(made.success(), "mkfifo say");
     // The program prints each line the test says, and writes its input to
     // a file.
-    let program = format!(
-        "stty raw -echo; exec 3<>'{}'; (while IFS= read -r l <&3; do echo \"$l\"; done) & \
-         echo READY; exec cat > '{}'",
-        said.display(),
-        out.display()
-    );
+    let program = test_programs::says_lines_from_and_copies_to(&said, &out);
     let say = |line: &str| {
         let mut fifo = std::fs::OpenOptions::new()
             .write(true)
@@ -359,12 +354,7 @@ fn an_owner_that_takes_nothing_more_keeps_its_connection() {
     assert!(made.success(), "mkfifo say");
     // The program prints each line the test says, and writes its input to
     // a file.
-    let program = format!(
-        "stty raw -echo; exec 3<>'{}'; (while IFS= read -r l <&3; do echo \"$l\"; done) & \
-         echo READY; exec cat > '{}'",
-        said.display(),
-        out.display()
-    );
+    let program = test_programs::says_lines_from_and_copies_to(&said, &out);
     let pause = Pause::new(&["owner-acts", "writer-stops"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &sh(&program));
     let mut owner = raw_owner(&jar.socket);
