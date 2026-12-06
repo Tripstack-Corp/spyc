@@ -1107,4 +1107,51 @@ mod tests {
             assert!(!note.contains("after its program ended"), "{note}");
         }
     }
+
+    /// #1792: what a record quotes, a failure's text, a program's end or a
+    /// line spyc doesn't know, goes on the tab's screen, so it is shown as a
+    /// client shows a refusal's text (#1779): no escape sequence, no control
+    /// character, nothing that reorders the text, and bounded.
+    #[test]
+    fn a_records_quoted_text_reaches_the_tab_clean_and_bounded() {
+        let dir = TestDir::new("jlq");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        let most = spyc_jar::client::SHOWN_AT_MOST;
+        let hostile = "seen\x1b]0;a title\x07\x1b[2J\rfaked\u{202E}words\x08";
+        let long = "y".repeat(4 * most);
+        for marker in ["failure", "program-end", "something-new"] {
+            for text in [hostile, &long] {
+                std::fs::write(
+                    &record,
+                    format!("1 spyc-jar 3.0.0 pid 7 {marker}: {text}\n"),
+                )
+                .unwrap();
+                let (note, ..) = super::record_note(&socket).expect("a note");
+                let body = note.trim_matches('\n');
+                assert!(
+                    !body.chars().any(|c| c.is_control() || c == '\u{202E}'),
+                    "{marker}: the tab is sent {note:?}"
+                );
+                let bound = most + record.display().to_string().chars().count() + 100;
+                assert!(
+                    body.chars().count() <= bound,
+                    "{marker}: {} characters",
+                    body.chars().count()
+                );
+            }
+            std::fs::write(
+                &record,
+                format!("1 spyc-jar 3.0.0 pid 7 {marker}: {hostile}\n"),
+            )
+            .unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(
+                ["seen", "a title", "faked", "words"]
+                    .iter()
+                    .all(|w| note.contains(w)),
+                "{marker}: what can be seen is kept: {note:?}"
+            );
+        }
+    }
 }
