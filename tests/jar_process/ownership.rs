@@ -84,6 +84,35 @@ fn an_owner_that_pings_keeps_its_lease_while_it_stops_reading() {
     assert_unbroken(&seen);
 }
 
+/// #1789: any whole frame keeps an owner's lease, a kind the jar doesn't
+/// know included, ancillary or critical: its sender is there, and a newer
+/// owner may send kinds this jar never learned. Two of the owner's
+/// deadlines of each, sent ten times a deadline (counted in frames, not read
+/// off a clock), then a ping the jar still answers.
+#[test]
+#[ignore = "red until #1789: only a kind the jar knows keeps an owner's lease"]
+fn an_owner_sending_kinds_the_jar_doesnt_know_keeps_its_lease() {
+    let deadline = Duration::from_millis(2000);
+    let mut jar = Jar::start(&["--deadline-ms", "2000"], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    for (n, critical) in [(1, false), (2, true)] {
+        // Twenty frames a tenth of a deadline apart: two deadlines at least.
+        for _ in 0..20 {
+            owner
+                .send_raw(&unknown_frame(critical))
+                .unwrap_or_else(|e| {
+                    panic!("the jar ended a live owner's connection (critical {critical}): {e}")
+                });
+            std::thread::sleep(deadline / 10);
+        }
+        owner.send(&Msg::Ping { n }).expect("ping");
+        recv_matching(
+            &mut owner,
+            |m| matches!(m, Msg::Pong { n: got } if *got == n),
+        );
+    }
+}
+
 /// An owner paused partway through a frame (a large paste or snapshot, its
 /// spyc stopped or starved) is waited for as long as its liveness deadline,
 /// not cut sooner by the frame deadline that bounds a tokenless trickle.
