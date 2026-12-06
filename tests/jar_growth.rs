@@ -374,6 +374,20 @@ fn every_fixed_payload_a_client_sends_is_read_as_before_when_grown() {
     owner.until("the grown describe's description", |m, _| {
         matches!(m, Msg::Description { fields } if fields.iter().any(|(k, _)| k == "program"))
     });
+    // A reader's replay comes before the snapshot, which lets the jar drop
+    // what precedes it (`conn.rs`, `StoreSnapshot`).
+    let mut lookup = jar.raw(&plain_hello(Role::Lookup, b""));
+    welcomed(&mut lookup, "lookup");
+    lookup.send(&grown(&Msg::Describe));
+    lookup.until("a lookup's grown describe answered", |m, _| {
+        matches!(m, Msg::Description { .. })
+    });
+    let mut reader = jar.raw(&plain_hello(Role::Reader, TOKEN));
+    welcomed(&mut reader, "reader");
+    reader.send(&grown(&Msg::Replay { from: 0 }));
+    reader.until("a reader's grown replay", |_, s| {
+        s.text().contains("got=one")
+    });
     let snap = Snapshot {
         format: SNAPSHOT_VT,
         offset: end,
@@ -389,19 +403,6 @@ fn every_fixed_payload_a_client_sends_is_read_as_before_when_grown() {
     );
     owner.until("the end of the snapshots", |m, _| {
         matches!(m, Msg::Snapshot(None))
-    });
-
-    let mut lookup = jar.raw(&plain_hello(Role::Lookup, b""));
-    welcomed(&mut lookup, "lookup");
-    lookup.send(&grown(&Msg::Describe));
-    lookup.until("a lookup's grown describe answered", |m, _| {
-        matches!(m, Msg::Description { .. })
-    });
-    let mut reader = jar.raw(&plain_hello(Role::Reader, TOKEN));
-    welcomed(&mut reader, "reader");
-    reader.send(&grown(&Msg::Replay { from: 0 }));
-    reader.until("a reader's grown replay", |_, s| {
-        s.text().contains("got=one")
     });
 
     owner.send(&grown(&Msg::Signal {
