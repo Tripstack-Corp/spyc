@@ -2180,6 +2180,17 @@ fn describe_within(socket: &std::path::Path) -> Result<Vec<(String, String)>, St
     received(&rx, "the jar's answer to a describe")
 }
 
+/// A whole frame of kind 250, which no version knows, with a byte of
+/// payload: critical (`proto::CRITICAL`), or ancillary.
+fn unknown_frame(critical: bool) -> Vec<u8> {
+    let flags = if critical {
+        spyc_jar::proto::CRITICAL
+    } else {
+        0
+    };
+    vec![0, 0, 0, 3, 250, flags, 0]
+}
+
 /// Whether process `pid` exists.
 fn running(pid: u32) -> bool {
     i32::try_from(pid)

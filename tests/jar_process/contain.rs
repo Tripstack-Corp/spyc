@@ -236,6 +236,31 @@ fn a_held_jar_describes_its_program() {
     );
 }
 
+/// #1788: a held jar's lookup keeps the frame rule, as a connection that
+/// crossed does: before its one question, a kind the jar doesn't know is
+/// skipped if ancillary and answered `unsupported` if critical, and the
+/// question is answered after either.
+#[test]
+#[ignore = "red until #1788: a held jar's lookup closes on a kind it doesn't know"]
+fn a_held_jars_lookup_keeps_the_frame_rule() {
+    let mut h = held_by("error");
+    assert_failed(&h, "held");
+    let mut skipped = h.jar.connect(Role::Lookup);
+    skipped
+        .send_raw(&unknown_frame(false))
+        .expect("an ancillary frame");
+    skipped.send(&Msg::Describe).expect("describe");
+    recv_matching(&mut skipped, |m| matches!(m, Msg::Description { .. }));
+    let mut refused = h.jar.connect(Role::Lookup);
+    refused
+        .send_raw(&unknown_frame(true))
+        .expect("a critical frame");
+    let answer = recv_matching(&mut refused, |_| true);
+    assert_eq!(answer, Msg::Unsupported { kind: 250 }, "a critical kind");
+    refused.send(&Msg::Describe).expect("describe");
+    recv_matching(&mut refused, |m| matches!(m, Msg::Description { .. }));
+}
+
 /// A held jar has nothing left to keep once its program ends: it goes, and
 /// takes its socket with it.
 #[test]
