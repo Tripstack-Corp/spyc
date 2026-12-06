@@ -21,6 +21,8 @@ use spyc_jar::proto::{Msg, Role};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
@@ -830,14 +832,16 @@ fn a_jar_slow_to_answer_has_not_lost_its_program() {
     use rustix::process::{Pid, Signal, kill_process};
     let world = World::new();
     let socket = world.runtime().join("spyc/jars/slow.sock");
-    let mut jar = std::process::Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+    let jar = std::process::Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
         .args(["--wire", "1"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .fork_spawn()
         .unwrap();
-    jar.stdin
+    let mut jar = test_jars::Ending(jar);
+    jar.0
+        .stdin
         .take()
         .unwrap()
         .write_all(
@@ -864,7 +868,7 @@ fn a_jar_slow_to_answer_has_not_lost_its_program() {
         String::new,
     );
     let program = program.unwrap();
-    let pid = Pid::from_raw(i32::try_from(jar.id()).unwrap()).unwrap();
+    let pid = Pid::from_raw(i32::try_from(jar.0.id()).unwrap()).unwrap();
     kill_process(pid, Signal::STOP).unwrap();
     let woken = std::thread::spawn(move || {
         std::thread::sleep(SLOW_JAR);
@@ -872,11 +876,7 @@ fn a_jar_slow_to_answer_has_not_lost_its_program() {
     });
     let held = program_held(&socket, program);
     woken.join().unwrap();
-    let _ = jar.kill();
-    let _ = jar.wait();
-    if let Some(p) = Pid::from_raw(program) {
-        let _ = kill_process(p, Signal::KILL);
-    }
+    test_jars::end_jar(&mut jar.0, u32::try_from(program).ok());
     assert_eq!(held, Ok(()), "a jar that answered late");
 }
 
