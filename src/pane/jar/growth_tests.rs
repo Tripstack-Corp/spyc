@@ -11,6 +11,7 @@
 #[cfg(test)]
 mod checks {
     use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::sync::mpsc;
@@ -345,7 +346,15 @@ mod checks {
         before: Vec<u8>,
         fields: Vec<(String, String)>,
     ) -> PathBuf {
-        let socket = dir.path().join("later.sock");
+        // A directory of this user's alone, in another (`dir`), as `owner_mcp`
+        // asks of a jar's socket (`place::trusted`).
+        let jars = dir.path().join("jars");
+        std::fs::create_dir(&jars).expect("the fake jar's directory");
+        for private in [dir.path(), &jars] {
+            std::fs::set_permissions(private, std::fs::Permissions::from_mode(0o700))
+                .expect("the fake jar's directories, private");
+        }
+        let socket = jars.join("later.sock");
         let listener = UnixListener::bind(&socket).expect("bind the fake jar's socket");
         std::thread::spawn(move || {
             for conn in listener.incoming() {
