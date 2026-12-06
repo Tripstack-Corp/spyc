@@ -2073,6 +2073,8 @@ mod cleaner;
 #[cfg(target_os = "linux")]
 #[path = "jar_process/idle.rs"]
 mod idle;
+#[path = "jar_process/last_frames.rs"]
+mod last_frames;
 #[path = "jar_process/paths.rs"]
 mod paths;
 #[path = "jar_process/program_start.rs"]

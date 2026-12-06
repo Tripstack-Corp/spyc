@@ -488,6 +488,8 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
         if !sent || (conn.role == Role::Owner && shut_its_side(&conn.sock)) {
             release(shared, id);
             conn.close();
+            // The writer has stopped.
+            crate::pause::at("writer-stops");
             return;
         }
     }
