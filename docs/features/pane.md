@@ -402,7 +402,11 @@ minute, and `^a R` on that tab then takes it back, its program untouched.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
 the jar to go before it starts the tab again, with or without jars. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
-token for it, and where nothing can tell whether it runs. With `[pane] jars = false`, `spyc -r`
+token for it, where its jar doesn't answer (stopped, say), and where nothing can tell whether it
+runs; a restart that refuses sends the program nothing. Once the program has been told to end,
+the tab says it waits for the program to end, then for its jar to go, for as long as that takes:
+`^a x` closes the tab and starts nothing. If the jar's connection closes before the program's end
+is seen, nothing starts and the tab says so. With `[pane] jars = false`, `spyc -r`
 leaves a tab whose jar still runs `[detached]` rather than start it a second time. When a cleaner
 of `$TMPDIR` has removed a running jar's socket file, the jar puts it back within a minute: `^a R`
 waits for it, saying so on the tab's screen, and gives up after a little over a minute without

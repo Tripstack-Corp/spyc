@@ -1431,6 +1431,14 @@ setting alike: nothing decides what a build does by its version
   before anything starts. A restart that refuses drops the connection as a
   crash would, and the jar holds the program. Guarded by
   `a_restart_that_refuses_sends_its_program_nothing`.
+  A jar stopped with its socket in place passed every check, took the kill
+  queued, and was refused on a timer. So the jar must first answer a ping
+  over that connection (`link::RESTART_PING`); one that doesn't is refused
+  with nothing sent. Once the kill has gone, no timer refuses: the restart
+  waits for the exit and for the jar to go, saying so, and ends only when
+  the tab closes or the connection is lost first (`jar::ToldToEnd`, nothing
+  started). Guarded by `a_restart_whose_jar_doesnt_answer_sends_its_program_nothing`
+  and `a_restart_that_has_sent_its_kill_waits_for_its_program_to_end`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

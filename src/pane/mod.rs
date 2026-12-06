@@ -457,7 +457,12 @@ impl Pane {
     /// and a detached reaper would die with the process before killing them,
     /// orphaning the tree. Interactive close has no such race — the run loop
     /// keeps going — so off-threading is safe there.
-    pub fn shutdown_detached(self, grace: std::time::Duration) {
+    pub fn shutdown_detached(mut self, grace: std::time::Duration) {
+        if self.starting {
+            // The worker starting it sees the tab go now, not once the
+            // thread below has dropped it (`jar::Watch::wanted`).
+            self.try_kill();
+        }
         std::thread::spawn(move || {
             let mut host = self.take_host();
             host.shutdown(grace);

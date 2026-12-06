@@ -62,10 +62,12 @@ pub(super) struct Link {
     /// rule closed this connection on it: the tab's fact, which keeps it from
     /// being taken back on spyc's own (SPYC-TRAP `jar-client-rule`).
     pub met: OnceLock<UnknownKind>,
-    /// The tab's restart holds this connection (`take::OwnLink`): the pane
-    /// signals nothing through it, and output the pane is gone for is read
-    /// and dropped, so the program's exit still comes.
+    /// The tab's restart holds this connection (`end_held::OwnLink`): the
+    /// pane signals nothing through it, and output the pane is gone for is
+    /// read and dropped, so the program's exit still comes.
     pub handed: AtomicBool,
+    /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
+    pub answered: AtomicBool,
 }
 
 impl Link {
@@ -248,12 +250,24 @@ impl Link {
         self.exited.notify_all();
     }
 
+    /// The jar answered the restart's ping: told under the exit's lock, which
+    /// the restart waits on.
+    fn heard_answer(&self) {
+        let _exit = self.exit.lock().unwrap_or_else(PoisonError::into_inner);
+        self.answered.store(true, Ordering::Release);
+        self.exited.notify_all();
+    }
+
     pub(super) fn signal(&self, signal: JarSignal) -> io::Result<()> {
         self.out.send(&Msg::Signal {
             signal: signal as i32,
         })
     }
 }
+
+/// The ping a restart sends before its kill, which the jar answers in
+/// order: this reader's own count up from 1, so never reach it.
+pub(super) const RESTART_PING: u64 = u64::MAX;
 
 /// Cancel (`CAN`): the byte that returns a VT parser to its ground state from
 /// inside any sequence, handed to the pane before the first byte after a gap,
@@ -366,6 +380,7 @@ pub(super) fn read_frames(
                 link.answer_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
             Ok(Some(Msg::Refused { reason, why })) => link.heard_refusal(reason, &why),
+            Ok(Some(Msg::Pong { n: RESTART_PING })) => link.heard_answer(),
             Ok(_) => {}
             Err(e) => {
                 connection_lost(&e, link, bytes, socket);
@@ -794,9 +809,11 @@ pub(super) fn stand_in(
                 held: ended.is_none().then_some(held),
             })),
             _open: open,
-            _tab: tab,
         }),
-        child: Box::new(GoneChild(ended)),
+        child: Box::new(GoneChild {
+            ended,
+            tab: Some(tab),
+        }),
         replies: Box::new(io::sink()),
         signals: None,
         snapshots: None,
@@ -866,8 +883,6 @@ struct GoneMaster {
     note: Mutex<Option<NoteReader>>,
     /// Keeps an open stand-in's reader waiting.
     _open: mpsc::Sender<Vec<u8>>,
-    /// What a [`Watch`] sees go when the stand-in is dropped.
-    _tab: Arc<()>,
 }
 
 impl MasterPty for GoneMaster {
@@ -903,27 +918,36 @@ impl MasterPty for GoneMaster {
     }
 }
 
-/// A stand-in's program: none, ended as `.0` says, or not yet.
+/// A stand-in's program: none, ended as `ended` says, or not yet.
 #[derive(Debug)]
-struct GoneChild(Option<Lost>);
+struct GoneChild {
+    ended: Option<Lost>,
+    /// What a [`Watch`] sees go once the stand-in is killed, as a tab's
+    /// close does at once (`Pane::shutdown_detached`), or dropped.
+    tab: Option<Arc<()>>,
+}
 
 impl ChildKiller for GoneChild {
     fn kill(&mut self) -> io::Result<()> {
+        self.tab = None;
         Ok(())
     }
     fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
-        Box::new(Self(self.0))
+        Box::new(Self {
+            ended: self.ended,
+            tab: None,
+        })
     }
 }
 
 impl Child for GoneChild {
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        Ok(self.0.map(|l| ExitStatus::with_signal(l.label())))
+        Ok(self.ended.map(|l| ExitStatus::with_signal(l.label())))
     }
     /// An open stand-in has nothing to wait for: it ends as never started.
     fn wait(&mut self) -> io::Result<ExitStatus> {
         Ok(ExitStatus::with_signal(
-            self.0.unwrap_or(Lost::Unstarted).label(),
+            self.ended.unwrap_or(Lost::Unstarted).label(),
         ))
     }
     fn process_id(&self) -> Option<u32> {

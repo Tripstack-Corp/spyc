@@ -40,6 +40,7 @@
 pub mod attach;
 mod closing;
 mod confirmed;
+mod end_held;
 mod ending;
 mod kitty_owner;
 mod link;
@@ -76,6 +77,8 @@ mod input_tests;
 #[cfg(test)]
 mod last_jar_tests;
 #[cfg(test)]
+mod own_link_tests;
+#[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
 mod place_end_tests;
@@ -111,14 +114,13 @@ use std::path::PathBuf;
 
 pub use crate::state::sessions::JarProcess;
 use attach::TAKEOVER_WAIT;
+pub use end_held::{OwnLink, ToldToEnd, end_held};
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{EXIT_UNKNOWN, Lost, Watch};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use take::{
-    NoToken, OtherSpyc, OwnLink, OwnedElsewhere, end_held, owned_elsewhere_now, took_over_from,
-};
+pub use take::{NoToken, OtherSpyc, OwnedElsewhere, owned_elsewhere_now, took_over_from};
 pub use tokens::take_notes as take_token_notes;
 pub use upgrade_answer::UpgradeAnswer;
 pub use welcome::Unwelcomed;
@@ -968,6 +970,7 @@ fn connect(
         closed_until: Mutex::new(None),
         met: std::sync::OnceLock::new(),
         handed: std::sync::atomic::AtomicBool::new(false),
+        answered: std::sync::atomic::AtomicBool::new(false),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

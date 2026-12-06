@@ -208,7 +208,10 @@ impl JarredLaunch {
                 Some(place) => place.clone(),
                 None => jar::Place::for_this_user()?,
             };
-            jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))
+            jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))?;
+            // A tab closed as its old program ended wants nothing started.
+            anyhow::ensure!(watch.wanted(), "its tab closed, so nothing was started");
+            Ok(())
         };
         // SPYC-TRAP(jar-off-the-loop): a jar's spec is made only on this
         // worker; with one, the launch waits on the jar.
@@ -711,6 +714,17 @@ fn not_started_at(
     retake: bool,
     size: (u16, u16),
 ) -> jar::Jarred {
+    if e.downcast_ref::<jar::ToldToEnd>().is_some() {
+        return jar::ended_at(
+            &format!(
+                "spyc: {e:#}\n\n^a R starts it again, ending it in its jar first if it hasn't \
+                 ended.\n"
+            ),
+            jar::Lost::Held,
+            socket,
+            size,
+        );
+    }
     if let Some(socket) = jar::held(socket, process) {
         if e.downcast_ref::<jar::NoToken>().is_some() {
             return jar::detached(socket, &jar::no_token_screen(socket), size);

@@ -1227,6 +1227,44 @@ fn a_restart_whose_jar_goes_before_its_programs_exit_starts_nothing_and_says_so(
     });
 }
 
+/// A live tab's restart ends its program over the tab's own connection,
+/// then waits for its jar to go, saying so, before it starts anything: a
+/// jar held as it ends (its files gone, its process not yet) is waited for,
+/// and its program started again once it has gone.
+#[test]
+fn a_restart_over_its_tabs_own_connection_starts_once_its_jar_has_gone() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "files-gone");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (scene, _) = restart_asked_of(&mut app, dir.path());
+        app.handle_key(key('y')).unwrap();
+        let holding = reached(&dir.path().join("files-gone"));
+        eventually("the restart to wait for its jar to go, or to start", || {
+            app.apply_pane_starts();
+            screen(&mut app).contains("waiting for its jar to go") || starts(dir.path()).len() > 1
+        });
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "started beside its jar"
+        );
+        drop(holding);
+        eventually("its program started again", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() == 2
+        });
+        assert!(!alive(scene.first), "its program ran twice");
+        let restarted = tabs(&mut app).active().host.jar_facts.process;
+        end(&mut app);
+        if let Some(restarted) = restarted {
+            eventually("the restarted tab's jar to go with the test", || {
+                !crate::pane::jar::runs(restarted)
+            });
+        }
+    });
+}
+
 /// A detached tab's restart confirmed after its jar's token went (a
 /// cleaner, another spyc's `--remove`) can't end the program there: the tab
 /// stays `[detached]`, its screen says why and promises nothing `^a R`
