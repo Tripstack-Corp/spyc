@@ -1254,9 +1254,8 @@ fn tap(listen: &Path, jar: PathBuf) -> std::sync::Arc<std::sync::Mutex<Vec<(u8, 
     std::thread::spawn(move || {
         for client in listener.incoming() {
             let Ok(client) = client else { return };
-            let Ok(upstream) = UnixStream::connect(&jar) else {
-                return;
-            };
+            // The jar may not listen yet: [`Jar::start`] doesn't wait for it.
+            let upstream = connect_when_ready(&jar);
             let (Ok(mut from_client), Ok(mut to_jar)) = (client.try_clone(), upstream.try_clone())
             else {
                 return;
