@@ -153,19 +153,16 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             }
         }
         // Silence between frames is timed by `last_heard`; a frame that
-        // has begun arrives whole by its deadline, which for the owner is its
-        // lease's: one paused mid-frame is waited for as long as a silent one
-        // (R21), and holds off an upgrade meanwhile, which is busy.
-        let mut frame = if owner {
-            By::until(&conn.sock, Instant::now() + shared.cfg.deadline)
-        } else {
-            By::frame(&conn.sock)
-        };
+        // has begun arrives whole by its deadline (`frame_reads`).
+        let mut frame = frame_reads(shared, conn, last_heard + lookup_deadline);
         let read = proto::read_msg(&mut frame);
-        // Any whole frame is word from the client, one of a kind the jar
-        // doesn't know included (#1789). A read that ends the loop below
-        // never counts.
-        last_heard = Instant::now();
+        // Any whole frame is word from the owner, one of a kind the jar
+        // doesn't know included (#1789), and keeps its lease. A lookup's
+        // deadline is for its one question, which no frame moves. A read
+        // that ends the loop below never counts.
+        if owner {
+            last_heard = Instant::now();
+        }
         let msg = match read {
             Ok(Some(m)) => m,
             Ok(None) => continue,
@@ -211,6 +208,19 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
     shared.wake();
     if let Some(writer) = writer {
         let _ = writer.join();
+    }
+}
+
+/// Reads of a frame `conn` has begun, given up at its deadline. For the
+/// owner it is its lease's: one paused mid-frame is waited for as long as a
+/// silent one (R21), and holds off an upgrade meanwhile, which is busy. For
+/// a lookup it is its question's, `question_by`, however the frame trickles.
+/// For anyone else it is a frame's own.
+fn frame_reads<'a>(shared: &Shared, conn: &'a Conn, question_by: Instant) -> By<'a> {
+    match conn.role {
+        Role::Owner => By::until(&conn.sock, Instant::now() + shared.cfg.deadline),
+        Role::Lookup => By::until(&conn.sock, question_by),
+        _ => By::frame(&conn.sock),
     }
 }
 
