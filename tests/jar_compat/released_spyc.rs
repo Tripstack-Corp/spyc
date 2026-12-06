@@ -1236,7 +1236,13 @@ fn a_released_mcp_proxy_following_its_jar_is_sent_no_kind_version_1_does_not_nam
         .iter_mut()
         .find(|(k, _)| k == "SPYC_JAR_SOCKET")
         .expect("the tab's jar in its environment");
-    let tapped = dirs.root.path().join("tap");
+    // In a directory of this user's alone, in another (`dirs.root`), as spyc
+    // asks of a jar's socket before it follows it (`place::trusted`).
+    let taps = dirs.root.path().join("t");
+    std::fs::create_dir(&taps).expect("the tap's directory");
+    std::fs::set_permissions(&taps, std::fs::Permissions::from_mode(0o700))
+        .expect("the tap's directory, private");
+    let tapped = taps.join("tap");
     let tap = Tap::at(&tapped, PathBuf::from(&*jar));
     *jar = tapped.display().to_string();
 
