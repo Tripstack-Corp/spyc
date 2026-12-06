@@ -87,6 +87,134 @@ fn loops_in_tests(path: &str, src: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
+/// Whether `before`, the text ahead of a word, leaves that word first in a
+/// command: nothing, a separator, a quote, or a keyword that a command
+/// follows.
+fn starts_a_command(before: &str) -> bool {
+    let before = before.trim_end();
+    before.is_empty()
+        || before.ends_with([';', '\n', '&', '|', '(', '\'', '"', '{'])
+        || ["then", "do", "else"].iter().any(|k| {
+            before.strip_suffix(k).is_some_and(|b| {
+                b.is_empty() || b.ends_with(char::is_whitespace) || b.ends_with(';')
+            })
+        })
+}
+
+/// The `echo` and `printf` commands in `script` whose failed write doesn't
+/// end it: each runs to the next `;`, newline or lone `&`, and an
+/// `|| exit` there ends the program on a failed write. Other commands that
+/// write (`cat`, `head`, `tr`, `yes`) end at a failed write themselves.
+fn unchecked_writes(script: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for word in ["echo", "printf"] {
+        for (at, _) in script.match_indices(word) {
+            let after = &script[at + word.len()..];
+            let a_word = after.is_empty() || after.starts_with([' ', ';', '\n', '\t']);
+            if !a_word || !starts_a_command(&script[..at]) {
+                continue;
+            }
+            let rest = &script[at..];
+            let bytes = rest.as_bytes();
+            let end = (0..bytes.len())
+                .find(|&i| {
+                    let lone_amp = bytes[i] == b'&'
+                        && bytes.get(i + 1) != Some(&b'&')
+                        && (i == 0 || bytes[i - 1] != b'&')
+                        && bytes.get(i + 1) != Some(&b'>')
+                        && (i == 0 || bytes[i - 1] != b'>');
+                    bytes[i] == b';' || bytes[i] == b'\n' || lone_amp
+                })
+                .unwrap_or(rest.len());
+            if !rest[..end].contains("|| exit") {
+                found.push(rest[..end].to_string());
+            }
+        }
+    }
+    found
+}
+
+/// Whether `script` ignores the hangup a dead terminal sends.
+fn ignores_the_hangup(script: &str) -> bool {
+    ["trap '' HUP", "trap \"\" HUP"]
+        .iter()
+        .any(|t| script.contains(t))
+}
+
+/// Every program the module holds checks its writes: a failed `echo` or
+/// `printf` ends it, so it never prints on to a dead terminal.
+#[test]
+fn every_test_program_checks_its_writes() {
+    let programs = crate::test_programs::catalog(Path::new("/nowhere"));
+    assert!(programs.len() > 10, "premise: the catalogue was read");
+    let found: Vec<String> = programs
+        .iter()
+        .flat_map(|p| {
+            unchecked_writes(&p.script)
+                .into_iter()
+                .map(move |w| format!("{}: {w}", p.name))
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "a write whose failure doesn't end its program: follow it with `|| exit 1`:\n{}",
+        found.join("\n")
+    );
+}
+
+/// The module holds what may outlive its terminal and only that: a loop, a
+/// wait, a flood or a program that ignores the hangup. A single command
+/// (`cat`, `exec cat`, `sleep N`) stays in the test that runs it.
+#[test]
+fn every_test_program_loops_or_ignores_the_hangup() {
+    let programs = crate::test_programs::catalog(Path::new("/nowhere"));
+    assert!(programs.len() > 10, "premise: the catalogue was read");
+    let single: Vec<&str> = programs
+        .iter()
+        .filter(|p| !is_shell_loop(&p.script) && !ignores_the_hangup(&p.script))
+        .map(|p| p.name)
+        .collect();
+    assert!(
+        single.is_empty(),
+        "single commands in src/test_programs.rs: run each from its test: {single:?}"
+    );
+}
+
+#[test]
+fn the_write_scan_tells_a_checked_write_from_one_that_isnt() {
+    for checked in [
+        "while read l; do echo got=$l || exit 1; done",
+        "printf ready || exit 1; while :; do sleep 1; done",
+        "(while :; do echo tick || exit 1; sleep 0.1; done) & exec cat",
+        "[ $i -ne 0 ] || echo $i > f || exit 1; printf x || exit 1",
+        "set -m; sh -c \"x\" & echo \"bg=$!\" || exit 1; exit 3",
+        "cat; head -c 10 /dev/zero | tr '\\0' a",
+    ] {
+        assert!(unchecked_writes(checked).is_empty(), "{checked}");
+    }
+    for (unchecked, write) in [
+        ("while read l; do echo got=$l; done", "echo got=$l"),
+        (
+            "printf ready-mark; while :; do sleep 1; done",
+            "printf ready-mark",
+        ),
+        ("sh -c 'printf ready; exec cat'", "printf ready"),
+        (
+            "if [ -e go ]; then printf back && rm go; fi",
+            "printf back && rm go",
+        ),
+        ("echo $i 2>&1 > f", "echo $i 2>&1 > f"),
+    ] {
+        assert_eq!(
+            unchecked_writes(unchecked),
+            vec![write.to_string()],
+            "{unchecked}"
+        );
+    }
+    assert!(ignores_the_hangup("trap '' HUP; sleep 1"));
+    assert!(!ignores_the_hangup("trap 'exit 130' INT; sleep 1"));
+}
+
 #[test]
 fn no_test_writes_a_shell_loop_outside_the_programs_module() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
