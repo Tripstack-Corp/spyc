@@ -992,6 +992,241 @@ fn a_restart_that_refuses_sends_its_program_nothing() {
     });
 }
 
+/// A `spyc-jar` that stops once at its pause point `point` when the test
+/// has made the FIFO this makes for it ([`reached`]), and notes each start
+/// in `dir/jars` before it runs ([`jars_started`]).
+fn pausing_at(dir: &Path, point: &str) -> PathBuf {
+    let fifo = dir.join(point);
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap()
+            .success()
+    );
+    super::jar_start::script(
+        dir,
+        "pausing-jar",
+        &format!(
+            "echo $ >> '{}'\nSPYC_JAR_PAUSE={point} SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+            dir.join("jars").display(),
+            dir.display(),
+            built_jar().display()
+        ),
+    )
+}
+
+/// How many jars [`pausing_at`] has started: a launch waits for its jar,
+/// so each start that landed has been noted.
+fn jars_started(dir: &Path) -> usize {
+    std::fs::read_to_string(dir.join("jars"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// Wait for a jar to reach the pause point the FIFO at `fifo` names: it
+/// stays there until the returned file is dropped. Only that jar stops
+/// there: the FIFO goes, so a jar started after it finds none.
+fn reached(fifo: &Path) -> std::fs::File {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let opening = fifo.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&opening));
+    });
+    let mut got = None;
+    crate::patience::until(
+        "the jar to reach its pause point",
+        Duration::from_millis(20),
+        || {
+            got = got.take().or_else(|| rx.try_recv().ok());
+            got.is_some()
+        },
+    );
+    let holding = got.expect("until returns once it has come").unwrap();
+    std::fs::remove_file(fifo).unwrap();
+    holding
+}
+
+/// A live tab, `^a R` asked, its jar's pid and its program's token.
+fn restart_asked_of(app: &mut App, dir: &Path) -> (Relogin, PathBuf) {
+    let (first, socket) = marked_tab(app, dir);
+    let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+    let token = token_of(app, &socket);
+    app.restart_active_tab();
+    assert!(restart_asked(app), "premise: ^a R asks");
+    (Relogin { first, socket, jar }, token)
+}
+
+/// Once the jar of `scene` runs again, whether the program it held still
+/// answers: the jar has read the restart's connection to its end (it says
+/// it has no owner), so whatever was sent over it has been acted on.
+fn still_answers(scene: &Relogin, token: &Path) -> bool {
+    rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::CONT).unwrap();
+    eventually(
+        "the jar to read the restart's connection to its end, or to go",
+        || owner_none(&scene.socket) || !alive(scene.jar),
+    );
+    alive(scene.jar) && answers(&scene.socket, token)
+}
+
+/// A live tab's restart whose jar doesn't answer the tab's own connection
+/// (stopped, its socket in place) refuses before it sends its program
+/// anything (#1792, the refuter's RF-A): once the jar runs again, the
+/// program still answers.
+#[test]
+fn a_restart_whose_jar_doesnt_answer_sends_its_program_nothing() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (scene, token) = restart_asked_of(&mut app, dir.path());
+        stop(scene.jar_pid());
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to refuse", || {
+            app.apply_pane_starts();
+            screen(&mut app).contains("Its program still runs in its jar")
+        });
+        let shown = screen(&mut app);
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "started beside its jar"
+        );
+        assert!(
+            still_answers(&scene, &token),
+            "a restart that refused ended its program: {shown}"
+        );
+    });
+}
+
+/// A restart whose tab is closed while it waits for its jar to answer is
+/// cancelled: it sends the program nothing and starts nothing.
+#[test]
+fn a_restart_closed_before_its_jar_answers_sends_its_program_nothing() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (scene, token) = restart_asked_of(&mut app, dir.path());
+        stop(scene.jar_pid());
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to begin", || {
+            screen(&mut app).contains("Ending its program in its jar first")
+        });
+        app.close_active_tab_now();
+        land(&mut app);
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "a closed restart started"
+        );
+        assert!(
+            still_answers(&scene, &token),
+            "a restart closed before it sent its kill ended its program"
+        );
+    });
+}
+
+/// Once its kill is sent, a restart waits for the program to end however
+/// long that takes, saying so, and never refuses on a timer: a jar held
+/// before it acts on the kill is waited for, and once it lets the program
+/// end, the program is started again, once.
+#[test]
+fn a_restart_that_has_sent_its_kill_waits_for_its_program_to_end() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (scene, _) = restart_asked_of(&mut app, dir.path());
+        app.handle_key(key('y')).unwrap();
+        let holding = reached(&dir.path().join("signal-looked"));
+        eventually("the restart to wait for its program, or to refuse", || {
+            app.apply_pane_starts();
+            let shown = screen(&mut app);
+            shown.contains("waiting for it to end") || shown.contains("nothing was started")
+        });
+        let shown = screen(&mut app);
+        assert!(
+            !shown.contains("nothing was started"),
+            "a restart refused once its kill was sent: {shown}"
+        );
+        drop(holding);
+        eventually("its program started again", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() == 2
+        });
+        assert!(!alive(scene.first), "its program ran twice");
+        let restarted = tabs(&mut app).active().host.jar_facts.process;
+        end(&mut app);
+        if let Some(restarted) = restarted {
+            eventually("the restarted tab's jar to go with the test", || {
+                !crate::pane::jar::runs(restarted)
+            });
+        }
+    });
+}
+
+/// A restart whose tab is closed once its kill is sent starts nothing: the
+/// kill stands, and the program ends, but no start follows it.
+#[test]
+fn a_restart_closed_once_its_kill_is_sent_starts_nothing() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (scene, _) = restart_asked_of(&mut app, dir.path());
+        app.handle_key(key('y')).unwrap();
+        let holding = reached(&dir.path().join("signal-looked"));
+        app.close_active_tab_now();
+        drop(holding);
+        land(&mut app);
+        assert_eq!(
+            jars_started(dir.path()),
+            1,
+            "a closed restart started a jar"
+        );
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "a closed restart started"
+        );
+        eventually("its program to end, its kill standing", || {
+            !alive(scene.first)
+        });
+    });
+}
+
+/// A restart whose jar goes once its kill is sent, before the program's
+/// exit came over the tab's connection, starts nothing, and the tab says the
+/// program was told to end and its end wasn't seen, never that it still
+/// runs.
+#[test]
+fn a_restart_whose_jar_goes_before_its_programs_exit_starts_nothing_and_says_so() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (scene, _) = restart_asked_of(&mut app, dir.path());
+        app.handle_key(key('y')).unwrap();
+        let holding = reached(&dir.path().join("signal-looked"));
+        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::KILL).unwrap();
+        drop(holding);
+        landed(&mut app, dir.path());
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "started though its program's end wasn't seen"
+        );
+        eventually("the tab to say why nothing was started", || {
+            screen(&mut app).contains("told to end")
+        });
+        let shown = screen(&mut app);
+        assert!(
+            shown.contains("told to end") && !shown.contains("still runs"),
+            "{shown}"
+        );
+    });
+}
+
 /// A detached tab's restart confirmed after its jar's token went (a
 /// cleaner, another spyc's `--remove`) can't end the program there: the tab
 /// stays `[detached]`, its screen says why and promises nothing `^a R`
