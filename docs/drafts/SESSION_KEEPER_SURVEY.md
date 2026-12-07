@@ -22,7 +22,11 @@ What was run, in a Linux container (aarch64, musl, no systemd), against a debug 
 - **The G1 probe.** spyc ran in a pseudo-terminal at 100×30 with one startup tab. The tab's program was a Python script, not a shell. The script recorded what it and a child of its own saw, then waited for a `SIGWINCH` that left its terminal at least 20 columns wider. The driver then resized spyc's terminal to 160×40, and the script recorded the same again. The program's parent was `spyc-jar`, so it ran in a jar. spyc's environment carried made-up `NOTIFY_SOCKET`, `INVOCATION_ID`, `LISTEN_FDS`, `LISTEN_PID` and `DISPLAY` values, which the probe also recorded (N8, G3).
 - **An N6 attempt.** spyc was detached with `^d`, then reached with `spyc attach`. The detach key went in before the client was ready, and the client drops keys typed in that window by design, so this run settled nothing. It was not run again.
 
-Nothing was run on macOS. Nothing was run with systemd. A home shared between two machines (G5) couldn't be imitated in the container: it can't mount a `/proc` of its own, so a second "machine" would still see the first one's processes.
+What was run by hand on a Mac, with macOS 26.7.3 (25G342):
+
+- **The G6 check on 26.7.3.** spyc ran a tab with `bash` running `htop`, first in iTerm and then in Terminal.app. Each app was quit. Each time the jar, `bash` and `htop` lived on under `launchd`; spyc ended with the app.
+
+Nothing was run on macOS. Nothing was run with systemd. A home shared between two machines (G5) couldn't be imitated in one container: it can't mount a `/proc` of its own, so a second "machine" would still see the first one's processes. G5 was later shown with two containers sharing one home volume, in #1848.
 
 Findings are behaviours and tests. No code from these projects is copied here; screen and dtach are GPL.
 
@@ -30,10 +34,10 @@ Findings are behaviours and tests. No code from these projects is copied here; s
 
 - **Most of the first survey held.** Every reference to another project checked out at the commits above. Three spyc claims needed correcting. `POSIX_SPAWN_CLOEXEC_DEFAULT` (row A9) covers macOS only. The KillUserProcesses limit that G2 asked to document is already in the user docs (`docs/features/projects.md:317-325`). And G1's lines do carry a reason, in the commit that added them.
 - **G1 is shown.** After a resize, a child of a tab's program still reads the starting `COLUMNS` and `LINES`. Python's `shutil.get_terminal_size()` then reports the old size.
-- **The trackers added three findings that can lose or duplicate work, or touch what a version-1 jar does.** None is shown by a run:
-  - **G4:** on Linux a jar inherits spyc's descriptors that aren't close-on-exec, keeps them for life and hands them to its program.
-  - **G5:** with a home shared between two machines, a spyc on one machine forgets the other machine's live session token. A restore there would start that session's programs a second time.
-  - **G6:** on macOS 27, quitting the terminal app sends `SIGTERM` to every process it started, jars included.
+- **The trackers added three findings that can lose or duplicate work, or touch what a version-1 jar does.** None was shown by the survey's own runs; G5 has been shown since, in #1848:
+  - **G4:** on Linux a jar inherits spyc's descriptors that aren't close-on-exec, keeps them for life and hands them to its program. The owner ruled it outside the version-1 jar's surface: the fix is in spyc, and a jar keeps the strays only until its program ends. It is its own issue for 3.0.0 final.
+  - **G5:** with a home shared between two machines, a spyc on one machine forgets the other machine's live session token. A restore there starts that session's programs a second time. Shown since, in #1848.
+  - **G6:** one report for macOS 27 says quitting the terminal app sends `SIGTERM` to every process it started, which would include jars. Not reproduced on macOS 26.7.3: there the jars lived on.
 - **G7 is shown.** A service manager's variables (`NOTIFY_SOCKET`, `LISTEN_FDS` and the rest) reach every jarred program. tmux strips them.
 
 ## A. Already covered in spyc
@@ -112,21 +116,26 @@ A spyc inside a session jar keeps the environment of the login that started it. 
 - **Elsewhere:** shpool's shells inherit its PTY descriptors ([shpool#369](https://github.com/shell-pool/shpool/issues/369), open). dtach marks its listening socket close-on-exec ([`master.c:614`](https://github.com/crigler/dtach/blob/b027c27b2439081064d07a86883c8e0b20a183c9/master.c#L614)).
 - **Test:** none found that reads a jar's or a program's descriptor table on Linux.
 - **Suggested fix:** start a jar on Linux with only its standard streams, as on macOS. A jar already running keeps what it was given.
+- **Ruling:** not clause 1 of the release rule. The fix is in spyc, and a jar keeps the strays only until its program ends. It is its own issue, for 3.0.0 final.
 
-### G5. A home shared between machines (read)
+### G5. A home shared between machines (shown in #1848)
 
 - **spyc:** session tokens are kept in the state directory under `$HOME` (`src/pane/jar/place.rs:128-132`), while sockets and lock files live in each machine's runtime directory. On machine B, a spyc's first jar start runs a sweep (`src/pane/jar/mod.rs:1007-1016`). For each session token, `sweep_session_tokens` (`src/pane/jar/place.rs:458-472`) asks `gone_on_evidence` (`src/pane/jar/session.rs:312-331`). B's runtime directory has no lock file for A's session, so the lock's state is unknown (`crates/spyc-jar/src/lock.rs:53-56`), and there's no socket either. The newest saved session of that name, also under `$HOME`, names A's spyc by its pid. That pid isn't running on B (`src/state/sessions/manifest.rs:280-296`), so the session reads as gone, and B deletes A's token.
-- **Effects (read, not shown):**
+- **Effects (shown in #1848, at `b7aac2e27`):**
   - `spyc attach` on machine A then has no token for a session that is still running.
   - The same check tells a spyc on B that A's spyc isn't running, so a `spyc -r` on B restores A's session and starts its programs a second time, on the same files if the projects are shared too.
+  - Also seen in #1848: B's `-r` rewrites A's saved session with B's pid and overwrites the token of A's tab jar. By reading, the second start doesn't need the token loss: `Manifest::running()` and `jar::held` (`src/pane/jar/mod.rs:145-155`) judge only the local process table and runtime directory.
 - **Elsewhere:** tmux's maintainer says never to share a socket across machines ([tmux#2771](https://github.com/tmux/tmux/issues/2771)). abduco puts the host name in its socket names ([`abduco.c:374-380`](https://github.com/martanne/abduco/blob/8c32909a159aaa9484c82b71f05b7a73321eb491/abduco.c#L374-L380)). Linux has a boot id spyc already reads (`src/proc_group/boot.rs`); macOS has none yet.
-- **Steps to show it:** two Linux machines sharing `$HOME` (NFS). On A, start spyc with a tab and `^d`; note the name and `ls ~/.local/state/spyc/jar-tokens/`. On B, start spyc with one tab, then list the directory again. On A, run `spyc attach NAME`. On B, run `spyc -r` and see whether it offers A's session.
+- **Steps to show it again:** two Linux machines sharing `$HOME` (NFS), or two containers on one home volume. On A, start spyc with a tab and `^d`; note the name and `ls ~/.local/state/spyc/jar-tokens/`. On B, start spyc with one tab, then list the directory again. On A, run `spyc attach NAME`. On B, run `spyc -r` and see whether it offers A's session.
 
-### G6. macOS 27: quitting the terminal app ends its jars (not shown)
+### G6. macOS 27: quitting the terminal app may end its jars (not shown on 27; on 26.7.3, shown not to)
 
 - **Elsewhere:** [tmux#5465](https://github.com/tmux/tmux/issues/5465). On macOS 27, quitting Terminal.app with Command-Q sent `SIGTERM` to a detached tmux server. The reporter's log shows `loginwindow` "killing coalition pid" for the server. A process stays in the coalition it was started in through `setsid`, `fork` and `posix_spawn`. The reporter says screen behaves the same. Their way out: `sudo sfltool resetbtm`, then allow the terminal app under background app activity in Login Items.
 - **spyc:** a jar starts from spyc, inside the terminal app's coalition, and has no `SIGTERM` handler: nothing in `crates/spyc-jar/src` catches it. If macOS 27 does this to every app, quitting the terminal ends every jar and its program.
-- **Steps:** see "Checks by hand", N1.
+- **Shown on macOS 26.7.3 (25G342), by hand:** quitting iTerm, and quitting Terminal.app, each with spyc running `bash` running `htop`, left the jar, `bash` and `htop` alive under `launchd`. spyc ended with the app. macOS 27 is still not shown.
+- **The quick check on macOS 27:** start tmux, detach from it, quit the terminal app, then run `pgrep tmux` from another terminal app or over SSH. If tmux is gone, the report holds there and spyc's jars need the full check under "Checks by hand", N1.
+- **Sorting:** not an rc.1 blocker; to be answered before 3.0.0 final.
+- **Also from this check:** with spyc gone and its tab's jar alive, `spyc attach` finds no session jar, since spyc itself wasn't in one. It should say that `spyc -r` restores the session. That is a 3.0.x issue of its own.
 
 ### G7. A service manager's variables reach every jarred program (shown)
 
@@ -140,8 +149,8 @@ A spyc inside a session jar keeps the environment of the login that started it. 
 |---|---|---|---|---|
 | G8 | A terminal's late reply to a query is typed into a pane after a reattach | [tmux#5616](https://github.com/tmux/tmux/issues/5616): a device-attributes reply came seven seconds after a wake and landed as input | spyc probes the terminal at every reattach (`src/terminal.rs:601-620`). Keys typed before an attach are dropped (`crates/spyc-jar/src/attach.rs:88-90`), but a reply later than the probe's wait isn't | Not shown |
 | G9 | A program's query to the terminal goes unanswered while nobody owns its tab | [shpool#279](https://github.com/shell-pool/shpool/issues/279): fish stalled two to ten seconds after a reattach | Only an owner answers a program's queries (`docs/JAR_PROTOCOL.md:557`) | Not shown |
-| G10 | `^\\` doesn't detach from a terminal using the kitty keyboard protocol | [shpool#71](https://github.com/shell-pool/shpool/issues/71) | The client detaches only on the raw byte (`crates/spyc-jar/src/attach.rs:67`, `369`). spyc pushes keyboard flags onto the attached terminal, which then sends `^\\` as an escape sequence. `^d` inside spyc still detaches | Not shown |
-| G11 | An attach from a terminal reporting 0×0 | [shpool#445](https://github.com/shell-pool/shpool/issues/445): a 0×0 attach panicked the session for good | The client sends the size it reads (`crates/spyc-jar/src/attach.rs:121-123`, `214`), and the jar applies it unchecked (`crates/spyc-jar/src/jar/conn.rs:329-354`). What the session's spyc then does is unchecked | Not shown |
+| G10 | `^\\` doesn't detach from a terminal using the kitty keyboard protocol | [shpool#71](https://github.com/shell-pool/shpool/issues/71) | The client detaches only on the raw byte (`crates/spyc-jar/src/attach.rs:67`, `369`). spyc pushes keyboard flags onto the attached terminal, which then sends `^\\` as an escape sequence. `^d` inside spyc still detaches | Read, not shown |
+| G11 | An attach from a terminal reporting 0×0 | [shpool#445](https://github.com/shell-pool/shpool/issues/445): a 0×0 attach panicked the session for good | The client sends the size it reads (`crates/spyc-jar/src/attach.rs:121-123`, `214`), and the jar applies it unchecked (`crates/spyc-jar/src/jar/conn.rs:329-354`). What the session's spyc then does is unchecked | Read, not shown |
 | G12 | Without `XDG_RUNTIME_DIR` or `TMPDIR` (`su`, cron, some containers), another user can make `/tmp/spyc-<uid>` first | [tmux#3216](https://github.com/tmux/tmux/issues/3216) | spyc refuses that directory and says why (`src/pane/jar/place.rs:175-177`, `192-217`), so no tab can start in a jar. Safe, but nothing else works | Read |
 | G13 | The SSH agent links aren't kept fresh | (follows A1) | The links live in the runtime directory (`src/pane/ssh_agent.rs:24-31`), which is `$TMPDIR` on macOS. Only an attach points them again, and nothing freshens them as the jar freshens its own files | Not shown |
 
@@ -151,9 +160,9 @@ Also seen, and judged not worth a row: a `spyc-jar attach` run by hand puts the 
 
 | # | Question | Answer | Status |
 |---|---|---|---|
-| N1 | Does a jar survive a macOS GUI logout? And quitting the terminal app (G6)? | Needs the Mac: steps in "Checks by hand" | Not shown |
+| N1 | Does a jar survive a macOS GUI logout? And quitting the terminal app (G6)? | Quitting the terminal app on macOS 26.7.3: yes, the jar and its programs live on (G6). Logout, and macOS 27: steps in "Checks by hand" | Shown for quitting on 26.7.3; logout and macOS 27 not shown |
 | N2 | Can a local spyc lose its lease when the lid closes? | Both sides time the lease with `Instant` (`crates/spyc-jar/src/jar/conn.rs:124-155`). If spyc misses the deadline, the tab reads `[detached]` (`src/pane/jar/link.rs:351-366`, `405-424`), its program runs on, and `^a R` takes it back. Nothing is lost. Whether a sleep can cause it needs the Mac | Read; the sleep is not shown |
-| N3 | Shared home: does a spyc on B start A's programs again? | Yes by reading, and worse: B forgets A's token. G5 | Read |
+| N3 | Shared home: does a spyc on B start A's programs again? | Yes, and worse: B forgets A's token. G5, #1848 | Shown in #1848 |
 | N4 | `sudo spyc`, or `su` keeping the first user's `XDG_RUNTIME_DIR` | The check refuses with "belongs to uid N, not this user's M; no jar is trusted there" (`src/pane/jar/place.rs:202-208`): it says what's wrong, not what to do. A root spyc with the user's `HOME` would write root-owned files in the user's state directory, as a pre-3.0 spyc would | Read; not shown |
 | N5 | A jar's core dump holds its scrollback and its token | No `setrlimit`, `RLIMIT_CORE` or `PR_SET_DUMPABLE` in `crates/spyc-jar/src` | Read |
 | N6 | Does `spyc attach` leave the terminal non-blocking? (tmux fixed "`tmux ls && cat`", [`CHANGES:2840`](https://github.com/tmux/tmux/blob/ad13dba9dc5854290fb84954c37d01bd35a31312/CHANGES#L2840)) | The client only sets and restores the terminal's modes (`crates/spyc-jar/src/attach.rs:79-110`); nothing in it sets `O_NONBLOCK` | Read; the run was inconclusive |
@@ -166,7 +175,9 @@ Also seen, and judged not worth a row: a `spyc-jar attach` run by hand puts the 
 
 These need a Mac and a person at it.
 
-**N1 and G6, logout and quitting the terminal.** Use a scratch project and a program that writes a heartbeat:
+**G6, the quick check on macOS 27.** Start tmux, detach from it, quit the terminal app, then run `pgrep tmux` from another terminal app or over SSH. If tmux lives on, the report doesn't hold on that Mac. If it is gone, do the full check below.
+
+**N1 and G6, logout and quitting the terminal.** On macOS 26.7.3, quitting was checked: the jar and its programs lived on (G6). Use a scratch project and a program that writes a heartbeat:
 
 1. In Terminal.app, start spyc with one tab running `sh -c 'while :; do date >> /tmp/jar-heartbeat; sleep 5; done'`. Note `pgrep -l spyc-jar`.
 2. Quit Terminal.app with Command-Q. From another terminal app, or over SSH from another machine, run `pgrep -l spyc-jar` and `tail -2 /tmp/jar-heartbeat`. Then `spyc -r` or `spyc attach` to see whether the tab is the same program.
