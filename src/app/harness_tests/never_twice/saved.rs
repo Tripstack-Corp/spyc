@@ -1,0 +1,188 @@
+//! A tab's save says what it knew of its program (#1869, #1792): that it
+//! runs, was told to end, or ended, or that a start was in flight, the jar
+//! fields naming what that start replaces and the start's own jar not yet
+//! confirmed. A restore of a save taken mid-restart takes the restart's
+//! program back and never starts a copy beside it; one taken before a new
+//! tab's jar welcomed spyc starts nothing unchecked; and a tab from a file
+//! written before spyc saved this saves as this spyc's record once started.
+
+use super::*;
+use crate::app::pane_tabs::TabSlot;
+use crate::state::sessions::SavedTab;
+
+/// The active tab as a session saves it.
+fn saved_now(app: &mut App) -> SavedTab {
+    let tabs = tabs(app);
+    let i = tabs.active_index();
+    let mut claims = std::collections::HashMap::default();
+    crate::app::session::claimed_saved_tab(&tabs.tabs()[i], &mut claims, None)
+}
+
+/// Restore `saved` as a new tab: what it shows once it has started a copy
+/// past the `before` started already, or settled.
+fn restored(app: &mut App, dir: &Path, saved: &SavedTab, before: usize) -> String {
+    assert!(app.spawn_pane_tab(
+        &saved.command,
+        dir,
+        TabSlot::Append,
+        None,
+        Some(saved),
+        None
+    ));
+    eventually("the restore to start or settle", || {
+        app.apply_pane_starts();
+        app.drain_pane_output();
+        starts(dir).len() > before || !tabs(app).active().starting()
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    app.apply_pane_starts();
+    held_text(app).replace('\n', "")
+}
+
+/// The pids of `all` that run.
+fn running(all: &[i32]) -> Vec<i32> {
+    all.iter().copied().filter(|p| runs(*p)).collect()
+}
+
+/// An autosave taken while a tab restarts, the restart then landing, and
+/// spyc ending as a crash leaves it (the refuter's T3b): the restore takes
+/// the restart's program back, starting nothing, and `^a R` on it ends that
+/// program before it starts another.
+#[test]
+fn a_restore_of_a_save_taken_mid_restart_runs_one_copy() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, _) = marked_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        app.handle_key(key('y')).unwrap();
+        assert!(tabs(&mut app).active().starting(), "premise: mid-restart");
+        let mid = saved_now(&mut app);
+        eventually("the restart to land", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 1 && !tabs(&mut app).active().starting()
+        });
+        let second = starts(dir.path())[1];
+        let _second = Ends(vec![second]);
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        crash_away(&mut app, &socket);
+        assert!(
+            runs(second),
+            "premise: the restart's program runs on in its jar"
+        );
+        let shown = restored(&mut app, dir.path(), &mid, 2);
+        assert_eq!(
+            starts(dir.path()).len(),
+            2,
+            "the restore started a copy: {shown}"
+        );
+        app.state.flash = None;
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        eventually("the restart to start or say why it didn't", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 2
+                || format!(
+                    "{}{}",
+                    held_text(&mut app),
+                    app.flash_text().unwrap_or_default()
+                )
+                .replace('\n', "")
+                .contains("nothing was started")
+        });
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        eventually("a copy to end", || running(&all).len() <= 1);
+        assert_eq!(running(&all).len(), 1, "{all:?}: {shown}");
+    });
+}
+
+/// A save taken while a new tab's jar has started its program but not yet
+/// welcomed spyc, then a crash: the restore doesn't start the tab unchecked,
+/// since the program that jar started may run on.
+#[test]
+fn a_save_taken_before_a_new_jars_welcome_restores_checked() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let began = dir.path().join("began");
+        let jar = crate::app::harness_tests::jar_start::script(
+            dir.path(),
+            "unwelcoming-jar",
+            &format!(
+                "echo $$ >> '{began}'\n{program} &\nexec tail -f /dev/null\n",
+                began = began.display(),
+                program = hup_ignoring(dir.path()),
+            ),
+        );
+        let jars = || -> Vec<i32> {
+            std::fs::read_to_string(&began)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .collect()
+        };
+        let mut app = jar_app(dir.path(), jar, Duration::from_secs(3));
+        assert!(app.open_pane_tab_in("sh -c 'exec cat'", dir.path()));
+        eventually("the jar and its program began", || {
+            !jars().is_empty() && !starts(dir.path()).is_empty()
+        });
+        let _jars = Ends(jars());
+        let first = starts(dir.path())[0];
+        let _ends = Ends(vec![first]);
+        assert!(
+            tabs(&mut app).active().starting(),
+            "premise: no welcome yet"
+        );
+        let saved = saved_now(&mut app);
+        // A crash: the tab goes with spyc, the jar dies, its program runs on.
+        std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+        let pid = rustix::process::Pid::from_raw(jars()[0]).unwrap();
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+        assert!(alive(first), "premise: the program outlived its jar");
+        let shown = restored(&mut app, dir.path(), &saved, 1);
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        let _later_jars = Ends(jars());
+        assert_eq!(all, vec![first], "the restore started unchecked: {shown}");
+        assert!(shown.contains("nothing was started"), "{shown}");
+    });
+}
+
+/// A tab from a file written before spyc saved what its tabs ran restores
+/// and starts, and once it runs, saves as this spyc's record, so its next
+/// restore is checked.
+#[test]
+fn a_tab_saved_before_jars_saves_as_this_spycs_record() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let older: SavedTab = serde_json::from_value(serde_json::json!({
+            "command": marking(dir.path()),
+            "label": "sh",
+            "cwd": dir.path(),
+            "pane_id": "saved-before-jars",
+        }))
+        .unwrap();
+        assert!(app.spawn_pane_tab(
+            &older.command,
+            dir.path(),
+            TabSlot::Append,
+            None,
+            Some(&older),
+            None,
+        ));
+        land(&mut app);
+        eventually("the restored tab started", || starts(dir.path()).len() == 1);
+        let _ends = Ends(starts(dir.path()));
+        let json = serde_json::to_value(saved_now(&mut app)).unwrap();
+        assert!(
+            json.get("program_state")
+                .is_some_and(|s| s != "written_before"),
+            "{json}"
+        );
+    });
+}
