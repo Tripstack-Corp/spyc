@@ -1562,12 +1562,27 @@ fn a_restart_whose_jar_goes_before_its_programs_exit_starts_nothing_and_says_so(
 /// owned by no one, so its restart ends the program with this spyc's
 /// token: its program's pid and its jar's socket.
 fn detached_running(app: &mut App, dir: &Path, program: &str) -> (i32, PathBuf) {
+    detached_running_saved(app, dir, program, false)
+}
+
+/// [`detached_running`], its session saved naming its program as a
+/// process when `naming` (#1582).
+fn detached_running_saved(
+    app: &mut App,
+    dir: &Path,
+    program: &str,
+    naming: bool,
+) -> (i32, PathBuf) {
     assert!(app.open_pane_tab_in(program, dir));
     land(app);
     eventually("its program started", || !starts(dir).is_empty());
     let first = starts(dir)[0];
     let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
-    let saved = saved_tab(app, dir, &socket);
+    let mut saved = saved_tab(app, dir, &socket);
+    if naming {
+        saved.jar_program = tabs(app).active().host.jar_facts.program;
+        assert!(saved.jar_program.is_some(), "premise: its program is known");
+    }
     let token = token_of(app, &socket);
     crash_away(app, &socket);
     let other = OtherSpyc::owning(&socket, &token);
@@ -1642,6 +1657,57 @@ fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
         );
         assert!(
             shown.contains("told to end") && !shown.contains("still runs"),
+            "{shown}"
+        );
+    });
+}
+
+/// A restart that ends its program with this spyc's token, whose jar dies
+/// once the kill has gone, taking its socket and lock file with it as a jar
+/// that panics does, starts no second copy beside the program, which
+/// ignored the hangup and outlived the jar: it refuses, naming what
+/// outlived it (#1792, #1582).
+#[test]
+fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second_copy() {
+    let dir = short_dir();
+    let jar_bin = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar_bin, crate::pane::jar::place::HOLD);
+        let program = format!(
+            "sh -c 'trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null'",
+            dir.path().join("pid").display()
+        );
+        let (first, socket) = detached_running_saved(&mut app, dir.path(), &program, true);
+        let _ends = Ends(vec![first]);
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        let holding = reached(&dir.path().join("signal-looked"));
+        // What a jar that panics leaves: neither its socket nor its lock.
+        std::fs::remove_file(&socket).unwrap();
+        std::fs::remove_file(spyc_jar::lock::path(&socket)).unwrap();
+        let jar = rustix::process::Pid::from_raw(jar).unwrap();
+        rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
+        drop(holding);
+        eventually("the restart to start or refuse", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 1
+                || screen(&mut app)
+                    .replace('\n', "")
+                    .contains("nothing was started")
+        });
+        let _started = Ends(starts(dir.path()));
+        let shown = screen(&mut app).replace('\n', "");
+        assert!(alive(first), "premise: the program outlived its jar");
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "a second copy started beside the first: {shown}"
+        );
+        assert!(
+            shown.contains("outlived") && !shown.contains("still run"),
             "{shown}"
         );
     });
