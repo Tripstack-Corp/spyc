@@ -263,6 +263,51 @@ fn quitting_with_unwritten_changes_warns_first() {
     });
 }
 
+/// #1846: in a plain spyc, `^d`'s handover drops unwritten archive changes
+/// as a quit does (a saved session carries no mount), so their quit warning
+/// names no `^d`, whether the handover would go ahead or be refused; in a
+/// jar of its own, `^d` only frees the terminal and spyc keeps them, so it
+/// names `^d`.
+#[test]
+fn the_quit_warning_for_unwritten_changes_names_ctrl_d_only_in_spycs_own_jar() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().to_path_buf();
+        let archive = dir.join("pkg.zip");
+        build_zip(&archive);
+        let mut app = App::test_app(dir);
+        mount_inline(&mut app, &archive, &tmp.path().join("staging"));
+        if let Some(mount) = app.state.mounts.get_mut(&archive) {
+            mount.journal.delete("README.md");
+        }
+        let warned = |app: &mut App, name: Option<&str>| {
+            app.state.session_name = name.map(String::from);
+            app.state.quit_pending = None;
+            app.request_quit();
+            app.flash_text().unwrap_or_default().to_string()
+        };
+        let flash = warned(&mut app, Some("ANISE"));
+        assert!(
+            flash.contains("unwritten changes") && !flash.contains("^d"),
+            "a handover would drop them: {flash}"
+        );
+        let flash = warned(&mut app, None);
+        assert!(
+            flash.contains("unwritten changes") && !flash.contains("^d"),
+            "{flash}"
+        );
+        app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+            "ANISE",
+            tmp.path().join("ANISE.sock"),
+        ));
+        let flash = warned(&mut app, Some("ANISE"));
+        assert!(
+            flash.contains("unwritten changes") && flash.contains("^d detaches"),
+            "{flash}"
+        );
+    });
+}
+
 /// Putting an inventory item into a mount stages its bytes and records the
 /// addition, so the write-back carries the yanked file's contents in.
 #[test]

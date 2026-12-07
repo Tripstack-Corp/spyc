@@ -86,3 +86,32 @@ fn a_lua_request_landing_while_the_sessions_jar_starts_is_dropped() {
         );
     });
 }
+
+/// #1846: a plain spyc whose tabs all run in jars, its session named and
+/// nothing unwritten, hands everything to a jar of its own at `^d`: `Q`'s
+/// flash and `:q`'s prompt name `^d`.
+#[test]
+fn a_quit_warning_with_every_tab_in_a_jar_names_ctrl_d() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        live_tab(&mut app, dir.path());
+        app.state.session_name = Some("ANISE".into());
+        assert!(app.runtime.own_jar.is_none(), "premise: a plain spyc");
+        app.request_quit();
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            flash.contains("1 running process") && flash.contains("^d detaches"),
+            "{flash}"
+        );
+        app.quit_command();
+        let prompt = match &app.state.mode {
+            Mode::Prompting(p) => p.prefix.clone(),
+            Mode::Normal => String::new(),
+        };
+        assert!(
+            prompt.contains("quit anyway") && prompt.contains("^d detaches"),
+            "{prompt}"
+        );
+    });
+}
