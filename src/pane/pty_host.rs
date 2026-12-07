@@ -28,8 +28,12 @@ use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
 
+#[cfg(test)]
+mod inherit_tests;
 mod input_writer;
 mod jarred;
+#[cfg(test)]
+mod stray_tests;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
 pub use input_writer::ReplyWriter;
