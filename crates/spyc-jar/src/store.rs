@@ -75,6 +75,9 @@ impl CopyLock {
                     Mode::empty(),
                 )
             })
+            // A std error, which the upgrade reads for whose fault it is:
+            // running out of descriptors is the machine's (reason 5).
+            .map_err(std::io::Error::from)
             .with_context(|| format!("open {}", entry.display()))?;
         loop {
             let locked = lock_fault("lock")
@@ -83,7 +86,10 @@ impl CopyLock {
                 Ok(()) => return Ok(Some(Self { _held: fd })),
                 Err(rustix::io::Errno::INTR) => {}
                 Err(e) if locks_refused(e) => return Ok(None),
-                Err(e) => return Err(e).with_context(|| format!("lock {}", entry.display())),
+                Err(e) => {
+                    return Err(std::io::Error::from(e))
+                        .with_context(|| format!("lock {}", entry.display()));
+                }
             }
         }
     }
