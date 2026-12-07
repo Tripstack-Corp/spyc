@@ -1332,6 +1332,104 @@ mod tests {
         );
     }
 
+    /// RULE 1 (#1792): one function, `pane::earlier::start_program`, starts a
+    /// tab's program, and its first statement checks that the program the tab
+    /// had before has ended, as it is at that moment. Every primitive that
+    /// starts a program on a PTY or in a jar is inside it, or listed here
+    /// with why it starts no tab's program. The primitives: portable_pty's
+    /// `spawn_command`, the jar's `Spawn::new`, and `CommandExt`, which
+    /// gives a `Command` its `exec`. A plain `std::process::Command` spawn
+    /// (the clipboard, `open`) starts no program on a PTY and isn't counted.
+    /// Read in each file's production half. Fails closed: the one function
+    /// and every listed count must be found.
+    #[test]
+    fn one_function_starts_a_tabs_program_and_checks_first() {
+        const PRIMITIVES: [&str; 3] = [".spawn_command(", "Spawn::new(", "CommandExt"];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = std::collections::BTreeMap::new();
+        let mut starts = 0;
+        let mut dirs = vec![root.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    if !matches!(name.as_str(), "harness_tests" | "tests") {
+                        dirs.push(path);
+                    }
+                    continue;
+                }
+                // A `*_guard.rs` is a test module: lib.rs declares each one
+                // under `cfg(test)`.
+                let tests = name == "tests.rs"
+                    || name.ends_with("_tests.rs")
+                    || name.ends_with("_guard.rs")
+                    || name == "test_dir.rs"
+                    || name == "test_support.rs";
+                if path.extension().is_none_or(|x| x != "rs") || tests {
+                    continue;
+                }
+                let src =
+                    crate::guard_support::production_half(&std::fs::read_to_string(&path).unwrap());
+                starts += src.matches("fn start_program(").count();
+                let file = path.strip_prefix(&root).unwrap().display().to_string();
+                for primitive in PRIMITIVES {
+                    let mut n = src.matches(primitive).count();
+                    if primitive == ".spawn_command(" {
+                        // `App::spawn_command`: a pane's command line, not a spawn.
+                        n -= src.matches("self.spawn_command(").count();
+                    }
+                    if n > 0 {
+                        found.insert((file.clone(), primitive), n);
+                    }
+                }
+            }
+        }
+        let expected: std::collections::BTreeMap<(String, &str), usize> = [
+            // `start_program`'s own.
+            ("pane/earlier.rs", ".spawn_command(", 1),
+            ("pane/earlier.rs", "Spawn::new(", 1),
+            // The `^d` session's own jar: it runs spyc, no tab's program.
+            ("pane/jar/session.rs", "Spawn::new(", 1),
+            // `^d` and `:upgrade` `exec` spyc itself.
+            ("app/detach.rs", "CommandExt", 1),
+            // The foreground `$` and `!`: a program in spyc's own terminal,
+            // which spyc waits on, never a tab's.
+            ("app/proc.rs", "CommandExt", 2),
+        ]
+        .into_iter()
+        .map(|(f, p, n)| ((f.to_string(), p), n))
+        .collect();
+        assert_eq!(
+            found, expected,
+            "each primitive that starts a program, by file"
+        );
+        assert_eq!(starts, 1, "one start_program");
+        let earlier = crate::guard_support::production_half(
+            &std::fs::read_to_string(root.join("pane/earlier.rs")).unwrap(),
+        );
+        let body = earlier
+            .split("fn start_program(")
+            .nth(1)
+            .and_then(|f| f.split("\n}\n").next())
+            .expect("premise: start_program is there");
+        for primitive in [".spawn_command(", "Spawn::new("] {
+            assert_eq!(
+                body.matches(primitive).count(),
+                1,
+                "{primitive} in start_program"
+            );
+        }
+        let first = body
+            .split_once("{\n")
+            .map(|(_, rest)| rest.trim_start())
+            .expect("premise: start_program has a body");
+        assert!(
+            first.starts_with("earlier.shown_ended()?;"),
+            "start_program checks the tab's earlier program first: {body}"
+        );
+    }
+
     /// SPYC-TRAP `jar-off-the-loop`: outside `src/pane`, only this module's
     /// worker, and `capture_starts`'s, asks for a jar, since a launch given one waits on the jar for as
     /// long as it holds the program. Anywhere else, that wait would freeze the

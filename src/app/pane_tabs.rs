@@ -494,6 +494,7 @@ impl App {
         };
         let replaced = self.held_jar_of(tab_idx);
         let lost = self.lost_jar_of(tab_idx);
+        between_read_and_start(replaced.as_ref().map(|(s, _)| s.as_path()));
         let record = Record::replacing(replaced.as_ref(), lost.as_ref());
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
@@ -759,6 +760,7 @@ impl App {
         };
         let replaced = self.held_jar_of(idx);
         let lost = self.lost_jar_of(idx);
+        between_read_and_start(replaced.as_ref().map(|(s, _)| s.as_path()));
         // Kill the outgoing child before its replacement spawns, so two agents
         // never briefly share the cwd; `replace_at` reaps the rest of the tree.
         // A program in a jar is ended there by the start, over the tab's own
@@ -943,6 +945,39 @@ impl App {
         }
     }
 }
+
+/// What a test lists for the jar at a socket, run once where a restart has
+/// read that jar and its start hasn't yet looked: the window in which a jar
+/// can go (#1792, the refuter's round 4).
+#[cfg(test)]
+pub(super) static BETWEEN_READ_AND_START: std::sync::Mutex<Vec<(std::path::PathBuf, Between)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// What a test runs in that window.
+#[cfg(test)]
+pub(super) type Between = Box<dyn FnOnce() + Send>;
+
+/// Run what a test listed for the jar at `socket`, once.
+#[cfg(test)]
+fn between_read_and_start(socket: Option<&std::path::Path>) {
+    let Some(socket) = socket else {
+        return;
+    };
+    let listed = {
+        let mut at = BETWEEN_READ_AND_START
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        at.iter()
+            .position(|(s, _)| s == socket)
+            .map(|i| at.remove(i).1)
+    };
+    if let Some(run) = listed {
+        run();
+    }
+}
+
+#[cfg(not(test))]
+const fn between_read_and_start(_: Option<&std::path::Path>) {}
 
 #[cfg(test)]
 mod confirm_tests {
