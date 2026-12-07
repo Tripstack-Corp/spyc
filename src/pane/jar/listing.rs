@@ -266,6 +266,29 @@ mod tests {
         assert!(!Path::new(&mark).exists(), "its mark was left");
     }
 
+    /// #1790: a task's jar, or a capture's, that sent a kind spyc doesn't
+    /// know, so the client rule closed the connection and the task or
+    /// capture ended `[detached]`, is listed as the jar describes itself:
+    /// what it runs, and no owner.
+    #[test]
+    fn a_task_or_captures_jar_that_met_an_unknown_kind_is_listed_with_no_owner() {
+        use super::super::fake::{MetJar, host_met_by};
+        for is in ["task", "capture"] {
+            let dir = super::super::test_dir::TestDir::new("jlm");
+            let place = place_in(dir.path());
+            let socket = place.socket("ffffffffffffffff");
+            let jar = MetJar::at(&socket, is);
+            let host = host_met_by(&jar);
+            let said = line(&socket, 0);
+            drop(host);
+            assert!(said.contains(&format!("later ({is}, ")), "{is}: {said}");
+            assert!(
+                said.contains("owner none"),
+                "{is}: the jar still has an owner: {said}"
+            );
+        }
+    }
+
     /// #1427, refuter round 3 (D3): at most 64 records are set aside at one
     /// socket; past that the oldest goes, never the newest, and the newest
     /// says how many went, so the loss is told.

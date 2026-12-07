@@ -862,7 +862,24 @@ type Panicking = (
 /// `$0`, the socket `$1` and the token file `$2`. What the PTY showed, the
 /// shell (to wait on) and its keys.
 fn attached_panicking(jar: &Jar, point: &str, script: &str) -> Panicking {
-    let token_file = jar.dir.path().join("token");
+    attached_through(
+        &jar.socket,
+        jar.dir.path(),
+        script,
+        &[("SPYC_PANIC_AT", point)],
+    )
+}
+
+/// `spyc-jar attach` to `socket` on a PTY of the test's own, with `env` set,
+/// run through `sh -c script` with the binary as `$0`, the socket `$1` and a
+/// token file in `dir` as `$2`. What the PTY showed, the shell and its keys.
+fn attached_through(
+    socket: &std::path::Path,
+    dir: &std::path::Path,
+    script: &str,
+    env: &[(&str, &str)],
+) -> Panicking {
+    let token_file = dir.join("token");
     std::fs::write(&token_file, TOKEN).unwrap();
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -875,9 +892,11 @@ fn attached_panicking(jar: &Jar, point: &str, script: &str) -> Panicking {
     let keys = pair.master.take_writer().unwrap();
     let mut cmd = CommandBuilder::new("/bin/sh");
     cmd.args(["-c", script, env!("CARGO_BIN_EXE_spyc-jar")]);
-    cmd.arg(&jar.socket);
+    cmd.arg(socket);
     cmd.arg(&token_file);
-    cmd.env("SPYC_PANIC_AT", point);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
     let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
     drop(pair.slave);
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -960,4 +979,417 @@ fn an_attach_client_whose_output_relay_dies_ends_and_says_why() {
     let shown = String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
     assert!(shown.contains("the output relay stopped"), "{shown}");
     let _ = child.kill();
+}
+
+/// A kind no version-1 jar sends, in the range kept for kinds no release knows.
+const LATER_KIND: u8 = 250;
+
+/// A frame of [`LATER_KIND`], flagged critical, as a later jar would send it.
+fn later_critical_frame() -> Vec<u8> {
+    let payload = b"a later order";
+    let mut frame = u32::try_from(payload.len() + 2)
+        .unwrap()
+        .to_be_bytes()
+        .to_vec();
+    frame.extend([LATER_KIND, spyc_jar::proto::CRITICAL]);
+    frame.extend(payload);
+    frame
+}
+
+/// What a test listens with, which ends with its test. Dropped, it stops the
+/// accept, wakes it with one connection and takes the socket away. A test
+/// holds it after its directory, so it goes first, unwinding too.
+struct Listening {
+    socket: PathBuf,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Listening {
+    fn at(socket: &std::path::Path) -> Self {
+        Self {
+            socket: socket.to_path_buf(),
+            stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    /// The flag the accept looks at after each connection.
+    fn stop(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.stop)
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&self.socket);
+        let _ = std::fs::remove_file(&self.socket);
+    }
+}
+
+/// A later jar a test speaks for, which ends with its test. Each owner's
+/// connection is handed to the test with its `hello` read and nothing sent;
+/// each lookup is counted, welcomed and its `describe` answered with
+/// `lookup`'s pairs, or, for `None`, with [`later_critical_frame`].
+struct LaterJar {
+    /// First, so the accept ends before `dir` goes.
+    _listening: Listening,
+    dir: tempfile::TempDir,
+    socket: PathBuf,
+    owners: std::sync::mpsc::Receiver<std::os::unix::net::UnixStream>,
+    lookups: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl LaterJar {
+    fn start(lookup: Option<Vec<(String, String)>>) -> Self {
+        use spyc_jar::proto::{self, Msg, Role};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::Builder::new()
+            .prefix("jl")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("l.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let listening = Listening::at(&socket);
+        let stop = listening.stop();
+        let (tx, owners) = std::sync::mpsc::channel();
+        let lookups = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&lookups);
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                let Ok(mut conn) = conn else {
+                    return;
+                };
+                // A client gone quiet doesn't keep the fake from its accept;
+                // the test reads an owner's connection with no timeout.
+                let _ = conn.set_read_timeout(Some(WAIT));
+                let Ok(Some(Msg::Hello { role, .. })) = proto::read_msg(&mut conn) else {
+                    continue;
+                };
+                if role == Role::Owner {
+                    let _ = conn.set_read_timeout(None);
+                    if tx.send(conn).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = proto::write_msg(&mut conn, &later_welcome());
+                if !matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Describe))) {
+                    continue;
+                }
+                let _ = match &lookup {
+                    Some(fields) => proto::write_msg(
+                        &mut conn,
+                        &Msg::Description {
+                            fields: fields.clone(),
+                        },
+                    ),
+                    None => conn.write_all(&later_critical_frame()),
+                };
+            }
+        });
+        Self {
+            _listening: listening,
+            dir,
+            socket,
+            owners,
+            lookups,
+        }
+    }
+
+    /// How many lookups have come.
+    fn lookups(&self) -> usize {
+        self.lookups.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The next owner's connection.
+    fn next_owner(&self) -> std::os::unix::net::UnixStream {
+        let mut patience = patience::Patience::new("an owner's connection to the later jar");
+        loop {
+            patience.tick(String::new);
+            if let Ok(conn) = self.owners.recv_timeout(Duration::from_millis(100)) {
+                return conn;
+            }
+        }
+    }
+
+    /// The next owner's connection from `client`: a client that ended first
+    /// fails the test, saying what it showed.
+    fn next_owner_of(&self, client: &Panicking) -> std::os::unix::net::UnixStream {
+        let shown = || String::from_utf8_lossy(&client.0.lock().unwrap()).into_owned();
+        let mut patience = patience::Patience::new("an owner's connection to the later jar");
+        loop {
+            if let Ok(conn) = self.owners.recv_timeout(Duration::from_millis(100)) {
+                return conn;
+            }
+            let now = shown();
+            assert!(
+                !now.contains("CLIENT-ENDED:"),
+                "the client ended without connecting to its jar: {now:?}"
+            );
+            patience.tick(|| format!("the client showed {now:?}"));
+        }
+    }
+
+    /// `spyc-jar attach` to this jar, saying how it ended.
+    fn attach(&self) -> Panicking {
+        let script = r#""$0" attach "$1" "$2"; echo "CLIENT-ENDED:$?""#;
+        attached_through(&self.socket, self.dir.path(), script, &[])
+    }
+}
+
+fn later_welcome() -> spyc_jar::proto::Msg {
+    spyc_jar::proto::Msg::Welcome {
+        version: 1,
+        child_pid: 4242,
+        head: 0,
+        base: 0,
+        rows: 24,
+        cols: 80,
+    }
+}
+
+/// The fake jar drops its client on `conn`, as a jar drops one gone silent:
+/// once the client has sent what it sends as it starts (its terminal, the
+/// replay it wants, its size), so the drop never meets those sends: one that
+/// does ends the client with an error before it asks why.
+fn drops(conn: std::os::unix::net::UnixStream) {
+    heard_from(&conn).until("the client's size", |m| {
+        matches!(m, spyc_jar::proto::Msg::Resize { .. })
+    });
+    let _ = conn.shutdown(std::net::Shutdown::Both);
+}
+
+/// Wait for the attach client to end; what its terminal showed.
+fn ended(client: Panicking) -> String {
+    let (seen, mut child, mut keys) = client;
+    wait_for(&seen, "CLIENT-ENDED:", &mut keys, None);
+    let _ = child.kill();
+    let bytes = seen.lock().unwrap().clone();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// #1796, the client rule: a client attaching again after its jar dropped it
+/// for silence, whose new connection meets a critical kind it doesn't know
+/// before its `welcome`, says which kind it met, and doesn't attach a third
+/// time.
+#[test]
+fn a_client_attaching_again_names_the_unknown_critical_kind_it_met() {
+    let jar = LaterJar::start(Some(vec![
+        ("pid".into(), "4242".into()),
+        ("owner_left".into(), "silent".into()),
+    ]));
+    let client = jar.attach();
+    let mut first = jar.next_owner_of(&client);
+    spyc_jar::proto::write_msg(&mut first, &later_welcome()).unwrap();
+    drops(first);
+    let mut again = jar.next_owner_of(&client);
+    again.write_all(&later_critical_frame()).unwrap();
+    let shown = ended(client);
+    assert!(
+        shown.contains(&format!("kind {LATER_KIND}")),
+        "the client didn't say which kind ended it: {shown}"
+    );
+    assert!(
+        jar.owners.try_recv().is_err(),
+        "the client attached again after a kind it doesn't know"
+    );
+}
+
+/// #1796, the client rule: a client whose connection closed, asking its jar
+/// why, and meeting a critical kind it doesn't know in the answer, says which
+/// kind it met, and asks no more.
+#[test]
+fn a_client_asking_why_names_the_unknown_critical_kind_it_met() {
+    let jar = LaterJar::start(None);
+    let client = jar.attach();
+    let mut owner = jar.next_owner_of(&client);
+    spyc_jar::proto::write_msg(&mut owner, &later_welcome()).unwrap();
+    drops(owner);
+    let shown = ended(client);
+    assert!(
+        shown.contains(&format!("kind {LATER_KIND}")),
+        "the client didn't say which kind ended it: {shown}"
+    );
+    assert_eq!(
+        jar.lookups(),
+        1,
+        "the client asked again after a kind it doesn't know"
+    );
+}
+
+/// How long a fake jar waits for a client that says nothing before it goes
+/// back to its accept: the fake's pace, never a verdict.
+const WAIT: Duration = Duration::from_secs(10);
+/// How long one look for a frame waits before the wait's bound is checked.
+const POLL: Duration = Duration::from_millis(200);
+
+/// One frame as a later side would build it.
+fn frame(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
+    let len = u32::try_from(payload.len() + 2).expect("a small frame");
+    let mut f = len.to_be_bytes().to_vec();
+    f.extend([kind, flags]);
+    f.extend(payload);
+    f
+}
+
+/// A later jar's `welcome`: an ancillary frame of a kind version 1 doesn't
+/// know before it and after it, and its payload grown at its end.
+fn grown_later_welcome(conn: &mut std::os::unix::net::UnixStream) {
+    let mut welcome = spyc_jar::proto::encode(&later_welcome());
+    welcome.extend(b"\x00\x03\x01later-field");
+    let len = u32::try_from(welcome.len() - 4).expect("a small frame");
+    welcome[..4].copy_from_slice(&len.to_be_bytes());
+    conn.write_all(&frame(LATER_KIND, 0, b"before the welcome"))
+        .expect("an ancillary frame");
+    conn.write_all(&welcome).expect("the welcome");
+    conn.write_all(&frame(LATER_KIND, 0, b"after the welcome"))
+        .expect("an ancillary frame");
+}
+
+/// What a raw connection's reader heard.
+enum Heard {
+    Frame(spyc_jar::proto::Msg),
+    /// An ancillary frame of a kind version 1 doesn't know, skipped.
+    Skipped,
+    Ended(String),
+}
+
+/// What a fake jar hears from its client, read on a thread of its own, so a
+/// wait never cuts a frame.
+struct Raw {
+    rx: std::sync::mpsc::Receiver<Heard>,
+    heard: Vec<String>,
+}
+
+impl Raw {
+    /// Read until `want` takes a frame; the connection's end fails the test.
+    fn until(&mut self, what: &str, want: impl Fn(&spyc_jar::proto::Msg) -> bool) {
+        let mut patience = patience::Patience::new(what);
+        loop {
+            patience.tick(|| format!("heard {:?}", self.heard));
+            match self.rx.recv_timeout(POLL) {
+                Ok(Heard::Frame(m)) => {
+                    self.heard
+                        .push(format!("{m:?}").chars().take(100).collect());
+                    if want(&m) {
+                        return;
+                    }
+                }
+                Ok(Heard::Skipped) => self.heard.push("(skipped)".into()),
+                Ok(Heard::Ended(e)) => panic!(
+                    "the connection ended waiting for {what}: {e}; heard {:?}",
+                    self.heard
+                ),
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// Whether the connection has ended, without waiting.
+    fn has_ended(&self) -> bool {
+        while let Ok(h) = self.rx.try_recv() {
+            if matches!(h, Heard::Ended(_)) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// What the fake jar hears from its client on `conn`.
+fn heard_from(conn: &std::os::unix::net::UnixStream) -> Raw {
+    let mut r = conn.try_clone().expect("clone");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        loop {
+            let heard = match spyc_jar::proto::read_msg(&mut r) {
+                Ok(Some(m)) => Heard::Frame(m),
+                Ok(None) => Heard::Skipped,
+                Err(e) => {
+                    let _ = tx.send(Heard::Ended(e.to_string()));
+                    return;
+                }
+            };
+            if tx.send(heard).is_err() {
+                return;
+            }
+        }
+    });
+    Raw {
+        rx,
+        heard: Vec::new(),
+    }
+}
+
+/// A critical kind the attach client doesn't know, from a later jar. Version
+/// 1 says only what a jar does with one; under the client rule the attach
+/// client closes its connection, so its lease goes as at any close, says
+/// which kind it met as it ends, and never keeps a connection it has stopped
+/// reading, which holds the jar's lease with nothing behind it. Nothing
+/// after the kind is shown, and it doesn't connect again on its own: no
+/// attach, and no lookup asking why (#1796).
+#[test]
+fn the_attach_client_meeting_an_unknown_critical_kind_closes_its_connection_and_names_it() {
+    use spyc_jar::proto::{self, Msg};
+    // A lookup asking why the connection went is answered, naming no reason.
+    let jar = LaterJar::start(Some(vec![("pid".into(), "4242".into())]));
+    let (seen, child, mut keys) = jar.attach();
+    let mut conn = jar.next_owner();
+    grown_later_welcome(&mut conn);
+    let mut heard = heard_from(&conn);
+    heard.until("the attach client's replay", |m| {
+        matches!(m, Msg::Replay { .. })
+    });
+    let before = b"before-line\r\n";
+    proto::write_msg(
+        &mut conn,
+        &Msg::Output {
+            offset: 0,
+            bytes: before.to_vec(),
+        },
+    )
+    .unwrap();
+    wait_for(&seen, "before-line", &mut keys, None);
+    conn.write_all(&later_critical_frame()).unwrap();
+    let _ = proto::write_msg(
+        &mut conn,
+        &Msg::Output {
+            offset: before.len() as u64,
+            bytes: b"after-line\r\n".to_vec(),
+        },
+    );
+    let shown = || String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+    let mut patience = patience::Patience::new("the attach client to let its connection go");
+    while !heard.has_ended() {
+        let now = shown();
+        assert!(
+            !now.contains("after-line"),
+            "the client carried on past the critical kind, its connection kept: {now:?}"
+        );
+        patience.tick(|| format!("it kept its connection; it showed {:?}", shown()));
+        std::thread::sleep(POLL);
+    }
+    let shown = ended((seen, child, keys));
+    assert!(
+        shown.contains(&format!("kind {LATER_KIND}")),
+        "the client didn't say which kind ended it: {shown}"
+    );
+    assert!(
+        !shown.contains("after-line"),
+        "the client carried on past the critical kind: {shown}"
+    );
+    assert!(
+        jar.owners.try_recv().is_err(),
+        "the client attached again after a kind it doesn't know"
+    );
+    assert_eq!(
+        jar.lookups(),
+        0,
+        "the client asked its jar why after a kind it doesn't know"
+    );
 }

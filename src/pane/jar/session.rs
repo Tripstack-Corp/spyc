@@ -589,6 +589,123 @@ const fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
 mod tests {
     use super::*;
 
+    /// A critical kind version 1 doesn't know, for the session jar link's test.
+    const LATER_KIND: u8 = 251;
+
+    /// What has [`the_session_jar_link_meets_a_later_kind_alone`] run its case.
+    const ALONE: &str = "SPYC_TEST_SESSION_LINK_MEETS_A_LATER_KIND";
+
+    /// #1801: spyc in its own session jar links to it as its program. A jar
+    /// that sends a critical kind version 1 doesn't know on that link ends it
+    /// visibly, under the client rule: spyc is woken, no terminal reads as
+    /// attached, and spyc's standard error names the kind.
+    #[test]
+    fn a_session_jar_link_meeting_an_unknown_critical_kind_ends_visibly() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "pane::jar::session::tests::the_session_jar_link_meets_a_later_kind_alone",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(said.contains("1 passed"), "the link's half: {said}");
+        assert!(
+            said.lines()
+                .any(|l| l.starts_with("spyc:") && l.contains(&format!("kind {LATER_KIND}"))),
+            "spyc's standard error doesn't name the kind its session jar sent: {said}"
+        );
+    }
+
+    /// The link's half of
+    /// [`a_session_jar_link_meeting_an_unknown_critical_kind_ends_visibly`],
+    /// in a process of its own, so its parent reads what it says on standard
+    /// error.
+    #[test]
+    #[ignore = "run in a process of its own: its parent reads its standard error"]
+    fn the_session_jar_link_meets_a_later_kind_alone() {
+        use spyc_jar::proto;
+        use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        if std::env::var_os(ALONE).is_none() {
+            return;
+        }
+        let state = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = dir.path().join("s");
+        std::fs::create_dir(&sessions).unwrap();
+        for private in [dir.path(), sessions.as_path()] {
+            std::fs::set_permissions(private, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let socket = sessions.join("LATER_OWN.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (send, to_send) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let Ok((mut conn, _)) = listener.accept() else {
+                return;
+            };
+            let Ok(Some(Msg::Hello { .. })) = proto::read_msg(&mut conn) else {
+                return;
+            };
+            let welcome = Msg::Welcome {
+                version: proto::VERSION,
+                child_pid: 0,
+                head: 0,
+                base: 0,
+                rows: 24,
+                cols: 80,
+            };
+            let _ = proto::write_msg(&mut conn, &welcome);
+            let Ok(Some(Msg::Describe)) = proto::read_msg(&mut conn) else {
+                return;
+            };
+            let fields = vec![("owner".to_string(), "connected".to_string())];
+            let _ = proto::write_msg(&mut conn, &Msg::Description { fields });
+            for bytes in to_send {
+                let _ = conn.write_all(&bytes);
+            }
+        });
+        let mut own = crate::state::with_state_root(state.path(), || link(&socket)).unwrap();
+        assert!(
+            own.attached(),
+            "premise: the jar said a terminal is attached"
+        );
+        let wakes = Arc::new(AtomicU64::new(0));
+        let woke = Arc::clone(&wakes);
+        own.watch(move || {
+            woke.fetch_add(1, Ordering::SeqCst);
+        });
+        send.send(vec![0, 0, 0, 2, LATER_KIND, proto::CRITICAL])
+            .unwrap();
+        // The watcher's thread holds `wake`, and `woke` with it, until it ends.
+        let mut patience = crate::patience::Patience::new("the session jar link's watcher to end");
+        while Arc::strong_count(&wakes) > 1 {
+            patience.tick(|| {
+                format!(
+                    "{} wake(s), attached() {}",
+                    wakes.load(Ordering::SeqCst),
+                    own.attached()
+                )
+            });
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (woken, attached) = (wakes.load(Ordering::SeqCst), own.attached());
+        assert!(
+            woken == 1 && !attached,
+            "the session jar link ended on kind {LATER_KIND} and spyc wasn't told: {woken} \
+             wake(s), attached() {attached}"
+        );
+        drop(send);
+    }
+
     #[test]
     fn a_socket_in_the_sessions_directory_is_spycs_own_jar() {
         let sessions = Path::new("/run/u/spyc/sessions");

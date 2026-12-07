@@ -687,6 +687,181 @@ mod tests {
         assert!(said.contains("GONE ended"), "{said}");
     }
 
+    /// A critical kind version 1 doesn't know, from a later session jar.
+    const LATER_KIND: u8 = 251;
+
+    /// A later session jar, `LATER`, in a private directory: it answers its
+    /// first lookups with `first`, one each, then sends [`LATER_KIND`] to each
+    /// lookup after, which it counts. It ends with its test.
+    struct LaterSession {
+        running: Running,
+        met: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        jar: Option<std::thread::JoinHandle<()>>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl LaterSession {
+        fn start(first: Vec<Vec<(String, String)>>) -> Self {
+            use spyc_jar::proto::{self, Msg};
+            use std::io::Write as _;
+            use std::os::unix::fs::PermissionsExt as _;
+            use std::sync::Arc;
+            use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = dir.path().join("s");
+            std::fs::create_dir(&sessions).unwrap();
+            for private in [dir.path(), sessions.as_path()] {
+                std::fs::set_permissions(private, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let socket = sessions.join("LATER.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let met = Arc::new(AtomicUsize::new(0));
+            let stop = Arc::new(AtomicBool::new(false));
+            let (counted, stopped) = (Arc::clone(&met), Arc::clone(&stop));
+            let jar = std::thread::spawn(move || {
+                let mut first = first.into_iter();
+                for conn in listener.incoming() {
+                    if stopped.load(SeqCst) {
+                        return;
+                    }
+                    let Ok(mut conn) = conn else { continue };
+                    let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
+                    let Ok(Some(Msg::Hello { .. })) = proto::read_msg(&mut conn) else {
+                        continue;
+                    };
+                    let welcome = Msg::Welcome {
+                        version: proto::VERSION,
+                        child_pid: 0,
+                        head: 0,
+                        base: 0,
+                        rows: 24,
+                        cols: 80,
+                    };
+                    if proto::write_msg(&mut conn, &welcome).is_err()
+                        || !matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Describe)))
+                    {
+                        continue;
+                    }
+                    if let Some(fields) = first.next() {
+                        let _ = proto::write_msg(&mut conn, &Msg::Description { fields });
+                        continue;
+                    }
+                    counted.fetch_add(1, SeqCst);
+                    let _ = conn.write_all(&[0, 0, 0, 2, LATER_KIND, proto::CRITICAL]);
+                    while let Ok(Some(_)) = proto::read_msg(&mut conn) {}
+                }
+            });
+            Self {
+                running: Running {
+                    name: "LATER".into(),
+                    address: "LATER".into(),
+                    socket,
+                    client: None,
+                },
+                met,
+                stop,
+                jar: Some(jar),
+                _dir: dir,
+            }
+        }
+
+        /// The lookups that met the kind.
+        fn met(&self) -> usize {
+            self.met.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Drop for LaterSession {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = std::os::unix::net::UnixStream::connect(&self.running.socket);
+            if let Some(jar) = self.jar.take() {
+                let _ = jar.join();
+            }
+        }
+    }
+
+    /// Whether `said`, a takeover's end, names the kind, and the jar met it
+    /// on at most one lookup after the first: the verdict, or why not.
+    fn stopped_naming_it(said: &anyhow::Result<()>, met: usize) -> Result<(), String> {
+        let said = match said {
+            Ok(()) => return Err(format!("the takeover went on ({met} lookups met the kind)")),
+            Err(e) => format!("{e:#}"),
+        };
+        if met == 0 {
+            return Err(format!("premise: no lookup met the kind: {said}"));
+        }
+        if !said.contains(&format!("kind {LATER_KIND}")) {
+            return Err(format!(
+                "the takeover doesn't name the kind it met: {said} ({met} lookups met it)"
+            ));
+        }
+        if met > 2 {
+            return Err(format!(
+                "the takeover looked the jar up again after meeting the kind: {met} lookups met \
+                 it; {said}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// #1790's rule at `spyc attach`'s takeover: a session jar that sends a
+    /// critical kind version 1 doesn't know to each lookup of who is attached
+    /// ends the takeover at the first, its error naming the kind, and isn't
+    /// looked up again on a timer.
+    #[test]
+    fn a_takeover_whose_lookups_meet_an_unknown_critical_kind_stops_naming_it() {
+        let later = LaterSession::start(Vec::new());
+        let said = take_over(&later.running);
+        stopped_naming_it(&said, later.met()).unwrap_or_else(|why| panic!("{why}"));
+    }
+
+    /// The same once the takeover has signalled the client attached: its
+    /// wait for the jar to let that client go ends at the first lookup that
+    /// meets the kind, naming it.
+    #[test]
+    fn a_takeovers_wait_for_the_client_to_go_stops_at_an_unknown_critical_kind() {
+        let mut client = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("a stand-in for the attached client");
+        let attached = vec![
+            ("owner".to_string(), "connected".to_string()),
+            ("owner_pid".to_string(), client.id().to_string()),
+        ];
+        // The takeover asks whether the session ended, then who is attached,
+        // twice, before it signals that client.
+        let later = LaterSession::start(vec![attached.clone(), attached.clone(), attached]);
+        let said = take_over(&later.running);
+        let met = later.met();
+        let _ = client.kill();
+        let _ = client.wait();
+        stopped_naming_it(&said, met).unwrap_or_else(|why| panic!("{why}"));
+    }
+
+    /// The same when the takeover's second look at who is attached, the one
+    /// that confirms the client it read, meets the kind: it stops there.
+    #[test]
+    fn a_takeovers_second_look_at_the_client_stops_at_an_unknown_critical_kind() {
+        let mut client = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("a stand-in for the attached client");
+        let attached = vec![
+            ("owner".to_string(), "connected".to_string()),
+            ("owner_pid".to_string(), client.id().to_string()),
+        ];
+        // The takeover asks whether the session ended, then who is attached;
+        // its second look at who is attached meets the kind.
+        let later = LaterSession::start(vec![attached.clone(), attached]);
+        let said = take_over(&later.running);
+        let met = later.met();
+        let _ = client.kill();
+        let _ = client.wait();
+        stopped_naming_it(&said, met).unwrap_or_else(|why| panic!("{why}"));
+    }
+
     /// A spyc's MCP socket at `<state>/mcp-<pid>.sock` that answers the one
     /// request it gets with `error`, and a notification with nothing.
     fn spyc_answering(state: &Path, pid: u32, error: serde_json::Value) {
