@@ -1132,6 +1132,62 @@ mod tests {
         });
     }
 
+    /// #1742: a jar takes its lock before it binds its socket, so for a moment
+    /// its lock is held with no socket at the name. That is this start's own
+    /// jar still starting, not another session's bound there: a start whose
+    /// jar is held at that moment (a debug build's `lock-taken` pause point)
+    /// until the start gives up on it is never refused as `NameTaken`, which
+    /// sends a `^d` to another name and leaves this one to the next spyc.
+    #[test]
+    fn a_start_whose_jar_holds_its_lock_before_binding_is_not_refused_as_taken() {
+        use crate::fork_lock::Fork as _;
+        let state = tempfile::tempdir().unwrap();
+        let dir = super::super::test_dir::TestDir::new("sl");
+        let fifo = dir.path().join("lock-taken");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        let held = dir.path().join("held-jar");
+        crate::fork_lock::write_program(
+            &held,
+            format!(
+                "#!/bin/sh\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+                dir.path().display(),
+                super::super::test_dir::built_jar().display()
+            ),
+        )
+        .unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let place = super::super::place::Place {
+                binary: held.clone(),
+                dirs: vec![
+                    dir.path().join("spyc"),
+                    dir.path().join("spyc").join("jars"),
+                ],
+                tokens: state.path().join("jar-tokens"),
+                // Nothing lets the jar go: the start gives up on it after this.
+                hold: Duration::from_secs(2),
+                repaint_hold: Duration::from_secs(1),
+            };
+            let started = start_in(
+                &place,
+                "CORIANDER_CLOVE",
+                vec!["/bin/sh".into()],
+                dir.path(),
+                (24, 80),
+            );
+            let err = started.expect_err("its jar never bound, so the start has none");
+            assert!(
+                err.downcast_ref::<NameTaken>().is_none(),
+                "its own jar, its lock held before its socket was bound, was read as another session's: {err:#}"
+            );
+        });
+    }
+
     /// A session jar started at an address takes none of the names a
     /// session before it there went by, wherever they were kept.
     #[test]
