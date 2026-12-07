@@ -30,7 +30,6 @@ fn plain_with(world: &World, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before
 /// `SPYC_PANIC_AT=tui.command` panics the UI thread as it runs the first `:`
 /// command.
 #[test]
-#[ignore = "red: #1875, a panic on spyc's UI thread has every jar end its program"]
 fn a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
     let _turn = Turn::take();
     let world = World::new();

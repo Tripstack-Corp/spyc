@@ -1896,7 +1896,8 @@ that.
 The pid a jar reports is its program's when the jar says so, and only the jar
 knows when that stops being true: after the exit is recorded the kernel may
 give it to anyone. So `PtyHost` sends every signal for a jarred program, the
-shutdown's `TERM` and `KILL`, a drop's `KILL`, `^z`'s `STOP` and `CONT`, and
+shutdown's `TERM` and `KILL`, a drop's `KILL` (none in a panic: below),
+`^z`'s `STOP` and `CONT`, and
 a task's and a `!` capture's (`:pause`, `:resume`, `^C`, `^\`, and the
 `CONT` that `:fg` and `:task-to-pane` give a paused task), as a frame to its
 jar, and never to the pid (finding 10, the 3.0 review's E3). Nothing in
@@ -1914,6 +1915,30 @@ gives the jar a bystander's pid to report, and
 `app::harness_tests::jar_signals` does the same for each task and capture
 key, beside a guard that lists the only places spyc signals a process by its
 number.
+
+## A panic is a crash, not a quit
+
+<!-- SPYC-TRAP: panic-severs-jars -->
+The owner's rule (#1875): a panic is a crash, not a quit, and it leaves the
+tabs' jars running. A jar's program outlives spyc, and a crash is when that
+matters most.
+spyc's release build unwinds on a panic rather than aborting (a pane parser's
+panic is caught and its parser rebuilt), so a panic on the UI thread drops the
+whole `App`, and with it every `PtyHost`. A host's drop asks its jar to kill
+the program, which a quit relies on for a task or a `!` capture it never
+shuts down; done as a panic unwinds, that would end every tab's program,
+where a `kill -9` of spyc leaves them all for `spyc -r`. So a jarred host dropped
+while its thread panics (`std::thread::panicking()`) ends its jar's
+connection as a crash would (`PtyHost::sever_jar`) and tells it nothing. That
+holds on a worker too: a tab's start that panics holding the jar it took back
+leaves the program for `^a R` to take back (`jar-never-twice`) or the next
+spyc to offer, rather than ending a program the user had. A host without a jar
+is still killed: its program can't outlive spyc's PTY. Setting `panic =
+"abort"` would leave the jars too, but loses the parser's recovery.
+`tests/handover_faults.rs`'s
+`a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running` panics the UI
+thread (`SPYC_PANIC_AT=tui.command`) and takes every program back with
+`spyc -r`; `a_quit_ends_every_tabs_program` is its control.
 
 ## A snapshot is stored at the jar's offset
 
