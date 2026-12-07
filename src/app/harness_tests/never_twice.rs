@@ -1294,6 +1294,95 @@ fn a_restart_whose_kill_went_never_says_its_program_still_runs() {
     });
 }
 
+/// A live tab whose program ignores the hangup, restarted: its kill sent,
+/// its jar killed holding it unacted on, and the restart landed, starting
+/// nothing. The program's pid, which outlived the jar, and the jar's socket.
+fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
+    let program = format!(
+        "sh -c 'trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null'",
+        dir.join("pid").display()
+    );
+    assert!(app.open_pane_tab_in(&program, dir));
+    land(app);
+    eventually("its program started", || !starts(dir).is_empty());
+    let first = starts(dir)[0];
+    let ends = Ends(vec![first]);
+    let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
+    let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+    app.restart_active_tab();
+    assert!(restart_asked(app), "premise: ^a R asks");
+    app.handle_key(key('y')).unwrap();
+    let holding = reached(&dir.join("signal-looked"));
+    let jar = rustix::process::Pid::from_raw(jar).unwrap();
+    rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
+    drop(holding);
+    eventually("the restart to start or refuse", || {
+        app.apply_pane_starts();
+        starts(dir).len() > 1
+            || screen(app)
+                .replace('\n', "")
+                .contains("nothing was started")
+    });
+    assert!(alive(first), "premise: the program outlived its jar");
+    assert_eq!(starts(dir), vec![first], "premise: nothing started");
+    std::mem::forget(ends);
+    (first, socket)
+}
+
+/// A tab whose restart's kill went, its jar dying holding it unacted on,
+/// while its program, which ignored the hangup, outlived the jar: the tab
+/// isn't labelled `[detached]`, as its jar has gone, and neither `^a R`
+/// again nor `:hooks on!`'s restart starts a second copy beside the
+/// program, whose end nothing saw: they refuse, naming what outlived the
+/// jar (#1792, D3 and D5).
+#[test]
+fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, _) = told_and_outlived(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let label = tabs(&mut app)
+            .active()
+            .exit_status()
+            .and_then(|s| s.signal().map(str::to_string));
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        let said = app.flash_text().unwrap_or_default().to_string();
+        let began = tabs(&mut app).active().starting();
+        if began {
+            eventually("the second restart to start or refuse", || {
+                app.apply_pane_starts();
+                app.drain_pane_output();
+                let tab = tabs(&mut app).active();
+                starts(dir.path()).len() > 1 || (!tab.starting() && tab.exit_status().is_some())
+            });
+        }
+        let _started = Ends(starts(dir.path()));
+        let idx = tabs(&mut app).active_index();
+        let mut wrong = Vec::new();
+        if starts(dir.path()) != vec![first] || began {
+            wrong.push(format!(
+                "^a R started a second copy beside the program: {said}"
+            ));
+        } else if !said.contains("outlived") {
+            wrong.push(format!(
+                "^a R refused without naming what outlived the jar: {said}"
+            ));
+        }
+        if !app.refuses_restart_beside_its_jar(idx) {
+            wrong.push(":hooks on!'s restart goes ahead beside the program".to_string());
+        }
+        if label.as_deref() == Some("detached") {
+            wrong.push("a tab whose jar has gone is labelled [detached]".to_string());
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("; "));
+    });
+}
+
 /// A restart whose jar goes once its kill is sent, before the program's
 /// exit came over the tab's connection, starts nothing, and the tab says the
 /// program was told to end and its end wasn't seen, never that it still
