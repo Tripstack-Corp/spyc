@@ -19,6 +19,9 @@ use spyc_jar::proto::{Msg, Role};
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/saved_sessions.rs"]
+mod saved_sessions;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
@@ -867,7 +870,7 @@ fn spyc_attach_says_what_runs_when_no_session_matches() {
     };
     let said = attach(&["attach"]);
     assert!(
-        said.contains("no session runs in a jar of its own"),
+        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
         "{said}"
     );
 
@@ -876,6 +879,169 @@ fn spyc_attach_says_what_runs_when_no_session_matches() {
     assert!(
         said.contains("no session named SAGE") && said.contains(NAME),
         "{said}"
+    );
+}
+
+/// What the jar at `socket` says of itself, for `key`.
+fn described(socket: &Path, key: &str) -> Option<String> {
+    spyc_jar::client::describe(socket)
+        .ok()?
+        .into_iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+}
+
+/// A tab's jar, ended with its program however the test ended: a pane's jar
+/// waits for an owner for ever, holding a PTY.
+struct EndTabJar(PathBuf);
+
+impl EndTabJar {
+    fn end(&self) {
+        let pid = |key| described(&self.0, key).and_then(|p| p.parse().ok());
+        if let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+        }
+        if let Some(jar) = pid("pid").and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+impl Drop for EndTabJar {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// #1846: a spyc that wasn't in a jar of its own, gone while its tab's
+/// program runs on in the tab's jar (its terminal quit), is brought back by
+/// `spyc -r`, not `spyc attach`: a bare `spyc attach` says so. While that
+/// spyc is only stopped, without the jar's token, while another spyc owns
+/// the jar, once the program has ended (its jar lingering with the exit), and
+/// once the jar has ended too, it says only that no session runs.
+#[test]
+fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
+    let dirs = Dirs::new();
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        "[pane]\njars = true\ntabs = [\"sh -c 'printf ready-mark; exec cat'\"]\n",
+    )
+    .unwrap();
+    let mut plain = Attached::start(&dirs, &[]);
+    let mut socket = None;
+    eventually("the session records the tab's jar", || {
+        socket = saved_sessions::saved_jar_socket(&dirs.state);
+        socket.is_some()
+    });
+    let tab = EndTabJar(socket.expect("the wait saw it"));
+    eventually("the tab's program runs in its jar", || {
+        described(&tab.0, "program_pid").is_some()
+    });
+    let attach = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
+            .arg("attach")
+            .env_clear()
+            .envs(dirs.env())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    // While its spyc runs, the session is that spyc's: `spyc -r` would only
+    // copy it.
+    let said = attach();
+    assert!(
+        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        "it named `spyc -r` for a session whose spyc runs: {said}"
+    );
+    let spyc = plain
+        .child
+        .process_id()
+        .and_then(|pid| rustix::process::Pid::from_raw(pid.try_into().unwrap()))
+        .expect("the plain spyc's pid");
+    // Stopped past its jar's deadline, the spyc no longer owns the jar, but
+    // it still runs: the session is still that spyc's.
+    rustix::process::kill_process(spyc, rustix::process::Signal::STOP).unwrap();
+    eventually("the stopped spyc's jar has no owner", || {
+        described(&tab.0, "owner").is_some_and(|o| o != "connected")
+    });
+    let said = attach();
+    rustix::process::kill_process(spyc, rustix::process::Signal::CONT).unwrap();
+    assert!(
+        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        "it named `spyc -r` for a session whose spyc is stopped, not gone: {said}"
+    );
+    rustix::process::kill_process(spyc, rustix::process::Signal::KILL).unwrap();
+    plain.exit();
+    assert!(
+        described(&tab.0, "program_pid").is_some(),
+        "premise: the tab's program outlived its spyc"
+    );
+    eventually("the jar's owner has gone", || {
+        described(&tab.0, "owner").is_some_and(|o| o != "connected")
+    });
+    let said = attach();
+    assert!(
+        said.contains("no session runs in a jar of its own") && said.contains("spyc -r"),
+        "it didn't say `spyc -r` brings the session back: {said}"
+    );
+
+    // Without the jar's token kept here, `spyc -r` couldn't take it back.
+    let token = dirs
+        .state
+        .join("spyc/jar-tokens")
+        .join(tab.0.file_stem().unwrap());
+    let aside = token.with_extension("aside");
+    std::fs::rename(&token, &aside).unwrap();
+    let said = attach();
+    std::fs::rename(&aside, &token).unwrap();
+    assert!(
+        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        "it named `spyc -r` for a jar whose token isn't kept: {said}"
+    );
+
+    // Another spyc owns the jar (taken back from the jars no spyc owns):
+    // `spyc -r` would leave the tab detached.
+    let (owner, _) = connect_jar(&tab.0, Role::Owner, &std::fs::read(&token).unwrap());
+    eventually("the jar has an owner", || {
+        described(&tab.0, "owner").as_deref() == Some("connected")
+    });
+    let said = attach();
+    drop(owner);
+    assert!(
+        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        "it named `spyc -r` for a jar another spyc owns: {said}"
+    );
+    eventually("the jar's owner has gone", || {
+        described(&tab.0, "owner").is_some_and(|o| o != "connected")
+    });
+
+    // Its program ended, the jar lingers with the exit: nothing runs.
+    let program: i32 = described(&tab.0, "program_pid").unwrap().parse().unwrap();
+    rustix::process::kill_process_group(
+        rustix::process::Pid::from_raw(program).unwrap(),
+        rustix::process::Signal::KILL,
+    )
+    .unwrap();
+    eventually("the jar has its program's exit", || {
+        described(&tab.0, "exit").is_some()
+    });
+    let said = attach();
+    assert!(
+        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        "it said programs still run once the program had ended: {said}"
+    );
+
+    tab.end();
+    eventually("the tab's jar has ended", || {
+        !spyc_jar::client::answers_now(&tab.0)
+            && spyc_jar::lock::state(&tab.0) != spyc_jar::lock::LockState::Held
+    });
+    let said = attach();
+    assert!(
+        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        "it named `spyc -r` with nothing left to bring back: {said}"
     );
 }
 

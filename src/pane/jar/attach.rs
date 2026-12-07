@@ -1,7 +1,9 @@
 //! `spyc attach [NAME]` (S4): attach this terminal to a session's own jar
 //! (`super::session`), found in the sessions directory by the name the
 //! session goes by or by its address, the name it started as. With no name it
-//! takes the one session running, or asks which of several. A session attached elsewhere is taken over: its client, the
+//! takes the one session running, or asks which of several; with none, it
+//! names `spyc -r` when a saved session's programs still run in their jars
+//! (`or_restore`). A session attached elsewhere is taken over: its client, the
 //! `owner_pid` its jar describes, is sent SIGTERM, and a `spyc attach`
 //! restores its terminal on the way out, as spyc does when killed. A jar
 //! accepts only its user's processes, so that pid is the user's own. The jar
@@ -69,7 +71,11 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         );
     }
     let running = running_in(&this_users_sessions())?;
-    let chosen = match choose(&running, name).map_err(anyhow::Error::msg)? {
+    let chosen = match choose(&running, name).map_err(|why| {
+        anyhow::Error::msg(or_restore(why, &running, || {
+            restorable(&crate::state::sessions::load_manifests())
+        }))
+    })? {
         Some(one) => one.clone(),
         None => ask(
             &running,
@@ -464,6 +470,83 @@ pub fn choose<'a>(
     }
 }
 
+/// `why` no session was chosen and, when none runs in a jar of its own,
+/// the saved sessions `spyc -r` brings back with their programs still
+/// running (#1846), as `restorable` names them: a spyc that wasn't in a jar
+/// of its own, gone with its terminal, left its tabs' jars running.
+fn or_restore(
+    why: String,
+    running: &[Running],
+    restorable: impl FnOnce() -> Vec<String>,
+) -> String {
+    if !running.is_empty() {
+        return why;
+    }
+    match restore_hint(&restorable()) {
+        Some(hint) => format!("{why}; {hint}"),
+        None => why,
+    }
+}
+
+/// The names of the saved sessions in `manifests` that no spyc runs while a
+/// tab's or task's jar, its token kept here, says its program still runs and
+/// no spyc owns it: a jar lingers a while with its program's exit, one that
+/// doesn't answer says nothing, and one another spyc took back stays with it
+/// (`spyc -r` leaves its tab detached), so none of them counts.
+fn restorable(manifests: &[crate::state::sessions::Manifest]) -> Vec<String> {
+    let mut names: Vec<String> = manifests
+        .iter()
+        .filter(|m| !m.running())
+        .filter(|m| {
+            let tabs = m
+                .projects
+                .iter()
+                .flat_map(|p| &p.tabs)
+                .filter_map(|t| t.jar_socket.as_deref());
+            let tasks = m.tasks.iter().map(|t| t.jar_socket.as_path());
+            tabs.chain(tasks)
+                .any(|socket| super::token_known(None, socket) && runs_unowned(socket))
+        })
+        .map(|m| m.name.clone())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Whether the jar at `socket` says its program runs with no spyc owning it:
+/// it answers, holds no exit, and has no owner connected.
+fn runs_unowned(socket: &Path) -> bool {
+    super::place::describe(socket).is_ok_and(|fields| {
+        !fields
+            .iter()
+            .any(|(k, v)| k == "exit" || (k == "owner" && v == "connected"))
+    })
+}
+
+/// What `spyc attach` adds for the saved sessions `names` (one unnamed is
+/// empty): nothing when there are none.
+fn restore_hint(names: &[String]) -> Option<String> {
+    let named: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !n.is_empty())
+        .collect();
+    let hint = match (names.len(), named.as_slice()) {
+        (0, _) => return None,
+        (1, [one]) => {
+            format!("the saved session {one} still has programs running: `spyc -r` brings it back")
+        }
+        (1, _) => "a saved session still has programs running: `spyc -r` brings it back".into(),
+        (_, []) => "saved sessions still have programs running: `spyc -r` brings one back".into(),
+        (_, named) => format!(
+            "the saved sessions {} still have programs running: `spyc -r` brings one back",
+            named.join(", ")
+        ),
+    };
+    Some(hint)
+}
+
 /// List `running` on `output`, ask `question`, and read which one from
 /// `input`: its number or its name.
 pub fn ask<'a>(
@@ -811,6 +894,41 @@ mod tests {
         let two = [session("ANISE", None), session("CLOVE", None)];
         assert_eq!(choose(&two, None), Ok(None));
         assert!(choose(&[], None).is_err());
+    }
+
+    /// #1846: `spyc -r` is named only for a saved session it brings back,
+    /// by its name when it has one.
+    #[test]
+    fn the_restore_hint_names_spyc_r_only_for_a_session_to_bring_back() {
+        let names = |n: &[&str]| n.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert_eq!(restore_hint(&[]), None);
+        let one = restore_hint(&names(&["ANISE"])).unwrap();
+        assert!(one.contains("ANISE") && one.contains("`spyc -r`"), "{one}");
+        let unnamed = restore_hint(&names(&[""])).unwrap();
+        assert!(unnamed.contains("`spyc -r`"), "{unnamed}");
+        let two = restore_hint(&names(&["ANISE", "", "CLOVE"])).unwrap();
+        assert!(
+            two.contains("ANISE, CLOVE") && two.contains("`spyc -r` brings one back"),
+            "{two}"
+        );
+    }
+
+    /// The hint follows only when no session runs in a jar of its own: a
+    /// name none of the running sessions answers to keeps its own message.
+    #[test]
+    fn the_restore_hint_follows_only_an_empty_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let saved = || vec!["CLOVE".to_string()];
+            let running = [session("ANISE", None)];
+            assert_eq!(or_restore("why".into(), &running, saved), "why");
+            let none = or_restore("why".into(), &[], saved);
+            assert!(
+                none.starts_with("why; ") && none.contains("CLOVE"),
+                "{none}"
+            );
+            assert_eq!(or_restore("why".into(), &[], Vec::new), "why");
+        });
     }
 
     #[test]

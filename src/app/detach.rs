@@ -130,18 +130,34 @@ impl App {
             self.runtime.detach_pending = true;
             return;
         }
-        if let Some(what) = self.unjarred() {
-            self.state.flash_error(format!(
-                "can't detach: {what} runs outside a jar and would end with spyc"
-            ));
-            return;
-        }
-        if self.state.session_name.is_none() {
-            self.state
-                .flash_error("can't detach: the session has no name");
+        if let Some(why) = self.handover_refusal() {
+            self.state.flash_error(why);
             return;
         }
         self.runtime.handover_asked = true;
+    }
+
+    /// Why `^d` in a plain spyc would be refused, when it would.
+    fn handover_refusal(&self) -> Option<String> {
+        if let Some(what) = self.unjarred() {
+            return Some(format!(
+                "can't detach: {what} runs outside a jar and would end with spyc"
+            ));
+        }
+        self.state
+            .session_name
+            .is_none()
+            .then(|| "can't detach: the session has no name".to_string())
+    }
+
+    /// Whether `^d` would detach and keep everything running: what a quit
+    /// warning may promise (#1846). In spyc's own jar it only frees the
+    /// terminal. A plain spyc's handover keeps every program, but drops
+    /// unwritten archive changes: `release_jars` cleans every mount's
+    /// staging, and a saved session carries no mount.
+    pub(super) fn detach_keeps_everything(&self) -> bool {
+        self.runtime.own_jar.is_some()
+            || (self.handover_refusal().is_none() && self.dirty_mounts().is_empty())
     }
 
     /// `^d`'s handover in a plain spyc, in the loop: save the session as no
@@ -761,6 +777,58 @@ fn refused_detach(e: &anyhow::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `Q` and `:q` warn of, each asked afresh: `Q`'s flash and
+    /// `:q`'s prompt.
+    fn quit_warnings(app: &mut App) -> (String, String) {
+        app.state.quit_pending = None;
+        app.request_quit();
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        app.quit_command();
+        let prompt = match &app.state.mode {
+            crate::app::Mode::Prompting(p) => p.prefix.clone(),
+            crate::app::Mode::Normal => String::new(),
+        };
+        app.state.mode = crate::app::Mode::Normal;
+        (flash, prompt)
+    }
+
+    /// #1846: a quit warning for a process quitting would end names `^d`,
+    /// which keeps it running, in `Q`'s flash and `:q`'s prompt; while a
+    /// tab outside a jar would end with `^d` too, it doesn't.
+    #[test]
+    fn a_quit_warning_names_ctrl_d_only_where_it_keeps_everything_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let mut app = App::test_app(dir.clone());
+            app.state.session_name = Some("ANISE".into());
+            assert!(app.open_pane_tab_in("sh", &dir));
+            let (flash, prompt) = quit_warnings(&mut app);
+            assert!(
+                flash.contains("press again") && !flash.contains("^d"),
+                "{flash}"
+            );
+            assert!(
+                prompt.contains("quit anyway") && !prompt.contains("^d"),
+                "{prompt}"
+            );
+            // In a jar of its own, `^d` frees the terminal and spyc runs on.
+            app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+                "ANISE",
+                dir.join("ANISE.sock"),
+            ));
+            let (flash, prompt) = quit_warnings(&mut app);
+            assert!(
+                flash.contains("^d detaches") && flash.contains("press again"),
+                "{flash}"
+            );
+            assert!(
+                prompt.contains("^d detaches") && prompt.contains("quit anyway"),
+                "{prompt}"
+            );
+        });
+    }
 
     #[test]
     fn a_new_file_at_the_path_is_an_install_and_the_same_one_isnt() {
