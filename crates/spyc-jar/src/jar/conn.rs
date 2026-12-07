@@ -3,7 +3,6 @@
 //! its cursor.
 
 use std::io::Write;
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::thread;
@@ -229,9 +228,8 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
         // About to decide on the ack by the lease.
         crate::pause::at("ack-decides");
         // One look under the state's lock (#1602): the owner acks, and so
-        // does the connection the exit was sent to once its lease has gone,
-        // which its writer can let go on a failed write to a client that
-        // acked and closed; never once another owner has taken the lease.
+        // does the connection the exit was sent to once its lease has gone;
+        // never once another owner has taken the lease.
         let mut st = shared.lock();
         if st.owner == Some(id) || (st.owner.is_none() && st.exit_sent_to == Some(id)) {
             st.exit_acked = true;
@@ -421,7 +419,10 @@ pub(super) fn release(shared: &Shared, id: u64) {
         crate::pause::at_once_ready("owner-leaving");
     }
     let mut st = shared.lock();
-    shared.conns().remove(&id);
+    let gone = shared.conns().remove(&id);
+    if let Some(conn) = gone {
+        conn.released.store(true, Ordering::SeqCst);
+    }
     let was_owner = st.owner == Some(id);
     if was_owner {
         st.owner = None;
@@ -463,8 +464,10 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
                 bytes.extend(proto::encode(f));
             }
         }
-        let sent = send_all(shared, conn, &bytes);
-        if sent && let Some((frames, next)) = batch {
+        let wrote = send_all(shared, conn, &bytes);
+        if wrote == Wrote::All
+            && let Some((frames, next)) = batch
+        {
             if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
                 // Written, not yet recorded as sent.
                 crate::pause::at("exit-written");
@@ -482,44 +485,52 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
                 *c = Some(next);
             }
         }
-        // SPYC-TRAP(owner-shut-has-let-go): an owner that shuts its side has
-        // let go. A write that lands is no proof the owner is there: a copy
-        // of its socket living on elsewhere takes it (#1602).
-        if !sent || (conn.role == Role::Owner && shut_its_side(&conn.sock)) {
-            release(shared, id);
-            conn.close();
-            return;
+        match wrote {
+            Wrote::All => {}
+            // SPYC-TRAP(owner-read-to-its-end): a client that takes nothing
+            // more stops its writer, and only that: every whole frame it sent
+            // before its end is still its own, for its reader to act on, which
+            // ends the connection, and an owner's lease, at the end of them.
+            Wrote::Gone => {
+                // The writer has stopped.
+                crate::pause::at("writer-stops");
+                return;
+            }
+            Wrote::Stalled => {
+                release(shared, id);
+                conn.close();
+                return;
+            }
         }
     }
 }
 
-/// Whether the client at the other end of `sock` has shut its side: it
-/// sends nothing more, whatever of what it sent is still to be read. No
-/// clock: the socket's state, looked at once. Linux says it as `POLLRDHUP`,
-/// macOS as `POLLHUP`; either is the client's end, and an error on the
-/// socket is too.
-fn shut_its_side(sock: &UnixStream) -> bool {
-    #[cfg(target_os = "linux")]
-    let gone = rustix::event::PollFlags::RDHUP;
-    #[cfg(not(target_os = "linux"))]
-    let gone = rustix::event::PollFlags::HUP;
-    super::ready(sock, gone, Duration::ZERO)
+/// What became of a write.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wrote {
+    /// Every byte went.
+    All,
+    /// The client takes nothing more: it has closed or shut its reading side,
+    /// or the connection was ended here.
+    Gone,
+    /// A client other than the owner took nothing for the jar's deadline.
+    Stalled,
 }
 
-/// Write `bytes` whole, or say the connection is over. A reader that takes
-/// nothing for the jar's deadline is closed. The owner is only ever waited
-/// for: its lease ends when its connection drops or it falls silent past the
-/// deadline (R21), which its reader enforces, never because it is slow to
-/// read, and the window bounds what waits for it meanwhile.
-fn send_all(shared: &Shared, conn: &Conn, bytes: &[u8]) -> bool {
+/// Write `bytes` whole, or say why not. A client other than the owner that
+/// takes nothing for the jar's deadline has stalled. The owner is only ever
+/// waited for: its lease ends at the end of what it sent or when it falls
+/// silent past the deadline (R21), which its reader enforces, never because
+/// it is slow to read, and the window bounds what waits for it meanwhile.
+fn send_all(shared: &Shared, conn: &Conn, bytes: &[u8]) -> Wrote {
     let mut sent = 0;
     let mut progress = Instant::now();
     while sent < bytes.len() {
         if conn.closed.load(Ordering::SeqCst) {
-            return false;
+            return Wrote::Gone;
         }
         match (&*conn.sock).write(&bytes[sent..]) {
-            Ok(0) => return false,
+            Ok(0) => return Wrote::Gone,
             Ok(n) => {
                 sent += n;
                 progress = Instant::now();
@@ -533,13 +544,13 @@ fn send_all(shared: &Shared, conn: &Conn, bytes: &[u8]) -> bool {
                 ) =>
             {
                 if conn.role != Role::Owner && progress.elapsed() >= shared.cfg.deadline {
-                    return false;
+                    return Wrote::Stalled;
                 }
             }
-            Err(_) => return false,
+            Err(_) => return Wrote::Gone,
         }
     }
-    true
+    Wrote::All
 }
 
 /// Frames for the connection's next write, and where its cursor stands after

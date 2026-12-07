@@ -21,13 +21,14 @@ pub struct Outbox {
     bytes: usize,
 }
 
-/// The most a connection's outbox holds when a frame is added: a client that
-/// has left this much unread loses its connection.
+/// The most a connection's outbox holds when a frame is added: past it the
+/// jar stops writing to the client, which has left this much unread.
 const OUTBOX_CAP: usize = proto::MAX_FRAME;
 
 impl Conn {
     /// Send `msg` on this connection. A client that has let its outbox fill
-    /// is closed, and a lookup that won't take its answer too.
+    /// is written no more (`Conn::close`), and a lookup that won't take its
+    /// answer is closed.
     pub(crate) fn send(&self, shared: &Shared, msg: &Msg) {
         // SPYC-TRAP(jar-one-writer): only the writer writes a connection's
         // socket; a thread that writes it under a lock wedges the jar.
@@ -49,9 +50,16 @@ impl Conn {
     /// Add `msg` to this connection's outbox without waking its writer, for
     /// a caller that holds the state's lock and wakes the writers
     /// (`Shared::wake_held`). Never a lookup's, which has no
-    /// writer. False when the outbox was full and the connection is closed.
+    /// writer. False when nothing was queued: the outbox was full and the
+    /// connection is closed, or its writer has stopped.
     pub(crate) fn queue(&self, msg: &Msg) -> bool {
         debug_assert_ne!(self.role, Role::Lookup, "a lookup has no outbox");
+        // A client its writer found gone takes nothing more: what would go
+        // to it is dropped, and its connection is left for its reader to end
+        // at the end of what the client sent, never closed ahead of that.
+        if self.writer_done.load(Ordering::SeqCst) {
+            return false;
+        }
         let frame = proto::encode(msg);
         let mut out = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
         if out.bytes > OUTBOX_CAP {
@@ -80,10 +88,84 @@ impl Conn {
         out.frames.drain(..).flatten().collect()
     }
 
-    /// End the connection: its reader and writer see the socket shut, and
-    /// any write blocked on it returns.
+    /// End the jar's writing to the connection: its writer stops, any write
+    /// blocked on it returns, what waits in its outbox is dropped, and the
+    /// client sees the end of what the jar sends. A connection holding the
+    /// lease is read on: only its reader ends it, at the end of what the
+    /// owner sent (R21). Any other is shut both ways, so its reader ends too.
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let _ = self.sock.shutdown(std::net::Shutdown::Both);
+        let mut out = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        out.frames.clear();
+        out.bytes = 0;
+        drop(out);
+        // SPYC-TRAP(owner-read-to-its-end): the jar never shuts the reading
+        // half of an owner's connection; on macOS that discards what the
+        // owner sent and the jar hasn't read.
+        let how = if self.role == Role::Owner && !self.released.load(Ordering::SeqCst) {
+            std::net::Shutdown::Write
+        } else {
+            std::net::Shutdown::Both
+        };
+        let _ = self.sock.shutdown(how);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    use crate::proto::{self, Msg};
+
+    /// The jar's reader reads every whole frame a client sent before it
+    /// closed with the jar's bytes unread on its side. Linux ends such a read
+    /// with a reset after the frames rather than an end of file; either ends
+    /// what the client sent, after its frames.
+    #[test]
+    fn a_client_that_closes_with_bytes_unread_is_read_to_its_last_frame() {
+        let (mut jar, mut client) = UnixStream::pair().expect("a pair");
+        proto::write_msg(&mut client, &Msg::Ping { n: 7 }).expect("a frame");
+        jar.write_all(b"unread")
+            .expect("bytes the client leaves unread");
+        drop(client);
+        let first = proto::read_msg(&mut jar);
+        assert!(
+            matches!(first, Ok(Some(Msg::Ping { n: 7 }))),
+            "the client's frame, read: {first:?}"
+        );
+        let end = proto::read_msg(&mut jar);
+        assert!(
+            matches!(
+                &end,
+                Err(proto::ReadError::Io(e)) if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset
+                )
+            ),
+            "what the client sent ends after its frame: {end:?}"
+        );
+    }
+
+    /// A probe of the platform, for `Conn::close`: whether a socket shut
+    /// both ways (`shutdown(Both)`) still reads what its peer sent before.
+    /// Linux keeps it; a BSD's shutdown of the reading side flushes it, which
+    /// would drop frames a client sent ahead of a close.
+    #[test]
+    #[ignore = "a probe of the platform: run it with --ignored --nocapture"]
+    fn a_socket_shut_both_ways_still_reads_what_came_before() {
+        let (mut jar, mut client) = UnixStream::pair().expect("a pair");
+        client.write_all(b"sent first").expect("write");
+        jar.shutdown(std::net::Shutdown::Both).expect("shutdown");
+        let mut got = Vec::new();
+        let read = jar.read_to_end(&mut got);
+        println!(
+            "after shutdown(Both): {read:?}, {:?}",
+            String::from_utf8_lossy(&got)
+        );
+        assert_eq!(
+            got, b"sent first",
+            "shutdown(Both) dropped unread bytes: {read:?}"
+        );
     }
 }

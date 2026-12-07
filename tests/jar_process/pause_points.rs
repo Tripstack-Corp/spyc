@@ -26,6 +26,28 @@ impl Pause {
         }
     }
 
+    /// [`Pause::new`] for `now`, with `later` named too: the jar passes each
+    /// of those freely until the test makes its FIFO ([`Pause::make`]). For
+    /// a point the jar stops at each time its FIFO is there
+    /// (`pause::at_once_ready`).
+    pub fn with_later(now: &[&str], later: &[&str]) -> Self {
+        let made = Self::new(now);
+        let names: Vec<&str> = now.iter().chain(later).copied().collect();
+        Self {
+            names: PathBuf::from(names.join(",")),
+            ..made
+        }
+    }
+
+    /// Make the FIFO for `name`, one of [`Pause::with_later`]'s `later`.
+    pub fn make(&self, name: &str) {
+        let made = Command::new("mkfifo")
+            .arg(self.dir.path().join(name))
+            .status()
+            .expect("mkfifo");
+        assert!(made.success(), "mkfifo {name}");
+    }
+
     /// What the jar's environment needs to pause.
     pub fn env(&self) -> [(&str, &std::path::Path); 2] {
         [
@@ -63,6 +85,19 @@ impl Pause {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
         });
         super::received(&rx, &format!("the jar's pause at {name}")).expect("open the pause's FIFO")
+    }
+
+    /// Whether the jar is at `name` now, without waiting: if so, the end
+    /// [`Pause::reached`] returns, which holds it there until dropped.
+    pub fn at_now(&self, name: &str) -> Option<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let nonblocking =
+            i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).expect("an open flag fits");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(nonblocking)
+            .open(self.dir.path().join(name))
+            .ok()
     }
 
     /// [`Pause::reached`], waiting up to `wait`: for a point the jar reaches
