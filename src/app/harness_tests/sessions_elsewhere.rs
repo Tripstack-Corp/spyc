@@ -84,3 +84,25 @@ fn a_session_saved_elsewhere_is_restored_only_on_a_choice() {
         assert!(restored(&app), "choosing a copy didn't restore it");
     });
 }
+
+/// A session jar's own restore has no one to ask: it refuses a session
+/// saved elsewhere, and says where it ran.
+#[test]
+fn a_session_jars_own_restore_refuses_a_session_saved_elsewhere() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        elsewhere::save(1, "ELSEWHERE_TEST", crate_root());
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+            "ELSEWHERE_TEST",
+            tmp.path().join("ELSEWHERE_TEST.sock"),
+        ));
+        let _ = app.restore_own_session_here();
+        assert!(!restored(&app), "restored with no one there to say yes");
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            said.contains(elsewhere::HOST),
+            "the refusal doesn't say where it ran: {said:?}"
+        );
+    });
+}
