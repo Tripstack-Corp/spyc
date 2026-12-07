@@ -27,8 +27,13 @@ fn ended_pid() -> u32 {
 /// on another process table saved it while it ran, in the test's state root;
 /// the file's path. Written as JSON, whatever fields this build reads.
 pub fn save(id: u64, name: &str, dir: &Path) -> PathBuf {
+    save_with(id, name, dir, Vec::new())
+}
+
+/// [`save`], its project holding `tabs`.
+pub fn save_with(id: u64, name: &str, dir: &Path, tabs: Vec<super::SavedTab>) -> PathBuf {
     let mut manifest =
-        super::Manifest::one_project(id, crate::sysinfo::epoch_secs(), name, dir, Vec::new());
+        super::Manifest::one_project(id, crate::sysinfo::epoch_secs(), name, dir, tabs);
     manifest.projects[0].pane_height_pct = PANE_PCT;
     let mut json = serde_json::to_value(&manifest).expect("a manifest is JSON");
     let fields = json.as_object_mut().expect("a manifest is an object");
@@ -48,6 +53,44 @@ pub fn save(id: u64, name: &str, dir: &Path) -> PathBuf {
         serde_json::to_vec_pretty(&json).expect("a manifest is JSON"),
     )
     .expect("save the session");
+    path
+}
+
+/// A tab of the other spyc's running `command` in `dir`, its id `pane_id`
+/// and its jar at `socket`, as that spyc saves it.
+pub fn tab(command: &str, dir: &Path, pane_id: &str, socket: &Path) -> super::SavedTab {
+    super::SavedTab {
+        command: command.into(),
+        label: command.into(),
+        cwd: dir.to_path_buf(),
+        agent_kind: super::AgentKind::Other,
+        agent_session_id: None,
+        agent_session_name: None,
+        codex_home: None,
+        codex_home_unresolved: false,
+        claude_home: None,
+        claim_owner: String::new(),
+        pane_id: pane_id.into(),
+        agent_hint: None,
+        unopened: false,
+        jar_socket: Some(socket.to_path_buf()),
+        live: None,
+        jar_process: None,
+        jar_program: None,
+    }
+}
+
+/// Keep `token` for the jar at `socket` in the tokens directory `dir`, as the
+/// spyc on the other process table keeps its own; the token's path.
+pub fn token(dir: &Path, socket: &Path, token: &[u8]) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).expect("make the tokens directory");
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        .expect("close the tokens directory");
+    let path = dir.join(socket.file_stem().expect("a socket has a name"));
+    std::fs::write(&path, token).expect("write the token");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .expect("close the token");
     path
 }
 

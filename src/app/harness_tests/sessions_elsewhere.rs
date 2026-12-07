@@ -147,3 +147,47 @@ fn a_restore_of_a_session_saved_elsewhere_is_this_spycs_own_copy() {
         );
     });
 }
+
+/// A restore of a session saved elsewhere starts its tabs as this spyc's
+/// own: the jar token the other spyc keeps for a tab, by the tab's id, stays
+/// as it wrote it.
+#[test]
+fn a_restore_of_a_session_saved_elsewhere_leaves_its_tabs_jar_token() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            std::time::Duration::from_secs(5),
+        );
+        let place = app.runtime.jar_place.clone().expect("jars are on");
+        let id = "0190f000-1848-7000-8000-000000001848";
+        let socket = place.socket(id);
+        elsewhere::save_with(
+            1,
+            "ELSEWHERE_TEST",
+            crate_root(),
+            vec![elsewhere::tab("cat", crate_root(), id, &socket)],
+        );
+        let token = elsewhere::token(&place.tokens, &socket, b"the other spyc's token");
+        let manifest = crate::state::sessions::load_manifests()
+            .into_iter()
+            .find(|m| m.id == 1)
+            .expect("premise: `-r` reads the session");
+        let _ = app.restore_session(&manifest);
+        assert!(restored(&app), "premise: the session was restored");
+        super::jar_start::land(&mut app);
+        assert!(
+            super::jar_start::tabs(&mut app)
+                .active()
+                .jar_socket()
+                .is_some(),
+            "premise: the tab runs in a jar"
+        );
+        assert_eq!(
+            std::fs::read(&token).expect("read its token"),
+            b"the other spyc's token",
+            "the other spyc's tab jar token was rewritten"
+        );
+    });
+}
