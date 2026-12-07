@@ -8,8 +8,10 @@
 //! It holds why a jar ended other than well, a panic in any of its threads,
 //! which ends the jar (code 101) rather than leave it half-alive, and how its
 //! program ended, its exit code or the signal that ended it (#1792): never
-//! the program's output. It is bounded: once it holds [`CAP`] bytes,
-//! its older half goes, whole lines at a time. A jar that ends well, its
+//! the program's output. It is bounded: a line's text holds at most
+//! [`LINE_AT_MOST`] bytes, and once the record holds [`CAP`] bytes, its
+//! older half goes, whole lines at a time. A line a writer cut short is
+//! ended before the next is added. A jar that ends well, its
 //! program's exit collected or its linger run out, removes it. Each line is
 //! marked with its [`Kind`], and a reader decides by the marker alone: a
 //! line it doesn't know is shown and decides nothing ([`read`]), as does a
@@ -23,6 +25,25 @@ use std::path::{Path, PathBuf};
 
 /// The most a log holds; past it, its older half goes.
 const CAP: u64 = 64 << 10;
+
+/// The most text a line holds, in bytes; past it, the text is cut and the
+/// cut marked. Far under half of [`CAP`], so a trim, which keeps the newer
+/// half from its first whole line, always keeps the newest line.
+const LINE_AT_MOST: usize = 4 << 10;
+
+const _: () = assert!(4 * LINE_AT_MOST as u64 <= CAP);
+
+/// `line` within [`LINE_AT_MOST`] bytes, cut at a character's edge.
+fn bounded(line: &str) -> std::borrow::Cow<'_, str> {
+    if line.len() <= LINE_AT_MOST {
+        return line.into();
+    }
+    let mut end = LINE_AT_MOST - '…'.len_utf8();
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &line[..end]).into()
+}
 
 /// The log of the jar at `socket`: its path with `.log` added.
 pub fn path(socket: &Path) -> PathBuf {
@@ -126,7 +147,7 @@ pub(crate) fn note(socket: &Path, kind: Kind, line: &str) {
     }
     for l in line.lines() {
         use std::fmt::Write as _;
-        let _ = writeln!(text, "{head}: {l}");
+        let _ = writeln!(text, "{head}: {}", bounded(l));
     }
     // One write, so a line is never split by another thread's.
     let _ = log.write_all(text.as_bytes());
