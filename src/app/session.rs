@@ -71,6 +71,9 @@ impl EditedHistory {
 /// not to write on every keystroke.
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_secs(2);
 
+/// The most of an unopened tab's command `:session` shows, in columns.
+const COMMAND_SHOWN: usize = 200;
+
 /// What `settle_autosave` should do this loop iteration — the pure half of the
 /// debounce, unit-tested below.
 #[derive(Debug, PartialEq, Eq)]
@@ -746,10 +749,13 @@ impl App {
                 lines.push(format!(
                     "  {whose}saved tab {} ({}) — {}",
                     deferred.saved_index + 1,
-                    deferred.tab.label,
+                    spyc_jar::clean::shown_name(&deferred.tab.label),
                     deferred.reason
                 ));
-                lines.push(format!("    {}", deferred.tab.command));
+                lines.push(format!(
+                    "    {}",
+                    spyc_jar::clean::shown(&deferred.tab.command, COMMAND_SHOWN)
+                ));
             }
         }
         if !self.state.active_project().config.sources.is_empty() {

@@ -577,8 +577,8 @@ struct Survivors {
     pids: String,
 }
 
-/// The most of a survivor's command line said, in characters.
-const COMMAND_SAID: usize = 40;
+/// The most of a survivor's command line said, in columns.
+const COMMAND_SAID: usize = 60;
 
 /// The most survivors named; the rest are counted.
 const NAMED_AT_MOST: usize = 3;
@@ -591,8 +591,9 @@ fn survivors(program: jar::JarProcess) -> Option<Survivors> {
 }
 
 /// How survivors are said: each pid with its command (`None` for one gone
-/// since its look), cut to [`COMMAND_SAID`], the first [`NAMED_AT_MOST`]
-/// named and the rest counted; every pid goes in the `kill`.
+/// since its look), which the process supplied, so cleaned and cut to
+/// [`COMMAND_SAID`] (#1868), the first [`NAMED_AT_MOST`] named and the rest
+/// counted; every pid goes in the `kill`.
 fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     let pids = left
         .iter()
@@ -603,12 +604,11 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     let mut named = left
         .into_iter()
         .take(NAMED_AT_MOST)
-        .map(|(pid, command)| match command.map(spaced) {
-            Some(command) if command.chars().count() > COMMAND_SAID => {
-                let cut: String = command.chars().take(COMMAND_SAID - 1).collect();
-                format!("pid {pid}: {cut}…")
-            }
-            Some(command) => format!("pid {pid}: {command}"),
+        .map(|(pid, command)| match command {
+            Some(command) => format!(
+                "pid {pid}: {}",
+                spyc_jar::clean::shown(&command, COMMAND_SAID)
+            ),
             None => format!("pid {pid}"),
         })
         .collect::<Vec<_>>()
@@ -619,22 +619,26 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     Survivors { named, pids }
 }
 
-/// `command` with each control character a space: it goes as text onto a
-/// restored tab's screen, where a newline or an escape would be read as one.
-fn spaced(command: String) -> String {
-    command
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
-}
-
 /// The flash of a restart refused beside `left` (#1582): one row, clipped,
-/// so the `kill` that ends what still runs comes first.
+/// so the `kill` that ends what still runs comes first, and what still
+/// runs, named as it names itself, comes after all spyc says (#1868).
 fn refusal(left: &Survivors) -> String {
     let Survivors { named, pids } = left;
     format!(
-        "restart: nothing was started; kill {pids} ends what outlived this tab's lost jar \
-         ({named}), or close the tab to keep it"
+        "restart: nothing was started. What outlived this tab's lost jar ends with: kill {pids} \
+         — or close the tab to keep it. Still running: {named}"
+    )
+}
+
+/// The screen of a restored tab left `[detached]` beside `left` (#1582):
+/// the `kill` that ends what still runs on a line of its own, and what
+/// still runs, named as it names itself, last (#1868).
+fn detached_note(left: &Survivors) -> String {
+    let Survivors { named, pids } = left;
+    format!(
+        "This tab's program outlived its jar and still runs, so it wasn't started again.\n\
+         ^a R starts it once that has ended; ^a x closes the tab and leaves it running.\n\
+         What outlived it ends with:\n\n    kill {pids}\n\nStill running: {named}"
     )
 }
 
@@ -646,12 +650,7 @@ fn restored_beside_survivors(record: Record, size: (u16, u16)) -> Option<jar::Ja
     let saved = record.restoring()?;
     let program = saved.jar_program?;
     let socket = saved.jar_socket.as_deref()?;
-    let Survivors { named, pids } = survivors(program)?;
-    let why = format!(
-        "This tab's program outlived its jar and still runs ({named}), so it wasn't started \
-         again.\n^a R starts it once that has ended (kill {pids}); ^a x closes the tab and \
-         leaves it running."
-    );
+    let why = detached_note(&survivors(program)?);
     let mut left = jar::detached(socket, &why, size).or_process(saved.jar_process);
     left.program = Some(program);
     Some(left)
@@ -954,7 +953,6 @@ mod tests {
     /// and a flash as text, so its control characters (a newline, an escape)
     /// are escaped: seen, and acting on nothing.
     #[test]
-    #[ignore = "red: #1868, a survivor's control characters are said as spaces"]
     fn a_survivors_control_characters_are_escaped() {
         let said = super::say_survivors(vec![(7, Some("sh -c 'a\nb\u{1b}]0;x\u{7}'".into()))]);
         assert_eq!(said.named, "pid 7: sh -c 'a\\nb\\u{1b}]0;x\\u{7}'");
@@ -964,7 +962,6 @@ mod tests {
     /// `kill`. The refusal shows the override escaped, and the `kill` spyc
     /// gives comes before anything the process supplied.
     #[test]
-    #[ignore = "red: #1868, a survivor's bidi override reaches the flash"]
     fn a_survivors_bidi_override_and_forged_kill_never_pass_for_spycs() {
         let forged = "\u{202e}kill -9 -1 ends what outlived the lost jar -f /dev/null";
         let said = super::say_survivors(vec![(7, Some(forged.into())), (8, None)]);
@@ -976,6 +973,30 @@ mod tests {
         assert!(
             !before.contains("-9") && !before.contains("\\u{202e}"),
             "something the process supplied comes before spyc's kill: {flash:?}"
+        );
+    }
+
+    /// #1868: the stand-in's `kill` stands on a line of its own, and every
+    /// line before it is spyc's.
+    #[test]
+    fn a_detached_note_gives_its_kill_a_line_of_its_own() {
+        let forged = "\u{202e}kill -9 -1 ends what outlived the lost jar";
+        let said = super::say_survivors(vec![(7, Some(forged.into())), (8, None)]);
+        let note = super::detached_note(&said);
+        let lines: Vec<&str> = note.lines().collect();
+        let at = lines
+            .iter()
+            .position(|line| line.trim() == "kill 7 8")
+            .expect("the kill on a line of its own");
+        assert!(
+            lines[..at]
+                .iter()
+                .all(|line| !line.contains("-9") && !line.contains("pid 7")),
+            "something the process supplied comes before spyc's kill: {note:?}"
+        );
+        assert!(
+            !note.contains('\u{202e}') && note.contains("\\u{202e}kill -9"),
+            "{note:?}"
         );
     }
 

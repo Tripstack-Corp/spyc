@@ -450,7 +450,7 @@ impl App {
         // directory holding it, as a path in there names none. The child
         // already runs in its own cwd regardless.
         let cwd = self.state.cur_real_dir().to_path_buf();
-        let label = task.title.clone();
+        let label = spyc_jar::clean::shown_name(&task.title);
         let wake = self.make_pane_wake();
         // MVU Phase 3c: clear the task's reader-thread sink wake BEFORE adopt
         // installs the parser-worker PaneWake — the reader is shared, so a
@@ -459,7 +459,7 @@ impl App {
         task.host.clear_wake_slot();
         let pane = Pane::adopt(task.host, parser, wake);
         let mut info = TabInfo::new(&cmd, &cwd);
-        info.label.clone_from(&label);
+        info.relabel(&label);
         let entry = TabEntry::new(pane, info);
 
         self.state.active_project_mut().focus = state::Focus::Pane;
@@ -628,7 +628,10 @@ impl App {
                 // `build_task_viewer_for` does for `:task N`.
                 let secs = task.started.elapsed().as_secs();
                 let mut view = PagerView::new_plain(
-                    format!("\u{23f3} {} — running... ({secs}s)", task.title),
+                    format!(
+                        "\u{23f3} {} — running... ({secs}s)",
+                        spyc_jar::clean::shown_name(&task.title)
+                    ),
                     Vec::new(),
                 );
                 view.lines = buffer_to_lines(&task.buffer);
@@ -667,7 +670,7 @@ impl App {
                 let title = format!(
                     "{} {} — {status_text} ({elapsed_secs}s)",
                     status_glyph(&status),
-                    task.title
+                    spyc_jar::clean::shown_name(&task.title)
                 );
                 let mut view = PagerView::new_plain(title, Vec::new());
                 view.lines = buffer_to_lines(&task.buffer);
@@ -707,7 +710,7 @@ impl App {
         let title = format!(
             "{} [task #{id}] {} — {status_text}",
             status_glyph(&task.status),
-            task.cmd_display
+            spyc_jar::clean::shown_name(&task.cmd_display)
         );
         let mut view = PagerView::new_plain(title, Vec::new());
         view.lines = buffer_to_lines(&task.buffer);

@@ -64,7 +64,10 @@ mod checks {
         let note = note_for(&why);
         assert!(!note.chars().any(char::is_control), "{note:?}");
         assert!(!note.contains('\u{202E}'), "{note:?}");
-        assert!(note.contains("go]0;away [2Jnow"), "{note:?}");
+        assert!(
+            note.contains("go\\u{1b}]0;away\\u{7} \\u{1b}[2Jnow\\u{202e}\\r\\nxxx"),
+            "{note:?}"
+        );
         assert!(
             note.chars().count() <= spyc_jar::client::SHOWN_AT_MOST + 64,
             "{} characters",

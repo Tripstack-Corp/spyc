@@ -105,7 +105,10 @@ impl App {
                     ExitOutcome::Errored(e) => (format!("error: {e}"), false),
                 };
                 let glyph = if ok { "\u{2713}" } else { "\u{2717}" }; // ✓ / ✗
-                let title = format!("{glyph} {} — {exit_info}", capture.title);
+                let title = format!(
+                    "{glyph} {} — {exit_info}",
+                    spyc_jar::clean::shown_name(&capture.title)
+                );
                 // Final rebuild from the FULL on-disk spill (head intact) rather
                 // than the front-trimmed live buffer, so a large capture like
                 // `git log` shows its start instead of beginning mid-output.
@@ -157,7 +160,9 @@ impl App {
                 task.status = status_val;
                 task.finished_at = Some(std::time::Instant::now());
                 let secs = task.started.elapsed().as_secs();
-                let shown = crate::shell::assignments::without_values(&task.cmd_display);
+                let shown = spyc_jar::clean::shown_name(
+                    &crate::shell::assignments::without_values(&task.cmd_display),
+                );
                 self.state
                     .flash_info(format!("task #{id}: {shown} — {status_text} ({secs}s)"));
             }
@@ -224,7 +229,10 @@ impl App {
             if !capture.finished {
                 let elapsed = capture.started.elapsed().as_secs();
                 let human_time = super::format_elapsed_hms(elapsed);
-                let timer_title = format!("\u{23f3} {} — running... ({human_time})", capture.title);
+                let timer_title = format!(
+                    "\u{23f3} {} — running... ({human_time})",
+                    spyc_jar::clean::shown_name(&capture.title)
+                );
                 if let Some(view) = self.view.project_mut().pager.as_mut() {
                     if view.title != timer_title {
                         redraw = true;

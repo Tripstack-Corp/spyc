@@ -70,14 +70,18 @@ fn line(socket: &Path, now: u64) -> String {
         Ok(fields) => fields,
         Err(e) => return format!("{id}  no answer ({e:#})"),
     };
+    // What a jar describes came off its socket: each field cleaned (#1868).
     let get = |key: &str| {
-        fields
-            .iter()
-            .find(|(k, _)| k == key)
-            .map_or("", |(_, v)| v.as_str())
+        spyc_jar::clean::shown(
+            fields
+                .iter()
+                .find(|(k, _)| k == key)
+                .map_or("", |(_, v)| v.as_str()),
+            spyc_jar::client::SHOWN_AT_MOST,
+        )
     };
-    let what = match get("label") {
-        "" => get("program").to_string(),
+    let what = match get("label").as_str() {
+        "" => get("program"),
         label => format!(
             "{label} ({}, {} in {})",
             get("is"),
@@ -94,7 +98,7 @@ fn line(socket: &Path, now: u64) -> String {
     );
     // C12: the jar's own pid, the one a user ends a hung jar by, and the
     // owning spyc's.
-    let owner_pid = match get("owner_pid") {
+    let owner_pid = match get("owner_pid").as_str() {
         "" => String::new(),
         pid => format!(" (pid {pid})"),
     };
@@ -106,7 +110,7 @@ fn line(socket: &Path, now: u64) -> String {
         get("owner"),
         get("linger"),
         get("log")
-    ) + &match get("record") {
+    ) + &match get("record").as_str() {
         "" => String::new(),
         record => {
             super::place::record_shown(socket);

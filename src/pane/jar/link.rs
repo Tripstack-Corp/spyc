@@ -187,7 +187,7 @@ impl Link {
     /// waiter answers is still said, never dropped (C4). Its text came off
     /// the socket, so only what a client shows of it goes on.
     fn heard_refusal(&self, reason: u16, why: &str) {
-        let why = spyc_jar::client::shown(why);
+        let why = spyc_jar::clean::shown(why, spyc_jar::client::SHOWN_AT_MOST);
         match super::UpgradeAnswer::refused(reason, why.clone()) {
             Some(answer) => self.answer_upgrade(answer),
             None => self.refused(&why),
@@ -342,7 +342,7 @@ pub(super) fn read_frames(
             }
             Ok(Some(Msg::Upgraded { build })) => {
                 // Off the socket too, and shown when it isn't the build asked for.
-                let build = spyc_jar::client::shown(&build);
+                let build = spyc_jar::clean::shown(&build, spyc_jar::client::SHOWN_AT_MOST);
                 link.answer_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
             Ok(Some(Msg::Refused { reason, why })) => link.heard_refusal(reason, &why),

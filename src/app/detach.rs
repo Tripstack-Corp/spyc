@@ -412,7 +412,10 @@ impl App {
             && !capture.finished
             && !capture.host.jarred()
         {
-            return Some(format!("the capture {}", capture.title));
+            return Some(format!(
+                "the capture {}",
+                spyc_jar::clean::shown_name(&capture.title)
+            ));
         }
         self.runtime
             .background_tasks

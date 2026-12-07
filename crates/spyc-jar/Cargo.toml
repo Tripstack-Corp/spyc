@@ -27,6 +27,8 @@ differ = []
 [dependencies]
 anyhow = "1"
 rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "event", "net", "stdio", "pipe"] }
+# The columns a name takes, so `clean::shown` cuts it by display width (#1868).
+unicode-width = "0.2"
 
 # A unix socket's peer (its user and pid), and another process's session:
 # nix reads each as a plain number, where rustix makes a `Pid` of a 0 the

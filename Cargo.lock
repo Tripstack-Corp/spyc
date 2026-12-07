@@ -4410,6 +4410,7 @@ dependencies = [
  "nix 0.32.0",
  "rustix 1.1.6",
  "signal-hook 0.4.6",
+ "unicode-width",
 ]
 
 [[package]]

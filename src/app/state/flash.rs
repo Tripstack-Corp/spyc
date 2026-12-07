@@ -63,7 +63,8 @@ impl AppState {
     /// back or started, so not here.
     pub fn note_tab_started(&mut self, command: &str, restored: bool) {
         if !restored {
-            let shown = crate::shell::assignments::without_values(command);
+            let shown =
+                spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(command));
             self.note_event(&format!("tab started: {shown}"));
         }
     }

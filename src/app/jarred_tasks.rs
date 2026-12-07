@@ -46,8 +46,10 @@ impl App {
             let (host, jar_start) = match self.retake_task_host(&saved.jar_socket) {
                 Ok(started) => started,
                 Err(e) => {
-                    self.state
-                        .flash_error(format!("restore: task {}: {e:#}", saved.title));
+                    self.state.flash_error(format!(
+                        "restore: task {}: {e:#}",
+                        spyc_jar::clean::shown_name(&saved.title)
+                    ));
                     continue;
                 }
             };

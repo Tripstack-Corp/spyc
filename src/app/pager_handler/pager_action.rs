@@ -318,7 +318,10 @@ impl App {
             .signal_foreground(spyc_jar::proto::JarSignal::Kill);
         let _ = capture.host.child.kill();
         // ✗ — same non-clean-termination glyph the status bar uses.
-        let title = format!("\u{2717} {} — interrupted", capture.title);
+        let title = format!(
+            "\u{2717} {} — interrupted",
+            spyc_jar::clean::shown_name(&capture.title)
+        );
         if let Some(view) = self.view.project_mut().pager.as_mut() {
             view.title = title;
             view.saveable = true;

@@ -474,12 +474,16 @@ fn upgrade(socket: &std::path::Path, token: &[u8], binary: String) -> anyhow::Re
         match c.recv(left)? {
             Some(Msg::Upgraded { build }) => {
                 println!(
-                    "upgraded in {:.1} ms to {build}",
-                    t0.elapsed().as_secs_f64() * 1000.0
+                    "upgraded in {:.1} ms to {}",
+                    t0.elapsed().as_secs_f64() * 1000.0,
+                    crate::clean::shown(&build, crate::client::SHOWN_AT_MOST)
                 );
                 return Ok(());
             }
-            Some(Msg::Refused { why, .. }) => bail!("{}", crate::client::shown(&why)),
+            Some(Msg::Refused { why, .. }) => bail!(
+                "{}",
+                crate::clean::shown(&why, crate::client::SHOWN_AT_MOST)
+            ),
             Some(_) => {}
             None => bail!("no answer within {UPGRADE_ANSWER_WAIT:?}"),
         }

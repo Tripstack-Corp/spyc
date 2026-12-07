@@ -326,7 +326,7 @@ impl App {
                 if !name.is_empty()
                     && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
                 {
-                    tabs.active_info_mut().label = name;
+                    tabs.active_info_mut().relabel(&name);
                 }
                 Vec::new()
             }

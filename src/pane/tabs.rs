@@ -428,6 +428,14 @@ impl TabInfo {
         )
     }
 
+    /// Label the tab `label`, cleaned (#1868): a label may come from a
+    /// project's rc, a session file, an orphan jar or a task's command, and
+    /// every question, flash and stand-in that names the tab shows it as it
+    /// is here.
+    pub fn relabel(&mut self, label: &str) {
+        self.label = spyc_jar::clean::shown_name(label);
+    }
+
     /// Whether the tab's command wraps its agent: a hint the command doesn't
     /// name itself (`npx @openai/codex` as codex). spyc adds nothing to such a
     /// command: no resume or fork flags, no `--no-daemon`.
@@ -449,9 +457,9 @@ impl TabInfo {
 
     pub fn new(command: impl Into<String>, cwd: impl Into<PathBuf>) -> Self {
         let command = command.into();
-        let label = crate::shell::assignments::program_word(&command)
-            .unwrap_or("???")
-            .to_string();
+        let label = spyc_jar::clean::shown_name(
+            crate::shell::assignments::program_word(&command).unwrap_or("???"),
+        );
         let cwd = cwd.into();
         let uid = uuid::Uuid::now_v7();
         // Phase seed = the UUID's low 64 bits. v7's high bits are a millisecond

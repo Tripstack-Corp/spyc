@@ -372,8 +372,10 @@ impl App {
                     });
                 }
                 self.state.active_project_mut().focus = state::Focus::Pane;
-                self.state
-                    .flash_hint(format!("pane: {cmd} (^W k for list)"));
+                self.state.flash_hint(format!(
+                    "pane: {} (^W k for list)",
+                    spyc_jar::clean::shown_name(cmd)
+                ));
                 let entry = TabEntry::new(p, info);
                 match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
                     (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry),
@@ -768,7 +770,9 @@ impl App {
             // `[exited N]` annotation first — it's runtime display state, and
             // `mark_exited` skips any label already carrying one, so restoring
             // it verbatim leaves a live tab tagged "exited 0" for good.
-            entry.info.label = crate::pane::tabs::strip_exit_suffix(&label);
+            entry
+                .info
+                .relabel(&crate::pane::tabs::strip_exit_suffix(&label));
             if let Some(sid) = restart.claude_resume.clone() {
                 super::pane_restart::hand_back(entry, sid);
             }
@@ -795,7 +799,8 @@ impl App {
             .map(|entry| entry.info.id.clone())
             .map(|id| self.tab_origin(&id));
         self.noting_from(origin, |app| {
-            let shown = crate::shell::assignments::without_values(&cmd);
+            let shown =
+                spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(&cmd));
             app.state.flash_info(restart.note(&shown));
         });
     }
