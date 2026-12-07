@@ -1,0 +1,448 @@
+//! #1868: a name spyc didn't write reaches a question, a flash or a stand-in
+//! line only through the one cleaner, `spyc_jar::clean`. Two rules, over the
+//! production half of every `.rs` file under `src/app/` and `src/pane/`:
+//!
+//! - A tab's label is cleaned where it is set, so whatever reads
+//!   `TabInfo::label` holds clean text: nothing writes a `label` field but
+//!   through the cleaner, save the writes [`LABEL_WRITES`] names.
+//! - Every other such name is cleaned where it is shown: a tab's, a saved
+//!   tab's or an orphan jar's command, a task's or a capture's title (its
+//!   command), a saved tab's label, an orphan jar's fields, and a process's
+//!   command line ([`SOURCES`]). No text-building call ([`SINKS`]) takes
+//!   one, a local bound from one, or a parameter named for one
+//!   ([`NAMED_PARAMS`]) outside a cleaner's call ([`CLEANERS`]), save the
+//!   calls [`SHOWN_RAW`] names.
+//!
+//! What it can't see: a name handed to a helper under a parameter of
+//! another name, read through a field [`SOURCES`] doesn't list, or bound by
+//! a pattern rather than a plain `let`.
+
+use std::path::{Path, PathBuf};
+
+/// The calls that build text a user sees, each ending in its `(`.
+const SINKS: &[&str] = &[
+    "format!(",
+    "write!(",
+    "writeln!(",
+    "println!(",
+    "eprintln!(",
+    ".flash_info(",
+    ".flash_error(",
+    ".flash_hint(",
+    ".flash_progress(",
+    ".note_event(",
+    ".note_error(",
+    "Prompt::simple(",
+    "jar::detached(",
+    "jar::ended_at(",
+    "jar::ended(",
+];
+
+/// The reads of a name spyc didn't write. A field ends where an identifier
+/// does, and isn't a method's call.
+const SOURCES: &[&str] = &[
+    ".command",
+    ".cmd_display",
+    ".title",
+    "tab.label",
+    "o.label",
+    "o.project",
+    "proc_group::commands(",
+];
+
+/// A parameter by one of these names holds such a name.
+const NAMED_PARAMS: &[&str] = &["cmd", "command", "cmd_display", "title"];
+
+/// The calls that clean a name; what is inside one is clean.
+const CLEANERS: &[&str] = &["clean::shown(", "clean::shown_name(", "shown("];
+
+/// Text calls that show such a name as it is, each by its file and a piece
+/// of its arguments, and why.
+const SHOWN_RAW: &[(&str, &str, &str)] = &[
+    (
+        "src/app/activity_diagnostics.rs",
+        "command: {}",
+        "`:why-status`'s dump, a file the user opens to see the tab exactly",
+    ),
+    (
+        "src/app/commands.rs",
+        "{cmd}: expected task id",
+        "`cmd` is the name of the `:` command typed",
+    ),
+    (
+        "src/app/menus.rs",
+        "{title} · ? all keys",
+        "`title` is the name spyc gives the menu",
+    ),
+];
+
+/// The writes of a `label` field that aren't a name spyc didn't write, each
+/// by its file and a piece of its line, and why.
+const LABEL_WRITES: &[(&str, &str, &str)] = &[
+    (
+        "src/pane/tabs.rs",
+        "format!(\"{} [{suffix}]\", entry.info.label)",
+        "the label, clean, and spyc's `[exited N]`",
+    ),
+    (
+        "src/pane/quick_select.rs",
+        "m.label = ",
+        "a quick-select hint's letters",
+    ),
+];
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read a source directory") {
+        let path = entry.expect("a directory entry").path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// A file only tests compile: `tests.rs`, `*_tests.rs`, `test_support.rs`,
+/// or one under a `tests`, `*_tests` or `harness_tests` directory.
+fn test_only(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let in_tests_dir = path.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|n| n == "tests" || n.ends_with("_tests"))
+    });
+    name == "tests.rs" || name == "test_support.rs" || name.ends_with("_tests.rs") || in_tests_dir
+}
+
+/// A file's production half: its text, and the same with every comment and
+/// literal blanked, char for char.
+struct Source {
+    path: String,
+    text: Vec<char>,
+    code: Vec<char>,
+}
+
+fn sources() -> Vec<Source> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("src/app"), &mut files);
+    rust_files(&root.join("src/pane"), &mut files);
+    files.sort();
+    files
+        .into_iter()
+        .filter(|path| !test_only(path))
+        .map(|path| {
+            let src = std::fs::read_to_string(&path).expect("read a source file");
+            let half = crate::guard_support::production_half(&src);
+            let code: Vec<char> = crate::guard_support::code_only(&half).chars().collect();
+            let text: Vec<char> = half.chars().collect();
+            assert_eq!(
+                code.len(),
+                text.len(),
+                "premise: code_only keeps each char's place"
+            );
+            let path = path
+                .strip_prefix(root)
+                .expect("under the crate")
+                .display()
+                .to_string();
+            Source { path, text, code }
+        })
+        .collect()
+}
+
+fn ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Where `needle` starts in `hay`, each place.
+fn find_all(hay: &[char], needle: &str) -> Vec<usize> {
+    let needle: Vec<char> = needle.chars().collect();
+    (0..hay.len().saturating_sub(needle.len() - 1))
+        .filter(|&at| hay[at..at + needle.len()] == needle[..])
+        .collect()
+}
+
+/// The `)` that closes the `(` at `open`, in code whose literals are blank.
+fn closing(code: &[char], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (at, &c) in code.iter().enumerate().skip(open) {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether `at` in `code` is inside a cleaner's call.
+fn cleaned(code: &[char], at: usize) -> bool {
+    CLEANERS.iter().any(|cleaner| {
+        find_all(&code[..at], cleaner).into_iter().any(|start| {
+            let whole = start == 0 || !ident(code[start - 1]) || cleaner.starts_with("clean::");
+            let open = start + cleaner.chars().count() - 1;
+            whole && closing(code, open).is_some_and(|close| close > at)
+        })
+    })
+}
+
+/// Each read of a [`SOURCES`] name in `code` not inside a cleaner's call.
+fn raw_reads(code: &[char]) -> Vec<&'static str> {
+    SOURCES
+        .iter()
+        .filter(|source| {
+            find_all(code, source).into_iter().any(|at| {
+                let end = at + source.chars().count();
+                let field = !source.ends_with('(');
+                let whole_before = source.starts_with('.') || at == 0 || !ident(code[at - 1]);
+                let whole_after = !field
+                    || code.get(end).is_none_or(|&c| !ident(c))
+                        && code[end..].iter().find(|c| !c.is_whitespace()) != Some(&'(');
+                whole_before && whole_after && !cleaned(code, at)
+            })
+        })
+        .copied()
+        .collect()
+}
+
+/// The words of `code`, each with where it starts, a field's or a path's
+/// tail left out.
+fn words(code: &[char]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < code.len() {
+        if ident(code[at]) && (at == 0 || !ident(code[at - 1])) {
+            let end = (at..code.len())
+                .find(|&i| !ident(code[i]))
+                .unwrap_or(code.len());
+            let after_dot = at > 0 && (code[at - 1] == '.' || code[at - 1] == ':');
+            if !after_dot {
+                out.push((at, code[at..end].iter().collect()));
+            }
+            at = end;
+        } else {
+            at += 1;
+        }
+    }
+    out
+}
+
+/// The names in `code` (a function, up to a call) that hold a name spyc
+/// didn't write: its parameters named for one, and each plain `let` bound
+/// from one outside a cleaner's call.
+fn tainted(code: &[char]) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(open) = code.iter().position(|&c| c == '(')
+        && let Some(close) = closing(code, open)
+    {
+        let params = &code[open..close];
+        for (at, word) in words(params) {
+            let typed = params[at + word.chars().count()..]
+                .iter()
+                .find(|c| !c.is_whitespace())
+                == Some(&':');
+            if typed && NAMED_PARAMS.contains(&word.as_str()) {
+                names.push(word);
+            }
+        }
+    }
+    for at in find_all(code, "let ") {
+        if at > 0 && ident(code[at - 1]) {
+            continue;
+        }
+        let rest = &code[at + 4..];
+        let Some(eq) = rest.iter().position(|&c| c == '=' || c == ';') else {
+            continue;
+        };
+        let pattern: String = rest[..eq].iter().collect();
+        let name = pattern
+            .trim_start_matches("mut ")
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if rest[eq] != '=' || !name.chars().all(ident) || name.is_empty() {
+            continue;
+        }
+        let init = &rest[eq + 1..];
+        let end = init.iter().position(|&c| c == ';').unwrap_or(init.len());
+        let init = &init[..end];
+        let from_a_name = !raw_reads(init).is_empty()
+            || words(init)
+                .iter()
+                .any(|(at, word)| names.contains(word) && !cleaned(init, *at));
+        if from_a_name {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The tainted names `args` uses outside a cleaner's call: a bare word, or
+/// a capture (`{name}`, `{name:?}`) in a literal.
+fn used(args_code: &[char], args_text: &[char], names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = words(args_code)
+        .into_iter()
+        .filter(|(at, word)| names.contains(word) && !cleaned(args_code, *at))
+        .map(|(_, word)| word)
+        .collect();
+    let text: String = args_text.iter().collect();
+    for name in names {
+        for capture in [format!("{{{name}}}"), format!("{{{name}:")] {
+            if text.contains(&capture) && !text.contains(&format!("{{{capture}")) {
+                out.push(name.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Where `at` falls in `code`: the start of the function holding it.
+fn function_start(code: &[char], at: usize) -> usize {
+    find_all(&code[..at], "fn ")
+        .into_iter()
+        .rfind(|&start| start == 0 || !ident(code[start - 1]))
+        .unwrap_or(0)
+}
+
+fn line_of(chars: &[char], at: usize) -> usize {
+    chars[..at].iter().filter(|&&c| c == '\n').count() + 1
+}
+
+#[test]
+#[ignore = "red: #1868, names reach flashes, prompts and stand-ins uncleaned"]
+fn no_text_spyc_builds_shows_a_name_it_didnt_write_uncleaned() {
+    let files = sources();
+    let mut checked = 0;
+    let mut offenders = Vec::new();
+    let mut excused = vec![false; SHOWN_RAW.len()];
+    for file in &files {
+        for sink in SINKS {
+            for at in find_all(&file.code, sink) {
+                if !sink.starts_with(['.', 'P', 'j']) && at > 0 && ident(file.code[at - 1]) {
+                    continue;
+                }
+                let open = at + sink.chars().count() - 1;
+                let Some(close) = closing(&file.code, open) else {
+                    continue;
+                };
+                checked += 1;
+                let args_code = &file.code[open..=close];
+                let args_text = &file.text[open..=close];
+                let start = function_start(&file.code, at);
+                let names = tainted(&file.code[start..at]);
+                let raw = raw_reads(args_code);
+                let names_used = used(args_code, args_text, &names);
+                if raw.is_empty() && names_used.is_empty() {
+                    continue;
+                }
+                let shown: String = args_text.iter().collect();
+                if let Some(i) = SHOWN_RAW
+                    .iter()
+                    .position(|(path, piece, _)| *path == file.path && shown.contains(piece))
+                {
+                    excused[i] = true;
+                    continue;
+                }
+                offenders.push(format!(
+                    "{}:{}: {sink}… shows {raw:?} {names_used:?} uncleaned",
+                    file.path,
+                    line_of(&file.text, at)
+                ));
+            }
+        }
+    }
+    assert!(
+        files.len() > 150 && checked > 1000,
+        "premise: the scan found {} files and {checked} text calls",
+        files.len()
+    );
+    let stale: Vec<_> = SHOWN_RAW
+        .iter()
+        .zip(&excused)
+        .filter(|(_, used)| !**used)
+        .map(|((path, piece, _), _)| format!("{path}: {piece}"))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "SHOWN_RAW names calls that are gone: {stale:?}"
+    );
+    assert!(
+        offenders.is_empty(),
+        "a name spyc didn't write reaches the screen without spyc_jar::clean (#1868):\n{}",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+#[ignore = "red: #1868, a tab's label is set as given"]
+fn every_tab_label_is_set_through_the_cleaner() {
+    let files = sources();
+    let mut writes = 0;
+    let mut offenders = Vec::new();
+    let mut excused = vec![false; LABEL_WRITES.len()];
+    for file in &files {
+        let code: String = file.code.iter().collect();
+        let text: String = file.text.iter().collect();
+        for (n, (line, code_line)) in text.lines().zip(code.lines()).enumerate() {
+            let assigns = code_line.match_indices(".label").any(|(at, _)| {
+                let rest = code_line[at + ".label".len()..].trim_start();
+                (rest.starts_with('=') && !rest.starts_with("=="))
+                    || rest.starts_with(".clone_from(")
+                    || rest.starts_with(".push")
+            });
+            if !assigns {
+                continue;
+            }
+            writes += 1;
+            if code_line.contains("clean::") {
+                continue;
+            }
+            if let Some(i) = LABEL_WRITES
+                .iter()
+                .position(|(path, piece, _)| *path == file.path && line.contains(piece))
+            {
+                excused[i] = true;
+                continue;
+            }
+            offenders.push(format!("{}:{}: {}", file.path, n + 1, line.trim()));
+        }
+    }
+    let tabs = files
+        .iter()
+        .find(|f| f.path == "src/pane/tabs.rs")
+        .expect("premise: src/pane/tabs.rs is scanned");
+    let code: String = tabs.code.iter().collect();
+    let new = code
+        .split("pub fn new(command: impl Into<String>")
+        .nth(1)
+        .and_then(|body| body.split("\n    pub ").next())
+        .expect("premise: TabInfo::new is there");
+    assert!(
+        new.contains("clean::shown_name("),
+        "TabInfo::new labels a tab without spyc_jar::clean (#1868)"
+    );
+    assert!(writes >= 3, "premise: the scan found {writes} label writes");
+    let stale: Vec<_> = LABEL_WRITES
+        .iter()
+        .zip(&excused)
+        .filter(|(_, used)| !**used)
+        .map(|((path, piece, _), _)| format!("{path}: {piece}"))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "LABEL_WRITES names writes that are gone: {stale:?}"
+    );
+    assert!(
+        offenders.is_empty(),
+        "a tab's label is set without spyc_jar::clean (#1868):\n{}",
+        offenders.join("\n")
+    );
+}
