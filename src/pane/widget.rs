@@ -217,6 +217,31 @@ mod attribute_tests {
         buf.cell((x, y)).expect("cell in area").style().add_modifier
     }
 
+    /// A pane handed a rect past the buffer's edge draws only the rows that
+    /// fit (#1874): a frame squeezed to 0 rows laid the pane out below it.
+    #[test]
+    #[ignore = "red: #1874 the pane writes past the buffer's edge"]
+    fn a_pane_past_the_buffer_edge_draws_only_what_fits() {
+        let mut parser = <PaneEngine as EngineT>::new(5, 10, 0);
+        parser.process(b"one\r\ntwo\r\nthree");
+        for buffer_h in [0, 1] {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 10, buffer_h));
+            PaneWidget {
+                screen: parser.screen(),
+                focused: true,
+                dimmed: false,
+                selection: None,
+            }
+            .render(Rect::new(0, 0, 10, 5), &mut buf);
+            if buffer_h > 0 {
+                assert_eq!(
+                    buf.cell((0, 0)).map(ratatui::buffer::Cell::symbol),
+                    Some("o")
+                );
+            }
+        }
+    }
+
     /// SGR 2 reaches the buffer as `Modifier::DIM`.
     ///
     /// The adapter once read the attribute and dropped it (#452), so a child's
