@@ -715,6 +715,30 @@ fn a_running_sessions_file_outlives_any_number_of_newer_saves() {
     });
 }
 
+/// #1848: a session saved on another process table outlives any number of
+/// newer saves here, as a running one does: its spyc may run there.
+#[test]
+fn a_session_saved_elsewhere_outlives_any_number_of_newer_saves() {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let base = 1_700_000_000_u64;
+        let saved = elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
+        std::fs::File::options()
+            .write(true)
+            .open(&saved)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(base))
+            .unwrap();
+        for id in 2..=MAX_SESSIONS as u64 + 1 {
+            save_session(&tabless_session(id, base + id)).unwrap();
+        }
+        assert!(
+            saved.is_file(),
+            "another spyc's save deleted a session saved elsewhere"
+        );
+    });
+}
+
 /// The file a save just wrote survives even when its timestamp is the oldest,
 /// as after the clock steps back.
 #[test]
