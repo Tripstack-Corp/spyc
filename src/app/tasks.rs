@@ -252,8 +252,8 @@ impl App {
     }
 
     /// Pause a backgrounded task by sending SIGSTOP to its process
-    /// group. portable-pty children are session/group leaders by
-    /// default, so `kill(-pid, SIGSTOP)` halts the whole subprocess
+    /// group. A task's program leads a session and process group of its
+    /// own, so `kill(-pid, SIGSTOP)` halts the whole subprocess
     /// tree (e.g. `make → cc → ld` all stop together) rather than
     /// just the direct child.
     ///

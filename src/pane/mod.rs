@@ -428,7 +428,7 @@ impl Pane {
     /// `SIGKILL`s the group if it's still alive. Reaps the child so
     /// no zombies are left behind.
     ///
-    /// portable-pty calls `setsid` for spawned children on Unix, so
+    /// A pane's program starts in a session of its own (`setsid`), so
     /// the child's PID is also its process-group leader — sending to
     /// `-pid` reaches the whole tree. Already-exited children
     /// short-circuit (the reader thread set `closed`).
