@@ -37,8 +37,9 @@
 //!
 //! Debug hooks, read only by a debug build, for tests to set up a moment no
 //! clock can: the pause points (`pause.rs`), `SPYC_JAR_HOLD_WRITERS`
-//! (writers take no new batch while a file exists) and `SPYC_JAR_END_GAP`
-//! (`end.rs`). A release jar reads none of them.
+//! (writers take no new batch while a file exists), `SPYC_JAR_END_GAP`
+//! (`end.rs`) and `SPYC_JAR_REAP_FAULT` (`life.rs`: the program reaped
+//! before the jar's own wait). A release jar reads none of them.
 
 mod accept;
 pub(crate) use accept::peer_pid;

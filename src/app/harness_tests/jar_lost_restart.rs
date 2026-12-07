@@ -156,6 +156,50 @@ fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
     });
 }
 
+/// #1792, the refuter's round on c86eef869: a tab whose jar couldn't learn
+/// how its program ended, here because `SPYC_JAR_REAP_FAULT` reaped the
+/// program first, says so, never the code 1 an exit it doesn't know reads
+/// as, and shows what the jar's record says.
+#[test]
+fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let faulty = super::jar_start::script(
+            dir.path(),
+            "reap-fault-jar",
+            &format!(
+                "SPYC_JAR_REAP_FAULT=1 exec '{}' \"$@\"\n",
+                built_jar().display()
+            ),
+        );
+        let mut app = jar_app(dir.path(), faulty, crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("sh -c 'exit 3'", dir.path()));
+        land(&mut app);
+        let mut label = String::new();
+        eventually("the tab to mark its program's end", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            label.clone_from(&tabs(&mut app).active_info().label);
+            label.ends_with(']')
+        });
+        assert!(
+            label.ends_with("[exit unknown]"),
+            "the tab doesn't say its program's exit is unknown: {label}"
+        );
+        // Its bytes come before its end, so the screen has them by now.
+        let shown: String = tabs(&mut app)
+            .active()
+            .with_screen(crate::pane::engine::TerminalScreen::contents)
+            .split_whitespace()
+            .collect();
+        assert!(
+            shown.contains("couldn'tbereaped"),
+            "the tab doesn't show what its jar's record says: {shown}"
+        );
+        super::jar_start::end(&mut app);
+    });
+}
+
 /// #1792, the refuter's case at `spyc -r`: spyc crashed, the tab's program
 /// then ended with no spyc there, and its user ended its jar with `SIGTERM`.
 /// Nothing failed, and the jar's record says how the program ended, so the
