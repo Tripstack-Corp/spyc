@@ -1454,6 +1454,10 @@ setting alike: nothing decides what a build does by its version
   outlives the jar, as any lost jar's does (#1582), or, knowing no program,
   refuses outright. Guarded by
   `a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy`.
+  It also keeps that the kill went (`JarFacts::told_to_end`), so what `^a R`
+  asks and `:hooks on!` says of it while its jar may still be there names
+  the kill and the unseen end, never that the program runs. Guarded by
+  `once_its_kill_went_neither_r_nor_hooks_says_its_program_still_runs`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

@@ -54,13 +54,14 @@ impl App {
         let pane = tabs.active();
         let live = !pane.is_closed() && pane.exit_status().is_none() && !pane.detached();
         let process = pane.host.jar_facts.process;
+        let told = pane.host.jar_facts.told_to_end;
         if live || jar::held(pane.jar_socket(), process).is_none() {
             return false;
         }
         let socket = pane.jar_socket().map(Path::to_path_buf);
         if let Some(why) = socket
             .as_deref()
-            .and_then(|s| self.restart_refused(s, process))
+            .and_then(|s| self.restart_refused(s, process, told))
         {
             self.state.flash_error(why);
             return true;
@@ -73,17 +74,18 @@ impl App {
             return true;
         }
         if !matches!(self.state.mode, Mode::Normal) {
-            self.state.flash_info(
-                "restart: its program still runs in its jar; ^a R again once nothing else is asked",
-            );
+            self.state.flash_info(format!(
+                "restart: its {}; ^a R again once nothing else is asked",
+                held_program(told)
+            ));
             return true;
         }
         let label = self.active_tab_label();
         self.state.mode = Mode::Prompting(Prompt::simple(
             PromptKind::RestartPane,
             format!(
-                "restart '{label}'? Its program still runs in its jar: y ends it there, then \
-                 starts it again [y/N] "
+                "restart '{label}'? Its {}: y ends it there, then starts it again [y/N] ",
+                held_program(told)
             ),
         ));
         true
@@ -127,8 +129,14 @@ impl App {
     /// can't: nothing can tell whether the jar runs, this spyc has no token
     /// for it, or another spyc owns it, as the jar says within [`ASK_OWNER`].
     /// A jar that doesn't answer in time is asked again by the restart's
-    /// worker, which refuses the same way.
-    fn restart_refused(&self, socket: &Path, process: Option<jar::JarProcess>) -> Option<String> {
+    /// worker, which refuses the same way. With `told`, a kill went to the
+    /// program, and nothing here says it runs on (#1792).
+    fn restart_refused(
+        &self,
+        socket: &Path,
+        process: Option<jar::JarProcess>,
+        told: bool,
+    ) -> Option<String> {
         if let Some(jar) = jar::unreached(socket, process) {
             return Some(format!(
                 "restart: this tab's jar still runs (pid {}) but can't be reached at {}; nothing \
@@ -152,9 +160,13 @@ impl App {
         }
         let jar::OtherSpyc(owner) = jar::owned_elsewhere_now(socket, ASK_OWNER)?;
         let pid = owner.map_or_else(String::new, |p| format!(" (pid {p})"));
+        let runs = if told {
+            ""
+        } else {
+            " its program runs on there, and"
+        };
         Some(format!(
-            "restart: another spyc{pid} owns this tab's jar; its program runs on there, and \
-             nothing was started here"
+            "restart: another spyc{pid} owns this tab's jar;{runs} nothing was started here"
         ))
     }
 
@@ -179,10 +191,24 @@ impl App {
         {
             return false;
         }
-        self.state.flash_info(
-            "restart: this tab's program still runs in its jar without this spyc; ^a R ends it \
-             there first",
-        );
+        let held = if entry.pane.host.jar_facts.told_to_end {
+            held_program(true)
+        } else {
+            "program still runs in its jar without this spyc"
+        };
+        self.state.flash_info(format!(
+            "restart: this tab's {held}; ^a R ends it there first"
+        ));
         true
+    }
+}
+
+/// What a restart says of the program a tab's jar may still hold: once a
+/// kill went to it, never that it still runs (#1792).
+const fn held_program(told: bool) -> &'static str {
+    if told {
+        "program was told to end in its jar, and its end wasn't seen"
+    } else {
+        "program still runs in its jar"
     }
 }
