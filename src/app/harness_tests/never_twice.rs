@@ -2392,6 +2392,70 @@ fn a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy() {
     a_restart_whose_jar_goes_before_its_kill(true, panics_away);
 }
 
+/// Whether `pid` runs: there and not a zombie, its start readable.
+fn runs(pid: i32) -> bool {
+    u32::try_from(pid).is_ok_and(|pid| crate::pane::jar::process_of(pid).is_some())
+}
+
+/// A tab whose jar still runs never starts its program twice, through
+/// App's start: a restart whose jar goes before its kill went
+/// (`jar::GoneFirst`) looks for what the program left as it starts. While
+/// the program, which ignored the hangup, outlives the jar, nothing starts
+/// beside it; once it has gone, the next restart starts it once, the first
+/// copy gone before the second runs (#1792). The jar's half is
+/// `jar::tests::a_tab_whose_jar_still_runs_never_starts_its_program_twice`.
+#[test]
+fn a_restart_whose_jar_went_first_runs_one_copy_at_a_time() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        stop(jar);
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to wait on its jar", || {
+            app.apply_pane_starts();
+            held_text(&mut app).contains("Ending its program in its jar first")
+        });
+        killed(&socket, jar);
+        let shown = settled_shows(&mut app, dir.path());
+        assert!(runs(first), "premise: the program outlived its jar");
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "a second copy started beside the program: {shown}"
+        );
+
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(first).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        eventually("the first copy to have gone", || !runs(first));
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        eventually("the restart to start its program again", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 1
+        });
+        let _started = Ends(starts(dir.path()));
+        let running: Vec<i32> = starts(dir.path())
+            .into_iter()
+            .filter(|&p| runs(p))
+            .collect();
+        assert_eq!(starts(dir.path()).len(), 2, "started more than once");
+        assert!(
+            running.len() == 1 && running[0] != first,
+            "not one copy, the second: {running:?} of {:?}",
+            starts(dir.path())
+        );
+    });
+}
+
 /// A restart's worker that stops once its kill went (a test's fault, as a
 /// panic stops it) leaves the tab saying its program was told to end and
 /// its end wasn't seen, and keeping that the kill went, never

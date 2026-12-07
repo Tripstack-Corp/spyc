@@ -784,6 +784,8 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     assert!(!mark.exists(), "the program ran twice");
     first.write_all(b"still\n").unwrap();
     read_until(&first, "still");
+    let socket = place.socket("0123456789abcdef");
+    let program = u32::try_from(describe_field(&socket, "program_pid")).unwrap();
 
     // A program ended over the tab's own connection, then `end_held`, which
     // waits for the jar to go on its lock (the worker's `Taking::Start` with
@@ -793,13 +795,25 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     // With no connection of the tab's given, its program's exit isn't seen
     // here: a jar gone before any kill went is `GoneFirst`, on which the
     // start looks for what the program left before it starts (#1792).
-    match end_held(&place, &place.socket("0123456789abcdef"), None, None, None) {
+    match end_held(&place, &socket, None, None, None) {
         Ok(()) => {}
         Err(e) if e.downcast_ref::<crate::pane::jar::GoneFirst>().is_some() => {}
         Err(e) => panic!("the restart sees its last jar go: {e:#}"),
     }
+    // As App's start does (`survivors`; never_twice's
+    // a_restart_whose_jar_went_first_runs_one_copy_at_a_time), never two copies.
+    crate::patience::until("the first copy to end", Duration::from_millis(20), || {
+        process_of(program).is_none()
+    });
     let mut restarted = spawn_in(&place, "exec cat", dir.path()).unwrap();
     assert!(restarted.jarred(), "a restart gets a jar");
+    restarted.write_all(b"again\n").unwrap();
+    read_until(&restarted, "again");
+    let second = u32::try_from(describe_field(&socket, "program_pid")).unwrap();
+    assert!(
+        second != program && process_of(second).is_some() && process_of(program).is_none(),
+        "not one copy: the first, pid {program}, and the second, pid {second}"
+    );
     restarted.shutdown(END);
 }
 

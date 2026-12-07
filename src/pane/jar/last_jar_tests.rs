@@ -103,7 +103,9 @@ mod checks {
 
     /// A jar that closes a restart's connection unanswered as it ends (its
     /// program's exit collected, its socket and lock not yet gone) is waited
-    /// for on its lock, not taken for one that refused the restart.
+    /// for on its lock, not taken for one that refused the restart. It
+    /// starts nothing and asserts no count of copies: `end_held` alone, not
+    /// a proof that a program never runs twice.
     #[test]
     fn a_jar_ending_as_its_restart_connects_is_waited_for() {
         let dir = TestDir::new("eh");
