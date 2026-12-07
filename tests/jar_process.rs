@@ -2264,6 +2264,57 @@ fn unknown_frame(critical: bool) -> Vec<u8> {
     vec![0, 0, 0, 3, 250, flags, 0]
 }
 
+/// Whether the jar has shut `s`, the test's end of one of its connections,
+/// whatever of the jar's `s` still holds unread: told by the socket's state,
+/// looked at once, never by a read. Linux says so once the jar has shut both
+/// directions, macOS once its reads have ended; an error on it is an end too.
+fn shut_by_the_jar(s: &UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut fds = [PollFd::new(s, PollFlags::IN)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    matches!(poll(&mut fds, Some(&now)), Ok(n) if n > 0)
+        && fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR)
+}
+
+/// The refuter on #1789: whether a lookup on `socket`'s jar that sends
+/// critical frames of a kind the jar doesn't know, late in its 5 s, and never
+/// reads the `unsupported` answers, is still open when the jar closes,
+/// unasked, a lookup it welcomed 2 s after it. That the flooder's 5 s have
+/// passed is the fact the later lookup's end reports. A jar that gives each
+/// answer a whole write timeout of its own keeps the flooder open up to that
+/// timeout past its deadline: past the later lookup's end, though the
+/// flooder's deadline came first.
+fn a_lookup_that_wont_read_outlives_a_later_one(socket: &std::path::Path) -> bool {
+    let flooder = raw_lookup(socket);
+    // The two lookups' 5 s end 2 s apart, the flooder's first.
+    std::thread::sleep(Duration::from_secs(2));
+    let control = raw_lookup(socket);
+    // After the later lookup's welcome, so an answer's write that blocks with
+    // 5 s of its own would end past the later lookup's 5 s, and well inside
+    // the flooder's: more answers than the socket holds.
+    std::thread::sleep(Duration::from_millis(1500));
+    let flood: Vec<u8> = (0..5000).flat_map(|_| unknown_frame(true)).collect();
+    std::thread::scope(|s| {
+        // The jar reads the flood only as fast as its answers are taken, so
+        // it is written from a thread of its own, which ends as the flooder
+        // is shut.
+        s.spawn(|| {
+            let _ = (&flooder).write_all(&flood);
+        });
+        let closed = (&control).read(&mut [0u8; 1]);
+        assert!(
+            matches!(closed, Ok(0)),
+            "premise: the jar closes the later lookup unasked: {closed:?}"
+        );
+        let open = !shut_by_the_jar(&flooder);
+        let _ = flooder.shutdown(std::net::Shutdown::Both);
+        open
+    })
+}
+
 /// Whether process `pid` exists.
 fn running(pid: u32) -> bool {
     i32::try_from(pid)

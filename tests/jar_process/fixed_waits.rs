@@ -371,6 +371,14 @@ const KEPT: &[Kept] = &[
     ),
     kept(
         "tests/jar_process.rs",
+        "a_lookup_that_wont_read_outlives_a_later_one",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(Duration::from_millis(1500));",
+        1,
+        "a flood late in a lookup's 5 s, after a later lookup's welcome: the clock is the case, and the order the jar closes the two in is the verdict",
+    ),
+    kept(
+        "tests/jar_process.rs",
         "tokenless_connections_cannot_exhaust_the_jars_descriptors",
         Shape::SleepThenAssert,
         "std::thread::sleep(Duration::from_secs(3));",
