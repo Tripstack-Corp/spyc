@@ -17,9 +17,9 @@
 //! never ends), and a copy for an upgrade that didn't happen is removed
 //! ([`remove_copy`]): review finding A3.
 //!
-//! A debug build's first lock of a copy fails once with the error
-//! `SPYC_JAR_LOCK_FAULT` names ([`lock_fault`]); a release build has no
-//! such hook.
+//! A debug build's first lock of a copy, or the open of its entry to lock,
+//! fails once with the error `SPYC_JAR_LOCK_FAULT` names ([`lock_fault`]); a
+//! release build has no such hook.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -67,14 +67,19 @@ impl CopyLock {
     /// takes locks would be swept by its age alone.
     fn take(entry: &Path) -> anyhow::Result<Option<Self>> {
         use rustix::fs::{FlockOperation, Mode, OFlags};
-        let fd = rustix::fs::open(
-            entry,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .with_context(|| format!("open {}", entry.display()))?;
+        let fd = lock_fault("open")
+            .and_then(|()| {
+                rustix::fs::open(
+                    entry,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+            })
+            .with_context(|| format!("open {}", entry.display()))?;
         loop {
-            match lock_fault().and_then(|()| rustix::fs::flock(&fd, FlockOperation::LockShared)) {
+            let locked = lock_fault("lock")
+                .and_then(|()| rustix::fs::flock(&fd, FlockOperation::LockShared));
+            match locked {
                 Ok(()) => return Ok(Some(Self { _held: fd })),
                 Err(rustix::io::Errno::INTR) => {}
                 Err(e) if locks_refused(e) => return Ok(None),
@@ -87,16 +92,22 @@ impl CopyLock {
 /// The error a debug build's first lock of a copy fails with, once, when
 /// `SPYC_JAR_LOCK_FAULT` names it (`INTR`, `NOLCK` or `MFILE`): a signal,
 /// a file system's refusal, and any other failure, which no test's file
-/// system gives at will.
+/// system gives at will. `open:MFILE` fails the open of the entry to lock
+/// instead, at `step` `open`; any other value is the lock's, `lock`.
 #[cfg(debug_assertions)]
-fn lock_fault() -> rustix::io::Result<()> {
+fn lock_fault(step: &str) -> rustix::io::Result<()> {
     use rustix::io::Errno;
     use std::sync::atomic::{AtomicBool, Ordering};
     static FAILED: AtomicBool = AtomicBool::new(false);
-    let e = match std::env::var("SPYC_JAR_LOCK_FAULT").as_deref() {
-        Ok("INTR") => Errno::INTR,
-        Ok("NOLCK") => Errno::NOLCK,
-        Ok("MFILE") => Errno::MFILE,
+    let asked = std::env::var("SPYC_JAR_LOCK_FAULT").unwrap_or_default();
+    let (at, name) = asked.split_once(':').unwrap_or(("lock", asked.as_str()));
+    if at != step {
+        return Ok(());
+    }
+    let e = match name {
+        "INTR" => Errno::INTR,
+        "NOLCK" => Errno::NOLCK,
+        "MFILE" => Errno::MFILE,
         _ => return Ok(()),
     };
     if FAILED.swap(true, Ordering::SeqCst) {
@@ -108,7 +119,7 @@ fn lock_fault() -> rustix::io::Result<()> {
 
 #[cfg(not(debug_assertions))]
 #[allow(clippy::unnecessary_wraps)]
-const fn lock_fault() -> rustix::io::Result<()> {
+const fn lock_fault(_: &str) -> rustix::io::Result<()> {
     Ok(())
 }
 
