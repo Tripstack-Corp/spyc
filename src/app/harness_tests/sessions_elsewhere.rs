@@ -191,3 +191,38 @@ fn a_restore_of_a_session_saved_elsewhere_leaves_its_tabs_jar_token() {
         );
     });
 }
+
+/// The conversation a codex tab saved, in the tests that resume one.
+const CONVERSATION: &str = "0190f000-1848-7000-8000-00000000c0de";
+
+/// Whether the fake codex in `dir` resumed [`CONVERSATION`].
+fn resumed(dir: &std::path::Path) -> bool {
+    let argv = agent_argv(dir, "codex");
+    argv.windows(2)
+        .any(|w| w[0] == "resume" && w[1] == CONVERSATION)
+}
+
+/// A session a spyc before #1848 saved says nothing of where it ran, and
+/// `spyc -r` restores it as it always has: no question, its own file, and its
+/// conversations resumed.
+#[test]
+fn a_session_an_older_spyc_saved_restores_and_resumes_with_no_question() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let codex = fake_agent(&dir, "codex");
+        elsewhere::save_older(
+            1,
+            "OLDER_TEST",
+            crate_root(),
+            vec![elsewhere::codex_tab(&codex, &dir, CONVERSATION)],
+            false,
+        );
+        let mut app = App::test_app(dir.clone());
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        assert!(restored(&app), "it asked, or restored nothing");
+        assert_eq!(app.state.session_id, Some(1), "it isn't its own file");
+        assert!(resumed(&dir), "its conversation didn't resume");
+    });
+}

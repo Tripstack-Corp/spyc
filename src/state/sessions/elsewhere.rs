@@ -32,6 +32,57 @@ pub fn save(id: u64, name: &str, dir: &Path) -> PathBuf {
 
 /// [`save`], its project holding `tabs`.
 pub fn save_with(id: u64, name: &str, dir: &Path, tabs: Vec<super::SavedTab>) -> PathBuf {
+    write(id, name, dir, tabs, Some(marks(false)))
+}
+
+/// [`save_with`], as this container saved it before a restart: a boot and
+/// a pid namespace that aren't this one's, and no machine id to tell the
+/// container by, so it reads as another table's.
+pub fn save_before_a_restart(
+    id: u64,
+    name: &str,
+    dir: &Path,
+    tabs: Vec<super::SavedTab>,
+) -> PathBuf {
+    write(id, name, dir, tabs, Some(marks(true)))
+}
+
+/// Save session `id` as a spyc before #1848 saved it, saying nothing of
+/// where it ran: one that ran until it went (its pid ended), or that
+/// `released` it to the spyc after it, as a handover does (no pid).
+pub fn save_older(
+    id: u64,
+    name: &str,
+    dir: &Path,
+    tabs: Vec<super::SavedTab>,
+    released: bool,
+) -> PathBuf {
+    let path = write(id, name, dir, tabs, None);
+    if released {
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read the session"))
+                .expect("a manifest is JSON");
+        let fields = json.as_object_mut().expect("a manifest is an object");
+        fields.remove("pid");
+        fields.remove("process_started");
+        std::fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json).expect("a manifest is JSON"),
+        )
+        .expect("save the session");
+    }
+    path
+}
+
+/// Write session `id` with one project at `dir` holding `tabs`, its spyc's
+/// pid ended, and `marks` of where it ran, or none of this build's.
+fn write(
+    id: u64,
+    name: &str,
+    dir: &Path,
+    tabs: Vec<super::SavedTab>,
+    marks: Option<Vec<(&'static str, serde_json::Value)>>,
+) -> PathBuf {
     let mut manifest =
         super::Manifest::one_project(id, crate::sysinfo::epoch_secs(), name, dir, tabs);
     manifest.projects[0].pane_height_pct = PANE_PCT;
@@ -42,7 +93,8 @@ pub fn save_with(id: u64, name: &str, dir: &Path, tabs: Vec<super::SavedTab>) ->
         "process_started".into(),
         crate::sysinfo::epoch_secs().saturating_sub(60).into(),
     );
-    for (key, value) in marks() {
+    fields.retain(|key, _| !key.starts_with("process_") || key == "process_started");
+    for (key, value) in marks.unwrap_or_default() {
         fields.insert(key.into(), value);
     }
     let sessions = super::sessions_dir().expect("a test pins its state root");
@@ -80,6 +132,30 @@ pub fn tab(command: &str, dir: &Path, pane_id: &str, socket: &Path) -> super::Sa
     }
 }
 
+/// A codex tab in `dir` running `command`, on the conversation `session`,
+/// with no jar.
+pub fn codex_tab(command: &Path, dir: &Path, session: &str) -> super::SavedTab {
+    super::SavedTab {
+        command: command.display().to_string(),
+        label: "codex".into(),
+        cwd: dir.to_path_buf(),
+        agent_kind: super::AgentKind::Codex,
+        agent_session_id: Some(session.into()),
+        agent_session_name: None,
+        codex_home: Some(dir.join("codex-home")),
+        codex_home_unresolved: false,
+        claude_home: None,
+        claim_owner: String::new(),
+        pane_id: String::new(),
+        agent_hint: None,
+        unopened: false,
+        jar_socket: None,
+        live: None,
+        jar_process: None,
+        jar_program: None,
+    }
+}
+
 /// Keep `token` for the jar at `socket` in the tokens directory `dir`, as the
 /// spyc on the other process table keeps its own; the token's path.
 pub fn token(dir: &Path, socket: &Path, token: &[u8]) -> PathBuf {
@@ -97,7 +173,8 @@ pub fn token(dir: &Path, socket: &Path, token: &[u8]) -> PathBuf {
 /// What the other spyc's record says of where it ran: its host, and on
 /// Linux this kernel's boot, which two containers on one kernel share, with
 /// a pid namespace that isn't this one; on macOS a boot session of its own.
-fn marks() -> Vec<(&'static str, serde_json::Value)> {
+/// `restarted`, a boot that isn't this one's either.
+fn marks(restarted: bool) -> Vec<(&'static str, serde_json::Value)> {
     let mut marks: Vec<(&'static str, serde_json::Value)> = vec![("process_host", HOST.into())];
     #[cfg(target_os = "linux")]
     {
@@ -109,6 +186,11 @@ fn marks() -> Vec<(&'static str, serde_json::Value)> {
         let pid_ns = std::fs::metadata("/proc/self/ns/pid")
             .expect("premise: this process's pid namespace reads")
             .ino();
+        let boot = if restarted {
+            uuid::Uuid::from_u128(boot.as_u128() ^ 0x1848)
+        } else {
+            boot
+        };
         marks.push(("process_boot_id", boot.to_string().into()));
         marks.push(("process_start_ticks", 1.into()));
         marks.push(("process_pid_ns", (pid_ns + 1).into()));
@@ -116,6 +198,7 @@ fn marks() -> Vec<(&'static str, serde_json::Value)> {
     #[cfg(not(target_os = "linux"))]
     {
         marks.push(("process_start_us", 1.into()));
+        let _ = restarted;
         marks.push((
             "process_boot_session",
             uuid::Uuid::from_u128(0x1848).to_string().into(),
