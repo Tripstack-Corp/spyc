@@ -419,6 +419,7 @@ mod tests {
             is: "pane".into(),
             label: "sh".into(),
             command: "sh".into(),
+            program: "/bin/sh".into(),
             agent: String::new(),
             project: String::new(),
             project_home: home.path().display().to_string(),
@@ -426,5 +427,35 @@ mod tests {
             cwd: String::from_utf8_lossy(b"/home/u/caf\xe9").into_owned(),
         };
         assert_eq!(saved_tab(orphan).cwd, home.path());
+    }
+
+    /// The pop-up names each jar no spyc owns by what it was told, else by
+    /// the program it runs (a start that never told it, say), on one line:
+    /// a control character, a newline among them, is escaped.
+    #[test]
+    #[ignore = "red: #1875, a jar never told what it holds is named by nothing"]
+    fn an_orphan_is_named_on_one_line_by_what_it_runs() {
+        let orphan = |label: &str, command: &str, program: &str| Orphan {
+            socket: PathBuf::from("/tmp/0123abcd.sock"),
+            is: String::new(),
+            label: label.into(),
+            command: command.into(),
+            program: program.into(),
+            agent: String::new(),
+            project: String::new(),
+            project_home: String::new(),
+            pane_id: String::new(),
+            cwd: String::new(),
+        };
+        assert_eq!(
+            described(&orphan("", "", "/bin/sh -c echo\x1b[2J hi\n")),
+            "/bin/sh -c echo\\u{1b}[2J hi"
+        );
+        assert_eq!(
+            described(&orphan("", "make\ttest\r\n", "/bin/sh")),
+            "make\\ttest"
+        );
+        assert_eq!(described(&orphan("build", "make", "/bin/sh")), "build");
+        assert_eq!(described(&orphan("", "", "")), "0123abcd");
     }
 }

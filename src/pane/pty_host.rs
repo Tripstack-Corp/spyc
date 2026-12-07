@@ -1293,6 +1293,33 @@ mod panic_drop_tests {
         );
     }
 
+    /// Only a panic that ends spyc is a crash. A worker's panic it catches (a
+    /// tab's start's, `app::landing::spawn_worker`) is a bug spyc outlives: a
+    /// host dropped as it unwinds has its jar kill the program, as when the
+    /// start fails any other way, so no program runs on that no spyc knows.
+    #[test]
+    #[ignore = "red: #1875, a host dropped in a panic spyc outlives leaves its program running"]
+    fn a_host_dropped_in_a_panic_spyc_outlives_has_its_jar_kill_the_program() {
+        let bystander = Bystander::start();
+        let (jar, host) = host_in_fake_jar(bystander.0.id());
+        let worker = std::thread::spawn(move || {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _host = host;
+                panic!("a bug in a start, the host held");
+            }))
+        });
+        let caught = worker.join().expect("the worker catches its panic");
+        assert!(caught.is_err(), "premise: the worker panicked");
+        let frames = jar.rest();
+        assert!(
+            frames.iter().any(|m| matches!(
+                m,
+                Msg::Signal { signal } if JarSignal::from_wire(*signal) == Some(JarSignal::Kill)
+            )),
+            "spyc outlives this panic, but its jar wasn't told to kill the program: {frames:?}"
+        );
+    }
+
     /// The control: a host dropped with no panic, as a quit drops one, has its
     /// jar kill the program.
     #[test]

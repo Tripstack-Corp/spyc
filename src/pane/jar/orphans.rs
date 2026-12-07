@@ -21,6 +21,8 @@ pub struct Orphan {
     pub label: String,
     /// What its tab or task ran; empty for a jar never told.
     pub command: String,
+    /// The program it runs, as the jar started it.
+    pub program: String,
     pub agent: String,
     pub project: String,
     pub project_home: String,
@@ -70,6 +72,7 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
         is: get("is"),
         label: get("label"),
         command: get("command"),
+        program: get("program"),
         agent: get("agent"),
         project: get("project"),
         project_home: get("project_home"),

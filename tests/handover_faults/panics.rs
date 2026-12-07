@@ -1,21 +1,51 @@
 //! #1875: a panic of spyc's is a crash, not a quit. One that ends spyc,
 //! its UI thread's or its input reader's, leaves every jar running, its
-//! programs for `spyc -r` to take back. A quit still ends every tab's
-//! program.
+//! programs for `spyc -r` to take back. One spyc outlives, a worker's, ends
+//! what that worker started. A quit still ends every tab's program.
 
 use super::*;
+
+/// `:q` in `a`, answered yes when it asks for the programs still running,
+/// and its exit, a success.
+fn quit(a: &mut Spyc) {
+    a.type_keys(b":q\r");
+    // It asks first while programs run; a key typed once it has gone meets a
+    // closed PTY.
+    let seen = Arc::clone(&a.seen);
+    eventually(
+        "spyc asks whether to quit, or quits",
+        || {
+            squeezed(&String::from_utf8_lossy(&seen.lock().unwrap())).contains("quitanyway?[y/N]")
+                || a.child.try_wait().unwrap().is_some()
+        },
+        || {
+            let shown = squeezed(&String::from_utf8_lossy(&seen.lock().unwrap()));
+            let tail: String = shown.chars().rev().take(400).collect();
+            format!(
+                "it last showed, words run together: {:?}",
+                tail.chars().rev().collect::<String>()
+            )
+        },
+    );
+    a.type_keys(b"y");
+    assert!(a.exit().success(), "the quit failed: {}", a.tail());
+}
 
 /// A plain spyc in a world of its own running [`TABS`] tabs, and a task with
 /// `task`, with `vars` set: it, and what runs before the test acts.
 fn plain_with(world: &World, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
+    plain_in(world, &world.home("ha", TABS), task, vars)
+}
+
+/// [`plain_with`], its tabs those `home` opens.
+fn plain_in(world: &World, home: &Path, task: bool, vars: &[(&str, &str)]) -> (Spyc, Before) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let home = world.home("ha", TABS);
     let dir = world.project("alpha");
-    let a = Spyc::start_with(world, spyc, (&home, &dir), &[], vars);
+    let a = Spyc::start_with(world, spyc, (home, &dir), &[], vars);
     a.wait_drawn("alpha-files.txt");
     if task {
         start_task(world, &a);
@@ -84,27 +114,7 @@ fn a_quit_ends_every_tabs_program() {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let (mut a, before) = plain_with(&world, false, &[]);
-    a.type_keys(b":q\r");
-    // It asks first while programs run; a key typed once it has gone meets a
-    // closed PTY.
-    let seen = Arc::clone(&a.seen);
-    eventually(
-        "spyc asks whether to quit, or quits",
-        || {
-            squeezed(&String::from_utf8_lossy(&seen.lock().unwrap())).contains("quitanyway?[y/N]")
-                || a.child.try_wait().unwrap().is_some()
-        },
-        || {
-            let shown = squeezed(&String::from_utf8_lossy(&seen.lock().unwrap()));
-            let tail: String = shown.chars().rev().take(400).collect();
-            format!(
-                "it last showed, words run together: {:?}",
-                tail.chars().rev().collect::<String>()
-            )
-        },
-    );
-    a.type_keys(b"y");
-    assert!(a.exit().success(), "the quit failed: {}", a.tail());
+    quit(&mut a);
     eventually(
         "every program ends",
         || before.jars.values().all(|p| !alive(*p)),
@@ -115,24 +125,35 @@ fn a_quit_ends_every_tabs_program() {
     );
 }
 
+/// F12, the key `tui.input` panics the input reader at.
+const F12: &[u8] = b"\x1b[24~";
+
 /// #1875, the owner's rule for every panic: a panic is a crash, not a quit.
 /// A panic of spyc's input reader ends spyc, and leaves the tabs' jars
 /// running as a panic on its UI thread does: no jar is told to end its
 /// program, and `spyc -r` takes each back. `SPYC_PANIC_AT=tui.input` panics
-/// the reader at the first key it reads.
+/// the reader at the first F12 it reads.
 #[test]
 fn an_input_reader_panic_is_a_crash_not_a_quit() {
+    reader_panic(false);
+}
+
+/// [`an_input_reader_panic_is_a_crash_not_a_quit`] with a background task
+/// running: its jar is left running too, and `spyc -r` takes it back.
+#[test]
+fn an_input_reader_panic_leaves_a_tasks_jar_running() {
+    reader_panic(true);
+}
+
+/// The input reader's panic in a plain spyc running [`TABS`] tabs, and a task
+/// with `task`: every jar runs on, and `spyc -r` takes each back.
+fn reader_panic(task: bool) {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let (mut a, before) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.input")]);
-    a.type_keys(b"j");
-    let status = a.exit();
-    assert!(
-        !status.success() && a.text().contains("the input reader panicked"),
-        "spyc didn't end on its input reader's panic: {status:?}; {}",
-        a.tail()
-    );
+    let (mut a, before) = plain_with(&world, task, &[("SPYC_PANIC_AT", "tui.input")]);
+    a.type_keys(F12);
+    reader_panicked(&mut a);
     eventually(
         "every jar hears its crashed spyc go",
         || before.jars.keys().all(|s| answered_owner(s).is_none()),
@@ -145,6 +166,96 @@ fn an_input_reader_panic_is_a_crash_not_a_quit() {
     );
     let _back = bring_back(&world, &before, Back::Restore);
     nothing_lost(&world, &before, "back after the input reader's panic");
+}
+
+/// Wait for `a` to end on its input reader's panic, saying so.
+fn reader_panicked(a: &mut Spyc) {
+    let status = a.exit();
+    assert!(
+        !status.success() && a.text().contains("the input reader panicked"),
+        "spyc didn't end on its input reader's panic: {status:?}; {}",
+        a.tail()
+    );
+}
+
+/// [`an_input_reader_panic_is_a_crash_not_a_quit`] with a `!` capture
+/// running in the foreground: its jar is left running too. A saved session
+/// names no capture, so `spyc -r` takes back the tabs, and the capture's jar
+/// is among the jars no spyc owns it then offers, named by its command, and
+/// taken back as a background task.
+#[test]
+fn an_input_reader_panic_leaves_a_captures_jar_running() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut a, tabs) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.input")]);
+    let pid = a.pid();
+    let started = world.starts().len();
+    a.type_keys(
+        format!(
+            "!echo $$ $(pwd -P) >> {}; exec cat\r",
+            world.starts_file().display()
+        )
+        .as_bytes(),
+    );
+    eventually(
+        "the capture's program starts in a jar spyc owns",
+        || {
+            world.starts().len() > started
+                && world.jars().len() == TABS + 1
+                && world
+                    .jars()
+                    .iter()
+                    .all(|s| pid_of(s, "owner_pid") == Some(pid))
+        },
+        || a.tail(),
+    );
+    let capture = world
+        .jars()
+        .into_iter()
+        .find(|s| !tabs.jars.contains_key(s))
+        .expect("the capture's jar");
+    let program = answered_pid(&capture, "program_pid");
+    let mut starts = world.starts();
+    starts.sort();
+    let mut every = Before {
+        jars: tabs.jars.clone(),
+        starts,
+        owners: Vec::new(),
+    };
+    every.jars.insert(capture.clone(), program);
+    a.type_keys(F12);
+    reader_panicked(&mut a);
+    eventually(
+        "every jar hears its crashed spyc go",
+        || every.jars.keys().all(|s| answered_owner(s).is_none()),
+        || format!("jars {:?}", every.jars.keys().collect::<Vec<_>>()),
+    );
+    nothing_lost(
+        &world,
+        &every,
+        "a panic is a crash, not a quit, and leaves the capture's jar running",
+    );
+    let tabs = Before {
+        jars: tabs.jars,
+        starts: every.starts.clone(),
+        owners: Vec::new(),
+    };
+    let back = bring_back(&world, &tabs, Back::Restore);
+    let r = &back[0];
+    let offer = || squeezed(&r.text()).replace('\u{2502}', "");
+    eventually(
+        "the -r spyc offers the capture's jar, named by its command",
+        || offer().contains("jar(s)nospycowns") && offer().contains("!echo$$$(pwd-P)"),
+        || r.tail(),
+    );
+    r.type_keys(b"r");
+    wait_owned(&world, &[capture], r.pid());
+    nothing_lost(
+        &world,
+        &every,
+        "the capture back after the input reader's panic",
+    );
 }
 
 /// #1875 in an attached session: a panic on the UI thread of the spyc in the
@@ -188,4 +299,236 @@ fn a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit() {
     );
     let _back = bring_back(&world, &before, Back::Restore);
     nothing_lost(&world, &before, "back after the session's spyc panicked");
+}
+
+/// Every program a jar under `world` holds, with whether spyc `owner` owns
+/// that jar.
+fn held_programs(world: &World, owner: i32) -> Vec<(i32, bool)> {
+    world
+        .jars()
+        .iter()
+        .filter_map(|s| {
+            Some((
+                pid_of(s, "program_pid")?,
+                pid_of(s, "owner_pid") == Some(owner),
+            ))
+        })
+        .collect()
+}
+
+/// A home like [`World::home`]'s whose `tabs` programs each answer a poke
+/// (`test_programs::answers_pokes_at`): each marks its start as
+/// `World::home`'s do, and adds each line written to its FIFO,
+/// `pokes/<pid>`, to `pokes/<pid>.heard`.
+fn answering_home(world: &World, tabs: usize) -> PathBuf {
+    let pokes = world.root.join("pokes");
+    std::fs::create_dir(&pokes).unwrap();
+    let tab = format!(
+        "\"{}\"",
+        test_programs::answers_pokes_at(&pokes, &world.starts_file())
+    );
+    let home = world.root.join("ha");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join(".spycrc.toml"),
+        format!(
+            "[pane]\njars = true\ntabs = [{}]\n",
+            vec![tab; tabs].join(", ")
+        ),
+    )
+    .unwrap();
+    home
+}
+
+/// Write a line to the FIFO of program `pid` of an [`answering_home`], if
+/// the program has it open to read: whether the line went.
+fn poke(world: &World, pid: i32) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+        .open(world.root.join("pokes").join(pid.to_string()))
+        .and_then(|mut fifo| fifo.write_all(b"poked\n"))
+        .is_ok()
+}
+
+/// A program of an [`answering_home`] whose jar has let its owner go, and
+/// which answered a poke written after that: it ran on with no Kill. A jar
+/// acts on each message its owner sent before it lets the owner go, and a
+/// program sent a Kill runs nothing more, so the answer is the verdict, never
+/// a clock. Each such program is poked until a line goes, its pid then in
+/// `poked`.
+fn ran_on_unowned(world: &World, poked: &mut Vec<i32>) -> Option<String> {
+    for socket in world.jars() {
+        let Ok(fields) = spyc_jar::client::describe(&socket) else {
+            continue;
+        };
+        let field = |key: &str| {
+            fields
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.as_str())
+        };
+        let Some(pid) = field("program_pid").and_then(|p| p.parse::<i32>().ok()) else {
+            continue;
+        };
+        let left = field(spyc_jar::state::OWNER_LEFT);
+        let let_go = field("owner_pid").is_some_and(str::is_empty) && left.is_some();
+        if let_go && !poked.contains(&pid) && poke(world, pid) {
+            poked.push(pid);
+        }
+        let heard = world.root.join("pokes").join(format!("{pid}.heard"));
+        if poked.contains(&pid) && std::fs::read(&heard).is_ok_and(|h| !h.is_empty()) {
+            return Some(format!(
+                "program {pid} answered a poke written after its jar at {} let its owner go \
+                 (owner_left {left:?}): no Kill reached it, and it runs owned by no spyc",
+                socket.display()
+            ));
+        }
+    }
+    None
+}
+
+/// Wait for spyc `owner` to run `tabs` programs in jars it owns and none to
+/// run in a jar it doesn't, adding each program seen to `seen`. A program
+/// of an [`answering_home`] that runs on after its jar let its owner go
+/// fails it at once ([`ran_on_unowned`]).
+fn runs_only_its_own(world: &World, owner: i32, tabs: usize, seen: &mut Vec<i32>) {
+    let mut poked = Vec::new();
+    eventually(
+        &format!("spyc {owner} runs {tabs} programs, and no other runs"),
+        || {
+            if let Some(fact) = ran_on_unowned(world, &mut poked) {
+                panic!("{fact}");
+            }
+            let held = held_programs(world, owner);
+            seen.extend(held.iter().map(|(p, _)| *p));
+            let live: Vec<_> = held.iter().filter(|(p, _)| alive(*p)).collect();
+            live.len() == tabs && live.iter().all(|(_, owned)| *owned)
+        },
+        || {
+            let held: Vec<_> = held_programs(world, owner)
+                .into_iter()
+                .map(|(p, owned)| (p, owned, alive(p)))
+                .collect();
+            format!("(program, owned, runs): {held:?}")
+        },
+    );
+}
+
+/// Quit `a`, and wait for every program in `seen` or ever started to end.
+fn quit_ends_all(world: &World, a: &mut Spyc, seen: &[i32]) {
+    quit(a);
+    let ever: Vec<i32> = world
+        .starts()
+        .into_iter()
+        .map(|(p, _)| p)
+        .chain(seen.iter().copied())
+        .collect();
+    eventually(
+        "no program outlives the quit",
+        || ever.iter().all(|p| !alive(*p)),
+        || {
+            format!(
+                "still running: {:?}",
+                ever.iter().filter(|p| alive(**p)).collect::<Vec<_>>()
+            )
+        },
+    );
+}
+
+/// Whether spyc `pid` has noted that a tab's start stopped at `tui.start`.
+fn start_stopped(world: &World, pid: i32) -> bool {
+    noted_by(world, pid)
+        .iter()
+        .any(|l| l.contains("didn't start") && l.contains("a panic at tui.start"))
+}
+
+/// `^a R` in `a`, answered yes when it asks, until `done`.
+fn restart_tab(a: &Spyc, mut done: impl FnMut() -> bool) {
+    let from = a.text().len();
+    a.type_keys(b"\x01R");
+    let mut answered = false;
+    eventually(
+        "the restart is asked about, or made",
+        || {
+            if !answered && squeezed(&a.text()[from..]).contains("[y/N]") {
+                a.type_keys(b"y");
+                answered = true;
+            }
+            done()
+        },
+        || a.tail(),
+    );
+}
+
+/// #1875: only a panic that ends spyc is a crash. A tab's start that panics
+/// on its worker, which catches it, is a bug spyc outlives: the program the
+/// start began in its jar ends, as one whose start failed any other way, and
+/// none outlives a quit. `SPYC_PANIC_AT=tui.start` panics the first tab's
+/// start once its program runs in its jar.
+#[test]
+#[ignore = "red: #1875, a start that panics on its worker leaves its program running, owned by no spyc"]
+fn a_start_that_panics_on_its_worker_leaves_no_program_running() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = answering_home(&world, TABS);
+    let dir = world.project("alpha");
+    let mut a = Spyc::start_with(
+        &world,
+        spyc,
+        (&home, &dir),
+        &[],
+        &[("SPYC_PANIC_AT", "tui.start")],
+    );
+    a.wait_drawn("alpha-files.txt");
+    eventually(
+        "spyc notes the start that stopped at tui.start",
+        || start_stopped(&world, a.pid()),
+        || format!("{:?}; {}", noted_by(&world, a.pid()), a.tail()),
+    );
+    let mut seen = Vec::new();
+    runs_only_its_own(&world, a.pid(), TABS - 1, &mut seen);
+    quit_ends_all(&world, &mut a, &seen);
+}
+
+/// #1875: a `^a R` whose start panics on its worker leaves no program of
+/// the tab's running. That start had run, so the tab names no program
+/// (#1792), and the next `^a R` starts nothing and says the tab can't be
+/// restarted: no second copy ever runs, and none outlives a quit.
+/// `SPYC_PANIC_AT=tui.start:3` panics the start after the [`TABS`] startup
+/// tabs'.
+#[test]
+#[ignore = "red: #1875, a restart that panics on its worker leaves its program running, owned by no spyc"]
+fn a_restart_that_panics_on_its_worker_leaves_no_second_copy() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let home = answering_home(&world, TABS);
+    let (mut a, before) = plain_in(&world, &home, false, &[("SPYC_PANIC_AT", "tui.start:3")]);
+    let mut seen: Vec<i32> = before.jars.values().copied().collect();
+    restart_tab(&a, || start_stopped(&world, a.pid()));
+    runs_only_its_own(&world, a.pid(), TABS - 1, &mut seen);
+    let started = world.starts().len();
+    let from = a.text().len();
+    restart_tab(&a, || {
+        world.starts().len() > started
+            || squeezed(&a.text()[from..]).contains("restart:nothingwasstarted")
+    });
+    assert_eq!(
+        world.starts().len(),
+        started,
+        "the restart started a program where the tab names none: {}",
+        a.tail()
+    );
+    runs_only_its_own(&world, a.pid(), TABS - 1, &mut seen);
+    // `^a R` leaves the pane focused, where `:q` would go to the program:
+    // `^a k` takes focus back up to the files.
+    a.type_keys(b"\x01k");
+    quit_ends_all(&world, &mut a, &seen);
 }

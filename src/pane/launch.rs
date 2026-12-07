@@ -140,6 +140,9 @@ impl Pane {
             earlier,
             forget,
         })?;
+        if host.jarred() {
+            spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiStart);
+        }
         // A program taken back from its jar: its pane starts from the jar's
         // snapshot, and the replay brings it up to date; the jar says, when it
         // answers, who turned the kitty keyboard flags in force on.

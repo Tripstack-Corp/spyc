@@ -16,6 +16,14 @@ use crate::{Tui, resume_tui, suspend_tui};
 use super::subshell_banner;
 use super::{Message, Wake};
 
+/// `tui.input`: in a debug build, the reader's panic at the first F12 it
+/// reads, when `SPYC_PANIC_AT` asks.
+fn f12_panic_point(ev: &Event) {
+    if matches!(ev, Event::Key(k) if k.code == event::KeyCode::F(12)) {
+        spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiInput);
+    }
+}
+
 /// Owns the parkable crossterm input-reader thread (MVU Phase 1). The
 /// reader becomes the SOLE caller of `event::poll`/`event::read`. Modelled
 /// on `ParserWorker` (src/pane/mod.rs): a stop flag set on `Drop`, then
@@ -147,7 +155,7 @@ pub(super) fn spawn_input_reader(
                     match event::poll(READER_POLL) {
                         Ok(true) => match event::read() {
                             Ok(ev) => {
-                                spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiInput);
+                                f12_panic_point(&ev);
                                 let forward = reader_forwards(&ev);
                                 // Counted before it's sent, so the loop never
                                 // takes an input the count doesn't hold.
