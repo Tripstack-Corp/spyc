@@ -1344,6 +1344,25 @@ mod tests {
         });
     }
 
+    /// #1848: what `spyc attach NAME` prints for a session saved elsewhere,
+    /// all of it, shows the record's host name with its control and format
+    /// characters escaped, and cut short.
+    #[test]
+    fn attach_shows_a_host_name_from_another_machines_record_escaped() {
+        use crate::state::sessions::elsewhere;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let saved = elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
+            elsewhere::set(&saved, "process_host", elsewhere::odd_host().into());
+            let why = choose(&[], Some("ELSEWHERE_TEST")).unwrap_err();
+            let said = or_restore(why, &[], || {
+                restorable(&crate::state::sessions::load_manifests())
+            });
+            assert!(said.contains("another machine"), "premise: {said:?}");
+            elsewhere::assert_shown_safely(&said, "spyc attach's error");
+        });
+    }
+
     #[test]
     fn no_name_takes_the_only_session_and_asks_among_several() {
         let one = [session("ANISE", None)];

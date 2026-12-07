@@ -344,3 +344,25 @@ fn taking_a_session_over_makes_its_tabs_jar_token_this_spycs() {
         );
     });
 }
+
+/// A record's host name is another machine's text: the picker row and the
+/// take-over question show it with its control and format characters
+/// escaped, and cut short.
+#[test]
+fn a_host_name_from_another_machines_record_is_shown_escaped_and_cut_short() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        let saved = elsewhere::save(1, "ELSEWHERE_TEST", crate_root());
+        elsewhere::set(&saved, "process_host", elsewhere::odd_host().into());
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.show_session_picker();
+        let row = cursored_line(&app);
+        assert!(row.contains("ELSEWHERE_TEST"), "premise: its row: {row:?}");
+        elsewhere::assert_shown_safely(&row, "the picker row");
+        press(&mut app, KeyCode::Enter);
+        let crate::app::Mode::Prompting(prompt) = &app.state.mode else {
+            panic!("premise: Enter asks");
+        };
+        elsewhere::assert_shown_safely(&prompt.prefix, "the take-over question");
+    });
+}
