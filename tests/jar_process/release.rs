@@ -247,3 +247,50 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     drop(released);
     eventually("the acknowledged jar to end", || !jar.socket.exists());
 }
+
+/// A detached owner's connection is let go (`conn::release`), so the jar
+/// shuts it both ways (`Conn::close`) and reads nothing more from it: only
+/// a connection that holds the lease is left open to read. The program has
+/// the jar detach its owner, which reads to the end of what the jar sends it
+/// and then sends a frame: the frame must fail. Linux only: there a socket
+/// shut both ways fails its peer's next write at once, which macOS isn't
+/// known to do.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_detached_owners_connection_is_read_no_more() {
+    let files = socket_dir();
+    let asks = files.path().join("asks");
+    let made = Command::new("mkfifo").arg(&asks).status().expect("mkfifo");
+    assert!(made.success(), "mkfifo asks");
+    // Read and written here, so neither end waits for the other to open.
+    let mut ask = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&asks)
+        .expect("the program's FIFO");
+    let program = format!(
+        "exec '{}' program-events < '{}'",
+        env!("CARGO_BIN_EXE_spyc-jar"),
+        asks.display()
+    );
+    // A deadline past the test's length: the owner's lease goes by the
+    // detach, never by its silence.
+    let mut jar = Jar::start(&["--deadline-ms", "600000"], &sh(&program));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, false, |s| s.contains("program: attached"));
+    ask.write_all(b"detach\n")
+        .expect("ask the program to detach its owner");
+    // To the end of what the jar sends: the detach has let the lease go,
+    // then closed the connection.
+    while let Ok(Some(_)) = next_msg(&mut owner) {}
+    assert!(
+        described(&jar, "owner").starts_with("none"),
+        "premise: the detached owner's lease has gone"
+    );
+    let after = owner.send(&Msg::Ping { n: 1 });
+    assert!(
+        after.is_err(),
+        "the jar still reads the connection of an owner it detached"
+    );
+}
