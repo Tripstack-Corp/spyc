@@ -64,8 +64,8 @@ struct Acceptor {
     thread: Option<thread::JoinHandle<()>>,
 }
 
-/// How long a connection's write may take, and a lookup's question from its
-/// welcome.
+/// How long a connection's write may take, and a lookup's question and every
+/// answer to it from its welcome.
 const WAIT: Duration = Duration::from_secs(5);
 /// How long the program has to go after `SIGHUP` before `SIGKILL`.
 const HANGUP_GRACE: Duration = Duration::from_secs(2);
@@ -377,12 +377,20 @@ fn lookup(held: &Held, sock: &UnixStream) {
         });
         return;
     }
+    // From the welcome on, a write has only what is left of the lookup's 5 s,
+    // never a write timeout of its own: one that won't take its answers is
+    // closed at them, whatever they are doing (#1789).
+    let question_by = Instant::now() + WAIT;
+    let answer_by = |msg: &Msg| {
+        let left = question_by.saturating_duration_since(Instant::now());
+        !left.is_zero() && sock.set_write_timeout(Some(left)).is_ok() && answer(msg)
+    };
     let (rows, cols) = held
         .master
         .as_ref()
         .and_then(|m| rustix::termios::tcgetwinsize(m).ok())
         .map_or((0, 0), |w| (w.ws_row, w.ws_col));
-    let welcomed = answer(&Msg::Welcome {
+    let welcomed = answer_by(&Msg::Welcome {
         version: version.min(proto::VERSION),
         child_pid: 0,
         head: 0,
@@ -396,7 +404,7 @@ fn lookup(held: &Held, sock: &UnixStream) {
     // The frame rule, as `carried` keeps it: an unknown kind is skipped if
     // ancillary and answered if critical, and the question is still to come,
     // within one deadline however many frames come first.
-    let mut question = crate::jar::By::until(sock, Instant::now() + WAIT);
+    let mut question = crate::jar::By::until(sock, question_by);
     let reply = loop {
         match proto::read_msg(&mut question) {
             Ok(Some(Msg::Ping { n })) => break Msg::Pong { n },
@@ -413,14 +421,14 @@ fn lookup(held: &Held, sock: &UnixStream) {
             }
             Ok(None) => {}
             Err(proto::ReadError::UnknownCritical(kind)) => {
-                if !answer(&Msg::Unsupported { kind }) {
+                if !answer_by(&Msg::Unsupported { kind }) {
                     return;
                 }
             }
             Err(_) => return,
         }
     };
-    answer(&reply);
+    answer_by(&reply);
 }
 
 /// What a held jar says of itself: enough to be told apart and to keep its
