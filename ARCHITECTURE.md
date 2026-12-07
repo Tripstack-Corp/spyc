@@ -1473,6 +1473,21 @@ setting alike: nothing decides what a build does by its version
   its jar dies, `^a R` and `:hooks on!` look at the jar as it is, not at
   the label, and refuse while what the program left outlives it (D8).
   Guarded by `r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label`.
+  Every start in the place of a program whose end wasn't seen looks for
+  what it left as it starts, on the start's worker, whatever reached it
+  (`^a R`'s `y`, `:hooks on!`, the token path or the tab's own
+  connection); a question asked before decides nothing. `end_held` says a
+  jar gone before any kill went, with no exit seen over the tab's
+  connection, is `jar::GoneFirst`, and a restart of a tab whose jar has
+  already gone carries what the tab knew of its program
+  (`App::lost_jar_of`, `Record::Lost`). Either way the start refuses while
+  anything the program left runs (#1582), or, knowing no program, refuses
+  outright. Guarded by
+  `a_restart_confirmed_once_its_jar_died_starts_no_second_copy`,
+  `a_told_tabs_restart_confirmed_once_its_jar_is_seen_gone_starts_no_second_copy`,
+  `a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`,
+  `a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy` and
+  `a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

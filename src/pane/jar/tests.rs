@@ -790,8 +790,14 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     // the jar it replaces), then the new start. Started at once instead, a
     // jar slow to end under load was taken for a running one (#1454).
     first.child.kill().unwrap();
-    end_held(&place, &place.socket("0123456789abcdef"), None, None, None)
-        .expect("the restart sees its last jar go");
+    // With no connection of the tab's given, its program's exit isn't seen
+    // here: a jar gone before any kill went is `GoneFirst`, on which the
+    // start looks for what the program left before it starts (#1792).
+    match end_held(&place, &place.socket("0123456789abcdef"), None, None, None) {
+        Ok(()) => {}
+        Err(e) if e.downcast_ref::<crate::pane::jar::GoneFirst>().is_some() => {}
+        Err(e) => panic!("the restart sees its last jar go: {e:#}"),
+    }
     let mut restarted = spawn_in(&place, "exec cat", dir.path()).unwrap();
     assert!(restarted.jarred(), "a restart gets a jar");
     restarted.shutdown(END);

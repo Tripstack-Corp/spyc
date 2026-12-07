@@ -19,6 +19,11 @@
 //! closes as its jar goes is looked at again: a jar whose program had
 //! already ended takes its socket and lock away, then closes one it has just
 //! welcomed (#1695).
+//!
+//! A jar that has gone with no exit seen, whether after the kill
+//! ([`GoneUnseen`]) or before it ([`GoneFirst`]), leaves whether the program
+//! outlived it to the caller, which looks for what the program left before
+//! anything starts (#1582).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -72,6 +77,24 @@ impl std::fmt::Display for GoneUnseen {
 }
 
 impl std::error::Error for GoneUnseen {}
+
+/// A restart's jar has gone before any kill went to its program, and no
+/// exit came over the tab's own connection: whether the program, or what
+/// it left, outlived the jar is for the caller to look (#1792, #1582).
+#[derive(Debug)]
+pub struct GoneFirst(pub PathBuf);
+
+impl std::fmt::Display for GoneFirst {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "its jar at {} has gone, and its program's end wasn't seen",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for GoneFirst {}
 
 /// One restart's end of the jar at `socket`: what it has done and said.
 struct Ending<'a> {
@@ -215,7 +238,12 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
             if ending.killed || ending.told {
                 return Err(GoneUnseen(socket.to_path_buf()).into());
             }
-            return Ok(());
+            // Gone before any kill went: its end was seen only where the
+            // program's exit came over the tab's own connection.
+            if own.and_then(OwnLink::exit).is_some_and(|s| !lost(&s)) {
+                return Ok(());
+            }
+            return Err(GoneFirst(socket.to_path_buf()).into());
         }
         if let Some(jar) = super::unreached(socket, process) {
             // A jar ending takes its socket and lock file away before its
@@ -555,12 +583,17 @@ impl OwnLink {
                 break status;
             }
         };
-        if Lost::ALL.iter().any(|l| status.signal() == Some(l.label())) {
+        if lost(&status) {
             return Err(ToldToEnd(ending.socket.to_path_buf()).into());
         }
         ending.see_jar_go()?;
         Ok(true)
     }
+}
+
+/// Whether `status` is a connection's loss, not the program's exit.
+fn lost(status: &ExitStatus) -> bool {
+    Lost::ALL.iter().any(|l| status.signal() == Some(l.label()))
 }
 
 impl Drop for OwnLink {

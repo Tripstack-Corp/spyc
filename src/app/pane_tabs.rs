@@ -493,7 +493,8 @@ impl App {
             record_process: None,
         };
         let replaced = self.held_jar_of(tab_idx);
-        let record = Record::replacing(replaced.as_ref());
+        let lost = self.lost_jar_of(tab_idx);
+        let record = Record::replacing(replaced.as_ref(), lost.as_ref());
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
                 super::pane_starts::note_codex_launch(&mut info, home, &p, cmd, cwd);
@@ -757,6 +758,7 @@ impl App {
             }
         };
         let replaced = self.held_jar_of(idx);
+        let lost = self.lost_jar_of(idx);
         // Kill the outgoing child before its replacement spawns, so two agents
         // never briefly share the cwd; `replace_at` reaps the rest of the tree.
         // A program in a jar is ended there by the start, over the tab's own
@@ -773,7 +775,7 @@ impl App {
         }
         // A failed spawn leaves the existing tab in place — keep
         // `open_pane_tab_into`'s error flash rather than claiming success.
-        let record = Record::replacing(replaced.as_ref());
+        let record = Record::replacing(replaced.as_ref(), lost.as_ref());
         if !self.open_pane_tab_into(&restart.command, &cwd, TabSlot::Replace(idx), record) {
             return;
         }

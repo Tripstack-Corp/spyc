@@ -151,7 +151,12 @@ mod checks {
         drop(listener);
         drop(lock);
         let ended = ending.join().unwrap();
-        assert!(ended.is_ok(), "{ended:?}");
+        // Gone before any kill went, its program's exit not seen here: the
+        // start looks for what the program left before it starts (#1792).
+        let gone_first = ended
+            .as_ref()
+            .is_err_and(|e| e.downcast_ref::<crate::pane::jar::GoneFirst>().is_some());
+        assert!(ended.is_ok() || gone_first, "{ended:?}");
     }
 
     /// A restart whose jar closes every connection unanswered and stays

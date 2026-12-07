@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::pane::jar;
 
 use super::super::{App, Mode, Prompt, PromptKind};
-use super::{ASK_OWNER, UNSEEN_GONE, refusal, survivors};
+use super::{ASK_OWNER, unseen_refusal};
 
 /// A restart of a tab whose jar may still hold its program (C2): `^a R`
 /// asks before it ends that program, and refuses, naming the other spyc,
@@ -23,6 +23,25 @@ impl App {
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
         let process = entry.pane.host.jar_facts.process;
         jar::held(entry.pane.jar_socket(), process).map(|s| (s.to_path_buf(), process))
+    }
+
+    /// The jar of the active project's tab at `idx` when it has gone and
+    /// nothing saw the tab's program end, and what the tab knew of that
+    /// program: a start in its place looks first for what the program left
+    /// (#1582, #1792).
+    pub(in crate::app) fn lost_jar_of(&self, idx: usize) -> Option<(PathBuf, jar::JarFacts)> {
+        let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
+        let facts = entry.pane.host.jar_facts;
+        let socket = entry.pane.jar_socket()?;
+        let unseen = facts.told_to_end
+            || entry.pane.detached()
+            || entry.pane.exit_status().is_none_or(|s| {
+                [jar::Lost::Held, jar::Lost::Gone]
+                    .iter()
+                    .any(|l| s.signal() == Some(l.label()))
+            });
+        (unseen && jar::held(Some(socket), facts.process).is_none())
+            .then(|| (socket.to_path_buf(), facts))
     }
 
     /// The connection of the active project's tab whose program runs in the
@@ -125,11 +144,7 @@ impl App {
         if !(away && gone) {
             return None;
         }
-        match facts.program {
-            Some(program) => survivors(program).map(|left| refusal(&left)),
-            // A kill went, and nothing can show the program gone (#1792).
-            None => facts.told_to_end.then(|| UNSEEN_GONE.to_string()),
-        }
+        unseen_refusal(facts.program, facts.told_to_end)
     }
 
     /// Why `^a R` can't end the program the jar at `socket` holds, if it
