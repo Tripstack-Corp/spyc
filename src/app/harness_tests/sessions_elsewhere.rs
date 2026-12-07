@@ -52,3 +52,35 @@ fn the_picker_names_where_a_session_saved_elsewhere_ran() {
         );
     });
 }
+
+/// `spyc -r` restores a session saved elsewhere only on a choice: `Enter`
+/// or its number asks, `c` restores a copy, and an answer that is neither
+/// that nor `t`, `y` too, restores nothing.
+#[test]
+fn a_session_saved_elsewhere_is_restored_only_on_a_choice() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        elsewhere::save(1, "ELSEWHERE_TEST", crate_root());
+        let answers: [&[KeyCode]; 5] = [
+            &[KeyCode::Enter, KeyCode::Enter],
+            &[KeyCode::Enter, KeyCode::Char('n')],
+            &[KeyCode::Enter, KeyCode::Esc],
+            &[KeyCode::Enter, KeyCode::Char('y')],
+            &[KeyCode::Char('1'), KeyCode::Enter],
+        ];
+        for keys in answers {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            assert!(!restored(&app), "premise: a new spyc's pane height differs");
+            app.show_session_picker();
+            for &code in keys {
+                press(&mut app, code);
+            }
+            assert!(!restored(&app), "restored without a choice, after {keys:?}");
+        }
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(restored(&app), "choosing a copy didn't restore it");
+    });
+}
