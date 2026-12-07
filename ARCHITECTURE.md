@@ -1433,8 +1433,11 @@ moved spyc let its jars go first.
 <!-- SPYC-TRAP: session-bound-by-its-own-jar -->
 A session goes by a name once its own jar is bound at `sessions/<NAME>.sock`
 (#1742), so `session::start` counts a start as its own only when the jar bound
-there is, by the kernel's peer pid, the one this start spawned. Every start in
-a sessions directory holds `starting.lock`, a `flock`, from its look at the
+there is, by the kernel's peer pid, the one this start spawned. A jar takes
+its lock before it binds its socket, so the start waits for the socket as well
+as the lock: read at the lock alone, its own jar, not yet bound, described
+nothing and was taken for another session's. Every start in a sessions
+directory holds `starting.lock`, a `flock`, from its look at the
 name until then. Two `^d` under one name at once each found the name free,
 each saved its token over the other's, and each took the jar that bound first
 for its own: one spyc let its tabs go into a session that wasn't its own. A

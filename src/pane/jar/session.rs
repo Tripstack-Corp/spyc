@@ -765,7 +765,7 @@ pub(super) fn start_in(
     crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionJar);
     let until = Instant::now() + place.hold;
     let ours = |token: &[u8]| super::tokens::load(place, &socket).as_deref() == Some(token);
-    while socket_state(&socket) != SocketState::Live {
+    while !bound(&socket) {
         if Instant::now() >= until || jar.try_wait().is_ok_and(|exit| exit.is_some()) {
             let _ = jar.kill();
             let _ = jar.wait();
@@ -846,6 +846,14 @@ fn starting(sessions: &Path, wait: Duration) -> anyhow::Result<std::fs::File> {
             Err(e) => return Err(e).with_context(|| format!("lock {}", at.display())),
         }
     }
+}
+
+/// Whether a jar is bound at `socket`: live, and its socket there. A jar
+/// takes its lock before it binds, so a held lock with no socket yet is a jar
+/// still starting, with nothing at the name to describe it (#1742).
+fn bound(socket: &Path) -> bool {
+    use super::place::{SocketState, socket_state};
+    socket_state(socket) == SocketState::Live && socket.symlink_metadata().is_ok()
 }
 
 /// Whether the jar bound at `socket` is the process `pid`, as the kernel
