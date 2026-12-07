@@ -259,6 +259,24 @@ fn a_held_jar_records_how_its_program_ended() {
     );
 }
 
+/// #1792: a held jar's record says it holds its program as a failure, the
+/// jar's own, which is how a reader takes it: the record a real held jar
+/// writes, not a fixture.
+#[test]
+fn a_held_jars_record_reads_as_a_failure() {
+    let mut h = held_by("error");
+    assert_failed(&h, "held");
+    std::fs::write(&h.stop, "").expect("stop the program");
+    assert!(h.jar.ended(), "the held jar outlived its program");
+    let record = spyc_jar::record::path(&h.jar.socket);
+    let text = std::fs::read_to_string(&record).unwrap_or_else(|e| format!("({e})"));
+    assert!(
+        spyc_jar::record::last(&text, spyc_jar::record::Kind::Failure)
+            .is_some_and(|t| t.contains("holds its program")),
+        "a held jar's record doesn't read as a failure: {text:?}"
+    );
+}
+
 /// Nothing can attach to a held jar, so once its last connection has gone
 /// it ends its program, as a closed terminal would, and goes. The program
 /// ignores the hangup, so it takes the kill that follows.
