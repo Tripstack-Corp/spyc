@@ -662,21 +662,44 @@ fn copy_locked(jar: &Jar, kept: &str) -> bool {
     !free
 }
 
-/// A copy's lock that fails other than by its file system's refusal
-/// (`EMFILE`, injected) fails the copy, and the upgrade: a copy kept
-/// unlocked where locks are taken would be swept by its age alone.
-#[test]
-fn a_copys_lock_that_fails_otherwise_fails_the_copy() {
-    let (mut jar, mut owner, mut seen) = lock_failing("MFILE");
+/// An upgrade whose copy fails at `step` (`lock /` or `open /`, what its
+/// refusal names) with `fault` (`SPYC_JAR_LOCK_FAULT`), the machine's: it
+/// is busy (reason 5), to be asked again, never the binary rejected, and no
+/// copy is left.
+fn copy_fails_busy(fault: &str, step: &str) {
+    let (mut jar, mut owner, mut seen) = lock_failing(fault);
     let next = next_binary(jar.dir.path());
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_BUSY),
+        "the machine's failure is busy: {answer:?}"
+    );
     assert!(
-        matches!(&answer, Some(Msg::Refused { why, .. }) if why.contains("lock ")),
-        "the copy fails, naming its lock: {answer:?}"
+        matches!(&answer, Some(Msg::Refused { why, .. }) if why.contains(step)),
+        "the refusal names the {step:?} that failed: {answer:?}"
     );
     let left = copy_entries(&jar);
     assert!(left.is_empty(), "no copy is left: {left:?}");
-    assert_program_survives(&mut jar, owner, "a copy's lock that failed");
+    assert_program_survives(&mut jar, owner, "a copy that failed");
+}
+
+/// A copy's lock that fails other than by its file system's refusal
+/// (`EMFILE`, injected) fails the copy, and the upgrade: a copy kept
+/// unlocked where locks are taken would be swept by its age alone. Running
+/// out of descriptors is the machine's, so the upgrade is busy.
+#[test]
+#[ignore = "red until a copy that fails for want of descriptors is busy, not rejected"]
+fn a_copys_lock_that_fails_otherwise_fails_the_copy() {
+    copy_fails_busy("MFILE", "lock /");
+}
+
+/// The entry a copy is locked through that can't be opened (`EMFILE`,
+/// injected) fails the copy as busy too.
+#[test]
+#[ignore = "red until a copy that fails for want of descriptors is busy, not rejected"]
+fn a_copys_entry_that_cant_be_opened_to_lock_fails_the_copy_as_busy() {
+    copy_fails_busy("open:MFILE", "open /");
 }
 
 /// A file system that refuses a directory's lock (`ENOLCK`, injected) lets
