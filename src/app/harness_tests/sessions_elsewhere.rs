@@ -202,22 +202,28 @@ fn resumed(dir: &std::path::Path) -> bool {
         .any(|w| w[0] == "resume" && w[1] == CONVERSATION)
 }
 
-/// A session a spyc before #1848 saved says nothing of where it ran, and
-/// `spyc -r` restores it as it always has: no question, its own file, and its
-/// conversations resumed.
+/// A version 2 file, as 2.4.0 wrote it, says nothing of where its spyc ran,
+/// and `spyc -r` restores it as it always has: no question, its own file, and
+/// its conversations resumed.
 #[test]
-fn a_session_an_older_spyc_saved_restores_and_resumes_with_no_question() {
+fn a_version_2_session_restores_and_resumes_with_no_question() {
+    use super::manifest_v2::{dead_pid, manifest, project, write_manifest};
     let tmp = tempfile::tempdir().expect("tempdir");
-    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+    super::manifest_v2::in_temp_home(tmp.path(), |state_root| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let codex = fake_agent(&dir, "codex");
-        elsewhere::save_older(
-            1,
-            "OLDER_TEST",
-            crate_root(),
-            vec![elsewhere::codex_tab(&codex, &dir, CONVERSATION)],
-            false,
-        );
+        let tab = serde_json::json!({
+            "command": codex, "label": "codex", "cwd": dir,
+            "agent_kind": "codex", "agent_session_id": CONVERSATION,
+            "codex_home": dir.join("codex-home")
+        });
+        let id = "0190f000-1848-7000-8000-00000000f00d";
+        let mut only = project(id, crate_root(), crate_root(), vec![tab]);
+        only["pane_height_pct"] = elsewhere::PANE_PCT.into();
+        let mut saved = manifest(1, "OLDER_TEST", 1_700_000_000, id, vec![only]);
+        saved["pid"] = dead_pid().into();
+        saved["process_started"] = 1_700_000_000_u64.into();
+        write_manifest(state_root, 1, &saved);
         let mut app = App::test_app(dir.clone());
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);

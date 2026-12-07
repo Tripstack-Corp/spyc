@@ -48,8 +48,8 @@ pub fn save_before_a_restart(
     write(id, name, dir, tabs, Some(marks(true)))
 }
 
-/// Save session `id` as a spyc before #1848 saved it, saying nothing of
-/// where it ran: one that ran until it went (its pid ended), or that
+/// Save session `id` as a 3.0 spyc before #1848 saved it, today's form
+/// with nothing of where it ran: one that ran until it went (its pid ended), or that
 /// `released` it to the spyc after it, as a handover does (no pid).
 pub fn save_older(
     id: u64,
