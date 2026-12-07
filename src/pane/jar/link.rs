@@ -338,8 +338,13 @@ pub(super) fn read_frames(
             Ok(Some(Msg::Exited { code, signaled })) => {
                 link.set_exit(if signaled {
                     ExitStatus::with_signal(&format!("signal {code}"))
+                } else if let Ok(code) = u32::try_from(code) {
+                    ExitStatus::with_exit_code(code)
                 } else {
-                    ExitStatus::with_exit_code(u32::try_from(code).unwrap_or(1))
+                    // The code a jar keeps when it couldn't learn how its
+                    // program ended: its record says why.
+                    show_record(socket, bytes);
+                    ExitStatus::with_signal(EXIT_UNKNOWN)
                 });
                 let _ = link.out.send(&Msg::AckExit);
                 break;
@@ -391,14 +396,8 @@ fn connection_lost(
         let _ = bytes.send(vec![RESYNC]);
         let _ = bytes.send(super::as_screen(&note).into_bytes());
     }
-    if lost == Lost::Gone
-        && let Some((note, record, text)) = record_note(socket)
-    {
-        let _ = bytes.send(vec![RESYNC]);
-        // Marked shown once the tab has it to show, and as read.
-        if bytes.send(super::as_screen(&note).into_bytes()).is_ok() {
-            super::place::record_shown_as(&record, &text);
-        }
+    if lost == Lost::Gone {
+        show_record(socket, bytes);
     }
     link.set_exit(ExitStatus::with_signal(lost.label()));
 }
@@ -424,6 +423,22 @@ fn after_gap(link: &Link, repaint: &mut Repaint, end: u64) {
     match repaint.start(link.rows_cols(), end.max(link.gate.live_from())) {
         Some((rows, cols)) => link.resize_pty(rows, cols),
         None => repaint.gap(Instant::now()),
+    }
+}
+
+/// What a tab says in place of an exit when its jar couldn't learn how its
+/// program ended (#1792).
+pub const EXIT_UNKNOWN: &str = "exit unknown";
+
+/// The note on the record the jar at `socket` left, put on its tab's screen
+/// ([`record_note`]); nothing when it left none.
+fn show_record(socket: &std::path::Path, bytes: &mpsc::SyncSender<Vec<u8>>) {
+    if let Some((note, record, text)) = record_note(socket) {
+        let _ = bytes.send(vec![RESYNC]);
+        // Marked shown once the tab has it to show, and as read.
+        if bytes.send(super::as_screen(&note).into_bytes()).is_ok() {
+            super::place::record_shown_as(&record, &text);
+        }
     }
 }
 
