@@ -440,26 +440,36 @@ fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, 
     let text = std::fs::read(&record).ok()?;
     let shown = String::from_utf8_lossy(&text);
     let at = record.display();
-    let quote = spyc_jar::client::shown;
     let note = match spyc_jar::record::said(&shown) {
         Said::Failed(failure) => {
-            let failure = quote(failure);
-            format!("\n[spyc: this tab's jar failed; its record is {at}: {failure}]\n")
+            let failure = quoted(failure);
+            format!("\n[spyc: this tab's jar failed; its record is {at}{failure}]\n")
         }
         Said::ProgramEnded(end) => {
-            let end = quote(end);
+            let end = quoted(end);
             format!(
-                "\n[spyc: this tab's jar was lost after its program ended: {end}; its record is {at}]\n"
+                "\n[spyc: this tab's jar was lost after its program ended{end}; its record is {at}]\n"
             )
         }
         // Nothing in it spyc knows: its last words, shown, deciding nothing.
         Said::Unknown(Some(last)) => {
-            let last = quote(last);
-            format!("\n[spyc: this tab's jar went; its record is {at}: {last}]\n")
+            let last = quoted(last);
+            format!("\n[spyc: this tab's jar went; its record is {at}{last}]\n")
         }
         Said::Unknown(None) => format!("\n[spyc: this tab's jar went; its record is {at}]\n"),
     };
     Some((note, record, text))
+}
+
+/// `text`, a record's line, quoted after `: ` as a client shows a refusal's
+/// text (`client::shown`), or nothing when that leaves it blank.
+fn quoted(text: &str) -> String {
+    let shown = spyc_jar::client::shown(text);
+    if shown.trim().is_empty() {
+        String::new()
+    } else {
+        format!(": {shown}")
+    }
 }
 
 /// What a starting tab says of its last jar's record, set aside at `aside`
@@ -470,17 +480,16 @@ pub(super) fn aside_note(aside: &std::path::Path) -> String {
     let text = std::fs::read(aside).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
     let at = aside.display();
-    let quote = spyc_jar::client::shown;
     match spyc_jar::record::said(&text) {
         Said::Failed(_) => format!("This tab's last jar failed; its record is now {at}."),
         Said::ProgramEnded(end) => format!(
-            "This tab's last jar went after its program ended: {}; its record is now {at}.",
-            quote(end)
+            "This tab's last jar went after its program ended{}; its record is now {at}.",
+            quoted(end)
         ),
         Said::Unknown(Some(last)) => {
             format!(
-                "This tab's last jar left a record, now {at}: {}",
-                quote(last)
+                "This tab's last jar left a record, now {at}{}",
+                quoted(last)
             )
         }
         Said::Unknown(None) => format!("This tab's last jar left a record, now {at}."),
