@@ -30,6 +30,9 @@ mod test_programs;
 mod fork_lock;
 use fork_lock::{Fork, copy_program, spawn_on, write_program};
 
+#[path = "handover_faults/panics.rs"]
+mod panics;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
@@ -487,6 +490,21 @@ impl Spyc {
         args: &[&str],
         fault: Option<&str>,
     ) -> Self {
+        let fault: Vec<(&str, &str)> = fault
+            .map(|point| ("SPYC_HANDOVER_FAULT", point))
+            .into_iter()
+            .collect();
+        Self::start_with(world, exe, (home, cwd), args, &fault)
+    }
+
+    /// [`Self::start`], with `vars` set besides the world's.
+    fn start_with(
+        world: &World,
+        exe: &Path,
+        (home, cwd): (&Path, &Path),
+        args: &[&str],
+        vars: &[(&str, &str)],
+    ) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 30,
@@ -503,8 +521,8 @@ impl Spyc {
         for (k, v) in world.env(home) {
             cmd.env(k, v);
         }
-        if let Some(point) = fault {
-            cmd.env("SPYC_HANDOVER_FAULT", point);
+        for (k, v) in vars {
+            cmd.env(k, v);
         }
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);

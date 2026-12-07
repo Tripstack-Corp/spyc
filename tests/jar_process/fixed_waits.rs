@@ -120,6 +120,10 @@ fn sources() -> Vec<Source> {
             include_str!("../handover_faults.rs"),
         ),
         whole(
+            "tests/handover_faults/panics.rs",
+            include_str!("../handover_faults/panics.rs"),
+        ),
+        whole(
             "crates/spyc-jar/tests/wire_v1.rs",
             include_str!("../../crates/spyc-jar/tests/wire_v1.rs"),
         ),

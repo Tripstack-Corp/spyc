@@ -12,6 +12,8 @@
 //! - `attach.output`: the attach client's thread that writes the program's
 //!   output to the terminal, at the first output (G8c).
 //! - `tui.input`: spyc's input reader, at the first key it reads (G8d).
+//! - `tui.command`: spyc's UI thread, at the first `:` command it runs, its
+//!   tabs' jars linked (#1875).
 //!
 //! `SPYC_PAUSE_AT=<point>:<path>` makes the thread that reaches `<point>`
 //! wait there, the first time, until `<path>` (a FIFO the test made) is
@@ -32,6 +34,7 @@ pub enum Point {
     AttachRelay,
     AttachOutput,
     TuiInput,
+    TuiCommand,
     AppNew,
     ReleaseAnswer,
     ReleaseWritten,
@@ -39,10 +42,11 @@ pub enum Point {
 
 impl Point {
     /// Every point.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::AttachRelay,
         Self::AttachOutput,
         Self::TuiInput,
+        Self::TuiCommand,
         Self::AppNew,
         Self::ReleaseAnswer,
         Self::ReleaseWritten,
@@ -54,6 +58,7 @@ impl Point {
             Self::AttachRelay => "attach.relay",
             Self::AttachOutput => "attach.output",
             Self::TuiInput => "tui.input",
+            Self::TuiCommand => "tui.command",
             Self::AppNew => "app.new",
             Self::ReleaseAnswer => "release.answer",
             Self::ReleaseWritten => "release.written",

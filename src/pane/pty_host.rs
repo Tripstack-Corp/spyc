@@ -1287,3 +1287,76 @@ mod launch_env_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod panic_drop_tests {
+    //! #1875, the owner's rule: a panic is a crash, not a quit. A host dropped
+    //! as its thread panics ends its jar's connection as a crash would and
+    //! leaves the jar running; one dropped otherwise, as a quit drops a task's,
+    //! has its jar kill the program.
+
+    use spyc_jar::proto::{JarSignal, Msg};
+
+    use crate::pane::jar::fake::host_in_fake_jar;
+
+    /// A process for the fake jar to name as its program, which nothing here
+    /// may signal, ended when the test ends.
+    struct Bystander(std::process::Child);
+
+    impl Bystander {
+        fn start() -> Self {
+            use crate::fork_lock::Fork;
+            Self(
+                std::process::Command::new("sleep")
+                    .arg("60")
+                    .fork_spawn()
+                    .expect("start a bystander"),
+            )
+        }
+    }
+
+    impl Drop for Bystander {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// A panic is a crash, not a quit, on a worker too: one that panics
+    /// holding a jarred host (a tab's start that has taken its jar back, say)
+    /// tells the jar nothing. The connection closes, and the jar runs on with
+    /// its program for a restart or the next spyc to take back.
+    #[test]
+    #[ignore = "red: #1875, a host dropped by a panic has its jar kill the program"]
+    fn a_host_dropped_as_its_thread_panics_tells_its_jar_nothing() {
+        let bystander = Bystander::start();
+        let (jar, host) = host_in_fake_jar(bystander.0.id());
+        let worker = std::thread::spawn(move || {
+            let _host = host;
+            panic!("a bug, the host held");
+        });
+        assert!(worker.join().is_err(), "premise: the worker panicked");
+        // Every frame until the connection closes, which only the host's
+        // going does.
+        let frames = jar.rest();
+        assert!(
+            !frames.iter().any(|m| matches!(m, Msg::Signal { .. })),
+            "a panic is a crash, not a quit, but the jar was told to signal its program: {frames:?}"
+        );
+    }
+
+    /// The control: a host dropped with no panic, as a quit drops one, has its
+    /// jar kill the program.
+    #[test]
+    fn a_host_dropped_otherwise_has_its_jar_kill_the_program() {
+        let bystander = Bystander::start();
+        let (jar, host) = host_in_fake_jar(bystander.0.id());
+        drop(host);
+        let signal = loop {
+            if let Msg::Signal { signal } = jar.next() {
+                break signal;
+            }
+        };
+        assert_eq!(JarSignal::from_wire(signal), Some(JarSignal::Kill));
+    }
+}

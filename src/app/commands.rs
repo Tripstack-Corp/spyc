@@ -74,6 +74,7 @@ impl App {
     /// terminal-touching arms (shell, pager, overlay) stay here.
     pub fn dispatch_command(&mut self, input: &str) -> Vec<Effect> {
         use super::state::Update;
+        spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiCommand);
 
         // A `spyc.command`-registered `:`-command (from init.lua) isn't in the
         // static COMMAND_TABLE, and the pure `AppState::dispatch_command` can't
