@@ -466,7 +466,7 @@ fn sweep_session_tokens(place: &Place) -> usize {
         .filter(|name| !name.starts_with('.') && !pane_jars(name))
         .map(|name| sessions.join(format!("{name}.sock")))
         .filter(|socket| super::session::gone_on_evidence(socket))
-        .inspect(|socket| super::tokens::forget(place, socket))
+        .filter(|socket| super::tokens::forget(place, socket))
         .count()
 }
 
@@ -486,9 +486,12 @@ fn sweep_dir(place: &Place, dir: &Path, age: std::time::Duration) -> usize {
         .filter(|p| old_enough(p))
         .filter(|p| socket_state(p) == SocketState::Stale && std::fs::remove_file(p).is_ok())
         .inspect(|p| {
-            super::tokens::forget(place, p);
+            // A token another machine's spyc keeps under this name is its own,
+            // and so is the name (#1848).
+            if super::tokens::forget(place, p) {
+                let _ = super::session::forget_name(p);
+            }
             let _ = std::fs::remove_file(spyc_jar::lock::path(p));
-            let _ = super::session::forget_name(p);
             forget_record(p);
         })
         .count()

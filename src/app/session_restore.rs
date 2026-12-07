@@ -137,6 +137,66 @@ impl App {
         self.open_restored_pane_tab(command, cwd, home, tab)
     }
 
+    /// The `-r` picker's choice: a session saved on this process table comes
+    /// back at once; one saved on another, where this spyc can't see whether
+    /// it still runs, on a person's answer (#1848): take it over, a copy, or
+    /// no, the default.
+    pub(super) fn restore_or_ask(&mut self, session: Manifest) -> Vec<Effect> {
+        let Some(saved) = session.saved_where() else {
+            return self.restore_session(&session);
+        };
+        let name = if session.name.is_empty() {
+            "(unnamed)".to_owned()
+        } else {
+            session.name.clone()
+        };
+        self.state.mode = super::Mode::Prompting(super::Prompt::simple(
+            super::PromptKind::RestoreElsewhere(Box::new(session)),
+            format!(
+                "{name} was {saved}; spyc can't see whether it still runs there. \
+                 t: take it over (it doesn't)  c: a copy (it may)  [N]o "
+            ),
+        ));
+        Vec::new()
+    }
+
+    /// Take over a session saved on another process table, on a person's
+    /// word that it no longer runs there (#1848): its record and its jars'
+    /// tokens become this table's, then it is restored as it was, in its own
+    /// file, its conversations resumed.
+    pub(super) fn take_over_session(&mut self, mut manifest: Manifest) -> Vec<Effect> {
+        manifest.process_table = crate::proc_group::table::here();
+        manifest.pid = None;
+        manifest.process_started = None;
+        manifest.process_exact = crate::state::sessions::ProcessExact::default();
+        if let Some(place) = self.runtime.jar_place.clone() {
+            let session = (!manifest.name.is_empty()).then(|| {
+                crate::pane::jar::place::this_users_sessions()
+                    .join(format!("{}.sock", manifest.name))
+            });
+            let tabs = manifest.projects.iter().flat_map(|p| &p.tabs);
+            let sockets = tabs
+                .flat_map(|t| {
+                    let by_id = (!t.pane_id.is_empty()).then(|| place.socket(&t.pane_id));
+                    t.jar_socket.clone().into_iter().chain(by_id)
+                })
+                .chain(session);
+            for socket in sockets {
+                if let Err(e) = crate::pane::jar::take_over_token(&place, &socket) {
+                    self.state
+                        .flash_error(format!("{} wasn't taken over: {e:#}", manifest.name));
+                    return Vec::new();
+                }
+            }
+        }
+        if let Err(e) = crate::state::sessions::save_session(&manifest) {
+            self.state
+                .flash_error(format!("{} wasn't taken over: {e:#}", manifest.name));
+            return Vec::new();
+        }
+        self.restore_session(&manifest)
+    }
+
     /// Restore every project in `manifest`: the one the user was in into this
     /// spyc's active project, and each of the others beside it, out of view,
     /// in the order the file saved them.
@@ -168,7 +228,9 @@ impl App {
                 .flash_error(format!("session dir gone: {}", active.anchor().display()));
             return Vec::new();
         };
-        let running = manifest.running();
+        // A session saved elsewhere comes back as a copy, as a running one's
+        // does: the other spyc's file and tab ids stay its own (#1848).
+        let running = manifest.saved_elsewhere() || manifest.running();
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
             tabs: saved_tabs,
@@ -554,7 +616,9 @@ impl App {
             manifest.name.as_str()
         };
         let total = manifest.projects.len();
-        let headline = if running {
+        let headline = if let Some(saved) = manifest.saved_where() {
+            format!("restored a copy of {name}, {saved} — its agents start fresh here")
+        } else if running {
             format!(
                 "restored a copy of {name}, running in pid {} — its agents start fresh here",
                 manifest.pid.unwrap_or_default()

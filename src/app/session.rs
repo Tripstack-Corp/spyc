@@ -323,6 +323,7 @@ impl App {
             pid: Some(std::process::id()),
             process_started: crate::proc_group::own_start_secs(),
             process_exact: crate::proc_group::own_exact().into(),
+            process_table: crate::proc_group::table::here(),
             active_project: Some(users),
             projects,
             scope_claims: self.state.scope_registry.clone(),
@@ -636,7 +637,11 @@ impl App {
             self.state.flash_info("no saved sessions");
             return;
         }
-        let running: Vec<bool> = manifests.iter().map(Manifest::running).collect();
+        // A session saved elsewhere is marked as that, never as running.
+        let running: Vec<bool> = manifests
+            .iter()
+            .map(|m| !m.saved_elsewhere() && m.running())
+            .collect();
         let running_column = running.contains(&true);
         let lines: Vec<String> = manifests
             .iter()

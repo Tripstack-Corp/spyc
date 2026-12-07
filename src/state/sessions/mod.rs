@@ -369,7 +369,7 @@ fn prune_old(dir: &std::path::Path, just_saved: &std::path::Path) {
             (e.path, saved)
         })
         .collect();
-    for path in prune_sparing(files, just_saved, MAX_SESSIONS, saved_by_a_running_spyc) {
+    for path in prune_sparing(files, just_saved, MAX_SESSIONS, kept_from_the_prune) {
         let _ = crate::state::private::remove(&path);
     }
 }
@@ -409,17 +409,29 @@ fn prune_sparing(
         .collect()
 }
 
-/// Whether the session file at `path` was saved by a spyc that still runs.
-/// Its `pid`, `process_started` and exact start (#1708) are read on their
-/// own, so a file in a form this build can't read whole is spared too while
-/// its spyc runs.
-pub fn saved_by_a_running_spyc(path: &std::path::Path) -> bool {
+/// Whether the session file at `path` is spared: saved on another process
+/// table (#1848), or by a spyc that still runs. Its `pid`, `process_started`,
+/// exact start (#1708) and process table are read on their own, so a file in
+/// a form this build can't read whole is spared too while its spyc runs. An
+/// older spyc's file, which doesn't say where it was saved, is judged by its
+/// pid, as it always was.
+pub fn kept_from_the_prune(path: &std::path::Path) -> bool {
+    use crate::proc_group::table::{self, Table, Whereabouts};
     let Some(json) = crate::state::private::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
     else {
         return false;
     };
+    let saved = serde_json::from_value::<Table>(json.clone()).unwrap_or_default();
+    match saved
+        .recorded()
+        .then(|| table::judge(&saved, &table::here()))
+    {
+        Some(Whereabouts::EarlierBoot) => return false,
+        Some(Whereabouts::Elsewhere) => return true,
+        Some(Whereabouts::Here) | None => {}
+    }
     let pid = json
         .get("pid")
         .and_then(serde_json::Value::as_u64)
@@ -998,6 +1010,7 @@ pub fn format_relative_time(epoch_secs: u64) -> String {
 #[cfg(test)]
 mod cross_version_tests;
 #[cfg(test)]
+#[path = "elsewhere_tests.rs"]
 pub mod elsewhere;
 #[cfg(test)]
 mod frozen_v3;

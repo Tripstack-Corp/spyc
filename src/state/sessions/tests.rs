@@ -1166,3 +1166,15 @@ fn a_tab_saved_before_its_program_state_loads_and_one_saved_now_says_it() {
     let json = serde_json::to_value(&fresh).unwrap();
     assert!(json.get("program_state").is_none(), "{json}");
 }
+
+/// #1848: an older spyc's record says nothing of where it ran, and is judged
+/// as it always was, by its pid: never as saved elsewhere.
+#[test]
+fn an_older_record_is_never_judged_saved_elsewhere() {
+    let dir = std::path::Path::new("/");
+    let mut older = Manifest::one_project(1, 0, "OLDER", dir, Vec::new());
+    older.process_table = crate::proc_group::table::Table::default();
+    assert_eq!(older.whereabouts(), None);
+    assert!(!older.saved_elsewhere());
+    assert_eq!(older.saved_where(), None);
+}

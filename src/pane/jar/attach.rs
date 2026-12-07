@@ -485,7 +485,8 @@ fn client_of(socket: &Path) -> anyhow::Result<Option<i32>> {
 }
 
 /// Which of `running` `name` means: `Ok(None)` when there are several and
-/// no name, for the user to choose; an error says what there is instead.
+/// no name, for the user to choose; an error says what there is instead, and
+/// where a session of that name saved elsewhere last ran.
 pub fn choose<'a>(
     running: &'a [Running],
     name: Option<&str>,
@@ -500,6 +501,10 @@ pub fn choose<'a>(
     match (name, running) {
         (Some(name), _) => match running.iter().find(|r| answers_to(r, name)) {
             Some(one) => Ok(Some(one)),
+            None if let Some(saved) = saved_elsewhere(name) => Err(format!(
+                "no session named {name} runs in a jar of its own here: it was {saved}, where it \
+                 last ran"
+            )),
             None if running.is_empty() => {
                 Err(format!("no session named {name} runs in a jar of its own"))
             }
@@ -638,6 +643,16 @@ fn restore_hint(names: &[String]) -> Option<String> {
         ),
     };
     Some(hint)
+}
+
+/// Where the newest session saved under `name` was saved, when it was on
+/// another machine (#1848).
+fn saved_elsewhere(name: &str) -> Option<String> {
+    crate::state::sessions::load_manifests()
+        .into_iter()
+        .filter(|m| m.name == name)
+        .max_by_key(|m| m.epoch_secs)?
+        .saved_where()
 }
 
 /// List `running` on `output`, ask `question`, and read which one from

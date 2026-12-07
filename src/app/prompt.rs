@@ -193,6 +193,10 @@ pub enum PromptKind {
     /// them running; any other key re-raises it. A letter with `Ctrl` or
     /// `Alt` held is no answer, here as at every single-key confirm.
     OrphanJars,
+    /// The `-r` picker's choice of a session saved on another machine
+    /// (#1848): `t` takes it over, `c` restores a copy here; anything else,
+    /// `Enter` too, restores nothing.
+    RestoreElsewhere(Box<crate::state::sessions::Manifest>),
     /// `d` at [`Self::OrphanJars`]: end their programs? Only `Y`, shift-y,
     /// does, which no word typed by accident gives; any other key goes back to
     /// the offer.

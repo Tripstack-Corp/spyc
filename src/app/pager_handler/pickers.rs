@@ -478,8 +478,7 @@ impl App {
                         let session = session.clone();
                         self.clear_pager();
                         self.view.needs_full_repaint = true;
-                        let fx = self.restore_session(&session);
-                        return Some(fx);
+                        return Some(self.restore_or_ask(session));
                     }
                     self.state.pending_sessions = Some(sessions);
                 }
@@ -502,8 +501,7 @@ impl App {
                         let session = session.clone();
                         self.clear_pager();
                         self.view.needs_full_repaint = true;
-                        let fx = self.restore_session(&session);
-                        return Some(fx);
+                        return Some(self.restore_or_ask(session));
                     }
                     self.state.pending_sessions = Some(sessions);
                 }
