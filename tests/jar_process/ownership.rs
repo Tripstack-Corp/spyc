@@ -169,6 +169,21 @@ fn a_lookup_whose_question_trickles_past_its_deadline_is_closed() {
     );
 }
 
+/// A lookup's `hello` is whole within 5 s of its connection: one sent a byte
+/// at a time, whole only past them, is closed unwelcomed, as a held jar's is.
+#[test]
+fn a_lookup_is_closed_though_its_hello_trickles() {
+    let jar = Jar::start(&[], &["/bin/cat"]);
+    let raw = UnixStream::connect(&jar.socket).expect("connect");
+    raw.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
+    trickled(&raw, &LOOKUP_HELLO, Duration::from_secs(1));
+    let answer = proto::read_msg(&mut &raw);
+    assert!(
+        !matches!(answer, Ok(Some(Msg::Welcome { .. }))),
+        "a jar welcomed a hello whole only past its 5 s"
+    );
+}
+
 /// An owner paused partway through a frame (a large paste or snapshot, its
 /// spyc stopped or starved) is waited for as long as its liveness deadline,
 /// not cut sooner by the frame deadline that bounds a tokenless trickle.

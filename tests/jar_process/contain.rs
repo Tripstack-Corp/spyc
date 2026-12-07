@@ -285,17 +285,6 @@ fn a_held_jars_lookup_that_wont_take_its_answers_is_closed_at_its_deadline() {
     );
 }
 
-/// Write `bytes` to `s` a byte at a time, `pace` before each, while it
-/// takes them.
-fn trickled(s: &UnixStream, bytes: &[u8], pace: Duration) {
-    for b in bytes {
-        std::thread::sleep(pace);
-        if (&*s).write_all(&[*b]).is_err() {
-            return;
-        }
-    }
-}
-
 /// The refuter on #1788, a question that trickles: a held jar's lookup is
 /// closed unasked once its welcome is 5 s old, though its question comes a
 /// byte at a time, each well inside the wait, and is whole only past it.
