@@ -815,6 +815,9 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
         rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+        // A jar thread not yet stopped can still act on what it has read: the
+        // restart's kill, sent over the tab's own connection at `y` (#1792).
+        assert!(stopped(jar), "premise: every thread of the jar has stopped");
         // How the program ended, if it has, goes with the jar's directory:
         // its record says (#1792).
         let record = std::fs::read_to_string(spyc_jar::record::path(&socket)).unwrap_or_default();
@@ -843,6 +846,40 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
             let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
         }
     });
+}
+
+/// Whether every thread of process `pid` has stopped, as each
+/// `/proc/<pid>/task/*/stat` says.
+#[cfg(target_os = "linux")]
+fn stopped(pid: rustix::process::Pid) -> bool {
+    let Ok(threads) = std::fs::read_dir(format!("/proc/{}/task", pid.as_raw_nonzero())) else {
+        return false;
+    };
+    threads
+        .map(|t| {
+            t.ok()
+                .and_then(|t| std::fs::read_to_string(t.path().join("stat")).ok())
+        })
+        .all(|stat| {
+            // The state follows the command, which is in parentheses and may hold any byte.
+            stat.as_deref()
+                .and_then(|s| s.rsplit_once(") "))
+                .is_some_and(|(_, rest)| rest.starts_with(['T', 't']))
+        })
+}
+
+/// Whether process `pid` has stopped, as its BSD status (`SSTOP`) says.
+#[cfg(target_os = "macos")]
+fn stopped(pid: rustix::process::Pid) -> bool {
+    /// `SSTOP`, from `<sys/proc.h>`.
+    const SSTOP: u32 = 4;
+    libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid.as_raw_nonzero().get(), 0)
+        .is_ok_and(|info| info.pbi_status == SSTOP)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const fn stopped(_: rustix::process::Pid) -> bool {
+    true
 }
 
 /// A detached tab's restart confirmed after its jar's token went (a
