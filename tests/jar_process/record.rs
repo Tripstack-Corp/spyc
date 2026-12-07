@@ -156,3 +156,23 @@ fn every_line_of_a_record_is_marked_with_its_kind() {
         "a program's end isn't marked as one: {text:?}"
     );
 }
+
+/// #1792: a jar that didn't start, here because it can't leave its
+/// starter's session, as a process group leader can't, says why in its
+/// record as a failure, which is how a reader takes it.
+#[test]
+fn a_jar_that_didnt_start_records_it_as_a_failure() {
+    let mut jar = Jar::start_after(
+        r#"exec perl -e 'setpgrp(0, 0); exec @ARGV' "$0" "$@""#,
+        &["/bin/cat"],
+    );
+    assert!(jar.ended(), "premise: a jar that can't start ends");
+    let log = spyc_jar::record::path(&jar.socket);
+    let text =
+        std::fs::read_to_string(&log).unwrap_or_else(|e| format!("({}: {e})", log.display()));
+    assert!(
+        spyc_jar::record::last(&text, spyc_jar::record::Kind::Failure)
+            .is_some_and(|t| t.contains("its own session")),
+        "the record doesn't read as a failure that says why the jar didn't start: {text:?}"
+    );
+}
