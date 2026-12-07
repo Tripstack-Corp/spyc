@@ -580,8 +580,9 @@ pub fn strip_exit_suffix(label: &str) -> String {
     {
         return base.to_string();
     }
-    for lost in super::jar::Lost::ALL {
-        if let Some(base) = label.strip_suffix(&format!(" [{}]", lost.label())) {
+    let words = super::jar::Lost::ALL.map(super::jar::Lost::label);
+    for word in words.into_iter().chain([super::jar::EXIT_UNKNOWN]) {
+        if let Some(base) = label.strip_suffix(&format!(" [{word}]")) {
             return base.to_string();
         }
     }
@@ -600,13 +601,18 @@ fn signal_number(text: &str) -> Option<i32> {
 
 /// What a closed tab's label adds: `exited N`, `exited signal N` for a
 /// program a signal ended when its number is known, or for a jarred program
-/// whose jar went or ended its lease, why there's no exit to show.
+/// whose jar went or ended its lease, or couldn't learn how it ended, why
+/// there's no exit to show.
 fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
+    let signal = status.and_then(portable_pty::ExitStatus::signal);
     let lost = super::jar::Lost::ALL
         .into_iter()
-        .find(|l| status.and_then(portable_pty::ExitStatus::signal) == Some(l.label()));
+        .find(|l| signal == Some(l.label()));
     match (lost, status) {
         (Some(l), _) => l.label().to_string(),
+        (None, _) if signal == Some(super::jar::EXIT_UNKNOWN) => {
+            super::jar::EXIT_UNKNOWN.to_string()
+        }
         (None, Some(s)) => s.signal().and_then(signal_number).map_or_else(
             || format!("exited {}", s.exit_code()),
             |n| format!("exited signal {n}"),

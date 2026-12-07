@@ -435,7 +435,8 @@ owns it, with that spyc's pid. A jar that failed keeps a record of why beside it
 (`<socket>.log`), as does a jar whose program has ended, until spyc collects the exit: it says
 how the program ended, its exit code or the signal that ended it. `spyc --jars` names the
 record, a tab whose jar failed says where it is, a tab whose jar went after its program ended
-says how the program ended, and `:stderr` gives the jar's exit. A gone jar's record stays until a tab's note or `spyc --jars` has shown
+says how the program ended, and `:stderr` gives the jar's exit. A tab whose jar couldn't learn
+how its program ended reads `[exit unknown]` and shows what the record says. A gone jar's record stays until a tab's note or `spyc --jars` has shown
 it to you, all of it; spyc's next sweep of gone jars then takes it. A line in `:stderr` doesn't
 count, and neither does a showing the record has outgrown. When a tab whose last jar left a
 record starts a new one (`^a R`, or `spyc -r` starting it afresh), the old record is set aside as
