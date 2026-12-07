@@ -267,6 +267,30 @@ mod tests {
         );
     }
 
+    /// #1792, the refuter's probe: one line longer than half the cap doesn't
+    /// take the record with it when the record is next trimmed: the newest
+    /// failure, however long, is kept, and the record stays within its cap.
+    #[test]
+    fn one_long_failure_survives_a_trim() {
+        let dir = records_dir("record-long");
+        let socket = dir.join("j.sock");
+        let long = format!("thread jar-input panicked: {}", "y".repeat(70 << 10));
+        note(&socket, Kind::Failure, &long);
+        note(
+            &socket,
+            Kind::ProgramEnd,
+            "its program, pid 8, exited with code 0",
+        );
+        let text = std::fs::read_to_string(path(&socket)).expect("the log");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.len() as u64 <= CAP, "{} bytes", text.len());
+        assert!(
+            matches!(said(&text), Said::Failed(t) if t.starts_with("thread jar-input panicked: y")),
+            "the trim took the failure: {:?}",
+            text.get(..300).unwrap_or(&text)
+        );
+    }
+
     /// A log fed far past its cap stays within it, its newest lines kept
     /// and its oldest gone, every line whole.
     #[test]
