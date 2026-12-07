@@ -797,17 +797,14 @@ pub fn spawn(
         .map(|jarred| jarred.or_process(process))
 }
 
-/// Set aside the record the last jar at `socket` left when it failed
-/// (#1427), apart from the new jar's, which its good end removes, and say
-/// where on the starting tab's screen.
+/// Set aside the record the last jar at `socket` left (#1427), apart from
+/// the new jar's, which its good end removes, and say where on the starting
+/// tab's screen, and what it says (#1792).
 fn set_last_record_aside(socket: &Path, watch: Option<&Watch>) {
     if let Some(aside) = place::set_record_aside(socket)
         && let Some(w) = watch
     {
-        w.say(&format!(
-            "This tab's last jar failed; its record is now {}.",
-            aside.display()
-        ));
+        w.say(&link::aside_note(&aside));
     }
 }
 
