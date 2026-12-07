@@ -1448,6 +1448,12 @@ setting alike: nothing decides what a build does by its version
   `a_restart_closed_once_its_kill_is_sent_says_so_and_names_its_jar`,
   `a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing` and
   `a_restart_waiting_on_its_programs_end_keeps_its_connection`.
+  A tab left so keeps what it knew of its program through the restart's
+  stand-in (`PaneTabs::replace_at`), so once its jar has gone it reads
+  `[jar lost]`, and a second restart refuses while what the program left
+  outlives the jar, as any lost jar's does (#1582), or, knowing no program,
+  refuses outright. Guarded by
+  `a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

@@ -564,8 +564,10 @@ impl App {
                     "tab {} didn't start: {e:#}",
                     entry.info.shown_label()
                 ));
-                // What the tab's program was (#1582) outlives a start that failed.
-                let program = entry.pane.host.jar_facts.program;
+                // What the tab's program was (#1582) outlives a start that
+                // failed, and so does a kill gone to it (#1792).
+                let facts = entry.pane.host.jar_facts;
+                let told = facts.told_to_end || e.downcast_ref::<jar::ToldToEnd>().is_some();
                 match Pane::standing_in(
                     not_started(&e, socket.as_deref(), process, retake, size),
                     false,
@@ -573,7 +575,8 @@ impl App {
                     wake,
                 ) {
                     Ok(mut pane) => {
-                        pane.host.jar_facts.program = program;
+                        pane.host.jar_facts.program = facts.program;
+                        pane.host.jar_facts.told_to_end = told;
                         pane
                     }
                     Err(e) => {
@@ -718,15 +721,21 @@ fn not_started_at(
     size: (u16, u16),
 ) -> jar::Jarred {
     if e.downcast_ref::<jar::ToldToEnd>().is_some() {
-        return jar::ended_at(
-            &format!(
-                "spyc: {e:#}\n\n^a R starts it again, ending it in its jar first if it hasn't \
-                 ended.\n"
+        // A jar that has gone isn't said to hold the program (D5).
+        let (lost, then) = jar::held(socket, process).map_or(
+            (
+                jar::Lost::Gone,
+                "Its jar has gone: ^a R starts it again, unless something of it outlived the \
+                 jar, which ^a R names.",
             ),
-            jar::Lost::Held,
-            socket,
-            size,
+            |_| {
+                (
+                    jar::Lost::Held,
+                    "^a R starts it again, ending it in its jar first if it hasn't ended.",
+                )
+            },
         );
+        return jar::ended_at(&format!("spyc: {e:#}\n\n{then}\n"), lost, socket, size);
     }
     if let Some(socket) = jar::held(socket, process) {
         if e.downcast_ref::<jar::NoToken>().is_some() {

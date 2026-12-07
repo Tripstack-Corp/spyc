@@ -108,7 +108,19 @@ impl App {
                 .and_then(portable_pty::ExitStatus::signal)
                 == Some(jar::Lost::Gone.label());
         let gone = jar::held(entry.pane.jar_socket(), facts.process).is_none();
-        survivors(facts.program.filter(|_| away && gone)?).map(|left| refusal(&left))
+        if !(away && gone) {
+            return None;
+        }
+        match facts.program {
+            Some(program) => survivors(program).map(|left| refusal(&left)),
+            // A kill went, and nothing can show the program gone (#1792).
+            None => facts.told_to_end.then(|| {
+                "restart: nothing was started; this tab's program was told to end in its jar, \
+                 which has gone, and its end wasn't seen, so nothing can tell whether it outlived \
+                 the jar. ^a x closes the tab"
+                    .to_string()
+            }),
+        }
     }
 
     /// Why `^a R` can't end the program the jar at `socket` holds, if it

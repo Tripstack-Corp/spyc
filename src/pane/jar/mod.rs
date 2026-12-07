@@ -394,6 +394,8 @@ pub struct JarFacts {
     pub process: Option<JarProcess>,
     pub unreached: bool,
     pub program: Option<JarProcess>,
+    /// A restart told the program to end, and its end wasn't seen (#1792).
+    pub told_to_end: bool,
 }
 
 impl JarFacts {
@@ -402,6 +404,7 @@ impl JarFacts {
         process: None,
         unreached: false,
         program: None,
+        told_to_end: false,
     };
 }
 

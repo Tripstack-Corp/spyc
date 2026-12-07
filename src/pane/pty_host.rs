@@ -847,6 +847,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
             process: j.process,
             unreached: j.unreached,
             program: j.program,
+            told_to_end: false,
         },
     };
     Ok((Some(fields), (j.master, reader, input, j.child)))

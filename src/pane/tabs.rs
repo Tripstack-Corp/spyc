@@ -863,8 +863,15 @@ impl PaneTabs {
     ///
     /// Tears down the replaced tab's child tree the same way [`Self::remove_at`]
     /// does — dropping the `TabEntry` alone would orphan its grandchildren.
-    pub fn replace_at(&mut self, idx: usize, entry: TabEntry) {
+    pub fn replace_at(&mut self, idx: usize, mut entry: TabEntry) {
         if idx < self.tabs.len() {
+            // A restart's stand-in keeps what the tab knew of the program in
+            // the jar it ends first (#1582), and of a kill gone to it (#1792).
+            let was = &self.tabs[idx].pane;
+            if entry.pane.starting() && entry.pane.jar_socket() == was.jar_socket() {
+                entry.pane.host.jar_facts.program = was.host.jar_facts.program;
+                entry.pane.host.jar_facts.told_to_end = was.host.jar_facts.told_to_end;
+            }
             let old = std::mem::replace(&mut self.tabs[idx], entry);
             old.pane
                 .shutdown_detached(std::time::Duration::from_millis(250));
