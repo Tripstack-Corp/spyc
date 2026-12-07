@@ -425,6 +425,28 @@ mod tests {
         );
     }
 
+    /// A token a spyc on another process table keeps here (a home shared with
+    /// another machine, #1848) is that spyc's: a save here under its name is
+    /// refused, a forget leaves it, and it stays as that spyc wrote it.
+    #[test]
+    fn a_token_kept_on_another_process_table_is_neither_replaced_nor_forgotten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = place_in(tmp.path());
+        let socket = place.sockets().join("SAME_NAME.sock");
+        let token =
+            crate::state::sessions::elsewhere::token(&place.tokens, &socket, b"the other spyc's");
+        assert!(
+            super::save(&place, &socket, b"this spyc's").is_err(),
+            "a save replaced another table's token"
+        );
+        super::forget(&place, &socket);
+        assert_eq!(
+            std::fs::read(&token).expect("the token is kept"),
+            b"the other spyc's",
+            "the other spyc's token was replaced or forgotten"
+        );
+    }
+
     /// A token is read only from this user's own regular file: a link at a
     /// token's path, put there before any repair, gives no token.
     #[test]
