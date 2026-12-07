@@ -814,6 +814,10 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         let jar = rustix::process::Pid::from_raw(jar).unwrap();
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
+        let _ended = Ended {
+            jar,
+            program: first,
+        };
         stop(jar);
         let sockets = socket.parent().unwrap();
         std::fs::remove_dir_all(sockets).unwrap();
@@ -829,12 +833,25 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         app.apply_pane_starts();
         assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
         assert!(alive(first), "its program was ended");
-        rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
-        let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
-        if let Some(p) = rustix::process::Pid::from_raw(first) {
-            let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
-        }
     });
+}
+
+/// Continues and ends a stopped jar, and its program, however the test
+/// ends: a failing assertion would leave both behind, the jar stopped.
+struct Ended {
+    jar: rustix::process::Pid,
+    program: i32,
+}
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        use rustix::process::{Signal, kill_process};
+        let _ = kill_process(self.jar, Signal::CONT);
+        let _ = kill_process(self.jar, Signal::KILL);
+        if let Some(p) = rustix::process::Pid::from_raw(self.program) {
+            let _ = kill_process(p, Signal::KILL);
+        }
+    }
 }
 
 /// Stop the jar `jar` and wait until every thread of it has stopped:
