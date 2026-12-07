@@ -133,6 +133,7 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
         std::process::exit(WIRE_NOT_SERVED);
     }
     crate::pause::prepare();
+    keep_children();
     let flags = all
         .iter()
         .skip(1)
@@ -153,6 +154,17 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
             );
         }
     })
+}
+
+/// Catch `SIGCHLD`, which the jar's starter may have left ignored: then the
+/// kernel reaps the jar's program itself, and the program's exit, which the
+/// jar exists to keep, is lost (#1792). A handler that does nothing reaps
+/// nothing, as the default doesn't, and signal-hook sets one without
+/// `unsafe`; the program's `exec` resets it to the default. A handler that
+/// can't be set leaves the jar's wait to fail, which its record says.
+fn keep_children() {
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGCHLD, flag);
 }
 
 /// Run a jar from its `start`, its flags in `cfg`.

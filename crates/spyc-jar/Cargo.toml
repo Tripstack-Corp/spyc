@@ -38,10 +38,12 @@ rustix = { version = "1.1.4", features = ["process", "fs", "termios", "pty", "ev
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 nix = { version = "0.32", default-features = false, features = ["process", "signal", "socket", "term", "user"] }
 
-# A handler for each signal the program would inherit ignored, set without
-# `unsafe`, so its `exec` resets them to their defaults (review finding B6,
-# #1696); macOS's `posix_spawn` does it there.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+# Handlers set without `unsafe`: the jar's own `SIGCHLD` handler, so a
+# starter that left it ignored can't make the kernel reap the jar's program
+# (#1792); and, off macOS, one for each signal the program would inherit
+# ignored, so its `exec` resets them to their defaults (review finding B6,
+# #1696), as macOS's `posix_spawn` does there.
+[target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
 
 [lints.rust]
