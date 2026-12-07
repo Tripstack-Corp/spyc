@@ -577,6 +577,8 @@ impl OwnLink {
             return Ok(false);
         }
         ending.told_to_end();
+        #[cfg(test)]
+        stop_once_told(ending.socket);
         let status = loop {
             ending.wanted()?;
             if let Some(status) = self.exit_within(ENDING_POLL, false) {
@@ -588,6 +590,24 @@ impl OwnLink {
         }
         ending.see_jar_go()?;
         Ok(true)
+    }
+}
+
+/// A test's fault: the restart's worker ending the jar at a socket listed
+/// here stops once its kill has gone, as a panic stops it.
+#[cfg(test)]
+pub static STOPS_ONCE_TOLD: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Stop here, as a panic does, where a test listed `socket` (once).
+#[cfg(test)]
+fn stop_once_told(socket: &Path) {
+    let mut at = STOPS_ONCE_TOLD
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(i) = at.iter().position(|s| s == socket) {
+        at.remove(i);
+        drop(at);
+        panic!("a test's fault: the restart's worker stops once its kill went");
     }
 }
 

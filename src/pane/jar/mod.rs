@@ -114,6 +114,8 @@ use std::path::PathBuf;
 
 pub use crate::state::sessions::JarProcess;
 use attach::TAKEOVER_WAIT;
+#[cfg(test)]
+pub use end_held::STOPS_ONCE_TOLD;
 pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{EXIT_UNKNOWN, Lost, Watch};

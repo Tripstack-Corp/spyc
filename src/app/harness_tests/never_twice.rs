@@ -2356,3 +2356,38 @@ fn a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy() {
 fn a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy() {
     a_restart_whose_jar_goes_before_its_kill(true, panics_away);
 }
+
+/// A restart's worker that stops once its kill went (a test's fault, as a
+/// panic stops it) leaves the tab saying its program was told to end and
+/// its end wasn't seen, and keeping that the kill went, never
+/// `[not started]` (#1792, the refuter's P7).
+#[test]
+fn a_restart_whose_worker_stops_once_its_kill_went_keeps_the_kill() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (scene, _) = restart_asked_of(&mut app, dir.path());
+        crate::pane::jar::STOPS_ONCE_TOLD
+            .lock()
+            .unwrap()
+            .push(scene.socket.clone());
+        app.handle_key(key('y')).unwrap();
+        let shown = settled_shows(&mut app, dir.path());
+        let tab = tabs(&mut app).active();
+        let label = tab
+            .exit_status()
+            .and_then(|s| s.signal().map(str::to_string));
+        let told = tab.host.jar_facts.told_to_end;
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "a second copy: {shown}"
+        );
+        assert!(told, "the tab lost that the kill went: {shown}");
+        assert_ne!(label.as_deref(), Some("not started"), "{shown}");
+        assert!(
+            shown.contains("told to end") && !shown.contains("still run"),
+            "{shown}"
+        );
+    });
+}
