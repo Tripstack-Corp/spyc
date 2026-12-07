@@ -226,3 +226,22 @@ fn a_session_an_older_spyc_saved_restores_and_resumes_with_no_question() {
         assert!(resumed(&dir), "its conversation didn't resume");
     });
 }
+
+/// `:upgrade` into this build hands a session over from a spyc before #1848:
+/// the session jar's own restore brings back what that spyc released, with
+/// no jarred tab and nothing said of where it ran.
+#[test]
+fn a_session_jars_own_restore_restores_what_an_older_spyc_released() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        elsewhere::save_older(1, "OLDER_TEST", crate_root(), Vec::new(), true);
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+            "OLDER_TEST",
+            tmp.path().join("OLDER_TEST.sock"),
+        ));
+        let _ = app.restore_own_session_here();
+        assert!(restored(&app), "the session it released didn't come back");
+        assert_eq!(app.state.session_id, Some(1), "it isn't its own file");
+    });
+}
