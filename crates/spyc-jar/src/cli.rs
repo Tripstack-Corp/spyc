@@ -356,8 +356,10 @@ impl Start {
 
     /// [`Start::encode`]'s bytes, or why they aren't a start: a token under 16
     /// bytes, a socket not absolute, a field without its NUL, a number that
-    /// isn't one, arguments
-    /// other than the count says, no program, or an argument not UTF-8.
+    /// isn't one, fewer arguments than the count says, no program, or an
+    /// argument not UTF-8. The start grows at its end, as payloads do: fields
+    /// after the last argument, each ended by a NUL, are a later build's, and
+    /// read past.
     pub fn parse(input: &[u8]) -> anyhow::Result<Self> {
         use std::os::unix::ffi::OsStringExt;
         let number = |field: &[u8], what: &str| -> anyhow::Result<u64> {
@@ -379,7 +381,7 @@ impl Start {
             hold,
             exit_linger,
             count,
-            argv @ ..,
+            rest @ ..,
         ] = fields.as_slice()
         else {
             bail!("it ends before its arguments");
@@ -393,9 +395,9 @@ impl Start {
             bail!("its socket, {}, isn't an absolute path", socket.display());
         }
         let count = number(count, "count")?;
-        if argv.len() as u64 != count {
-            bail!("{} arguments, not the {count} its count says", argv.len());
-        }
+        let Some(argv) = usize::try_from(count).ok().and_then(|n| rest.get(..n)) else {
+            bail!("{} arguments, not the {count} its count says", rest.len());
+        };
         if argv.is_empty() {
             bail!("no program");
         }
@@ -574,6 +576,42 @@ mod tests {
             ..start(&["/bin/cat"])
         };
         assert_eq!(Start::parse(&sent.encode()).unwrap(), sent);
+    }
+
+    /// Version 1's start grows at its end, as payloads do (#1798): fields
+    /// after the last argument, each ended by a NUL, are a later build's and
+    /// read past, so the start reads as version 1 lays it out. Bytes after it
+    /// with no closing NUL are still refused, and so is a flag version 1
+    /// doesn't name.
+    #[test]
+    fn a_start_grown_at_its_end_reads_as_version_1s() {
+        let sent = start(&["/bin/sh", "-c", "exit 3"]);
+        for later in [
+            &b"\0"[..],
+            b"later\0",
+            b"later\0\0another field\0",
+            b"not utf-8 \xff\0",
+        ] {
+            let grown = [&sent.encode()[..], later].concat();
+            match Start::parse(&grown) {
+                Ok(read) => assert_eq!(read, sent, "grown by {later:?}"),
+                Err(e) => panic!("grown by {later:?}, refused: {e:#}"),
+            }
+        }
+        for unended in [&b"later"[..], b"later\0more"] {
+            let grown = [&sent.encode()[..], unended].concat();
+            assert!(Start::parse(&grown).is_err(), "grown by {unended:?}");
+        }
+        let no_program = [&start(&[]).encode()[..], b"later\0"].concat();
+        assert!(
+            Start::parse(&no_program).is_err(),
+            "a start with no program"
+        );
+        let flags = ["--wire", "1", "--later-flag", "1"].map(String::from);
+        assert!(
+            parse(flags.into_iter()).is_err(),
+            "a flag version 1 doesn't name"
+        );
     }
 
     /// A start cut short, run on, or missing its token or program, starts

@@ -51,8 +51,10 @@ accepts encodes to a blob it accepts again.
 
 The whole input is a jar's start, as `cli::Start::parse` reads it on standard
 input. The target asserts it never panics, and that a start it accepts
-encodes to bytes it parses back to the same start. No seed yet: the
-mutator finds the NUL-separated shape quickly.
+encodes to bytes it parses back to the same start. It also appends the input
+to a whole start: version 1's start grows at its end, so that reads as the
+whole start when the input is empty or ends in a NUL, and is refused
+otherwise. No seed yet: the mutator finds the NUL-separated shape quickly.
 
 ## jar_handover_lines
 
