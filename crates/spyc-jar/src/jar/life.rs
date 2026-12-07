@@ -176,6 +176,7 @@ pub(super) fn wait_child(shared: &Shared) {
             }
             parked.remove(&Who::Waiter);
         }
+        reap_first_if_asked(pid);
         match rustix::process::waitpid(pid, WaitOptions::NOHANG) {
             Ok(None) => {}
             Ok(Some((_, status))) => {
@@ -197,6 +198,19 @@ pub(super) fn wait_child(shared: &Shared) {
     shared.wake_parked();
     shared.pump_bell.ring();
 }
+
+/// A debug build reaps the program here, its exit thrown away, when
+/// `SPYC_JAR_REAP_FAULT` is set, so the jar's own wait finds no child
+/// (`ECHILD`) and the jar can't learn how its program ended.
+#[cfg(debug_assertions)]
+fn reap_first_if_asked(pid: Option<Pid>) {
+    if pid.is_some() && std::env::var_os("SPYC_JAR_REAP_FAULT").is_some() {
+        let _ = rustix::process::waitpid(pid, WaitOptions::empty());
+    }
+}
+
+#[cfg(not(debug_assertions))]
+const fn reap_first_if_asked(_: Option<Pid>) {}
 
 /// How the program ended, as the jar keeps it: its code, or the signal
 /// that ended it.
