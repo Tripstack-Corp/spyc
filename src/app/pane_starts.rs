@@ -589,6 +589,12 @@ impl App {
             .and_then(jar::no_usable_jar)
             .map(str::to_string);
         let mut pane = match pane {
+            // A tab left detached runs nothing here, and keeps what it knew
+            // of the program its jar holds (#1582, D8).
+            Ok(mut pane) if pane.detached() && pane.host.jar_facts.program.is_none() => {
+                pane.host.jar_facts.program = entry.pane.host.jar_facts.program;
+                pane
+            }
             Ok(pane) => pane,
             Err(e) => {
                 self.state.note_error(&format!(

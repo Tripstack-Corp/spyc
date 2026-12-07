@@ -1469,6 +1469,10 @@ setting alike: nothing decides what a build does by its version
   program, refuses outright; a restored tab's stand-in carries its saved
   program for this. Guarded by
   `a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second_copy`.
+  A restored tab left `[detached]` keeps that program as it lands, so once
+  its jar dies, `^a R` and `:hooks on!` look at the jar as it is, not at
+  the label, and refuse while what the program left outlives it (D8).
+  Guarded by `r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).
