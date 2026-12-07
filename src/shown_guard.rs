@@ -67,6 +67,7 @@ const CLEANERS: &[&str] = &[
     "clean::shown(",
     "clean::shown_name(",
     "clean::shown_path(",
+    "clean::seen(",
     "shown_label(",
     "shown(",
 ];

@@ -1408,7 +1408,6 @@ fn the_activity_dump_lists_each_mcp_connection_and_its_tab() {
 /// #1868: an agent's `set_filter` pattern is flashed, and so noted in the event
 /// log, with its control and format characters escaped.
 #[test]
-#[ignore = "red: an agent's filter is flashed raw (#1868)"]
 fn an_agents_filter_is_flashed_escaped() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {

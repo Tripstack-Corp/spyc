@@ -14,7 +14,7 @@ use serde_json::Value;
 pub const HISTORY_LIMIT: usize = 8;
 /// Cap on normalized metadata, not on raw hook arguments or responses.
 pub const PAYLOAD_LIMIT: usize = 8192;
-/// The most characters of a [`BlockedDetail`], its `…` included.
+/// The most columns of a [`BlockedDetail`], the cut's count included.
 const DETAIL_CHARS: usize = 60;
 
 /// What the tool a blocked agent asks to use acts on, for `[notify]
@@ -39,25 +39,12 @@ impl BlockedDetail {
         Self::from_text(text)
     }
 
-    /// `text`'s first line, without control characters, cut to
-    /// [`DETAIL_CHARS`]; `None` when nothing is left.
+    /// `text`'s first line, cleaned where it is made (#1868), since it
+    /// reaches the HUD and a notification: [`spyc_jar::clean::shown`] in at
+    /// most [`DETAIL_CHARS`] columns. `None` when nothing is left.
     pub fn from_text(text: &str) -> Option<Self> {
-        let line: String = text
-            .lines()
-            .next()?
-            .chars()
-            .filter(|c| !c.is_control())
-            .collect();
-        let line = line.trim();
-        if line.is_empty() {
-            return None;
-        }
-        Some(Self(if line.chars().count() > DETAIL_CHARS {
-            let cut: String = line.chars().take(DETAIL_CHARS - 1).collect();
-            format!("{}…", cut.trim_end())
-        } else {
-            line.to_owned()
-        }))
+        let line = spyc_jar::clean::shown(text.lines().next()?, DETAIL_CHARS);
+        (!line.is_empty()).then_some(Self(line))
     }
 
     pub fn as_str(&self) -> &str {
@@ -291,7 +278,6 @@ mod tests {
     /// #1868: what a blocked tool acts on reaches the HUD and a desktop or
     /// OSC 9 notification, so it is cleaned where it is made.
     #[test]
-    #[ignore = "red: a blocked detail keeps bidi and invisible characters (#1868)"]
     fn a_blocked_detail_escapes_format_characters() {
         let detail = BlockedDetail::from_text("Run \u{202e}tset eht\u{200b}\nsecond line")
             .expect("a first line");

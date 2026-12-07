@@ -598,7 +598,6 @@ fn with_detail_on_an_edit_names_its_file() {
 /// A detail is one clean line: its first, its control characters escaped,
 /// cut short when long with a count of what's hidden.
 #[test]
-#[ignore = "red: a blocked detail strips controls rather than escaping them (#1868)"]
 fn a_detail_is_one_clean_line() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {

@@ -65,15 +65,16 @@ pub fn set(title: &str) -> io::Result<()> {
     ))
 }
 
-/// Strip control characters from a title before it goes into an OSC
-/// sequence. The title is derived from directory / session names, which an
-/// attacker controls; an embedded `\x07` (the OSC terminator), `\x1b`, or a
-/// newline could otherwise close the OSC early and inject arbitrary terminal
-/// escapes (title-report → fake input, clipboard writes via OSC 52, etc.).
-/// `char::is_control` covers C0/C1 + DEL; the emoji logo and `·` separator
-/// are not control chars, so legitimate titles are unchanged.
+/// Escape a title's control and format characters before it goes into an
+/// OSC sequence ([`spyc_jar::clean::seen`]). The title is derived from
+/// directory / session names, which an attacker controls; an embedded `\x07`
+/// (the OSC terminator), `\x1b`, or a newline could otherwise close the OSC
+/// early and inject arbitrary terminal escapes (title-report → fake input,
+/// clipboard writes via OSC 52, etc.), and a bidi override reorder the title.
+/// The emoji logo, its variation selector and the `·` separator are neither,
+/// so legitimate titles are unchanged.
 fn sanitize_title(title: &str) -> String {
-    title.chars().filter(|c| !c.is_control()).collect()
+    spyc_jar::clean::seen(title)
 }
 
 /// Compose the title from project + session info.
@@ -158,7 +159,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red: the title keeps bidi and invisible characters (#1868)"]
     fn sanitize_title_strips_control_chars_keeps_normal() {
         // A directory named to inject an OSC terminator + a second escape.
         let hostile = "proj\x07\x1b]52;c;ZXZpbA==\x07";
