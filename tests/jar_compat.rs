@@ -57,7 +57,11 @@ const SIGTERM: i32 = 15;
 /// on the wire").
 const HELLO: u8 = 1;
 const WELCOME: u8 = 64;
-/// Kinds no version-1 jar knows: one critical, one ancillary.
+/// Kinds no version-1 jar knows: one critical, one ancillary. They stand for
+/// kinds a later spyc sends a released jar, so, as a test of a released
+/// binary, they are unassigned numbers from the range those kinds come from
+/// (client to jar, below 64), not 240 to 254. A build that assigns one of
+/// them picks another unassigned number below 64 here.
 const UNKNOWN_CRITICAL: u8 = 59;
 const UNKNOWN_ANCILLARY: u8 = 60;
 /// The program: an echo of each line it reads, until its input ends.

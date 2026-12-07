@@ -280,7 +280,10 @@ impl std::error::Error for ReadError {}
 /// know. 14 was `release`, which nothing sent.
 pub const RESERVED_KINDS: &[u8] = &[14];
 
-// Kinds. Client to jar below 64, jar to client from 64.
+// Kinds. Client to jar below 64, jar to client from 64; 240 to 254 are never
+// given to a released kind. A test of a released binary standing in for a
+// later kind uses an unassigned number from that kind's range; a test of this
+// build uses 240 to 254, as the jar built to differ does.
 const HELLO: u8 = 1;
 const INPUT: u8 = 2;
 const RESIZE: u8 = 3;
@@ -310,8 +313,9 @@ const UPGRADED: u8 = 74;
 const DESCRIPTION: u8 = 75;
 const ATTACHED: u8 = 76;
 const DETACHED: u8 = 77;
-/// The note only a jar built to differ sends: unknown to version 1.
-const DIFFER: u8 = 120;
+/// The note only a jar built to differ sends: unknown to version 1, and to
+/// every release. The top of 240 to 254, apart from the numbers tests use.
+const DIFFER: u8 = 254;
 
 /// Every kind this version knows is critical: a reader that doesn't know one
 /// can't safely carry on without it.
@@ -764,6 +768,36 @@ mod tests {
             decode(250, CRITICAL, b""),
             Err(ReadError::UnknownCritical(250))
         ));
+    }
+
+    /// Kinds 240 to 254 are never given to a released kind: tests, and the
+    /// jar built to differ, use them for kinds no release knows. So a shipped
+    /// build sends and decodes none of them, and the differ build's note is
+    /// one of them.
+    #[test]
+    fn kinds_240_to_254_are_kept_for_kinds_no_release_knows() {
+        const NO_RELEASE: std::ops::RangeInclusive<u8> = 240..=254;
+        for msg in every_kind() {
+            let kind = encode(&msg)[4];
+            assert!(
+                !NO_RELEASE.contains(&kind),
+                "{msg:?} is sent as kind {kind}"
+            );
+        }
+        for kind in NO_RELEASE {
+            if cfg!(feature = "differ") && kind == DIFFER {
+                continue;
+            }
+            let decoded = decode(kind, CRITICAL, &[]);
+            assert!(
+                matches!(decoded, Err(ReadError::UnknownCritical(k)) if k == kind),
+                "a shipped build knows kind {kind}: {decoded:?}"
+            );
+        }
+        assert!(
+            NO_RELEASE.contains(&DIFFER),
+            "the jar built to differ sends its note as kind {DIFFER}, which a release may take"
+        );
     }
 
     #[test]
