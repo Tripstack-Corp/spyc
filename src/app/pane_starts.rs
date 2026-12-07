@@ -641,8 +641,19 @@ impl App {
                     entry.info.shown_label()
                 ));
                 // What the tab's program was (#1582) outlives a start that
-                // failed, and so does a kill gone to it (#1792).
+                // failed, and so does a kill gone to it, as the stand-in's
+                // restart saw, whatever stopped the start since (#1792, P7).
                 let facts = entry.pane.host.jar_facts;
+                let told_at = entry.pane.restart_told_to_end();
+                let e = match told_at {
+                    Some(at)
+                        if e.downcast_ref::<jar::ToldToEnd>().is_none()
+                            && e.downcast_ref::<UnseenEnd>().is_none() =>
+                    {
+                        jar::ToldToEnd(at).into()
+                    }
+                    _ => e,
+                };
                 let told = facts.told_to_end
                     || e.downcast_ref::<jar::ToldToEnd>().is_some()
                     || e.downcast_ref::<UnseenEnd>().is_some_and(|u| u.told);
