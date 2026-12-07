@@ -1,0 +1,54 @@
+//! #1848: a session saved on another process table sharing this home (a
+//! container beside this one on the same kernel, or another machine), at
+//! `spyc -r` and at a session jar's own restore.
+
+use super::*;
+use crate::state::sessions::elsewhere;
+
+/// Where the saved project was: the crate root, where the test process runs,
+/// since a restore `chdir`s the whole process (#576).
+fn crate_root() -> &'static std::path::Path {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    let _ = app.handle_key(KeyEvent::new(code, KeyModifiers::empty()));
+}
+
+/// The text of the line under the open picker's cursor.
+fn cursored_line(app: &App) -> String {
+    let view = app
+        .view
+        .project()
+        .pager
+        .as_ref()
+        .expect("the picker is open");
+    let cursor = view.picker_cursor.expect("a picker has a cursor");
+    view.lines[cursor].to_string()
+}
+
+/// Whether the session saved elsewhere came back: its project's pane height.
+fn restored(app: &App) -> bool {
+    app.state.active_project().pane.pane_height_pct == elsewhere::PANE_PCT
+}
+
+/// The `-r` picker's row for a session saved elsewhere names the host it
+/// last ran on.
+#[test]
+fn the_picker_names_where_a_session_saved_elsewhere_ran() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        elsewhere::save(1, "ELSEWHERE_TEST", crate_root());
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.show_session_picker();
+        let row = cursored_line(&app);
+        assert!(
+            row.contains("ELSEWHERE_TEST"),
+            "premise: the cursor is on its row: {row}"
+        );
+        assert!(
+            row.contains(elsewhere::HOST),
+            "its row doesn't say where it ran: {row}"
+        );
+    });
+}
