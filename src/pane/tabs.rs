@@ -1162,6 +1162,16 @@ mod tests {
         assert_eq!(strip_exit_suffix("claude [detached]"), "claude");
     }
 
+    /// #1792, the refuter's round on c86eef869: a jarred tab whose jar
+    /// couldn't learn how its program ended says so in place of an exit
+    /// code, and the label strips back as an exit's does.
+    #[test]
+    fn a_tab_whose_programs_exit_is_unknown_says_so() {
+        let status = portable_pty::ExitStatus::with_signal("exit unknown");
+        assert_eq!(super::exit_suffix(Some(&status)), "exit unknown");
+        assert_eq!(strip_exit_suffix("sh [exit unknown]"), "sh");
+    }
+
     /// #1792: a tab whose program a signal ended names the signal, never the
     /// code 1 an exit status reads as without one.
     #[test]
