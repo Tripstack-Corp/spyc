@@ -110,7 +110,7 @@ use std::path::PathBuf;
 pub use crate::state::sessions::JarProcess;
 use attach::TAKEOVER_WAIT;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
-pub use link::{Lost, Watch};
+pub use link::{EXIT_UNKNOWN, Lost, Watch};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
