@@ -484,7 +484,10 @@ impl App {
         let (rows, cols) = entry.pane.host.last_size;
         let launch = JarredLaunch {
             // A retake starts nothing: with its jar gone, it ends.
-            earlier: Earlier::Unknown { told: false },
+            earlier: Earlier::Unknown {
+                told: false,
+                saved: false,
+            },
             command: entry.info.command.clone(),
             rows,
             cols,

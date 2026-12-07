@@ -210,6 +210,7 @@ pub(super) fn saved_tab(
         live: None,
         jar_process: t.pane.host.jar_facts.process,
         jar_program: t.pane.host.jar_facts.program,
+        program_state: t.pane.program_state(),
     }
 }
 
@@ -1246,6 +1247,7 @@ mod tests {
                     live: None,
                     jar_process: None,
                     jar_program: None,
+                    program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1841,6 +1843,7 @@ mod tests {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         };
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
@@ -1917,6 +1920,7 @@ mod tests {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = super::picker_row(0, &one, false, false);

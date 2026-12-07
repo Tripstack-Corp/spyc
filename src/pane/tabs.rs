@@ -1033,6 +1033,7 @@ mod tests {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         })
         .expect("SavedTab serializes");
         assert!(

@@ -840,6 +840,7 @@ fn fresh_tab(tab: &SavedTab) -> SavedTab {
         jar_socket: None,
         jar_process: None,
         jar_program: None,
+        program_state: crate::state::sessions::SavedProgramState::Fresh,
         ..tab.clone()
     }
 }

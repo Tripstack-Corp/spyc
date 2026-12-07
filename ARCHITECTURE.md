@@ -1397,6 +1397,14 @@ setting alike: nothing decides what a build does by its version
   `one_function_starts_a_tabs_program_and_checks_first`, which lists the
   other primitives that start a program (the session's own jar, `exec`) and
   why each starts no tab's.
+  A tab's saved jar and program change in one step (#1869): each saved tab
+  says what its save knew of its program (`SavedTab::program_state`): it
+  runs, was told to end, ended, or a start in its place was in flight, the jar
+  fields then naming what that start replaced. A restore of a save taken
+  mid-start takes the start's own jar back first, and nothing else names what
+  it may have started, so it starts nothing (`Earlier::of_saved`). Only a
+  file written before the field, which leaves it out, restores a tab naming
+  nothing as one that had no program.
 <!-- SPYC-TRAP: jar-client-rule -->
 - **A client that meets a critical kind it doesn't know closes its connection,
   and connects again only when asked** (#1790, #1796, #1797, #1801). A version-1

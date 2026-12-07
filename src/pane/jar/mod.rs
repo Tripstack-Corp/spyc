@@ -296,7 +296,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         watch: None,
     };
     match restoring {
-        Some(saved) => spec.restoring(saved.jar_socket.clone(), saved.jar_process),
+        Some(saved) => spec.restoring(saved),
         None => spec,
     }
 }
@@ -329,13 +329,22 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// This spec for a restored tab whose jar was at `saved`, or, on a save
-    /// that didn't record it, at its own name's socket; `process`, that jar
-    /// as a process, when the save recorded it.
+    /// This spec for a restored tab: its jar is at the socket `saved` names,
+    /// or else at its own name's, and is the process it names. A save taken
+    /// mid-start names the jar that start replaced, so the start's own, at
+    /// the tab's name's socket, is taken back first while it runs (#1869).
     #[must_use]
-    pub fn restoring(mut self, saved: Option<PathBuf>, process: Option<JarProcess>) -> Self {
-        self.adopt_process = process.filter(|_| saved.is_some());
-        self.adopt = Some(saved.unwrap_or_else(|| self.place.socket(&self.name)));
+    pub fn restoring(mut self, saved: &crate::state::sessions::SavedTab) -> Self {
+        use crate::state::sessions::SavedProgramState as State;
+        let own = self.place.socket(&self.name);
+        if matches!(saved.program_state, State::Starting | State::StartingTold)
+            && held(Some(&own), None).is_some()
+        {
+            self.adopt = Some(own);
+            return self;
+        }
+        self.adopt_process = saved.jar_process.filter(|_| saved.jar_socket.is_some());
+        self.adopt = Some(saved.jar_socket.clone().unwrap_or(own));
         self
     }
 

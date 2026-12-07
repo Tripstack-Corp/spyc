@@ -440,7 +440,9 @@ one, then fails without ending the agent's connection.
 
 A session saved by this version isn't one spyc 2.4.0 or older restores: going back to 2.4.0
 never starts a program a second time beside the jar that still runs it. `spyc -r` in this
-version still restores a session an older one saved.
+version still restores a session an older one saved. A tab restored from a session an older spyc
+saved, 2.x's included, isn't checked for anything of its program that still runs: it starts as it
+did then.
 
 A spyc started after you install a new one moves each tab's jar to the new build in place: the
 same program, still running. It takes one tab at a time, each between an agent's turns, and the

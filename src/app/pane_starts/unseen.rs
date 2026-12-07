@@ -24,6 +24,12 @@ const UNSEEN_LOST: &str = "restart: nothing was started; this tab's jar has gone
                            program's end wasn't seen, so nothing can tell whether it outlived \
                            the jar. ^a x closes the tab";
 
+/// What a restored tab says when its save named no program spyc can look
+/// for, written while one ran or while a start was in flight (#1869).
+const UNSEEN_SAVED: &str = "nothing was started: this tab's save names no program spyc can look \
+                            for, so nothing can tell whether the one it ran still runs. End \
+                            anything of it you know still runs; ^a x closes the tab";
+
 /// A restart that started nothing: its jar has gone, the program's end
 /// unseen, while what the program left still runs, or nothing can tell;
 /// `told` once a kill went to it (#1792).
@@ -66,7 +72,9 @@ pub(super) fn said(e: anyhow::Error) -> anyhow::Error {
     let Some(refused) = crate::pane::earlier::refused(&e) else {
         return e;
     };
-    let why = if refused.left.is_empty() {
+    let why = if refused.saved {
+        UNSEEN_SAVED.to_string()
+    } else if refused.left.is_empty() {
         unseen_refusal(None, refused.told).unwrap_or_default()
     } else if refused.jarred {
         refusal(&say_survivors(refused.left.clone()))
@@ -107,7 +115,7 @@ pub(super) fn refused_at(
             pane.host.jar_facts.program = Some(program);
             pane.host.jar_facts.told_to_end = told;
         }
-        Earlier::Unknown { told } => pane.host.jar_facts.told_to_end = told,
+        Earlier::Unknown { told, .. } => pane.host.jar_facts.told_to_end = told,
         Earlier::None | Earlier::Ended => {}
     }
     Ok(pane)
@@ -128,4 +136,26 @@ pub(super) fn refused_beside(
     pane.host.jar_facts.program = facts.program;
     pane.host.jar_facts.told_to_end = facts.told_to_end;
     Ok(pane)
+}
+
+#[cfg(test)]
+mod tests {
+    /// A restored tab whose save names no program says how to get out of it
+    /// (#1869): end what still runs, or close the tab.
+    #[test]
+    fn a_save_naming_no_program_says_the_way_out() {
+        let refused = crate::pane::earlier::Refused {
+            left: Vec::new(),
+            told: false,
+            jarred: true,
+            saved: true,
+        };
+        let why = super::said(refused.into()).to_string();
+        assert!(why.starts_with("nothing was started"), "{why}");
+        assert!(
+            why.contains("End anything of it you know still runs"),
+            "{why}"
+        );
+        assert!(why.contains("^a x closes the tab"), "{why}");
+    }
 }

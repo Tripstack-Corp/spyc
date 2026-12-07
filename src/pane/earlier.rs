@@ -11,14 +11,15 @@
 //! program spyc can't name, its end unseen, starts nothing.
 
 use super::jar::JarProcess;
-use crate::state::sessions::SavedTab;
+use crate::state::sessions::{SavedProgramState, SavedTab};
 
 /// The program a tab had before a start in its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Earlier {
     /// It had none: a new tab, a capture, an overlay, a tab that never
-    /// started one, or a tab restored from a session file written before
-    /// spyc saved what its tabs ran ([`Self::of_saved`]).
+    /// started one, a tab restored from a session file written before spyc
+    /// saved what its tabs ran, or a restore's fresh copy of a tab another
+    /// spyc runs ([`Self::of_saved`]).
     None,
     /// Its exit was seen.
     Ended,
@@ -29,8 +30,9 @@ pub enum Earlier {
         told: bool,
         jarred: bool,
     },
-    /// It ran, as a process nothing names, its end unseen.
-    Unknown { told: bool },
+    /// It ran, as a process nothing names, its end unseen; `saved` when a
+    /// restored tab's save named none.
+    Unknown { told: bool, saved: bool },
 }
 
 impl Earlier {
@@ -53,42 +55,56 @@ impl Earlier {
                         left: crate::proc_group::commands(&left),
                         told,
                         jarred,
+                        saved: false,
                     })
                 }
             }
-            Self::Unknown { told } => Err(Refused {
+            Self::Unknown { told, saved } => Err(Refused {
                 left: Vec::new(),
                 told,
                 jarred: true,
+                saved,
             }),
         }
     }
 
-    /// What a restored tab had, as its save says. A tab from a file written
-    /// before spyc saved what its tabs ran had none that spyc can look for:
-    /// its program was a child of a spyc that has ended, and it starts as
-    /// it did then.
+    /// What a restored tab had, as its save says (#1869). A save taken while
+    /// a start was in flight names a program that start replaced, not the
+    /// one it may have started: nothing can tell what runs. Only a file
+    /// written before spyc saved what its tabs ran, naming neither a jar nor
+    /// a program, has none that spyc can look for: its program was a child
+    /// of a spyc that has ended, and it starts as it did then.
     pub const fn of_saved(saved: &SavedTab) -> Self {
-        match (saved.jar_program, &saved.jar_socket) {
-            (Some(program), socket) => Self::Ran {
+        use crate::state::sessions::SavedProgramState as State;
+        let told = matches!(saved.program_state, State::ToldToEnd | State::StartingTold);
+        match (saved.program_state, saved.jar_program, &saved.jar_socket) {
+            (State::Ended, ..) => Self::Ended,
+            (State::Fresh, ..) | (State::WrittenBefore, None, None) => Self::None,
+            (State::Starting | State::StartingTold, ..)
+            | (State::Running | State::ToldToEnd, None, _) => Self::Unknown { told, saved: true },
+            (_, Some(program), socket) => Self::Ran {
                 program,
-                told: false,
+                told,
                 jarred: socket.is_some(),
             },
-            (None, Some(_)) => Self::Unknown { told: false },
-            (None, None) => Self::None,
+            (State::WrittenBefore, None, Some(_)) => Self::Unknown {
+                told: false,
+                saved: false,
+            },
         }
     }
 }
 
 /// A start refused because the program its tab had may still run: what it
 /// left that runs, each pid with its command (empty when nothing can tell),
-/// whether a kill went to it, and whether it ran in a jar.
+/// whether a kill went to it, whether it ran in a jar, and whether a
+/// restored tab's save named none.
 #[derive(Debug)]
 pub struct Refused {
     pub left: Vec<(u32, Option<String>)>,
     pub told: bool,
     pub jarred: bool,
+    pub saved: bool,
 }
 
 impl std::fmt::Display for Refused {
@@ -187,6 +203,25 @@ impl super::Pane {
         }
     }
 
+    /// What a save of this tab says of its program (#1869): one step with
+    /// the jar fields saved beside it. A start in flight is saved as one,
+    /// the program it replaces told to end or not, the start's own jar not
+    /// yet confirmed.
+    pub fn program_state(&self) -> SavedProgramState {
+        let earlier = self.earlier();
+        let told = matches!(
+            earlier,
+            Earlier::Ran { told: true, .. } | Earlier::Unknown { told: true, .. }
+        );
+        match earlier {
+            _ if self.starting && told => SavedProgramState::StartingTold,
+            _ if self.starting => SavedProgramState::Starting,
+            Earlier::None | Earlier::Ended => SavedProgramState::Ended,
+            _ if told => SavedProgramState::ToldToEnd,
+            Earlier::Ran { .. } | Earlier::Unknown { .. } => SavedProgramState::Running,
+        }
+    }
+
     /// The program this tab had, as a start in its place looks for it, as
     /// the tab knows it now.
     pub fn earlier(&self) -> Earlier {
@@ -210,7 +245,7 @@ impl super::Pane {
         match lost {
             // A stand-in for a start that ran nothing.
             Some(super::jar::Lost::Unstarted) if self.jar_socket().is_none() => Earlier::None,
-            _ if jarred || self.starting => Earlier::Unknown { told },
+            _ if jarred || self.starting => Earlier::Unknown { told, saved: false },
             // A program on a PTY of spyc's, never reaped, is its child still:
             // its pid names no other process.
             _ => self
@@ -233,4 +268,65 @@ const RESTART_REAP: std::time::Duration = std::time::Duration::from_secs(1);
 /// Whether `e` is a start [`start_program`] refused.
 pub fn refused(e: &anyhow::Error) -> Option<&Refused> {
     e.downcast_ref::<Refused>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::sessions::SavedProgramState as State;
+
+    const PROGRAM: JarProcess = JarProcess {
+        pid: 7,
+        started: 9,
+        exact: crate::proc_group::Exact::NONE,
+    };
+
+    fn saved(state: State, program: Option<JarProcess>, socket: bool) -> SavedTab {
+        let mut tab: SavedTab = serde_json::from_value(serde_json::json!({
+            "command": "sh", "label": "sh", "cwd": "/tmp"
+        }))
+        .unwrap();
+        tab.program_state = state;
+        tab.jar_program = program;
+        tab.jar_socket = socket.then(|| "/tmp/j.sock".into());
+        tab
+    }
+
+    /// What a restore looks for, as its save says (#1869): only a file written
+    /// before saves said it, naming nothing, has nothing to look for, and a
+    /// save taken mid-start names nothing that start began.
+    #[test]
+    fn a_restore_looks_for_what_its_save_names() {
+        let unknown = |told| Earlier::Unknown { told, saved: true };
+        let ran = |told, jarred| Earlier::Ran {
+            program: PROGRAM,
+            told,
+            jarred,
+        };
+        let before = Earlier::Unknown {
+            told: false,
+            saved: false,
+        };
+        for (state, program, socket, earlier) in [
+            (State::WrittenBefore, None, false, Earlier::None),
+            (State::WrittenBefore, None, true, before),
+            (State::WrittenBefore, Some(PROGRAM), true, ran(false, true)),
+            (State::Running, None, false, unknown(false)),
+            (State::Running, None, true, unknown(false)),
+            (State::Running, Some(PROGRAM), false, ran(false, false)),
+            (State::ToldToEnd, Some(PROGRAM), true, ran(true, true)),
+            (State::ToldToEnd, None, true, unknown(true)),
+            (State::Ended, Some(PROGRAM), true, Earlier::Ended),
+            (State::Starting, Some(PROGRAM), true, unknown(false)),
+            (State::StartingTold, Some(PROGRAM), true, unknown(true)),
+            (State::Fresh, None, false, Earlier::None),
+        ] {
+            let tab = saved(state, program, socket);
+            assert_eq!(
+                Earlier::of_saved(&tab),
+                earlier,
+                "{state:?} {program:?} {socket}"
+            );
+        }
+    }
 }
