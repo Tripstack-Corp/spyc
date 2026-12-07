@@ -2167,3 +2167,192 @@ fn restarting_a_tab_whose_jar_cant_be_reached_retries_the_take_back() {
         end(&mut app);
     });
 }
+
+/// A program that ignores the hangup, adding its pid to `dir/pid` as it
+/// starts: one that outlives its jar.
+fn hup_ignoring(dir: &Path) -> String {
+    format!(
+        "sh -c 'trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null'",
+        dir.join("pid").display()
+    )
+}
+
+/// A live tab running [`hup_ignoring`], landed and started: its program's
+/// pid, its jar's socket, and the jar.
+fn hup_tab(app: &mut App, dir: &Path) -> (i32, PathBuf, rustix::process::Pid) {
+    assert!(app.open_pane_tab_in(&hup_ignoring(dir), dir));
+    land(app);
+    eventually("its program started", || !starts(dir).is_empty());
+    let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
+    let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+    (
+        starts(dir)[0],
+        socket,
+        rustix::process::Pid::from_raw(jar).unwrap(),
+    )
+}
+
+/// The jar at `socket` ends as one that panics does: its socket and lock
+/// file go, then its process.
+fn panics_away(socket: &Path, jar: rustix::process::Pid) {
+    let _ = std::fs::remove_file(socket);
+    let _ = std::fs::remove_file(spyc_jar::lock::path(socket));
+    let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
+}
+
+/// Once the active tab's start has started a second copy or landed ended:
+/// what the tab, its flash and the events show, a screen's lines joined.
+fn settled_shows(app: &mut App, dir: &Path) -> String {
+    eventually("the restart to start or refuse", || {
+        app.apply_pane_starts();
+        app.drain_pane_output();
+        let tab = tabs(app).active();
+        starts(dir).len() > 1 || (!tab.starting() && tab.exit_status().is_some())
+    });
+    let mut shown = screen(app).replace('\n', "");
+    shown.push_str(" | ");
+    shown.push_str(app.flash_text().unwrap_or_default());
+    for event in app.state.events.take_pending() {
+        shown.push_str(" | ");
+        shown.push_str(&event.text);
+    }
+    shown
+}
+
+/// Whether `said` is a restart's refusal beside what outlived a lost jar,
+/// naming the program `pid` (#1582).
+fn names_what_outlived(said: &str, pid: i32) -> bool {
+    said.contains(&format!("kill {pid}"))
+        && said.contains(&format!("pid {pid}:"))
+        && said.contains("outlived this tab's lost jar")
+}
+
+/// `^a R` asked on a live tab whose jar then dies as one that panics does,
+/// its program outliving it: `y` starts no second copy beside the program,
+/// and refuses, naming it (#1792, #1582, the refuter's P1).
+#[test]
+fn a_restart_confirmed_once_its_jar_died_starts_no_second_copy() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        panics_away(&socket, jar);
+        eventually("the tab to see its jar gone", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().exit_status().is_some()
+        });
+        assert!(alive(first), "premise: the program outlived its jar");
+        app.handle_key(key('y')).unwrap();
+        let shown = settled_shows(&mut app, dir.path());
+        let _started = Ends(starts(dir.path()));
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "a second copy started beside the program: {shown}"
+        );
+        assert!(names_what_outlived(&shown, first), "{shown}");
+    });
+}
+
+/// `^a R` asked on a tab whose restart's kill went, its end unseen, while
+/// nothing could tell its jar had gone (its lock held); the jar is seen
+/// gone before `y`, the program outliving it: `y` starts no second copy,
+/// and refuses, naming it (#1792, #1582, the refuter's P1b).
+#[test]
+fn a_told_tabs_restart_confirmed_once_its_jar_is_seen_gone_starts_no_second_copy() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, socket) = told_and_outlived(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let lock = HeldLock::of(&socket);
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        drop(lock);
+        eventually("nothing holds the jar", || {
+            crate::pane::jar::held(Some(&socket), None).is_none()
+        });
+        assert!(alive(first), "premise: the program outlived its jar");
+        app.handle_key(key('y')).unwrap();
+        let shown = settled_shows(&mut app, dir.path());
+        let _started = Ends(starts(dir.path()));
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "a second copy started beside the program: {shown}"
+        );
+        assert!(names_what_outlived(&shown, first), "{shown}");
+    });
+}
+
+/// A restart of a live tab whose jar is stopped, so it waits on the jar's
+/// answer; the jar then goes before any kill went, as `gone` ends it, its
+/// program outliving it. Nothing starts beside the program: the restart
+/// refuses, naming it (#1792, #1582). With `hooks`, the restart is
+/// `:hooks on!`'s, which asks nothing.
+fn a_restart_whose_jar_goes_before_its_kill(hooks: bool, gone: fn(&Path, rustix::process::Pid)) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        if hooks {
+            stop(jar);
+            let idx = tabs(&mut app).active_index();
+            assert!(
+                !app.refuses_restart_beside_its_jar(idx),
+                "premise: :hooks on! goes ahead on a live tab"
+            );
+            let cmd = tabs(&mut app).active_info().command.clone();
+            assert!(app.spawn_agent_into_tab(idx, &cmd, dir.path(), None));
+        } else {
+            app.restart_active_tab();
+            assert!(restart_asked(&app), "premise: ^a R asks");
+            stop(jar);
+            app.handle_key(key('y')).unwrap();
+        }
+        eventually("the restart to wait on its jar", || {
+            app.apply_pane_starts();
+            screen(&mut app).contains("Ending its program in its jar first")
+        });
+        assert!(tabs(&mut app).active().starting(), "premise: still waiting");
+        gone(&socket, jar);
+        let shown = settled_shows(&mut app, dir.path());
+        let _started = Ends(starts(dir.path()));
+        assert!(alive(first), "premise: the program outlived its jar");
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "a second copy started beside the program: {shown}"
+        );
+        assert!(names_what_outlived(&shown, first), "{shown}");
+    });
+}
+
+/// The jar `jar` killed, its socket left in place.
+fn killed(_: &Path, jar: rustix::process::Pid) {
+    let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
+}
+
+/// The refuter's P2: the jar ends as one that panics does.
+#[test]
+fn a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy() {
+    a_restart_whose_jar_goes_before_its_kill(false, panics_away);
+}
+
+/// The refuter's P2b: the jar is killed, its socket left stale.
+#[test]
+fn a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy() {
+    a_restart_whose_jar_goes_before_its_kill(false, killed);
+}
+
+/// The refuter's P3: `:hooks on!`'s restart, the jar ending as one that
+/// panics does.
+#[test]
+fn a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy() {
+    a_restart_whose_jar_goes_before_its_kill(true, panics_away);
+}
