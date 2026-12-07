@@ -14,11 +14,34 @@ mod checks {
 
     use spyc_jar::proto::{self, Msg, Role};
 
+    use crate::fork_lock::Fork;
+
     use super::super::ReplayGate;
     use super::super::place::{HOLD, Place};
     use super::super::take::LET_GO_POLL;
     use super::super::test_dir::TestDir;
     use super::super::tests::host_in_fake_jar_gated;
+
+    /// `end_held` on a thread of its own, its result within the hang guard:
+    /// a restart that waits on fails the test there, never hangs the run.
+    fn ended_in_guard(
+        place: Place,
+        socket: PathBuf,
+        process: Option<super::super::JarProcess>,
+        own: Option<super::super::OwnLink>,
+    ) -> anyhow::Result<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(super::super::end_held(
+                &place,
+                &socket,
+                process,
+                own.as_ref(),
+                None,
+            ));
+        });
+        arrived("the restart to end", &rx)
+    }
 
     /// What `rx` brings, waited for through `crate::patience`: only its hang
     /// guard ends the wait.
@@ -241,14 +264,7 @@ mod checks {
         let socket = place.socket("kkkk");
         super::super::tokens::save(&place, &socket, b"t").unwrap();
         let (_, stop, jar) = jar_that_drops_each_owner_once_signalled(&socket);
-        // A restart that waits on, as one told to end without a timer would
-        // whatever happens, fails at the hang guard, not by hanging the run.
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (at, ending) = (place, socket.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(super::super::end_held(&at, &ending, None, None, None));
-        });
-        let ended = arrived("the restart to end", &rx);
+        let ended = ended_in_guard(place, socket.clone(), None, None);
         stop.store(true, SeqCst);
         let _ = std::os::unix::net::UnixStream::connect(&socket);
         jar.join().unwrap();
@@ -280,12 +296,7 @@ mod checks {
         .unwrap()
             + 2;
         let (hellos, stop, jar) = jar_slow_to_see_its_programs_end(&socket, past_the_deadline);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (at, ending) = (place, socket.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(super::super::end_held(&at, &ending, None, None, None));
-        });
-        let ended = arrived("the restart to end", &rx);
+        let ended = ended_in_guard(place, socket.clone(), None, None);
         stop.store(true, SeqCst);
         let _ = std::os::unix::net::UnixStream::connect(&socket);
         jar.join().unwrap();
@@ -314,7 +325,7 @@ mod checks {
         let dir = TestDir::new("jn");
         let place = place_in(dir.path());
         place.prepare().unwrap();
-        let ended = super::super::end_held(&place, jar.socket(), None, Some(&own), None);
+        let ended = ended_in_guard(place, jar.socket().to_path_buf(), None, Some(own));
         let heard = jar.heard();
         let refused = ended.expect_err("ended over a jar that never answered");
         assert!(
@@ -343,7 +354,7 @@ mod checks {
         let socket = place.socket("dddd");
         super::super::tokens::save(&place, &socket, b"t").unwrap();
         let (hellos, stop, jar) = jar_that_drops_each_owner(&socket);
-        let ended = super::super::end_held(&place, &socket, None, None, None);
+        let ended = ended_in_guard(place, socket.clone(), None, None);
         let asked = hellos.load(SeqCst);
         stop.store(true, SeqCst);
         let _ = std::os::unix::net::UnixStream::connect(&socket);
@@ -374,7 +385,7 @@ mod checks {
         let socket = place.socket("eeee");
         super::super::tokens::save(&place, &socket, b"t").unwrap();
         let jar = jar_that_ends_once_it_welcomes(&socket);
-        let ended = super::super::end_held(&place, &socket, None, None, None);
+        let ended = ended_in_guard(place, socket, None, None);
         jar.join().unwrap();
         if let Err(e) = ended {
             assert!(
@@ -383,5 +394,91 @@ mod checks {
                 "the restart refused though its jar went: {e:#}"
             );
         }
+    }
+    /// A jar at `socket` that welcomes one owner, reads what it sends until
+    /// the kill comes, then takes its socket away and closes the connection
+    /// before the program's exit was sent on it, as a jar ending does; its
+    /// process runs on until the test ends it. A look at it asks whether it
+    /// answers, on a connection that sends nothing.
+    fn jar_that_goes_quiet_once_told(socket: &Path) -> std::thread::JoinHandle<()> {
+        let listener = UnixListener::bind(socket).unwrap();
+        let socket = socket.to_path_buf();
+        std::thread::spawn(move || {
+            let mut conn = listener
+                .incoming()
+                .filter_map(Result::ok)
+                .find_map(|mut conn| {
+                    matches!(
+                        proto::read_msg(&mut conn),
+                        Ok(Some(Msg::Hello {
+                            role: Role::Owner,
+                            ..
+                        }))
+                    )
+                    .then_some(conn)
+                })
+                .unwrap();
+            let welcome = Msg::Welcome {
+                version: proto::VERSION,
+                child_pid: 0,
+                head: 0,
+                base: 0,
+                rows: 24,
+                cols: 80,
+            };
+            proto::write_msg(&mut conn, &welcome).unwrap();
+            while let Ok(Some(msg)) = proto::read_msg(&mut conn) {
+                if matches!(msg, Msg::Signal { .. }) {
+                    break;
+                }
+            }
+            std::fs::remove_file(&socket).unwrap();
+            let _ = conn.shutdown(std::net::Shutdown::Both);
+        })
+    }
+
+    /// Once the kill has gone, no timer refuses the restart, not even a
+    /// jar's look that comes round again (the refuter's round 3, mutant
+    /// 2098b): a jar that takes the kill, then takes its socket away and
+    /// closes the connection but runs on past the checks' time, is waited
+    /// out. Once it has gone, the program's end unseen, whether the program
+    /// outlived it is its caller's to look (`GoneUnseen`), never refused
+    /// as told to end.
+    #[test]
+    fn a_jar_that_runs_on_past_the_checks_once_told_to_end_is_waited_out() {
+        let dir = TestDir::new("jq");
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let socket = place.socket("qqqq");
+        super::super::tokens::save(&place, &socket, b"t").unwrap();
+        // The jar as a process: one that runs until the test ends it.
+        let mut process = std::process::Command::new("sleep")
+            .arg("600")
+            .fork_spawn()
+            .unwrap();
+        let jar = super::super::process_of(process.id()).expect("premise: its start reads");
+        let quiet = jar_that_goes_quiet_once_told(&socket);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(super::super::end_held(
+                &place,
+                &socket,
+                Some(jar),
+                None,
+                None,
+            ));
+        });
+        quiet.join().unwrap();
+        // Past the checks' time, a timer would have refused by now.
+        std::thread::sleep(super::super::END_HELD_WAIT + LET_GO_POLL * 5);
+        let early = rx.try_recv().ok();
+        let _ = process.kill();
+        let _ = process.wait();
+        let ended = early.unwrap_or_else(|| arrived("the restart to end", &rx));
+        let e = ended.expect_err("premise: the program's end wasn't seen");
+        assert!(
+            e.downcast_ref::<super::super::GoneUnseen>().is_some(),
+            "refused while it waited on its jar once the kill went: {e:#}"
+        );
     }
 }
