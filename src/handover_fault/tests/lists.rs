@@ -88,6 +88,18 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
     ),
     (
+        "src/pane/jar/link.rs",
+        "told_to_end",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/link.rs",
+        "told_to_end_at",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/jar/store.rs",
         "copy_hashing",
         "update",

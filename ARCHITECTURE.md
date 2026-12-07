@@ -1458,6 +1458,10 @@ setting alike: nothing decides what a build does by its version
   asks and `:hooks on!` says of it while its jar may still be there names
   the kill and the unseen end, never that the program runs. Guarded by
   `once_its_kill_went_neither_r_nor_hooks_says_its_program_still_runs`.
+  A second restart of such a tab carries the kill into its stand-in's
+  `Watch` (`Watch::told_to_end`), so whatever refuses it, `end_held` says
+  the kill went and the end wasn't seen (D6). Guarded by
+  `a_second_restart_once_a_kill_went_never_says_its_program_still_runs`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

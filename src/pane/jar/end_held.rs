@@ -62,6 +62,9 @@ struct Ending<'a> {
     until: Instant,
     /// A kill has gone to the program.
     killed: bool,
+    /// A kill went to the program before this restart, and its end wasn't
+    /// seen: nothing this restart says claims the program runs (#1792).
+    told: bool,
     said: Vec<&'static str>,
 }
 
@@ -145,6 +148,7 @@ pub fn end_held(
         watch,
         until: Instant::now() + END_HELD_WAIT,
         killed: false,
+        told: watch.is_some_and(|w| w.told_to_end_at().is_some()),
         said: Vec::new(),
     };
     ending.say("Ending its program in its jar first…");
@@ -152,10 +156,11 @@ pub fn end_held(
         // A kill went, and a whole frame written is acted on: whatever
         // stopped the restart since, all the tab says is that the program
         // was told to end and its end wasn't seen. The cause goes, since a
-        // flash shows the whole chain (client site C). A kind the jar sent
-        // that this spyc doesn't know is still named, as the client rule has
-        // it (SPYC-TRAP `jar-client-rule`).
-        Err(e) if ending.killed && e.downcast_ref::<ToldToEnd>().is_none() => {
+        // flash shows the whole chain (client site C). So for a kill an
+        // earlier restart sent (D6). A kind the jar sent that this spyc
+        // doesn't know is still named, as the client rule has it (SPYC-TRAP
+        // `jar-client-rule`).
+        Err(e) if (ending.killed || ending.told) && e.downcast_ref::<ToldToEnd>().is_none() => {
             crate::spyc_debug!("restart at {} after its kill: {e:#}", socket.display());
             let told = anyhow::Error::from(ToldToEnd(socket.to_path_buf()));
             Err(match spyc_jar::client::met_in(&e) {

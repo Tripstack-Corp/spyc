@@ -848,8 +848,9 @@ impl Watch {
         self.tab.strong_count() > 0
     }
 
-    /// The restart has sent the program in the jar at `socket` a kill.
-    pub(super) fn told_to_end(&self, socket: &std::path::Path) {
+    /// The program in the jar at `socket` has been sent a kill: by this
+    /// restart, or by one before it whose end wasn't seen (#1792).
+    pub fn told_to_end(&self, socket: &std::path::Path) {
         if let Some(tab) = self.tab.upgrade() {
             let _ = tab.told_to_end.set(socket.to_path_buf());
         }

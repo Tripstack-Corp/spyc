@@ -409,7 +409,7 @@ the tab says it waits for the program to end, then for its jar to go, for as lon
 names, and that its end wasn't seen. If the jar's connection closes before the program's end
 is seen, nothing starts and the tab says so; once that jar has gone, the tab reads `[jar lost]`,
 and `^a R` and `:hooks on!` refuse while anything the program left outlives the jar, naming it.
-Nothing `^a R` asks or `:hooks on!` says of such a tab says its program still runs. With `[pane] jars = false`, `spyc -r`
+Nothing `^a R` asks or `:hooks on!` says of such a tab says its program still runs, nor what a second `^a R` shows, whatever refuses it. With `[pane] jars = false`, `spyc -r`
 leaves a tab whose jar still runs `[detached]` rather than start it a second time. When a cleaner
 of `$TMPDIR` has removed a running jar's socket file, the jar puts it back within a minute: `^a R`
 waits for it, saying so on the tab's screen, and gives up after a little over a minute without

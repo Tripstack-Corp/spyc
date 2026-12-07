@@ -461,6 +461,14 @@ impl App {
         let process = taking.process();
         let retake = matches!(taking, Taking::Retake(..));
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
+        // A kill an earlier restart sent the program it ends, its end unseen,
+        // is this start's to say (#1792, D6).
+        if let Some(s) = socket
+            .as_deref()
+            .filter(|s| !retake && self.told_to_end_at(s))
+        {
+            watch.told_to_end(s);
+        }
         let stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?
             .started_by(watch.clone());
         // The replaced tab's connection is the start's from here: its pane,

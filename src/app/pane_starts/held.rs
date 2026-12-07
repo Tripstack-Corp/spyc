@@ -39,6 +39,20 @@ impl App {
             .find_map(|entry| entry.pane.host.own_link())
     }
 
+    /// Whether a kill went to the program of the active project's tab whose
+    /// jar is at `socket`, its end unseen (#1792).
+    pub(super) fn told_to_end_at(&self, socket: &Path) -> bool {
+        self.runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .is_some_and(|tabs| {
+                tabs.tabs().iter().any(|entry| {
+                    entry.pane.jar_socket() == Some(socket) && entry.pane.host.jar_facts.told_to_end
+                })
+            })
+    }
+
     /// `^a R` on the active tab whose jar may still hold its program, with
     /// no program running here: refused where another spyc owns the jar,
     /// else asked. Whether it was either; a live tab is left to the usual
