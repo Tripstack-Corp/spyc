@@ -5,6 +5,13 @@
 //! queue for a writer thread of their own, which pings whenever it has been
 //! idle, so a jar that stops reading stalls nothing but that thread
 //! (finding 4).
+//!
+//! An owner that leaves waits for its outbox: [`Outbox::close_and_wait`]
+//! ends the connection once what is queued has been written, or at its
+//! bound, a jar that stopped reading, and then names the frames it didn't
+//! send, by kind, for its caller to log. A process that ends straight after
+//! [`Outbox::close`] ends its writer too, and what that hadn't written is
+//! lost: an exit's acknowledgement, an output's, a snapshot.
 
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -14,6 +21,10 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::proto::{self, Msg, Role};
+
+#[cfg(test)]
+#[path = "../../../src/patience.rs"]
+mod patience;
 
 /// A jar's refusal of a `hello`: its reason (`proto::reason`) and text. A
 /// caller tells "another spyc owns it" from "this token is stale" by the
@@ -315,9 +326,11 @@ impl Client {
         sock.set_write_timeout(Some(stall))?;
         let (queue, frames) = mpsc::channel();
         let queued = Arc::new(AtomicUsize::new(0));
-        let writer = (Arc::clone(&sock), Arc::clone(&queued));
+        let writing = Arc::new(Writing::default());
+        let writer = (Arc::clone(&sock), Arc::clone(&queued), Arc::clone(&writing));
         crate::threads::start("jar-outbox", move || {
-            write_queued(&writer.0, &frames, &writer.1, idle);
+            let _ended = WriterEnded(&writer.2);
+            write_queued(&writer.0, &frames, &writer.1, &writer.2, idle);
         })?;
         Ok((
             Receiver(self),
@@ -325,6 +338,7 @@ impl Client {
                 queue,
                 sock,
                 queued,
+                writing,
             },
         ))
     }
@@ -342,6 +356,76 @@ pub struct Outbox {
     queue: mpsc::Sender<Queued>,
     sock: Arc<UnixStream>,
     queued: Arc<AtomicUsize>,
+    writing: Arc<Writing>,
+}
+
+/// What the writer thread has left to write, by kind, and whether it has
+/// ended; [`Outbox::close_and_wait`] waits on it.
+#[derive(Debug, Default)]
+struct Writing {
+    state: Mutex<Unwritten>,
+}
+
+#[derive(Debug, Default)]
+struct Unwritten {
+    /// Each queued frame's kind, oldest first.
+    kinds: std::collections::VecDeque<u8>,
+    ended: bool,
+    /// Whoever waits for the writer's end: each hears it as its channel
+    /// closes, a wake no look can miss, since it is set up under the lock
+    /// `ended` is read under.
+    waiting: Vec<mpsc::Sender<()>>,
+}
+
+impl Writing {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Unwritten> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Marks the writer ended as its thread ends, a panic included.
+struct WriterEnded<'a>(&'a Writing);
+
+impl Drop for WriterEnded<'_> {
+    fn drop(&mut self) {
+        let waiting = {
+            let mut state = self.0.lock();
+            state.ended = true;
+            std::mem::take(&mut state.waiting)
+        };
+        drop(waiting);
+    }
+}
+
+/// The frames an outbox closed without writing, by kind, oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unsent(pub Vec<u8>);
+
+impl Unsent {
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl std::fmt::Display for Unsent {
+    /// `3 frames not sent: kind 2 ×2, kind 7 ×1`, each kind in the order
+    /// it was first queued.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut counts: Vec<(u8, usize)> = Vec::new();
+        for &kind in &self.0 {
+            match counts.iter_mut().find(|(k, _)| *k == kind) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((kind, 1)),
+            }
+        }
+        let n = self.0.len();
+        write!(f, "{n} frame{} not sent:", if n == 1 { "" } else { "s" })?;
+        for (i, (kind, count)) in counts.iter().enumerate() {
+            let sep = if i == 0 { " " } else { ", " };
+            write!(f, "{sep}kind {kind} \u{d7}{count}")?;
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for Queued {
@@ -365,8 +449,17 @@ impl Outbox {
             ));
         }
         let len = frame.len();
+        let kind = frame[4];
         self.queued.fetch_add(len, Ordering::AcqRel);
-        self.queue.send(Queued::Frame(frame)).map_err(|_| {
+        // Under the lock, so the kinds queue in the order the frames do.
+        let mut writing = self.writing.lock();
+        writing.kinds.push_back(kind);
+        let sent = self.queue.send(Queued::Frame(frame));
+        if sent.is_err() {
+            writing.kinds.pop_back();
+        }
+        drop(writing);
+        sent.map_err(|_| {
             self.queued.fetch_sub(len, Ordering::AcqRel);
             io::Error::from(io::ErrorKind::BrokenPipe)
         })
@@ -390,6 +483,29 @@ impl Outbox {
         let _ = self.sock.shutdown(std::net::Shutdown::Both);
         let _ = self.queue.send(Queued::Close);
     }
+
+    /// [`Self::close`], then wait up to `bound` for the writer to have
+    /// written what was queued and ended; past it, [`Self::abort`]. What
+    /// it didn't write, by kind: nothing when every frame went.
+    pub fn close_and_wait(&self, bound: Duration) -> Unsent {
+        self.close();
+        crate::pause::at("outbox-closing");
+        let (end, ends) = mpsc::channel::<()>();
+        let mut writing = self.writing.lock();
+        if !writing.ended {
+            writing.waiting.push(end);
+            drop(writing);
+            let _ = ends.recv_timeout(bound);
+            writing = self.writing.lock();
+        }
+        let ended = writing.ended;
+        let unsent = Unsent(writing.kinds.iter().copied().collect());
+        drop(writing);
+        if !ended {
+            self.abort();
+        }
+        unsent
+    }
 }
 
 /// The writer: each queued frame in order, a ping after `idle` with none,
@@ -398,6 +514,7 @@ fn write_queued(
     sock: &UnixStream,
     frames: &mpsc::Receiver<Queued>,
     queued: &AtomicUsize,
+    writing: &Writing,
     idle: Duration,
 ) {
     use std::io::Write as _;
@@ -419,6 +536,9 @@ fn write_queued(
         queued.fetch_sub(counted, Ordering::AcqRel);
         if written.is_err() {
             break;
+        }
+        if counted > 0 {
+            writing.lock().kinds.pop_front();
         }
     }
     let _ = sock.shutdown(std::net::Shutdown::Both);
@@ -725,6 +845,126 @@ mod tests {
         assert_eq!(next(&mut jar), Some(Msg::Ack { offset: 1 }));
         assert_eq!(next(&mut jar), Some(Msg::Ack { offset: 2 }));
         assert_eq!(next(&mut jar), None, "then the connection ends");
+    }
+
+    /// A close that waits returns once every frame is written, naming none.
+    #[test]
+    fn close_and_wait_returns_once_all_is_written() {
+        let (client, mut jar) = pair();
+        let (_rx, out) = client
+            .split_queued(Duration::from_secs(60), Duration::from_secs(5))
+            .unwrap();
+        out.send(&Msg::Ack { offset: 1 }).unwrap();
+        out.send(&Msg::Ack { offset: 2 }).unwrap();
+        let reader = std::thread::spawn(move || [next(&mut jar), next(&mut jar), next(&mut jar)]);
+        assert_eq!(
+            out.close_and_wait(Duration::from_secs(60)),
+            Unsent::default()
+        );
+        assert_eq!(
+            reader.join().unwrap(),
+            [
+                Some(Msg::Ack { offset: 1 }),
+                Some(Msg::Ack { offset: 2 }),
+                None
+            ]
+        );
+    }
+
+    /// Frames past what the socket holds, then an `Ack`: the writer stays in
+    /// a write until the jar reads.
+    fn writer_held(out: &Outbox) {
+        for _ in 0..4 {
+            out.send(&Msg::Input {
+                bytes: vec![b'x'; 1 << 20],
+            })
+            .unwrap();
+        }
+        out.send(&Msg::Ack { offset: 1 }).unwrap();
+    }
+
+    /// [`Outbox::close_and_wait`] on a thread of its own.
+    fn closing(out: &Outbox, bound: Duration) -> std::thread::JoinHandle<Unsent> {
+        let out = out.clone();
+        std::thread::spawn(move || out.close_and_wait(bound))
+    }
+
+    /// Past its bound, a close that waits returns with the writer still in a
+    /// write to a jar that never reads, naming what wasn't sent. The writer's
+    /// own stall is far past the hang guard: only the bound ends the wait.
+    #[test]
+    fn close_and_wait_returns_at_its_bound() {
+        let (client, _jar) = pair();
+        let (_rx, out) = client
+            .split_queued(Duration::from_secs(3600), Duration::from_secs(3600))
+            .unwrap();
+        writer_held(&out);
+        let close = closing(&out, Duration::ZERO);
+        super::patience::until(
+            "the close to return at its bound",
+            Duration::from_millis(10),
+            || close.is_finished(),
+        );
+        let unsent = close.join().unwrap();
+        assert_eq!(unsent.0.last(), Some(&4), "{unsent}");
+    }
+
+    /// A close that waits stays until its writer has written what was
+    /// queued, and returns as the writer ends: the jar reads only once the
+    /// close waits, and the bound is far past the hang guard.
+    #[test]
+    fn close_and_wait_returns_as_its_writer_ends() {
+        use std::io::Read as _;
+        let (client, mut jar) = pair();
+        let (_rx, out) = client
+            .split_queued(Duration::from_secs(3600), Duration::from_secs(3600))
+            .unwrap();
+        writer_held(&out);
+        let close = closing(&out, Duration::from_secs(3600));
+        super::patience::until(
+            "the close to wait for its writer",
+            Duration::from_millis(10),
+            || {
+                assert!(
+                    !close.is_finished(),
+                    "the close returned before its writer had written what was queued"
+                );
+                out.writing.lock().waiting.len() == 1
+            },
+        );
+        // The writer shuts the connection once it has written the lot.
+        let mut read = Vec::new();
+        jar.read_to_end(&mut read).unwrap();
+        super::patience::until(
+            "the close to return as its writer ended",
+            Duration::from_millis(10),
+            || close.is_finished(),
+        );
+        assert_eq!(close.join().unwrap(), Unsent::default());
+    }
+
+    /// A jar that stops reading: the wait ends with the writer, at its
+    /// stall, and names each frame the jar never read, by kind.
+    #[test]
+    fn close_and_wait_names_what_a_stalled_jar_never_read() {
+        let (client, _jar) = pair();
+        let (_rx, out) = client
+            .split_queued(Duration::from_secs(60), Duration::from_millis(200))
+            .unwrap();
+        for _ in 0..16 {
+            out.send(&Msg::Input {
+                bytes: vec![b'x'; 1 << 20],
+            })
+            .unwrap();
+        }
+        out.send(&Msg::Ack { offset: 1 }).unwrap();
+        let unsent = out.close_and_wait(Duration::from_secs(60));
+        assert!(unsent.0.len() >= 2, "{unsent}");
+        assert!(
+            unsent.0[..unsent.0.len() - 1].iter().all(|&k| k == 2),
+            "{unsent}"
+        );
+        assert!(unsent.to_string().ends_with(", kind 4 \u{d7}1"), "{unsent}");
     }
 
     /// An aborted connection ends at once, what was queued unwritten: the

@@ -179,7 +179,11 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<&'static str> {
             }
         };
         lock(&link).take();
-        tx.close();
+        // The terminal is still raw here: a line ends in `\r\n`.
+        let unsent = tx.close_and_wait(WRITE_STALL);
+        if !unsent.is_empty() {
+            eprint!("[{unsent}]\r\n");
+        }
         match end {
             Ended::Leave(why) => return Ok(why),
             Ended::Lost(_) => match reconnect(socket, token, &ended) {
