@@ -210,3 +210,42 @@ fn marks(restarted: bool) -> Vec<(&'static str, serde_json::Value)> {
     }
     marks
 }
+
+/// Set `key` in the session saved at `path` to `value`, as the other
+/// spyc's record may say it.
+pub fn set(path: &Path, key: &str, value: serde_json::Value) {
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).expect("read the session"))
+            .expect("a manifest is JSON");
+    json.as_object_mut()
+        .expect("a manifest is an object")
+        .insert(key.into(), value);
+    std::fs::write(
+        path,
+        serde_json::to_vec_pretty(&json).expect("a manifest is JSON"),
+    )
+    .expect("save the session");
+}
+
+/// A host name as a record from another machine may give one: ESC, BEL and
+/// U+202E in it, and 5,000 characters long.
+pub fn odd_host() -> String {
+    format!("\u{1b}[31m\u{7}\u{202e}{}", "x".repeat(5_000))
+}
+
+/// `text`, where spyc shows [`odd_host`] to a person (`what`), shows none of
+/// its control or format characters raw, and not all of it.
+pub fn assert_shown_safely(text: &str, what: &str) {
+    assert!(
+        !text
+            .chars()
+            .any(|c| matches!(c, '\u{1b}' | '\u{7}' | '\u{202e}')),
+        "{what} shows the host's control or format characters raw: {text:?}"
+    );
+    let shown = text.chars().count();
+    assert!(
+        shown < 1_000,
+        "{what} shows all {shown} characters of the host: {}…",
+        text.chars().take(200).collect::<String>()
+    );
+}
