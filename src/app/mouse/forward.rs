@@ -238,6 +238,71 @@ mod tests {
         (app, (pane.x + 3, pane.y + 2))
     }
 
+    /// A release is owed to the tab that took the press and to no other
+    /// (#1874): with another tab shown, or no pane shown, it is dropped, and
+    /// the tab that took the press, still shown, gets it.
+    #[test]
+    #[ignore = "red: a release owed before a squeeze goes to whichever tab is shown"]
+    fn a_release_goes_only_to_the_tab_that_took_the_press() {
+        let _lock = crate::mouse_test_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let (mut app, (col, row)) = app_with_a_mouse_pane(tmp.path());
+            app.open_pane_tab("cat");
+            make_pane_speak_mouse(&mut app);
+            let frame = ratatui::layout::Rect::new(0, 0, 120, 24);
+            let press = at(MouseEventKind::Down(MouseButton::Left), col, row);
+            let drag = at(MouseEventKind::Drag(MouseButton::Left), col, row);
+            let release = at(MouseEventKind::Up(MouseButton::Left), col, row);
+            let switch_to = |app: &mut App, idx| {
+                let tabs = app.runtime.project_mut().pane_tabs.as_mut();
+                tabs.expect("two tabs").switch_to(idx);
+            };
+
+            let layout = app.frame_layout(frame);
+            assert!(
+                sent(&app.forward_to_child(press, &layout)).is_some(),
+                "premise: the press reaches tab two"
+            );
+            switch_to(&mut app, 0);
+            let to_one = app.forward_drag(drag, frame);
+            assert!(
+                to_one.is_empty(),
+                "tab two's drag went to tab one: {to_one:?}"
+            );
+            let to_one = app.forward_release(release, MouseButton::Left, frame);
+            assert!(
+                to_one.is_empty(),
+                "tab two's release went to tab one: {to_one:?}"
+            );
+            switch_to(&mut app, 1);
+            let late = app.forward_release(release, MouseButton::Left, frame);
+            assert!(
+                late.is_empty(),
+                "the dropped release was still owed: {late:?}"
+            );
+            switch_to(&mut app, 0);
+
+            let layout = app.frame_layout(frame);
+            assert!(sent(&app.forward_to_child(press, &layout)).is_some());
+            app.state.active_project_mut().pane.pane_hidden = true;
+            let hidden = app.forward_release(release, MouseButton::Left, frame);
+            assert!(
+                hidden.is_empty(),
+                "a release went to a hidden pane: {hidden:?}"
+            );
+
+            app.state.active_project_mut().pane.pane_hidden = false;
+            let layout = app.frame_layout(frame);
+            assert!(sent(&app.forward_to_child(press, &layout)).is_some());
+            let shown = app.forward_release(release, MouseButton::Left, frame);
+            assert!(
+                sent(&shown).is_some(),
+                "the tab that took the press, shown, gets its release"
+            );
+        });
+    }
+
     /// **A press the child received owes it a release.** claude starts a
     /// selection on press and fires the actual click on RELEASE, so a press with
     /// no matching release leaves it drag-selecting forever and never clicking

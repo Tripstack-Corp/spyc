@@ -550,6 +550,8 @@ struct Attached {
     read_out: mpsc::Receiver<()>,
     /// Its PTY's name, to say who has it open.
     tty: Option<PathBuf>,
+    /// Its PTY's controlling end, to resize its terminal.
+    master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
 }
 
 impl Attached {
@@ -580,10 +582,12 @@ impl Attached {
         let (reading, read_out) = mpsc::channel::<()>();
         let tty = pair.master.tty_name();
         let mut reader = pair.master.try_clone_reader().unwrap();
+        let master = Arc::new(Mutex::new(pair.master));
         {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
+            let held = Arc::clone(&master);
             std::thread::spawn(move || {
-                let _master = pair.master;
+                let _master = held;
                 let _reading = reading;
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
@@ -607,7 +611,19 @@ impl Attached {
             keys,
             read_out,
             tty,
+            master,
         }
+    }
+
+    /// Resize its terminal, as a window resized.
+    fn resize(&self, rows: u16, cols: u16) {
+        let size = portable_pty::PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        self.master.lock().unwrap().resize(size).unwrap();
     }
 
     fn text(&self) -> String {
@@ -700,6 +716,78 @@ impl Drop for Attached {
     fn drop(&mut self) {
         let _ = self.child.kill();
     }
+}
+
+/// Whether the session's spyc is still running.
+fn spyc_runs(jar: &Jar) -> bool {
+    jar.described("program_pid")
+        .and_then(|p| p.parse().ok())
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+}
+
+/// #1874: an attached terminal squeezed to every size from 0x0 to 4x12, one
+/// at a time, past the 3x10 floor on both sides. The session's spyc hears
+/// each size, draws for it and lives through it, and draws its frame again
+/// once the terminal grows back.
+#[test]
+#[ignore = "red: a session squeezed to 0 rows panics and ends"]
+fn an_attached_session_lives_through_every_size_up_to_4x12() {
+    let dirs = Dirs::new();
+    let jar = session(&dirs, NAME);
+    let mut term = Attached::start(&dirs, &["attach", NAME]);
+    term.wait_drawn(NAME);
+    let mut heard = 0;
+    for rows in 0..=4u16 {
+        for cols in 0..=12u16 {
+            let printed = jar.printed();
+            term.resize(rows, cols);
+            let size = format!("{rows}x{cols}");
+            eventually(&format!("the session to hear {size} and draw"), || {
+                assert!(
+                    spyc_runs(&jar),
+                    "the session's spyc ended at {size}; the terminal showed:\n{:?}",
+                    term.text()
+                );
+                jar.described("size").as_deref() == Some(size.as_str()) && jar.printed() > printed
+            });
+            heard += 1;
+        }
+    }
+    assert_eq!(heard, 5 * 13, "every size from 0x0 to 4x12 was heard");
+    let mark = term.text().len();
+    term.resize(30, 100);
+    patience::until_seen(
+        "the frame drawn again at 30x100",
+        Duration::from_millis(50),
+        || term.text().get(mark..).is_some_and(|t| t.contains(NAME)),
+        || format!("the terminal showed:\n{:?}", term.text().get(mark..)),
+    );
+    term.quit_spyc();
+}
+
+/// #1874: an attached session below the floor takes no key but detach. `Q Q`
+/// and `:q` typed there quit nothing, and `^d` detaches, the session's spyc
+/// running on.
+#[test]
+#[ignore = "red: an attached session squeezed below the floor takes every key"]
+fn an_attached_session_below_the_floor_takes_only_detach() {
+    let dirs = Dirs::new();
+    let jar = session(&dirs, NAME);
+    let mut term = Attached::start(&dirs, &["attach", NAME]);
+    term.wait_drawn(NAME);
+    let printed = jar.printed();
+    term.resize(2, 9);
+    eventually("the session to hear 2x9 and draw", || {
+        jar.described("size").as_deref() == Some("2x9") && jar.printed() > printed
+    });
+    term.type_keys(b"QQ:q\ry\r\x04");
+    let _ = term.exit();
+    assert!(
+        spyc_runs(&jar),
+        "the keys typed below the floor ended the session's spyc: {:?}",
+        term.text()
+    );
 }
 
 #[test]

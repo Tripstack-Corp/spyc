@@ -38,6 +38,8 @@ mod grid_settle_tests;
 mod inner;
 mod layout;
 pub(super) mod overlays;
+#[cfg(test)]
+mod tiny_terminal_tests;
 
 /// What to do with the top overlay when its child has (or hasn't) exited.
 /// Editor/pager overlays auto-close; command overlays hold for a dismiss key.
