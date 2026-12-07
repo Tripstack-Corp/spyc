@@ -814,13 +814,7 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         let jar = rustix::process::Pid::from_raw(jar).unwrap();
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
-        rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
-        // A jar thread not yet stopped can still act on what it has read: the
-        // restart's kill, sent over the tab's own connection at `y` (#1792).
-        assert!(stopped(jar), "premise: every thread of the jar has stopped");
-        // How the program ended, if it has, goes with the jar's directory:
-        // its record says (#1792).
-        let record = std::fs::read_to_string(spyc_jar::record::path(&socket)).unwrap_or_default();
+        stop(jar);
         let sockets = socket.parent().unwrap();
         std::fs::remove_dir_all(sockets).unwrap();
         std::fs::create_dir(sockets).unwrap();
@@ -834,18 +828,22 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         assert!(shown.contains("nothing was started"), "{shown}");
         app.apply_pane_starts();
         assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
-        assert!(
-            alive(first),
-            "its program was ended: {}",
-            spyc_jar::record::last(&record, spyc_jar::record::Kind::ProgramEnd)
-                .unwrap_or("its jar's record doesn't say how")
-        );
+        assert!(alive(first), "its program was ended");
         rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
         let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
         if let Some(p) = rustix::process::Pid::from_raw(first) {
             let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
         }
     });
+}
+
+/// Stop the jar `jar` and wait until every thread of it has stopped:
+/// `kill` returns once the stop is sent, and a jar thread not yet stopped
+/// can still act on what it has read, as its connection's thread did 233 µs
+/// after one (#1792).
+fn stop(jar: rustix::process::Pid) {
+    rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+    eventually("every thread of the jar to stop", || stopped(jar));
 }
 
 /// Whether every thread of process `pid` has stopped, as each
