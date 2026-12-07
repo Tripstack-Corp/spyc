@@ -106,3 +106,44 @@ fn a_session_jars_own_restore_refuses_a_session_saved_elsewhere() {
         );
     });
 }
+
+/// A restore of a session saved elsewhere makes this spyc's own copy: the
+/// other spyc's saved file and its token stay as it wrote them.
+#[test]
+fn a_restore_of_a_session_saved_elsewhere_is_this_spycs_own_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        let saved = elsewhere::save(1, "ELSEWHERE_TEST", crate_root());
+        let before = std::fs::read(&saved).expect("read the saved session");
+        let tokens = tmp.path().join("jar-tokens");
+        std::fs::create_dir(&tokens).expect("make jar-tokens");
+        std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o700))
+            .expect("close jar-tokens");
+        let token = tokens.join("ELSEWHERE_TEST");
+        std::fs::write(&token, b"the other spyc's token").expect("write its token");
+        let manifest = crate::state::sessions::load_manifests()
+            .into_iter()
+            .find(|m| m.id == 1)
+            .expect("premise: `-r` reads the session");
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let _ = app.restore_session(&manifest);
+        assert!(restored(&app), "premise: the session was restored");
+        assert_ne!(
+            app.state.session_id,
+            Some(1),
+            "the restore took the other spyc's session file for its own"
+        );
+        app.save_session();
+        assert_eq!(
+            std::fs::read(&saved).expect("read the saved session"),
+            before,
+            "the other spyc's saved session was rewritten"
+        );
+        assert_eq!(
+            std::fs::read(&token).expect("read its token"),
+            b"the other spyc's token",
+            "the other spyc's token was rewritten"
+        );
+    });
+}
