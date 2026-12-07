@@ -262,3 +262,38 @@ fn the_picker_says_it_cant_see_a_session_saved_elsewhere_run() {
         );
     });
 }
+
+/// A container restarted reads its earlier boot as another table's, having
+/// no machine id to know it by. Asked, `t` takes the session over: restored
+/// as it was, in its own file, its conversations resumed, and from then on
+/// this spyc's, so the picker no longer asks.
+#[test]
+fn a_session_saved_before_a_restart_is_taken_over_on_t() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let codex = fake_agent(&dir, "codex");
+        elsewhere::save_before_a_restart(
+            1,
+            "RESTARTED_TEST",
+            crate_root(),
+            vec![elsewhere::codex_tab(&codex, &dir, CONVERSATION)],
+        );
+        let mut app = App::test_app(dir.clone());
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        assert!(!restored(&app), "restored before the choice");
+        press(&mut app, KeyCode::Char('t'));
+        assert!(restored(&app), "taking it over didn't restore it");
+        assert_eq!(app.state.session_id, Some(1), "it isn't its own file");
+        assert!(resumed(&dir), "its conversation didn't resume");
+        app.save_session();
+        let mut again = App::test_app(dir);
+        again.show_session_picker();
+        let row = cursored_line(&again);
+        assert!(
+            row.contains("RESTARTED_TEST") && !row.contains("can't see"),
+            "taken over, it is still another table's: {row}"
+        );
+    });
+}
