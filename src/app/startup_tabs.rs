@@ -361,7 +361,7 @@ mod app_tests {
     }
 
     /// A startup tab whose cwd isn't a directory opens in the default one, and
-    /// the flash names the directory, the half the user can act on.
+    /// the flash names the directory by its end, the half the user can act on.
     #[test]
     fn a_startup_tab_whose_cwd_is_gone_is_named() {
         let tmp = tempfile::tempdir().unwrap();
@@ -370,15 +370,50 @@ mod app_tests {
             let mut app = App::test_app(tmp.path().to_path_buf());
             let tab = PaneTabConfig {
                 command: "cat".to_owned(),
-                cwd: Some(gone.clone()),
+                cwd: Some(gone),
                 label: None,
                 agent: None,
             };
             app.seed_startup_tabs(&[tab], None);
             let flash = app.flash_text().unwrap_or_default();
+            assert!(flash.contains("/gone"), "{flash}");
+        });
+    }
+
+    /// A deep cwd is cut so its end survives: the last component, the one
+    /// that tells it from its neighbours, shows, inside the bound (#1868).
+    /// The path is built here rather than under the OS temp dir, whose
+    /// length differs from one system to the next.
+    #[test]
+    #[ignore = "red: a path is cut at its end, so its last component is lost (#1868)"]
+    fn a_deep_gone_cwd_keeps_its_last_component_inside_the_bound() {
+        use unicode_width::UnicodeWidthStr as _;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut gone = std::path::PathBuf::from("/nonexistent-spyc-1868");
+            for depth in 0..8 {
+                gone.push(format!("a-directory-at-depth-{depth}"));
+            }
+            gone.push("the-last-component");
+            assert!(gone.as_os_str().len() >= 120, "premise: a deep path");
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let tab = PaneTabConfig {
+                command: "cat".to_owned(),
+                cwd: Some(gone),
+                label: None,
+                agent: None,
+            };
+            app.seed_startup_tabs(&[tab], None);
+            let flash = app.flash_text().unwrap_or_default();
+            let shown = flash
+                .split_once("default cwd: ")
+                .and_then(|(_, rest)| rest.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("no cwd named: {flash}"));
+            assert!(shown.ends_with("/the-last-component"), "{shown}");
             assert!(
-                flash.contains(&crate::paths::display_tilde(&gone)),
-                "{flash}"
+                shown.width() <= spyc_jar::clean::NAME_AT_MOST,
+                "{} columns: {shown}",
+                shown.width()
             );
         });
     }
