@@ -309,32 +309,50 @@ mod tests {
     /// A note is drawn in the pane divider's diagnostics and the agent HUD, so
     /// nothing in it may move the cursor, colour the terminal or reorder text.
     #[test]
+    #[ignore = "red: report_note is a second cleaner (#1868)"]
     fn report_note_keeps_only_printable_text_on_one_line() {
         assert_eq!(report_note("CI on #641").as_deref(), Some("CI on #641"));
         assert_eq!(
             report_note("  CI\n\ton  #641\r\n").as_deref(),
-            Some("CI on #641")
+            Some(r"CI\n\ton #641")
         );
         assert_eq!(
             report_note("\u{1b}[31mred\u{1b}[0m \u{9b}2J").as_deref(),
-            Some("[31mred [0m 2J"),
+            Some(r"\u{1b}[31mred\u{1b}[0m \u{9b}2J"),
             "ESC and the C1 CSI are control characters"
         );
         assert_eq!(
             report_note("abc\u{202E}fed\u{200B}x\u{2066}y\u{FEFF}").as_deref(),
-            Some("abc fed x y")
+            Some(r"abc\u{202e}fed\u{200b}x\u{2066}y\u{feff}")
         );
-        for empty in ["", "   ", "\n\u{1b}\u{202E}"] {
+        for empty in ["", "   ", "\n\t "] {
             assert_eq!(report_note(empty), None, "{empty:?}");
         }
     }
 
     #[test]
+    #[ignore = "red: report_note is a second cleaner (#1868)"]
     fn report_note_is_cut_at_its_character_cap() {
         let exact = "é".repeat(REPORT_NOTE_CHARS);
         assert_eq!(report_note(&exact).as_deref(), Some(exact.as_str()));
         let cut = report_note(&"é".repeat(REPORT_NOTE_CHARS + 1)).unwrap();
-        assert_eq!(cut.chars().count(), REPORT_NOTE_CHARS);
-        assert!(cut.ends_with("é…"), "{cut}");
+        assert!(
+            unicode_width::UnicodeWidthStr::width(cut.as_str()) <= REPORT_NOTE_CHARS,
+            "{cut}"
+        );
+        assert!(
+            cut.starts_with("éé") && cut.ends_with(" more chars)"),
+            "{cut}"
+        );
+    }
+
+    /// #1868: the characters its own list missed, among them the Arabic letter
+    /// mark, an invisible operator, a deprecated format control, the soft
+    /// hyphen and a tag character.
+    #[test]
+    #[ignore = "red: report_note keeps format characters its own list misses (#1868)"]
+    fn report_note_escapes_every_format_character() {
+        let note = report_note("a\u{061C}b\u{2064}c\u{206A}d\u{00AD}e\u{E0041}f").unwrap();
+        assert_eq!(note, r"a\u{61c}b\u{2064}c\u{206a}d\u{ad}e\u{e0041}f");
     }
 }

@@ -83,15 +83,23 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "red: OSC 9 strips controls only (#1868)"]
     fn osc9_strips_control_chars_so_an_escape_cant_break_out() {
         // A tab name crafted to close the OSC early and inject a second escape
         // (an OSC 52 clipboard write). The sanitizer must drop every control
         // byte, leaving exactly one leading ESC and one terminating BEL.
         let hostile = "tab\x07\x1b]52;c;ZXZpbA==\x07";
         let seq = osc9_sequence(hostile, false);
-        assert_eq!(seq, "\x1b]9;tab]52;c;ZXZpbA==\x07");
+        assert_eq!(seq, "\x1b]9;tab\\u{7}\\u{1b}]52;c;ZXZpbA==\\u{7}\x07");
         assert_eq!(seq.matches('\x1b').count(), 1, "only the opening ESC");
         assert_eq!(seq.matches('\x07').count(), 1, "only the terminating BEL");
+    }
+
+    #[test]
+    #[ignore = "red: OSC 9 keeps a bidi override (#1868)"]
+    fn osc9_escapes_a_bidi_override() {
+        let seq = osc9_sequence("tab\u{202e}gnihton", false);
+        assert_eq!(seq, "\x1b]9;tab\\u{202e}gnihton\x07");
     }
 
     #[test]

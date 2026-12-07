@@ -883,6 +883,13 @@ mod tests {
     use crate::agent::claude_metrics::{self as claude, ToolCount};
     use crate::agent::codex_metrics::{Sample, Snapshot, Source, Tokens};
 
+    /// #1868: a HUD label or note shows a bidi override escaped.
+    #[test]
+    #[ignore = "red: safe_label keeps bidi and invisible characters (#1868)"]
+    fn a_label_shows_its_format_characters_escaped() {
+        assert_eq!(safe_label("a\u{202e}b\u{2066}c"), r"a\u{202e}b\u{2066}c");
+    }
+
     fn codex_view(snapshot: Option<&Snapshot>) -> HudView<'_> {
         HudView {
             session: Some("01a133b2-dc16-74c8-af3c-111111111111"),

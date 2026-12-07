@@ -158,12 +158,14 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "red: the title keeps bidi and invisible characters (#1868)"]
     fn sanitize_title_strips_control_chars_keeps_normal() {
         // A directory named to inject an OSC terminator + a second escape.
         let hostile = "proj\x07\x1b]52;c;ZXZpbA==\x07";
         let safe = sanitize_title(hostile);
         assert!(!safe.contains('\x07') && !safe.contains('\x1b'));
-        assert_eq!(safe, "proj]52;c;ZXZpbA==");
+        assert_eq!(safe, r"proj\u{7}\u{1b}]52;c;ZXZpbA==\u{7}");
+        assert_eq!(sanitize_title("proj\u{202e}x"), r"proj\u{202e}x");
         // The real composed title (emoji + middle dot) is untouched.
         assert_eq!(
             sanitize_title("\u{1f336}\u{fe0f}: spyc \u{b7} SAGE"),

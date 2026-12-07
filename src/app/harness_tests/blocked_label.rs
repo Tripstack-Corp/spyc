@@ -595,9 +595,10 @@ fn with_detail_on_an_edit_names_its_file() {
     });
 }
 
-/// A detail is one clean line: its first, without control characters, cut
-/// short when long.
+/// A detail is one clean line: its first, its control characters escaped,
+/// cut short when long with a count of what's hidden.
 #[test]
+#[ignore = "red: a blocked detail strips controls rather than escaping them (#1868)"]
 fn a_detail_is_one_clean_line() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
@@ -605,7 +606,10 @@ fn a_detail_is_one_clean_line() {
         let input = json!({"description":"Run \u{1b}[31mthe tests\u{7}\nand then private-more"});
         hook(&mut app, "blocked", &asking_with("Bash", input));
         let pinged = ping(&mut app).unwrap_or_default();
-        assert_eq!(pinged, "claude needs you: Bash · Run [31mthe tests");
+        assert_eq!(
+            pinged,
+            r"claude needs you: Bash · Run \u{1b}[31mthe tests\u{7}"
+        );
 
         let mut app = detailed_claude(tmp.path());
         let long = "word ".repeat(60);
@@ -618,7 +622,7 @@ fn a_detail_is_one_clean_line() {
         let detail = pinged
             .strip_prefix("claude needs you: Bash · ")
             .unwrap_or_else(|| panic!("{pinged}"));
-        assert!(detail.ends_with('…'), "{detail}");
+        assert!(detail.ends_with(" more chars)"), "{detail}");
         assert!(detail.chars().count() < long.len() / 2, "{detail}");
     });
 }

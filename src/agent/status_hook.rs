@@ -288,6 +288,16 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// #1868: what a blocked tool acts on reaches the HUD and a desktop or
+    /// OSC 9 notification, so it is cleaned where it is made.
+    #[test]
+    #[ignore = "red: a blocked detail keeps bidi and invisible characters (#1868)"]
+    fn a_blocked_detail_escapes_format_characters() {
+        let detail = BlockedDetail::from_text("Run \u{202e}tset eht\u{200b}\nsecond line")
+            .expect("a first line");
+        assert_eq!(detail.as_str(), r"Run \u{202e}tset eht\u{200b}");
+    }
+
     #[test]
     fn status_hook_metadata_preserves_correlation_fields_without_content() {
         let payload = json!({

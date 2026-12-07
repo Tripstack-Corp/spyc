@@ -141,6 +141,7 @@ fn correlated_question_reports_cross_the_protocol_boundary() {
 /// note reaches the loop already cleaned, and `unknown` (a dot state, not a
 /// report) is refused.
 #[test]
+#[ignore = "red: report_note is a second cleaner (#1868)"]
 fn report_status_accepts_waiting_with_a_cleaned_note() {
     let tools = crate::mcp::tool_schemas::tools();
     let schema = tools["tools"]
@@ -203,7 +204,7 @@ fn report_status_accepts_waiting_with_a_cleaned_note() {
     assert_ne!(accepted["result"]["isError"], json!(true), "{accepted}");
     let (status, note) = seen_receiver.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(status, "waiting");
-    assert_eq!(note.as_deref(), Some("CI on #641 [2J"));
+    assert_eq!(note.as_deref(), Some(r"CI on\n#641\u{1b}[2J"));
 
     let refused = call(json!({"status":"unknown"}));
     assert_eq!(refused["result"]["isError"], json!(true), "{refused}");
