@@ -1383,6 +1383,107 @@ fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
     });
 }
 
+/// Another process holding the lock of the jar at a socket, as a jar does
+/// while it runs, until it is dropped: spyc can't tell that jar has gone.
+struct HeldLock(std::process::Child);
+
+impl HeldLock {
+    fn of(socket: &Path) -> Self {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::harness_tests::never_twice::hold_a_jars_lock",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("JAR_TEST_LOCK", spyc_jar::lock::path(socket))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .fork_spawn()
+            .unwrap();
+        let out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let holding = out
+            .lines()
+            .map_while(Result::ok)
+            .any(|l| l.contains("holding the lock"));
+        assert!(holding, "the lock was never held");
+        Self(child)
+    }
+}
+
+impl Drop for HeldLock {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Run by the tests here in a process of its own: hold the lock file at
+/// `$JAR_TEST_LOCK`, say so, and keep it until standard input closes.
+#[test]
+#[ignore = "run by the tests here in a process of its own"]
+fn hold_a_jars_lock() {
+    use std::io::Write as _;
+    let Some(lock) = std::env::var_os("JAR_TEST_LOCK") else {
+        return;
+    };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock)
+        .unwrap();
+    rustix::fs::fcntl_lock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    println!("holding the lock");
+    std::io::stdout().flush().unwrap();
+    let _ = std::io::stdin().read(&mut [0u8]);
+}
+
+/// Once a restart's kill went and the program's end wasn't seen, while
+/// nothing can tell the jar has gone (its lock is held), neither what `^a R`
+/// asks nor what `:hooks on!`'s restart says claims the program still
+/// runs: each says it was told to end and its end wasn't seen (#1792, D2,
+/// client site C).
+#[test]
+fn once_its_kill_went_neither_r_nor_hooks_says_its_program_still_runs() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, socket) = told_and_outlived(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let _lock = HeldLock::of(&socket);
+        assert!(
+            crate::pane::jar::held(Some(&socket), None).is_some(),
+            "premise: nothing can tell the jar has gone"
+        );
+        app.restart_active_tab();
+        let asked = match &app.state.mode {
+            Mode::Prompting(p) => p.prefix.clone(),
+            Mode::Normal => app.flash_text().unwrap_or_default().to_string(),
+        };
+        if restart_asked(&app) {
+            app.handle_key(key('n')).unwrap();
+        }
+        let idx = tabs(&mut app).active_index();
+        let refused = app.refuses_restart_beside_its_jar(idx);
+        let hooks = app.flash_text().unwrap_or_default().to_string();
+        assert!(refused, ":hooks on!'s restart goes ahead");
+        assert_eq!(starts(dir.path()), vec![first], "a second copy started");
+        for said in [&asked, &hooks] {
+            assert!(
+                !said.contains("still runs")
+                    && !said.contains("runs on")
+                    && !said.contains("may still run"),
+                "{said}"
+            );
+            assert!(said.contains("told to end"), "{said}");
+        }
+    });
+}
+
 /// A restart whose jar goes once its kill is sent, before the program's
 /// exit came over the tab's connection, starts nothing, and the tab says the
 /// program was told to end and its end wasn't seen, never that it still
