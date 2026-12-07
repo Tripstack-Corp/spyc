@@ -597,8 +597,10 @@ mod tests {
     /// A refusal's text comes off a socket: what a client shows of it (its
     /// error, as `spyc-jar attach` prints it to its terminal, and its
     /// `why`) keeps its words, holds no control character, and is a few
-    /// lines at most.
+    /// lines at most. What it hid is escaped, so the user sees it was there
+    /// (#1868).
     #[test]
+    #[ignore = "red: #1868, a refusal's control and format characters are dropped, not escaped"]
     fn a_refusals_text_is_shown_without_control_characters_and_bounded() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -627,8 +629,11 @@ mod tests {
         let refusal = e.downcast_ref::<Refusal>().expect("a refusal").clone();
         for shown in [format!("{e:#}"), refusal.to_string(), refusal.why] {
             assert!(!shown.chars().any(char::is_control), "{shown:?}");
-            assert!(!shown.chars().any(unseen), "{shown:?}");
-            assert!(shown.contains("go]0;away [2Jnow x"), "{shown:?}");
+            assert!(!shown.contains(['\u{202E}', '\u{200B}']), "{shown:?}");
+            assert!(
+                shown.contains("go\\u{1b}]0;away\\u{7} \\u{1b}[2Jnow\\u{202e}\\u{200b} x"),
+                "{shown:?}"
+            );
             assert!(
                 shown.chars().count() <= SHOWN_AT_MOST + "refused: ".len(),
                 "{} characters",

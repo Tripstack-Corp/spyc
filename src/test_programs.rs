@@ -217,6 +217,24 @@ pub fn outlives_its_terminal_noting_pid(pid: &Path, dir: &Path) -> String {
     )))
 }
 
+/// A pane's command whose program calls itself `name`, as any process can,
+/// so its command line starts with `name`: it ignores the hangup, notes its
+/// pid in `pid` and runs on past its terminal's end until `dir` goes. bash
+/// takes the name, through `exec -a`: a multi-call binary (coreutils,
+/// busybox) runs by the name it is given, and has none called `name`.
+pub fn calls_itself(name: &str, pid: &Path, dir: &Path) -> String {
+    let script = capped(&format!(
+        "trap \"\" HUP; echo $$ >> {} || exit 1; {}",
+        pid.display(),
+        until_gone(dir)
+    ));
+    assert!(
+        !name.contains('\'') && !script.contains('\''),
+        "a name and script here hold no single quote: {name} {script}"
+    );
+    format!("bash -c 'exec -a \"$0\" bash -c \"$1\"' '{name}' '{script}'")
+}
+
 /// A wait until `dir` goes, or the cap: looks 0.1 s apart.
 fn until_gone(dir: &Path) -> String {
     format!(
@@ -432,6 +450,11 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p(
             "outlives_its_terminal_noting_pid",
             outlives_its_terminal_noting_pid(&file, dir),
+            Dir,
+        ),
+        p(
+            "calls_itself",
+            calls_itself("\u{202e}kill -9 -1", &file, dir),
             Dir,
         ),
         p(

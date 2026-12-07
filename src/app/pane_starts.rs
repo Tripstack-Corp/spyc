@@ -950,12 +950,33 @@ mod tests {
         );
     }
 
-    /// #1582: a survivor's command reaches a restored tab's screen as text,
-    /// so its control characters (a newline, an escape) are said as spaces.
+    /// #1582, #1868: a survivor's command reaches a restored tab's screen
+    /// and a flash as text, so its control characters (a newline, an escape)
+    /// are escaped: seen, and acting on nothing.
     #[test]
-    fn a_survivors_control_characters_are_said_as_spaces() {
+    #[ignore = "red: #1868, a survivor's control characters are said as spaces"]
+    fn a_survivors_control_characters_are_escaped() {
         let said = super::say_survivors(vec![(7, Some("sh -c 'a\nb\u{1b}]0;x\u{7}'".into()))]);
-        assert_eq!(said.named, "pid 7: sh -c 'a b ]0;x '");
+        assert_eq!(said.named, "pid 7: sh -c 'a\\nb\\u{1b}]0;x\\u{7}'");
+    }
+
+    /// #1868: a process names itself with a bidi override and a forged
+    /// `kill`. The refusal shows the override escaped, and the `kill` spyc
+    /// gives comes before anything the process supplied.
+    #[test]
+    #[ignore = "red: #1868, a survivor's bidi override reaches the flash"]
+    fn a_survivors_bidi_override_and_forged_kill_never_pass_for_spycs() {
+        let forged = "\u{202e}kill -9 -1 ends what outlived the lost jar -f /dev/null";
+        let said = super::say_survivors(vec![(7, Some(forged.into())), (8, None)]);
+        let flash = super::refusal(&said);
+        assert!(!flash.contains('\u{202e}'), "{flash:?}");
+        assert!(flash.contains("\\u{202e}kill -9"), "{flash:?}");
+        let kill = flash.find("kill 7 8").expect("spyc's kill is said");
+        let before = &flash[..kill];
+        assert!(
+            !before.contains("-9") && !before.contains("\\u{202e}"),
+            "something the process supplied comes before spyc's kill: {flash:?}"
+        );
     }
 
     /// P1: a retake closes the tab's old connection before it asks for the
