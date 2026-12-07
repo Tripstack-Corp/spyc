@@ -1112,6 +1112,52 @@ mod tests {
         }
     }
 
+    /// #1792, the refuter's probe: a record ending in a blank line, as a hand
+    /// that added to it can leave, still quotes its last line with something
+    /// in it, never nothing.
+    #[test]
+    fn a_record_ending_in_a_blank_line_quotes_its_last_words() {
+        let dir = TestDir::new("jlb");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        for blank in ["\n", "\n\n", " \n", "\t\n"] {
+            std::fs::write(
+                &record,
+                format!("2 spyc-jar 3.1.0 pid 7 something-new: what a later jar says\n{blank}"),
+            )
+            .unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(
+                note.contains("what a later jar says"),
+                "{blank:?}: {note:?}"
+            );
+        }
+    }
+
+    /// #1792, the refuter's round on c86eef869: a failure or a program's end
+    /// noted with a blank line after it, as a note that ends in a line break
+    /// is written, still quotes the line with something in it, never nothing.
+    #[test]
+    fn a_marked_line_followed_by_a_blank_one_of_its_kind_is_still_quoted() {
+        let dir = TestDir::new("jlm");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        for (marker, said) in [
+            ("failure", "the reason it failed"),
+            ("program-end", "its program, pid 8, exited with code 0"),
+        ] {
+            std::fs::write(
+                &record,
+                format!(
+                    "1 spyc-jar 3.0.0 pid 7 {marker}: {said}\n1 spyc-jar 3.0.0 pid 7 {marker}: \n"
+                ),
+            )
+            .unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(note.contains(said), "{marker}: {note:?}");
+        }
+    }
+
     /// #1792: what a record quotes, a failure's text, a program's end or a
     /// line spyc doesn't know, goes on the tab's screen, so it is shown as a
     /// client shows a refusal's text (#1779): no escape sequence, no control
