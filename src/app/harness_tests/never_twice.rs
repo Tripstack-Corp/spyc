@@ -1368,7 +1368,7 @@ fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
             wrong.push(format!(
                 "^a R started a second copy beside the program: {said}"
             ));
-        } else if !said.contains("outlived") {
+        } else if !names_what_outlived(&said, first) {
             wrong.push(format!(
                 "^a R refused without naming what outlived the jar: {said}"
             ));
@@ -1699,7 +1699,11 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
                     .contains("nothing was started")
         });
         let _started = Ends(starts(dir.path()));
-        let shown = screen(&mut app).replace('\n', "");
+        let mut shown = screen(&mut app).replace('\n', "");
+        for event in app.state.events.take_pending() {
+            shown.push_str(" | ");
+            shown.push_str(&event.text);
+        }
         assert!(alive(first), "premise: the program outlived its jar");
         assert_eq!(
             starts(dir.path()),
@@ -1707,7 +1711,7 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
             "a second copy started beside the first: {shown}"
         );
         assert!(
-            shown.contains("outlived") && !shown.contains("still run"),
+            names_what_outlived(&shown, first) && !shown.contains("still run"),
             "{shown}"
         );
     });
@@ -1750,14 +1754,14 @@ fn r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label()
             app.handle_key(key('n')).unwrap();
         }
         let r = app.flash_text().unwrap_or_default().to_string();
-        if asked || !r.contains("outlived") || tabs(&mut app).active().starting() {
+        if asked || !names_what_outlived(&r, first) || tabs(&mut app).active().starting() {
             wrong.push(format!("^a R (asked: {asked}): {r}"));
         }
 
         let idx = tabs(&mut app).active_index();
         let refused = app.refuses_restart_beside_its_jar(idx);
         let hooks = app.flash_text().unwrap_or_default().to_string();
-        if !refused || !hooks.contains("outlived") {
+        if !refused || !names_what_outlived(&hooks, first) {
             wrong.push(format!(":hooks on! (refused: {refused}): {hooks}"));
         }
 
