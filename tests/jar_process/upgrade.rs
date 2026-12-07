@@ -964,3 +964,69 @@ fn input_typed_as_the_jar_parks_reaches_the_program_and_the_upgrade_goes_ahead()
     );
     read_until(&mut owner, true, |s| s.contains("typed-as-it-parks"));
 }
+
+/// A jar's own pause for an upgrade lengthens a lookup's time to ask
+/// (#1788): a lookup welcomed just before the jar parks, whose question
+/// comes only after its 5 s from the welcome have passed, while the jar is
+/// still parked, is answered once the park is over. That those 5 s have
+/// passed is a fact another jar reports: it closes, unasked, a lookup it
+/// welcomed after this one. The park is held at `upgrade-parked` until then,
+/// and ends with the parked validation's refusal, so the jar runs on.
+#[test]
+fn a_jars_pause_for_an_upgrade_lengthens_a_lookups_time_to_ask() {
+    use spyc_jar::limits::PARKED_AT_MOST;
+    use spyc_jar::proto::{self, reason};
+    let pause = Pause::new(&["upgrade-validated", "upgrade-parked"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
+    let other = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let runs = jar.dir.path().join("validations");
+    let refused_parked = jar_script(
+        jar.dir.path(),
+        "jar-refused-parked",
+        &format!(
+            "validate-handover) c=$(cat {f} 2>/dev/null || echo 0); c=$((c+1)); echo $c > {f}; [ $c -eq 1 ] || exit 1;;",
+            f = runs.display()
+        ),
+    );
+    let (answer, closed, reply) = std::thread::scope(|s| {
+        let mut seen = Seen::default();
+        let asked = s.spawn(move || {
+            upgrade_answer(&mut owner, &mut seen, &refused_parked, UPGRADE_AT_MOST).0
+        });
+        // The first run is done and nothing has parked: the lookup's 5 s
+        // start here, and the jar parks within its PARK_DEADLINE of them.
+        let validated = pause.reached_within("upgrade-validated", UPGRADE_AT_MOST);
+        let lookup = raw_lookup(&jar.socket);
+        let control = raw_lookup(&other.socket);
+        drop(validated);
+        let parked = pause.reached_within("upgrade-parked", PARKED_AT_MOST);
+        let closed = (&control).read(&mut [0u8; 1]).map_err(|e| e.kind());
+        (&lookup)
+            .write_all(&proto::encode(&Msg::Describe))
+            .expect("the question");
+        drop(parked);
+        lookup
+            .set_read_timeout(Some(PARKED_AT_MOST))
+            .expect("timeout");
+        let reply = proto::read_msg(&mut &lookup);
+        (
+            asked.join().expect("the upgrade's requester"),
+            closed,
+            reply,
+        )
+    });
+    assert!(
+        matches!(closed, Ok(0)),
+        "the other jar closes the lookup it welcomed later, unasked: {closed:?}"
+    );
+    assert!(
+        matches!(&answer, Some(Msg::Refused { reason: r, .. }) if *r == reason::UPGRADE_REJECTED),
+        "the park ends at the parked validation's refusal: {answer:?}"
+    );
+    assert!(
+        matches!(reply, Ok(Some(Msg::Description { .. }))),
+        "a question that came while the jar was parked, past 5 s from the welcome, is answered after the park: {reply:?}"
+    );
+}
