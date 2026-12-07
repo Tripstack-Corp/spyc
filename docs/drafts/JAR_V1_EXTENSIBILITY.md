@@ -75,6 +75,19 @@ goes up after it.** P14 is approved as worded; P15 puts the same statement
 in `JAR_PROTOCOL.md`'s threat model, and the two change together, in the
 single frozen-text PR.
 
+**After round 7: tests moved off this branch.** Six B tests are on
+`fix/jar-client-rule`, as its reds: the owner link's, the attach client's, the
+lookup's and the MCP proxy's lookup's meeting an unknown critical kind
+(`growth_tests.rs`, `tests/jar_growth.rs`); the tab's end state
+(`src/app/harness_tests/jar_later_kind.rs`, the whole file); and the tapped
+attach test, with its premise `own_jar_link`, since the line it reads comes
+with that branch. B's held-lookup test (`tests/jar_process/contain.rs:356`) is
+dropped: U's `a_held_jars_lookup_keeps_the_frame_rule` replaces it. The
+compatibility test's unknown kinds are 59 and 60 again, by the owner's ruling:
+a test of a released binary standing in for a later kind uses a number from
+that kind's range that no release assigns, never one from 240 to 254, which
+tests of this build use. The fakes in B's files end with their tests.
+
 ## Findings, in short
 
 | # | Finding | Where | Evidence |
@@ -86,7 +99,7 @@ single frozen-text PR.
 | F5 | A jar's own describe keys and its owner's pairs share one list, read by first match: a later jar key with a name a 3.0 spyc sets collides | `describe.rs:101-102`, crate `attach.rs:205-208` | code read |
 | F6 | A role the jar doesn't know is refused with reason 8, in the live jar and in a held one; the text doesn't say so, and future 7 depends on it | `proto.rs:605-607`, `accept.rs:212-220`, `held.rs:343-349` | code read; pending B |
 | F7 | A capability can only add: a jar that ignores it grants what it grants without it. So a restriction (future 7) can never be a capability; the text doesn't say so | `JAR_PROTOCOL.md:663-666`, `:1092-1093` | code read |
-| F8 | Kind numbers are split by direction only in a code comment, both sides decode every kind they know, and tests use numbers a later version would assign (59, 60, 120) | `proto.rs:283`, `proto.rs:499-572`, `tests/jar_compat.rs:61-62`, `proto.rs:315` | code read. Round 2: 59 and 60 moved to 240 and 241 in this branch's test commit; 120 is in a shipped jar's code, laid out under P8 |
+| F8 | Kind numbers are split by direction only in a code comment, both sides decode every kind they know, and tests use numbers a later version would assign (59, 60, 120) | `proto.rs:283`, `proto.rs:499-572`, `tests/jar_compat.rs:61-62`, `proto.rs:315` | code read. Round 2: 59 and 60 moved to 240 and 241 in this branch's test commit, and back to 59 and 60 after round 7 by the owner's ruling (a test of a released binary uses a number from the later kind's own range); 120 is in a shipped jar's code, laid out under P8 |
 | F9 | `exited` carries the jar host's own signal number, which another OS numbers differently; `signal` alone travels by protocol number | `proto.rs:151-152`, `proto.rs:190-195`, `describe.rs:92-94` | code read |
 | F10 | A held jar's lookup closes on an ancillary kind it doesn't know, and on a critical one without `unsupported`, against the frame rule; its carried connections follow the rule | `held.rs:381-391`, `held.rs:195-203` | code read; test written, not run (state (c), predicted red). **#1788**, 3.0.x, clause 1 |
 | F11 | A frame the jar skips or answers `unsupported` doesn't count as hearing from its owner: the lease's clock moves only on a known frame | `conn.rs:164-178`, `JAR_PROTOCOL.md:1015` | code read. **#1789**, 3.0.x, clause 1, with P10 |
@@ -311,19 +324,19 @@ is a prediction from reading the code, not a result.
 | unknown optional kinds, jar to client, around a grown `welcome`; every fixed payload the client reads, grown | `src/pane/jar/growth_tests.rs` `the_owner_link_reads_a_later_jars_grown_and_unknown_frames` | owner link | (c) | `Client::recv` taking a skipped frame for the end | green (`client.rs:212`, `link.rs:328`) |
 | the same | `tests/jar_growth.rs` `the_attach_client_reads_a_later_jars_grown_and_unknown_frames` | attach client | (c) | the same | green (crate `attach.rs:249`) |
 | the same, and an unknown describe key | `tests/jar_growth.rs` `a_lookup_reads_a_later_jars_description_whole`; `src/pane/jar/growth_tests.rs` `the_mcp_proxy_finds_its_spyc_through_a_later_jar` | MCP proxy (`client::describe`, and spyc's `owner_mcp` over it) | (c) | `Client::recv` as above, or `owner_mcp` refusing an unknown key | green (`client.rs:413-423`, `src/pane/jar/mod.rs:470-476`) |
-| an unknown critical kind, jar to client: what the client then does | `src/pane/jar/growth_tests.rs` `the_owner_link_meeting_an_unknown_critical_kind_carries_on_or_lets_go` | owner link | (c) | n/a: it holds the client to the rule proposed in P2 | **red**: the reader ends (`link.rs:329-346`) and the tab reads `detached`, but the outbox's writer pings on (`client.rs:344-371`, every 2 s, `src/pane/jar/mod.rs:642`), so the jar keeps a lease nothing reads; with no app around the host, nothing severs it, and the test ends at its hang guard. In the app it loops instead: the next row |
-| the same | `tests/jar_growth.rs` `the_attach_client_meeting_an_unknown_critical_kind_carries_on_or_lets_go` | attach client | (c) | n/a | green: it closes its outbox and ends, `[the connection closed]` (crate `attach.rs:181-188`, `:443`) |
-| the same | `tests/jar_growth.rs` `a_lookup_meeting_an_unknown_critical_kind_ends_or_carries_on`; `src/pane/jar/growth_tests.rs` `the_mcp_proxys_lookup_meeting_an_unknown_critical_kind_ends_or_carries_on` | MCP proxy | (c) | n/a | green: the lookup errs, `owner_mcp` is `None`, and the proxy asks again until its wait ends (`src/mcp/follow.rs:94-112`) |
+| an unknown critical kind, jar to client: what the client then does | `src/pane/jar/growth_tests.rs` `the_owner_link_meeting_an_unknown_critical_kind_carries_on_or_lets_go` (moved to `fix/jar-client-rule`, one of its reds) | owner link | (c) | n/a: it holds the client to the rule proposed in P2 | **red**: the reader ends (`link.rs:329-346`) and the tab reads `detached`, but the outbox's writer pings on (`client.rs:344-371`, every 2 s, `src/pane/jar/mod.rs:642`), so the jar keeps a lease nothing reads; with no app around the host, nothing severs it, and the test ends at its hang guard. In the app it loops instead: the next row |
+| the same | `tests/jar_growth.rs` `the_attach_client_meeting_an_unknown_critical_kind_carries_on_or_lets_go` (moved to `fix/jar-client-rule`, one of its reds) | attach client | (c) | n/a | green: it closes its outbox and ends, `[the connection closed]` (crate `attach.rs:181-188`, `:443`) |
+| the same | `tests/jar_growth.rs` `a_lookup_meeting_an_unknown_critical_kind_ends_or_carries_on`; `src/pane/jar/growth_tests.rs` `the_mcp_proxys_lookup_meeting_an_unknown_critical_kind_ends_or_carries_on` (both moved to `fix/jar-client-rule`, among its reds) | MCP proxy | (c) | n/a | green: the lookup errs, `owner_mcp` is `None`, and the proxy asks again until its wait ends (`src/mcp/follow.rs:94-112`) |
 | an unknown refusal reason | `src/pane/jar/growth_tests.rs` `the_owner_link_says_a_refusal_with_an_unknown_reason_and_carries_on` | owner link | (c) | `UpgradeAnswer::refused` mapping an unknown reason to a known answer | green: said as a note, and the link carries on (`link.rs:321-327`, `:167-178`) |
 | the same | `tests/jar_growth.rs` `the_attach_client_refused_with_an_unknown_reason_ends` | attach client | (c) | its reconnect taking an unknown reason for 2 | green (crate `attach.rs:457-463`) |
 | the same | `tests/jar_growth.rs` `a_lookup_refused_with_an_unknown_reason_is_an_error` | MCP proxy | (c) | `Refusal` rewriting the reason | green (`client.rs:111`) |
-| round 2: the tab's end state once its owner link meets an unknown critical kind: its connection closed by spyc, the jar ownerless, one owner connection only (no retake) over 150 rounds of the loop's pre-`recv` steps, and the kind said; owner connections and retakes counted and reported | `src/app/harness_tests/jar_later_kind.rs` `a_tab_that_meets_a_critical_kind_it_does_not_know_lets_go_and_settles` (this build's jar behind a relay that adds kind 250, critical, after each owner's `welcome`) | owner link, in the app | (c) | once #1790 is fixed: the owner link ending as `Lost::Held` (`detached`) on an unknown critical kind again | **red**, a loop: the tab reads `detached` (`link.rs:329-346`), so `retake_lapsed_tabs` takes it back at the next pre-`recv` step (`pre_recv.rs:211`, `pane_starts.rs:350-414`), severing the old connection first (`pane_starts.rs:383`, `src/pane/jar/mod.rs:587-588`), and the new connection meets the kind again; nothing names it |
-| round 2: an upgrade target for another machine (an ELF header for the other arch) is rejected, 6, never busy, 5 | `tests/jar_process/answers.rs` `an_upgrade_to_a_program_for_another_machine_is_rejected` | jar | (c) | `the_binarys_fault` no longer counting `ENOEXEC` (`validation.rs:38`); where the platform hands the file to `/bin/sh`, a validator's non-zero exit read as busy | green: `ENOEXEC` is the binary's fault (`validation.rs:38`, `:178-186`) |
+| round 2: the tab's end state once its owner link meets an unknown critical kind: its connection closed by spyc, the jar ownerless, one owner connection only (no retake) over 150 rounds of the loop's pre-`recv` steps, and the kind said; owner connections and retakes counted and reported | `src/app/harness_tests/jar_later_kind.rs` `a_tab_that_meets_a_critical_kind_it_does_not_know_lets_go_and_settles` (this build's jar behind a relay that adds kind 250, critical, after each owner's `welcome`; moved, with its file, to `fix/jar-client-rule`, one of its reds) | owner link, in the app | (c) | once #1790 is fixed: the owner link ending as `Lost::Held` (`detached`) on an unknown critical kind again | **red**, a loop: the tab reads `detached` (`link.rs:329-346`), so `retake_lapsed_tabs` takes it back at the next pre-`recv` step (`pre_recv.rs:211`, `pane_starts.rs:350-414`), severing the old connection first (`pane_starts.rs:383`, `src/pane/jar/mod.rs:587-588`), and the new connection meets the kind again; nothing names it |
+| round 2: an upgrade target for another machine (an ELF header for the other arch) is rejected, 6, never busy, 5 | `tests/jar_process/answers.rs` `an_upgrade_to_a_program_for_another_machine_is_rejected` | jar | (c) | `the_binarys_fault` no longer counting `ENOEXEC` (`validation.rs:38`) where the kernel refuses the file; where the file runs anyway, a validator's non-zero exit read as busy (`validation.rs:78`, `rejected`). Run after round 7 on Linux in the podman VM, which runs a foreign ELF through a binfmt handler: the file starts and dies by `SIGSEGV`, so the `ENOEXEC` mutant survives and the busy one turns it red | green: `ENOEXEC` is the binary's fault (`validation.rs:38`, `:178-186`) |
 | round 2: a file that is no program (text without `#!`, mode 0644; zeros, mode 0755) is rejected, 6 | `tests/jar_process/answers.rs` `an_upgrade_to_a_file_that_is_no_program_is_rejected` | jar | (c) | the same two | green: the copy is made `0555` (`store.rs:199`) and can't run, or runs through a shell that fails or proves nothing (`validation.rs:62-65`) |
 | round 2: a store entry without its execute bits is rejected, 6 | `tests/jar_process/answers.rs` `an_upgrade_to_a_store_entry_without_its_execute_bits_is_rejected` | jar, run from a store of its own | (c) | `the_binarys_fault` no longer counting `PermissionDenied` (`validation.rs:37`) | green: an entry of the jar's store runs as it is (`store.rs:96-103`), and its start is refused with `EACCES` |
 | round 2: a jar's binary outside the store without its execute bits is never busy | `tests/jar_process/answers.rs` `an_upgrade_to_a_jar_without_its_execute_bits_is_never_busy` | jar | (c) | the copy left `0600` (`store.rs:199`) with `the_binarys_fault` no longer counting `PermissionDenied` | green, as an upgrade: the copy is made `0555` and runs (F17) |
-| round 2: a held jar's lookup skips an unknown ancillary kind and answers an unknown critical one `unsupported`, then answers its question | `tests/jar_process/contain.rs` `a_held_jars_lookup_skips_or_answers_a_kind_it_does_not_know` | held jar: lookup | (c) | once #1788 is fixed: the held lookup returning on `Ok(None)` again | **red**: the held lookup returns on either (`held.rs:381-391`), and the test fails "the held jar closed the lookup instead" |
-| round 4, reshaped in rounds 5 and 6: beside rule 2's three direct tests, unchanged from `main` (their owner-pid checks included), three tapped tests run the same flows and fail at once, naming the kind, its flags and the connection's role, when a released spyc, its MCP proxy or its `spyc attach` is sent a kind version 1 doesn't name, critical; their setup (this build against its own jar, before a tap can go in) fails the same way through one lookup | `tests/jar_compat/released_spyc.rs`, additions only: `Tap` and `relay` (`Tap::over` gives the jar's socket a second name, `tap-jar`, by a hard link once a connection reaches the jar by it, else by `swap`, rustix's `RenameFlags::EXCHANGE`, printing which, then the path is the tap's; `Tap::at` serves the proxy's `SPYC_JAR_SOCKET`); `no_unnamed_kind`, asked at every look of `watched` and `Proxy::reply_watched` and at each test's end; `probe` in `this_spyc_with_a_probed_jarred_tab`; `owned_through` for the owner checks; in the attach test, the premise `own_jar_link` before the tap goes in (the session's spyc linked to its jar as its program: `SPYC_DEBUG` reaches it through `Spyc::start_with_env`, and its debug log has a line starting "own jar: linked as the program of" that names the session jar's socket, a line `fix/jar-client-rule` adds, so this test goes up after that branch merges) | `a_released_spyc_taking_back_a_tab_is_sent_no_kind_version_1_does_not_name` (owner), `a_released_mcp_proxy_following_its_jar_is_sent_no_kind_version_1_does_not_name` (lookups), `a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name` (owner) | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome` once the jar has recorded an `owner_left`: each tapped test fails at its next look with "kind 251, flags 0x80, on a connection of role N". The same greeting unconditioned fails the tapped tests' setup `probe` naming kind 251 (the direct tests then time out at their setup, as on `main`). The differ greeting sent critical (`proto.rs:451-457` without `DIFFER`) doesn't reach this fixture: its jar is the one this build's spyc starts, built without `differ` | green: no released jar-to-client kind is outside 64 to 77, and the default build adds none |
+| round 2: a held jar's lookup skips an unknown ancillary kind and answers an unknown critical one `unsupported`, then answers its question | `tests/jar_process/contain.rs` `a_held_jars_lookup_skips_or_answers_a_kind_it_does_not_know` (dropped after round 7: U's `a_held_jars_lookup_keeps_the_frame_rule` replaces it) | held jar: lookup | (c) | once #1788 is fixed: the held lookup returning on `Ok(None)` again | **red**: the held lookup returns on either (`held.rs:381-391`), and the test fails "the held jar closed the lookup instead" |
+| round 4, reshaped in rounds 5 and 6: beside rule 2's three direct tests, unchanged from `main` (their owner-pid checks included), three tapped tests run the same flows and fail at once, naming the kind, its flags and the connection's role, when a released spyc, its MCP proxy or its `spyc attach` is sent a kind version 1 doesn't name, critical; their setup (this build against its own jar, before a tap can go in) fails the same way through one lookup | `tests/jar_compat/released_spyc.rs`, additions only: `Tap` and `relay` (`Tap::over` gives the jar's socket a second name, `tap-jar`, by a hard link once a connection reaches the jar by it, else by `swap`, rustix's `RenameFlags::EXCHANGE`, printing which, then the path is the tap's; `Tap::at` serves the proxy's `SPYC_JAR_SOCKET`); `no_unnamed_kind`, asked at every look of `watched` and `Proxy::reply_watched` and at each test's end; `probe` in `this_spyc_with_a_probed_jarred_tab`; `owned_through` for the owner checks; in the attach test, the premise `own_jar_link` before the tap goes in (the session's spyc linked to its jar as its program: `SPYC_DEBUG` reaches it through `Spyc::start_with_env`, and its debug log has a line starting "own jar: linked as the program of" that names the session jar's socket, a line `fix/jar-client-rule` adds, so this test goes up after that branch merges) | `a_released_spyc_taking_back_a_tab_is_sent_no_kind_version_1_does_not_name` (owner), `a_released_mcp_proxy_following_its_jar_is_sent_no_kind_version_1_does_not_name` (lookups), `a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name` (owner; moved after round 7, with `own_jar_link` and `Spyc::start_with_env`, to `fix/jar-client-rule`, one of its reds) | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome` once the jar has recorded an `owner_left`: each tapped test fails at its next look with "kind 251, flags 0x80, on a connection of role N". The same greeting unconditioned fails the tapped tests' setup `probe` naming kind 251 (the direct tests then time out at their setup, as on `main`). The differ greeting sent critical (`proto.rs:451-457` without `DIFFER`) doesn't reach this fixture: its jar is the one this build's spyc starts, built without `differ` | green: no released jar-to-client kind is outside 64 to 77, and the default build adds none |
 | round 3: no frame the jar sends carries a kind version 1 doesn't name with `0x80` set, to an owner, a reader and lookups whose `hello`s list no capability, over replay, input, a resize, a snapshot, a ping, descriptions, an upgrade (the owner and reader then carried, a lookup after it), a signal and the exit | `tests/jar_growth.rs` `a_jar_sends_no_unnamed_critical_kind_to_a_connection_that_asked_for_none` (each connection through a tap that notes every frame's kind and flags; premise: `upgraded`, 74, seen) | jar: owner, reader, lookup, before and after an upgrade | (c) | the greeting (`accept.rs:310-321`) adding a critical frame of kind 251 after each `welcome`; for the carried half, the new image sending one after `upgraded` (`jar/mod.rs:663`). Either fails the owner's next read inside `client_until`, before the last assertion | green: version 1's jar-to-client kinds are 64 to 77; only the differ build adds one, 120, sent ancillary (`proto.rs:451-457`), and only at accept; a carried connection hears `upgraded` and is then served (`jar/mod.rs:654-664`) |
 
 Notes on B:
@@ -339,7 +352,7 @@ Notes on B:
 - **Not covered:** a released 3.0 jar (these drive this build;
   `tests/jar_compat.rs` drives released ones, and round 2 moved its unknown
   kinds from 59 and 60 to 240 and 241, where P8 keeps numbers no release
-  takes); "says which kind" for the attach client and the proxy (F15, F16),
+  takes, put back to 59 and 60 after round 7 by the owner's ruling); "says which kind" for the attach client and the proxy (F15, F16),
   which round 1's tests don't assert; spyc's program-role link to its own
   session jar (read in round 3, F19; no test). A binary for another machine was
   already tested on `main` as a PowerPC Mach-O header
@@ -456,11 +469,11 @@ Notes on B:
 - **Gate shapes.** No test reads the clock (`deadline_guard`); every wait is
   `Patience`'s, and the app test's settling window is a count of rounds. The
   files are formatted; none has been compiled. Lines outside new files:
-  `#[cfg(test)] mod growth_tests;` in `src/pane/jar/mod.rs` and
-  `mod jar_later_kind;` in `src/app/harness_tests/mod.rs`, both in the paths
-  of the coordinator's scope 16; the round-2 tests in
-  `tests/jar_process/answers.rs` and `contain.rs`, appended; and the two
-  constants in `tests/jar_compat.rs`.
+  `#[cfg(test)] mod growth_tests;` in `src/pane/jar/mod.rs`, in the paths
+  of the coordinator's scope 16, and the round-2 tests in
+  `tests/jar_process/answers.rs`, appended. `mod jar_later_kind;` went with
+  its file to `fix/jar-client-rule`; `contain.rs` and the two constants in
+  `tests/jar_compat.rs` are `main`'s again.
 
 ## The client rule, client by client
 
@@ -610,8 +623,10 @@ freezes:
 
 What it implies outside the frozen text: the jar built to differ's kind moves
 from 120 (`proto.rs:315`) into 240 to 254 (decided in round 3; pending its own
-`fix(jar)`, by another agent), as `tests/jar_compat.rs`'s 59 and 60 have in
-this branch (240 and 241, `:62-63`); this branch's other tests use 250 and 251. The decoder already ignores every flag bit but
+`fix(jar)`, by another agent). `tests/jar_compat.rs` keeps 59 and 60, by the
+owner's ruling after round 7: a test of a released binary standing in for a
+later kind uses a number from that kind's range that no release assigns. This
+branch's tests of this build use 250 and 251. The decoder already ignores every flag bit but
 `0x80` (`proto.rs:570`).
 
 ## Proposed changes to `docs/JAR_PROTOCOL.md`
@@ -726,7 +741,8 @@ client rule, client by client". **Pending B** for the jar in every role
 `a_program_meets_the_growth_rules`), for what it sends
 (`a_jar_sends_no_unnamed_critical_kind_to_a_connection_that_asked_for_none`),
 and for each client (the round-1 client tests and
-`a_tab_that_meets_a_critical_kind_it_does_not_know_lets_go_and_settles`).
+`a_tab_that_meets_a_critical_kind_it_does_not_know_lets_go_and_settles`, both on
+`fix/jar-client-rule` as its reds).
 
 > Old: Flag `0x80` marks a frame critical: a jar that doesn't know a critical
 > kind answers `unsupported` and keeps the connection, and one it doesn't know
@@ -879,9 +895,10 @@ send one, so either is safe; the text should say what ships.)
 
 **P5, lines 690-692, a lookup (F10, #1788).** Code read: the live jar holds to
 it (`conn.rs:164-177`); a held jar doesn't (`held.rs:381-391`). **Pending B and
-#1788:** `a_held_jars_lookup_skips_or_answers_a_kind_it_does_not_know` is
-predicted red on `main`, and this sentence describes the held jar only once
-#1788 lands.
+#1788:** U's `a_held_jars_lookup_keeps_the_frame_rule` holds the held jar
+to it, replacing B's `a_held_jars_lookup_skips_or_answers_a_kind_it_does_not_know`
+(`contain.rs:356`, dropped), and this sentence describes the held jar only
+once #1788 lands.
 
 > Old: A lookup: no token, one question, `describe` or `ping`, answered and
 > then closed, and closed unasked after 5 seconds.
@@ -941,12 +958,12 @@ agent. **The move is pending that fix:** until it lands, a jar built to differ
 sends a kind the note's jar-to-client range would one day give to a released
 kind. The move changes the wire of no shipped jar (none sends or decodes 120),
 and the differ build is made from the tree under test each run
-(`Makefile:136`, `:148`), so no fixture holds the old number. What this branch did change, test-only: the
-compatibility test's unknown kinds, 59 and 60, which version 1's own
-client-to-jar range would one day assign, are 240 and 241
-(`tests/jar_compat.rs`, `UNKNOWN_CRITICAL` and `UNKNOWN_ANCILLARY`); its
-callers use the constants (`tests/jar_compat.rs:177-185` on `main`), and every jar it
-drives, released or this build, knows neither number.
+(`Makefile:136`, `:148`), so no fixture holds the old number. The compatibility test's unknown kinds stay 59 and 60
+(`tests/jar_compat.rs`, `UNKNOWN_CRITICAL` and `UNKNOWN_ANCILLARY`): round 2
+moved them to 240 and 241, and the owner's ruling after round 7 put them back,
+as a test of a released binary standing in for a later kind uses a number
+from that kind's range that no release assigns. Every jar it drives, released
+or this build, knows neither number.
 
 **P9, lines 1092-1102, "How the protocol grows" (F7).** Code read.
 
