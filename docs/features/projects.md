@@ -258,6 +258,8 @@ there it's `^a Space d`. Your agents keep working, spyc keeps answering their to
 still arrive. `spyc attach` brings the same spyc back, in this terminal or another, over SSH
 or at another size: `spyc attach NAME` takes a session by the name spyc shows (such as
 `CORIANDER_CLOVE`), and with no name it takes the one running, or lists them and asks which.
+With none running, it names `spyc -r` when a saved session's programs still run in their jars,
+as they do after you quit the terminal a spyc not in a jar of its own ran in.
 A session attached somewhere else moves to the terminal you attach from. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside
 one of its own panes; `spyc attach --force` attaches anyway. Your tabs reach the SSH agent
@@ -306,7 +308,8 @@ your own, and the session ends. A tab outside a jar, still starting or already e
 detached, and `:attach tab` takes only a session with one project: `:attach project` brings
 the rest.
 
-`Q`, `ZZ` and `:q` quit as before, ending the session's tabs. `spyc shutdown` does the same
+`Q`, `ZZ` and `:q` quit as before, ending the session's tabs; while something would end, their
+warning says that `^d` detaches and keeps everything running, when it would. `spyc shutdown` does the same
 from outside the session, attached or not: it picks the session as `spyc attach` does, lists
 the tabs that end with it and asks first (`-y` doesn't ask). Like `spyc attach`, it refuses to run
 from inside spyc, a pane or a shell spyc started; run it from a terminal outside spyc. The session is saved, so `spyc -r`

@@ -791,9 +791,21 @@ impl App {
     }
 
     /// What quitting would lose, for a confirm to name: unwritten archive
-    /// changes, else the processes it ends (every project's tabs and tasks).
-    /// `None` when nothing would be lost.
+    /// changes, else the processes it ends (every project's tabs and tasks),
+    /// and that `^d` keeps them when it would (#1846). `None` when nothing
+    /// would be lost.
     pub(super) fn what_quitting_ends(&mut self) -> Option<String> {
+        let what = self.what_quitting_loses()?;
+        Some(if self.detach_keeps_everything() {
+            format!("{what}; ^d detaches and keeps everything running")
+        } else {
+            what
+        })
+    }
+
+    /// What quitting would lose: unwritten archive changes, else the
+    /// processes it ends.
+    fn what_quitting_loses(&mut self) -> Option<String> {
         let running_panes: usize = self
             .runtime
             .every_tab_set()

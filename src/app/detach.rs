@@ -130,18 +130,34 @@ impl App {
             self.runtime.detach_pending = true;
             return;
         }
-        if let Some(what) = self.unjarred() {
-            self.state.flash_error(format!(
-                "can't detach: {what} runs outside a jar and would end with spyc"
-            ));
-            return;
-        }
-        if self.state.session_name.is_none() {
-            self.state
-                .flash_error("can't detach: the session has no name");
+        if let Some(why) = self.handover_refusal() {
+            self.state.flash_error(why);
             return;
         }
         self.runtime.handover_asked = true;
+    }
+
+    /// Why `^d` in a plain spyc would be refused, when it would.
+    fn handover_refusal(&self) -> Option<String> {
+        if let Some(what) = self.unjarred() {
+            return Some(format!(
+                "can't detach: {what} runs outside a jar and would end with spyc"
+            ));
+        }
+        self.state
+            .session_name
+            .is_none()
+            .then(|| "can't detach: the session has no name".to_string())
+    }
+
+    /// Whether `^d` would detach and keep everything running: what a quit
+    /// warning may promise (#1846). In spyc's own jar it only frees the
+    /// terminal. A plain spyc's handover keeps every program, but drops
+    /// unwritten archive changes: `release_jars` cleans every mount's
+    /// staging, and a saved session carries no mount.
+    pub(super) fn detach_keeps_everything(&self) -> bool {
+        self.runtime.own_jar.is_some()
+            || (self.handover_refusal().is_none() && self.dirty_mounts().is_empty())
     }
 
     /// `^d`'s handover in a plain spyc, in the loop: save the session as no
