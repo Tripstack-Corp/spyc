@@ -1140,6 +1140,39 @@ mod tests {
         });
     }
 
+    /// A sessions directory's place in `dir`, tokens under `state`, whose
+    /// jar stops with its lock taken and its socket not yet bound (a debug
+    /// build's `lock-taken` pause point) until the test opens, then closes,
+    /// the FIFO `dir/lock-taken`; the jar's pid is in `dir/jar-pid`. A
+    /// start there waits `hold` for its jar to bind.
+    fn held_at_lock_taken(dir: &Path, state: &Path, hold: Duration) -> super::super::place::Place {
+        use crate::fork_lock::Fork as _;
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(dir.join("lock-taken"))
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        let held = dir.join("held-jar");
+        crate::fork_lock::write_program(
+            &held,
+            format!(
+                "#!/bin/sh\necho $$ > '{dir}/jar-pid'\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{dir}' exec '{jar}' \"$@\"\n",
+                dir = dir.display(),
+                jar = super::super::test_dir::built_jar().display()
+            ),
+        )
+        .unwrap();
+        super::super::place::Place {
+            binary: held,
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: state.join("jar-tokens"),
+            hold,
+            repaint_hold: Duration::from_secs(1),
+        }
+    }
+
     /// #1742: a jar takes its lock before it binds its socket, so for a moment
     /// its lock is held with no socket at the name. That is this start's own
     /// jar still starting, not another session's bound there: a start whose
@@ -1148,39 +1181,11 @@ mod tests {
     /// sends a `^d` to another name and leaves this one to the next spyc.
     #[test]
     fn a_start_whose_jar_holds_its_lock_before_binding_is_not_refused_as_taken() {
-        use crate::fork_lock::Fork as _;
         let state = tempfile::tempdir().unwrap();
         let dir = super::super::test_dir::TestDir::new("sl");
-        let fifo = dir.path().join("lock-taken");
-        assert!(
-            std::process::Command::new("mkfifo")
-                .arg(&fifo)
-                .fork_status()
-                .unwrap()
-                .success()
-        );
-        let held = dir.path().join("held-jar");
-        crate::fork_lock::write_program(
-            &held,
-            format!(
-                "#!/bin/sh\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
-                dir.path().display(),
-                super::super::test_dir::built_jar().display()
-            ),
-        )
-        .unwrap();
         crate::state::with_state_root(state.path(), || {
-            let place = super::super::place::Place {
-                binary: held.clone(),
-                dirs: vec![
-                    dir.path().join("spyc"),
-                    dir.path().join("spyc").join("jars"),
-                ],
-                tokens: state.path().join("jar-tokens"),
-                // Nothing lets the jar go: the start gives up on it after this.
-                hold: Duration::from_secs(2),
-                repaint_hold: Duration::from_secs(1),
-            };
+            // Nothing lets the jar go: the start gives up on it after this.
+            let place = held_at_lock_taken(dir.path(), state.path(), Duration::from_secs(2));
             let started = start_in(
                 &place,
                 "CORIANDER_CLOVE",
@@ -1194,6 +1199,63 @@ mod tests {
                 "its own jar, its lock held before its socket was bound, was read as another session's: {err:#}"
             );
         });
+    }
+
+    /// #1742: a jar that dies with its lock taken, before it binds, lets its
+    /// lock go, and the start waiting for it ends there as not started
+    /// rather than waiting on for a jar that is gone. No writer ever opens the jar's `lock-taken` FIFO,
+    /// so from the moment its lock reads held until it is killed, the jar is
+    /// held at that point, its socket unbound. Its hold is far past the hang
+    /// guard, so only the jar's end can end the start.
+    #[test]
+    fn a_start_whose_jar_dies_before_binding_ends_as_not_started() {
+        use spyc_jar::lock::{LockState, state as lock_state};
+        let state = tempfile::tempdir().unwrap();
+        let dir = super::super::test_dir::TestDir::new("sd");
+        let place = held_at_lock_taken(dir.path(), state.path(), Duration::from_secs(3600));
+        let socket = socket_in(&place.prepare_sessions().unwrap(), "CORIANDER_CLOVE").unwrap();
+        let started = {
+            let (state, cwd) = (state.path().to_path_buf(), dir.path().to_path_buf());
+            std::thread::spawn(move || {
+                crate::state::with_state_root(&state, || {
+                    start(
+                        Some(place),
+                        "CORIANDER_CLOVE",
+                        vec!["/bin/sh".into()],
+                        &cwd,
+                        (24, 80),
+                    )
+                    .map_err(|e| (e.downcast_ref::<NameTaken>().is_some(), format!("{e:#}")))
+                })
+            })
+        };
+        crate::patience::until(
+            "the jar to hold its lock at lock-taken, or the start to end",
+            START_POLL,
+            || started.is_finished() || lock_state(&socket) == LockState::Held,
+        );
+        if !started.is_finished() {
+            let pid: i32 = std::fs::read_to_string(dir.path().join("jar-pid"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            rustix::process::kill_process(
+                rustix::process::Pid::from_raw(pid).unwrap(),
+                rustix::process::Signal::KILL,
+            )
+            .unwrap();
+        }
+        crate::patience::until("the start to end", START_POLL, || started.is_finished());
+        let (taken, why) = started
+            .join()
+            .unwrap()
+            .expect_err("its jar died before it bound, so the start has none");
+        assert!(
+            !taken,
+            "a jar gone before it bound was read as another session's: {why}"
+        );
+        assert!(why.contains("didn't start"), "{why}");
     }
 
     /// A session jar started at an address takes none of the names a
