@@ -427,3 +427,44 @@ fn taking_a_renamed_session_over_makes_its_session_and_task_tokens_this_spycs() 
         );
     });
 }
+
+/// Taking a session over takes no token a third machine keeps under the
+/// session's name: neither one whose address is that name, nor one a third
+/// machine's spyc `:name`d to it.
+#[test]
+fn taking_a_session_over_leaves_a_third_machines_tokens_of_its_name() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            std::time::Duration::from_secs(5),
+        );
+        let place = app.runtime.jar_place.clone().expect("jars are on");
+        let sessions = crate::pane::jar::place::this_users_sessions();
+        let addressed = sessions.join("SHARED_NAME.sock");
+        let named = sessions.join("THIRD_ADDRESS.sock");
+        crate::pane::jar::session::write_name(&named, "SHARED_NAME")
+            .expect("name the third machine's session");
+        elsewhere::save(1, "SHARED_NAME", crate_root());
+        let kept: Vec<_> = [&addressed, &named]
+            .into_iter()
+            .map(|socket| {
+                elsewhere::third_token(&place.tokens, socket, b"the third machine's token");
+                (socket, elsewhere::owner_record(&place.tokens, socket))
+            })
+            .collect();
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('t'));
+        assert!(restored(&app), "premise: taking it over restored it");
+        for (socket, owner) in kept {
+            assert_eq!(
+                elsewhere::owner_record(&place.tokens, socket),
+                owner,
+                "the take-over took {} from the third machine",
+                socket.display()
+            );
+        }
+    });
+}
