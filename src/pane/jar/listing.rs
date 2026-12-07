@@ -289,6 +289,79 @@ mod tests {
         }
     }
 
+    /// #1792, the refuter's case: a jar whose program ended with no spyc
+    /// there, then which its user ended with `SIGTERM`, failed in nothing:
+    /// its record says how its program ended. Set aside as the tab's next jar
+    /// starts, `spyc --jars` lists it as that, never as a failure.
+    #[test]
+    fn a_record_set_aside_after_its_program_ended_is_listed_as_how_it_ended() {
+        use crate::pane::pty_host::{PtyEvent, PtyHost, PtySpec};
+        use rustix::process::{Pid, Signal, kill_process};
+        let dir = super::super::test_dir::TestDir::new("jlp");
+        let mut place = place_in(dir.path());
+        place.binary = super::super::test_dir::built_jar();
+        let spec = super::super::spec_for(Some(place.clone()), "ffffffffffffffff", None).unwrap();
+        let socket = place.socket("ffffffffffffffff");
+        let mut host = PtyHost::spawn(PtySpec {
+            project_env: &[],
+            command: "printf ready; exec cat",
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: Some(spec),
+            record: None,
+            record_process: None,
+        })
+        .unwrap();
+        let rx = host.event_rx.take().unwrap();
+        let mut seen = Vec::new();
+        while !String::from_utf8_lossy(&seen).contains("ready") {
+            match rx.recv_timeout(crate::patience::HANG_GUARD) {
+                Ok(PtyEvent::Bytes(b)) => seen.extend(b),
+                Ok(PtyEvent::Closed) | Err(_) => panic!(
+                    "hang guard, not a verdict: the program never started: {:?}",
+                    String::from_utf8_lossy(&seen)
+                ),
+            }
+        }
+        let program = i32::try_from(host.process_id().unwrap()).unwrap();
+        // spyc goes, leaving the jar; then the program ends, and its user
+        // ends the jar.
+        host.sever_jar();
+        std::mem::forget(host);
+        kill_process(Pid::from_raw(program).unwrap(), Signal::TERM).unwrap();
+        let said_by_jar = |key: &str| {
+            spyc_jar::client::describe(&socket)
+                .ok()?
+                .into_iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v)
+        };
+        crate::patience::until(
+            "the jar to see its program end",
+            Duration::from_millis(20),
+            || said_by_jar("exit").is_some(),
+        );
+        let jar: i32 = said_by_jar("pid").expect("the jar's pid").parse().unwrap();
+        kill_process(Pid::from_raw(jar).unwrap(), Signal::TERM).unwrap();
+        crate::patience::until("the jar to go", Duration::from_millis(20), || {
+            spyc_jar::lock::state(&socket) != spyc_jar::lock::LockState::Held
+        });
+        let aside = super::super::place::set_record_aside(&socket).expect("the jar's record");
+        let said = aside_line(&aside);
+        assert!(!said.contains("failed"), "{said}");
+        assert!(
+            said.contains(&format!("signal {}", Signal::TERM.as_raw())),
+            "the listing doesn't say how its program ended: {said}"
+        );
+    }
+
     /// #1427, refuter round 3 (D3): at most 64 records are set aside at one
     /// socket; past that the oldest goes, never the newest, and the newest
     /// says how many went, so the loss is told.

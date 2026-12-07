@@ -155,3 +155,64 @@ fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
         assert!(alive(first), "the program that outlived its jar was ended");
     });
 }
+
+/// #1792, the refuter's case at `spyc -r`: spyc crashed, the tab's program
+/// then ended with no spyc there, and its user ended its jar with `SIGTERM`.
+/// Nothing failed, and the jar's record says how the program ended, so the
+/// restore, starting the tab afresh, says that, never that its last jar
+/// failed.
+#[test]
+fn a_restore_after_a_jar_ended_by_hand_says_how_its_program_ended() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dir = short_dir();
+    let _ended = Starts(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = format!(
+            "sh -c 'echo $$ >> {}; exec cat'",
+            dir.path().join("pid").display()
+        );
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        land(&mut app);
+        eventually("its program started", || !starts(dir.path()).is_empty());
+        let first = starts(dir.path())[0];
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let mut saved = app.build_manifest();
+        saved.pid = None;
+        saved.process_started = None;
+        crate::state::sessions::save_session(&saved).unwrap();
+        // spyc crashes; then the program ends, and its user ends the jar.
+        let gone = app.runtime.project_mut().pane_tabs.take().unwrap();
+        gone.active().host.sever_jar();
+        drop(gone);
+        kill_process(Pid::from_raw(first).unwrap(), Signal::TERM).unwrap();
+        eventually("the jar to see its program end", || {
+            jar_says(&socket, "exit").is_some()
+        });
+        kill_process(Pid::from_raw(jar).unwrap(), Signal::TERM).unwrap();
+        eventually("the jar has gone", || !alive(jar));
+        let newest = crate::state::sessions::load_manifests()
+            .into_iter()
+            .max_by_key(|m| m.epoch_secs)
+            .expect("premise: the saved session");
+        app.restore_session(&newest);
+        // The screen as one line: a long path wraps.
+        let mut shown = String::new();
+        eventually("the tab to say where its last jar's record went", || {
+            app.drain_pane_output();
+            shown = tabs(&mut app)
+                .active()
+                .with_screen(crate::pane::engine::TerminalScreen::contents)
+                .replace('\n', "");
+            shown.contains(".1.log")
+        });
+        assert!(!shown.contains("failed"), "{shown}");
+        assert!(
+            shown.contains(&format!("signal {}", Signal::TERM.as_raw())),
+            "the tab doesn't say how its program ended: {shown}"
+        );
+        land(&mut app);
+        super::jar_start::end(&mut app);
+    });
+}
