@@ -42,10 +42,21 @@ pub fn print() {
 }
 
 /// A record set aside when its tab's next jar started at the same socket
-/// (#1427), as `spyc --jars` lists it: marked shown.
+/// (#1427), as `spyc --jars` lists it, saying what the record says
+/// (#1792): marked shown.
 fn aside_line(record: &Path) -> String {
+    use spyc_jar::record::Said;
     super::place::record_shown_at(record);
-    format!("an earlier jar failed; its record: {}", record.display())
+    let text = std::fs::read(record).unwrap_or_default();
+    let at = record.display();
+    match spyc_jar::record::said(&String::from_utf8_lossy(&text)) {
+        Said::Failed(_) => format!("an earlier jar failed; its record: {at}"),
+        Said::ProgramEnded(end) => format!(
+            "an earlier jar went after its program ended ({}); its record: {at}",
+            spyc_jar::client::shown(end)
+        ),
+        Said::Unknown(_) => format!("an earlier jar left a record: {at}"),
+    }
 }
 
 /// One jar's line, `now` in seconds since the epoch.

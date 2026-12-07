@@ -13,7 +13,9 @@
 //! program's exit collected or its linger run out, removes it. Each line is
 //! marked with its [`Kind`], and a reader decides by the marker alone: a
 //! line it doesn't know is shown and decides nothing ([`read`]), as does a
-//! note, which says something happened and the jar ran on.
+//! note, which says something happened and the jar ran on. What a whole
+//! record says is [`said`]: the jar failed if any line is a failure,
+//! else its program ended as the last program-end line says, else nothing.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -176,6 +178,31 @@ pub fn last(text: &str, kind: Kind) -> Option<&str> {
         return Some(newest);
     }
     Some(of_kind.find(|t| !t.trim().is_empty()).unwrap_or(newest))
+}
+
+/// What a record says, read by its lines' markers (#1792): that the jar
+/// failed, else how its program ended, else nothing a reader decides on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Said<'a> {
+    /// A line is a failure: the last one's text.
+    Failed(&'a str),
+    /// No line is a failure, and one says how the program ended: the last
+    /// one's text.
+    ProgramEnded(&'a str),
+    /// Neither: the last line with something in it, if there is one, which
+    /// is shown and decides nothing.
+    Unknown(Option<&'a str>),
+}
+
+/// What `text`, a record, says ([`Said`]).
+pub fn said(text: &str) -> Said<'_> {
+    if let Some(failure) = last(text, Kind::Failure) {
+        return Said::Failed(failure);
+    }
+    if let Some(end) = last(text, Kind::ProgramEnd) {
+        return Said::ProgramEnded(end);
+    }
+    Said::Unknown(text.lines().rev().find(|l| !l.trim().is_empty()))
 }
 
 /// Remove the log of a jar that ended well.

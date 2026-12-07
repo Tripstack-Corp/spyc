@@ -19,6 +19,7 @@ use anyhow::Context;
 use portable_pty::{Child, ChildKiller, ExitStatus, MasterPty, PtySize};
 use spyc_jar::client::{Outbox, Receiver, UnknownKind};
 use spyc_jar::proto::{JarSignal, Msg};
+use spyc_jar::record::Said;
 
 use super::offsets::Offsets;
 use super::place::{SocketState, state_after_end};
@@ -435,28 +436,55 @@ fn after_gap(link: &Link, repaint: &mut Repaint, end: u64) {
 /// the record's path and the text the note was made from; `None` when the
 /// jar left none, as one that ended well doesn't.
 fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, Vec<u8>)> {
-    use spyc_jar::record::Kind;
     let record = spyc_jar::record::path(socket);
     let text = std::fs::read(&record).ok()?;
     let shown = String::from_utf8_lossy(&text);
     let at = record.display();
     let quote = spyc_jar::client::shown;
-    let note = if let Some(failure) = spyc_jar::record::last(&shown, Kind::Failure) {
-        let failure = quote(failure);
-        format!("\n[spyc: this tab's jar failed; its record is {at}: {failure}]\n")
-    } else if let Some(end) = spyc_jar::record::last(&shown, Kind::ProgramEnd) {
-        let end = quote(end);
-        format!(
-            "\n[spyc: this tab's jar was lost after its program ended: {end}; its record is {at}]\n"
-        )
-    } else {
-        // Nothing in it spyc knows: its last line with something in it,
-        // shown, deciding nothing.
-        let last = shown.lines().rev().find(|l| !l.trim().is_empty());
-        let last = quote(last.unwrap_or_default());
-        format!("\n[spyc: this tab's jar went; its record is {at}: {last}]\n")
+    let note = match spyc_jar::record::said(&shown) {
+        Said::Failed(failure) => {
+            let failure = quote(failure);
+            format!("\n[spyc: this tab's jar failed; its record is {at}: {failure}]\n")
+        }
+        Said::ProgramEnded(end) => {
+            let end = quote(end);
+            format!(
+                "\n[spyc: this tab's jar was lost after its program ended: {end}; its record is {at}]\n"
+            )
+        }
+        // Nothing in it spyc knows: its last words, shown, deciding nothing.
+        Said::Unknown(Some(last)) => {
+            let last = quote(last);
+            format!("\n[spyc: this tab's jar went; its record is {at}: {last}]\n")
+        }
+        Said::Unknown(None) => format!("\n[spyc: this tab's jar went; its record is {at}]\n"),
     };
     Some((note, record, text))
+}
+
+/// What a starting tab says of its last jar's record, set aside at `aside`
+/// (#1427), as the record reads (#1792): that the jar failed only when a
+/// line says so, how its program ended when one says that, and otherwise
+/// no more than its last words.
+pub(super) fn aside_note(aside: &std::path::Path) -> String {
+    let text = std::fs::read(aside).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let at = aside.display();
+    let quote = spyc_jar::client::shown;
+    match spyc_jar::record::said(&text) {
+        Said::Failed(_) => format!("This tab's last jar failed; its record is now {at}."),
+        Said::ProgramEnded(end) => format!(
+            "This tab's last jar went after its program ended: {}; its record is now {at}.",
+            quote(end)
+        ),
+        Said::Unknown(Some(last)) => {
+            format!(
+                "This tab's last jar left a record, now {at}: {}",
+                quote(last)
+            )
+        }
+        Said::Unknown(None) => format!("This tab's last jar left a record, now {at}."),
+    }
 }
 
 /// Why a pane has no program to drive and no exit from one.

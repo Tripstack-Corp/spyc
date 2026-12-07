@@ -437,11 +437,12 @@ how the program ended, its exit code or the signal that ended it. `spyc --jars` 
 record, a tab whose jar failed says where it is, a tab whose jar went after its program ended
 says how the program ended, and `:stderr` gives the jar's exit. A gone jar's record stays until a tab's note or `spyc --jars` has shown
 it to you, all of it; spyc's next sweep of gone jars then takes it. A line in `:stderr` doesn't
-count, and neither does a showing the record has outgrown. When a tab whose last jar failed
-starts a new one (`^a R`, or `spyc -r` starting it afresh), the old record is set aside as
-`<socket>.<n>.log`, the tab says where, and `spyc --jars` lists it until you've seen it. A
-record also notes what happened as its jar ran on, such as an upgrade the jar refused: a tab may
-show a note, but never as why its jar failed or ended.
+count, and neither does a showing the record has outgrown. When a tab whose last jar left a
+record starts a new one (`^a R`, or `spyc -r` starting it afresh), the old record is set aside as
+`<socket>.<n>.log`, and the tab says where: that the last jar failed when the record says so,
+how its program ended when the record says that instead. `spyc --jars` lists it the same way
+until you've seen it. A record also notes what happened as its jar ran on, such as an upgrade the
+jar refused: a tab may show a note, but never as why its jar failed or ended.
 
 spyc trusts a jar only in a directory that is yours alone, closed to everyone else. Where
 another user made the directory first or can write in it, as can happen on Linux with neither
