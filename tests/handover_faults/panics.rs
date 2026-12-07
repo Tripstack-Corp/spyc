@@ -468,7 +468,6 @@ fn restart_tab(a: &Spyc, mut done: impl FnMut() -> bool) {
 /// none outlives a quit. `SPYC_PANIC_AT=tui.start` panics the first tab's
 /// start once its program runs in its jar.
 #[test]
-#[ignore = "red: #1875, a start that panics on its worker leaves its program running, owned by no spyc"]
 fn a_start_that_panics_on_its_worker_leaves_no_program_running() {
     let _turn = Turn::take();
     let world = World::new();
@@ -504,7 +503,6 @@ fn a_start_that_panics_on_its_worker_leaves_no_program_running() {
 /// `SPYC_PANIC_AT=tui.start:3` panics the start after the [`TABS`] startup
 /// tabs'.
 #[test]
-#[ignore = "red: #1875, a restart that panics on its worker leaves its program running, owned by no spyc"]
 fn a_restart_that_panics_on_its_worker_leaves_no_second_copy() {
     let _turn = Turn::take();
     let world = World::new();

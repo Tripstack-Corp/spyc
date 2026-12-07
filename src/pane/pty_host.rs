@@ -773,9 +773,12 @@ impl Drop for PtyHost {
         if self.closed {
             return;
         }
-        // SPYC-TRAP(panic-severs-jars): a host dropped as its thread panics is
-        // in a crash, not a quit: its jar is told nothing, and keeps the program.
-        if std::thread::panicking() && self.jarred() {
+        // SPYC-TRAP(panic-severs-jars): a host dropped as a panic that ends
+        // spyc unwinds is in a crash, not a quit: its jar is told nothing, and
+        // keeps the program. The sever keeps it, not a Kill left unsent: one
+        // queued before the sever goes with the connection. A panic spyc
+        // outlives, a worker's it caught, ends the program as a quit does.
+        if std::thread::panicking() && crate::terminal::a_panic_here_ends_spyc() && self.jarred() {
             self.sever_jar();
             return;
         }
@@ -1240,9 +1243,10 @@ mod launch_env_tests {
 #[cfg(test)]
 mod panic_drop_tests {
     //! #1875, the owner's rule: a panic is a crash, not a quit. A host dropped
-    //! as its thread panics ends its jar's connection as a crash would and
-    //! leaves the jar running; one dropped otherwise, as a quit drops a task's,
-    //! has its jar kill the program.
+    //! as a panic that ends spyc unwinds ends its jar's connection as a crash
+    //! would and leaves the jar running; one dropped otherwise, as a quit
+    //! drops a task's or a caught panic a start's, has its jar kill the
+    //! program.
 
     use spyc_jar::proto::{JarSignal, Msg};
 
@@ -1271,15 +1275,15 @@ mod panic_drop_tests {
         }
     }
 
-    /// A panic is a crash, not a quit, on a worker too: one that panics
-    /// holding a jarred host (a tab's start that has taken its jar back, say)
-    /// tells the jar nothing. The connection closes, and the jar runs on with
-    /// its program for a restart or the next spyc to take back.
+    /// A panic that ends spyc, the UI thread's, is a crash, not a quit: a
+    /// jarred host it drops tells the jar nothing. The connection closes, and
+    /// the jar runs on with its program for the next spyc to take back.
     #[test]
     fn a_host_dropped_as_its_thread_panics_tells_its_jar_nothing() {
         let bystander = Bystander::start();
         let (jar, host) = host_in_fake_jar(bystander.0.id());
         let worker = std::thread::spawn(move || {
+            crate::terminal::this_thread_runs_the_tui();
             let _host = host;
             panic!("a bug, the host held");
         });
@@ -1298,7 +1302,6 @@ mod panic_drop_tests {
     /// host dropped as it unwinds has its jar kill the program, as when the
     /// start fails any other way, so no program runs on that no spyc knows.
     #[test]
-    #[ignore = "red: #1875, a host dropped in a panic spyc outlives leaves its program running"]
     fn a_host_dropped_in_a_panic_spyc_outlives_has_its_jar_kill_the_program() {
         let bystander = Bystander::start();
         let (jar, host) = host_in_fake_jar(bystander.0.id());

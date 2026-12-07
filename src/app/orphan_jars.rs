@@ -322,13 +322,20 @@ impl App {
     }
 }
 
-/// An orphan as the pop-up names it: each field as its jar described it,
-/// cleaned (#1868).
+/// An orphan as the pop-up names it: by what it was told, else by the
+/// program it runs, else by its jar's name, each field cleaned (#1868).
 fn described(o: &Orphan) -> String {
-    let name = spyc_jar::clean::shown_name(if o.label.is_empty() {
-        &o.command
-    } else {
-        &o.label
+    let name = [
+        spyc_jar::clean::shown_name(&o.label),
+        spyc_jar::clean::shown_name(&o.command),
+        spyc_jar::clean::shown_name(&o.program),
+    ]
+    .into_iter()
+    .find(|text| !text.is_empty())
+    .unwrap_or_else(|| {
+        o.socket.file_stem().map_or_else(String::new, |stem| {
+            spyc_jar::clean::shown_path(&stem.to_string_lossy(), spyc_jar::clean::NAME_AT_MOST)
+        })
     });
     match (o.is.as_str(), o.project.is_empty()) {
         ("task" | "capture", _) => format!("{name} ({})", spyc_jar::clean::shown_name(&o.is)),
@@ -433,7 +440,6 @@ mod tests {
     /// the program it runs (a start that never told it, say), on one line:
     /// a control character, a newline among them, is escaped.
     #[test]
-    #[ignore = "red: #1875, a jar never told what it holds is named by nothing"]
     fn an_orphan_is_named_on_one_line_by_what_it_runs() {
         let orphan = |label: &str, command: &str, program: &str| Orphan {
             socket: PathBuf::from("/tmp/0123abcd.sock"),

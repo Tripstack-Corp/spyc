@@ -631,9 +631,11 @@ impl App {
 
     /// After the loop: [`Self::run_teardown`], or, when the input reader's
     /// panic ended it, a crash's end. A panic is a crash, not a quit: every
-    /// tab's, task's and capture's jar is left running, its connection ended
-    /// as a crash would, for `spyc -r` to take back (SPYC-TRAP
-    /// `panic-severs-jars`).
+    /// tab's, task's and capture's jar is left running, its connection
+    /// severed as a crash's is (SPYC-TRAP `panic-severs-jars`). `spyc -r`
+    /// takes back the tabs and tasks the saved session names. A saved session
+    /// names no capture: the next spyc offers the capture's jar among the jars
+    /// no spyc owns, to take back as a background task.
     pub fn end_loop(&mut self, result: &Result<()>) {
         if !super::proc::reader_panicked(result) {
             return self.run_teardown();
