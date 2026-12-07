@@ -1,6 +1,7 @@
-//! #1875: a panic of spyc's is a crash, not a quit. One on its UI thread
-//! leaves every jar running, its programs for `spyc -r` to take back. A
-//! quit still ends every tab's program.
+//! #1875: a panic of spyc's is a crash, not a quit. One that ends spyc,
+//! its UI thread's or its input reader's, leaves every jar running, its
+//! programs for `spyc -r` to take back. A quit still ends every tab's
+//! program.
 
 use super::*;
 
@@ -112,4 +113,80 @@ fn a_quit_ends_every_tabs_program() {
             format!("still running: {left:?}")
         },
     );
+}
+
+/// #1875, the owner's rule for every panic: a panic is a crash, not a quit.
+/// A panic of spyc's input reader ends spyc, and leaves the tabs' jars
+/// running as a panic on its UI thread does: no jar is told to end its
+/// program, and `spyc -r` takes each back. `SPYC_PANIC_AT=tui.input` panics
+/// the reader at the first key it reads.
+#[test]
+#[ignore = "red: #1875, a panic of the input reader ends every tab as a quit does"]
+fn an_input_reader_panic_is_a_crash_not_a_quit() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut a, before) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.input")]);
+    a.type_keys(b"j");
+    let status = a.exit();
+    assert!(
+        !status.success() && a.text().contains("the input reader panicked"),
+        "spyc didn't end on its input reader's panic: {status:?}; {}",
+        a.tail()
+    );
+    eventually(
+        "every jar hears its crashed spyc go",
+        || before.jars.keys().all(|s| answered_owner(s).is_none()),
+        || format!("jars {:?}", before.jars.keys().collect::<Vec<_>>()),
+    );
+    nothing_lost(
+        &world,
+        &before,
+        "a panic is a crash, not a quit, and leaves the tabs' jars running",
+    );
+    let _back = bring_back(&world, &before, Back::Restore);
+    nothing_lost(&world, &before, "back after the input reader's panic");
+}
+
+/// #1875 in an attached session: a panic on the UI thread of the spyc in the
+/// session's own jar is a crash, not a quit. It leaves the tabs' jars
+/// running, and `spyc -r` takes each back. The session starts from a plain
+/// spyc's `^d`, its spyc inheriting `SPYC_PANIC_AT=tui.command`, and panics as
+/// a terminal attached to the session's jar runs the first `:` command.
+#[test]
+fn a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut a, before) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.command")]);
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    eventually(
+        "the session's jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        || format!("{:?}", world.sessions()),
+    );
+    let socket = world.sessions().remove(0);
+    let spyc = answered_pid(&socket, "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, spyc);
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "the session's spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || format!("{:?}", squeezed(&terminal.text())),
+    );
+    terminal.type_keys(b":panic-here\r");
+    eventually(
+        "every jar hears the session's crashed spyc go",
+        || jars.iter().all(|s| answered_owner(s).is_none()),
+        || format!("{:?}", squeezed(&terminal.text())),
+    );
+    nothing_lost(
+        &world,
+        &before,
+        "a panic is a crash, not a quit, and leaves the tabs' jars running",
+    );
+    let _back = bring_back(&world, &before, Back::Restore);
+    nothing_lost(&world, &before, "back after the session's spyc panicked");
 }
