@@ -414,6 +414,7 @@ fn write_queued(
             }
             Ok(Queued::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
+        crate::pause::at_once_ready("outbox-write");
         let written = (&*sock).write_all(&frame);
         queued.fetch_sub(counted, Ordering::AcqRel);
         if written.is_err() {

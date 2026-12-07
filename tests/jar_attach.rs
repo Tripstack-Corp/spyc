@@ -545,6 +545,116 @@ impl Pauses {
     }
 }
 
+/// The exit's acknowledgement, sent as the attach client ends, reaches the
+/// jar: a client that ends with frames still in its outbox waits for them to
+/// be written. The outbox's writer is held at its pause `outbox-write` while
+/// the program exits. A client that waits for its outbox stops at
+/// `outbox-closing`, where the test lets the writer go; one that doesn't
+/// ends with the acknowledgement unsent. The jar acts on a connection's
+/// frames in order: it stops at `exit-ack-heard` when the acknowledgement
+/// comes, and lets its owner go without one when it doesn't.
+#[test]
+fn the_exit_acknowledged_as_the_attach_client_ends_reaches_the_jar() {
+    let pauses = Pauses::new(&["outbox-closing", "exit-ack-heard", "program-ends"]);
+    let ends = pauses.dir.path().join("program-ends");
+    let jar = Jar::start_env(
+        &[],
+        &format!("read l; echo got=$l; read x < {}; exit 3", ends.display()),
+        &pauses.env("exit-ack-heard"),
+    );
+    let env = [
+        (
+            "SPYC_JAR_PAUSE",
+            std::ffi::OsStr::new("outbox-write,outbox-closing"),
+        ),
+        ("SPYC_JAR_PAUSE_DIR", pauses.dir.path().as_os_str()),
+    ];
+    let mut term = Attached::start_env(&jar, &env);
+    let ack_heard = opened_once_reached(pauses.dir.path().join("exit-ack-heard"));
+    let closing = opened_once_reached(pauses.dir.path().join("outbox-closing"));
+    // From here the writer stops before its next write, and the
+    // acknowledgement queues behind it.
+    let held = pauses.dir.path().join("outbox-write");
+    let made = Command::new("mkfifo").arg(&held).fork_status().unwrap();
+    assert!(made.success(), "mkfifo outbox-write");
+    let mut program = std::fs::OpenOptions::new().write(true).open(&ends).unwrap();
+    program.write_all(b"end\n").unwrap();
+    drop(program);
+    let mut patience =
+        patience::Patience::new("the attach client to end, or to wait for its outbox as it ends");
+    let waited = loop {
+        if let Ok(opened) = closing.try_recv() {
+            break Some(opened.unwrap());
+        }
+        if !term.running() {
+            break None;
+        }
+        patience.tick(|| format!("the terminal showed: {}", term.shown()));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let waited_for_outbox = waited.is_some();
+    if let Some(waits) = waited {
+        // Let the held write go, its FIFO's name gone first so no later
+        // write stops; then let the close go on.
+        let mut go = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&held)
+            .unwrap();
+        std::fs::remove_file(&held).unwrap();
+        go.write_all(b"!").unwrap();
+        drop(waits);
+    } else {
+        let_go_unreached(&pauses.dir.path().join("outbox-closing"));
+    }
+    let mut patience = patience::Patience::new(
+        "the jar to hear the exit acknowledged, or to let its owner go without it",
+    );
+    let heard = loop {
+        if let Ok(opened) = ack_heard.try_recv() {
+            break Some(opened.unwrap());
+        }
+        if jar
+            .described("owner")
+            .is_some_and(|o| o.starts_with("none"))
+        {
+            break None;
+        }
+        patience.tick(|| format!("the terminal showed: {}", term.shown()));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    if heard.is_none() {
+        let_go_unreached(&pauses.dir.path().join("exit-ack-heard"));
+    }
+    assert!(
+        heard.is_some(),
+        "the jar never heard the exit acknowledged by the attach client as it ended: it let its \
+         owner go without it; the client waited for its outbox: {waited_for_outbox}; its \
+         terminal showed: {:?}",
+        term.shown()
+    );
+}
+
+/// The write end of the pause point FIFO at `fifo`, once a process stops
+/// there: its stop lasts until the end is dropped.
+fn opened_once_reached(fifo: PathBuf) -> std::sync::mpsc::Receiver<std::io::Result<std::fs::File>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+    });
+    rx
+}
+
+/// Let go an [`opened_once_reached`] whose pause point was never reached:
+/// its open waits for a reader, given here without waiting itself.
+fn let_go_unreached(fifo: &std::path::Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+        .open(fifo);
+}
+
 /// Review finding B11 (issue #1443): a client the jar dropped for silence
 /// that comes back while its jar is parked for an upgrade attaches again
 /// once the park ends. A parked jar answers no lookup, so the client's first
