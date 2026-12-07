@@ -1404,3 +1404,20 @@ fn the_activity_dump_lists_each_mcp_connection_and_its_tab() {
         );
     });
 }
+
+/// #1868: an agent's `set_filter` pattern is flashed, and so noted in the event
+/// log, with its control and format characters escaped.
+#[test]
+#[ignore = "red: an agent's filter is flashed raw (#1868)"]
+fn an_agents_filter_is_flashed_escaped() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.execute_mcp_command(crate::mcp_cmd::McpCommand::SetFilter {
+            pattern: Some("x\u{202e}y\u{1b}[2J".to_owned()),
+        });
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.contains(r"x\u{202e}y\u{1b}[2J"), "{flash:?}");
+        assert!(!flash.contains(['\u{202e}', '\u{1b}']), "{flash:?}");
+    });
+}

@@ -294,6 +294,24 @@ mod tests {
         );
     }
 
+    /// The cut's count needs some 24 columns: a smaller bound is raised to
+    /// that, so what is shown fits and, shown again, is unchanged.
+    #[test]
+    #[ignore = "red: a bound narrower than the cut's count isn't idempotent (#1868)"]
+    fn a_small_bound_is_raised_so_shown_again_is_unchanged() {
+        let long = "x".repeat(400);
+        for at_most in 0..=30 {
+            for cut in [shown, shown_path] {
+                let once = cut(&long, at_most);
+                assert_eq!(cut(&once, at_most), once, "at {at_most}");
+                assert!(
+                    unicode_width::UnicodeWidthStr::width(once.as_str()) <= at_most.max(24),
+                    "{once:?} at {at_most}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn shown_again_it_is_unchanged() {
         for raw in [

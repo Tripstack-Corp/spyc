@@ -407,6 +407,14 @@ mod tests {
         }
     }
 
+    /// #1868: `:events` shows a bidi override or an invisible character
+    /// escaped, as every other place spyc shows text it didn't write.
+    #[test]
+    #[ignore = "red: :events keeps bidi and invisible characters (#1868)"]
+    fn a_line_shows_its_format_characters_escaped() {
+        assert_eq!(visible("a\u{202e}b\u{200b}c"), r"a\u{202e}b\u{200b}c");
+    }
+
     #[test]
     fn a_session_reads_its_lines_back_then_appends_after_them() {
         let dir = tempfile::tempdir().unwrap();
