@@ -204,6 +204,39 @@ fn an_owner_paused_mid_frame_inside_its_deadline_keeps_its_lease() {
     assert!(seen.contains("paused-mid-frame"));
 }
 
+/// R21: an owner that begins a frame and stops past its deadline loses its
+/// lease, and the jar says it went silent: a frame begun is no word from it.
+/// That its 1 s deadline has passed is a fact a lookup reports: the jar
+/// closes, unasked, one it welcomed after the owner stopped, at its 5 s.
+#[test]
+fn an_owner_that_stops_mid_frame_past_its_deadline_loses_its_lease() {
+    let mut jar = Jar::start(&["--deadline-ms", "1000"], &["/bin/cat"]);
+    let owner = jar.connect(Role::Owner);
+    let frame = proto::encode(&Msg::Input {
+        bytes: b"never-whole\n".to_vec(),
+    });
+    owner
+        .send_raw(&frame[..frame.len() / 2])
+        .expect("the frame's first half");
+    let control = raw_lookup(&jar.socket);
+    let closed = (&control).read(&mut [0u8; 1]);
+    assert!(
+        matches!(closed, Ok(0)),
+        "premise: the jar closes the lookup unasked: {closed:?}"
+    );
+    assert_ne!(
+        described(&jar, "owner"),
+        "connected",
+        "an owner stopped mid-frame past its deadline still holds the jar"
+    );
+    assert_eq!(
+        described(&jar, spyc_jar::state::OWNER_LEFT),
+        spyc_jar::state::OwnerLeft::Silent.word(),
+        "the jar says the owner went silent"
+    );
+    drop(owner);
+}
+
 /// A jar in any idle state spends next to no CPU: waiting for its first
 /// owner past the first-owner grace, ownerless with no linger, ownerless
 /// within a finite linger, and holding an exit nobody has collected.
