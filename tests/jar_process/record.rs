@@ -157,6 +157,34 @@ fn every_line_of_a_record_is_marked_with_its_kind() {
     );
 }
 
+/// #1792, the refuter's round on c86eef869: a jar whose wait for its
+/// program finds no child, here because `SPYC_JAR_REAP_FAULT` reaped it
+/// first, doesn't know how its program ended, so its record says it failed
+/// to learn that, never a program-end it made up.
+#[test]
+fn a_jar_that_cant_reap_its_program_records_that_it_failed_to() {
+    let jar = Jar::spawn_with(
+        None,
+        &[("SPYC_JAR_REAP_FAULT", std::path::Path::new("1"))],
+        None,
+        &[],
+        &sh("exit 3"),
+        Some(spyc_jar::cli::UNTIL_READ),
+    );
+    let log = PathBuf::from(described(&jar, "record"));
+    let text = once_its_program_ended(&jar, &log);
+    use spyc_jar::record::{Kind, last};
+    assert!(
+        last(&text, Kind::Failure).is_some_and(|t| t.contains("couldn't be reaped")),
+        "the record doesn't say the jar failed to reap its program: {text:?}"
+    );
+    assert_eq!(
+        last(&text, Kind::ProgramEnd),
+        None,
+        "the record says how a program ended that the jar never learnt: {text:?}"
+    );
+}
+
 /// #1792: a jar that didn't start, here because it can't leave its
 /// starter's session, as a process group leader can't, says why in its
 /// record as a failure, which is how a reader takes it.
@@ -174,5 +202,38 @@ fn a_jar_that_didnt_start_records_it_as_a_failure() {
         spyc_jar::record::last(&text, spyc_jar::record::Kind::Failure)
             .is_some_and(|t| t.contains("its own session")),
         "the record doesn't read as a failure that says why the jar didn't start: {text:?}"
+    );
+}
+
+/// #1792: a jar that started with `SIGCHLD` ignored can't collect its
+/// program's exit: Linux reaps the program itself, and the jar's wait fails
+/// with `ECHILD`. The jar then doesn't know how its program ended, so its
+/// record says it failed to learn that, never a program-end it made up.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_jar_that_cant_reap_its_program_records_a_failure() {
+    let jar = Jar::spawn_with(
+        Some(r#"exec perl -e '$SIG{CHLD} = "IGNORE"; exec @ARGV' "$0" "$@""#.into()),
+        &[],
+        None,
+        &[],
+        &sh("exit 3"),
+        Some(spyc_jar::cli::UNTIL_READ),
+    );
+    let log = PathBuf::from(described(&jar, "record"));
+    let text = once_its_program_ended(&jar, &log);
+    assert!(
+        text.contains("couldn't be reaped"),
+        "premise: the jar couldn't reap its program: {text:?}"
+    );
+    use spyc_jar::record::{Kind, last};
+    assert_eq!(
+        last(&text, Kind::ProgramEnd),
+        None,
+        "the record says how a program ended that the jar never learnt: {text:?}"
+    );
+    assert!(
+        last(&text, Kind::Failure).is_some(),
+        "the record doesn't say the jar failed: {text:?}"
     );
 }
