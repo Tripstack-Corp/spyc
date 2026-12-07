@@ -435,6 +435,45 @@ fn a_gone_sessions_token_is_forgotten_though_its_jar_left_nothing() {
     });
 }
 
+/// #1848: a session saved on another process table sharing this home (a
+/// container beside this one on the same kernel, or another machine) is
+/// none of this spyc's to judge gone, whatever its pid names here. Its token
+/// and its name stay, and its saved file is left as it was.
+#[test]
+fn a_session_saved_on_another_process_table_keeps_its_token_and_name() {
+    let dir = super::super::test_dir::TestDir::new("pe");
+    let state = dir.path().join("state");
+    std::fs::create_dir(&state).unwrap();
+    crate::state::with_state_root(&state, || {
+        let place = place_in(dir.path());
+        let sessions = place.prepare_sessions().unwrap();
+        let saved = crate::state::sessions::elsewhere::save(1, "ELSEWHERE_TEST", dir.path());
+        let before = std::fs::read(&saved).unwrap();
+        let socket = sessions.join("ELSEWHERE_TEST.sock");
+        let token = super::super::tokens::new().unwrap();
+        super::super::tokens::save(&place, &socket, &token).unwrap();
+        super::super::session::write_name(&socket, "RENAMED_TEST").unwrap();
+
+        sweep(&place, Duration::ZERO);
+
+        assert_eq!(
+            super::super::tokens::load(&place, &socket),
+            Some(token),
+            "the token of a session saved elsewhere was forgotten"
+        );
+        assert_eq!(
+            super::super::session::shown_name(&socket).as_deref(),
+            Some("RENAMED_TEST"),
+            "the name of a session saved elsewhere was forgotten"
+        );
+        assert_eq!(
+            std::fs::read(&saved).unwrap(),
+            before,
+            "the session saved elsewhere was rewritten"
+        );
+    });
+}
+
 /// #1427: a record counts as shown only where the user could see it: a
 /// tab's note on its screen (`link.rs`) or a line of `spyc --jars`
 /// (`listing.rs`). A line in the per-run `:stderr` log the user may never
