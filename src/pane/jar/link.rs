@@ -1142,6 +1142,36 @@ mod tests {
         }
     }
 
+    /// #1792, the refuter's round on c86eef869: a failure or a program's end
+    /// with no text still says what the record holds, and quotes nothing
+    /// rather than an empty quote.
+    #[test]
+    fn a_marked_line_with_no_text_quotes_nothing() {
+        let dir = TestDir::new("jle");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "1 spyc-jar 3.0.0 pid 7 failure: \n").unwrap();
+        let (note, ..) = super::record_note(&socket).expect("a note");
+        assert!(
+            note.contains("this tab's jar failed") && !note.contains(": ]"),
+            "{note:?}"
+        );
+        let end = "1 spyc-jar 3.0.0 pid 7 program-end: \n";
+        std::fs::write(&record, end).unwrap();
+        let (note, ..) = super::record_note(&socket).expect("a note");
+        assert!(
+            note.contains("after its program ended") && !note.contains("ended: ;"),
+            "{note:?}"
+        );
+        let aside = dir.path().join("j.sock.1.log");
+        std::fs::write(&aside, end).unwrap();
+        let note = super::aside_note(&aside);
+        assert!(
+            note.contains("after its program ended") && !note.contains("ended: ;"),
+            "{note:?}"
+        );
+    }
+
     /// #1792, the refuter's probe: a record ending in a blank line, as a hand
     /// that added to it can leave, still quotes its last line with something
     /// in it, never nothing.
