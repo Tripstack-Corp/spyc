@@ -297,3 +297,50 @@ fn a_session_saved_before_a_restart_is_taken_over_on_t() {
         );
     });
 }
+
+/// Taking a session over makes its tabs' jars this spyc's: a tab comes back
+/// under its id, in the jar its id names, and the token for that jar is this
+/// spyc's, no longer the other's.
+#[test]
+fn taking_a_session_over_makes_its_tabs_jar_token_this_spycs() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            std::time::Duration::from_secs(5),
+        );
+        let place = app.runtime.jar_place.clone().expect("jars are on");
+        let id = "0190f000-1848-7000-8000-000000001848";
+        let socket = place.socket(id);
+        elsewhere::save_with(
+            1,
+            "ELSEWHERE_TEST",
+            crate_root(),
+            vec![elsewhere::tab("cat", crate_root(), id, &socket)],
+        );
+        let token = elsewhere::token(&place.tokens, &socket, b"the other spyc's token");
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        assert!(!restored(&app), "restored before the choice");
+        press(&mut app, KeyCode::Char('t'));
+        assert!(restored(&app), "taking it over didn't restore it");
+        super::jar_start::land(&mut app);
+        let tabs = super::jar_start::tabs(&mut app);
+        assert_eq!(
+            tabs.active_info().id,
+            id,
+            "the tab came back under another id"
+        );
+        assert_eq!(
+            tabs.active().jar_socket(),
+            Some(socket.as_path()),
+            "the tab doesn't run in the jar its id names"
+        );
+        assert_ne!(
+            std::fs::read(&token).expect("read its token"),
+            b"the other spyc's token",
+            "the jar's token is still the other spyc's"
+        );
+    });
+}
