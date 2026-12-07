@@ -54,6 +54,26 @@ fn screen(app: &mut App) -> String {
         .with_screen(crate::pane::engine::TerminalScreen::contents)
 }
 
+/// What the active tab holds, its scrollback before its screen: a
+/// stand-in's text longer than the pane's rows scrolls its first rows off,
+/// so what a tab never says is read here, not on its screen alone.
+fn held_text(app: &mut App) -> String {
+    app.drain_pane_output();
+    let lines = tabs(app)
+        .active()
+        .with_screen_mut(crate::ui::scrollback::lines_from_scrollback);
+    lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn end(app: &mut App) {
     if let Some(tabs) = app.runtime.project_mut().pane_tabs.as_mut() {
         tabs.active_mut().shutdown_reporting(END, || {});
@@ -613,9 +633,9 @@ fn restarting_a_tab_whose_jar_lost_its_socket_file_waits_for_it_to_come_back() {
         eventually("the restart started its program again or gave up", || {
             app.apply_pane_starts();
             app.drain_pane_output();
-            starts(dir.path()).len() == 2 || screen(&mut app).contains("nothing was started")
+            starts(dir.path()).len() == 2 || held_text(&mut app).contains("nothing was started")
         });
-        let shown = screen(&mut app);
+        let shown = held_text(&mut app);
         assert!(
             !shown.contains("nothing was started"),
             "the restart gave up while the jar's socket was gone: {shown:?}"
@@ -684,9 +704,9 @@ fn a_tab_whose_jar_has_no_token_here_says_so_and_restart_refuses() {
             "[detached], not a tab whose restart ends the program in its jar"
         );
         assert!(
-            !screen(&mut app).contains("^a R ends it"),
+            !held_text(&mut app).contains("^a R ends it"),
             "its screen promises what ^a R won't do: {}",
-            screen(&mut app)
+            held_text(&mut app)
         );
         app.restart_active_tab();
         assert!(!restart_asked(&app), "refused, not asked");
@@ -1141,10 +1161,10 @@ fn a_restart_that_has_sent_its_kill_waits_for_its_program_to_end() {
         let holding = reached(&dir.path().join("signal-looked"));
         eventually("the restart to wait for its program, or to refuse", || {
             app.apply_pane_starts();
-            let shown = screen(&mut app);
+            let shown = held_text(&mut app);
             shown.contains("waiting for it to end") || shown.contains("nothing was started")
         });
-        let shown = screen(&mut app);
+        let shown = held_text(&mut app);
         assert!(
             !shown.contains("nothing was started"),
             "a restart refused once its kill was sent: {shown}"
@@ -1267,11 +1287,11 @@ fn a_restart_whose_kill_went_never_says_its_program_still_runs() {
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
-                || screen(&mut app)
+                || held_text(&mut app)
                     .replace('\n', "")
                     .contains("nothing was started")
         });
-        let mut shown = screen(&mut app);
+        let mut shown = held_text(&mut app);
         shown.push_str(
             tabs(&mut app)
                 .active_info()
@@ -1319,7 +1339,7 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
     eventually("the restart to start or refuse", || {
         app.apply_pane_starts();
         starts(dir).len() > 1
-            || screen(app)
+            || held_text(app)
                 .replace('\n', "")
                 .contains("nothing was started")
     });
@@ -1501,16 +1521,19 @@ fn a_second_restart_once_a_kill_went_never_says_its_program_still_runs() {
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
         app.handle_key(key('y')).unwrap();
-        eventually("the second restart to start or refuse", || {
+        // A stand-in reports its exit before its text is read: the wait is
+        // for the text.
+        eventually("the second restart to start or say why it didn't", || {
             app.apply_pane_starts();
-            app.drain_pane_output();
-            let tab = tabs(&mut app).active();
-            starts(dir.path()).len() > 1 || (!tab.starting() && tab.exit_status().is_some())
+            starts(dir.path()).len() > 1
+                || held_text(&mut app)
+                    .replace('\n', "")
+                    .contains("told to end")
         });
         let _started = Ends(starts(dir.path()));
         let shown = format!(
             "{} {}",
-            screen(&mut app).replace('\n', ""),
+            held_text(&mut app).replace('\n', ""),
             app.flash_text().unwrap_or_default()
         );
         assert_eq!(
@@ -1548,9 +1571,9 @@ fn a_restart_whose_jar_goes_before_its_programs_exit_starts_nothing_and_says_so(
             "started though its program's end wasn't seen"
         );
         eventually("the tab to say why nothing was started", || {
-            screen(&mut app).contains("told to end")
+            held_text(&mut app).contains("told to end")
         });
-        let shown = screen(&mut app);
+        let shown = held_text(&mut app);
         assert!(
             shown.contains("told to end") && !shown.contains("still runs"),
             "{shown}"
@@ -1595,7 +1618,12 @@ fn detached_running_saved(
         None,
     ));
     land(app);
-    app.drain_pane_output();
+    // The landing's text is read on its own thread: the tab is closed
+    // once it has been read to its end.
+    eventually("the detached tab's text read to its end", || {
+        app.drain_pane_output();
+        tabs(app).active().is_closed()
+    });
     assert!(tabs(app).active().detached(), "premise: detached");
     drop(other);
     eventually("the jar has no owner", || owner_none(&socket));
@@ -1643,12 +1671,12 @@ fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
-                || screen(&mut app)
+                || held_text(&mut app)
                     .replace('\n', "")
                     .contains("nothing was started")
         });
         let _started = Ends(starts(dir.path()));
-        let shown = screen(&mut app).replace('\n', "");
+        let shown = held_text(&mut app).replace('\n', "");
         assert!(alive(first), "premise: the program outlived its jar");
         assert_eq!(
             starts(dir.path()),
@@ -1694,12 +1722,12 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
-                || screen(&mut app)
+                || held_text(&mut app)
                     .replace('\n', "")
                     .contains("nothing was started")
         });
         let _started = Ends(starts(dir.path()));
-        let mut shown = screen(&mut app).replace('\n', "");
+        let mut shown = held_text(&mut app).replace('\n', "");
         for event in app.state.events.take_pending() {
             shown.push_str(" | ");
             shown.push_str(&event.text);
@@ -1859,9 +1887,9 @@ fn a_detached_tabs_restart_whose_token_went_after_the_question_starts_nothing_an
         }
         assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
         assert!(
-            !screen(&mut app).contains("^a R ends it"),
+            !held_text(&mut app).contains("^a R ends it"),
             "its screen promises what ^a R won't do: {}",
-            screen(&mut app)
+            held_text(&mut app)
         );
         assert_eq!(starts(dir.path()), vec![first], "started once");
     });
@@ -2204,16 +2232,19 @@ fn panics_away(socket: &Path, jar: rustix::process::Pid) {
     let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
 }
 
-/// Once the active tab's start has started a second copy or landed ended:
-/// what the tab, its flash and the events show, a screen's lines joined.
+/// Once the active tab's start has started a second copy or landed saying
+/// why nothing was started: what the tab, its flash and the events show,
+/// its scrollback and screen's lines joined. A stand-in reports its exit
+/// before its text is read, so the wait is for the text.
 fn settled_shows(app: &mut App, dir: &Path) -> String {
-    eventually("the restart to start or refuse", || {
+    eventually("the restart to start or say why it didn't", || {
         app.apply_pane_starts();
-        app.drain_pane_output();
-        let tab = tabs(app).active();
-        starts(dir).len() > 1 || (!tab.starting() && tab.exit_status().is_some())
+        starts(dir).len() > 1
+            || held_text(app)
+                .replace('\n', "")
+                .contains("nothing was started")
     });
-    let mut shown = screen(app).replace('\n', "");
+    let mut shown = held_text(app).replace('\n', "");
     shown.push_str(" | ");
     shown.push_str(app.flash_text().unwrap_or_default());
     for event in app.state.events.take_pending() {
