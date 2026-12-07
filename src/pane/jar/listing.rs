@@ -411,4 +411,38 @@ mod tests {
             newest[0]
         );
     }
+
+    /// #1792: what a record set aside quotes, on its tab's screen as the next
+    /// jar starts or in `spyc --jars` on a terminal, is shown as a client
+    /// shows a refusal's text: no escape sequence, no control character,
+    /// nothing that reorders the text, and bounded.
+    #[test]
+    fn a_set_aside_records_quoted_text_is_shown_clean_and_bounded() {
+        let dir = super::super::test_dir::TestDir::new("jaq");
+        let aside = dir.path().join("j.sock.log.aside");
+        let most = spyc_jar::client::SHOWN_AT_MOST;
+        let hostile = "seen\x1b]0;a title\x07\x1b[2J\rfaked\u{202E}words\x08";
+        let long = "y".repeat(4 * most);
+        let bound = most + aside.display().to_string().chars().count() + 100;
+        for marker in ["program-end", "something-new"] {
+            for text in [hostile, &*long] {
+                std::fs::write(&aside, format!("1 spyc-jar 3.0.0 pid 7 {marker}: {text}\n"))
+                    .unwrap();
+                for (reader, said) in [
+                    ("the tab", super::super::link::aside_note(&aside)),
+                    ("spyc --jars", aside_line(&aside)),
+                ] {
+                    assert!(
+                        !said.chars().any(|c| c.is_control() || c == '\u{202E}'),
+                        "{reader}, {marker}: {said:?}"
+                    );
+                    assert!(
+                        said.chars().count() <= bound,
+                        "{reader}, {marker}: {} characters",
+                        said.chars().count()
+                    );
+                }
+            }
+        }
+    }
 }
