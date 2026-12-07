@@ -1314,6 +1314,21 @@ mod tests {
         assert!(choose(&[], Some("SAGE")).unwrap_err().contains("SAGE"));
     }
 
+    /// #1848: `spyc attach NAME` for a session saved elsewhere says the host
+    /// it last ran on.
+    #[test]
+    fn a_session_saved_elsewhere_is_said_to_have_run_where_it_last_ran() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            crate::state::sessions::elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
+            let err = choose(&[], Some("ELSEWHERE_TEST")).unwrap_err();
+            assert!(
+                err.contains(crate::state::sessions::elsewhere::HOST),
+                "{err}"
+            );
+        });
+    }
+
     #[test]
     fn no_name_takes_the_only_session_and_asks_among_several() {
         let one = [session("ANISE", None)];
