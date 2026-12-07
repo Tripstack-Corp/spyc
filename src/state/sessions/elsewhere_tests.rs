@@ -261,3 +261,36 @@ pub fn token_owner(dir: &Path, socket: &Path) -> Option<crate::proc_group::table
     let saved: Table = serde_json::from_slice(&std::fs::read(owner).ok()?).ok()?;
     Some(table::judge(&saved, &table::here()))
 }
+
+/// [`token`], kept by a spyc on a third machine: neither this one nor the
+/// one [`save`] names.
+pub fn third_token(dir: &Path, socket: &Path, token: &[u8]) -> PathBuf {
+    let path = self::token(dir, socket, token);
+    let boot = crate::proc_group::table::here()
+        .boot
+        .expect("premise: this table reads");
+    let third = serde_json::json!({
+        "process_host": "third-1848",
+        "process_boot": uuid::Uuid::from_u128(boot.as_u128() ^ 0x3333).to_string(),
+        "process_place": "third-1848-place",
+    });
+    std::fs::write(
+        owner_path(dir, socket),
+        serde_json::to_vec(&third).expect("an owner is JSON"),
+    )
+    .expect("write the token's owner");
+    path
+}
+
+/// The owner record kept beside the token for the jar at `socket` in the
+/// tokens directory `dir`, as it is on disk.
+pub fn owner_record(dir: &Path, socket: &Path) -> Vec<u8> {
+    std::fs::read(owner_path(dir, socket)).expect("read the token's owner")
+}
+
+fn owner_path(dir: &Path, socket: &Path) -> PathBuf {
+    dir.parent()
+        .expect("the tokens directory has a parent")
+        .join("jar-token-owners")
+        .join(socket.file_stem().expect("a socket has a name"))
+}
