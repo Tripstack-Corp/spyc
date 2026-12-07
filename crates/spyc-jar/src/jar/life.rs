@@ -153,7 +153,7 @@ pub(super) fn wait_child(shared: &Shared) {
         .ok()
         .and_then(Pid::from_raw);
     let raw = pid.map_or(0, |p| p.as_raw_nonzero().get());
-    let (exit, how) = loop {
+    let (exit, how, kind) = loop {
         shared.parked().insert(Who::Waiter);
         shared.wake_parked();
         if let Some(pid) = pid {
@@ -180,16 +180,19 @@ pub(super) fn wait_child(shared: &Shared) {
         match rustix::process::waitpid(pid, WaitOptions::NOHANG) {
             Ok(None) => {}
             Ok(Some((_, status))) => {
-                break (ended(status), crate::record::program_ended(raw, status));
+                let how = crate::record::program_ended(raw, status);
+                break (ended(status), how, crate::record::Kind::ProgramEnd);
             }
+            // How the program ended is unknown, and the exit kept for it
+            // made up: the jar failed to learn it.
             Err(e) => {
                 let line = format!("its program, pid {raw}, couldn't be reaped: {e}");
-                break ((-1, false), line);
+                break ((-1, false), line, crate::record::Kind::Failure);
             }
         }
     };
     // Before the exit is kept, so whoever sees the exit finds the line.
-    crate::record::note(&shared.cfg.socket, crate::record::Kind::ProgramEnd, &how);
+    crate::record::note(&shared.cfg.socket, kind, &how);
     let mut st = shared.lock();
     st.exit = Some(exit);
     shared.waiter_done.store(true, Ordering::SeqCst);
