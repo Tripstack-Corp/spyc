@@ -512,11 +512,9 @@ pub(super) fn start_in(
     use super::place::{SocketState, socket_state};
     let socket = socket_in(&place.prepare_sessions()?, name)?;
     match socket_state(&socket) {
-        SocketState::Live => anyhow::bail!("{name} already runs in a jar of its own"),
-        SocketState::Unknown => anyhow::bail!(
-            "can't tell whether {name}'s last jar still runs at {}",
-            socket.display()
-        ),
+        // Another jar may be bound at the name: it is that session's, and
+        // only a bind of this one's own could make it this one's (#1742).
+        SocketState::Live | SocketState::Unknown => return Err(NameTaken(name.to_string()).into()),
         SocketState::Stale => {
             std::fs::remove_file(&socket)
                 .with_context(|| format!("remove {}", socket.display()))?;
@@ -562,12 +560,30 @@ pub(super) fn start_in(
             crate::handover_fault::kept();
             super::tokens::forget(place, &socket);
             crate::handover_fault::kept();
+            // Another session's jar bound the name first.
+            if socket_state(&socket) == SocketState::Live {
+                return Err(NameTaken(name.to_string()).into());
+            }
             anyhow::bail!("{name}'s jar didn't start");
         }
         std::thread::sleep(START_POLL);
     }
     Ok(socket)
 }
+
+/// A session jar's start refused because another session's jar is bound at
+/// its name, or may be: a session goes by a name once its socket is bound
+/// there, and another one is bound (#1742).
+#[derive(Debug)]
+pub struct NameTaken(pub String);
+
+impl std::fmt::Display for NameTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} already runs in a jar of its own", self.0)
+    }
+}
+
+impl std::error::Error for NameTaken {}
 
 #[cfg(test)]
 mod tests {

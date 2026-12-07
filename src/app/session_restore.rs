@@ -521,6 +521,11 @@ impl App {
         // has no name field; otherwise take the saved one.
         if !manifest.name.is_empty() {
             self.state.session_name = Some(manifest.name.clone());
+            // A running session goes by it: this one takes another, rather
+            // than share it (#1743).
+            if self.name_bound_elsewhere(&manifest.name) {
+                self.take_unbound_name(&manifest.name);
+            }
         }
         // Continue overwriting the restored session's own `<id>.json` on
         // subsequent saves/autosaves (P3-2), rather than forking a new file.
@@ -574,6 +579,15 @@ impl App {
             .map(|p| p.deferred_tabs.len())
             .sum();
         let mut parts = vec![headline];
+        // Renamed as it was adopted, its name another running session's.
+        if let Some(now) = self.state.session_name.as_deref()
+            && !manifest.name.is_empty()
+            && now != manifest.name
+        {
+            parts.push(format!(
+                "{name} is another session's; this one goes by {now}"
+            ));
+        }
         if !others.held.is_empty() {
             parts.push(format!(
                 "{} tab(s) start fresh: another spyc has their conversations",
@@ -847,6 +861,53 @@ mod tests {
     use super::*;
 
     const UUID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
+
+    /// #1743: a session restored under the name a running session goes by
+    /// takes a name of its own, and says so: two sessions never share one.
+    #[test]
+    fn a_restore_under_a_running_sessions_name_takes_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::pane::jar::test_dir::TestDir::new("jrn");
+        let binary = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc-jar"))
+            .find(|j| j.is_file())
+            .expect("a built spyc-jar: make test builds it");
+        let place = crate::pane::jar::Place {
+            binary: crate::pane::jar::warmed(binary),
+            dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+            tokens: dir.path().join("tokens"),
+            hold: crate::pane::jar::place::HOLD,
+            repaint_hold: std::time::Duration::from_secs(2),
+        };
+        let socket = crate::pane::jar::session::start(
+            Some(place),
+            "SAME_NAME",
+            vec!["sleep".into(), "300".into()],
+            dir.path(),
+            (24, 80),
+        )
+        .expect("a session jar starts");
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.runtime.sessions_dir = Some(socket.parent().unwrap().to_path_buf());
+            let mut saved = app.build_manifest();
+            saved.name = "SAME_NAME".into();
+            app.adopt_session(&saved);
+            let name = app.state.session_name.clone().unwrap_or_default();
+            assert_ne!(
+                name, "SAME_NAME",
+                "the restore shares a running session's name"
+            );
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                flash.contains("SAME_NAME") && flash.contains(&name),
+                "the restore didn't say so: {flash:?}"
+            );
+        });
+    }
 
     fn tab(command: &str, hint: Option<&str>) -> SavedTab {
         serde_json::from_value(serde_json::json!({
