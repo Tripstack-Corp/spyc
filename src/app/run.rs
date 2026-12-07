@@ -556,6 +556,7 @@ impl App {
         // process exits without unwinding). Capture buffers are session-scoped.
         self.runtime.capture_spill_dir.take();
         // A session let go to another spyc keeps its programs: theirs now.
+        let ends_jars = !self.runtime.released;
         let ending = if self.runtime.released {
             Vec::new()
         } else {
@@ -573,7 +574,62 @@ impl App {
                     });
             }
         }
+        if ends_jars {
+            self.send_each_jar_its_queue();
+        }
+        // Released jars no quit let go: a loop that ended another way.
+        self.let_released_jars_go();
         self.close_event_log();
+    }
+
+    /// How the loop ends on a quit, `None` without one. A quit after
+    /// `spyc/release` lets the released jars go here, while the run's
+    /// standard error is still its log.
+    fn quit_ending(&mut self) -> Option<Result<()>> {
+        if !self.state.should_quit {
+            return None;
+        }
+        self.let_released_jars_go();
+        Some(Ok(()))
+    }
+
+    /// Once `spyc/release` has answered: send each jar its queue and let it
+    /// go, the session saved before the answer; nothing once done.
+    fn let_released_jars_go(&mut self) {
+        if let Some(saved) = self.runtime.release_on_quit.take() {
+            self.release_jars(saved, crate::handover_fault::Point::ReleaseReleased);
+        }
+    }
+
+    /// Send each jar what spyc queued for it, then end its connection: at a
+    /// quit and a handover, before the process goes and its outboxes with
+    /// it. One wait of a write's stall
+    /// ([`WRITE_STALL`](crate::pane::jar::WRITE_STALL)) bounds them all,
+    /// every writer working meanwhile. What a jar never took is said on
+    /// standard error, by kind, and returned as said.
+    pub(super) fn send_each_jar_its_queue(&self) -> Vec<String> {
+        let mut said = Vec::new();
+        let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
+        let tabs = self.runtime.every_tab_set().flat_map(|(_, tabs)| {
+            tabs.tabs()
+                .iter()
+                .map(|e| (e.info.label.clone(), &e.pane.host))
+        });
+        let tasks = (self.runtime.background_tasks.tasks.iter())
+            .map(|t| (format!("task {}", t.title), &t.host));
+        let capture =
+            (self.runtime.pending_capture.iter()).map(|c| ("the capture".to_string(), &c.host));
+        for (what, host) in tabs.chain(tasks).chain(capture) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if let Some(unsent) = host.close_jar_and_wait(left)
+                && !unsent.is_empty()
+            {
+                let line = format!("spyc: {what}'s jar never took {unsent}");
+                eprintln!("{line}");
+                said.push(line);
+            }
+        }
+        said
     }
 
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {
@@ -668,8 +724,8 @@ impl App {
         // orphaning pane children (no graceful SIGTERM) and leaking the
         // context file on reader-death / handler-error exits.
         let exit_result: Result<()> = loop {
-            if self.state.should_quit {
-                break Ok(());
+            if let Some(end) = self.quit_ending() {
+                break end;
             }
             // MVU Phase 3d: authoritative reader-death exit. With the poll
             // floor gone, the loop blocks on `recv()`; the reader sends a

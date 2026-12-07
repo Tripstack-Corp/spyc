@@ -285,3 +285,25 @@ fn a_spyc_that_dies_after_answering_a_release_still_lets_its_jars_go() {
         );
     });
 }
+
+/// The send pass says what a jar never took, by kind: here a jar gone with
+/// spyc's queue for it unread.
+#[test]
+fn the_send_pass_says_what_a_gone_jar_never_took() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = tmp.path().join("w");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::test_app(dir);
+        let mut jar = capture_in_fake_jar(&mut app);
+        let (_signals, _reading) = queue_behind_a_held_jar(&app, &mut jar);
+        jar.vanish();
+        let said = app.send_each_jar_its_queue();
+        assert!(
+            said.iter()
+                .any(|l| l.starts_with("spyc: the capture's jar never took")
+                    && l.contains("not sent")),
+            "nothing said of what the jar never took: {said:?}"
+        );
+    });
+}

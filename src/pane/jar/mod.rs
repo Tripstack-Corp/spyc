@@ -606,6 +606,12 @@ impl Signals {
         *self.0.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
     }
 
+    /// End the connection once what spyc queued for the jar is written, or
+    /// at `bound`, a jar that stopped reading; what wasn't, by kind.
+    pub fn close_and_wait(&self, bound: Duration) -> spyc_jar::client::Unsent {
+        self.0.out.close_and_wait(bound)
+    }
+
     /// End the connection now, as a crash would, signalling nothing: what is
     /// still queued is never written, and the jar sees it close at once.
     #[track_caller]
@@ -668,7 +674,7 @@ const PING_EVERY: Duration = Duration::from_secs(2);
 /// A jar whose socket takes no bytes for this long has stopped, and its
 /// connection is ended: past the longest it reads nothing, parked for an
 /// upgrade.
-const WRITE_STALL: Duration = Duration::from_secs(20);
+pub const WRITE_STALL: Duration = Duration::from_secs(20);
 
 /// Whether a wait on a jar outlasts the longest it can be silent, so a busy
 /// jar is never taken for a gone one (finding 7).

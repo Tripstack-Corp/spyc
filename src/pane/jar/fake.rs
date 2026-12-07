@@ -53,6 +53,12 @@ impl FakeJar {
         proto::write_msg(&mut self.to_owner, msg).expect("the owner is connected");
     }
 
+    /// The jar goes, its connection shut under the owner, as when the jar
+    /// is killed with what the owner sent unread.
+    pub fn vanish(&self) {
+        let _ = self.to_owner.shutdown(std::net::Shutdown::Both);
+    }
+
     /// Stop reading once the frame being read is in, as a jar that reads
     /// slowly: what the owner sends then waits in its socket, and past what
     /// that holds, in its outbox. [`Reading::go_on`] reads again.

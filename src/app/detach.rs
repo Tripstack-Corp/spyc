@@ -484,9 +484,9 @@ impl App {
         Ok(SavedReleased { id: manifest.id })
     }
 
-    /// Leave every jar running for the next spyc, its connection ended as a
-    /// crash would, and clear what this spyc kept for itself. Only for a
-    /// session `_saved` as released. `released` is the handover's fault
+    /// Leave every jar running for the next spyc, what spyc queued for it
+    /// sent and its connection then ended, and clear what this spyc kept for
+    /// itself. Only for a session `_saved` as released. `released` is the handover's fault
     /// point after each jar let go (`handover_fault`).
     pub(super) fn release_jars(&mut self, _saved: SavedReleased, released: Point) {
         let _step = crate::handover_fault::step();
@@ -495,6 +495,7 @@ impl App {
             // after it, which must end a debug build here.
             let _ = crate::state::sessions::save_session_durably(&self.build_manifest());
         }
+        self.send_each_jar_its_queue();
         for (_, tabs) in self.runtime.every_tab_set() {
             for entry in tabs.tabs() {
                 entry.pane.host.sever_jar();
