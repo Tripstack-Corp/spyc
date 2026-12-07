@@ -130,14 +130,29 @@ fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> 
 
 /// Make the token for the jar at `socket` this table's, as a person who took
 /// over the session that keeps it chose (#1848): its owner names this table.
-/// Nothing is written when there is no token.
+/// Only a token the taken-over session's table `from` keeps, or one with no
+/// owner recorded, is taken: one another table keeps, a third machine's of
+/// the same name, stays with it. Nothing is written when there is no token.
 #[track_caller]
-pub fn take_over(place: &Place, socket: &Path) -> anyhow::Result<()> {
+pub fn take_over(
+    place: &Place,
+    socket: &Path,
+    from: &crate::proc_group::table::Table,
+) -> anyhow::Result<()> {
+    use crate::proc_group::table::{Table, Whereabouts, judge};
     let token = path(place, socket).context("a socket without a name")?;
     if crate::state::private::look(&token).is_err() {
         return Ok(());
     }
     let owner = owner_path_in(&place.tokens, socket).context("a socket without a name")?;
+    if crate::state::private::look(&owner).is_ok() {
+        let kept = crate::state::private::read(&owner)
+            .ok()
+            .and_then(|text| serde_json::from_slice::<Table>(&text).ok());
+        if kept.is_none_or(|kept| judge(&kept, from) != Whereabouts::Here) {
+            return Ok(());
+        }
+    }
     if let Some(owners) = owner.parent() {
         crate::state::private::make_dir(owners)
             .with_context(|| format!("create {}", owners.display()))?;

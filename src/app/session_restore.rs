@@ -165,12 +165,16 @@ impl App {
     /// tokens become this table's, then it is restored as it was, in its own
     /// file, its conversations resumed.
     pub(super) fn take_over_session(&mut self, mut manifest: Manifest) -> Vec<Effect> {
-        manifest.process_table = crate::proc_group::table::here();
+        let from = std::mem::replace(
+            &mut manifest.process_table,
+            crate::proc_group::table::here(),
+        );
         manifest.pid = None;
         manifest.process_started = None;
         manifest.process_exact = crate::state::sessions::ProcessExact::default();
         if let Some(place) = self.runtime.jar_place.clone() {
-            // Its own jar's token by every address that goes by its name.
+            // Its own jar's token by every address that goes by its name;
+            // `take_over_token` leaves those another table keeps.
             let session = if manifest.name.is_empty() {
                 Vec::new()
             } else {
@@ -185,7 +189,7 @@ impl App {
                 .chain(manifest.tasks.iter().map(|t| t.jar_socket.clone()))
                 .chain(session);
             for socket in sockets {
-                if let Err(e) = crate::pane::jar::take_over_token(&place, &socket) {
+                if let Err(e) = crate::pane::jar::take_over_token(&place, &socket, &from) {
                     self.state
                         .flash_error(format!("{} wasn't taken over: {e:#}", manifest.name));
                     return Vec::new();
