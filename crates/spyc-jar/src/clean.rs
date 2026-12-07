@@ -3,7 +3,7 @@
 //! Such text is a process's command line, a tab's label or command, a
 //! program's name, a refusal that came off a socket. Every question, flash,
 //! stand-in line and terminal message built from such a name goes through
-//! [`shown`]. It lives here because spyc depends on this crate and never the
+//! [`shown`], or [`shown_path`] for a path, which keeps its end. It lives here because spyc depends on this crate and never the
 //! reverse, so both use the one cleaner.
 
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
@@ -24,22 +24,7 @@ pub const NAME_AT_MOST: usize = 60;
 /// start; the count fits inside `at_most`, given room for it (some 25
 /// characters). Shown again, it is unchanged.
 pub fn shown(text: &str, at_most: usize) -> String {
-    let mut out = String::new();
-    let mut in_space = false;
-    for c in text.trim().chars() {
-        if c.is_control() || unseen(c) {
-            out.extend(c.escape_default());
-            in_space = false;
-        } else if c.is_whitespace() {
-            if !in_space {
-                out.push(' ');
-            }
-            in_space = true;
-        } else {
-            out.push(c);
-            in_space = false;
-        }
-    }
+    let out = escaped(text);
     if out.width() <= at_most {
         return out;
     }
@@ -64,6 +49,65 @@ pub fn shown(text: &str, at_most: usize) -> String {
     format!("{kept}{}", cut_mark(total - kept.chars().count()))
 }
 
+/// A path as it may be shown, in at most `at_most` columns: escaped as
+/// [`shown`] escapes, but cut at its front, so its end survives, the last
+/// components that tell it from its neighbours:
+/// `(+40 more chars) …/project/src/main.rs`. The cut falls where a
+/// component starts when a whole one fits; a last component wider than the
+/// room keeps its end. Shown again, it is unchanged.
+pub fn shown_path(path: &str, at_most: usize) -> String {
+    let out = escaped(path);
+    if out.width() <= at_most {
+        return out;
+    }
+    let total = out.chars().count();
+    let room = at_most.saturating_sub(front_mark(total).width());
+    let mut kept: Vec<char> = Vec::new();
+    let mut columns = 0;
+    for c in out.chars().rev() {
+        columns += c.width().unwrap_or(0);
+        if columns > room {
+            break;
+        }
+        kept.push(c);
+    }
+    kept.reverse();
+    let mut kept: String = kept.into_iter().collect();
+    while kept.width() > room {
+        kept.remove(0);
+    }
+    if let Some(slash) = kept.find('/')
+        && slash > 0
+        && slash + 1 < kept.len()
+    {
+        kept.drain(..slash);
+    }
+    let kept = kept.trim_start();
+    format!("{}{kept}", front_mark(total - kept.chars().count()))
+}
+
+/// `text` with each control and [`unseen`] character escaped and each run of
+/// other whitespace one space, trimmed.
+fn escaped(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_space = false;
+    for c in text.trim().chars() {
+        if c.is_control() || unseen(c) {
+            out.extend(c.escape_default());
+            in_space = false;
+        } else if c.is_whitespace() {
+            if !in_space {
+                out.push(' ');
+            }
+            in_space = true;
+        } else {
+            out.push(c);
+            in_space = false;
+        }
+    }
+    out
+}
+
 /// A name as a question, a flash or a stand-in line shows it: [`shown`] at
 /// [`NAME_AT_MOST`].
 pub fn shown_name(name: &str) -> String {
@@ -73,6 +117,11 @@ pub fn shown_name(name: &str) -> String {
 /// What a cut of `hidden` characters says.
 fn cut_mark(hidden: usize) -> String {
     format!("… (+{hidden} more chars)")
+}
+
+/// What a cut of a path's first `hidden` characters says.
+fn front_mark(hidden: usize) -> String {
+    format!("(+{hidden} more chars) …")
 }
 
 /// A format character (Unicode's general category Cf, as of Unicode 16.0).
@@ -115,7 +164,7 @@ pub const fn unseen(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{NAME_AT_MOST, shown, shown_name, unseen};
+    use super::{NAME_AT_MOST, shown, shown_name, shown_path, unseen};
 
     /// One of each range `unseen` holds, its first and its last.
     const FORMAT: &[char] = &[
@@ -208,6 +257,44 @@ mod tests {
     }
 
     #[test]
+    fn a_long_path_is_cut_at_its_front_where_a_component_starts() {
+        use unicode_width::UnicodeWidthStr as _;
+        let path = format!("/home/someone/{}src/main.rs", "deep/".repeat(30));
+        let out = shown_path(&path, 40);
+        assert!(out.width() <= 40, "{out}");
+        let (mark, tail) = out.split_once(" …").expect("a cut is marked");
+        assert!(
+            tail.starts_with('/') && tail.ends_with("/src/main.rs"),
+            "{out}"
+        );
+        let hidden = path.chars().count() - tail.chars().count();
+        assert_eq!(mark, format!("(+{hidden} more chars)"), "{out}");
+        assert!(
+            path.ends_with(tail),
+            "what is kept is the path's end: {out}"
+        );
+    }
+
+    #[test]
+    fn a_last_component_wider_than_the_room_keeps_its_end() {
+        use unicode_width::UnicodeWidthStr as _;
+        let out = shown_path(&format!("/a/{}Z", "b".repeat(100)), 40);
+        assert!(out.width() <= 40, "{out}");
+        assert!(out.ends_with("bbbZ") && !out.contains('/'), "{out}");
+    }
+
+    #[test]
+    fn a_path_that_fits_is_only_escaped() {
+        assert_eq!(shown_path("/tmp/a\u{202e}b", 60), "/tmp/a\\u{202e}b");
+        let wide = format!("/{}", "中".repeat(40));
+        let out = shown_path(&wide, 60);
+        assert!(
+            out.ends_with("中中中") && unicode_width::UnicodeWidthStr::width(out.as_str()) <= 60,
+            "{out}"
+        );
+    }
+
+    #[test]
     fn shown_again_it_is_unchanged() {
         for raw in [
             "a\u{202e}b\nc",
@@ -222,6 +309,12 @@ mod tests {
                 assert!(
                     unicode_width::UnicodeWidthStr::width(once.as_str()) <= at_most,
                     "{once:?}"
+                );
+                let path = shown_path(raw, at_most);
+                assert_eq!(shown_path(&path, at_most), path, "{raw:?} at {at_most}");
+                assert!(
+                    unicode_width::UnicodeWidthStr::width(path.as_str()) <= at_most,
+                    "{path:?}"
                 );
             }
         }
