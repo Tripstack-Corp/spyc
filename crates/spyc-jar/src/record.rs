@@ -214,6 +214,49 @@ pub(crate) fn forget(socket: &Path) {
 mod tests {
     use super::*;
 
+    /// A directory of its own for one test's records, removed after.
+    fn records_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("spyc-jar-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        dir
+    }
+
+    /// #1792, the refuter's round on c86eef869: a failure noted with no
+    /// text is still a line of its own, marked a failure, so the record says
+    /// the jar failed.
+    #[test]
+    fn a_failure_with_no_text_is_one_marked_line() {
+        let dir = records_dir("record-empty");
+        let socket = dir.join("j.sock");
+        note(&socket, Kind::Failure, "");
+        let text = std::fs::read_to_string(path(&socket)).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(text.lines().count(), 1, "{text:?}");
+        assert_eq!(said(&text), Said::Failed(""), "{text:?}");
+    }
+
+    /// #1792, the refuter's probe: a line a writer cut short (a jar killed
+    /// mid-write, a full disk) doesn't swallow the next one: a failure noted
+    /// after it reads as one.
+    #[test]
+    fn a_line_after_a_torn_one_reads_as_its_own() {
+        let dir = records_dir("record-torn");
+        let socket = dir.join("j.sock");
+        std::fs::write(
+            path(&socket),
+            "1 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, exi",
+        )
+        .expect("a torn record");
+        note(&socket, Kind::Failure, "thread jar-input panicked");
+        let text = std::fs::read_to_string(path(&socket)).expect("the log");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            said(&text),
+            Said::Failed("thread jar-input panicked"),
+            "{text:?}"
+        );
+    }
+
     /// A log fed far past its cap stays within it, its newest lines kept
     /// and its oldest gone, every line whole.
     #[test]
