@@ -28,26 +28,54 @@ fn a_query_during_an_owners_release_sees_it_whole_or_gone() {
     );
 }
 
-/// Issue #1425, as its refuter found it: what an owner that has gone sent
-/// and the program never took goes with it, the chunk the input's writer had
-/// already taken included. The writer is held with that chunk
-/// (`input-chunk`) while the owner goes; let on once the jar has seen it go,
-/// it writes nothing of it, and a later owner's line is all the program gets.
+/// Issue #1425, as its refuter found it, and the owner's ruling of
+/// 2026-12-06: what an owner that has gone sent and the program isn't taking
+/// goes with it, the chunk the input's writer had already taken included.
+/// The program reads nothing until the test says so, and the owner's input
+/// fills its terminal before the bytes that matter. The writer is held with
+/// the first chunk (`input-chunk`) while the owner goes; let on once the jar
+/// has seen it go, it writes nothing more of it, and the program, reading at
+/// last, gets what its terminal took and a later owner's line, never the
+/// owner's last bytes. The filler's words are numbered, so what the program
+/// reads must be an in-order start of it, then the later owner's line: a
+/// chunk of it written again shows.
 #[test]
 fn a_gone_owners_input_never_reaches_the_program() {
     let out = tempfile::NamedTempFile::new().expect("a file for the program's input");
+    let files = socket_dir();
+    let go = files.path().join("go");
+    let made = Command::new("mkfifo")
+        .arg(&go)
+        .fork_status()
+        .expect("mkfifo");
+    assert!(made.success(), "mkfifo go");
+    // Read and written here, so the program's open of it never waits.
+    let mut gate = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&go)
+        .expect("the program's gate");
     let pause = Pause::new(&["input-chunk"]);
     let mut jar = Jar::start_env(
         &pause.env(),
         &[],
         &sh(&format!(
-            "stty raw -echo; echo READY; exec cat > {}",
+            "stty raw -echo; echo READY; read l < '{}'; exec cat > {}",
+            go.display(),
             out.path().display()
         )),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     read_until(&mut owner, true, |s| s.contains("READY"));
+    let filler: Vec<u8> = (0..1u32 << 17)
+        .flat_map(|i| format!("F{i:07}").into_bytes())
+        .collect();
+    owner
+        .send(&Msg::Input {
+            bytes: filler.clone(),
+        })
+        .expect("input that fills the program's terminal");
     owner
         .send(&Msg::Input {
             bytes: b"GONE".repeat(1024),
@@ -64,15 +92,81 @@ fn a_gone_owners_input_never_reaches_the_program() {
         bytes: b"NEXT\n".to_vec(),
     })
     .expect("input");
+    gate.write_all(b"go\n").expect("let the program read");
+    // An in-order start of the filler, then the next owner's line: none of
+    // the owner's last bytes, and nothing twice. Named as soon as it is read.
+    let in_order = |got: &[u8]| {
+        (0..=5).any(|j| got.ends_with(&b"NEXT\n"[..j]) && filler.starts_with(&got[..got.len() - j]))
+    };
     eventually("the next owner's line", || {
-        std::fs::read(out.path()).is_ok_and(|b| b.windows(4).any(|w| w == b"NEXT"))
+        let got = std::fs::read(out.path()).unwrap_or_default();
+        assert!(
+            in_order(&got),
+            "the program got more than an in-order start of its gone owner's input: {} bytes read",
+            got.len()
+        );
+        got.ends_with(b"NEXT\n")
     });
-    let got = std::fs::read(out.path()).expect("the program's input");
-    assert!(
-        !got.windows(4).any(|w| w == b"GONE"),
-        "the program received input its gone owner sent ({} bytes in all)",
-        got.len()
+}
+
+/// Issue #1425's held chunk under the owner's ruling of 2026-12-06: the
+/// input's writer is held with the first chunk of an owner's input
+/// (`input-chunk`), all of it GONE, while the owner goes. The program
+/// reads, so the release hands it what it takes at once of that input, the
+/// held chunk's bytes included, and the test waits for the release to have
+/// run (`owner-closed`). Let on, the writer writes nothing of its chunk: the
+/// program gets the gone owner's input once, in order, then a later owner's
+/// line.
+#[test]
+fn the_input_writer_never_writes_a_chunk_it_held_for_a_gone_owner() {
+    let out = tempfile::NamedTempFile::new().expect("a file for the program's input");
+    let pause = Pause::new(&["input-chunk", "owner-closed"]);
+    let mut jar = Jar::start_env(
+        &pause.env(),
+        &[],
+        &sh(&format!(
+            "stty raw -echo; echo READY; exec cat > {}",
+            out.path().display()
+        )),
     );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("READY"));
+    // One chunk, its words numbered, so the chunk written again can't pass
+    // for the rest of it.
+    let sent: Vec<u8> = (0..512)
+        .flat_map(|i| format!("GONE{i:04}").into_bytes())
+        .collect();
+    owner
+        .send(&Msg::Input {
+            bytes: sent.clone(),
+        })
+        .expect("input");
+    let held = pause.reached("input-chunk");
+    drop(owner);
+    let released = pause.reached("owner-closed");
+    drop(held);
+    drop(released);
+    let next = jar.connect(Role::Owner);
+    next.send(&Msg::Input {
+        bytes: b"NEXT\n".to_vec(),
+    })
+    .expect("input");
+    // Some of the gone owner's input from its start, then the next owner's
+    // line: anything else is named as soon as it is read.
+    let in_order = |got: &[u8]| {
+        (0..=5).any(|j| got.ends_with(&b"NEXT\n"[..j]) && sent.starts_with(&got[..got.len() - j]))
+    };
+    eventually("the next owner's line", || {
+        let got = std::fs::read(out.path()).unwrap_or_default();
+        assert!(
+            in_order(&got),
+            "the input's writer wrote the chunk it held for its gone owner: {} bytes read, {} sent",
+            got.len(),
+            sent.len()
+        );
+        got.ends_with(b"NEXT\n")
+    });
 }
 
 /// Issue #1474, the program's detach: an owner the jar has ended for its

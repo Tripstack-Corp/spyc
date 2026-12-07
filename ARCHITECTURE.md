@@ -1553,7 +1553,10 @@ setting alike: nothing decides what a build does by its version
   connection (`Conn::close`), which drops what waits in it and shuts only
   its writing half, so the owner sees the end. The jar never shuts the
   reading half of a connection holding the lease: on macOS that discards
-  what the owner sent and the jar hasn't read. A connection whose writer has
+  what the owner sent and the jar hasn't read. When the lease goes, the
+  program is handed what it takes at once of the input that owner sent, and
+  what it isn't taking goes with the owner, the chunk the input's writer
+  holds included (`Shared::drop_input`). A connection whose writer has
   stopped queues nothing more (`Conn::queue`). The writer once let the lease
   go and closed the connection itself, on a failed write or a hangup it saw
   after a write that landed, and frames its reader still held (a quitting
