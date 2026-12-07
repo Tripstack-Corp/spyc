@@ -579,6 +579,7 @@ mod prompt_templates;
 mod restart_resume;
 mod second_commander;
 mod send_selection;
+mod sessions_elsewhere;
 mod setenv;
 mod startup_commands;
 mod tab_completion;
