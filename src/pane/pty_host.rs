@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{MasterPty, PtySize};
 use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
@@ -32,6 +32,7 @@ use super::PaneWake;
 mod inherit_tests;
 mod input_writer;
 mod jarred;
+mod native;
 #[cfg(test)]
 mod stray_tests;
 use input_writer::InputWriter;
@@ -478,7 +479,7 @@ impl PtyHost {
     /// no-op SIGINT handler means only `kill -9` recovers). So bound it:
     /// poll briefly for the common just-exited race, then SIGKILL the
     /// process group and reap — mirroring [`Self::shutdown`]'s escalation.
-    /// The kill targets the pgid portable_pty `setsid`'d at spawn, so it
+    /// The kill targets the pgid `native::spawn` `setsid`'d at spawn, so it
     /// reaches an `exec`'d server (same PID) too.
     pub fn reap_exit(&mut self) -> ExitOutcome {
         if let Some(status) = self.exit_status.take() {
@@ -667,7 +668,7 @@ impl PtyHost {
     /// to `grace` for voluntary exit, then SIGKILL the group and
     /// reap. Mirrors `Pane::shutdown` from before the refactor —
     /// the negative-pid signal reaches grandchildren too
-    /// (portable_pty calls `setsid`, so child PID == process-group
+    /// (`native::spawn` calls `setsid`, so child PID == process-group
     /// leader on Unix).
     pub fn shutdown(&mut self, grace: std::time::Duration) {
         self.shutdown_reporting(grace, || {});
@@ -755,7 +756,7 @@ impl Drop for PtyHost {
 }
 
 /// `kill(-pid, sig)` — send a signal to the process group leadered by
-/// `pid`. portable-pty calls `setsid` on spawn, so child PID == group
+/// `pid`. `native::spawn` calls `setsid` on spawn, so child PID == group
 /// leader; sending to `-pid` reaches grandchildren too. Errors are
 /// swallowed (matches the old `libc::kill` call which dropped the
 /// return value); failure modes are "already-gone" and we don't care.
@@ -853,34 +854,29 @@ fn spawn_native(
     argv: &[String],
     env: &[(String, String)],
 ) -> anyhow::Result<Spawned> {
-    let pair = native_pty_system().openpty(PtySize {
+    let (master, slave) = native::open(PtySize {
         rows: spec.rows,
         cols: spec.cols,
         pixel_width: 0,
         pixel_height: 0,
     })?;
-    let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
-    cmd.cwd(spec.cwd);
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
     // Start the writer before spawning the child, so a failed worker spawn
     // cannot strand a running child. No child input exists at this point.
-    let reader = pair.master.try_clone_reader()?;
-    let input = InputWriter::new(pair.master.take_writer()?)?;
+    let reader = master.try_clone_reader()?;
+    let input = InputWriter::new(master.take_writer()?)?;
     #[cfg(target_os = "macos")]
     settle_libnotify_before_fork();
-    let child = pair.slave.spawn_command(cmd)?;
+    let child = native::spawn(&slave, argv, spec.cwd, env)?;
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
-    drop(pair.slave);
-    Ok((pair.master, reader, input, child))
+    drop(slave);
+    Ok((Box::new(master), reader, input, Box::new(child)))
 }
 
 /// Finish libnotify's one-time setup in this thread before
 /// [`spawn_native`] forks (#1610).
 ///
-/// portable_pty forks, since its `pre_exec` needs a fork. In the child,
+/// `native::spawn` forks, since its `pre_exec` needs a fork. In the child,
 /// macOS's fork handler `_notify_fork_child` takes libnotify's globals
 /// through an `os_once` gate. If the fork lands while another thread is in
 /// that gate's first pass, the child finds the gate held by a thread it

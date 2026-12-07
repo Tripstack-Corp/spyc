@@ -1,0 +1,348 @@
+//! A PTY of spyc's own, both ends close-on-exec from their open, and a
+//! program started on it (#1844).
+//!
+//! portable-pty's `openpty` marks the pair close-on-exec only after opening
+//! it, so a process another thread starts in between keeps a copy of the
+//! program's terminal, and spyc sees the program's output end only when that
+//! process ends. rustix opens both ends with `O_CLOEXEC`; macOS's
+//! `posix_openpt` passes the flag to its `open("/dev/ptmx")`. portable-pty
+//! can't start a program on a pair it didn't open, so [`spawn`] does what its
+//! `spawn_command` does: the program leads a session of its own with the PTY
+//! as its controlling terminal, six signals back at their defaults, an empty
+//! signal mask, and no descriptor above 2.
+
+use std::cell::Cell;
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::Context;
+use portable_pty::{MasterPty, PtySize};
+use rustix::fs::{Access, Mode, OFlags};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::{SpecialCodeIndex, Winsize};
+
+/// The signals portable-pty's `spawn_command` puts back at their defaults.
+const DEFAULT_SIGNALS: [i32; 6] = [
+    libc::SIGCHLD,
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGTERM,
+    libc::SIGALRM,
+];
+
+/// A PTY's master, as a host holds it.
+pub(super) struct NativeMaster {
+    fd: OwnedFd,
+    tty_name: PathBuf,
+    took_writer: Cell<bool>,
+}
+
+/// Open a PTY of `size`: its master, and its slave for [`spawn`].
+pub(super) fn open(size: PtySize) -> anyhow::Result<(NativeMaster, OwnedFd)> {
+    // SPYC-TRAP(pty-open-cloexec): both ends are close-on-exec from their open;
+    // set after, a process another thread starts between holds the PTY open.
+    let cloexec = OpenptFlags::from_bits_retain(OFlags::CLOEXEC.bits());
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | cloexec).context("open a PTY")?;
+    grantpt(&master).context("grantpt")?;
+    unlockpt(&master).context("unlockpt")?;
+    let name = ptsname(&master, Vec::new()).context("ptsname")?;
+    let slave = rustix::fs::open(
+        name.as_c_str(),
+        OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .with_context(|| format!("open {}", name.to_string_lossy()))?;
+    rustix::termios::tcsetwinsize(&master, winsize(size)).context("size the PTY")?;
+    let tty_name = PathBuf::from(OsStr::from_bytes(name.as_bytes()));
+    Ok((
+        NativeMaster {
+            fd: master,
+            tty_name,
+            took_writer: Cell::new(false),
+        },
+        slave,
+    ))
+}
+
+const fn winsize(size: PtySize) -> Winsize {
+    Winsize {
+        ws_row: size.rows,
+        ws_col: size.cols,
+        ws_xpixel: size.pixel_width,
+        ws_ypixel: size.pixel_height,
+    }
+}
+
+/// Start `argv` on the PTY whose slave is `slave`, in `cwd` (home when it
+/// isn't a directory), with spyc's environment and `env` over it.
+pub(super) fn spawn(
+    slave: &OwnedFd,
+    argv: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+) -> anyhow::Result<std::process::Child> {
+    let program = argv.first().context("no program to start")?;
+    let mut vars: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    vars.extend(env.iter().map(|(k, v)| (k.into(), v.into())));
+    if !vars.iter().any(|(k, _)| k == "SHELL") {
+        let shell = portable_pty::CommandBuilder::new_default_prog().get_shell();
+        vars.push(("SHELL".into(), shell.into()));
+    }
+    let dir = if cwd.is_dir() {
+        cwd.to_path_buf()
+    } else {
+        std::env::home_dir().context("no home directory to start in")?
+    };
+    let path = vars.iter().rev().find(|(k, _)| k == "PATH").map(|(_, v)| v);
+    let mut cmd = Command::new(resolve(program.as_ref(), &dir, path)?);
+    cmd.arg0(program).args(&argv[1..]);
+    cmd.current_dir(&dir).env_clear().envs(vars);
+    cmd.stdin(Stdio::from(slave.try_clone()?))
+        .stdout(Stdio::from(slave.try_clone()?))
+        .stderr(Stdio::from(slave.try_clone()?));
+    let open_max = open_max();
+    // SAFETY: the closure runs in the forked child before `exec`, where only
+    // async-signal-safe calls may run. It calls `signal`, `sigemptyset`,
+    // `sigprocmask`, `setsid` and `close`, each on POSIX's list of
+    // async-signal-safe functions; `ioctl(TIOCSCTTY)` and, on Linux,
+    // `syscall(SYS_close_range)`, each a bare system call; and
+    // `io::Error::last_os_error`, which reads `errno` and allocates nothing.
+    // It takes no lock and touches only its own copy of `open_max` and a
+    // `sigset_t` on its stack, zeroed and then set by `sigemptyset`. fd 0 is
+    // the PTY's slave: std puts it there before the closure runs.
+    unsafe {
+        cmd.pre_exec(move || {
+            for signal in DEFAULT_SIGNALS {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+            let mut empty: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&raw mut empty);
+            libc::sigprocmask(libc::SIG_SETMASK, &raw const empty, std::ptr::null_mut());
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::ioctl(0, libc::TIOCSCTTY as _, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            #[cfg(target_os = "linux")]
+            let swept = libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX, 0) == 0;
+            #[cfg(not(target_os = "linux"))]
+            let swept = false;
+            if !swept {
+                for fd in 3..open_max {
+                    libc::close(fd);
+                }
+            }
+            Ok(())
+        });
+    }
+    cmd.spawn()
+        .with_context(|| format!("start {program} on a PTY"))
+}
+
+/// One past the highest descriptor this process may hold: the bound of the
+/// child's sweep where `close_range` isn't there.
+fn open_max() -> i32 {
+    rustix::process::getrlimit(rustix::process::Resource::Nofile)
+        .current
+        .and_then(|n| i32::try_from(n).ok())
+        .unwrap_or(i32::MAX)
+        .min(1 << 20)
+}
+
+/// `program` as portable-pty's `search_path` finds it: a name with a `/`
+/// as given (from `dir` when relative), a bare name along `path`, each
+/// entry from `dir`. Found here, a program that can't run fails the start
+/// with the reason, instead of a child that can't say why it ended.
+fn resolve(program: &Path, dir: &Path, path: Option<&OsString>) -> anyhow::Result<PathBuf> {
+    if program.components().count() > 1 || program.is_absolute() {
+        let found = dir.join(program);
+        return match unrunnable(&found) {
+            None => Ok(found),
+            Some(why) => anyhow::bail!("can't run {}: it {why}", found.display()),
+        };
+    }
+    let path = path.context("no PATH to find the program on")?;
+    let mut passed = Vec::new();
+    for candidate in std::env::split_paths(path).map(|entry| dir.join(entry).join(program)) {
+        match unrunnable(&candidate) {
+            None => return Ok(candidate),
+            Some(MISSING) => {}
+            Some(why) => passed.push(format!("{} {why}", candidate.display())),
+        }
+    }
+    if passed.is_empty() {
+        anyhow::bail!("{} isn't on PATH", program.display());
+    }
+    anyhow::bail!(
+        "no {} on PATH can run: {}",
+        program.display(),
+        passed.join("; ")
+    )
+}
+
+/// Why [`unrunnable`] finds nothing at a path.
+const MISSING: &str = "doesn't exist";
+
+/// Why `path` can't be run, or `None` when it can.
+fn unrunnable(path: &Path) -> Option<&'static str> {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(MISSING),
+        Err(_) => Some("can't be read"),
+        Ok(meta) if meta.is_dir() => Some("is a directory"),
+        Ok(_) if rustix::fs::access(path, Access::EXEC_OK).is_err() => Some("isn't executable"),
+        Ok(_) => None,
+    }
+}
+
+impl MasterPty for NativeMaster {
+    fn resize(&self, size: PtySize) -> anyhow::Result<()> {
+        rustix::termios::tcsetwinsize(&self.fd, winsize(size)).context("resize the PTY")
+    }
+
+    fn get_size(&self) -> anyhow::Result<PtySize> {
+        let size = rustix::termios::tcgetwinsize(&self.fd).context("read the PTY's size")?;
+        Ok(PtySize {
+            rows: size.ws_row,
+            cols: size.ws_col,
+            pixel_width: size.ws_xpixel,
+            pixel_height: size.ws_ypixel,
+        })
+    }
+
+    fn try_clone_reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
+        Ok(Box::new(Reader(File::from(self.fd.try_clone()?))))
+    }
+
+    fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
+        anyhow::ensure!(
+            !self.took_writer.replace(true),
+            "the PTY's writer was taken"
+        );
+        Ok(Box::new(Writer(File::from(self.fd.try_clone()?))))
+    }
+
+    fn process_group_leader(&self) -> Option<libc::pid_t> {
+        rustix::termios::tcgetpgrp(&self.fd)
+            .ok()
+            .map(|pid| pid.as_raw_nonzero().get())
+    }
+
+    fn as_raw_fd(&self) -> Option<std::os::fd::RawFd> {
+        Some(self.fd.as_raw_fd())
+    }
+
+    fn tty_name(&self) -> Option<PathBuf> {
+        Some(self.tty_name.clone())
+    }
+}
+
+/// The master's output. `EIO` is how a PTY says its slave is closed: the end.
+struct Reader(File);
+
+impl Read for Reader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.read(buf) {
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => Ok(0),
+            read => read,
+        }
+    }
+}
+
+/// The master's input. Dropped, it sends a newline and the terminal's
+/// end-of-file character, as portable-pty's writer does.
+struct Writer(File);
+
+impl Write for Writer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        if let Ok(termios) = rustix::termios::tcgetattr(&self.0) {
+            let eof = termios.special_codes[SpecialCodeIndex::VEOF];
+            if eof != 0 {
+                let _ = self.0.write_all(&[b'\n', eof]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use rustix::io::{FdFlags, fcntl_getfd};
+
+    use super::*;
+
+    /// #1844: both ends of the PTY are close-on-exec, read back from the
+    /// descriptors `open` returns.
+    #[test]
+    fn both_ends_of_a_pty_are_close_on_exec() {
+        let (master, slave) = open(PtySize::default()).expect("open a PTY");
+        for (end, fd) in [("master", &master.fd), ("slave", &slave)] {
+            let flags = fcntl_getfd(fd).expect("read the descriptor's flags");
+            assert!(
+                flags.contains(FdFlags::CLOEXEC),
+                "the {end} isn't close-on-exec"
+            );
+        }
+    }
+
+    /// A directory holding `dir/`, a file `plain` that can't run, and a
+    /// script `run` that can.
+    fn programs() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("a directory of programs");
+        std::fs::create_dir(dir.path().join("dir")).expect("a directory");
+        for (name, mode) in [("plain", 0o644), ("run", 0o755)] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "#!/bin/sh\n").expect("write a program");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
+                .expect("set its mode");
+        }
+        dir
+    }
+
+    fn failure(program: &str, dir: &Path, path: &str) -> String {
+        let err = resolve(program.as_ref(), dir, Some(&path.into())).expect_err("no program");
+        format!("{err:#}")
+    }
+
+    /// A start that can't find its program says why, as portable-pty's did.
+    #[test]
+    fn a_program_that_cannot_run_says_why() {
+        let tmp = programs();
+        let dir = tmp.path();
+        assert!(failure("./dir", dir, "").contains("is a directory"));
+        assert!(failure("./plain", dir, "").contains("isn't executable"));
+        assert!(failure("./gone", dir, "").contains("doesn't exist"));
+        let on_path = failure("plain", Path::new("/"), &dir.display().to_string());
+        assert!(on_path.contains("plain isn't executable"), "{on_path}");
+        let path = dir.as_os_str().to_os_string();
+        let found = resolve("run".as_ref(), Path::new("/"), Some(&path)).expect("run is on PATH");
+        assert_eq!(found, dir.join("run"));
+    }
+
+    /// A program not on PATH is named, and the entries it isn't in aren't.
+    #[test]
+    fn a_program_missing_from_path_names_no_entry() {
+        let tmp = programs();
+        let path = format!("/no/such/entry:{}", tmp.path().display());
+        let err = failure("gone", Path::new("/"), &path);
+        assert_eq!(err, "gone isn't on PATH");
+    }
+}

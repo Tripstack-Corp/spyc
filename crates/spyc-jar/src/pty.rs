@@ -85,8 +85,8 @@ pub(crate) fn start(cfg: &Config, slave: File) -> anyhow::Result<u32> {
 // spyc, ignores SIGTTOU, and may ignore SIGHUP or block signals. Linux can't
 // reset what signal-hook refuses (SIGILL, SIGFPE, SIGSEGV) or the C
 // library's own signals (32 and 33 under glibc, 32 to 34 under musl);
-// SIGKILL and SIGSTOP can't be ignored. Without a jar, portable-pty resets
-// SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGCHLD and SIGALRM and empties the mask,
+// SIGKILL and SIGSTOP can't be ignored. Without a jar, spyc's own PTY start
+// resets SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGCHLD and SIGALRM and empties the mask,
 // so a jarless program inherits spyc's ignored SIGTTOU, and any other signal
 // spyc inherited ignored.
 #[cfg(target_os = "macos")]

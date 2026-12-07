@@ -55,7 +55,7 @@ impl InputWriter {
     ) -> io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<Batch>(MAX_BATCHES);
         // Only this worker owns the OS writer, including its destructor, which
-        // portable-pty may implement by writing EOF. Dropping a host never joins
+        // may write EOF, as the native PTY's does. Dropping a host never joins
         // a worker waiting for a non-reading child. Descendants in other process
         // groups can retain the slave after host teardown; see the architecture.
         std::thread::Builder::new()

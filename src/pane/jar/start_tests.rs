@@ -409,11 +409,10 @@ mod checks {
                  stdin): filed as #1323",
             ),
             (
-                "src/pane/pty_host.rs",
+                "src/pane/pty_host/native.rs",
                 1,
-                "the pane's PTY: portable-pty opens it and marks it close-on-exec after, \
-                 the same race, so a child another thread spawns then can keep the \
-                 program's terminal open after it ends: filed as #1334",
+                "the PTY spyc opens for a program of its own: both ends close-on-exec \
+                 from their open (#1844), so no process another thread starts can hold it",
             ),
             (
                 "src/agent/tail/native.rs",

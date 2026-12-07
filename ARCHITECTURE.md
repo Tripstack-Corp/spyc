@@ -641,6 +641,21 @@ an actor buys nothing measurable and costs a message protocol and a copy — and
 it would not even remove the `unsafe`, because the main thread still calls
 `begin_update` on the terminal, so the handle still crosses threads either way.
 
+<!-- SPYC-TRAP: pty-open-cloexec -->
+A PTY spyc opens for a program of its own (an overlay, or a tab or capture
+without a jar) is close-on-exec from its open: `pty_host::native::open` opens
+the master with `O_CLOEXEC` (macOS's `posix_openpt` passes it to its
+`open("/dev/ptmx")`) and the slave by name with `O_CLOEXEC`. spyc starts
+processes from many threads; a PTY marked close-on-exec only after it was
+opened, as portable-pty's `openpty` does, can be inherited by a process
+another thread starts in between, which then holds the slave open, so the
+program's output doesn't end until that process does (#1844). portable-pty
+can't start a program on a pair it didn't open, so `native::spawn` does what
+its `spawn_command` did, in one `unsafe` `pre_exec` of async-signal-safe
+calls: a session of its own with the PTY as its controlling terminal, six
+signals back at their defaults, an empty mask, and no descriptor above 2.
+`pty_host::stray_tests` starts PTYs beside a thread starting processes.
+
 <!-- SPYC-TRAP: pane-shell-rc-double-source -->
 An interactive pane spawns as `$SHELL -i -c 'exec <command>'`
 (`shell::pane_invocation`): `-i` so the wrapper loads the user's rc-file PATH
@@ -1537,11 +1552,7 @@ setting alike: nothing decides what a build does by its version
   it nothing else of spyc's; on Linux, with std's `Command`, its sockets
   close-on-exec from the first. Known gaps: an upgrade's first validation
   runs its validator while the acceptor runs, and the validator, gone once
-  it answers, can hold a connection taken in that moment until then. And on
-  Linux portable-pty's `openpty` marks a PTY close-on-exec only after
-  making it (`pty_host::spawn_native`), so a jar spyc starts in that
-  moment can inherit a jarless tab's PTY; it goes with the jarless path
-  (#1612).
+  it answers, can hold a connection taken in that moment until then.
   `a_program_never_starts_while_its_jar_takes_a_connection` holds it.
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->
 - **A jar's wake takes its waiters' lock** (review finding B9). Each of a
@@ -1572,7 +1583,7 @@ setting alike: nothing decides what a build does by its version
   which a fault still meets at their defaults) and the C library's own
   signals (32 and 33 under glibc, 32 to 34 under musl); `SIGKILL` and
   `SIGSTOP` can't be ignored. A tab without a jar keeps a gap (#1612
-  removes it): portable-pty resets `SIGHUP`, `SIGINT`, `SIGQUIT`,
+  removes it): spyc's own PTY start resets `SIGHUP`, `SIGINT`, `SIGQUIT`,
   `SIGTERM`, `SIGCHLD` and `SIGALRM` and empties the mask, so `nohup`
   isn't its case, but every jarless program runs with `SIGTTOU` ignored,
   which spyc ignores itself, as in 2.4.0, and with any other signal spyc
@@ -1753,7 +1764,7 @@ the tty. Before, anything writing stderr drew straight over the frame: a
 library's warning, a helper spawned with an inherited stderr, and macOS's
 libmalloc, which prints `MallocStackLogging: can't turn off malloc stack
 logging because it was not enabled.` from inside `fork()` in a pane's child,
-before portable-pty's `pre_exec` has pointed the child's stdio at its pty. No
+before the `pre_exec` of spyc's own PTY start has pointed the child's stdio at its pty. No
 spyc code runs early enough in the child to catch that one; the parent's fd 2,
 which the child inherits, is the only place it can be caught.
 
