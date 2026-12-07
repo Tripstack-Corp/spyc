@@ -2223,6 +2223,17 @@ fn upgrade(jar: &Jar, client: &mut Client) -> Result<String, String> {
 /// A lookup's `hello` as raw bytes, the frozen fixture: no token.
 const LOOKUP_HELLO: [u8; 11] = [0, 0, 0, 7, 1, 0x80, 0, 1, 3, 0, 0];
 
+/// Write `bytes` to `s` a byte at a time, `pace` before each, while it
+/// takes them.
+fn trickled(s: &UnixStream, bytes: &[u8], pace: Duration) {
+    for b in bytes {
+        std::thread::sleep(pace);
+        if (&*s).write_all(&[*b]).is_err() {
+            return;
+        }
+    }
+}
+
 /// A connection that has said `hello` as a lookup and been welcomed, and
 /// that the test drives byte by byte from here.
 fn raw_lookup(socket: &std::path::Path) -> UnixStream {
