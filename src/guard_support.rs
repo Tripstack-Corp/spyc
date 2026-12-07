@@ -91,7 +91,7 @@ pub fn production_half(src: &str) -> String {
 /// `src` with the contents of every comment, string, raw string and char
 /// literal blanked, each char a space and each line where it was: what is
 /// left is code, line for line.
-fn code_only(src: &str) -> String {
+pub fn code_only(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();
     let mut out = chars.clone();
     let ident = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
@@ -178,6 +178,242 @@ fn code_only(src: &str) -> String {
         blank(&mut out, start, i);
     }
     out.into_iter().collect()
+}
+
+/// Whether a line's `#[cfg(…)]` (or a file's `#![cfg(…)]`) compiles its item
+/// only under test: `test`, or an `all(…)` with `test` among its terms. An
+/// `any(…)` with `test` in it compiles outside tests too, so it isn't one.
+pub fn cfg_is_test(line: &str) -> bool {
+    let Some(at) = ["#[cfg(", "#![cfg("]
+        .iter()
+        .find_map(|open| line.find(open).map(|at| at + open.len()))
+    else {
+        return false;
+    };
+    let inner = &line[at..];
+    let inner = &inner[..inner.rfind(")]").unwrap_or(inner.len())];
+    let inner = inner.trim();
+    if inner == "test" {
+        return true;
+    }
+    inner
+        .strip_prefix("all(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .is_some_and(|terms| top_level_terms(terms).any(|t| t.trim() == "test"))
+}
+
+/// `text` split at its commas outside any brackets.
+fn top_level_terms(text: &str) -> impl Iterator<Item = &str> {
+    let mut depth = 0i32;
+    let mut from = 0;
+    let mut terms = Vec::new();
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                terms.push(&text[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    terms.push(&text[from..]);
+    terms.into_iter()
+}
+
+/// The lines of each item of `src` compiled only under test ([`cfg_is_test`])
+/// that has a body, and of each `#[test]` function: a `mod`, `fn` or `impl`,
+/// from its attribute to its closing brace. A declaration (`#[cfg(test)] mod name;`) has no body here;
+/// [`test_module_files`] finds its file. Braces are read in [`code_only`]'s
+/// copy, so a brace in a string or comment is text.
+pub fn test_spans(src: &str) -> Vec<std::ops::Range<usize>> {
+    let code = code_only(src);
+    let lines: Vec<&str> = code.split('\n').collect();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i].trim_start();
+        if line.starts_with("#[") && (cfg_is_test(line) || line.starts_with("#[test]")) {
+            let rest = line[line.find(']').map_or(line.len(), |e| e + 1)..].trim();
+            let mut item = i;
+            if rest.is_empty() {
+                item += 1;
+                while lines.get(item).is_some_and(|l| {
+                    let t = l.trim_start();
+                    t.is_empty() || t.starts_with("#[")
+                }) {
+                    item += 1;
+                }
+            }
+            if let Some(end) = item_end(&lines, item) {
+                spans.push(i..end);
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    spans
+}
+
+/// The line after the body of the item starting at `first`, or `None` when
+/// it has no body: a declaration, ending at a `;` before any brace, or a field
+/// or variant, ending at a `,` or its enclosing `}`. A body never closed runs
+/// to the end of the file.
+fn item_end(lines: &[&str], first: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut opened = false;
+    for (k, line) in lines.iter().enumerate().skip(first) {
+        for c in line.chars() {
+            match c {
+                '{' => {
+                    depth += 1;
+                    opened = true;
+                }
+                '}' => depth -= 1,
+                ';' if !opened => return None,
+                _ => {}
+            }
+            if !opened && depth < 0 {
+                return None;
+            }
+        }
+        if opened && depth <= 0 {
+            return Some(k + 1);
+        }
+        if !opened && line.trim_end().ends_with(',') {
+            return None;
+        }
+    }
+    Some(lines.len())
+}
+
+/// Every file of `sources` (repo-relative path, contents) that is compiled
+/// only under test because of where it is declared or how it opens: a `mod
+/// name;` under a test cfg ([`cfg_is_test`]), a file opening with
+/// `#![cfg(test)]`, and every module a file found so declares.
+/// `is_test_file` names the files already known to be test code (a guard's
+/// naming convention); their modules are found too. A declaration that
+/// resolves to no file of `sources` panics, since its file would otherwise go
+/// unchecked.
+pub fn test_module_files(
+    sources: &[(String, String)],
+    is_test_file: impl Fn(&str) -> bool,
+) -> std::collections::BTreeSet<String> {
+    let known: std::collections::HashSet<&str> = sources.iter().map(|(p, _)| p.as_str()).collect();
+    let mut found = std::collections::BTreeSet::new();
+    loop {
+        let before = found.len();
+        for (path, src) in sources {
+            if is_test_only_file(src) {
+                found.insert(path.clone());
+            }
+            let whole = is_test_file(path) || found.contains(path);
+            for (name, explicit, gated) in module_declarations(src) {
+                if !(whole || gated) {
+                    continue;
+                }
+                let file =
+                    module_file(path, &name, explicit.as_deref(), &known).unwrap_or_else(|| {
+                        panic!("{path}: `mod {name};` names no file the guard read")
+                    });
+                found.insert(file);
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
+/// Whether `src` opens with an inner `#![cfg(…)]` that makes it test-only.
+fn is_test_only_file(src: &str) -> bool {
+    code_only(src)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take_while(|l| l.starts_with("#!["))
+        .any(cfg_is_test)
+}
+
+/// Each `mod name;` in `src`: its name, its `#[path]` if it has one, and
+/// whether a test cfg gates it.
+fn module_declarations(src: &str) -> Vec<(String, Option<String>, bool)> {
+    let code = code_only(src);
+    let code_lines: Vec<&str> = code.split('\n').collect();
+    let raw_lines: Vec<&str> = src.split('\n').collect();
+    let mut out = Vec::new();
+    let mut attrs: Vec<usize> = Vec::new();
+    for (i, line) in code_lines.iter().enumerate() {
+        let t = line.trim();
+        if t.starts_with("#[") {
+            attrs.push(i);
+            continue;
+        }
+        let decl = t
+            .trim_start_matches("pub ")
+            .trim_start_matches("pub(crate) ")
+            .trim_start_matches("pub(super) ");
+        if let Some(name) = decl.strip_prefix("mod ").and_then(|d| d.strip_suffix(';')) {
+            let gated = attrs.iter().any(|a| cfg_is_test(code_lines[*a]));
+            let explicit = attrs.iter().find_map(|a| {
+                let raw = raw_lines[*a].trim();
+                raw.strip_prefix("#[path = \"")
+                    .and_then(|r| r.strip_suffix("\"]"))
+                    .map(str::to_string)
+            });
+            out.push((name.trim().to_string(), explicit, gated));
+        }
+        if !t.is_empty() {
+            attrs.clear();
+        }
+    }
+    out
+}
+
+/// The file a `mod name;` in `declared_in` loads, among `known`.
+fn module_file(
+    declared_in: &str,
+    name: &str,
+    explicit: Option<&str>,
+    known: &std::collections::HashSet<&str>,
+) -> Option<String> {
+    let file = std::path::Path::new(declared_in);
+    let parent = file.parent().unwrap_or_else(|| std::path::Path::new(""));
+    let stem = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let owns_dir = matches!(stem, "mod" | "lib" | "main") || declared_in == "build.rs";
+    let dir = if owns_dir {
+        parent.to_path_buf()
+    } else {
+        parent.join(stem)
+    };
+    let candidates = explicit.map_or_else(
+        || {
+            vec![
+                dir.join(format!("{name}.rs")),
+                dir.join(name).join("mod.rs"),
+            ]
+        },
+        |p| vec![parent.join(p)],
+    );
+    candidates.into_iter().find_map(|c| {
+        let mut parts: Vec<&str> = Vec::new();
+        for part in c.to_str()?.split('/') {
+            match part {
+                ".." => {
+                    parts.pop();
+                }
+                "." | "" => {}
+                p => parts.push(p),
+            }
+        }
+        let joined = parts.join("/");
+        known.contains(joined.as_str()).then_some(joined)
+    })
 }
 
 /// Every markdown file under `root`, as sorted repo-relative paths with `/`
@@ -303,7 +539,92 @@ fn walk_all(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{production_half, repo_files, tracked_files, tracked_paths};
+    use super::{
+        cfg_is_test, production_half, repo_files, test_module_files, test_spans, tracked_files,
+        tracked_paths,
+    };
+
+    #[test]
+    fn a_test_cfg_is_test_alone_or_all_with_test() {
+        assert!(cfg_is_test("#[cfg(test)]"));
+        assert!(cfg_is_test("    #[cfg(all(test, target_os = \"linux\"))]"));
+        assert!(cfg_is_test("#[cfg(all(unix, test))] mod x;"));
+        assert!(!cfg_is_test("#[cfg(any(test, target_os = \"linux\"))]"));
+        assert!(!cfg_is_test("#[cfg(not(test))]"));
+        assert!(!cfg_is_test("#[cfg(all(not(test), unix))]"));
+        assert!(!cfg_is_test("#[cfg(feature = \"test\")]"));
+    }
+
+    #[test]
+    fn a_test_span_runs_from_its_attribute_to_its_closing_brace() {
+        let src = concat!(
+            "fn production() {}\n",                   // 0
+            "#[cfg(all(test, unix))]\n",              // 1
+            "#[allow(dead_code)]\n",                  // 2
+            "fn helper()\n",                          // 3
+            "where\n",                                // 4
+            "{\n",                                    // 5
+            "    let s = \"}\";\n",                   // 6
+            "}\n",                                    // 7
+            "#[cfg(test)]\n",                         // 8
+            "mod declared;\n",                        // 9
+            "#[cfg(test)] mod tests { fn t() {} }\n", // 10
+            "struct S {\n",                           // 11
+            "    #[cfg(test)]\n",                     // 12
+            "    seen: u32,\n",                       // 13
+            "    #[cfg(test)]\n",                     // 14
+            "    last: u32\n",                        // 15
+            "}\n",                                    // 16
+            "#[test]\n",                              // 17
+            "fn bare() {}\n",                         // 18
+            "fn after() {}\n",                        // 19
+        );
+        assert_eq!(test_spans(src), [1..8, 10..11, 17..19]);
+    }
+
+    #[test]
+    fn a_module_declared_or_opening_under_a_test_cfg_is_a_test_file_with_its_children() {
+        let sources: Vec<(String, String)> = [
+            ("src/lib.rs", "#[cfg(test)]\nmod helper;\nmod prod;\n#[cfg(all(test, unix))]\npub mod unix_only;\n"),
+            ("src/helper.rs", "mod inner;\n"),
+            ("src/helper/inner.rs", ""),
+            ("src/prod.rs", "#[cfg(test)]\n#[path = \"../tests/shared.rs\"]\nmod shared;\n"),
+            ("src/unix_only/mod.rs", ""),
+            ("tests/shared.rs", ""),
+            ("tests/it.rs", "mod support;\n"),
+            ("tests/it/support.rs", ""),
+            ("src/hidden.rs", "//! Test-only.\n#![cfg(test)]\nmod deeper;\n"),
+            ("src/hidden/deeper.rs", ""),
+            ("src/open.rs", "#![allow(dead_code)]\nmod plain;\n"),
+            ("src/open/plain.rs", ""),
+        ]
+        .iter()
+        .map(|(p, s)| ((*p).to_string(), (*s).to_string()))
+        .collect();
+        let found = test_module_files(&sources, |p| p.starts_with("tests/"));
+        assert_eq!(
+            found.into_iter().collect::<Vec<_>>(),
+            [
+                "src/helper.rs",
+                "src/helper/inner.rs",
+                "src/hidden.rs",
+                "src/hidden/deeper.rs",
+                "src/unix_only/mod.rs",
+                "tests/it/support.rs",
+                "tests/shared.rs",
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "names no file")]
+    fn a_test_module_with_no_file_fails_the_guard() {
+        let sources = vec![(
+            "src/lib.rs".to_string(),
+            "#[cfg(test)]\nmod gone;\n".to_string(),
+        )];
+        test_module_files(&sources, |_| false);
+    }
     use crate::git::test_support::run_git;
 
     #[test]

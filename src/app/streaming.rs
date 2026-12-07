@@ -635,8 +635,8 @@ mod drain_tests {
     use super::{CAPTURE_SPILL_MAX, TASK_BUFFER_CAP};
     use crate::app::capture::CaptureSpill;
     use crate::app::{App, TaskStatus};
-
-    const DEADLINE: Duration = Duration::from_secs(20);
+    use crate::pane::pty_host::PtyHost;
+    use crate::patience::Patience;
 
     fn with_app(test: impl FnOnce(&mut App)) {
         let tmp = tempfile::tempdir().unwrap();
@@ -664,6 +664,44 @@ mod drain_tests {
             .collect()
     }
 
+    /// Whether a host's child has exited, as `try_wait` says.
+    fn child_state(host: &mut PtyHost) -> String {
+        match host.child.try_wait() {
+            Ok(Some(status)) => format!("exited {}", status.exit_code()),
+            Ok(None) => "still running".to_string(),
+            Err(e) => format!("unknown (try_wait: {e:#})"),
+        }
+    }
+
+    /// What a wait saw when its hang guard ended it: the live capture's child
+    /// and the bytes it delivered, and each background task's.
+    fn seen(app: &mut App) -> String {
+        let mut parts = Vec::new();
+        match app.runtime.pending_capture.as_mut() {
+            Some(capture) => parts.push(format!(
+                "the capture's child {}; {} bytes arrived ({} in the live buffer); \
+                 its reader finished: {}",
+                child_state(&mut capture.host),
+                capture.full_log.as_ref().map_or_else(
+                    || "no spill, so unknown".to_string(),
+                    |s| s.bytes.to_string()
+                ),
+                capture.buffer.len(),
+                capture.finished
+            )),
+            None => parts.push("no live capture".to_string()),
+        }
+        for task in &mut app.runtime.background_tasks.tasks {
+            parts.push(format!(
+                "task #{}'s child {}; {} bytes in its buffer",
+                task.id,
+                child_state(&mut task.host),
+                task.buffer.len()
+            ));
+        }
+        parts.join("; ")
+    }
+
     /// Run `drain` until `done` holds, returning each drain's redraw answer.
     fn drain_until(
         app: &mut App,
@@ -671,10 +709,10 @@ mod drain_tests {
         mut drain: impl FnMut(&mut App) -> bool,
         done: impl Fn(&App) -> bool,
     ) -> Vec<bool> {
-        let deadline = Instant::now() + DEADLINE;
+        let mut patience = Patience::new(what);
         let mut answers = Vec::new();
         while !done(app) {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            patience.tick(|| seen(app));
             answers.push(drain(app));
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -797,12 +835,17 @@ mod drain_tests {
             // blocks; `seq` on a tty flushes per line, and 8-byte chunks take
             // hundreds of drains to cross a 512-chunk reader channel.
             let numbers = numbered_lines("", 1..=180_000);
+            let expected = format!(
+                "{} bytes expected ({} with a tty's \\r\\n)",
+                numbers.len(),
+                numbers.len() + 180_000
+            );
             let dir = app.state.cur().listing.dir.clone();
             std::fs::write(dir.join("numbers"), numbers).unwrap();
             app.start_capture("cat numbers", "cat numbers", "cat numbers");
-            let deadline = Instant::now() + DEADLINE;
+            let mut patience = Patience::new("the capture to finish");
             while app.runtime.pending_capture.is_some() {
-                assert!(Instant::now() < deadline, "the capture never finished");
+                patience.tick(|| format!("{}; {expected}", seen(app)));
                 app.drain_pending_capture();
                 if let Some(capture) = app.runtime.pending_capture.as_ref() {
                     assert!(
