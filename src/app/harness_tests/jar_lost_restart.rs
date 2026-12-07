@@ -260,3 +260,35 @@ fn a_restore_after_a_jar_ended_by_hand_says_how_its_program_ended() {
         super::jar_start::end(&mut app);
     });
 }
+
+/// #1792: a jar whose starter left `SIGCHLD` ignored still collects its
+/// program's exit, and the tab says the code its program exited with.
+#[test]
+fn a_tab_whose_jar_started_with_sigchld_ignored_says_its_programs_exit_code() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let ignoring = super::jar_start::script(
+            dir.path(),
+            "sigchld-ignoring-jar",
+            &format!(
+                "exec perl -e '$SIG{{CHLD}} = \"IGNORE\"; exec @ARGV' '{}' \"$@\"\n",
+                built_jar().display()
+            ),
+        );
+        let mut app = jar_app(dir.path(), ignoring, crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("sh -c 'exit 3'", dir.path()));
+        land(&mut app);
+        let mut label = String::new();
+        eventually("the tab to mark its program's end", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            label.clone_from(&tabs(&mut app).active_info().label);
+            label.contains("[exited")
+        });
+        assert!(
+            label.ends_with("[exited 3]"),
+            "the tab doesn't say the code its program exited with: {label}"
+        );
+        super::jar_start::end(&mut app);
+    });
+}
