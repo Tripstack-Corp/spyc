@@ -122,6 +122,7 @@ mod checks {
                 }),
                 record: None,
                 record_process: None,
+                earlier: crate::pane::earlier::Earlier::None,
             })
             .map(|host| Started::Tab(Box::new(host)))
             .map_err(|e| format!("{e:#}"))

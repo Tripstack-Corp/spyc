@@ -357,6 +357,7 @@ impl App {
                 jar: None,
                 record: None,
                 record_process: None,
+                earlier: crate::pane::earlier::Earlier::None,
             },
             wake,
         )

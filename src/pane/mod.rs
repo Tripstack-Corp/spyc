@@ -28,6 +28,7 @@ pub use widget::{PaneWidget, cell_style};
 
 // Shared pty kernel that `Pane`, `PendingCapture` and `BackgroundTask`
 // all wrap.
+pub mod earlier;
 pub mod jar;
 mod kitty;
 mod launch;

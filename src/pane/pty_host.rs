@@ -32,7 +32,7 @@ use super::PaneWake;
 mod inherit_tests;
 mod input_writer;
 mod jarred;
-mod native;
+pub(super) mod native;
 mod reap;
 #[cfg(test)]
 mod reap_tests;
@@ -132,6 +132,8 @@ pub struct PtySpec<'a> {
     pub record: Option<&'a Path>,
     /// That jar as a process, when the record names it (R4-1).
     pub record_process: Option<super::jar::JarProcess>,
+    /// The program the tab had before (`super::earlier`).
+    pub earlier: super::earlier::Earlier,
 }
 
 pub use super::launch_env::LaunchEnvironment;
@@ -269,6 +271,7 @@ impl PtyHost {
                 spec.cwd,
                 (spec.rows, spec.cols),
                 &env,
+                spec.earlier,
             )?)?,
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
@@ -276,6 +279,10 @@ impl PtyHost {
         host.launch_env = launch_env;
         if let Some(jar) = jar {
             host.set_jar(jar);
+        } else {
+            // What a start in this tab's place looks for: the program itself,
+            // by pid and start.
+            host.jar_facts.program = host.child.process_id().and_then(super::jar::process_of);
         }
         if spec.nudge_winch {
             // Send SIGWINCH so rc-file shells re-query the pty size
@@ -886,11 +893,22 @@ fn spawn_native(
     let input = InputWriter::new(master.take_writer()?)?;
     #[cfg(target_os = "macos")]
     settle_libnotify_before_fork();
-    let child = native::spawn(&slave, argv, spec.cwd, env)?;
+    let super::earlier::Started::Pty(child) = super::earlier::start_program(
+        spec.earlier,
+        super::earlier::How::Pty(super::earlier::PtyStart {
+            slave: &slave,
+            argv,
+            cwd: spec.cwd,
+            env,
+        }),
+    )?
+    else {
+        anyhow::bail!("a start on a PTY started no program there");
+    };
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
     drop(slave);
-    Ok((Box::new(master), reader, input, Box::new(child)))
+    Ok((Box::new(master), reader, input, child))
 }
 
 /// Finish libnotify's one-time setup in this thread before
@@ -998,6 +1016,7 @@ mod tests {
             jar: None,
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
         }
     }
 

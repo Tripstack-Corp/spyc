@@ -24,6 +24,9 @@ pub struct Launch<'a> {
     pub record: Option<&'a Path>,
     /// That jar as a process, when the record names it.
     pub record_process: Option<jar::JarProcess>,
+    /// The program the tab had before, which must have ended before this
+    /// one starts (`super::earlier`).
+    pub earlier: super::earlier::Earlier,
 }
 
 impl Pane {
@@ -71,6 +74,7 @@ impl Pane {
                 jar: None,
                 record: None,
                 record_process: None,
+                earlier: super::earlier::Earlier::None,
             },
             wake,
         )
@@ -91,6 +95,7 @@ impl Pane {
             jar,
             record,
             record_process,
+            earlier,
         } = launch;
         // Pane env: tell child processes (e.g. Claude CLI's MCP server)
         // where this spyc instance's context file lives, and advertise
@@ -128,6 +133,7 @@ impl Pane {
             jar,
             record,
             record_process,
+            earlier,
         })?;
         // A program taken back from its jar: its pane starts from the jar's
         // snapshot, and the replay brings it up to date; the jar says, when it

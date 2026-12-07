@@ -1,0 +1,131 @@
+//! What a start says when the program its tab had may still run: beside
+//! what that program left (#1582), or with nothing to look for (#1792, D7),
+//! and the stand-in that keeps what the tab knew of the program, so the next
+//! start looks again.
+
+use std::path::Path;
+
+use crate::pane::earlier::Earlier;
+use crate::pane::jar;
+
+use super::super::Pane;
+use super::{Survivors, not_started, refusal, say_survivors, survivors};
+
+/// What a restart says when a kill went to its tab's program and the jar
+/// has gone, the program's end unseen, with no program known to look for
+/// (#1792, D7).
+const UNSEEN_GONE: &str = "restart: nothing was started; this tab's program was told to end in its \
+                           jar, which has gone, and its end wasn't seen, so nothing can tell \
+                           whether it outlived the jar. ^a x closes the tab";
+
+/// What a restart says when its tab's jar has gone before any kill went,
+/// the program's end unseen, with no program known to look for (#1792).
+const UNSEEN_LOST: &str = "restart: nothing was started; this tab's jar has gone and its \
+                           program's end wasn't seen, so nothing can tell whether it outlived \
+                           the jar. ^a x closes the tab";
+
+/// A restart that started nothing: its jar has gone, the program's end
+/// unseen, while what the program left still runs, or nothing can tell;
+/// `told` once a kill went to it (#1792).
+#[derive(Debug)]
+pub(super) struct UnseenEnd {
+    why: String,
+    pub(super) told: bool,
+}
+
+impl std::fmt::Display for UnseenEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl std::error::Error for UnseenEnd {}
+
+/// Why a start in the place of a tab whose jar has gone, the program's end
+/// unseen, starts nothing: what `program` left still runs (#1582), or, no
+/// program known, nothing can tell (#1792, D7). `None` to go ahead.
+pub(super) fn unseen_refusal(program: Option<jar::JarProcess>, told: bool) -> Option<String> {
+    match program {
+        Some(program) => survivors(program).map(|left| refusal(&left)),
+        None if told => Some(UNSEEN_GONE.to_string()),
+        None => Some(UNSEEN_LOST.to_string()),
+    }
+}
+
+/// Whether a start may go ahead in the place of a tab whose jar has gone,
+/// the program's end unseen (`told` once a kill went to it): only once
+/// nothing `program` left runs, which needs it known ([`unseen_refusal`]).
+pub(super) fn left_unseen(program: Option<jar::JarProcess>, told: bool) -> anyhow::Result<()> {
+    unseen_refusal(program, told).map_or(Ok(()), |why| Err(UnseenEnd { why, told }.into()))
+}
+
+/// A start `start_program` refused, said as a restart says one: beside what
+/// a program left (#1582), or with nothing to look for (#1792, D7). Any
+/// other error as it is.
+pub(super) fn said(e: anyhow::Error) -> anyhow::Error {
+    let Some(refused) = crate::pane::earlier::refused(&e) else {
+        return e;
+    };
+    let why = if refused.left.is_empty() {
+        unseen_refusal(None, refused.told).unwrap_or_default()
+    } else if refused.jarred {
+        refusal(&say_survivors(refused.left.clone()))
+    } else {
+        refusal_without_jar(&say_survivors(refused.left.clone()))
+    };
+    UnseenEnd {
+        why,
+        told: refused.told,
+    }
+    .into()
+}
+
+/// The refusal of a start beside what a program that ran without a jar
+/// left: spyc's `kill` on a line of its own, what each pid runs after it,
+/// said as [`say_survivors`] says it.
+fn refusal_without_jar(left: &Survivors) -> String {
+    let Survivors { named, pids } = left;
+    format!(
+        "nothing was started: what this tab's program left still runs. This ends it:\nkill \
+         {pids}\nor ^a x closes the tab and leaves it running. It runs: {named}"
+    )
+}
+
+/// The stand-in of a tab whose start was refused with `e`, `earlier` the
+/// program it looked for: it keeps that program, and a kill gone to it, so
+/// the next start looks again.
+pub(super) fn refused_at(
+    e: &anyhow::Error,
+    socket: Option<&Path>,
+    earlier: Earlier,
+    size: (u16, u16),
+    wake: crate::pane::PaneWake,
+) -> anyhow::Result<Pane> {
+    let mut pane = Pane::standing_in(not_started(e, socket, None, false, size), false, size, wake)?;
+    match earlier {
+        Earlier::Ran { program, told, .. } => {
+            pane.host.jar_facts.program = Some(program);
+            pane.host.jar_facts.told_to_end = told;
+        }
+        Earlier::Unknown { told } => pane.host.jar_facts.told_to_end = told,
+        Earlier::None | Earlier::Ended => {}
+    }
+    Ok(pane)
+}
+
+/// The stand-in of a tab whose start in the place of one whose jar at
+/// `socket` had gone was refused with `e`: it keeps what the tab knew of
+/// its program, so a restart looks again.
+pub(super) fn refused_beside(
+    e: &anyhow::Error,
+    socket: &Path,
+    facts: jar::JarFacts,
+    size: (u16, u16),
+    wake: crate::pane::PaneWake,
+) -> anyhow::Result<Pane> {
+    let jarred = not_started(e, Some(socket), None, false, size);
+    let mut pane = Pane::standing_in(jarred, false, size, wake)?;
+    pane.host.jar_facts.program = facts.program;
+    pane.host.jar_facts.told_to_end = facts.told_to_end;
+    Ok(pane)
+}

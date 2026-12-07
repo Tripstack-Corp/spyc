@@ -284,7 +284,15 @@ mod checks {
         socket: &Path,
         jar: (Arc<AtomicBool>, std::thread::JoinHandle<()>),
     ) -> anyhow::Result<()> {
-        let started = spawn(&spec(place), "true", &["true".into()], dir, (24, 80), &[]);
+        let started = spawn(
+            &spec(place),
+            "true",
+            &["true".into()],
+            dir,
+            (24, 80),
+            &[],
+            crate::pane::earlier::Earlier::None,
+        );
         stop_jar(socket, jar);
         started.map(drop)
     }
@@ -357,6 +365,7 @@ mod checks {
             dir.path(),
             (24, 80),
             &[],
+            crate::pane::earlier::Earlier::None,
         );
         stop_jar(&socket, jar);
         let Err(e) = started else {

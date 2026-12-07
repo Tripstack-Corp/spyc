@@ -1386,6 +1386,17 @@ setting alike: nothing decides what a build does by its version
   spycs share: another user's process (`kill(pid, 0)` answers `EPERM`) or
   one whose start this user can't read is no jar of theirs. Such a tab is left `[detached]`, and `^a R` on it tries the
   take-back again once the jar answers.
+  What a start read of the jar before decides nothing at the spawn itself
+  (#1792, refuter round 4): a jar can go between a restart's read and its
+  start, leaving a program that ignored the hangup running. So one function,
+  `pane::earlier::start_program`, starts every tab's program, on a PTY of
+  spyc's or in a jar, and its first statement asks whether the program the
+  tab had before (`Earlier`) has ended as it is at that moment: its exit seen,
+  or its process, by pid and start time, and its group gone. A program spyc
+  can't name, its end unseen, starts nothing. Guarded by
+  `one_function_starts_a_tabs_program_and_checks_first`, which lists the
+  other primitives that start a program (the session's own jar, `exec`) and
+  why each starts no tab's.
 <!-- SPYC-TRAP: jar-client-rule -->
 - **A client that meets a critical kind it doesn't know closes its connection,
   and connects again only when asked** (#1790, #1796, #1797, #1801). A version-1

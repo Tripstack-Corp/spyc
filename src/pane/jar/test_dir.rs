@@ -224,6 +224,7 @@ mod tests {
             }),
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
         })
         .unwrap();
         let socket = host.jar_socket().unwrap().to_path_buf();

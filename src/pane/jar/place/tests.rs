@@ -73,6 +73,7 @@ fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
         capture_launch_env: false,
         record: None,
         record_process: None,
+        earlier: crate::pane::earlier::Earlier::None,
         jar: Some(super::super::Spec {
             place: place.clone(),
             name: "trust-test".into(),

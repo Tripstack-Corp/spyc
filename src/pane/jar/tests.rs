@@ -694,6 +694,7 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
         }),
         record: None,
         record_process: None,
+        earlier: crate::pane::earlier::Earlier::None,
     })
 }
 
@@ -800,8 +801,7 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
         Err(e) if e.downcast_ref::<crate::pane::jar::GoneFirst>().is_some() => {}
         Err(e) => panic!("the restart sees its last jar go: {e:#}"),
     }
-    // As App's start does (`survivors`; never_twice's
-    // a_restart_whose_jar_went_first_runs_one_copy_at_a_time), never two copies.
+    // Never two copies, as App's start sees to (`never_twice`).
     crate::patience::until("the first copy to end", Duration::from_millis(20), || {
         process_of(program).is_none()
     });
@@ -810,10 +810,8 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     restarted.write_all(b"again\n").unwrap();
     read_until(&restarted, "again");
     let second = u32::try_from(describe_field(&socket, "program_pid")).unwrap();
-    assert!(
-        second != program && process_of(second).is_some() && process_of(program).is_none(),
-        "not one copy: the first, pid {program}, and the second, pid {second}"
-    );
+    let one = second != program && process_of(second).is_some() && process_of(program).is_none();
+    assert!(one, "two copies: {program} and {second}");
     restarted.shutdown(END);
 }
 
@@ -1190,6 +1188,7 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
             }),
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
         },
         std::sync::Arc::new(|| {}),
     )
@@ -1326,6 +1325,7 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
             }),
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
         },
         std::sync::Arc::new(|| {}),
     )

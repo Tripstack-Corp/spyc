@@ -42,6 +42,7 @@ pub(super) fn spec() -> PtySpec<'static> {
         jar: None,
         record: None,
         record_process: None,
+        earlier: crate::pane::earlier::Earlier::None,
     }
 }
 

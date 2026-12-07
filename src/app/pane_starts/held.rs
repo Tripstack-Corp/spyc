@@ -58,6 +58,19 @@ impl App {
             .find_map(|entry| entry.pane.host.own_link())
     }
 
+    /// The program the active project's tab at `idx` had, as a start in its
+    /// place looks for it (`crate::pane::earlier`).
+    pub(in crate::app) fn earlier_of(&self, idx: usize) -> crate::pane::earlier::Earlier {
+        self.runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.tabs().get(idx))
+            .map_or(crate::pane::earlier::Earlier::None, |entry| {
+                entry.pane.earlier()
+            })
+    }
+
     /// What the active project's tab whose jar is at `socket` knows of it.
     pub(super) fn facts_of(&self, socket: &Path) -> Option<jar::JarFacts> {
         self.runtime

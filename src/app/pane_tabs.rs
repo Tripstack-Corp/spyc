@@ -362,6 +362,13 @@ impl App {
             jar: None,
             record: None,
             record_process: None,
+            earlier: match slot {
+                TabSlot::Replace(idx) => self.earlier_of(idx),
+                TabSlot::Append => record.restoring().map_or(
+                    crate::pane::earlier::Earlier::None,
+                    crate::pane::earlier::Earlier::of_saved,
+                ),
+            },
         };
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
@@ -491,6 +498,7 @@ impl App {
             jar: None,
             record: None,
             record_process: None,
+            earlier: self.earlier_of(tab_idx),
         };
         let replaced = self.held_jar_of(tab_idx);
         let lost = self.lost_jar_of(tab_idx);
@@ -773,7 +781,7 @@ impl App {
                 .as_mut()
                 .and_then(|tabs| tabs.tabs_mut().get_mut(idx))
         {
-            entry.pane.try_kill();
+            entry.pane.end_for_restart();
         }
         // A failed spawn leaves the existing tab in place — keep
         // `open_pane_tab_into`'s error flash rather than claiming success.

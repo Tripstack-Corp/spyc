@@ -27,6 +27,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::pane::earlier::Earlier;
 use crate::pane::jar;
 use crate::pane::tabs::AsGiven;
 use crate::state::sessions::SavedTab;
@@ -36,6 +37,9 @@ use super::state::ProjectId;
 use super::{App, Pane, Wake};
 
 mod held;
+mod unseen;
+
+use unseen::{UnseenEnd, left_unseen, refused_at, refused_beside, said, unseen_refusal};
 
 /// A jarred tab's pane, launched on a worker, or why it wasn't.
 pub(super) struct PaneStart {
@@ -100,7 +104,7 @@ impl<'a> Record<'a> {
         }
     }
 
-    const fn restoring(self) -> Option<&'a SavedTab> {
+    pub(super) const fn restoring(self) -> Option<&'a SavedTab> {
         match self {
             Self::Restoring(saved) => Some(saved),
             Self::None | Self::Replacing(..) | Self::Lost(..) => None,
@@ -196,6 +200,8 @@ impl Taking {
 /// What a worker launches a jarred tab's pane from: [`crate::pane::Launch`],
 /// owned.
 struct JarredLaunch {
+    /// The program the tab had before (`crate::pane::earlier`).
+    earlier: Earlier,
     command: String,
     rows: u16,
     cols: u16,
@@ -219,24 +225,32 @@ impl JarredLaunch {
         watch: &jar::Watch,
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
-        let end_replaced = |old: &Path| -> anyhow::Result<()> {
+        // Whether the program the restart replaces was seen to end.
+        let end_replaced = |old: &Path| -> anyhow::Result<bool> {
             let place = match &place {
                 Some(place) => place.clone(),
                 None => jar::Place::for_this_user()?,
             };
-            match jar::end_held(&place, old, taking.process(), taking.own(), Some(watch)) {
+            let seen = match jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))
+            {
                 Err(e) if e.downcast_ref::<jar::GoneUnseen>().is_some() => {
                     left_unseen(program, true)?;
+                    false
                 }
                 Err(e) if e.downcast_ref::<jar::GoneFirst>().is_some() => {
                     left_unseen(program, false)?;
+                    false
                 }
-                ended => ended?,
-            }
+                ended => {
+                    ended?;
+                    true
+                }
+            };
             // A tab closed as its old program ended wants nothing started.
             anyhow::ensure!(watch.wanted(), "its tab closed, so nothing was started");
-            Ok(())
+            Ok(seen)
         };
+        let mut earlier = self.earlier;
         // SPYC-TRAP(jar-off-the-loop): a jar's spec is made only on this
         // worker; with one, the launch waits on the jar.
         let spec = match taking {
@@ -249,7 +263,9 @@ impl JarredLaunch {
                 // SPYC-TRAP(jar-never-twice): a start in the place of a
                 // program whose end nothing saw looks for what it left first.
                 if let Some(old) = replacing {
-                    end_replaced(old)?;
+                    if end_replaced(old)? {
+                        earlier = Earlier::Ended;
+                    }
                 } else if let Some((_, facts)) = lost {
                     left_unseen(program, facts.told_to_end)?;
                 }
@@ -259,7 +275,9 @@ impl JarredLaunch {
                 )
             }
             Taking::Native(old, ..) => {
-                end_replaced(old)?;
+                if end_replaced(old)? {
+                    earlier = Earlier::Ended;
+                }
                 None
             }
             Taking::Retake(socket, process) => Some(
@@ -286,9 +304,11 @@ impl JarredLaunch {
                 jar: spec,
                 record: taking.socket(),
                 record_process: taking.process(),
+                earlier,
             },
             wake,
         )
+        .map_err(said)
     }
 }
 
@@ -296,6 +316,7 @@ impl JarredLaunch {
     /// `launch`, owned for a worker.
     fn from(launch: &crate::pane::Launch) -> Self {
         Self {
+            earlier: launch.earlier,
             command: launch.command.to_string(),
             rows: launch.rows,
             cols: launch.cols,
@@ -357,20 +378,32 @@ impl App {
                 {
                     return refused_beside(&e, socket, facts, size, wake);
                 }
+                let (socket, earlier) = (record.socket(), launch.earlier);
                 let (record, record_process) = (record.socket(), record.process());
-                return Pane::launch(
+                return match Pane::launch(
                     crate::pane::Launch {
                         record,
                         record_process,
                         ..launch
                     },
-                    wake,
-                );
+                    wake.clone(),
+                ) {
+                    Err(e) if crate::pane::earlier::refused(&e).is_some() => {
+                        refused_at(&said(e), socket, earlier, size, wake)
+                    }
+                    launched => launched,
+                };
             }
-            // C1: with jars off, a restored tab whose jar runs is left to it.
+            // C1: with jars off, a restored tab whose jar runs is left to it,
+            // keeping what the tab knew of its program (the table's D9).
             (false, Some(socket), Record::Restoring(_) | Record::None | Record::Lost(..)) => {
                 let why = self.left_in_its_jar(jars, &socket);
-                let left = jar::detached(&socket, &why, size).or_process(record.process());
+                let mut left = jar::detached(&socket, &why, size).or_process(record.process());
+                left.program = match record {
+                    Record::Restoring(saved) => saved.jar_program,
+                    Record::Lost(_, facts) => facts.program,
+                    Record::None | Record::Replacing(..) => None,
+                };
                 return Pane::standing_in(left, false, size, wake);
             }
             (false, Some(socket), Record::Replacing(_, process)) => {
@@ -450,6 +483,8 @@ impl App {
         entry.pane.host.sever_jar();
         let (rows, cols) = entry.pane.host.last_size;
         let launch = JarredLaunch {
+            // A retake starts nothing: with its jar gone, it ends.
+            earlier: Earlier::Unknown { told: false },
             command: entry.info.command.clone(),
             rows,
             cols,
@@ -748,71 +783,6 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
         named = format!("{named} and {more} more");
     }
     Survivors { named, pids }
-}
-
-/// What a restart says when a kill went to its tab's program and the jar
-/// has gone, the program's end unseen, with no program known to look for
-/// (#1792, D7).
-const UNSEEN_GONE: &str = "restart: nothing was started; this tab's program was told to end in its \
-                           jar, which has gone, and its end wasn't seen, so nothing can tell \
-                           whether it outlived the jar. ^a x closes the tab";
-
-/// What a restart says when its tab's jar has gone before any kill went,
-/// the program's end unseen, with no program known to look for (#1792).
-const UNSEEN_LOST: &str = "restart: nothing was started; this tab's jar has gone and its \
-                           program's end wasn't seen, so nothing can tell whether it outlived \
-                           the jar. ^a x closes the tab";
-
-/// A restart that started nothing: its jar has gone, the program's end
-/// unseen, while what the program left still runs, or nothing can tell;
-/// `told` once a kill went to it (#1792).
-#[derive(Debug)]
-struct UnseenEnd {
-    why: String,
-    told: bool,
-}
-
-impl std::fmt::Display for UnseenEnd {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.why)
-    }
-}
-
-impl std::error::Error for UnseenEnd {}
-
-/// Why a start in the place of a tab whose jar has gone, the program's end
-/// unseen, starts nothing: what `program` left still runs (#1582), or, no
-/// program known, nothing can tell (#1792, D7). `None` to go ahead.
-fn unseen_refusal(program: Option<jar::JarProcess>, told: bool) -> Option<String> {
-    match program {
-        Some(program) => survivors(program).map(|left| refusal(&left)),
-        None if told => Some(UNSEEN_GONE.to_string()),
-        None => Some(UNSEEN_LOST.to_string()),
-    }
-}
-
-/// Whether a start may go ahead in the place of a tab whose jar has gone,
-/// the program's end unseen (`told` once a kill went to it): only once
-/// nothing `program` left runs, which needs it known ([`unseen_refusal`]).
-fn left_unseen(program: Option<jar::JarProcess>, told: bool) -> anyhow::Result<()> {
-    unseen_refusal(program, told).map_or(Ok(()), |why| Err(UnseenEnd { why, told }.into()))
-}
-
-/// The stand-in of a tab whose start in the place of one whose jar at
-/// `socket` had gone was refused with `e`: it keeps what the tab knew of
-/// its program, so a restart looks again.
-fn refused_beside(
-    e: &anyhow::Error,
-    socket: &Path,
-    facts: jar::JarFacts,
-    size: (u16, u16),
-    wake: crate::pane::PaneWake,
-) -> anyhow::Result<Pane> {
-    let jarred = not_started(e, Some(socket), None, false, size);
-    let mut pane = Pane::standing_in(jarred, false, size, wake)?;
-    pane.host.jar_facts.program = facts.program;
-    pane.host.jar_facts.told_to_end = facts.told_to_end;
-    Ok(pane)
 }
 
 /// The flash of a restart refused beside `left` (#1582): one row, clipped,
@@ -1336,15 +1306,16 @@ mod tests {
     /// tab's program, and its first statement checks that the program the tab
     /// had before has ended, as it is at that moment. Every primitive that
     /// starts a program on a PTY or in a jar is inside it, or listed here
-    /// with why it starts no tab's program. The primitives: portable_pty's
-    /// `spawn_command`, the jar's `Spawn::new`, and `CommandExt`, which
-    /// gives a `Command` its `exec`. A plain `std::process::Command` spawn
+    /// with why it starts no tab's program. The primitives: `native::spawn`,
+    /// which starts a program on a PTY of spyc's, the jar's `Spawn::new`,
+    /// and `CommandExt`, which gives a `Command` its `exec` and its
+    /// `pre_exec`. A plain `std::process::Command` spawn
     /// (the clipboard, `open`) starts no program on a PTY and isn't counted.
     /// Read in each file's production half. Fails closed: the one function
     /// and every listed count must be found.
     #[test]
     fn one_function_starts_a_tabs_program_and_checks_first() {
-        const PRIMITIVES: [&str; 3] = [".spawn_command(", "Spawn::new(", "CommandExt"];
+        const PRIMITIVES: [&str; 3] = ["native::spawn(", "Spawn::new(", "CommandExt"];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = std::collections::BTreeMap::new();
         let mut starts = 0;
@@ -1374,11 +1345,7 @@ mod tests {
                 starts += src.matches("fn start_program(").count();
                 let file = path.strip_prefix(&root).unwrap().display().to_string();
                 for primitive in PRIMITIVES {
-                    let mut n = src.matches(primitive).count();
-                    if primitive == ".spawn_command(" {
-                        // `App::spawn_command`: a pane's command line, not a spawn.
-                        n -= src.matches("self.spawn_command(").count();
-                    }
+                    let n = src.matches(primitive).count();
                     if n > 0 {
                         found.insert((file.clone(), primitive), n);
                     }
@@ -1387,8 +1354,10 @@ mod tests {
         }
         let expected: std::collections::BTreeMap<(String, &str), usize> = [
             // `start_program`'s own.
-            ("pane/earlier.rs", ".spawn_command(", 1),
+            ("pane/earlier.rs", "native::spawn(", 1),
             ("pane/earlier.rs", "Spawn::new(", 1),
+            // `native::spawn`'s `pre_exec`, which only `start_program` calls.
+            ("pane/pty_host/native.rs", "CommandExt", 1),
             // The `^d` session's own jar: it runs spyc, no tab's program.
             ("pane/jar/session.rs", "Spawn::new(", 1),
             // `^d` and `:upgrade` `exec` spyc itself.
@@ -1413,7 +1382,7 @@ mod tests {
             .nth(1)
             .and_then(|f| f.split("\n}\n").next())
             .expect("premise: start_program is there");
-        for primitive in [".spawn_command(", "Spawn::new("] {
+        for primitive in ["native::spawn(", "Spawn::new("] {
             assert_eq!(
                 body.matches(primitive).count(),
                 1,

@@ -684,6 +684,7 @@ pub fn spawn(
     cwd: &Path,
     (rows, cols): (u16, u16),
     env: &[(String, String)],
+    earlier: crate::pane::earlier::Earlier,
 ) -> anyhow::Result<Jarred> {
     let place = &spec.place;
     place.prepare().context("no place for the tab's jar")?;
@@ -730,28 +731,36 @@ pub fn spawn(
     // What `ps` shows: the program's name and the wire version. Everything
     // else goes on its standard input. Only that, of spyc's descriptors
     // (#1614).
-    let cmd = env.iter().fold(
-        spyc_jar::spawn::Spawn::new(&place.binary)
-            .arg0(jar_name(command, argv.first().map_or("", String::as_str)))
-            .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
-            .stdin(input),
-        |cmd, (k, v)| cmd.env(k, v),
-    );
-    // A test's jar ends once the test process has (`crate::test_jars`).
-    #[cfg(test)]
-    let cmd = cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
-    let mut jar = match crate::fork_lock::forking(|| cmd.spawn()) {
-        Ok(jar) => jar,
+    let start = crate::pane::earlier::JarStart {
+        binary: &place.binary,
+        arg0: jar_name(command, argv.first().map_or("", String::as_str)),
+        args: vec!["--wire".into(), spyc_jar::proto::VERSION.to_string()],
+        stdin: input,
+        env,
+    };
+    let started =
+        crate::pane::earlier::start_program(earlier, crate::pane::earlier::How::Jar(start));
+    let mut jar = match started {
+        Ok(crate::pane::earlier::Started::Jar(jar)) => jar,
+        Ok(crate::pane::earlier::Started::Pty(_)) => {
+            tokens::forget(place, &socket);
+            anyhow::bail!("a jar's start started no jar");
+        }
         Err(e) => {
             tokens::forget(place, &socket);
-            let why = format!("the tab's jar, {}, didn't start", place.binary.display());
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-            ) {
-                return Err(NoUsableJar(format!("{why}: {e}")).into());
+            if crate::pane::earlier::refused(&e).is_some() {
+                return Err(e);
             }
-            return Err(e).context(why);
+            let why = format!("the tab's jar, {}, didn't start", place.binary.display());
+            if let Some(io) = e.downcast_ref::<std::io::Error>()
+                && matches!(
+                    io.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+                )
+            {
+                return Err(NoUsableJar(format!("{why}: {io}")).into());
+            }
+            return Err(e.context(why));
         }
     };
     let (client, welcome) = match answer(&mut jar, &socket, &token, place.hold, spec.watch.as_ref())

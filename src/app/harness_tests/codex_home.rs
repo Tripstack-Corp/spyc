@@ -87,6 +87,15 @@ fn codex_home_is_captured_and_preserved_by_fork_restore_and_both_restarts() {
             .active_info()
             .command
             .clone();
+        // As `:hooks on!` does: the program it replaces ends first (#1792).
+        app.runtime
+            .project_mut()
+            .pane_tabs
+            .as_mut()
+            .unwrap()
+            .tabs_mut()[1]
+            .pane
+            .end_for_restart();
         assert!(app.spawn_agent_into_tab(1, &command, &cwd, None));
         agent_argv(&cwd, "codex");
         assert_eq!(

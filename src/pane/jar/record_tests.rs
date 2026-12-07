@@ -58,6 +58,7 @@ mod checks {
             jar: Some(spec),
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
         })
         .unwrap();
         let rx = host.event_rx.take().unwrap();
@@ -123,6 +124,7 @@ mod checks {
             jar: Some(spec),
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
         })
         .unwrap();
         let rx = host.event_rx.take().unwrap();
