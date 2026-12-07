@@ -873,6 +873,26 @@ connection at once is live, and anything else is unknown, which is never
 removed, since a token deleted by mistake can't be undone. The connect never
 blocks: on Linux a blocking connect to a full backlog waits for ever.
 
+<!-- SPYC-TRAP: session-gone-only-here -->
+A saved session names the process table its spyc ran in (`proc_group::table`,
+#1848): on Linux the boot and the pid namespace, with the machine id; on macOS
+the boot session and the Preboot volume's UUID. A home shared with another
+machine, or with a container on the same kernel, holds sessions whose pids
+name nothing here, and a pid judged gone here deleted that machine's live
+session token. So only this table says a spyc is gone (`Manifest::running_in`):
+a session saved here is judged by its pid, one from an earlier boot of this
+machine is gone, and one from another table counts as running. Such a
+session is never pruned and its token and name are never swept. `-r` asks
+about it: a copy leaves it alone, and taking it over, on the person's word
+that it no longer runs there, makes its record and its jar tokens this
+table's before restoring it as it was. A container with no machine id reads
+its own earlier boot as another table, and that choice is how it gets its
+session back. A jar token records the table of the spyc that wrote it
+(`jar-token-owners/`), and one another table keeps is never replaced or
+forgotten unless the person took its session over. An older spyc's record
+says nothing of where it ran and is judged by its pid as before, so a home
+shared with a machine still on an older build isn't protected.
+
 <!-- SPYC-TRAP: jar-lock-outlives-its-connections -->
 A connection that ends is judged by `place::state_after_end`, not by one
 reading of the lock. An ending process's descriptors close in the kernel's

@@ -4,6 +4,12 @@
 //! environment, where any process of the user's can read it.
 //!
 //! Forgetting a token takes the jar's start mark with it (`start_mark`).
+//!
+//! Beside each, in `jar-token-owners/`, the process table of the spyc that
+//! wrote it (#1848): two machines sharing a home share this directory, and a
+//! session of one name on both shares a token's path. A token another
+//! table's spyc keeps is never replaced or forgotten here; one with no owner
+//! recorded, an older spyc's, is judged as before.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -34,6 +40,41 @@ fn path(place: &Place, socket: &Path) -> Option<PathBuf> {
 
 fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
     Some(dir.join(socket.file_stem()?))
+}
+
+/// Where the owner of the token for the jar at `socket` in the tokens
+/// directory `dir` is kept: `jar-token-owners/` beside it, by the same name.
+fn owner_path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
+    Some(
+        dir.parent()?
+            .join("jar-token-owners")
+            .join(socket.file_stem()?),
+    )
+}
+
+/// Who keeps the token for the jar at `socket` in `dir`, named, when it is
+/// a spyc on another process table (#1848). `None` when there is no token,
+/// or it is this table's, or an earlier boot's of this machine, or no owner
+/// was recorded for it.
+fn kept_by_another(dir: &Path, socket: &Path) -> Option<String> {
+    use crate::proc_group::table::{self, Table, Whereabouts};
+    crate::state::private::look(&path_in(dir, socket)?).ok()?;
+    let owner = crate::state::private::read(&owner_path_in(dir, socket)?).ok()?;
+    let owner: Table = serde_json::from_slice(&owner).ok()?;
+    (table::judge(&owner, &table::here()) == Whereabouts::Elsewhere).then(|| owner.named())
+}
+
+/// Refused when a spyc on another process table keeps the token for the jar
+/// at `socket` (#1848): it is that spyc's, never replaced here.
+pub(super) fn not_anothers(place: &Place, socket: &Path) -> anyhow::Result<()> {
+    match kept_by_another(&place.tokens, socket) {
+        Some(owner) => anyhow::bail!(
+            "{} is the jar token a spyc on {owner} keeps under this name in a home this \
+             machine shares: it isn't replaced",
+            path(place, socket).unwrap_or_default().display()
+        ),
+        None => Ok(()),
+    }
 }
 
 /// Keep `token` for the jar at `socket`: only in a `jar-tokens/` that is
@@ -71,8 +112,39 @@ fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> 
     }
     crate::state::private::make_dir(&place.tokens)
         .with_context(|| format!("create {}", place.tokens.display()))?;
+    not_anothers(place, socket)?;
+    // Its owner first: a token is never this table's without saying so.
+    let owner = owner_path_in(&place.tokens, socket).context("a socket without a name")?;
+    if let Some(owners) = owner.parent() {
+        crate::state::private::make_dir(owners)
+            .with_context(|| format!("create {}", owners.display()))?;
+    }
+    let table = serde_json::to_vec(&crate::proc_group::table::here())?;
+    crate::state::private::write(&owner, &table)
+        .with_context(|| format!("write {}", owner.display()))?;
     crate::state::private::write(&path, token)
         .with_context(|| format!("write {}", path.display()))?;
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
+    Ok(())
+}
+
+/// Make the token for the jar at `socket` this table's, as a person who took
+/// over the session that keeps it chose (#1848): its owner names this table.
+/// Nothing is written when there is no token.
+#[track_caller]
+pub fn take_over(place: &Place, socket: &Path) -> anyhow::Result<()> {
+    let token = path(place, socket).context("a socket without a name")?;
+    if crate::state::private::look(&token).is_err() {
+        return Ok(());
+    }
+    let owner = owner_path_in(&place.tokens, socket).context("a socket without a name")?;
+    if let Some(owners) = owner.parent() {
+        crate::state::private::make_dir(owners)
+            .with_context(|| format!("create {}", owners.display()))?;
+    }
+    let table = serde_json::to_vec(&crate::proc_group::table::here())?;
+    crate::state::private::write(&owner, &table)
+        .with_context(|| format!("write {}", owner.display()))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
     Ok(())
 }
@@ -214,20 +286,29 @@ pub(super) fn read_own(path: &Path) -> Option<Vec<u8>> {
     Some(text.trim_ascii().to_vec())
 }
 
+/// Forget the token for the jar at `socket`, and its owner, unless a spyc
+/// on another process table keeps it (#1848): whether it wasn't kept.
 #[track_caller]
-pub(super) fn forget(place: &Place, socket: &Path) {
-    forget_in(&place.tokens, socket);
+pub(super) fn forget(place: &Place, socket: &Path) -> bool {
+    forget_in(&place.tokens, socket)
 }
 
 /// [`forget`], from the tokens directory `dir`, through its handle: under
 /// the state root, the one walked down from the root spyc's start checked.
 #[track_caller]
-pub(super) fn forget_in(dir: &Path, socket: &Path) {
+pub(super) fn forget_in(dir: &Path, socket: &Path) -> bool {
+    if kept_by_another(dir, socket).is_some() {
+        return false;
+    }
     if let Some(p) = path_in(dir, socket) {
         let _ = crate::state::private::remove(&p);
+        if let Some(owner) = owner_path_in(dir, socket) {
+            let _ = crate::state::private::remove(&owner);
+        }
         crate::handover_fault::wrote(crate::handover_fault::Wrote::TokenForgotten);
     }
     super::start_mark::forget_in(dir, socket);
+    true
 }
 
 #[cfg(test)]

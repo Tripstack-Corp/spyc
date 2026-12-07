@@ -231,6 +231,27 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   start fresh, so its prompt is never sent twice. A copy of a running
   session keeps those tabs unopened too, as restoring the session itself
   would.
+- **Sessions saved on another machine** — where your home is shared with
+  another machine, or with a container beside this one, the list marks a
+  session a spyc saved there with that machine's name and says spyc can't
+  see whether it still runs there (`saved on HOST, another machine`).
+  Choosing one asks what to do with it:
+  - `t` takes it over, when it no longer runs there: it comes back as it
+    was, its conversations resumed, and from then on it is this machine's.
+    A container restarted without a machine id reads its earlier run as
+    another machine's, so this is how it gets its session back.
+  - `c` restores a copy, when it may still run there: its agents start
+    fresh, and the other machine's saved session and jar tokens stay as
+    they were.
+  - `Enter` or any other key starts a new session.
+
+  Such a session is never dropped to keep the list at 20. A session
+  restarting in its own jar has no one to ask, so it doesn't restore one:
+  it says where it was saved. A session or tab jar whose name the other
+  machine's spyc keeps a token under isn't started here, and spyc says
+  which machine keeps it. A session a spyc older than this one saved
+  doesn't say where it ran, and comes back as it always did, so a home
+  shared with a machine still on an older spyc isn't protected.
 - **j/k navigation** — browse sessions with highlighted cursor row.
   Enter to restore, n for a new session, 1-9 for direct selection.
 - Capped at the 20 most recently saved sessions. A session you restore
@@ -268,6 +289,7 @@ With none running, it names `spyc -r` when a saved session's programs still run 
 as they do after you quit the terminal a spyc not in a jar of its own ran in.
 If an attached session's spyc crashes, `spyc attach` gives your terminal back and says
 `spyc -r`, which brings the session back with its tabs' programs still running.
+For a session that last ran on another machine sharing your home, it says which.
 A session attached somewhere else moves to the terminal you attach from. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside
 one of its own panes; `spyc attach --force` attaches anyway. Your tabs reach the SSH agent

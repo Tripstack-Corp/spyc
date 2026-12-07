@@ -129,7 +129,9 @@ pub use snapshots::{SnapshotSink, Snapshotter};
 pub use take::{
     NoToken, OtherSpyc, OwnedElsewhere, held_says, owned_elsewhere_now, took_over_from,
 };
-pub use tokens::{known as token_known, take_notes as take_token_notes};
+pub use tokens::{
+    known as token_known, take_notes as take_token_notes, take_over as take_over_token,
+};
 pub use upgrade_answer::UpgradeAnswer;
 pub use welcome::Unwelcomed;
 use welcome::{closed_after_hello, jar_ended, unwelcomed_after};

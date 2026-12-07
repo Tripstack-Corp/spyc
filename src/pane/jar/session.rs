@@ -706,6 +706,9 @@ pub(super) fn start_in(
         }
         SocketState::Missing => {}
     }
+    // Refused for a token another machine's session of this name keeps
+    // (#1848), before anything of that session's is touched.
+    super::tokens::not_anothers(place, &socket)?;
     // A name the last session at this address went by isn't this one's.
     forget_name(&socket)?;
     let token = super::tokens::new()?;

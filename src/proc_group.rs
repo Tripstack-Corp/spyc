@@ -34,6 +34,7 @@
 #[cfg(any(target_os = "linux", test))]
 mod boot;
 pub mod exact;
+pub mod table;
 pub use exact::{Exact, same as exact_same};
 #[cfg(test)]
 pub mod exact_tests;

@@ -7,8 +7,8 @@
 //! seconds, each named for its unit, so a record of another platform's
 //! (a shared home) is never compared in the wrong one; a record without them
 //! (3.0's) is judged by its seconds within [`super::START_SLACK_SECS`], for
-//! good. macOS has no boot id here: `kern.bootsessionuuid` needs an
-//! `unsafe` sysctl.
+//! good. A macOS start carries no boot id: the boot a record names there is
+//! its process table's (`super::table`).
 
 use serde::{Deserialize, Serialize};
 
@@ -192,7 +192,7 @@ pub fn held_once_read<T: Copy>(
     *cell.get_or_init(|| Some(value))
 }
 
-/// No boot id here: macOS's needs an `unsafe` sysctl.
+/// No boot id in a start here: macOS's is its table's (`super::table`).
 #[cfg(not(target_os = "linux"))]
 pub const fn this_boot() -> Option<uuid::Uuid> {
     None

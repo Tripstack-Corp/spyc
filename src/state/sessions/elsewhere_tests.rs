@@ -16,8 +16,9 @@ pub const PANE_PCT: u16 = 37;
 /// A pid no process has here: a child of the test's, ended and reaped. In
 /// the other process table it may be any process at all.
 fn ended_pid() -> u32 {
+    use crate::fork_lock::Fork as _;
     let mut child = std::process::Command::new("true")
-        .spawn()
+        .fork_spawn()
         .expect("start `true`");
     child.wait().expect("reap `true`");
     child.id()
@@ -163,46 +164,49 @@ pub fn token(dir: &Path, socket: &Path, token: &[u8]) -> PathBuf {
     std::fs::create_dir_all(dir).expect("make the tokens directory");
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
         .expect("close the tokens directory");
-    let path = dir.join(socket.file_stem().expect("a socket has a name"));
+    let name = socket.file_stem().expect("a socket has a name");
+    let path = dir.join(name);
     std::fs::write(&path, token).expect("write the token");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
         .expect("close the token");
+    let owners = dir
+        .parent()
+        .expect("the tokens directory has a parent")
+        .join("jar-token-owners");
+    std::fs::create_dir_all(&owners).expect("make the owners directory");
+    let owner: serde_json::Map<String, serde_json::Value> = marks(false)
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+    std::fs::write(
+        owners.join(name),
+        serde_json::to_vec(&owner).expect("an owner is JSON"),
+    )
+    .expect("write the token's owner");
     path
 }
 
-/// What the other spyc's record says of where it ran: its host, and on
-/// Linux this kernel's boot, which two containers on one kernel share, with
-/// a pid namespace that isn't this one; on macOS a boot session of its own.
-/// `restarted`, a boot that isn't this one's either.
+/// What the other spyc's record says of where it ran (`proc_group::table`):
+/// its host, and on Linux this kernel's boot, which two containers on one
+/// kernel share, with a pid namespace that isn't this one; on macOS a boot
+/// session and a machine of its own. `restarted`, a boot that isn't this
+/// one's either and no machine id, as a container without one records.
 fn marks(restarted: bool) -> Vec<(&'static str, serde_json::Value)> {
+    let here = crate::proc_group::table::here();
+    let boot = here.boot.expect("premise: this table reads");
+    let other = uuid::Uuid::from_u128(boot.as_u128() ^ 0x1848);
     let mut marks: Vec<(&'static str, serde_json::Value)> = vec![("process_host", HOST.into())];
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let boot = crate::proc_group::read_of(std::process::id())
-            .exact
-            .boot_id
-            .expect("premise: this boot has an id");
-        let pid_ns = std::fs::metadata("/proc/self/ns/pid")
-            .expect("premise: this process's pid namespace reads")
-            .ino();
-        let boot = if restarted {
-            uuid::Uuid::from_u128(boot.as_u128() ^ 0x1848)
-        } else {
-            boot
-        };
-        marks.push(("process_boot_id", boot.to_string().into()));
-        marks.push(("process_start_ticks", 1.into()));
+    if restarted {
+        marks.push(("process_boot", other.to_string().into()));
+        if let Some(pid_ns) = here.pid_ns {
+            marks.push(("process_pid_ns", (pid_ns + 1).into()));
+        }
+    } else if let Some(pid_ns) = here.pid_ns {
+        marks.push(("process_boot", boot.to_string().into()));
         marks.push(("process_pid_ns", (pid_ns + 1).into()));
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        marks.push(("process_start_us", 1.into()));
-        let _ = restarted;
-        marks.push((
-            "process_boot_session",
-            uuid::Uuid::from_u128(0x1848).to_string().into(),
-        ));
+    } else {
+        marks.push(("process_boot", other.to_string().into()));
+        marks.push(("process_place", "elsewhere-1848-place".into()));
     }
     marks
 }

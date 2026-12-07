@@ -43,7 +43,11 @@ pub(super) fn picker_row(
             ROW_PROJECTS_COLS,
         ),
     };
-    format!("  [{}]  {name:<22} {status}{age:<14} {place}", index + 1)
+    let row = format!("  [{}]  {name:<22} {status}{age:<14} {place}", index + 1);
+    match manifest.saved_where() {
+        Some(saved) => format!("{row} — {saved}; spyc can't see whether it still runs there"),
+        None => row,
+    }
 }
 
 /// A one-project row's place: the project's path, its tab labels, and the

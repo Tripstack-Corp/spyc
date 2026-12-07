@@ -724,16 +724,30 @@ impl App {
         // Its own jar's lock says nothing of the spyc that saved the session
         // (#1352): it is passed over.
         let sessions = crate::pane::jar::place::this_users_sessions();
-        let Some(manifest) = crate::state::sessions::load_manifests()
+        let named: Vec<_> = crate::state::sessions::load_manifests()
             .into_iter()
-            .filter(|m| {
-                (m.name == name || m.name == address) && !m.running_in(&sessions, Some(&socket))
-            })
+            .filter(|m| m.name == name || m.name == address)
+            .collect();
+        let Some(manifest) = named
+            .iter()
+            .filter(|m| !m.saved_elsewhere() && !m.running_in(&sessions, Some(&socket)))
             .max_by_key(|m| m.epoch_secs)
         else {
+            // No one is here to ask about a session saved elsewhere (#1848).
+            if let Some(saved) = named
+                .iter()
+                .filter(|m| m.saved_elsewhere())
+                .max_by_key(|m| m.epoch_secs)
+                .and_then(crate::state::sessions::Manifest::saved_where)
+            {
+                self.state.flash_error(format!(
+                    "{name} wasn't restored: it was {saved}, and a session jar has no one to ask. \
+                     `spyc -r` offers it"
+                ));
+            }
             return Vec::new();
         };
-        let effects = self.restore_session(&manifest);
+        let effects = self.restore_session(manifest);
         // Saved before a rename, the session came back under its address.
         self.state.session_name = Some(name);
         effects
