@@ -700,6 +700,116 @@ mod tests {
         proto::read_msg(jar).unwrap_or_default()
     }
 
+    /// The client rule: a client that meets a critical kind it doesn't know
+    /// closes its connection, every half of it, so the jar sees it end and an
+    /// owner's lease goes, and says which kind it met.
+    #[test]
+    fn a_critical_kind_the_client_does_not_know_closes_its_connection_and_is_named() {
+        use std::io::{Read as _, Write as _};
+        let (mut client, mut jar) = pair();
+        jar.write_all(&[0, 0, 0, 2, 250, proto::CRITICAL]).unwrap();
+        let e = client.recv(Duration::from_secs(5)).unwrap_err();
+        assert!(format!("{e:#}").contains("kind 250"), "{e:#}");
+        jar.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut buf = [0u8; 64];
+        assert!(
+            matches!(jar.read(&mut buf), Ok(0)),
+            "the client kept a connection it stopped reading"
+        );
+    }
+
+    /// A frame as a later side would build it.
+    fn frame(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
+        let len = u32::try_from(payload.len() + 2).expect("a small frame");
+        let mut f = len.to_be_bytes().to_vec();
+        f.extend([kind, flags]);
+        f.extend(payload);
+        f
+    }
+
+    /// A later jar's `welcome`: an ancillary frame of a kind version 1
+    /// doesn't know before it and after it, and its payload grown at its end.
+    fn later_welcome(conn: &mut UnixStream) {
+        use std::io::Write as _;
+        let mut welcome = proto::encode(&Msg::Welcome {
+            version: 1,
+            child_pid: 4242,
+            head: 0,
+            base: 0,
+            rows: 24,
+            cols: 80,
+        });
+        welcome.extend(b"\x00\x03\x01later-field");
+        let len = u32::try_from(welcome.len() - 4).expect("a small frame");
+        welcome[..4].copy_from_slice(&len.to_be_bytes());
+        conn.write_all(&frame(251, 0, b"before the welcome"))
+            .unwrap();
+        conn.write_all(&welcome).unwrap();
+        conn.write_all(&frame(251, 0, b"after the welcome"))
+            .unwrap();
+    }
+
+    /// A lookup that meets a critical kind it doesn't know before its answer
+    /// keeps the client rule: it ends, naming the kind, and closes its
+    /// connection, so the jar reads its end; it never hangs, and never reads
+    /// on past the kind to the answer.
+    #[test]
+    fn a_lookup_meeting_an_unknown_critical_kind_ends_naming_it_and_closes() {
+        use std::io::{Read as _, Write as _};
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("jar-later-lookup-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("l.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(describe(&socket).map_err(|e| format!("{e:#}")));
+        });
+        let (mut conn, _) = listener.accept().unwrap();
+        drop(listener);
+        assert!(
+            matches!(next(&mut conn), Some(Msg::Hello { .. })),
+            "premise: the lookup's hello"
+        );
+        later_welcome(&mut conn);
+        assert_eq!(
+            next(&mut conn),
+            Some(Msg::Describe),
+            "premise: the describe"
+        );
+        conn.write_all(&frame(251, proto::CRITICAL, b"a later order"))
+            .unwrap();
+        let _ = proto::write_msg(
+            &mut conn,
+            &Msg::Description {
+                fields: vec![("pid".into(), "4242".into())],
+            },
+        );
+        // The lookup's own wait bounds it: a lookup that read on past the
+        // kind answers that it got no description.
+        let asked = rx
+            .recv()
+            .expect("the lookup's thread ended without an answer");
+        let e = asked.expect_err("the lookup read on past a critical kind it doesn't know");
+        assert!(
+            e.contains("kind 251"),
+            "the lookup didn't name the kind: {e}"
+        );
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut buf = [0u8; 64];
+        // A client that closes with the answer unread reads, on Linux, as a
+        // reset: the end of its connection too.
+        let ended = match conn.read(&mut buf) {
+            Ok(n) => n == 0,
+            Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+        };
+        assert!(ended, "the lookup kept a connection it stopped reading");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A refused connect to a jar whose lock is free gives up then: no jar
     /// runs there, and retrying only waited out the deadline (20 s for a
     /// tab taken back), so a tab whose jar died was marked `[jar lost]`
