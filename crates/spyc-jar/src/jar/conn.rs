@@ -120,22 +120,22 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
         Some(writer)
     };
     let send = |msg: &Msg| conn.send(shared, msg);
-    let lookup_deadline = crate::limits::stretched(crate::limits::Stretch::Lookup, LOOKUP_DEADLINE);
     let mut last_heard = Instant::now();
     loop {
         if shared.upgrading() {
             shared.park(Who::ConnRead(id));
             last_heard = Instant::now();
+            // A jar's own pause for an upgrade starts a lookup's 5 s over
+            // (#1788).
+            conn.answer_from(last_heard);
             continue;
         }
         // Until the client sends, a park, or the client's deadline: an
         // owner's lease, a lookup's one question. A reader has none.
         let until = if owner {
             Some(last_heard + shared.cfg.deadline)
-        } else if lookup {
-            Some(last_heard + lookup_deadline)
         } else {
-            None
+            conn.answer_by()
         };
         match wait_for(
             &*conn.sock,
@@ -154,7 +154,7 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
         }
         // Silence between frames is timed by `last_heard`; a frame that
         // has begun arrives whole by its deadline (`frame_reads`).
-        let mut frame = frame_reads(shared, conn, last_heard + lookup_deadline);
+        let mut frame = frame_reads(shared, conn);
         let read = proto::read_msg(&mut frame);
         // Any whole frame is word from the owner, one of a kind the jar
         // doesn't know included (#1789), and keeps its lease. A lookup's
@@ -214,12 +214,12 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
 /// Reads of a frame `conn` has begun, given up at its deadline. For the
 /// owner it is its lease's: one paused mid-frame is waited for as long as a
 /// silent one (R21), and holds off an upgrade meanwhile, which is busy. For
-/// a lookup it is its question's, `question_by`, however the frame trickles.
-/// For anyone else it is a frame's own.
-fn frame_reads<'a>(shared: &Shared, conn: &'a Conn, question_by: Instant) -> By<'a> {
-    match conn.role {
-        Role::Owner => By::until(&conn.sock, Instant::now() + shared.cfg.deadline),
-        Role::Lookup => By::until(&conn.sock, question_by),
+/// a lookup it is its question's (`Conn::answer_by`), however the frame
+/// trickles. For anyone else it is a frame's own.
+fn frame_reads<'a>(shared: &Shared, conn: &'a Conn) -> By<'a> {
+    match (conn.role, conn.answer_by()) {
+        (Role::Owner, _) => By::until(&conn.sock, Instant::now() + shared.cfg.deadline),
+        (_, Some(by)) => By::until(&conn.sock, by),
         _ => By::frame(&conn.sock),
     }
 }
@@ -479,8 +479,14 @@ pub(super) fn release(shared: &Shared, id: u64) {
     shared.wake_parked();
 }
 
-/// How long a lookup may wait to ask its one question, or to take its answer.
+/// How long a lookup has from its welcome to ask its one question and take
+/// every answer: each write to it gets only what is left (`Conn::send`).
 pub(super) const LOOKUP_DEADLINE: Duration = Duration::from_secs(5);
+
+/// [`LOOKUP_DEADLINE`], or what a debug build is told to stretch it to.
+pub(super) fn lookup_deadline() -> Duration {
+    crate::limits::stretched(crate::limits::Stretch::Lookup, LOOKUP_DEADLINE)
+}
 
 /// Stream the log to one connection from its cursor, after whatever waits in
 /// its outbox, then the exit once everything before it has gone out.
