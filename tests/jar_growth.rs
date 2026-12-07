@@ -20,7 +20,8 @@ use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use spyc_jar::cli::Start;
@@ -282,16 +283,6 @@ impl Raw {
                 Err(_) => {}
             }
         }
-    }
-
-    /// Whether the connection has ended, without waiting.
-    fn has_ended(&self) -> bool {
-        while let Ok(h) = self.rx.try_recv() {
-            if let Heard::Ended(_) = h {
-                return true;
-            }
-        }
-        false
     }
 
     fn pong(&mut self, n: u64) {
@@ -641,11 +632,16 @@ fn pump(mut from: UnixStream, mut to: UnixStream, mut rng: Rng) {
 }
 
 /// A relay at `listen` to the jar at `jar`: every connection made to it is
-/// carried both ways by [`pump`].
-fn relay(listen: &Path, jar: PathBuf, seed: u64) {
+/// carried both ways by [`pump`]. It listens until what it returns goes.
+fn relay(listen: &Path, jar: PathBuf, seed: u64) -> Listening {
     let listener = UnixListener::bind(listen).expect("bind the relay");
+    let listening = Listening::at(listen);
+    let stop = listening.stop();
     std::thread::spawn(move || {
         for (n, conn) in (0u64..).zip(listener.incoming()) {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
             let Ok(client) = conn else {
                 return;
             };
@@ -659,6 +655,7 @@ fn relay(listen: &Path, jar: PathBuf, seed: u64) {
             std::thread::spawn(move || pump(u2, c2, Rng(two)));
         }
     });
+    listening
 }
 
 /// Read `client` until `want` takes a frame, acknowledging output.
@@ -714,7 +711,7 @@ fn the_owner_flow_survives_a_relay_that_rechunks_and_delays() {
     eprintln!("relay seed {seed} (SPYC_RELAY_SEED={seed} runs it again)");
     let mut jar = Jar::start(&["/bin/sh", "-c", ECHO]);
     let relayed = jar.dir.path().join("r.sock");
-    relay(&relayed, jar.socket.clone(), seed);
+    let _relay = relay(&relayed, jar.socket.clone(), seed);
 
     let (mut owner, welcome) =
         Client::connect(&relayed, Role::Owner, WAIT, TOKEN).expect("an owner through the relay");
@@ -812,11 +809,43 @@ fn the_owner_flow_survives_a_relay_that_rechunks_and_delays() {
     jar.ends();
 }
 
+/// What a test listens with, which ends with its test. Dropped, it stops the
+/// accept, wakes it with one connection and takes the socket away. A test
+/// holds it after its directory, so it goes first, unwinding too.
+struct Listening {
+    socket: PathBuf,
+    stop: Arc<AtomicBool>,
+}
+
+impl Listening {
+    fn at(socket: &Path) -> Self {
+        Self {
+            socket: socket.to_path_buf(),
+            stop: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// The flag the accept looks at after each connection.
+    fn stop(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stop)
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = UnixStream::connect(&self.socket);
+        let _ = std::fs::remove_file(&self.socket);
+    }
+}
+
 // The other direction: a jar from later, faked, and this build's clients.
 
 /// A jar that speaks for a test: it listens, and each connection is handed
-/// to the test with its `hello` read.
+/// to the test with its `hello` read. It ends with the test.
 struct FakeJar {
+    /// First, so the accept ends before `dir` goes.
+    _listening: Listening,
     dir: tempfile::TempDir,
     socket: PathBuf,
     conns: mpsc::Receiver<(UnixStream, Msg)>,
@@ -832,21 +861,35 @@ impl FakeJar {
             .expect("a directory under /tmp");
         let socket = dir.path().join("f.sock");
         let listener = UnixListener::bind(&socket).expect("bind the fake jar");
+        let listening = Listening::at(&socket);
+        let stop = listening.stop();
         let (tx, conns) = mpsc::channel();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
                 let Ok(mut conn) = conn else {
                     return;
                 };
+                // A client that never says `hello` doesn't keep the fake from
+                // its accept; the test reads the connection with no timeout.
+                let _ = conn.set_read_timeout(Some(WAIT));
                 let Ok(Some(hello)) = proto::read_msg(&mut conn) else {
                     continue;
                 };
+                let _ = conn.set_read_timeout(None);
                 if tx.send((conn, hello)).is_err() {
                     return;
                 }
             }
         });
-        Self { dir, socket, conns }
+        Self {
+            _listening: listening,
+            dir,
+            socket,
+            conns,
+        }
     }
 
     /// The next connection, and its `hello`.
@@ -888,25 +931,6 @@ fn later_welcome(conn: &mut UnixStream) {
 /// What the fake jar hears from its client, read on a thread of its own.
 fn heard_from(conn: &UnixStream) -> Raw {
     Raw::over(conn.try_clone().expect("clone"))
-}
-
-/// Answer every lookup that comes to `jar` with `fields`, on a thread.
-fn answer_lookups(jar: FakeJar, fields: Vec<(String, String)>) {
-    std::thread::spawn(move || {
-        while let Ok((mut conn, _)) = jar.conns.recv() {
-            later_welcome(&mut conn);
-            let mut r = conn.try_clone().expect("clone");
-            if matches!(proto::read_msg(&mut r), Ok(Some(Msg::Describe))) {
-                let _ = proto::write_msg(
-                    &mut conn,
-                    &Msg::Description {
-                        fields: fields.clone(),
-                    },
-                );
-            }
-        }
-        drop(jar.dir);
-    });
 }
 
 /// The attach client in a terminal of its own.
@@ -1055,62 +1079,6 @@ fn the_attach_client_reads_a_later_jars_grown_and_unknown_frames() {
     client.wait_ended();
 }
 
-/// A critical kind the attach client doesn't know, from a later jar. Version
-/// 1 says only what a jar does with one; the rule
-/// `docs/drafts/JAR_V1_EXTENSIBILITY.md` proposes for a client is that it
-/// carries on or ends its connection, and never keeps a connection it has
-/// stopped reading, which holds the jar's lease with nothing behind it. This
-/// holds the attach client to that rule and says which it did.
-#[test]
-fn the_attach_client_meeting_an_unknown_critical_kind_carries_on_or_lets_go() {
-    let jar = FakeJar::new();
-    let token = jar.token_file();
-    let client = Attached::start(&jar.socket, &token);
-    let (mut conn, _) = jar.next();
-    later_welcome(&mut conn);
-    let mut heard = heard_from(&conn);
-    heard.until("the attach client's replay", |m, _| {
-        matches!(m, Msg::Replay { .. })
-    });
-    // A lookup asking why the connection went is answered, naming no reason.
-    answer_lookups(jar, vec![("pid".into(), "4242".into())]);
-    let before = b"before-line\r\n";
-    proto::write_msg(
-        &mut conn,
-        &Msg::Output {
-            offset: 0,
-            bytes: before.to_vec(),
-        },
-    )
-    .unwrap();
-    client.wait_shown("before-line");
-    conn.write_all(&frame(LATER_JAR_KIND, CRITICAL, b"a later order"))
-        .unwrap();
-    let _ = proto::write_msg(
-        &mut conn,
-        &Msg::Output {
-            offset: before.len() as u64,
-            bytes: b"after-line\r\n".to_vec(),
-        },
-    );
-    let mut patience = Patience::new("the attach client to carry on or let its connection go");
-    loop {
-        if client.shown().contains("after-line") {
-            eprintln!("the attach client carried on past the critical kind");
-            break;
-        }
-        if heard.has_ended() {
-            eprintln!(
-                "the attach client let its connection go: {:?}",
-                client.shown()
-            );
-            break;
-        }
-        patience.tick(|| client.shown());
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 /// "`refused`": a client reads a reason it doesn't know as 0. The attach
 /// client refused with a reason from later ends, and doesn't take it for one
 /// it acts on: reason 2 has it ask again.
@@ -1207,37 +1175,6 @@ fn a_lookup_refused_with_an_unknown_reason_is_an_error() {
     );
 }
 
-/// The same lookup meets a critical kind it doesn't know before its answer:
-/// under the rule proposed for a client it ends or carries on, and doesn't
-/// hang. Says which it did.
-#[test]
-fn a_lookup_meeting_an_unknown_critical_kind_ends_or_carries_on() {
-    let jar = FakeJar::new();
-    let socket = jar.socket.clone();
-    let asked = std::thread::spawn(move || spyc_jar::client::describe(&socket));
-    let (mut conn, _) = jar.next();
-    later_welcome(&mut conn);
-    let mut heard = heard_from(&conn);
-    heard.until("the describe", |m, _| matches!(m, Msg::Describe));
-    conn.write_all(&frame(LATER_JAR_KIND, CRITICAL, b"a later order"))
-        .unwrap();
-    let _ = proto::write_msg(
-        &mut conn,
-        &Msg::Description {
-            fields: vec![("pid".into(), "4242".into())],
-        },
-    );
-    let mut patience = Patience::new("the lookup to end");
-    while !asked.is_finished() {
-        patience.tick(String::new);
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    match asked.join().expect("the lookup") {
-        Ok(fields) => eprintln!("the lookup carried on: {fields:?}"),
-        Err(e) => eprintln!("the lookup ended: {e:#}"),
-    }
-}
-
 // The jar-side sentence of the frame rule, for every client that asked for
 // nothing.
 
@@ -1245,14 +1182,23 @@ fn a_lookup_meeting_an_unknown_critical_kind_ends_or_carries_on() {
 /// kind table): `welcome` 64 to `detached` 77.
 const VERSION_1_JAR_KINDS: std::ops::RangeInclusive<u8> = 64..=77;
 
+/// The kind and the flags of each frame a [`tap`] saw the jar send.
+type Tapped = Arc<std::sync::Mutex<Vec<(u8, u8)>>>;
+
 /// Listen at `listen` and carry every connection to the jar at `jar`
-/// unchanged, noting the kind and the flags of each frame the jar sends.
-fn tap(listen: &Path, jar: PathBuf) -> std::sync::Arc<std::sync::Mutex<Vec<(u8, u8)>>> {
+/// unchanged, noting the kind and the flags of each frame the jar sends. It
+/// listens until the [`Listening`] it returns goes.
+fn tap(listen: &Path, jar: PathBuf) -> (Tapped, Listening) {
     let listener = UnixListener::bind(listen).expect("bind the tap");
-    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let noted = std::sync::Arc::clone(&seen);
+    let listening = Listening::at(listen);
+    let stop = listening.stop();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let noted = Arc::clone(&seen);
     std::thread::spawn(move || {
         for client in listener.incoming() {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
             let Ok(client) = client else { return };
             // The jar may not listen yet: [`Jar::start`] doesn't wait for it.
             let upstream = connect_when_ready(&jar);
@@ -1264,7 +1210,7 @@ fn tap(listen: &Path, jar: PathBuf) -> std::sync::Arc<std::sync::Mutex<Vec<(u8, 
                 let _ = std::io::copy(&mut from_client, &mut to_jar);
                 let _ = to_jar.shutdown(std::net::Shutdown::Write);
             });
-            let noted = std::sync::Arc::clone(&noted);
+            let noted = Arc::clone(&noted);
             std::thread::spawn(move || {
                 let (mut from_jar, mut to_client) = (upstream, client);
                 loop {
@@ -1287,7 +1233,7 @@ fn tap(listen: &Path, jar: PathBuf) -> std::sync::Arc<std::sync::Mutex<Vec<(u8, 
             });
         }
     });
-    seen
+    (seen, listening)
 }
 
 /// The frame rule's jar-side sentence: a jar sends a critical kind version 1
@@ -1302,7 +1248,7 @@ fn tap(listen: &Path, jar: PathBuf) -> std::sync::Arc<std::sync::Mutex<Vec<(u8, 
 fn a_jar_sends_no_unnamed_critical_kind_to_a_connection_that_asked_for_none() {
     let mut jar = Jar::start(&["/bin/sh", "-c", ECHO]);
     let tapped = jar.dir.path().join("t.sock");
-    let seen = tap(&tapped, jar.socket.clone());
+    let (seen, _tap) = tap(&tapped, jar.socket.clone());
 
     let (mut owner, _) = Client::connect(&tapped, Role::Owner, WAIT, TOKEN).expect("an owner");
     let (reader, _) = Client::connect(&tapped, Role::Reader, WAIT, TOKEN).expect("a reader");

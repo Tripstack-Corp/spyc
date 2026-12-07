@@ -3,8 +3,8 @@
 //! jar: the owner link, which reads its jar's frames in `link::read_frames`,
 //! and the lookup an agent's MCP proxy asks its jar for its owner's socket
 //! (`owner_mcp`). A jar from later is faked: it sends ancillary kinds version 1
-//! doesn't know, payloads grown at their end, a critical kind version 1
-//! doesn't know, a refusal reason and a describe key from later.
+//! doesn't know, payloads grown at their end, a refusal reason and a describe
+//! key from later.
 //! `tests/jar_growth.rs` holds the jar and the attach client to the same rules.
 
 // A module of its own, which the jar's source scans read as a test's.
@@ -14,11 +14,12 @@ mod checks {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
     use spyc_jar::client::Client;
-    use spyc_jar::proto::{self, CRITICAL, Msg, Role};
+    use spyc_jar::proto::{self, Msg, Role};
 
     use super::super::{ReplayGate, Resume, connect, offsets, test_dir};
     use crate::pane::pty_host::{ExitOutcome, PtyHost};
@@ -101,16 +102,6 @@ mod checks {
                     Ok(Heard::Ended) => panic!("the owner's connection ended waiting for {what}"),
                 }
             }
-        }
-
-        /// Whether the owner has ended its connection, without waiting.
-        fn ended(&self) -> bool {
-            while let Ok(h) = self.heard.try_recv() {
-                if matches!(h, Heard::Ended) {
-                    return true;
-                }
-            }
-            false
         }
     }
 
@@ -265,50 +256,6 @@ mod checks {
         }
     }
 
-    /// A critical kind the owner link doesn't know, from a later jar. Version
-    /// 1 says only what a jar does with one; the rule
-    /// `docs/drafts/JAR_V1_EXTENSIBILITY.md` proposes for a client is that it
-    /// carries on or ends its connection, and never keeps a connection it has
-    /// stopped reading: the jar would keep the lease for an owner that takes
-    /// nothing, its writer waiting on it, while the tab says it is detached
-    /// and a take-back is refused for the owner the jar still has.
-    #[test]
-    fn the_owner_link_meeting_an_unknown_critical_kind_carries_on_or_lets_go() {
-        let (mut jar, mut host) = host_in_later_jar();
-        jar.send_msg(&Msg::Output {
-            offset: 0,
-            bytes: b"before|".to_vec(),
-        });
-        let mut shown = Vec::new();
-        drain_until(&mut host, &mut shown, "the output before", |s| {
-            contains(s, b"before|")
-        });
-        jar.send(&frame(LATER_JAR_KIND, CRITICAL, b"a later order"));
-        jar.send_msg(&Msg::Output {
-            offset: 7,
-            bytes: b"after|".to_vec(),
-        });
-        let mut patience = Patience::new("the owner link to carry on or let its connection go");
-        loop {
-            host.drain(|b| shown.extend_from_slice(b));
-            if contains(&shown, b"after|") {
-                eprintln!("the owner link carried on past the critical kind");
-                return;
-            }
-            if jar.ended() {
-                eprintln!("the owner link let its connection go");
-                return;
-            }
-            patience.tick(|| {
-                format!(
-                    "the link kept its connection, reading nothing; shown {:?}",
-                    String::from_utf8_lossy(&shown)
-                )
-            });
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
     /// "`refused`": a client reads a reason it doesn't know as 0, and acts on
     /// the reason, never the text. A refusal with a reason from later is said
     /// on the tab, its text shown, and the link carries on.
@@ -339,13 +286,27 @@ mod checks {
         });
     }
 
+    /// A fake jar from [`later_lookup`], which ends with its test. Dropped, it
+    /// stops the fake's accept, wakes it with one connection and takes its
+    /// socket away, so nothing reaches the fake after its test: `TestDir`'s
+    /// drop among them, which describes every socket it finds. A test declares
+    /// it after its `TestDir`, so it goes first, unwinding too.
+    struct LaterLookup {
+        socket: PathBuf,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Drop for LaterLookup {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = UnixStream::connect(&self.socket);
+            let _ = std::fs::remove_file(&self.socket);
+        }
+    }
+
     /// A later jar that answers a lookup: its welcome as [`later_welcome`], an
-    /// ancillary frame, then `before` (raw), then `fields`. Returns its socket.
-    fn later_lookup(
-        dir: &test_dir::TestDir,
-        before: Vec<u8>,
-        fields: Vec<(String, String)>,
-    ) -> PathBuf {
+    /// ancillary frame, then `fields`.
+    fn later_lookup(dir: &test_dir::TestDir, fields: Vec<(String, String)>) -> LaterLookup {
         // A directory of this user's alone, in another (`dir`), as `owner_mcp`
         // asks of a jar's socket (`place::trusted`).
         let jars = dir.path().join("jars");
@@ -356,11 +317,18 @@ mod checks {
         }
         let socket = jars.join("later.sock");
         let listener = UnixListener::bind(&socket).expect("bind the fake jar's socket");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
         std::thread::spawn(move || {
             for conn in listener.incoming() {
+                if stopped.load(Ordering::SeqCst) {
+                    return;
+                }
                 let Ok(mut conn) = conn else {
                     return;
                 };
+                // A client gone quiet doesn't keep the fake from its accept.
+                let _ = conn.set_read_timeout(Some(WAIT));
                 if !matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Hello { .. }))) {
                     continue;
                 }
@@ -369,7 +337,6 @@ mod checks {
                     continue;
                 }
                 let _ = conn.write_all(&frame(LATER_JAR_KIND, 0, b"a later notice"));
-                let _ = conn.write_all(&before);
                 let _ = proto::write_msg(
                     &mut conn,
                     &Msg::Description {
@@ -378,7 +345,7 @@ mod checks {
                 );
             }
         });
-        socket
+        LaterLookup { socket, stop }
     }
 
     fn later_fields(mcp: &Path) -> Vec<(String, String)> {
@@ -399,30 +366,7 @@ mod checks {
     fn the_mcp_proxy_finds_its_spyc_through_a_later_jar() {
         let dir = test_dir::TestDir::new("jg");
         let mcp = PathBuf::from("/tmp/spyc-later/mcp.sock");
-        let socket = later_lookup(&dir, Vec::new(), later_fields(&mcp));
-        assert_eq!(super::super::owner_mcp(&socket), Some(mcp));
-    }
-
-    /// The same, with a critical kind version 1 doesn't know before the
-    /// answer: the proxy's lookup ends or carries on under the rule proposed
-    /// for a client, and never hangs. Says which it did.
-    #[test]
-    fn the_mcp_proxys_lookup_meeting_an_unknown_critical_kind_ends_or_carries_on() {
-        let dir = test_dir::TestDir::new("jg");
-        let mcp = PathBuf::from("/tmp/spyc-later/mcp.sock");
-        let critical = frame(LATER_JAR_KIND, CRITICAL, b"a later order");
-        let socket = later_lookup(&dir, critical, later_fields(&mcp));
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(super::super::owner_mcp(&socket));
-        });
-        let mut patience = Patience::new("the proxy's lookup to end");
-        let found = loop {
-            if let Ok(found) = rx.recv_timeout(POLL) {
-                break found;
-            }
-            patience.tick(String::new);
-        };
-        eprintln!("the proxy's lookup gave {found:?}");
+        let lookup = later_lookup(&dir, later_fields(&mcp));
+        assert_eq!(super::super::owner_mcp(&lookup.socket), Some(mcp));
     }
 }

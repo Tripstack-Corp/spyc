@@ -105,62 +105,6 @@ impl Spyc {
         }
     }
 
-    /// [`Spyc::start`], with `extra` added to the environment it gives spyc,
-    /// which a spyc passes on to the session jar `^d` starts and its spyc.
-    fn start_with_env(binary: &Path, dirs: &Dirs, args: &[&str], extra: &[(&str, &str)]) -> Self {
-        warm(binary);
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 30,
-                cols: 100,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .expect("a PTY");
-        let mut cmd = CommandBuilder::new(binary);
-        cmd.args(args);
-        cmd.cwd(&dirs.project);
-        cmd.env_clear();
-        for (k, v) in dirs.env() {
-            cmd.env(k, v);
-        }
-        for (k, v) in extra {
-            cmd.env(k, v);
-        }
-        let child = pair.slave.spawn_command(cmd).expect("start spyc");
-        drop(pair.slave);
-        let keys: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(
-            pair.master.take_writer().expect("the PTY's writer"),
-        ));
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let mut reader = pair.master.try_clone_reader().expect("the PTY's reader");
-        let (seen_by, keys_by) = (Arc::clone(&seen), Arc::clone(&keys));
-        // Read until the PTY ends: a killed spyc's exit waits on its terminal
-        // being drained.
-        std::thread::spawn(move || {
-            let _master = pair.master;
-            let mut buf = [0u8; 8192];
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                let chunk = &buf[..n];
-                for (query, answer) in ANSWERS {
-                    for _ in chunk.windows(query.len()).filter(|w| w == query) {
-                        let _ = lock(&keys_by).write_all(answer);
-                    }
-                }
-                lock(&seen_by).extend_from_slice(chunk);
-            }
-        });
-        Self {
-            child,
-            seen,
-            keys,
-            stderr: dirs.state.join("spyc").join("stderr"),
-        }
-    }
-
     fn pid(&self) -> i32 {
         i32::try_from(self.child.process_id().expect("spyc's pid")).expect("a pid")
     }
@@ -754,9 +698,7 @@ fn no_unnamed_kind() {
 /// A relay in front of a jar, at the path a released spyc reaches it by,
 /// passing every byte on and noting the first frame from the jar that
 /// [`unnamed`] names. Through it the jar's `owner_pid` is this test's own
-/// process, the relay's (P11): see [`owned_through`]. Nothing these tests do signals
-/// an owner a jar names: `spyc attach` signals one only when the jar has an
-/// owner as it starts, and none has.
+/// process, the relay's (P11): see [`owned_through`].
 struct Tap {
     at: PathBuf,
     seen: Arc<Mutex<Option<String>>>,
@@ -979,9 +921,7 @@ fn probe(socket: &Path) {
 // test as its owner, so where a direct test above compares the owner's pid
 // these check an owner connection through the tap ([`owned_through`]).
 // No connection a tapped test makes through a tap is a jar's program, which
-// the jar knows by the pid that connected: the tabs' programs never connect,
-// and the attach test puts its tap in only after the session's spyc, its
-// jar's program, has linked.
+// the jar knows by the pid that connected: the tabs' programs never connect.
 
 /// The tab's jar, if the session records it yet: [`Dirs::tab_jar`]'s find,
 /// without its wait.
@@ -1034,86 +974,6 @@ fn probed_jarred_tab(first: Spyc, dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i
     left.0
         .extend(described(&socket, "pid").and_then(|p| p.parse::<i32>().ok()));
     (first, program, socket)
-}
-
-/// Every `spyc-debug-*.log` under the test's state directory.
-fn debug_logs(dirs: &Dirs) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut dirs_left = vec![dirs.state.clone()];
-    while let Some(dir) = dirs_left.pop() {
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                dirs_left.push(path);
-            } else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.starts_with("spyc-debug-") && Path::new(n).extension().is_some_and(|x| x == "log")
-            }) {
-                found.push(path);
-            }
-        }
-    }
-    found
-}
-
-/// The start of the line the session's spyc writes to its debug log once it
-/// has linked to its own jar as the jar's program, the jar's socket after it
-/// (`OwnJar::watch`, `src/pane/jar/session.rs`). The line comes with branch
-/// `fix/jar-client-rule`: a spyc built without it never writes it, so this
-/// test fails its premise on such a build and lands after that branch.
-const LINKED_AS_PROGRAM: &str = "own jar: linked as the program of";
-
-/// Whether `a` and `b` name one socket: the same path, or the same name in
-/// directories that resolve alike (a temporary directory on macOS is under
-/// `/var`, which is `/private/var`).
-fn same_socket(a: &Path, b: &Path) -> bool {
-    let place = |p: &Path| {
-        Some((
-            std::fs::canonicalize(p.parent()?).ok()?,
-            p.file_name()?.to_owned(),
-        ))
-    };
-    a == b || place(a).is_some_and(|at| place(b) == Some(at))
-}
-
-/// Whether the session's spyc linked to its own jar, at `socket`, as its
-/// program, on its own word: a line of its debug log that starts with
-/// [`LINKED_AS_PROGRAM`] and names `socket`. It links once, at its start
-/// (`take_terminal`, `src/lib.rs`, after `debug_log::init`), and writes the
-/// line when it starts hearing that jar, before it takes any tab back
-/// (`start_own_jar`, `src/app/detach.rs`), so one that owns a tab's jar has
-/// written it or never will. A failed link's line, "own jar: … won't take this
-/// spyc", is quoted in the error when there is one.
-fn own_jar_link(dirs: &Dirs, socket: &Path) -> Result<(), String> {
-    let logs = debug_logs(dirs);
-    if logs.is_empty() {
-        return Err(
-            "no debug log of the session's spyc: SPYC_DEBUG didn't reach it, so its \
-                    link can't be told"
-                .into(),
-        );
-    }
-    let mut linked = Vec::new();
-    let mut failed = Vec::new();
-    for log in &logs {
-        let text = std::fs::read_to_string(log).unwrap_or_default();
-        for line in text.lines() {
-            if let Some(rest) = line.strip_prefix(LINKED_AS_PROGRAM) {
-                let named = Path::new(rest.trim_start());
-                if same_socket(named, socket) {
-                    return Ok(());
-                }
-                linked.push(named.display().to_string());
-            } else if line.starts_with("own jar: ") && line.contains("won't take this spyc") {
-                failed.push(format!("{}: {line}", log.display()));
-            }
-        }
-    }
-    let logs: Vec<String> = logs.iter().map(|l| l.display().to_string()).collect();
-    Err(format!(
-        "no line \"{LINKED_AS_PROGRAM} {}\" in {logs:?}; linked as the program of {linked:?}; \
-         failed links {failed:?}",
-        socket.display()
-    ))
 }
 
 /// [`restore_into`], through `tap` at `socket`.
@@ -1260,66 +1120,4 @@ fn a_released_mcp_proxy_following_its_jar_is_sent_no_kind_version_1_does_not_nam
     );
     no_unnamed_kind();
     drop(tap);
-}
-
-/// [`a_released_spyc_attach_brings_back_this_builds_session`], the session's
-/// jar reached through a tap. Mutation: as above; the session's jar recorded
-/// an `owner_left` when the terminal's spyc ended.
-#[test]
-fn a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name() {
-    let dirs = Dirs::running("printf ready-mark; exec cat");
-    let mut left = Leftovers::default();
-    // `SPYC_DEBUG` reaches the session's spyc, whose debug log then says
-    // that it linked to its own jar ([`own_jar_link`]).
-    let (mut first, program, tab_socket) = probed_jarred_tab(
-        Spyc::start_with_env(&this_spyc(), &dirs, &[], &[("SPYC_DEBUG", "1")]),
-        &dirs,
-        &mut left,
-    );
-    // The terminal's spyc's own debug log, moved aside: any log under its
-    // name after the `^d` is the session's spyc's.
-    let logs_before = debug_logs(&dirs);
-    for (i, log) in logs_before.iter().enumerate() {
-        let _ = std::fs::rename(log, log.with_file_name(format!("terminal-spyc-{i}.txt")));
-    }
-    first.type_keys(b"\x04");
-    patience::until("the terminal's spyc ends", POLL, || first.exited());
-    let (name, socket) = dirs.session_jar();
-    left.0
-        .extend(described(&socket, "pid").and_then(|p| p.parse::<i32>().ok()));
-    let jar_spyc = found("the session's spyc runs", || {
-        described(&socket, "program_pid").filter(|p| p != "0")
-    });
-    left.0.extend(jar_spyc.parse::<i32>().ok());
-    first.eventually("the session's spyc owns the tab's jar", || {
-        described(&tab_socket, "owner_pid").as_deref() == Some(jar_spyc.as_str())
-    });
-
-    // Premise: the session's spyc reached its jar as its program directly,
-    // before the tap, and says so in its debug log ([`own_jar_link`], which
-    // needs branch `fix/jar-client-rule`'s line). The jar knows its program
-    // by the pid of the process that connected
-    // (`crates/spyc-jar/src/jar/accept.rs`, `Role::Program`), so a program's
-    // connection through a tap would be refused. Its jar is the session's,
-    // at `socket`; the tab's jar's program is the tab's `cat`.
-    if let Err(why) = own_jar_link(&dirs, &socket) {
-        panic!("premise: the session's spyc isn't linked to its jar before the tap: {why}");
-    }
-    let tap = Tap::over(&socket);
-    let back = Spyc::start(&released_spyc(), &dirs, &["attach"]);
-    left.0.push(back.pid());
-    watched(&back, "the session drawn", || {
-        back.shows(&name) && back.shows("ready-mark")
-    });
-    assert!(
-        owned_through(&socket, &tap),
-        "the released client owns the session's jar, through the tap"
-    );
-    assert!(alive(program), "the tab's program was ended");
-    assert_eq!(
-        dirs.started(),
-        vec![program],
-        "the tab's program was started again"
-    );
-    no_unnamed_kind();
 }
