@@ -2395,3 +2395,53 @@ fn a_restart_whose_worker_stops_once_its_kill_went_keeps_the_kill() {
         );
     });
 }
+
+/// `^a x` on a tab whose restart's kill went, its end unseen: it asks
+/// nothing, closes the tab, starts nothing, says nothing of the program
+/// running, and leaves the program as it was (#1792, the refuter's P4a).
+#[test]
+fn x_on_a_tab_whose_kill_went_unseen_closes_it_saying_nothing_runs() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, _) = told_and_outlived(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.close_active_tab();
+        let asked = matches!(app.state.mode, Mode::Prompting(_));
+        if asked {
+            app.handle_key(key('y')).unwrap();
+        }
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(!asked, "^a x asked: {flash}");
+        assert!(app.runtime.project().pane_tabs.is_none(), "the tab stayed");
+        assert!(!flash.contains("still run"), "{flash}");
+        assert_eq!(starts(dir.path()), vec![first], "a start");
+        assert!(alive(first), "^a x ended the program it says nothing of");
+    });
+}
+
+/// `^a x` on a live tab whose jar is stopped, held and silent: it asks,
+/// closes the tab, starts nothing, and says nothing of the program running
+/// (#1792, the refuter's P4b).
+#[test]
+fn x_on_a_tab_whose_jar_is_held_and_silent_asks_and_closes_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, _, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        stop(jar);
+        app.close_active_tab();
+        let asked = matches!(app.state.mode, Mode::Prompting(_));
+        if asked {
+            app.handle_key(key('y')).unwrap();
+        }
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        let _ = rustix::process::kill_process(jar, rustix::process::Signal::CONT);
+        assert!(asked, "^a x didn't ask on a live tab");
+        assert!(app.runtime.project().pane_tabs.is_none(), "the tab stayed");
+        assert!(!flash.contains("still run"), "{flash}");
+        assert_eq!(starts(dir.path()), vec![first], "a start");
+    });
+}
