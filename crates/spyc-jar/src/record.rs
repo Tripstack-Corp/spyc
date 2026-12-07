@@ -18,7 +18,7 @@
 //! else its program ended as the last program-end line says, else nothing.
 
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// The most a log holds; past it, its older half goes.
@@ -92,11 +92,14 @@ impl Kind {
 /// is marked too. A log that can't be written is left: it records a
 /// failure, and failing to record it fails nothing more.
 pub(crate) fn note(socket: &Path, kind: Kind, line: &str) {
+    // A line with no text is still one line of its kind.
+    let line = if line.is_empty() { "\n" } else { line };
     let at = path(socket);
     if std::fs::metadata(&at).is_ok_and(|m| m.len() >= CAP) {
         keep_newer_half(&at);
     }
     let Ok(mut log) = std::fs::OpenOptions::new()
+        .read(true)
         .append(true)
         .create(true)
         .mode(0o600)
@@ -114,6 +117,13 @@ pub(crate) fn note(socket: &Path, kind: Kind, line: &str) {
         kind.marker()
     );
     let mut text = String::new();
+    // A line a writer cut short ends here, so this one starts a line of its
+    // own rather than being read as the torn one's.
+    let len = log.metadata().map_or(0, |m| m.len());
+    let mut tail = [0u8];
+    if len > 0 && log.read_at(&mut tail, len - 1).is_ok_and(|n| n == 1) && tail[0] != b'\n' {
+        text.push('\n');
+    }
     for l in line.lines() {
         use std::fmt::Write as _;
         let _ = writeln!(text, "{head}: {l}");
