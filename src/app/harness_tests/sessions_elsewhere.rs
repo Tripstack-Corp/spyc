@@ -245,3 +245,20 @@ fn a_session_jars_own_restore_restores_what_an_older_spyc_released() {
         assert_eq!(app.state.session_id, Some(1), "it isn't its own file");
     });
 }
+
+/// The `-r` picker's row for a session saved elsewhere says spyc can't see
+/// whether it still runs there.
+#[test]
+fn the_picker_says_it_cant_see_a_session_saved_elsewhere_run() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        elsewhere::save(1, "ELSEWHERE_TEST", crate_root());
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.show_session_picker();
+        let row = cursored_line(&app);
+        assert!(
+            row.contains("can't see whether it still runs there"),
+            "its row doesn't say spyc can't see it run: {row}"
+        );
+    });
+}
