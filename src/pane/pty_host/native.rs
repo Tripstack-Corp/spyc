@@ -128,7 +128,13 @@ pub(super) fn spawn(
             if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
-            if libc::ioctl(0, libc::TIOCSCTTY as _, 0) == -1 {
+            // `TIOCSCTTY` is a `u32` on macOS, where `ioctl` takes a `c_ulong`;
+            // on Linux it already has the request's type.
+            #[cfg(target_os = "macos")]
+            let tiocsctty = libc::c_ulong::from(libc::TIOCSCTTY);
+            #[cfg(not(target_os = "macos"))]
+            let tiocsctty = libc::TIOCSCTTY;
+            if libc::ioctl(0, tiocsctty, 0) == -1 {
                 return Err(std::io::Error::last_os_error());
             }
             #[cfg(target_os = "linux")]
