@@ -170,16 +170,19 @@ impl App {
         manifest.process_started = None;
         manifest.process_exact = crate::state::sessions::ProcessExact::default();
         if let Some(place) = self.runtime.jar_place.clone() {
-            let session = (!manifest.name.is_empty()).then(|| {
-                crate::pane::jar::place::this_users_sessions()
-                    .join(format!("{}.sock", manifest.name))
-            });
+            // Its own jar's token by every address that goes by its name.
+            let session = if manifest.name.is_empty() {
+                Vec::new()
+            } else {
+                crate::pane::jar::session::sockets_named(&place.tokens, &manifest.name)
+            };
             let tabs = manifest.projects.iter().flat_map(|p| &p.tabs);
             let sockets = tabs
                 .flat_map(|t| {
                     let by_id = (!t.pane_id.is_empty()).then(|| place.socket(&t.pane_id));
                     t.jar_socket.clone().into_iter().chain(by_id)
                 })
+                .chain(manifest.tasks.iter().map(|t| t.jar_socket.clone()))
                 .chain(session);
             for socket in sockets {
                 if let Err(e) = crate::pane::jar::take_over_token(&place, &socket) {
