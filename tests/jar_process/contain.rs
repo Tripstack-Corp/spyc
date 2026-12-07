@@ -272,6 +272,19 @@ fn a_held_jars_lookup_is_closed_however_long_it_sends_what_isnt_its_question() {
     }
 }
 
+/// The refuter on #1789: a held jar's lookup that sends frames the jar
+/// answers and never takes the answers is closed at its deadline, whatever
+/// its answers are doing: before a lookup welcomed after it is.
+#[test]
+fn a_held_jars_lookup_that_wont_take_its_answers_is_closed_at_its_deadline() {
+    let h = held_by("error");
+    assert_failed(&h, "held");
+    assert!(
+        !a_lookup_that_wont_read_outlives_a_later_one(&h.jar.socket),
+        "a held jar's lookup that won't take its answers outlived one welcomed after it"
+    );
+}
+
 /// Write `bytes` to `s` a byte at a time, `pace` before each, while it
 /// takes them.
 fn trickled(s: &UnixStream, bytes: &[u8], pace: Duration) {

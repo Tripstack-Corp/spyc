@@ -134,6 +134,19 @@ fn a_lookup_sent_what_isnt_its_question_is_closed_at_its_deadline() {
     }
 }
 
+/// The refuter on #1789: a lookup's 5 s bound its answers too. One that
+/// sends frames the jar answers and never takes the answers is closed at its
+/// deadline, whatever its answers are doing: before a lookup welcomed after
+/// it is.
+#[test]
+fn a_lookup_that_wont_take_its_answers_is_closed_at_its_deadline() {
+    let jar = Jar::start(&[], &["/bin/cat"]);
+    assert!(
+        !a_lookup_that_wont_read_outlives_a_later_one(&jar.socket),
+        "a lookup that won't take its answers outlived one the jar welcomed after it"
+    );
+}
+
 /// A lookup's question is whole within 5 s of its welcome: one begun inside
 /// them and trickled past them is not answered. Begun 3 s on, a byte every
 /// 600 ms, it is whole about 6 s on, where a frame's own 5 s from its start
