@@ -242,9 +242,10 @@ impl App {
                     if expanded.is_dir() {
                         expanded
                     } else {
-                        bad_cwds.push(spyc_jar::clean::shown_name(&crate::paths::display_tilde(
-                            &expanded,
-                        )));
+                        bad_cwds.push(spyc_jar::clean::shown_path(
+                            &crate::paths::display_tilde(&expanded),
+                            spyc_jar::clean::NAME_AT_MOST,
+                        ));
                         self.state.default_pane_cwd()
                     }
                 }
@@ -385,7 +386,6 @@ mod app_tests {
     /// The path is built here rather than under the OS temp dir, whose
     /// length differs from one system to the next.
     #[test]
-    #[ignore = "red: a path is cut at its end, so its last component is lost (#1868)"]
     fn a_deep_gone_cwd_keeps_its_last_component_inside_the_bound() {
         use unicode_width::UnicodeWidthStr as _;
         let tmp = tempfile::tempdir().unwrap();

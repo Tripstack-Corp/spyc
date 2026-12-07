@@ -1,7 +1,7 @@
 //! #1868: a name spyc didn't write reaches a question, a flash or a stand-in
 //! line only through the one cleaner, `spyc_jar::clean`, where it is shown,
-//! never where it is stored or compared. Two rules, over the production half
-//! of every `.rs` file under `src/app/` and `src/pane/`:
+//! never where it is stored or compared. Three rules, over the production
+//! half of every `.rs` file under `src/app/` and `src/pane/`:
 //!
 //! - A tab's label is stored as given: no write of a `label` field, and not
 //!   `TabInfo::new` or `TabInfo::relabel`, goes through the cleaner, since
@@ -14,6 +14,9 @@
 //!   one, a local bound from one, or a parameter named for one
 //!   ([`NAMED_PARAMS`]) outside a cleaner's call ([`CLEANERS`]), save the
 //!   calls [`SHOWN_RAW`] names.
+//! - A path is cut at its front, through `clean::shown_path`, so its last
+//!   component shows: no end-cutting cleaner takes an argument that reads
+//!   as one ([`PATH_READS`]).
 //!
 //! What it can't see: a name handed to a helper under a parameter of
 //! another name, read through a field [`SOURCES`] doesn't list, or bound by
@@ -63,9 +66,14 @@ const NAMED_PARAMS: &[&str] = &["cmd", "command", "cmd_display", "title"];
 const CLEANERS: &[&str] = &[
     "clean::shown(",
     "clean::shown_name(",
+    "clean::shown_path(",
     "shown_label(",
     "shown(",
 ];
+
+/// What marks a cleaner's argument as a path, which [`CLEANERS`]' end cut
+/// would lose the last component of: it goes through `clean::shown_path`.
+const PATH_READS: &[&str] = &["display_tilde(", ".display()", "cwd", "path"];
 
 /// Text calls that show such a name as it is, each by its file and a piece
 /// of its arguments, and why.
@@ -384,6 +392,40 @@ fn no_text_spyc_builds_shows_a_name_it_didnt_write_uncleaned() {
     assert!(
         offenders.is_empty(),
         "a name spyc didn't write reaches the screen without spyc_jar::clean (#1868):\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// A path is shown by its end (#1868): no end-cutting cleaner takes one.
+#[test]
+fn a_path_is_cut_so_its_end_shows() {
+    let files = sources();
+    let (mut end_cuts, mut path_cuts) = (0, 0);
+    let mut offenders = Vec::new();
+    for file in &files {
+        path_cuts += find_all(&file.code, "clean::shown_path(").len();
+        for cleaner in ["clean::shown(", "clean::shown_name("] {
+            for at in find_all(&file.code, cleaner) {
+                let open = at + cleaner.chars().count() - 1;
+                let Some(close) = closing(&file.code, open) else {
+                    continue;
+                };
+                end_cuts += 1;
+                let args: String = file.code[open..=close].iter().collect();
+                if PATH_READS.iter().any(|read| args.contains(read)) {
+                    let args = args.split_whitespace().collect::<Vec<_>>().join(" ");
+                    offenders.push(format!("{}: {cleaner}{args}", file.path));
+                }
+            }
+        }
+    }
+    assert!(
+        end_cuts > 20 && path_cuts >= 2,
+        "premise: the scan found {end_cuts} end cuts and {path_cuts} path cuts"
+    );
+    assert!(
+        offenders.is_empty(),
+        "a path is cut at its end, losing its last component (#1868):\n{}",
         offenders.join("\n")
     );
 }

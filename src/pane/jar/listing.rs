@@ -70,16 +70,16 @@ fn line(socket: &Path, now: u64) -> String {
         Ok(fields) => fields,
         Err(e) => return format!("{id}  no answer ({e:#})"),
     };
-    // What a jar describes came off its socket: each field cleaned (#1868).
-    let get = |key: &str| {
-        spyc_jar::clean::shown(
-            fields
-                .iter()
-                .find(|(k, _)| k == key)
-                .map_or("", |(_, v)| v.as_str()),
-            spyc_jar::client::SHOWN_AT_MOST,
-        )
+    // What a jar describes came off its socket: each field cleaned, and a
+    // path cut so its end shows (#1868).
+    let field = |key: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or("", |(_, v)| v.as_str())
     };
+    let get = |key: &str| spyc_jar::clean::shown(field(key), spyc_jar::client::SHOWN_AT_MOST);
+    let path = |key: &str| spyc_jar::clean::shown_path(field(key), spyc_jar::client::SHOWN_AT_MOST);
     let what = match get("label").as_str() {
         "" => get("program"),
         label => format!(
@@ -109,8 +109,8 @@ fn line(socket: &Path, now: u64) -> String {
         get("build"),
         get("owner"),
         get("linger"),
-        get("log")
-    ) + &match get("record").as_str() {
+        path("log")
+    ) + &match path("record").as_str() {
         "" => String::new(),
         record => {
             super::place::record_shown(socket);
