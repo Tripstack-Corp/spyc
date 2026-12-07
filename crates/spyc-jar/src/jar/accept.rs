@@ -10,8 +10,9 @@
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
-use super::conn::{LOOKUP_DEADLINE, run_conn};
+use super::conn::{LOOKUP_DEADLINE, lookup_deadline, run_conn};
 use super::{By, Conn, Outbox, Shared, State};
 use crate::proto::{self, Msg, Role, reason};
 
@@ -45,9 +46,6 @@ fn others_carried(shared: &Shared, st: &State) -> usize {
 
 pub(super) fn register(shared: &Shared, id: u64, role: Role, sock: Arc<UnixStream>) -> Arc<Conn> {
     no_sigpipe(&sock);
-    if role == Role::Lookup {
-        let _ = sock.set_write_timeout(Some(LOOKUP_DEADLINE));
-    }
     let conn = Arc::new(Conn {
         role,
         peer_pid: peer_pid(&sock).unwrap_or(0),
@@ -60,6 +58,8 @@ pub(super) fn register(shared: &Shared, id: u64, role: Role, sock: Arc<UnixStrea
         // A lookup has no writer.
         writer_done: AtomicBool::new(role == Role::Lookup),
         released: AtomicBool::new(false),
+        // Registered as its welcome goes: its 5 s start here.
+        answer_by: Mutex::new((role == Role::Lookup).then(|| Instant::now() + lookup_deadline())),
     });
     shared.conns().insert(id, Arc::clone(&conn));
     conn

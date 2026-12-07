@@ -93,6 +93,10 @@ pub(crate) struct Conn {
     /// Let go (`conn::release`): an owner's connection holds the lease from
     /// its welcome until then.
     pub(crate) released: AtomicBool,
+    /// A lookup's deadline: by when it asks its one question and takes every
+    /// answer, from its welcome or from the end of an upgrade's park. `None`
+    /// for every other role.
+    pub(crate) answer_by: Mutex<Option<Instant>>,
 }
 
 /// A thread that may hold bytes in flight, and so parks for an upgrade.

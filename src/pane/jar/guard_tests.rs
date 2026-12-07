@@ -285,7 +285,7 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
         "SO_SNDTIMEO",
     ];
     // (file, function, name, why it may set one there)
-    const SITES: [(&str, &str, &str, &str); 10] = [
+    const SITES: [(&str, &str, &str, &str); 11] = [
         (
             "client.rs",
             "set_timeout",
@@ -317,10 +317,10 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
             "a held jar, on a lookup",
         ),
         (
-            "jar/accept.rs",
-            "register",
+            "held.rs",
+            "lookup",
             "set_write_timeout",
-            "the jar, on a lookup",
+            "a held jar, on a lookup from its welcome",
         ),
         (
             "jar/accept.rs",
@@ -339,6 +339,12 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
             "stream_log",
             "set_write_timeout",
             "the jar's writer to a connection",
+        ),
+        (
+            "jar/outbox.rs",
+            "send",
+            "set_write_timeout",
+            "the jar, a lookup's answer by what is left of its deadline",
         ),
         (
             "upgrade.rs",
