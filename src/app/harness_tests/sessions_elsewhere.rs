@@ -366,3 +366,58 @@ fn a_host_name_from_another_machines_record_is_shown_escaped_and_cut_short() {
         elsewhere::assert_shown_safely(&prompt.prefix, "the take-over question");
     });
 }
+
+/// Taking over a session renamed with `:name` makes its own jar's token this
+/// spyc's, found by the address its socket kept, and its tasks' jar tokens
+/// too.
+#[test]
+fn taking_a_renamed_session_over_makes_its_session_and_task_tokens_this_spycs() {
+    use crate::proc_group::table::Whereabouts;
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            std::time::Duration::from_secs(5),
+        );
+        let place = app.runtime.jar_place.clone().expect("jars are on");
+        let session = crate::pane::jar::place::this_users_sessions().join("ADDRESS_TEST.sock");
+        crate::pane::jar::session::write_name(&session, "RENAMED_TEST")
+            .expect("rename the session");
+        let task = place.socket("task-1848");
+        let saved = elsewhere::save(1, "RENAMED_TEST", crate_root());
+        let tasks = vec![crate::state::sessions::SavedTask {
+            title: "task".into(),
+            cmd_display: "cat".into(),
+            jar_socket: task.clone(),
+        }];
+        elsewhere::set(
+            &saved,
+            "tasks",
+            serde_json::to_value(tasks).expect("tasks are JSON"),
+        );
+        for socket in [&session, &task] {
+            elsewhere::token(&place.tokens, socket, b"the other spyc's token");
+            assert_eq!(
+                elsewhere::token_owner(&place.tokens, socket),
+                Some(Whereabouts::Elsewhere),
+                "premise: the other machine keeps {}",
+                socket.display()
+            );
+        }
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('t'));
+        assert!(restored(&app), "premise: taking it over restored it");
+        assert_eq!(
+            elsewhere::token_owner(&place.tokens, &session),
+            Some(Whereabouts::Here),
+            "the renamed session's own token is still the other machine's"
+        );
+        assert_eq!(
+            elsewhere::token_owner(&place.tokens, &task),
+            Some(Whereabouts::Here),
+            "its task's token is still the other machine's"
+        );
+    });
+}

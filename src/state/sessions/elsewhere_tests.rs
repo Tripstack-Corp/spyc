@@ -249,3 +249,15 @@ pub fn assert_shown_safely(text: &str, what: &str) {
         text.chars().take(200).collect::<String>()
     );
 }
+
+/// Where the spyc that keeps the token for the jar at `socket` in the tokens
+/// directory `dir` ran, as the token's owner record says.
+pub fn token_owner(dir: &Path, socket: &Path) -> Option<crate::proc_group::table::Whereabouts> {
+    use crate::proc_group::table::{self, Table};
+    let owner = dir
+        .parent()?
+        .join("jar-token-owners")
+        .join(socket.file_stem()?);
+    let saved: Table = serde_json::from_slice(&std::fs::read(owner).ok()?).ok()?;
+    Some(table::judge(&saved, &table::here()))
+}
