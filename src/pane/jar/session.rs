@@ -589,6 +589,23 @@ fn read_name(file: &Path) -> Option<String> {
         .and_then(|s| crate::state::session_names::normalize(s.trim()))
 }
 
+/// The sockets of the sessions that go by `name` whose tokens are kept in
+/// `tokens` (#1848): a session renamed with `:name` keeps its socket's
+/// address, so its token is found by the name kept for that address.
+pub fn sockets_named(tokens: &Path, name: &str) -> Vec<PathBuf> {
+    let Ok(entries) = crate::state::private::list(tokens) else {
+        return Vec::new();
+    };
+    let sessions = this_users_sessions();
+    entries
+        .into_iter()
+        .filter_map(|e| e.name.to_str().map(String::from))
+        .filter(|stem| !stem.starts_with('.'))
+        .map(|stem| sessions.join(format!("{stem}.sock")))
+        .filter(|socket| shown_name(socket).as_deref() == Some(name))
+        .collect()
+}
+
 /// The name the session at `socket` goes by: the one kept for it under
 /// spyc's state, else the one an older spyc kept beside its socket, else its
 /// address. `None` for a path with no file name.
