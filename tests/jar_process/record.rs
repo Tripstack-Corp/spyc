@@ -237,3 +237,29 @@ fn a_jar_that_cant_reap_its_program_records_a_failure() {
         "the record doesn't say the jar failed: {text:?}"
     );
 }
+
+/// #1792: a jar whose starter left `SIGCHLD` ignored still collects its
+/// program's exit, and its record says the code the program exited with.
+#[test]
+fn a_jar_started_with_sigchld_ignored_records_its_programs_exit_code() {
+    let jar = Jar::spawn_with(
+        Some(r#"exec perl -e '$SIG{CHLD} = "IGNORE"; exec @ARGV' "$0" "$@""#.into()),
+        &[],
+        None,
+        &[],
+        &sh("exit 3"),
+        Some(spyc_jar::cli::UNTIL_READ),
+    );
+    let log = PathBuf::from(described(&jar, "record"));
+    let text = once_its_program_ended(&jar, &log);
+    use spyc_jar::record::{Kind, last};
+    assert!(
+        last(&text, Kind::ProgramEnd).is_some_and(|t| t.contains("exited with code 3")),
+        "the record doesn't say the code the program exited with: {text:?}"
+    );
+    assert_eq!(
+        last(&text, Kind::Failure),
+        None,
+        "a jar that kept its program's exit failed: {text:?}"
+    );
+}
