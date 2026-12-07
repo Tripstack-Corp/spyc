@@ -1484,6 +1484,48 @@ fn once_its_kill_went_neither_r_nor_hooks_says_its_program_still_runs() {
     });
 }
 
+/// Once a restart's kill went and its end wasn't seen, a second restart of
+/// the tab, confirmed while nothing can tell its jar has gone (its lock is
+/// held) and the jar doesn't answer, starts nothing, and nothing it shows
+/// says the program still runs: it was told to end and its end wasn't seen
+/// (#1792, D6).
+#[test]
+fn a_second_restart_once_a_kill_went_never_says_its_program_still_runs() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "signal-looked");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, socket) = told_and_outlived(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let _lock = HeldLock::of(&socket);
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        app.handle_key(key('y')).unwrap();
+        eventually("the second restart to start or refuse", || {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            let tab = tabs(&mut app).active();
+            starts(dir.path()).len() > 1 || (!tab.starting() && tab.exit_status().is_some())
+        });
+        let _started = Ends(starts(dir.path()));
+        let shown = format!(
+            "{} {}",
+            screen(&mut app).replace('\n', ""),
+            app.flash_text().unwrap_or_default()
+        );
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "a second copy started: {shown}"
+        );
+        assert!(
+            !shown.contains("still run") && !shown.contains("runs on"),
+            "{shown}"
+        );
+        assert!(shown.contains("told to end"), "{shown}");
+    });
+}
+
 /// A restart whose jar goes once its kill is sent, before the program's
 /// exit came over the tab's connection, starts nothing, and the tab says the
 /// program was told to end and its end wasn't seen, never that it still
