@@ -47,8 +47,8 @@ pub struct ReportedStatus {
     pub overridden_by_approval: bool,
     /// Why a previously live report yielded before TTL expiry, for `:why-status`.
     pub retired_reason: Option<RetiredReason>,
-    /// What the agent said it is doing, bounded and stripped of control
-    /// characters (`mcp_cmd::report_note`). For a hook-inferred `waiting`, what
+    /// What the agent said it is doing, bounded and its control and format
+    /// characters escaped (`mcp_cmd::report_note`). For a hook-inferred `waiting`, what
     /// it waits on.
     pub note: Option<String>,
     /// What a hook's `blocked` report waits on, from the event's metadata

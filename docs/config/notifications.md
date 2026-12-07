@@ -64,7 +64,8 @@ tool acts on, after its label, wherever the label shows:
 It is off by default, since it is tool input and a desktop notification can
 leave the machine, and only your own `~/.spycrc.toml` can turn it on; a
 project's `.spycrc.toml` can only turn it off. It is one line: the first,
-without control characters, cut short at 60 characters. spyc holds it in memory
+its control and invisible characters shown escaped (`\u{202e}`), cut short at
+60 columns with a count of what's hidden. spyc holds it in memory
 only while the agent waits, never in `:activity dump`, `:why-status` or a saved
 session.
 

@@ -276,18 +276,11 @@ fn appended(path: &Path, offset: &mut u64) -> Vec<String> {
         .collect()
 }
 
-/// `text` with each control character as something seen, never acted on: a
-/// C0 control as its Unicode picture (`␛` for an escape), DEL as `␡`, and
-/// any other as `�`.
+/// `text` with each control and format character escaped, seen and never
+/// acted on (`\u{1b}` for an escape): the one cleaner's
+/// [`spyc_jar::clean::seen`].
 pub fn visible(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)).unwrap_or('\u{fffd}'),
-            '\u{7f}' => '\u{2421}',
-            c if c.is_control() => '\u{fffd}',
-            c => c,
-        })
-        .collect()
+    spyc_jar::clean::seen(text)
 }
 
 /// The columns an event's place is padded to, so what happened lines up.
@@ -410,7 +403,6 @@ mod tests {
     /// #1868: `:events` shows a bidi override or an invisible character
     /// escaped, as every other place spyc shows text it didn't write.
     #[test]
-    #[ignore = "red: :events keeps bidi and invisible characters (#1868)"]
     fn a_line_shows_its_format_characters_escaped() {
         assert_eq!(visible("a\u{202e}b\u{200b}c"), r"a\u{202e}b\u{200b}c");
     }

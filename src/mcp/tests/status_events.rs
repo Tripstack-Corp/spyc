@@ -141,7 +141,6 @@ fn correlated_question_reports_cross_the_protocol_boundary() {
 /// note reaches the loop already cleaned, and `unknown` (a dot state, not a
 /// report) is refused.
 #[test]
-#[ignore = "red: report_note is a second cleaner (#1868)"]
 fn report_status_accepts_waiting_with_a_cleaned_note() {
     let tools = crate::mcp::tool_schemas::tools();
     let schema = tools["tools"]

@@ -12,6 +12,11 @@ use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 /// columns, the cut's count included.
 pub const NAME_AT_MOST: usize = 60;
 
+/// The narrowest bound [`shown`] and [`shown_path`] keep.
+///
+/// The cut's count needs that much room, so a smaller one is raised to it.
+pub const AT_LEAST: usize = 24;
+
 /// `text` as it may be shown, in at most `at_most` columns.
 ///
 /// Each control character (an escape sequence's `ESC`, a line break) and
@@ -24,6 +29,7 @@ pub const NAME_AT_MOST: usize = 60;
 /// start; the count fits inside `at_most`, given room for it (some 25
 /// characters). Shown again, it is unchanged.
 pub fn shown(text: &str, at_most: usize) -> String {
+    let at_most = at_most.max(AT_LEAST);
     let out = escaped(text);
     if out.width() <= at_most {
         return out;
@@ -49,13 +55,15 @@ pub fn shown(text: &str, at_most: usize) -> String {
     format!("{kept}{}", cut_mark(total - kept.chars().count()))
 }
 
-/// A path as it may be shown, in at most `at_most` columns: escaped as
-/// [`shown`] escapes, but cut at its front, so its end survives, the last
-/// components that tell it from its neighbours:
+/// A path as it may be shown, in at most `at_most` columns, its end kept.
+///
+/// Escaped as [`shown`] escapes, but cut at its front, so its end survives,
+/// the last components that tell it from its neighbours:
 /// `(+40 more chars) …/project/src/main.rs`. The cut falls where a
 /// component starts when a whole one fits; a last component wider than the
 /// room keeps its end. Shown again, it is unchanged.
 pub fn shown_path(path: &str, at_most: usize) -> String {
+    let at_most = at_most.max(AT_LEAST);
     let out = escaped(path);
     if out.width() <= at_most {
         return out;
@@ -86,8 +94,26 @@ pub fn shown_path(path: &str, at_most: usize) -> String {
     format!("{}{kept}", front_mark(total - kept.chars().count()))
 }
 
-/// `text` with each control and [`unseen`] character escaped and each run of
-/// other whitespace one space, trimmed.
+/// `text` with each control and [`unseen`] character escaped, nothing else.
+///
+/// It escapes as [`shown`] does, with no cut and its spacing kept: for text
+/// whose place bounds and lays it out itself, a HUD cell or the terminal's
+/// title.
+pub fn seen(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() || unseen(c) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `text` escaped as [`seen`] escapes it.
+///
+/// Each run of other whitespace becomes one space, and the ends are trimmed.
 fn escaped(text: &str) -> String {
     let mut out = String::new();
     let mut in_space = false;
@@ -164,7 +190,7 @@ pub const fn unseen(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{NAME_AT_MOST, shown, shown_name, shown_path, unseen};
+    use super::{NAME_AT_MOST, seen, shown, shown_name, shown_path, unseen};
 
     /// One of each range `unseen` holds, its first and its last.
     const FORMAT: &[char] = &[
@@ -297,7 +323,6 @@ mod tests {
     /// The cut's count needs some 24 columns: a smaller bound is raised to
     /// that, so what is shown fits and, shown again, is unchanged.
     #[test]
-    #[ignore = "red: a bound narrower than the cut's count isn't idempotent (#1868)"]
     fn a_small_bound_is_raised_so_shown_again_is_unchanged() {
         let long = "x".repeat(400);
         for at_most in 0..=30 {
@@ -310,6 +335,13 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn seen_escapes_as_shown_does_and_keeps_the_rest() {
+        let raw = "  a\u{202e}b\u{1b}[2J  c\u{E0041}  ";
+        assert_eq!(seen(raw), "  a\\u{202e}b\\u{1b}[2J  c\\u{e0041}  ");
+        assert_eq!(seen(&seen(raw)), seen(raw));
     }
 
     #[test]

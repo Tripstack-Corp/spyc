@@ -403,8 +403,8 @@ can leave the machine.
 names what its tool acts on: Bash's `description`, or the file name of an
 `Edit`/`MultiEdit`/`Write`/`NotebookEdit`. The reporter's payload reader keeps
 just those two `tool_input` strings while bytes pass by and makes one line of
-them (`status_hook::BlockedDetail`: the first line, control characters out, 60
-characters at most). It rides the hook event to spyc with a `blocked` report
+them (`status_hook::BlockedDetail`: the first line through `spyc_jar::clean::shown`,
+its control and format characters escaped, 60 columns at most). It rides the hook event to spyc with a `blocked` report
 alone, and never into the reporter's trace. `waiting::take_detail` takes it off
 the event on arrival, so the tab's hook history never holds it, and keeps it on
 `ReportedStatus::blocked_detail` only while the option is on; a

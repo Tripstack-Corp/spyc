@@ -864,17 +864,11 @@ fn source_label(source: Availability, file: &str) -> String {
     }
 }
 
-/// Paths and labels can contain control characters; never emit terminal commands.
+/// Paths and labels can contain control and format characters: each is
+/// escaped by the one cleaner, so none emits a terminal command or reorders
+/// the row. The HUD bounds its cells itself, so nothing is cut here.
 pub fn safe_label(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_control() {
-            out.extend(c.escape_default());
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    spyc_jar::clean::seen(text)
 }
 
 #[cfg(test)]
@@ -885,7 +879,6 @@ mod tests {
 
     /// #1868: a HUD label or note shows a bidi override escaped.
     #[test]
-    #[ignore = "red: safe_label keeps bidi and invisible characters (#1868)"]
     fn a_label_shows_its_format_characters_escaped() {
         assert_eq!(safe_label("a\u{202e}b\u{2066}c"), r"a\u{202e}b\u{2066}c");
     }

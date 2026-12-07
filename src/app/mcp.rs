@@ -258,12 +258,13 @@ impl App {
                 }
                 self.state.rebuild_rows();
                 let count = self.state.cur().rows.len();
+                // An agent's pattern, so cleaned before it is flashed (#1868).
                 let label = self
                     .state
                     .cur()
                     .temp_filter
                     .as_deref()
-                    .unwrap_or("(cleared)");
+                    .map_or_else(|| "(cleared)".to_owned(), spyc_jar::clean::shown_name);
                 self.state.flash_info(format!("[mcp] filter: {label}"));
                 self.write_context();
                 McpResponse::Ok {

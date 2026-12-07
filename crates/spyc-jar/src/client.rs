@@ -33,6 +33,15 @@ impl std::fmt::Display for Refusal {
 
 /// The most of a refusal's text a client shows, in columns: it is cut
 /// and cleaned as any name spyc didn't write ([`crate::clean::shown`]).
+/// A refusal's text as a client shows it.
+///
+/// It is [`clean::shown`] at [`SHOWN_AT_MOST`]. Deprecated, without the
+/// attribute so a caller's `-D warnings` build still passes: it stays for
+/// branches written before [`clean`], and new code calls [`clean::shown`].
+pub fn shown(why: &str) -> String {
+    clean::shown(why, SHOWN_AT_MOST)
+}
+
 pub const SHOWN_AT_MOST: usize = 300;
 
 impl std::error::Error for Refusal {}

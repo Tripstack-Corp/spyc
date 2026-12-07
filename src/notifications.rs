@@ -46,6 +46,9 @@ pub fn ring_bell() {
     let _ = out.flush();
 }
 
+/// The most columns of an OSC 9 notification's text.
+const OSC9_AT_MOST: usize = 200;
+
 /// Emit an OSC 9 desktop-notification escape to the host terminal — unlike
 /// [`send`], this reaches the terminal *emulator*, so over SSH it pops on the
 /// client. `message` is sanitized (an embedded `\x1b`/`\x07` could close the
@@ -59,12 +62,14 @@ pub fn notify_osc9(message: &str) {
 
 /// Build the OSC 9 notification byte sequence for `message`. Pure — the caller
 /// passes `in_tmux` so tests exercise both modes without touching the global
-/// `TMUX` env var (the `term_title::wrap` template). `message` is
-/// control-char-sanitized first: an embedded `\x1b`/`\x07` (the OSC terminator)
-/// could otherwise close the sequence early and inject arbitrary escapes. Inside
-/// tmux the whole thing is DCS-wrapped with its inner ESCs doubled.
+/// `TMUX` env var (the `term_title::wrap` template). `message` is cleaned
+/// first ([`spyc_jar::clean::shown`], in at most [`OSC9_AT_MOST`] columns): an
+/// embedded `\x1b`/`\x07` (the OSC terminator) could otherwise close the
+/// sequence early and inject arbitrary escapes, and a bidi override reorder
+/// what the notification says. Inside tmux the whole thing is DCS-wrapped with
+/// its inner ESCs doubled.
 fn osc9_sequence(message: &str, in_tmux: bool) -> String {
-    let clean: String = message.chars().filter(|c| !c.is_control()).collect();
+    let clean = spyc_jar::clean::shown(message, OSC9_AT_MOST);
     let seq = format!("\x1b]9;{clean}\x07");
     if in_tmux {
         format!("\x1bPtmux;{}\x1b\\", seq.replace('\x1b', "\x1b\x1b"))
@@ -83,7 +88,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red: OSC 9 strips controls only (#1868)"]
     fn osc9_strips_control_chars_so_an_escape_cant_break_out() {
         // A tab name crafted to close the OSC early and inject a second escape
         // (an OSC 52 clipboard write). The sanitizer must drop every control
@@ -96,7 +100,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red: OSC 9 keeps a bidi override (#1868)"]
     fn osc9_escapes_a_bidi_override() {
         let seq = osc9_sequence("tab\u{202e}gnihton", false);
         assert_eq!(seq, "\x1b]9;tab\\u{202e}gnihton\x07");

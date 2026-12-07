@@ -12,40 +12,15 @@ pub const MAX_REPORT_TTL_MS: u64 = 300_000;
 /// `waiting`'s default and maximum lifetime: a CI run outlasts five minutes, and
 /// the agent re-reports each time its work wakes it.
 pub const MAX_WAITING_TTL_MS: u64 = 3_600_000;
-/// Cap on a report's note, in characters.
+/// Cap on a report's note, in columns.
 pub const REPORT_NOTE_CHARS: usize = 80;
 
-/// A report's note as spyc keeps and draws it. Control characters and the
-/// invisible format characters that reorder or hide text become spaces, runs
-/// of whitespace collapse to one, and anything past [`REPORT_NOTE_CHARS`] is
-/// cut with `…`. `None` when nothing printable is left.
+/// A report's note as spyc keeps and draws it: cleaned by the one cleaner,
+/// [`spyc_jar::clean::shown`], in at most [`REPORT_NOTE_CHARS`] columns.
+/// `None` when nothing is left.
 pub fn report_note(raw: &str) -> Option<String> {
-    let invisible = |c: char| {
-        matches!(
-            c,
-            '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
-        )
-    };
-    let printable: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_control() || invisible(c) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    let note = printable.split_whitespace().collect::<Vec<_>>().join(" ");
-    if note.is_empty() {
-        return None;
-    }
-    if note.chars().count() <= REPORT_NOTE_CHARS {
-        return Some(note);
-    }
-    let mut cut: String = note.chars().take(REPORT_NOTE_CHARS - 1).collect();
-    cut.push('…');
-    Some(cut)
+    let note = spyc_jar::clean::shown(raw, REPORT_NOTE_CHARS);
+    (!note.is_empty()).then_some(note)
 }
 
 use std::sync::mpsc;
@@ -309,7 +284,6 @@ mod tests {
     /// A note is drawn in the pane divider's diagnostics and the agent HUD, so
     /// nothing in it may move the cursor, colour the terminal or reorder text.
     #[test]
-    #[ignore = "red: report_note is a second cleaner (#1868)"]
     fn report_note_keeps_only_printable_text_on_one_line() {
         assert_eq!(report_note("CI on #641").as_deref(), Some("CI on #641"));
         assert_eq!(
@@ -331,7 +305,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red: report_note is a second cleaner (#1868)"]
     fn report_note_is_cut_at_its_character_cap() {
         let exact = "é".repeat(REPORT_NOTE_CHARS);
         assert_eq!(report_note(&exact).as_deref(), Some(exact.as_str()));
@@ -350,7 +323,6 @@ mod tests {
     /// mark, an invisible operator, a deprecated format control, the soft
     /// hyphen and a tag character.
     #[test]
-    #[ignore = "red: report_note keeps format characters its own list misses (#1868)"]
     fn report_note_escapes_every_format_character() {
         let note = report_note("a\u{061C}b\u{2064}c\u{206A}d\u{00AD}e\u{E0041}f").unwrap();
         assert_eq!(note, r"a\u{61c}b\u{2064}c\u{206a}d\u{ad}e\u{e0041}f");
