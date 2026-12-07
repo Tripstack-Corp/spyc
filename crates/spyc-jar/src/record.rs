@@ -164,11 +164,18 @@ pub fn read(line: &str) -> Option<(Kind, &str)> {
     }
 }
 
-/// The text of the last line of `kind` in `text`, a record.
+/// The text of the last line of `kind` in `text`, a record, that has
+/// something in it, else of the last line of `kind`, blank.
 pub fn last(text: &str, kind: Kind) -> Option<&str> {
-    text.lines()
+    let mut of_kind = text
+        .lines()
         .rev()
-        .find_map(|l| read(l).filter(|(k, _)| *k == kind).map(|(_, t)| t))
+        .filter_map(|l| read(l).filter(|(k, _)| *k == kind).map(|(_, t)| t));
+    let newest = of_kind.next()?;
+    if !newest.trim().is_empty() {
+        return Some(newest);
+    }
+    Some(of_kind.find(|t| !t.trim().is_empty()).unwrap_or(newest))
 }
 
 /// Remove the log of a jar that ended well.
