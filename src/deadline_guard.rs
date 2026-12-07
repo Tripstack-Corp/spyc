@@ -159,7 +159,7 @@ const PINS: &[(&str, usize)] = &[
     ("src/app/sources.rs", 4),
     ("src/app/state/tests/mod.rs", 1),
     ("src/app/stderr_log.rs", 2),
-    ("src/app/streaming.rs", 6),
+    ("src/app/streaming.rs", 2),
     ("src/app/test_harness.rs", 4),
     ("src/clipboard.rs", 5),
     ("src/mcp/tests/slow_replies.rs", 2),
