@@ -206,6 +206,67 @@ fn an_upgrade_runs_the_image_it_validated_though_the_file_is_replaced() {
     assert_program_survives(&mut jar, owner, "swap");
 }
 
+/// What an upgrade validates is the file it runs (decision L): every start
+/// of the binary it is handed, its validations, its holder and the `exec`
+/// that resumes the jar, is of one file, the jar's own copy, and the named
+/// file never starts. The binary writes down the path each start ran from
+/// (`$0`, the path the jar started it by), so a start of the named file
+/// shows though its bytes are the copy's and nothing replaces it.
+#[test]
+fn an_upgrade_starts_only_the_file_it_validated() {
+    let mut jar = Jar::start(&[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let dir = jar.dir.path();
+    let log = dir.join("starts");
+    let named = jar_script(
+        dir,
+        "jar-logged",
+        &format!("*) echo \"$1 $0\" >>{log};;", log = log.display()),
+    );
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &named, UPGRADE_AT_MOST);
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "the upgrade goes ahead: {answer:?}"
+    );
+    let text = std::fs::read_to_string(&log).expect("read the starts");
+    let starts: Vec<(&str, &std::path::Path)> = text
+        .lines()
+        .map(|l| {
+            let (step, path) = l.split_once(' ').expect("a step and a path");
+            (step, std::path::Path::new(path))
+        })
+        .collect();
+    for step in ["validate-handover", "hold-handover", "resume-handover"] {
+        assert!(
+            starts.iter().any(|(s, _)| *s == step),
+            "the binary was started for {step}:\n{text}"
+        );
+    }
+    assert!(
+        starts.iter().all(|(_, path)| *path != named),
+        "the named file never starts:\n{text}"
+    );
+    let image = starts[0].1;
+    assert!(
+        starts.iter().all(|(_, path)| *path == image),
+        "every start is of the one file the upgrade validated:\n{text}"
+    );
+    let in_copies = image
+        .parent()
+        .and_then(std::path::Path::parent)
+        .is_some_and(|d| d.ends_with(spyc_jar::store::COPIES));
+    assert!(
+        in_copies && image.ends_with(spyc_jar::store::ENTRY_FILE),
+        "the file is the jar's own copy: {}",
+        image.display()
+    );
+    assert_program_survives(&mut jar, owner, "an upgrade's starts");
+}
+
 /// A validator's exit status proves nothing (`/usr/bin/true` passes it): one
 /// that exits 0 without its proof line is refused (reason 6), and the jar
 /// runs on as it was.
