@@ -556,6 +556,24 @@ impl Signals {
         self.0.signal(signal)
     }
 
+    /// The bytes queued for the jar and not yet written.
+    #[cfg(test)]
+    pub fn queued(&self) -> usize {
+        self.0.out.queued()
+    }
+
+    /// The kind of each frame queued for the jar and not yet written.
+    #[cfg(test)]
+    pub fn queued_kinds(&self) -> Vec<u8> {
+        self.0.out.queued_kinds()
+    }
+
+    /// Whether the connection has been told to end, written out or not.
+    #[cfg(test)]
+    pub fn closing(&self) -> bool {
+        self.0.out.closing()
+    }
+
     /// The jar offset just past the last byte this connection handed over.
     pub fn reached(&self) -> u64 {
         self.0
