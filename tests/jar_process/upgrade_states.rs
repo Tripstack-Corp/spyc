@@ -689,7 +689,6 @@ fn copy_fails_busy(fault: &str, step: &str) {
 /// unlocked where locks are taken would be swept by its age alone. Running
 /// out of descriptors is the machine's, so the upgrade is busy.
 #[test]
-#[ignore = "red until a copy that fails for want of descriptors is busy, not rejected"]
 fn a_copys_lock_that_fails_otherwise_fails_the_copy() {
     copy_fails_busy("MFILE", "lock /");
 }
@@ -697,7 +696,6 @@ fn a_copys_lock_that_fails_otherwise_fails_the_copy() {
 /// The entry a copy is locked through that can't be opened (`EMFILE`,
 /// injected) fails the copy as busy too.
 #[test]
-#[ignore = "red until a copy that fails for want of descriptors is busy, not rejected"]
 fn a_copys_entry_that_cant_be_opened_to_lock_fails_the_copy_as_busy() {
     copy_fails_busy("open:MFILE", "open /");
 }
