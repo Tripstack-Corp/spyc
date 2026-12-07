@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::pane::jar;
 
 use super::super::{App, Mode, Prompt, PromptKind};
-use super::{ASK_OWNER, refusal, survivors};
+use super::{ASK_OWNER, UNSEEN_GONE, refusal, survivors};
 
 /// A restart of a tab whose jar may still hold its program (C2): `^a R`
 /// asks before it ends that program, and refuses, naming the other spyc,
@@ -39,18 +39,16 @@ impl App {
             .find_map(|entry| entry.pane.host.own_link())
     }
 
-    /// Whether a kill went to the program of the active project's tab whose
-    /// jar is at `socket`, its end unseen (#1792).
-    pub(super) fn told_to_end_at(&self, socket: &Path) -> bool {
+    /// What the active project's tab whose jar is at `socket` knows of it.
+    pub(super) fn facts_of(&self, socket: &Path) -> Option<jar::JarFacts> {
         self.runtime
             .project()
             .pane_tabs
-            .as_ref()
-            .is_some_and(|tabs| {
-                tabs.tabs().iter().any(|entry| {
-                    entry.pane.jar_socket() == Some(socket) && entry.pane.host.jar_facts.told_to_end
-                })
-            })
+            .as_ref()?
+            .tabs()
+            .iter()
+            .find(|entry| entry.pane.jar_socket() == Some(socket))
+            .map(|entry| entry.pane.host.jar_facts)
     }
 
     /// `^a R` on the active tab whose jar may still hold its program, with
@@ -130,12 +128,7 @@ impl App {
         match facts.program {
             Some(program) => survivors(program).map(|left| refusal(&left)),
             // A kill went, and nothing can show the program gone (#1792).
-            None => facts.told_to_end.then(|| {
-                "restart: nothing was started; this tab's program was told to end in its jar, \
-                 which has gone, and its end wasn't seen, so nothing can tell whether it outlived \
-                 the jar. ^a x closes the tab"
-                    .to_string()
-            }),
+            None => facts.told_to_end.then(|| UNSEEN_GONE.to_string()),
         }
     }
 

@@ -1462,6 +1462,13 @@ setting alike: nothing decides what a build does by its version
   `Watch` (`Watch::told_to_end`), so whatever refuses it, `end_held` says
   the kill went and the end wasn't seen (D6). Guarded by
   `a_second_restart_once_a_kill_went_never_says_its_program_still_runs`.
+  A jar gone once the kill has gone, the exit unseen, is `jar::GoneUnseen`,
+  never the way clear: a jar that panics takes its socket and lock file
+  with it, and the program may outlive it. The start looks for what the
+  program left (#1582) and refuses while anything runs, or, knowing no
+  program, refuses outright; a restored tab's stand-in carries its saved
+  program for this. Guarded by
+  `a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second_copy`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

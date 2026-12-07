@@ -362,9 +362,10 @@ mod checks {
     }
 
     /// A restart whose tab's jar goes once it has welcomed the restart's
-    /// connection has nothing left to end: the jar has gone, so its program
-    /// has, and the restart goes on. It refused, starting nothing, on the
-    /// connection's end.
+    /// connection has nothing left to end there, and the restart goes on:
+    /// once its kill had gone, whether the program outlived the jar is left
+    /// to its caller (`GoneUnseen`, #1792). It refused, starting nothing,
+    /// on the connection's end.
     #[test]
     fn a_restart_whose_jar_goes_as_it_connects_goes_on() {
         let dir = TestDir::new("je");
@@ -375,10 +376,11 @@ mod checks {
         let jar = jar_that_ends_once_it_welcomes(&socket);
         let ended = super::super::end_held(&place, &socket, None, None, None);
         jar.join().unwrap();
-        assert!(
-            ended.is_ok(),
-            "the restart refused though its jar went: {:#}",
-            ended.unwrap_err()
-        );
+        if let Err(e) = ended {
+            assert!(
+                e.downcast_ref::<super::super::GoneUnseen>().is_some(),
+                "the restart refused though its jar went: {e:#}"
+            );
+        }
     }
 }

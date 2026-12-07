@@ -53,6 +53,26 @@ impl std::fmt::Display for ToldToEnd {
 
 impl std::error::Error for ToldToEnd {}
 
+/// A restart's kill went, and its jar has gone without the program's end
+/// being seen, as a jar that panics takes its socket and lock file with it:
+/// whether the program, or what it left, outlived the jar is for the caller
+/// to look (#1792, #1582).
+#[derive(Debug)]
+pub struct GoneUnseen(pub PathBuf);
+
+impl std::fmt::Display for GoneUnseen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "its program was told to end in its jar at {}, which has gone, and its end wasn't \
+             seen",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for GoneUnseen {}
+
 /// One restart's end of the jar at `socket`: what it has done and said.
 struct Ending<'a> {
     socket: &'a Path,
@@ -160,7 +180,11 @@ pub fn end_held(
         // earlier restart sent (D6). A kind the jar sent that this spyc
         // doesn't know is still named, as the client rule has it (SPYC-TRAP
         // `jar-client-rule`).
-        Err(e) if (ending.killed || ending.told) && e.downcast_ref::<ToldToEnd>().is_none() => {
+        Err(e)
+            if (ending.killed || ending.told)
+                && e.downcast_ref::<ToldToEnd>().is_none()
+                && e.downcast_ref::<GoneUnseen>().is_none() =>
+        {
             crate::spyc_debug!("restart at {} after its kill: {e:#}", socket.display());
             let told = anyhow::Error::from(ToldToEnd(socket.to_path_buf()));
             Err(match spyc_jar::client::met_in(&e) {
@@ -187,6 +211,10 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
     loop {
         ending.wanted()?;
         if held(Some(socket), process).is_none() {
+            // Gone once a kill went, the program's exit unseen.
+            if ending.killed || ending.told {
+                return Err(GoneUnseen(socket.to_path_buf()).into());
+            }
             return Ok(());
         }
         if let Some(jar) = super::unreached(socket, process) {

@@ -202,6 +202,7 @@ impl JarredLaunch {
         tab: &str,
         place: Option<jar::Place>,
         taking: &Taking,
+        program: Option<jar::JarProcess>,
         watch: &jar::Watch,
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
@@ -210,7 +211,10 @@ impl JarredLaunch {
                 Some(place) => place.clone(),
                 None => jar::Place::for_this_user()?,
             };
-            jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))?;
+            match jar::end_held(&place, old, taking.process(), taking.own(), Some(watch)) {
+                Err(e) if e.downcast_ref::<jar::GoneUnseen>().is_some() => left_unseen(program)?,
+                ended => ended?,
+            }
             // A tab closed as its old program ended wants nothing started.
             anyhow::ensure!(watch.wanted(), "its tab closed, so nothing was started");
             Ok(())
@@ -461,16 +465,35 @@ impl App {
         let process = taking.process();
         let retake = matches!(taking, Taking::Retake(..));
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
-        // A kill an earlier restart sent the program it ends, its end unseen,
-        // is this start's to say (#1792, D6).
+        // What the tab knew of its program (#1582), and a kill an earlier
+        // restart sent it, its end unseen, which is this start's to say
+        // (#1792, D6). A retake's tab keeps its own.
+        let replaced = match &taking {
+            Taking::Start {
+                replacing: Some(s), ..
+            }
+            | Taking::Native(s, ..) => self.facts_of(s),
+            _ => None,
+        };
+        let program = match &taking {
+            Taking::Start {
+                restoring: Some(saved),
+                replacing: None,
+                ..
+            } => saved.jar_program,
+            _ => replaced.and_then(|f| f.program),
+        };
         if let Some(s) = socket
             .as_deref()
-            .filter(|s| !retake && self.told_to_end_at(s))
+            .filter(|_| replaced.is_some_and(|f| f.told_to_end))
         {
             watch.told_to_end(s);
         }
-        let stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?
+        let mut stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?
             .started_by(watch.clone());
+        if !retake {
+            stand_in.host.jar_facts.program = program;
+        }
         // The replaced tab's connection is the start's from here: its pane,
         // replaced next, signals nothing through it (#1792).
         taking.hand_over();
@@ -486,7 +509,7 @@ impl App {
         spawn_worker(
             results,
             move || {
-                let pane = launch.run(&tab, place, &taking, &watch, wake);
+                let pane = launch.run(&tab, place, &taking, program, &watch, wake);
                 PaneStart {
                     project,
                     tab,
@@ -575,7 +598,9 @@ impl App {
                 // What the tab's program was (#1582) outlives a start that
                 // failed, and so does a kill gone to it (#1792).
                 let facts = entry.pane.host.jar_facts;
-                let told = facts.told_to_end || e.downcast_ref::<jar::ToldToEnd>().is_some();
+                let told = facts.told_to_end
+                    || e.downcast_ref::<jar::ToldToEnd>().is_some()
+                    || e.downcast_ref::<UnseenEnd>().is_some();
                 match Pane::standing_in(
                     not_started(&e, socket.as_deref(), process, retake, size),
                     false,
@@ -672,6 +697,38 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
 /// The flash of a restart refused beside `left` (#1582): one row, clipped,
 /// so the `kill` that ends what still runs comes first, and what still
 /// runs, named as it names itself, comes after all spyc says (#1868).
+/// What a restart says when a kill went to its tab's program and the jar
+/// has gone, the program's end unseen, with no program known to look for
+/// (#1792, D7).
+const UNSEEN_GONE: &str = "restart: nothing was started; this tab's program was told to end in its \
+                           jar, which has gone, and its end wasn't seen, so nothing can tell \
+                           whether it outlived the jar. ^a x closes the tab";
+
+/// A restart that started nothing: its kill went and its jar has gone, the
+/// program's end unseen, while what the program left still runs, or nothing
+/// can tell (#1792).
+#[derive(Debug)]
+struct UnseenEnd(String);
+
+impl std::fmt::Display for UnseenEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnseenEnd {}
+
+/// Whether a restart whose kill went may start once its jar has gone, the
+/// program's end unseen: only once nothing `program` left runs (#1582),
+/// which needs it known.
+fn left_unseen(program: Option<jar::JarProcess>) -> anyhow::Result<()> {
+    let why = match program {
+        Some(program) => survivors(program).map(|left| refusal(&left)),
+        None => Some(UNSEEN_GONE.to_string()),
+    };
+    why.map_or(Ok(()), |why| Err(UnseenEnd(why).into()))
+}
+
 fn refusal(left: &Survivors) -> String {
     let Survivors { named, pids } = left;
     format!(
@@ -728,6 +785,9 @@ fn not_started_at(
     retake: bool,
     size: (u16, u16),
 ) -> jar::Jarred {
+    if e.downcast_ref::<UnseenEnd>().is_some() {
+        return jar::ended_at(&format!("spyc: {e:#}\n"), jar::Lost::Gone, socket, size);
+    }
     if e.downcast_ref::<jar::ToldToEnd>().is_some() {
         // A jar that has gone isn't said to hold the program (D5).
         let (lost, then) = jar::held(socket, process).map_or(
