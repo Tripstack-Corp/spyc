@@ -1713,6 +1713,82 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
     });
 }
 
+/// A tab labelled `[detached]` whose jar has since died, its program, which
+/// ignored the hangup, outliving the jar: `^a R`, `:hooks on!` and `^a x`
+/// each act on the jar as it is, not on the label decided when the tab
+/// landed (#1792, D8). The restarts refuse, naming what outlived the jar,
+/// and start no second copy; the close starts nothing and leaves the
+/// program running, as the refusal says.
+#[test]
+fn r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = format!(
+            "sh -c 'trap \"\" HUP; echo $$ >> {}; exec tail -f /dev/null'",
+            dir.path().join("pid").display()
+        );
+        let (first, socket) = detached_running_saved(&mut app, dir.path(), &program, true);
+        let _ends = Ends(vec![first]);
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let jar = rustix::process::Pid::from_raw(jar).unwrap();
+        rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
+        eventually("the jar to have gone", || {
+            crate::pane::jar::held(Some(&socket), None).is_none()
+        });
+        assert!(
+            tabs(&mut app).active().detached(),
+            "premise: labelled [detached]"
+        );
+        assert!(alive(first), "premise: the program outlived its jar");
+        let tabs_before = tabs(&mut app).len();
+        let mut wrong = Vec::new();
+
+        app.restart_active_tab();
+        let asked = restart_asked(&app);
+        if asked {
+            app.handle_key(key('n')).unwrap();
+        }
+        let r = app.flash_text().unwrap_or_default().to_string();
+        if asked || !r.contains("outlived") || tabs(&mut app).active().starting() {
+            wrong.push(format!("^a R (asked: {asked}): {r}"));
+        }
+
+        let idx = tabs(&mut app).active_index();
+        let refused = app.refuses_restart_beside_its_jar(idx);
+        let hooks = app.flash_text().unwrap_or_default().to_string();
+        if !refused || !hooks.contains("outlived") {
+            wrong.push(format!(":hooks on! (refused: {refused}): {hooks}"));
+        }
+
+        app.close_active_tab();
+        let close_asked = matches!(app.state.mode, Mode::Prompting(_));
+        if close_asked {
+            app.handle_key(key('y')).unwrap();
+        }
+        let x = app.flash_text().unwrap_or_default().to_string();
+        let left = app
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .map_or(0, crate::pane::tabs::PaneTabs::len);
+        if close_asked || left != tabs_before - 1 || x.contains("still run") {
+            wrong.push(format!(
+                "^a x (asked: {close_asked}, tabs left {left}): {x}"
+            ));
+        }
+        let _started = Ends(starts(dir.path()));
+        if starts(dir.path()) != vec![first] {
+            wrong.push(format!("a second copy started: {:?}", starts(dir.path())));
+        }
+        if !alive(first) {
+            wrong.push("the close ended the program the refusals said it keeps".into());
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("; "));
+    });
+}
+
 /// A live tab's restart ends its program over the tab's own connection,
 /// then waits for its jar to go, saying so, before it starts anything: a
 /// jar held as it ends (its files gone, its process not yet) is waited for,
