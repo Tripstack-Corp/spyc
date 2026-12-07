@@ -40,6 +40,31 @@ impl Drop for ReaderHandle {
     }
 }
 
+/// The error a panic of the input reader ends the loop with. A panic is a
+/// crash, not a quit, so spyc then leaves every tab's jar running
+/// ([`App::end_loop`]) where a read error ends every tab.
+#[derive(Debug)]
+struct ReaderPanicked;
+
+impl std::fmt::Display for ReaderPanicked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the input reader panicked")
+    }
+}
+
+impl std::error::Error for ReaderPanicked {}
+
+/// Whether the loop ended on the input reader's panic rather than a read
+/// error or a quit.
+pub(super) fn reader_panicked(result: &anyhow::Result<()>) -> bool {
+    result
+        .as_ref()
+        .err()
+        .and_then(|e| e.downcast_ref::<std::io::Error>())
+        .and_then(std::io::Error::get_ref)
+        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReaderPanicked>)
+}
+
 /// Ends the input reader as a read error would, if its thread panics: the loop
 /// then exits and restores the terminal, rather than running on deaf.
 struct ReaderDeath {
@@ -52,9 +77,7 @@ impl Drop for ReaderDeath {
     fn drop(&mut self) {
         if std::thread::panicking() {
             // Error, then flag, then wake: the order a read error takes.
-            let _ = self
-                .err_tx
-                .send(std::io::Error::other("the input reader panicked"));
+            let _ = self.err_tx.send(std::io::Error::other(ReaderPanicked));
             self.reader_done
                 .store(true, std::sync::atomic::Ordering::Release);
             let _ = self.tx.send(Message::Wake(Wake::ReaderExited));
@@ -810,6 +833,40 @@ mod foreground_exec_tests {
                 "{panics}"
             );
         }
+    }
+
+    /// #1875: the loop's end tells a reader's panic from a read error, which
+    /// still ends every tab as a quit does: the terminal gone (`EIO`), or any
+    /// other error, and a clean stop.
+    #[test]
+    fn a_reader_panic_is_told_from_a_read_error() {
+        let (err_tx, read_err) = std::sync::mpsc::channel();
+        let (tx, _wake) = std::sync::mpsc::channel();
+        let death = super::ReaderDeath {
+            reader_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            err_tx: err_tx.clone(),
+            tx,
+        };
+        let _ = std::thread::spawn(move || {
+            let _death = death;
+            panic!("a parse went wrong");
+        })
+        .join();
+        let panicked = crate::app::sources::take_reader_result(&read_err);
+        assert!(super::reader_panicked(&panicked), "{panicked:?}");
+        assert_eq!(
+            panicked.as_ref().map_err(ToString::to_string),
+            Err("the input reader panicked".to_string())
+        );
+        for error in [
+            std::io::Error::from_raw_os_error(libc::EIO),
+            std::io::Error::other("the input reader panicked"),
+        ] {
+            err_tx.send(error).unwrap();
+            let ended = crate::app::sources::take_reader_result(&read_err);
+            assert!(!super::reader_panicked(&ended), "{ended:?}");
+        }
+        assert!(!super::reader_panicked(&Ok(())));
     }
 
     use super::ForegroundExec;

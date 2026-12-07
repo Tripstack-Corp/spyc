@@ -629,6 +629,23 @@ impl App {
         tabs.chain(tasks).chain(capture)
     }
 
+    /// After the loop: [`Self::run_teardown`], or, when the input reader's
+    /// panic ended it, a crash's end. A panic is a crash, not a quit: every
+    /// tab's, task's and capture's jar is left running, its connection ended
+    /// as a crash would, for `spyc -r` to take back (SPYC-TRAP
+    /// `panic-severs-jars`).
+    pub fn end_loop(&mut self, result: &Result<()>) {
+        if !super::proc::reader_panicked(result) {
+            return self.run_teardown();
+        }
+        for (_, host) in self.jar_hosts() {
+            host.sever_jar();
+        }
+        self.state
+            .note_event("the input reader panicked: every tab runs on in its jar");
+        self.close_event_log();
+    }
+
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {
         use std::sync::mpsc;
 

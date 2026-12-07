@@ -581,7 +581,7 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         restore?;
         return app.hand_over(&handover);
     }
-    app.run_teardown();
+    app.end_loop(&result);
     for note in take_worker_panics() {
         eprintln!("spyc: {note}");
     }

@@ -121,7 +121,6 @@ fn a_quit_ends_every_tabs_program() {
 /// program, and `spyc -r` takes each back. `SPYC_PANIC_AT=tui.input` panics
 /// the reader at the first key it reads.
 #[test]
-#[ignore = "red: #1875, a panic of the input reader ends every tab as a quit does"]
 fn an_input_reader_panic_is_a_crash_not_a_quit() {
     let _turn = Turn::take();
     let world = World::new();

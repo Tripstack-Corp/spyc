@@ -1935,10 +1935,17 @@ leaves the program for `^a R` to take back (`jar-never-twice`) or the next
 spyc to offer, rather than ending a program the user had. A host without a jar
 is still killed: its program can't outlive spyc's PTY. Setting `panic =
 "abort"` would leave the jars too, but loses the parser's recovery.
-`tests/handover_faults.rs`'s
-`a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running` panics the UI
-thread (`SPYC_PANIC_AT=tui.command`) and takes every program back with
-`spyc -r`; `a_quit_ends_every_tabs_program` is its control.
+The input reader's panic doesn't unwind the loop: its thread's death ends
+the loop with a `ReaderPanicked` error, and `App::end_loop` then severs every
+tab's, task's and capture's jar where a quit or a read error runs
+`run_teardown`. `tests/handover_faults/panics.rs` panics each: the UI thread
+(`a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running`,
+`SPYC_PANIC_AT=tui.command`), the input reader
+(`an_input_reader_panic_is_a_crash_not_a_quit`, `tui.input`) and the UI
+thread of the spyc in a session's own jar
+(`a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit`), and takes every
+program back with `spyc -r`; `a_quit_ends_every_tabs_program` is the
+control.
 
 ## A snapshot is stored at the jar's offset
 
