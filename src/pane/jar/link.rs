@@ -450,8 +450,10 @@ fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, 
             "\n[spyc: this tab's jar was lost after its program ended: {end}; its record is {at}]\n"
         )
     } else {
-        // Nothing in it spyc knows: shown, deciding nothing.
-        let last = quote(shown.lines().last().unwrap_or_default());
+        // Nothing in it spyc knows: its last line with something in it,
+        // shown, deciding nothing.
+        let last = shown.lines().rev().find(|l| !l.trim().is_empty());
+        let last = quote(last.unwrap_or_default());
         format!("\n[spyc: this tab's jar went; its record is {at}: {last}]\n")
     };
     Some((note, record, text))
