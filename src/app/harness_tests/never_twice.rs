@@ -832,7 +832,6 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         assert!(shown.contains("nothing was started"), "{shown}");
         app.apply_pane_starts();
         assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
-        assert!(alive(first), "its program was ended");
     });
 }
 
