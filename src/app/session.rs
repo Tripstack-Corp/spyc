@@ -147,20 +147,22 @@ pub(super) fn tab_conversation(
 /// `running` mark when any row carries it.
 fn picker_row(index: usize, manifest: &Manifest, running: bool, running_column: bool) -> String {
     let age = crate::state::sessions::format_relative_time(manifest.epoch_secs);
+    // A session's name and what it holds came off disk: each shown through
+    // the one cleaner, the row's own spacing kept (#1868).
     let name = if manifest.name.is_empty() {
-        "(unnamed)"
+        "(unnamed)".to_owned()
     } else {
-        manifest.name.as_str()
+        spyc_jar::clean::shown_name(&manifest.name)
     };
     let status = if running_column {
         format!("{:<9}", if running { "running" } else { "" })
     } else {
         String::new()
     };
-    let place = match manifest.projects.as_slice() {
+    let place = spyc_jar::clean::seen(&match manifest.projects.as_slice() {
         [project] => project_row(project),
         projects => crate::state::sessions::project_list_label(projects),
-    };
+    });
     format!("  [{}]  {name:<22} {status}{age:<14} {place}", index + 1)
 }
 
@@ -1862,7 +1864,6 @@ mod tests {
     /// #1868: a session's name and what its row says of its projects come off
     /// disk, so the row shows their control and format characters escaped.
     #[test]
-    #[ignore = "red: the -r picker row shows a session's name raw (#1868)"]
     fn a_picker_row_shows_its_names_escaped() {
         use crate::state::sessions::Manifest;
         let one = Manifest::one_project(1, 0, "A\u{202e}B\u{e0041}", "/w/s\u{200d}py", Vec::new());
