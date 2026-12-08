@@ -1,0 +1,99 @@
+//! What `^d`'s session jar start tells the loop while it waits, and how the
+//! user stops waiting (#1742, the owner's ruling): the start runs on a
+//! worker, so each note lands as a [`Progress`] and the loop shows it, and
+//! the stop is a flag the worker reads. A jar that hasn't answered after a
+//! few seconds is said so, with how to stop; `^d` again then sets the flag,
+//! and the worker ends its own jar by its pid.
+
+use super::super::App;
+use super::super::landing::Progress;
+use super::HandoverStart;
+
+/// What `^d`'s session jar's start tells the loop while it waits, and the
+/// stop the loop sets when the user stops waiting (`^d` again).
+pub(super) struct HandoverNotes {
+    pub(super) waits: crate::fs::WakingSender<Progress<HandoverStart>>,
+    pub(super) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl crate::pane::jar::session::StartNotes for HandoverNotes {
+    fn waiting(&mut self) {
+        let _ = self.waits.send(Progress::Waiting);
+    }
+    fn slow(&mut self, secs: u64) {
+        let _ = self.waits.send(Progress::Slow(secs));
+    }
+    fn stopped(&mut self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl App {
+    /// Whether input is dropped while `^d`'s session jar starts: the spyc it
+    /// starts restores the session as saved, so nothing may change it
+    /// meanwhile. The loop still draws and answers agents.
+    pub(in crate::app) fn input_held_for_handover(
+        &mut self,
+        key: Option<&crossterm::event::KeyEvent>,
+    ) -> bool {
+        if !self.runtime.handover_state.starting {
+            return false;
+        }
+        let ctrl_d = key.is_some_and(|key| {
+            key.code == crossterm::event::KeyCode::Char('d')
+                && key
+                    .modifiers
+                    .contains(crossterm::event::KeyModifiers::CONTROL)
+        });
+        if self.runtime.handover_state.slow && ctrl_d {
+            // The worker ends its own jar, by its pid, and lands as a `^d` that
+            // stays.
+            self.runtime
+                .handover_state
+                .stop
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.state
+                .flash_progress("detach: stopping; the session's jar is ended");
+        } else if !self
+            .runtime
+            .handover_state
+            .stop
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            self.state
+                .flash_progress("detach: starting the session's own jar; keys are dropped");
+        }
+        true
+    }
+
+    /// The start waits for another start: say so, and for the name a rename
+    /// took.
+    pub(super) fn note_handover_waiting(&mut self) {
+        if self.runtime.handover_state.starting {
+            let said = match self.handover_renamed() {
+                Some((renamed, name)) => {
+                    format!("detach: {renamed}waiting for another session's jar to start {name}'s")
+                }
+                None => "detach: waiting for another session's jar to start".into(),
+            };
+            self.state.flash_progress(said);
+        }
+    }
+
+    /// The start's jar hasn't answered after `secs` s: say so, and that
+    /// `^d` again stops waiting, which it does from now on.
+    pub(super) fn note_handover_slow(&mut self, secs: u64) {
+        if self.runtime.handover_state.starting {
+            self.runtime.handover_state.slow = true;
+            let (renamed, name) = self.handover_renamed().unwrap_or_else(|| {
+                (
+                    String::new(),
+                    self.state.session_name.clone().unwrap_or_default(),
+                )
+            });
+            self.state.flash_progress(format!(
+                "detach: {renamed}{name}'s jar hasn't answered after {secs} s; ^d again stops waiting"
+            ));
+        }
+    }
+}

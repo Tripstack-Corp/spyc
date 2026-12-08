@@ -102,10 +102,12 @@ impl<T> Landing<T> {
     }
 }
 
-/// What a worker that may have to wait lands: that it waits, which the loop
-/// shows while it does, then what it returns.
+/// What a worker that may have to wait lands: that it waits, or that what
+/// it waits on hasn't answered after the seconds given, which the loop shows
+/// while it does, then what it returns.
 pub enum Progress<T> {
     Waiting,
+    Slow(u64),
     Done(T),
 }
 

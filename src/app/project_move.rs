@@ -296,11 +296,13 @@ impl App {
             move || {
                 let _step = crate::handover_fault::step();
                 let argv = super::detach::handover_argv(&exe, None);
-                let waiting = || {
-                    let _ = waits.send(Progress::Waiting);
-                };
                 let started = crate::pane::jar::session::start_noting(
-                    place, &named, argv, &cwd, size, waiting,
+                    place,
+                    &named,
+                    argv,
+                    &cwd,
+                    size,
+                    MoveNotes(waits),
                 )
                 .map(drop)
                 .map_err(|e| format!("{e:#}"));
@@ -345,6 +347,12 @@ impl App {
                 Progress::Waiting => {
                     self.state
                         .flash_progress("detach: waiting for another session's jar to start");
+                    continue;
+                }
+                Progress::Slow(secs) => {
+                    self.state.flash_progress(format!(
+                        "detach: a session's jar hasn't answered after {secs} s; spyc keeps waiting"
+                    ));
                     continue;
                 }
             };
@@ -871,6 +879,19 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
     info.last_reported = Some(report.clone());
     info.reported = Some(report);
     info.activity = status;
+}
+
+/// What a detached project's session jar start tells the loop while it
+/// waits; nothing stops it.
+struct MoveNotes(crate::fs::WakingSender<Progress<MovedStart>>);
+
+impl crate::pane::jar::session::StartNotes for MoveNotes {
+    fn waiting(&mut self) {
+        let _ = self.0.send(Progress::Waiting);
+    }
+    fn slow(&mut self, secs: u64) {
+        let _ = self.0.send(Progress::Slow(secs));
+    }
 }
 
 #[cfg(test)]

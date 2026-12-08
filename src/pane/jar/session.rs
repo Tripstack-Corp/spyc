@@ -516,22 +516,12 @@ pub(super) fn start_in(
     (rows, cols): (u16, u16),
     mut notes: impl StartNotes,
 ) -> anyhow::Result<PathBuf> {
-    use super::place::{SocketState, socket_state};
     let sessions = place.prepare_sessions()?;
     let socket = socket_in(&sessions, name)?;
     // Held until the jar is bound, or its start given up: a second start of
     // the name then finds the first's jar there.
     let _starting = starting(&sessions, place.hold.saturating_mul(2), &mut notes)?;
-    match socket_state(&socket) {
-        // Another jar may be bound at the name: it is that session's, and
-        // only a bind of this one's own could make it this one's (#1742).
-        SocketState::Live | SocketState::Unknown => return Err(NameTaken(name.to_string()).into()),
-        SocketState::Stale => {
-            std::fs::remove_file(&socket)
-                .with_context(|| format!("remove {}", socket.display()))?;
-        }
-        SocketState::Missing => {}
-    }
+    clear_for(&socket, name)?;
     // Refused for a token another machine's session of this name keeps
     // (#1848), before anything of that session's is touched.
     super::tokens::not_anothers(place, &socket)?;
@@ -573,42 +563,203 @@ pub(super) fn start_in(
     // Its point is the caller's (`detach.jar-started`, `move.jar-started`),
     // once this returns with the jar live.
     crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionJar);
-    let until = Instant::now() + place.hold;
-    let ours = |token: &[u8]| super::tokens::load(place, &socket).as_deref() == Some(token);
-    while !bound(&socket) {
-        if Instant::now() >= until || jar.try_wait().is_ok_and(|exit| exit.is_some()) {
-            let _ = jar.kill();
-            let _ = jar.wait();
-            // The jar never came up: it, and its token, are for no spyc to
-            // read, and the handover stays where it is.
-            crate::handover_fault::kept();
-            if ours(&start.token) {
-                give_back_token(place, &socket, prior.as_ref());
-            }
-            crate::handover_fault::kept();
-            // Another session's jar bound the name first.
-            if socket_state(&socket) == SocketState::Live {
-                return Err(NameTaken(name.to_string()).into());
-            }
-            anyhow::bail!("{name}'s jar didn't start");
-        }
-        std::thread::sleep(START_POLL);
-    }
-    // SPYC-TRAP(session-bound-by-its-own-jar): a live socket at the name is
-    // this start's only once the kernel says the end a connection there
-    // reached is the jar this start spawned; else a starter that skipped the
-    // lock bound it first, and its token is its own.
-    if !bound_by(&socket, jar.id(), place.hold) {
-        let _ = jar.kill();
-        let _ = jar.wait();
+    let own = Own {
+        pid: jar.id(),
+        start: crate::proc_group::read_of(jar.id()),
+    };
+    let waited = await_own(place, &socket, name, &mut jar, &own, &mut notes);
+    if waited.is_err() {
+        // Its jar is gone, ended here or of itself: it, and its token, are
+        // for no spyc to read, and the handover stays where it is.
         crate::handover_fault::kept();
-        if ours(&start.token) {
+        if super::tokens::load(place, &socket).as_deref() == Some(&start.token[..]) {
             give_back_token(place, &socket, prior.as_ref());
         }
         crate::handover_fault::kept();
-        return Err(NameTaken(name.to_string()).into());
     }
-    Ok(socket)
+    waited.map(|()| socket)
+}
+
+/// Make the name at `socket` ready for this start's jar, or say whose it is
+/// (#1742): a live process holding its jar's lock has it; with the lock
+/// free, a socket there is stale and removed. A socket with no lock beside
+/// it, which nothing answers at, or a lock whose holder can't be read, can't
+/// be told: neither another session's nor free.
+fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
+    use spyc_jar::lock::Holder;
+    let there = socket.symlink_metadata().is_ok();
+    match spyc_jar::lock::holder(socket) {
+        Holder::Held(pid) if crate::proc_group::start_of(pid) != crate::proc_group::Start::Gone => {
+            return Err(NameTaken(name.to_string()).into());
+        }
+        Holder::Unreadable => return Err(CantTell::error(name, "its jar's lock can't be read")),
+        // A jar from before the lock, answering.
+        Holder::Missing if there && super::place::answers(socket) => {
+            return Err(NameTaken(name.to_string()).into());
+        }
+        Holder::Missing if there => {
+            return Err(CantTell::error(
+                name,
+                "a socket is there with no lock beside it, and nothing answers at it",
+            ));
+        }
+        Holder::Held(_) | Holder::Free | Holder::Missing => {}
+    }
+    if there {
+        std::fs::remove_file(socket).with_context(|| format!("remove {}", socket.display()))?;
+    }
+    Ok(())
+}
+
+/// The jar a start spawned: its pid and its start, which tell it from a
+/// process that took the pid after it.
+struct Own {
+    pid: u32,
+    start: crate::proc_group::Read,
+}
+
+impl Own {
+    /// Whether `pid` is this jar.
+    fn is(&self, pid: u32) -> bool {
+        pid == self.pid && crate::proc_group::read_of(pid) == self.start
+    }
+}
+
+/// When a start says its jar hasn't answered: once, past `after`.
+struct Slow {
+    began: Instant,
+    after: Duration,
+    told: bool,
+}
+
+impl Slow {
+    /// A tab's jar's notice time (`super::START_NOTICE`), or the jar's
+    /// hold if that is shorter: the jar's own wait for an owner would end
+    /// first.
+    fn after(place: &super::place::Place) -> Self {
+        Self {
+            began: Instant::now(),
+            after: super::START_NOTICE.min(place.hold),
+            told: false,
+        }
+    }
+
+    fn tell(&mut self, notes: &mut impl StartNotes) {
+        if !self.told && self.began.elapsed() >= self.after {
+            self.told = true;
+            notes.slow(self.after.as_secs().max(1));
+        }
+    }
+}
+
+/// Wait for this start's own jar to hold the name at `socket` and welcome
+/// it, with no time limit (#1742, the owner's ruling: a clock may bound a
+/// wait, never conclude a fact). Only facts end it: the jar exited (it
+/// didn't start), another live process holds its lock (taken), the holder
+/// can't be read (can't tell), or the asker stopped waiting, which ends the
+/// jar. `notes` is told when the jar is slow ([`Slow`]).
+fn await_own(
+    place: &super::place::Place,
+    socket: &Path,
+    name: &str,
+    jar: &mut spyc_jar::spawn::Child,
+    own: &Own,
+    notes: &mut impl StartNotes,
+) -> anyhow::Result<()> {
+    use spyc_jar::lock::Holder;
+    let mut slow = Slow::after(place);
+    loop {
+        if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
+            return Err(didnt_start(name, status));
+        }
+        if notes.stopped() {
+            return Err(stop_own(jar, name));
+        }
+        match spyc_jar::lock::holder(socket) {
+            Holder::Held(pid) if own.is(pid) => {
+                // A jar takes its lock before it binds: its socket there is
+                // its own.
+                if socket.symlink_metadata().is_ok()
+                    && let Some(welcomed) =
+                        welcome(place, (socket, name), jar, own, (notes, &mut slow))
+                {
+                    return welcomed;
+                }
+            }
+            Holder::Held(pid)
+                if crate::proc_group::start_of(pid) != crate::proc_group::Start::Gone =>
+            {
+                end_own(jar);
+                return Err(NameTaken(name.to_string()).into());
+            }
+            Holder::Unreadable => {
+                end_own(jar);
+                return Err(CantTell::error(name, "its jar's lock can't be read"));
+            }
+            Holder::Held(_) | Holder::Free | Holder::Missing => {}
+        }
+        slow.tell(notes);
+        std::thread::sleep(START_POLL);
+    }
+}
+
+/// The welcome of this start's own jar, bound at `socket`, taken on one
+/// connection waited on while the jar runs and the asker waits; `None`
+/// when that connection ended with neither, to look again.
+fn welcome(
+    place: &super::place::Place,
+    (socket, name): (&Path, &str),
+    jar: &mut spyc_jar::spawn::Child,
+    own: &Own,
+    (notes, slow): (&mut impl StartNotes, &mut Slow),
+) -> Option<anyhow::Result<()>> {
+    let got = super::place::connect_while(
+        socket,
+        spyc_jar::proto::Role::Lookup,
+        place.hold,
+        &[],
+        || {
+            slow.tell(notes);
+            matches!(jar.try_wait(), Ok(None)) && !notes.stopped()
+        },
+    );
+    let (client, _) = got.ok()?;
+    // SPYC-TRAP(session-bound-by-its-own-jar): the jar at the name is this
+    // start's only when the kernel says the end it reached is the jar this
+    // start spawned; else a starter that skipped the lock bound it first,
+    // and its token is its own.
+    Some(match client.peer_pid() {
+        Ok(pid) if pid == own.pid => Ok(()),
+        Ok(_) => {
+            end_own(jar);
+            Err(NameTaken(name.to_string()).into())
+        }
+        Err(e) => {
+            end_own(jar);
+            Err(CantTell::error(
+                name,
+                &format!("its jar's pid can't be read ({e})"),
+            ))
+        }
+    })
+}
+
+/// A start whose own jar exited, as `status` says.
+fn didnt_start(name: &str, status: std::process::ExitStatus) -> anyhow::Error {
+    anyhow::anyhow!("{name}'s jar didn't start: it exited ({status})")
+}
+
+/// End this start's own jar, by the pid it was spawned with, and reap it.
+fn end_own(jar: &mut spyc_jar::spawn::Child) {
+    let _ = jar.kill();
+    let _ = jar.wait();
+}
+
+/// The asker stopped waiting: end this start's own jar, and say so.
+fn stop_own(jar: &mut spyc_jar::spawn::Child, name: &str) -> anyhow::Error {
+    let pid = jar.id();
+    end_own(jar);
+    anyhow::anyhow!("stopped waiting for {name}'s jar, and ended it (pid {pid})")
 }
 
 /// `spawn`, tied to the test process, so a test's jar ends once its test
@@ -681,26 +832,6 @@ fn starting(
     }
 }
 
-/// Whether a jar is bound at `socket`: live, and its socket there. A jar
-/// takes its lock before it binds, so a held lock with no socket yet is a jar
-/// still starting, with nothing at the name to describe it (#1742).
-fn bound(socket: &Path) -> bool {
-    use super::place::{SocketState, socket_state};
-    socket_state(socket) == SocketState::Live && socket.symlink_metadata().is_ok()
-}
-
-/// Whether the jar bound at `socket` is the process `pid`, as the kernel
-/// recorded the end a connection there reached: nothing is asked of the
-/// jar, whose first description may wait on its file system (#1742). False
-/// when no connection there is welcomed within `wait`, or its peer's pid
-/// can't be read.
-fn bound_by(socket: &Path, pid: u32, wait: Duration) -> bool {
-    super::place::connect(socket, spyc_jar::proto::Role::Lookup, wait, &[])
-        .ok()
-        .and_then(|(client, _)| client.peer_pid().ok())
-        .is_some_and(|peer| peer == pid)
-}
-
 /// A session jar's start refused because another session's jar is bound at
 /// its name, or may be: a session goes by a name once its socket is bound
 /// there, and another one is bound (#1742).
@@ -714,6 +845,34 @@ impl std::fmt::Display for NameTaken {
 }
 
 impl std::error::Error for NameTaken {}
+
+/// A session jar's start that couldn't read who holds its name: refused,
+/// since the name may be another live session's, and not taken, since it
+/// may be no one's (#1742).
+#[derive(Debug)]
+pub struct CantTell {
+    pub name: String,
+    pub why: String,
+}
+
+impl CantTell {
+    /// The refusal, as the start's error.
+    fn error(name: &str, why: &str) -> anyhow::Error {
+        Self {
+            name: name.to_string(),
+            why: why.to_string(),
+        }
+        .into()
+    }
+}
+
+impl std::fmt::Display for CantTell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "can't tell who holds {}: {}", self.name, self.why)
+    }
+}
+
+impl std::error::Error for CantTell {}
 
 #[cfg(test)]
 mod tests {
@@ -1106,21 +1265,22 @@ mod tests {
     /// its lock is held with no socket at the name. That is this start's own
     /// jar still starting, not another session's bound there: a start whose
     /// jar is held at that moment (a debug build's `lock-taken` pause point)
-    /// until the start gives up on it is never refused as `NameTaken`, which
-    /// sends a `^d` to another name and leaves this one to the next spyc.
+    /// until the one who asked stops waiting is never refused as `NameTaken`,
+    /// which sends a `^d` to another name and leaves this one to the next
+    /// spyc.
     #[test]
     fn a_start_whose_jar_holds_its_lock_before_binding_is_not_refused_as_taken() {
         let state = tempfile::tempdir().unwrap();
         let dir = super::super::test_dir::TestDir::new("sl");
         crate::state::with_state_root(state.path(), || {
-            // Nothing lets the jar go: the start gives up on it after this.
             let place = held_at_lock_taken(dir.path(), state.path(), Duration::from_secs(2));
+            let socket = socket_in(&place.prepare_sessions().unwrap(), "CORIANDER_CLOVE").unwrap();
             let started = start_in(
                 &place,
                 "CORIANDER_CLOVE",
                 (vec!["/bin/sh".into()], dir.path()),
                 (24, 80),
-                || {},
+                StopAfterLockedLooks(socket, 0),
             );
             let err = started.expect_err("its jar never bound, so the start has none");
             assert!(
@@ -1128,6 +1288,22 @@ mod tests {
                 "its own jar, its lock held before its socket was bound, was read as another session's: {err:#}"
             );
         });
+    }
+
+    /// Notes whose asker stops waiting only once the jar's lock at the socket
+    /// has read held at more than three of the start's looks, and the count
+    /// of those looks: a start that stopped at the first would never read its
+    /// own jar's lock held with no socket bound. Nothing lets a jar at
+    /// `lock-taken` go.
+    struct StopAfterLockedLooks(PathBuf, u32);
+
+    impl StartNotes for StopAfterLockedLooks {
+        fn stopped(&mut self) -> bool {
+            if spyc_jar::lock::state(&self.0) == spyc_jar::lock::LockState::Held {
+                self.1 += 1;
+            }
+            self.1 > 3
+        }
     }
 
     /// #1742: a jar that dies with its lock taken, before it binds, lets its

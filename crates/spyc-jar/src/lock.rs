@@ -111,6 +111,50 @@ fn open_lock(socket: &Path, user: u32) -> Opened {
     }
 }
 
+/// Who holds a jar's lock, as the kernel says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
+    /// No lock file: no jar has taken its lock there.
+    Missing,
+    /// The file is there and nothing holds it.
+    Free,
+    /// The process with this pid holds it.
+    Held(u32),
+    /// The file is there, but who holds it can't be read.
+    Unreadable,
+}
+
+/// Who holds the lock of the jar at `socket`: `F_GETLK`, which names the
+/// holder without taking the lock, so a jar starting meanwhile isn't held
+/// up.
+///
+/// Never from a jar's own process: closing any descriptor of the file lets
+/// go of the process's lock on it.
+pub fn holder(socket: &Path) -> Holder {
+    use nix::fcntl::{FcntlArg, fcntl};
+    use nix::libc;
+    let file = match File::open(path(socket)) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Holder::Missing,
+        Err(_) => return Holder::Unreadable,
+    };
+    let mut asked = libc::flock {
+        l_type: libc::F_WRLCK as libc::c_short,
+        l_whence: libc::SEEK_SET as libc::c_short,
+        l_start: 0,
+        l_len: 0,
+        l_pid: 0,
+    };
+    match fcntl(&file, FcntlArg::F_GETLK(&mut asked)) {
+        Ok(_) if asked.l_type == libc::F_UNLCK as libc::c_short => Holder::Free,
+        Ok(_) => u32::try_from(asked.l_pid)
+            .ok()
+            .filter(|pid| *pid != 0)
+            .map_or(Holder::Unreadable, Holder::Held),
+        Err(_) => Holder::Unreadable,
+    }
+}
+
 /// The lock this process took, when it took one. A jar that crossed an
 /// upgrade's `exec` holds its lock through a descriptor it can't name, and
 /// has `None` here until it makes the file again.

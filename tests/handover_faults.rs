@@ -1486,10 +1486,10 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
         Unbindable(sessions)
     });
-    // A socket at its name that no lock speaks for and nothing answers at:
-    // it may be another session's, which the look before the save can't
-    // tell, so the start finds the name taken.
-    let answered = matches!(case.handover, Handover::DetachRenamed).then(|| {
+    // No socket at its name yet, but its jar's lock held by a live process,
+    // this test's: another session's jar before it binds, which the look
+    // before the save doesn't see, so the start finds the name taken.
+    let held = matches!(case.handover, Handover::DetachRenamed).then(|| {
         use std::os::unix::fs::DirBuilderExt;
         let sessions = world.runtime().join("spyc/sessions");
         std::fs::DirBuilder::new()
@@ -1498,8 +1498,16 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
             .create(&sessions)
             .unwrap();
         let at = sessions.join(format!("{}.sock", session_name(world)));
-        drop(std::os::unix::net::UnixListener::bind(&at).unwrap());
-        at
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(spyc_jar::lock::path(&at))
+            .unwrap();
+        rustix::fs::fcntl_lock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .unwrap();
+        (at, lock)
     });
     a.type_keys(b"\x04");
     if case.fault().is_none() && refused {
@@ -1519,8 +1527,9 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     }
     case.ends(world, &mut a);
-    if let Some(at) = answered {
-        std::fs::remove_file(&at).unwrap();
+    if let Some((at, lock)) = held {
+        drop(lock);
+        std::fs::remove_file(spyc_jar::lock::path(&at)).unwrap();
         if case.fault().is_none() {
             let others: Vec<PathBuf> = world.sessions();
             assert!(

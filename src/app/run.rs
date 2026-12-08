@@ -295,7 +295,11 @@ impl App {
                 Event::Key(_) | Event::Paste(_) | Event::Mouse(_)
             ))
         );
-        if held && self.input_held_for_handover() {
+        let key = match &effective {
+            Ok(Message::Input(Event::Key(key))) => Some(*key),
+            _ => None,
+        };
+        if held && self.input_held_for_handover(key.as_ref()) {
             ctx.draw.mark(2);
             return Ok(DispatchFlow::Proceed);
         }

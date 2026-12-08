@@ -166,7 +166,11 @@ projects are open, their chips take the project's place) and persist across
   running under it: a `^d` that finds another session's jar under its
   name, or a `-r` restore of a name another running session goes by, takes
   a new name and says so. A `^d` that can't start a jar under eight names
-  in turn stays, under the name it had.
+  in turn stays, under the name it had. A `^d` whose jar exits before it
+  answers stays and says how the jar exited; one that can't tell whose jar
+  holds the name stays and says so, under the same name. A `^d` whose jar
+  hasn't answered after a few seconds says so on the status line and keeps
+  waiting; `^d` again stops waiting, ends that jar, and spyc stays.
 
 ## Session management
 

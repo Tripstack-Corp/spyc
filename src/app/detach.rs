@@ -32,10 +32,13 @@ use anyhow::Context;
 
 use super::App;
 use super::landing::Progress;
+
+mod start_notes;
 use super::proc::ForegroundExec;
 use super::tasks::TaskStatus;
 use crate::Tui;
 use crate::handover_fault::{self, Point};
+use start_notes::HandoverNotes;
 
 /// A handover, left for `lib.rs` once the loop ends: the session is saved
 /// and, for `^d`, its jar runs.
@@ -209,6 +212,12 @@ impl App {
             .sender_waking(self.loop_waker(super::Wake::PaneStart));
         let (named, at, kept) = (name.clone(), exe.clone(), saved.clone());
         let place = self.runtime.jar_place.clone();
+        self.runtime.handover_state.stop = std::sync::Arc::default();
+        self.runtime.handover_state.slow = false;
+        let notes = HandoverNotes {
+            waits,
+            stop: std::sync::Arc::clone(&self.runtime.handover_state.stop),
+        };
         super::landing::spawn_worker(
             results,
             move || {
@@ -219,9 +228,7 @@ impl App {
                     handover_argv(&at, Some(kept.id())),
                     &cwd,
                     size,
-                    || {
-                        let _ = waits.send(Progress::Waiting);
-                    },
+                    notes,
                 )
                 .map(drop)
                 .map_err(|e| {
@@ -284,19 +291,16 @@ impl App {
             } = match landed {
                 Progress::Done(start) => start,
                 Progress::Waiting => {
-                    if self.runtime.handover_state.starting {
-                        let said = match self.handover_renamed() {
-                            Some((renamed, name)) => format!(
-                                "detach: {renamed}waiting for another session's jar to start {name}'s"
-                            ),
-                            None => "detach: waiting for another session's jar to start".into(),
-                        };
-                        self.state.flash_progress(said);
-                    }
+                    self.note_handover_waiting();
+                    continue;
+                }
+                Progress::Slow(secs) => {
+                    self.note_handover_slow(secs);
                     continue;
                 }
             };
             self.runtime.handover_state.starting = false;
+            self.runtime.handover_state.slow = false;
             self.state.clear_progress_flash();
             match started {
                 Ok(()) => {}
@@ -337,17 +341,6 @@ impl App {
             self.state.should_quit = true;
         }
         drawn
-    }
-
-    /// Whether input is dropped while `^d`'s session jar starts: the spyc it
-    /// starts restores the session as saved, so nothing may change it
-    /// meanwhile. The loop still draws and answers agents.
-    pub(super) fn input_held_for_handover(&mut self) -> bool {
-        if self.runtime.handover_state.starting {
-            self.state
-                .flash_progress("detach: starting the session's own jar; keys are dropped");
-        }
-        self.runtime.handover_state.starting
     }
 
     /// An MCP call refused while `^d`'s session jar starts: one that changes
@@ -1037,6 +1030,58 @@ mod tests {
             tokens: dir.join("tokens"),
             hold: std::time::Duration::from_secs(1),
             repaint_hold: std::time::Duration::from_secs(1),
+        });
+    }
+
+    /// #1742, the owner's ruling: a `^d` whose session jar hasn't answered
+    /// says so on the status line, and how to stop waiting; `^d` before then
+    /// stops nothing, `^d` after it stops the wait, and the `^d` stays,
+    /// saying it stopped.
+    #[test]
+    fn a_detach_whose_jar_hasnt_answered_says_so_and_ctrl_d_stops_it() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use std::sync::atomic::Ordering;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.session_name = Some("SLOW_NAME".into());
+            app.runtime.handover_state.starting = true;
+            let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+            assert!(app.input_held_for_handover(Some(&ctrl_d)));
+            assert!(
+                !app.runtime.handover_state.stop.load(Ordering::SeqCst),
+                "a ^d before the jar was slow stopped the wait"
+            );
+            app.runtime.handover_starts.land(Progress::Slow(10));
+            app.apply_handover_starts();
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                shown.contains("SLOW_NAME's jar hasn't answered after 10 s")
+                    && shown.contains("^d again stops waiting"),
+                "the status line didn't say the jar hasn't answered: {shown:?}"
+            );
+            assert!(app.input_held_for_handover(Some(&ctrl_d)));
+            assert!(
+                app.runtime.handover_state.stop.load(Ordering::SeqCst),
+                "^d again didn't stop the wait"
+            );
+            app.runtime
+                .handover_starts
+                .land(Progress::Done(HandoverStart {
+                    name: "SLOW_NAME".into(),
+                    exe: std::path::PathBuf::from("/nowhere/spyc"),
+                    saved: SavedReleased { id: 1 },
+                    started: Err(Refused::Failed(
+                        "stopped waiting for SLOW_NAME's jar, and ended it (pid 1)".into(),
+                    )),
+                }));
+            app.apply_handover_starts();
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                shown.contains("stopped waiting for SLOW_NAME's jar"),
+                "the ^d didn't say it stopped waiting: {shown:?}"
+            );
+            assert!(!app.state.should_quit, "a stopped ^d ended spyc");
         });
     }
 

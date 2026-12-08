@@ -291,6 +291,12 @@ pub fn trusted_now(socket: &Path) -> anyhow::Result<()> {
     )
 }
 
+/// Whether a jar answers at `socket` now, once [`trusted`]: one that isn't
+/// answers nothing here.
+pub fn answers(socket: &Path) -> bool {
+    trusted(socket).is_ok() && spyc_jar::client::answers_now(socket)
+}
+
 /// Connect to the jar at `socket` as `role`, once [`trusted_now`].
 pub fn connect(
     socket: &Path,

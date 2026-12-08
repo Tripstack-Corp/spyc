@@ -85,6 +85,12 @@ pub(super) struct HandoverState {
     pub(super) starting: bool,
     /// How many names this `^d` found another session's jar bound at.
     pub(super) names_taken: u8,
+    /// Set when the user stops waiting for the start's jar, which it then
+    /// ends; a new one for each start.
+    pub(super) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the start said its jar hasn't answered, so `^d` again stops
+    /// waiting.
+    pub(super) slow: bool,
     /// The name the session went by before this `^d` took another, which
     /// it goes by again when the `^d` stays.
     pub(super) first_name: Option<String>,
