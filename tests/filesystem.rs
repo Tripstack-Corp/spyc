@@ -9,6 +9,10 @@ use std::path::Path;
 
 use tempfile::tempdir;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::write_program;
+
 /// Build a temp directory with a known set of files and dirs.
 fn build_tree(root: &Path) {
     fs::create_dir_all(root.join("alpha")).unwrap();
@@ -20,10 +24,7 @@ fn build_tree(root: &Path) {
 
     // Make a file executable.
     let exec_path = root.join("run.sh");
-    fs::write(&exec_path, "#!/bin/sh\necho hi").unwrap();
-    let mut perms = fs::metadata(&exec_path).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&exec_path, perms).unwrap();
+    write_program(&exec_path, "#!/bin/sh\necho hi").unwrap();
 }
 
 // We can't import private items from a binary crate in integration tests,

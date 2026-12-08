@@ -14,6 +14,10 @@
 
 use std::process::Command;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::Fork;
+
 #[test]
 fn spyc_takes_its_memory_functions_from_libsystem() {
     let script = concat!(
@@ -22,7 +26,7 @@ fn spyc_takes_its_memory_functions_from_libsystem() {
     );
     let out = Command::new(script)
         .arg(env!("CARGO_BIN_EXE_spyc"))
-        .output()
+        .fork_output()
         .expect("run check-libsystem-binding.sh");
     assert!(
         out.status.success(),

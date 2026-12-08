@@ -16,6 +16,10 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::{Fork, forking};
+
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[6n", b"\x1b[1;1R"),
@@ -71,7 +75,7 @@ impl Spyc {
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", profile);
         }
-        let child = pair.slave.spawn_command(cmd).unwrap();
+        let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
@@ -247,7 +251,7 @@ fn fifo_in(root: &Path) -> PathBuf {
     assert!(
         std::process::Command::new("mkfifo")
             .arg(&fifo)
-            .status()
+            .fork_status()
             .unwrap()
             .success()
     );

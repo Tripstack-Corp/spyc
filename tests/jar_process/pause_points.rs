@@ -1,6 +1,7 @@
 //! A debug build's pause points, as the jar tests drive them.
 
 use super::*;
+use crate::programs::Fork;
 
 /// A debug build's pause points for one jar (`SPYC_JAR_PAUSE`): a FIFO for
 /// each, which the jar opens at that point and waits on until the test lets
@@ -16,7 +17,7 @@ impl Pause {
         for name in names {
             let made = Command::new("mkfifo")
                 .arg(dir.path().join(name))
-                .status()
+                .fork_status()
                 .expect("mkfifo");
             assert!(made.success(), "mkfifo {name}");
         }
@@ -43,7 +44,7 @@ impl Pause {
     pub fn make(&self, name: &str) {
         let made = Command::new("mkfifo")
             .arg(self.dir.path().join(name))
-            .status()
+            .fork_status()
             .expect("mkfifo");
         assert!(made.success(), "mkfifo {name}");
     }
@@ -65,7 +66,7 @@ impl Pause {
             for end in ["at", "go"] {
                 let made = Command::new("mkfifo")
                     .arg(dir.path().join(format!("{name}.{end}")))
-                    .status()
+                    .fork_status()
                     .expect("mkfifo");
                 assert!(made.success(), "mkfifo {name}.{end}");
             }

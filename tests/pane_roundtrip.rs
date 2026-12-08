@@ -17,6 +17,10 @@ use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::forking;
+
 #[test]
 fn cat_roundtrip_echoes_the_line_crlf_translated() {
     let pty_system = native_pty_system();
@@ -29,10 +33,8 @@ fn cat_roundtrip_echoes_the_line_crlf_translated() {
         })
         .expect("openpty");
 
-    let mut child = pair
-        .slave
-        .spawn_command(CommandBuilder::new("cat"))
-        .expect("spawn cat");
+    let mut child =
+        forking(|| pair.slave.spawn_command(CommandBuilder::new("cat"))).expect("spawn cat");
     drop(pair.slave);
 
     let mut writer = pair.master.take_writer().expect("take_writer");

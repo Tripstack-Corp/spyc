@@ -2,6 +2,7 @@
 //! of its starter would, and the jar holding no directory of its starter's.
 
 use super::*;
+use crate::programs::Fork;
 use nix::sys::signal::Signal;
 
 /// The directory process `pid` works in, as the system says.
@@ -14,7 +15,7 @@ fn cwd_of(pid: u32) -> PathBuf {
     {
         let out = Command::new("lsof")
             .args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
-            .output()
+            .fork_output()
             .expect("lsof");
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         PathBuf::from(
@@ -68,7 +69,7 @@ fn ignores_ttou(text: &str) -> bool {
 fn a_jarred_program_ignores_what_a_plain_child_ignores() {
     let plain = Command::new("/bin/sh")
         .args(["-c", "grep SigIgn /proc/self/status"])
-        .output()
+        .fork_output()
         .expect("a plain child");
     let plain = ignores_ttou(&String::from_utf8_lossy(&plain.stdout));
     let mut jar = Jar::start_after(
@@ -213,7 +214,7 @@ fn a_script_with_no_interpreter_line_runs_through_the_shell() {
             "sh",
         ])
         .arg(&script)
-        .status()
+        .fork_status()
         .expect("write the script");
     assert!(made.success(), "the script wasn't written");
     let mut jar = Jar::start(&[], &[script.to_str().expect("a UTF-8 path")]);
@@ -388,7 +389,7 @@ fn a_program_never_starts_while_its_jar_takes_a_connection() {
         // Made now, so the owner's own connection was taken without a stop.
         let made = Command::new("mkfifo")
             .arg(&accepting)
-            .status()
+            .fork_status()
             .expect("mkfifo");
         assert!(made.success(), "mkfifo accepting");
         let _second = UnixStream::connect(&socket).expect("a second connection");

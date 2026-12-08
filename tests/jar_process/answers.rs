@@ -6,15 +6,15 @@
 //! with it, whatever the outcome).
 
 use super::*;
+use crate::programs::{Fork, write_program};
 use spyc_jar::proto::reason;
 
 /// A new binary at `name` in the jar's directory: `case` does `arm` for its
 /// first argument and runs the real jar for anything else. `$DIR` is the
 /// jar's directory and `$REAL` the real jar.
 fn script(jar: &Jar, name: &str, arm: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = jar.dir.path().join(name);
-    std::fs::write(
+    write_program(
         &path,
         format!(
             "#!/bin/sh\nREAL='{}'\nDIR='{}'\ncase \"$1\" in\n{arm}\n*) exec \"$REAL\" \"$@\" ;;\nesac\n",
@@ -23,7 +23,6 @@ fn script(jar: &Jar, name: &str, arm: &str) -> PathBuf {
         ),
     )
     .expect("write the binary");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     path
 }
 
@@ -97,7 +96,10 @@ fn an_upgrade_naming_a_fifo_is_refused_and_the_next_one_runs() {
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let fifo = jar.dir.path().join("jar-fifo");
-    let made = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .expect("mkfifo");
     assert!(made.success(), "mkfifo");
     let answer = upgrade_to(&mut owner, &fifo);
     assert_eq!(
@@ -134,7 +136,7 @@ fn alive(pid: u32) -> bool {
     }
     let out = Command::new("ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output()
+        .fork_output()
         .expect("ps");
     let stat = String::from_utf8_lossy(&out.stdout);
     !stat.trim().is_empty() && !stat.trim().starts_with('Z')
@@ -165,7 +167,7 @@ fn a_validators_children_end_with_the_validation() {
     while children.iter().any(|c| alive(*c)) {
         if patience.over() {
             for c in &children {
-                let _ = Command::new("kill").arg(c.to_string()).status();
+                let _ = Command::new("kill").arg(c.to_string()).fork_status();
             }
             panic!("a validator's child outlived its validation: {children:?}");
         }
@@ -358,7 +360,6 @@ fn a_holder_the_os_wont_start_is_busy() {
 /// Linux with `ENOEXEC`.
 #[test]
 fn a_binary_for_another_machine_is_rejected() {
-    use std::os::unix::fs::PermissionsExt;
     let mut jar = Jar::start(&[], &sh("cat"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
@@ -367,8 +368,7 @@ fn a_binary_for_another_machine_is_rejected() {
         .iter()
         .flat_map(|w| w.to_le_bytes())
         .collect();
-    std::fs::write(&foreign, header).expect("write the binary");
-    std::fs::set_permissions(&foreign, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    write_program(&foreign, header).expect("write the binary");
     let answer = upgrade_to(&mut owner, &foreign);
     assert_eq!(
         reason_of(&answer),

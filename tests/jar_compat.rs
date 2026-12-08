@@ -38,6 +38,10 @@ mod downgrade;
 #[path = "jar_compat/released_spyc.rs"]
 mod released_spyc;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::{Fork, copy_program};
+
 /// How long the test waits for any answer but an upgrade's: the jar's own
 /// deadline for its owner. Out of an upgrade a jar answers well inside it,
 /// and its start holds the program that long for a first owner.
@@ -359,7 +363,7 @@ impl OldJar {
             .stdin(stdin)
             .stdout(Stdio::null())
             .stderr(stderr.reopen().expect("the jar's stderr file"))
-            .spawn()
+            .fork_spawn()
             .unwrap_or_else(|e| panic!("start {}: {e}", binary.display()));
         std::fs::remove_file(&start_at).expect("remove the start");
         Self {
@@ -434,7 +438,7 @@ impl OldJar {
     /// A copy of the jar `binary`, under another name, to upgrade to.
     fn copy_of(&self, binary: &Path) -> PathBuf {
         let next = self.dir.path().join("jar-next");
-        std::fs::copy(binary, &next).expect("copy the jar binary");
+        copy_program(binary, &next).expect("copy the jar binary");
         next
     }
 

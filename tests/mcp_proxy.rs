@@ -15,6 +15,10 @@ use serde_json::Value;
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::Fork;
+
 const SHARED_DAEMON: &[&str] = &["codex", "app-server", "--managed-daemon"];
 
 /// Run `spyc --mcp` in `cwd` under a parent whose argv is `parent_args`, as
@@ -86,7 +90,7 @@ fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
         .env("SPYC_MCP_SOCK", &inherited_socket)
         .env("SPYC_PANE_ID", "tab-1")
         .stdout(Stdio::null())
-        .spawn()
+        .fork_spawn()
         .unwrap();
     let mut stdin = parent.stdin.take().unwrap();
     stdin
@@ -170,7 +174,7 @@ fn context_with_no_spyc_reachable(parent_args: &[&str], launched: bool) -> Strin
             .env("SPYC_MCP_SOCK", temp.path().join("gone.sock"))
             .env("SPYC_PANE_ID", "tab-1");
     }
-    let mut parent = command.stdout(Stdio::piped()).spawn().unwrap();
+    let mut parent = command.stdout(Stdio::piped()).fork_spawn().unwrap();
     let mut stdin = parent.stdin.take().unwrap();
     stdin
         .write_all(
@@ -230,7 +234,7 @@ fn an_agent_spyc_did_not_launch_gets_no_tools() {
 
     let mut parent = spawn_mcp(&["agent"], &project, &temp.path().join("state"))
         .stdout(Stdio::piped())
-        .spawn()
+        .fork_spawn()
         .unwrap();
     let mut stdin = parent.stdin.take().unwrap();
     stdin

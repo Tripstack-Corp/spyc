@@ -14,6 +14,7 @@
 //! `jar::NO_SIGNAL` (SPYC-TRAP `jar-no-sigpipe`).
 
 use super::*;
+use crate::programs::write_program;
 
 /// Fail an upgrade's `exec` on `owner`, as finding 11's test does: a new
 /// binary that loses its execute bit while it holds the sockets. The jar runs
@@ -47,9 +48,8 @@ fn fail_an_exec(jar: &Jar, owner: &mut Client) {
 /// A new binary at `name` in the jar's directory: `case` does `arm` for its
 /// first argument, and runs the real jar for anything else.
 fn script(jar: &Jar, name: &str, arm: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = jar.dir.path().join(name);
-    std::fs::write(
+    write_program(
         &path,
         format!(
             "#!/bin/sh\nREAL='{}'\ncase \"$1\" in\n{arm}\n*) exec \"$REAL\" \"$@\" ;;\nesac\n",
@@ -57,7 +57,6 @@ fn script(jar: &Jar, name: &str, arm: &str) -> PathBuf {
         ),
     )
     .expect("write the binary");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     path
 }
 

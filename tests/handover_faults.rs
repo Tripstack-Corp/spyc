@@ -22,6 +22,10 @@ use spyc_jar::proto::{Msg, Role};
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::{Fork, copy_program, forking, write_program};
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
@@ -167,7 +171,7 @@ impl World {
             .join(self.pausing.expect("a pausing world"));
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)
-            .status()
+            .fork_status()
             .unwrap();
         assert!(made.success(), "mkfifo {}", fifo.display());
         fifo
@@ -418,7 +422,7 @@ fn holding(tty: Option<&Path>) -> String {
         std::process::Command::new("lsof")
             .arg("-t")
             .arg(tty)
-            .output()
+            .fork_output()
             .map_or_default(|o| {
                 String::from_utf8_lossy(&o.stdout)
                     .split_whitespace()
@@ -467,7 +471,7 @@ impl Spyc {
         if let Some(point) = fault {
             cmd.env("SPYC_HANDOVER_FAULT", point);
         }
-        let child = pair.slave.spawn_command(cmd).unwrap();
+        let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
@@ -829,7 +833,7 @@ fn a_jar_slow_to_answer_has_not_lost_its_program() {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn()
+        .fork_spawn()
         .unwrap();
     jar.stdin
         .take()
@@ -1219,7 +1223,9 @@ fn run(case: &Case) {
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
-    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
     let (before, _alive) = match case.handover {
         Handover::Detach | Handover::DetachRefused => crash_detach(&world, case),
         Handover::Upgrade => crash_upgrade(&world, case),
@@ -1327,11 +1333,11 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     let bin = world.root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let installed = bin.join("spyc");
-    std::fs::copy(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
     let _ = std::process::Command::new(&installed)
         .arg("--version")
-        .output();
+        .fork_output();
     let (mut a, jars) = plain(world, &installed, ("ha", "alpha"), case.runs, case.fault());
     let before = running(world, &[(a.pid(), jars)]);
     a.type_keys(b"\x04");
@@ -1600,7 +1606,9 @@ fn an_attach_takes_back_tabs_whose_jars_still_name_the_giver() {
     let _turn = Turn::take();
     let world = World::pausing_at("owner-leaving");
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
     let (mut b, _) = plain(&world, spyc, ("hb", "beta"), Runs::Tabs, None);
     let theirs = running(&world, &[(b.pid(), TABS)]);
     b.type_keys(b"\x04");
@@ -1650,7 +1658,9 @@ fn a_write_with_no_point_after_it_ends_the_handover_and_says_so() {
     let _turn = Turn::take();
     let world = World::new();
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
     let (mut a, jars) = plain(
         &world,
         spyc,
@@ -1688,7 +1698,9 @@ fn a_write_on_a_handovers_worker_with_no_point_after_it_is_found() {
     let _turn = Turn::take();
     let world = World::new();
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
     let (a, jars) = plain(
         &world,
         spyc,
@@ -1722,7 +1734,9 @@ fn a_stale_jar_swept_at_a_takes_first_jar_fires_no_check() {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
     let (mut b, _) = plain(&world, spyc, ("hb", "beta"), Runs::Tabs, None);
     let theirs = running(&world, &[(b.pid(), TABS)]);
     b.type_keys(b"\x04");
@@ -1786,7 +1800,9 @@ fn a_tab_opened_while_a_moved_session_starts_fires_no_check() {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
     let (a, jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let beta = world.project("beta");
     a.type_keys(b" n\x15");
@@ -1884,17 +1900,16 @@ cases! {
 /// and whether it was told it is the upgrade's image.
 #[test]
 fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
-    use std::os::unix::fs::PermissionsExt;
     let _turn = Turn::take();
     let world = World::new();
     let bin = world.root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let installed = bin.join("spyc");
-    std::fs::copy(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
     let _ = std::process::Command::new(&installed)
         .arg("--version")
-        .output();
+        .fork_output();
     let (mut a, jars) = plain(&world, &installed, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(&world, &[(a.pid(), jars)]);
     a.type_keys(b"\x04");
@@ -1910,7 +1925,7 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     wait_owned(&world, &jars, own);
     let said = world.root.join("stand-in.said");
     let stand_in = bin.join("spyc.new");
-    std::fs::write(
+    write_program(
         &stand_in,
         format!(
             "#!/bin/sh\n\
@@ -1922,7 +1937,6 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::rename(&stand_in, &installed).unwrap();
     let terminal = Terminal::attach(&world, &socket);
     eventually(

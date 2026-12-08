@@ -15,6 +15,10 @@ use serde_json::{Value, json};
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::Fork;
+
 /// macOS scans a new executable on its first run; spend that outside any wait.
 fn warm_binary() {
     static WARM: std::sync::Once = std::sync::Once::new();
@@ -22,7 +26,7 @@ fn warm_binary() {
         let _ = Command::new(env!("CARGO_BIN_EXE_spyc"))
             .arg("--version")
             .stdout(Stdio::null())
-            .status();
+            .fork_status();
     });
 }
 
@@ -61,7 +65,7 @@ fn run(command: &str, env: &[(&str, &str)]) -> (String, i32) {
     for (key, value) in env {
         cmd.env(key, value);
     }
-    let mut child = cmd.spawn().unwrap();
+    let mut child = cmd.fork_spawn().unwrap();
     child
         .stdin
         .take()
@@ -178,7 +182,7 @@ fn a_pane_forwards_the_projection_to_the_spyc_that_owns_its_jar_now() {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .fork_spawn()
         .unwrap();
     jar.stdin
         .take()

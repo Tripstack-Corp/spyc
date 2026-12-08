@@ -21,6 +21,10 @@ use spyc_jar::proto::{self, Msg, Role, reason};
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::Fork;
+
 const WAIT: Duration = Duration::from_secs(60);
 const TOKEN: &[u8] = b"differ-test-token-0123456789";
 
@@ -54,7 +58,7 @@ impl Jar {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         process
             .stdin

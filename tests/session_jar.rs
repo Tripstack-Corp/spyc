@@ -22,6 +22,10 @@ mod patience;
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::{Fork, forking};
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
@@ -182,7 +186,7 @@ impl Jar {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let start = spyc_jar::cli::Start {
             token: TOKEN.to_vec(),
@@ -526,7 +530,7 @@ fn holding(tty: Option<&Path>) -> String {
         std::process::Command::new("lsof")
             .arg("-t")
             .arg(tty)
-            .output()
+            .fork_output()
             .map_or_default(|o| {
                 String::from_utf8_lossy(&o.stdout)
                     .split_whitespace()
@@ -568,7 +572,7 @@ impl Attached {
         for (k, v) in dirs.env() {
             cmd.env(k, v);
         }
-        let child = pair.slave.spawn_command(cmd).unwrap();
+        let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
@@ -795,7 +799,7 @@ impl Drop for EndSessions<'_> {
                     .env_clear()
                     .envs(self.0.env())
                     .stdin(Stdio::null())
-                    .output();
+                    .fork_output();
             }
         }
     }
@@ -863,7 +867,7 @@ fn spyc_attach_says_what_runs_when_no_session_matches() {
             .env_clear()
             .envs(dirs.env())
             .stdin(Stdio::null())
-            .output()
+            .fork_output()
             .unwrap();
         assert!(!out.status.success(), "{out:?}");
         String::from_utf8_lossy(&out.stderr).into_owned()
@@ -943,7 +947,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
             .env_clear()
             .envs(dirs.env())
             .stdin(Stdio::null())
-            .output()
+            .fork_output()
             .unwrap();
         assert!(!out.status.success(), "{out:?}");
         String::from_utf8_lossy(&out.stderr).into_owned()
@@ -1061,7 +1065,7 @@ fn spyc_attach_from_inside_spyc_is_refused_unless_forced() {
             .envs(dirs.env())
             .env(inside.0, inside.1)
             .stdin(Stdio::null())
-            .output()
+            .fork_output()
             .unwrap();
         assert!(!out.status.success(), "{out:?}");
         String::from_utf8_lossy(&out.stderr).into_owned()
@@ -1329,7 +1333,7 @@ fn a_session_shut_down_forgets_its_token() {
         .env_clear()
         .envs(dirs.env())
         .stdin(Stdio::null())
-        .output()
+        .fork_output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(
@@ -1452,7 +1456,7 @@ fn spyc_shutdown_refuses_a_sessions_directory_open_to_others() {
         .env_clear()
         .envs(dirs.env())
         .stdin(Stdio::null())
-        .output()
+        .fork_output()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{out:?}");
@@ -1473,7 +1477,7 @@ fn spyc_jars_refuses_a_directory_open_to_others() {
         .env_clear()
         .envs(dirs.env())
         .stdin(Stdio::null())
-        .output()
+        .fork_output()
         .unwrap();
     let said = format!(
         "{}{}",
@@ -1766,7 +1770,7 @@ fn spyc_shutdown_from_inside_spyc_is_refused() {
         .envs(dirs.env())
         .env("SPYC_PANE_ID", "a-pane")
         .stdin(Stdio::null())
-        .output()
+        .fork_output()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{out:?}");
@@ -1791,7 +1795,7 @@ fn spyc_shutdown_refuses_with_only_a_live_jar_socket_in_its_env() {
         .envs(dirs.env())
         .env("SPYC_JAR_SOCKET", jar.socket.as_os_str())
         .stdin(Stdio::null())
-        .output()
+        .fork_output()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{out:?}");

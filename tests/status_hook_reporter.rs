@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::Fork;
+
 fn run_reporter(payload: &str) -> (Value, String) {
     run_reporter_for("blocked", payload)
 }
@@ -29,7 +33,7 @@ fn warm_binary() {
             .arg("--version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .fork_status();
     });
 }
 
@@ -165,7 +169,7 @@ fn run_reporter_with(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .fork_spawn()
         .unwrap();
     child
         .stdin
@@ -199,7 +203,7 @@ fn the_reporter_traces_while_the_spyc_that_asked_lives() {
     let (_, log) = run_reporter_traced("working", "{}", Trace::FlagFile(std::process::id()));
     assert!(log.contains("report-status: state=working"), "{log}");
 
-    let mut gone = Command::new("true").spawn().unwrap();
+    let mut gone = Command::new("true").fork_spawn().unwrap();
     let dead = gone.id();
     gone.wait().unwrap();
     let (_, log) = run_reporter_traced("working", "{}", Trace::FlagFile(dead));
@@ -506,7 +510,7 @@ fn status_hook_reporter_under_codex_shared_daemon_reports_nothing() {
         .env_remove("SPYC_JAR_SOCKET")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .spawn()
+        .fork_spawn()
         .unwrap();
     let deadline = Instant::now() + HANG_GUARD;
     while daemon.try_wait().unwrap().is_none() {

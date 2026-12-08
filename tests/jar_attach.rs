@@ -17,6 +17,10 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::{Fork, forking};
+
 const TOKEN: &[u8] = b"attach-test-token-0123456789";
 
 /// Connect to the jar at `socket` as `role`, as long as it takes to reach it
@@ -87,7 +91,7 @@ impl Jar {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         process
             .stdin
@@ -153,7 +157,7 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
     cmd.args(["attach"]);
     cmd.arg(&jar.socket);
     cmd.arg(&token_file);
-    let mut client = pair.slave.spawn_command(cmd).unwrap();
+    let mut client = forking(|| pair.slave.spawn_command(cmd)).unwrap();
     drop(pair.slave);
     let seen = Arc::new(Mutex::new(Vec::new()));
     {
@@ -265,7 +269,7 @@ impl Attached {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let client = pair.slave.spawn_command(cmd).unwrap();
+        let client = forking(|| pair.slave.spawn_command(cmd)).unwrap();
         drop(pair.slave);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -503,7 +507,7 @@ impl Pauses {
         for name in names {
             let made = Command::new("mkfifo")
                 .arg(dir.path().join(name))
-                .status()
+                .fork_status()
                 .unwrap();
             assert!(made.success(), "mkfifo {name}");
         }
@@ -761,7 +765,7 @@ fn attached_panicking(jar: &Jar, point: &str, script: &str) -> Panicking {
     cmd.arg(&jar.socket);
     cmd.arg(&token_file);
     cmd.env("SPYC_PANIC_AT", point);
-    let child = pair.slave.spawn_command(cmd).unwrap();
+    let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
     drop(pair.slave);
     let seen = Arc::new(Mutex::new(Vec::new()));
     {

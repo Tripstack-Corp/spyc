@@ -17,6 +17,7 @@ use super::{OLD_SPYC, OldJar, patience};
 
 #[path = "../common/saved_sessions.rs"]
 mod saved_sessions;
+use crate::programs::{Fork, forking};
 
 /// How long one look for an event waits before the wait's patience is told.
 const POLL: Duration = Duration::from_millis(50);
@@ -67,7 +68,7 @@ impl Spyc {
         for (k, v) in dirs.env() {
             cmd.env(k, v);
         }
-        let child = pair.slave.spawn_command(cmd).expect("start spyc");
+        let child = forking(|| pair.slave.spawn_command(cmd)).expect("start spyc");
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(
             pair.master.take_writer().expect("the PTY's writer"),
@@ -157,7 +158,7 @@ fn warm(binary: &Path) {
             .arg("--version")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
+            .fork_status();
         warmed.push(binary.to_path_buf());
     }
 }
@@ -500,7 +501,7 @@ impl Proxy {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
-            .spawn()
+            .fork_spawn()
             .expect("start the proxy");
         let stdin = child.stdin.take().expect("the proxy's input");
         let stdout = child.stdout.take().expect("the proxy's output");

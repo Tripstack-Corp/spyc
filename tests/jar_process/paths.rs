@@ -10,6 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 #[cfg(target_os = "linux")]
 use super::upgrade::assert_program_survives;
 use super::*;
+use crate::programs::Fork;
 
 /// `café` in Latin-1: a byte no UTF-8 text has there.
 const NOT_UTF8: &[u8] = b"caf\xe9";
@@ -137,7 +138,7 @@ fn a_command_naming_a_socket_that_isnt_utf8_fails_as_for_any_other_path() {
         let out = Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
             .args(args)
             .stdin(Stdio::null())
-            .output()
+            .fork_output()
             .expect("run spyc-jar");
         assert_eq!(
             out.status.code(),
