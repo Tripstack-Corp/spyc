@@ -33,6 +33,9 @@ pub enum Earlier {
     /// It ran, as a process nothing names, its end unseen; `saved` when a
     /// restored tab's save named none.
     Unknown { told: bool, saved: bool },
+    /// A start in its place is in flight: the program that start may have
+    /// started has nothing naming it yet.
+    Starting { told: bool },
 }
 
 impl Earlier {
@@ -56,6 +59,7 @@ impl Earlier {
                         told,
                         jarred,
                         saved: false,
+                        starting: false,
                     })
                 }
             }
@@ -64,6 +68,14 @@ impl Earlier {
                 told,
                 jarred: true,
                 saved,
+                starting: false,
+            }),
+            Self::Starting { told } => Err(Refused {
+                left: Vec::new(),
+                told,
+                jarred: true,
+                saved: false,
+                starting: true,
             }),
         }
     }
@@ -97,14 +109,15 @@ impl Earlier {
 
 /// A start refused because the program its tab had may still run: what it
 /// left that runs, each pid with its command (empty when nothing can tell),
-/// whether a kill went to it, whether it ran in a jar, and whether a
-/// restored tab's save named none.
+/// whether a kill went to it, whether it ran in a jar, whether a restored
+/// tab's save named none, and whether a start in its place was in flight.
 #[derive(Debug)]
 pub struct Refused {
     pub left: Vec<(u32, Option<String>)>,
     pub told: bool,
     pub jarred: bool,
     pub saved: bool,
+    pub starting: bool,
 }
 
 impl std::fmt::Display for Refused {
@@ -211,11 +224,13 @@ impl super::Pane {
         let earlier = self.earlier();
         let told = matches!(
             earlier,
-            Earlier::Ran { told: true, .. } | Earlier::Unknown { told: true, .. }
+            Earlier::Ran { told: true, .. }
+                | Earlier::Unknown { told: true, .. }
+                | Earlier::Starting { told: true }
         );
         match earlier {
-            _ if self.starting && told => SavedProgramState::StartingTold,
-            _ if self.starting => SavedProgramState::Starting,
+            Earlier::Starting { .. } if told => SavedProgramState::StartingTold,
+            Earlier::Starting { .. } => SavedProgramState::Starting,
             Earlier::None | Earlier::Ended => SavedProgramState::Ended,
             _ if told => SavedProgramState::ToldToEnd,
             Earlier::Ran { .. } | Earlier::Unknown { .. } => SavedProgramState::Running,
@@ -227,6 +242,11 @@ impl super::Pane {
     pub fn earlier(&self) -> Earlier {
         let facts = self.host.jar_facts;
         let told = facts.told_to_end || self.restart_told_to_end().is_some();
+        // What the start in flight started, if anything, nothing names yet;
+        // the program it replaces is the start's own to look for.
+        if self.starting {
+            return Earlier::Starting { told };
+        }
         let lost = self
             .exit_status()
             .and_then(portable_pty::ExitStatus::signal)
@@ -245,18 +265,20 @@ impl super::Pane {
         match lost {
             // A stand-in for a start that ran nothing.
             Some(super::jar::Lost::Unstarted) if self.jar_socket().is_none() => Earlier::None,
-            _ if jarred || self.starting => Earlier::Unknown { told, saved: false },
+            _ if jarred => Earlier::Unknown { told, saved: false },
             // A program on a PTY of spyc's, never reaped, is its child still:
-            // its pid names no other process.
-            _ => self
-                .host
-                .process_id()
-                .and_then(super::jar::process_of)
-                .map_or(Earlier::Ended, |program| Earlier::Ran {
-                    program,
-                    told,
-                    jarred: false,
-                }),
+            // its pid names no other process. A pane with no pid and no exit
+            // seen (a stand-in not yet ended) names nothing.
+            _ => match self.host.process_id() {
+                None => Earlier::Unknown { told, saved: false },
+                Some(pid) => {
+                    super::jar::process_of(pid).map_or(Earlier::Ended, |program| Earlier::Ran {
+                        program,
+                        told,
+                        jarred: false,
+                    })
+                }
+            },
         }
     }
 }

@@ -127,7 +127,7 @@ pub use take::{NoToken, OtherSpyc, OwnedElsewhere, owned_elsewhere_now, took_ove
 pub use tokens::take_notes as take_token_notes;
 pub use upgrade_answer::UpgradeAnswer;
 pub use welcome::Unwelcomed;
-use welcome::{closed_after_hello, jar_ended};
+use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
 use place::{SocketState, socket_state};
@@ -912,7 +912,7 @@ fn answer(
         // been collected yet.
         Some(status) => Err(Unwelcomed(Some(status)).into()),
         None if closed_after_hello(&e) => Err(Unwelcomed(None).into()),
-        None => Err(e.context(format!("start a jar at {}", socket.display()))),
+        None => Err(unwelcomed_after(&e, socket)),
     })
 }
 
