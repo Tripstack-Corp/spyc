@@ -558,3 +558,26 @@ fn of_two_spycs_taking_one_session_over_only_one_does() {
         );
     });
 }
+
+/// A spyc at the question while another takes the session over: its `t`,
+/// pressed after, is refused, and it is told which spyc took it.
+#[test]
+fn a_take_over_after_another_spyc_took_the_session_is_refused() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut first, mut second) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        second.show_session_picker();
+        press(&mut second, KeyCode::Enter);
+        first.show_session_picker();
+        press(&mut first, KeyCode::Enter);
+        press(&mut first, KeyCode::Char('t'));
+        assert!(restored(&first), "premise: the other spyc took it over");
+        press(&mut second, KeyCode::Char('t'));
+        assert!(
+            refused_naming_the_taker(&second),
+            "it took over a session another spyc had taken, or wasn't told who: {:?}",
+            second.flash_text()
+        );
+    });
+}
