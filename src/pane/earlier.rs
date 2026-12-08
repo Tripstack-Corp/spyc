@@ -8,7 +8,11 @@
 //! A program has ended once its exit was seen, or once its exact process,
 //! by pid and start (`proc_group::left_of_exactly`, as #1708 judges a saved
 //! process), and what ran in its group, run no more. A tab that had a
-//! program spyc can't name, its end unseen, starts nothing.
+//! program spyc can't name, its end unseen, starts nothing. A start makes
+//! the tab forget its program first ([`Forget`]): only the start's welcome
+//! or its spawn's pid names the next one.
+
+use std::path::{Path, PathBuf};
 
 use super::jar::JarProcess;
 use crate::state::sessions::{SavedProgramState, SavedTab};
@@ -171,10 +175,49 @@ pub enum Started {
     Jar(spyc_jar::spawn::Child),
 }
 
+/// What a tab knows of the program a start in its place may have started:
+/// once [`start_program`] has run, it names none, and only the start's
+/// welcome or its spawn's pid names one (#1792, owner's option 1). The tab
+/// and the start share it, so a save taken meanwhile says it too.
+#[derive(Clone, Debug, Default)]
+pub struct Forget(std::sync::Arc<(std::sync::atomic::AtomicBool, std::sync::OnceLock<PathBuf>)>);
+
+impl Forget {
+    /// The tab forgets the program it had: it reads [`Earlier::Unknown`]
+    /// until a program is named.
+    pub fn forget(&self) {
+        self.0.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether a start in the tab's place has run.
+    #[must_use]
+    pub fn forgot(&self) -> bool {
+        self.0.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// The start asks for the jar at `jar`, which the tab keeps once it
+    /// has forgotten its program.
+    pub fn asks(&self, jar: PathBuf) {
+        let _ = self.0.1.set(jar);
+    }
+
+    /// The jar the start asked for, once it ran.
+    #[must_use]
+    pub fn kept_jar(&self) -> Option<&Path> {
+        self.0
+            .1
+            .get()
+            .map(PathBuf::as_path)
+            .filter(|_| self.forgot())
+    }
+}
+
 /// Start a tab's program as `how` says, once the program the tab had
 /// before, `earlier`, has ended as it is now: the one place a tab's program
-/// starts (`one_function_starts_a_tabs_program_and_checks_first`).
-pub fn start_program(earlier: Earlier, how: How<'_>) -> anyhow::Result<Started> {
+/// starts (`one_function_starts_a_tabs_program_and_checks_first`). The tab
+/// forgets its program first, whatever follows (`forget`).
+pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow::Result<Started> {
+    forget.forget();
     earlier.shown_ended()?;
     match how {
         How::Pty(pty) => Ok(Started::Pty(Box::new(super::pty_host::native::spawn(
@@ -262,6 +305,10 @@ impl super::Pane {
                 jarred,
             };
         }
+        // A start ran in the tab's place and nothing named what it started.
+        if self.host.forget.forgot() {
+            return Earlier::Unknown { told, saved: false };
+        }
         match lost {
             // A stand-in for a start that ran nothing.
             Some(super::jar::Lost::Unstarted) if self.jar_socket().is_none() => Earlier::None,
@@ -291,6 +338,10 @@ const RESTART_REAP: std::time::Duration = std::time::Duration::from_secs(1);
 pub fn refused(e: &anyhow::Error) -> Option<&Refused> {
     e.downcast_ref::<Refused>()
 }
+
+#[cfg(test)]
+#[path = "earlier_guard_tests.rs"]
+mod guard_tests;
 
 #[cfg(test)]
 mod tests {

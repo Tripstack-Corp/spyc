@@ -191,11 +191,12 @@ fn a_jars_off_restart_whose_jar_died_before_y_starts_no_second_copy() {
     });
 }
 
-/// A jars-off restored tab keeps the program its save names (C1, the
-/// table's D9): once its jar has gone, `^a R` names what outlived it, and
-/// once that has ended, starts the program once.
+/// A jars-off restored tab left `[detached]` (C1, the table's D9) names no
+/// program, none having welcomed this spyc (option 1): once its jar has
+/// gone, `^a R` refuses, naming the jar and `^a x`, and starts no copy, and
+/// still refuses once the program has ended.
 #[test]
-fn a_jars_off_restored_tab_keeps_its_program_for_a_restart_to_look_for() {
+fn a_jars_off_restored_tab_names_no_program_and_a_restart_refuses_naming_its_jar() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -215,7 +216,7 @@ fn a_jars_off_restored_tab_keeps_its_program_for_a_restart_to_look_for() {
             vec![first],
             "a second copy started: {shown}"
         );
-        assert!(names_what_outlived(&shown, first), "{shown}");
+        assert!(names_its_jar(&shown, &socket), "{shown}");
         let pid = rustix::process::Pid::from_raw(first).unwrap();
         let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
         eventually("the program to end", || !runs(first));
@@ -227,8 +228,12 @@ fn a_jars_off_restored_tab_keeps_its_program_for_a_restart_to_look_for() {
         let shown = jars_off_settled(&mut app, dir.path());
         let all = starts(dir.path());
         let _started = Ends(all.clone());
-        assert_eq!(all.len(), 2, "the program starts once: {all:?} {shown}");
-        assert!(runs(all[1]), "{shown}");
+        assert_eq!(
+            all,
+            vec![first],
+            "a restart started a program nothing named: {shown}"
+        );
+        assert!(names_its_jar(&shown, &socket), "{shown}");
     });
 }
 

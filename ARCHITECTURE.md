@@ -1405,6 +1405,16 @@ setting alike: nothing decides what a build does by its version
   it may have started, so it starts nothing (`Earlier::of_saved`). Only a
   file written before the field, which leaves it out, restores a tab naming
   nothing as one that had no program.
+  A start names only what it starts (#1792, the owner's option 1, after
+  refuter round 4b's second round found a failed or detached start naming
+  the program it replaced): `start_program` makes the tab forget its program
+  before it checks and spawns (`earlier::Forget`, which the tab's stand-in
+  and a save read), and only the start's welcome (`jar::connect`) or its
+  spawn's pid names one, guarded by
+  `only_a_welcome_or_a_spawns_pid_names_a_tabs_program`. A failed start, a
+  start left `[detached]` and a crash mid-start each leave the tab
+  `Unknown`, keeping the jar the start asked for, and a restart of it
+  refuses, naming that jar and `^a x`.
 <!-- SPYC-TRAP: jar-client-rule -->
 - **A client that meets a critical kind it doesn't know closes its connection,
   and connects again only when asked** (#1790, #1796, #1797, #1801). A version-1

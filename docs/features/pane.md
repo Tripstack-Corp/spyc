@@ -417,6 +417,11 @@ starting anything. A jar that still runs with neither its socket nor its lock fi
 removes both just before it goes) is waited on the same way, for a restart's usual while; one that
 outlasts it can't be reached, and `^a R` starts nothing.
 
+A start names only the program it started: once its jar welcomes spyc, or spyc's own PTY has run
+it. A start that failed after that point, one left `[detached]` at the jar it asked for, and one
+spyc ended with before the jar welcomed it, leave a tab that names no program. `^a R` and
+`:hooks on!` refuse on such a tab, naming the jar it asked for; `^a x` closes it.
+
 A live tab whose jar answers nothing for a few seconds (stopped, or starved) reads
 `[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab
 is live again with nothing typed.

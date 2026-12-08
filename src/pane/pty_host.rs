@@ -134,6 +134,8 @@ pub struct PtySpec<'a> {
     pub record_process: Option<super::jar::JarProcess>,
     /// The program the tab had before (`super::earlier`).
     pub earlier: super::earlier::Earlier,
+    /// What the tab knows of what this start starts.
+    pub forget: super::earlier::Forget,
 }
 
 pub use super::launch_env::LaunchEnvironment;
@@ -156,6 +158,8 @@ pub struct PtyHost {
     jar_socket: Option<std::path::PathBuf>,
     /// That jar as a process, and whether it couldn't be reached (R4-1).
     pub jar_facts: super::jar::JarFacts,
+    /// Whether a start in the tab's place ran (`super::earlier::Forget`).
+    pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
     adopted: bool,
@@ -271,12 +275,13 @@ impl PtyHost {
                 spec.cwd,
                 (spec.rows, spec.cols),
                 &env,
-                spec.earlier,
+                (spec.earlier, &spec.forget),
             )?)?,
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
         let mut host = Self::running(spawned, (spec.rows, spec.cols), spec.debug_dump);
         host.launch_env = launch_env;
+        host.forget = spec.forget.clone();
         if let Some(jar) = jar {
             host.set_jar(jar);
         } else {
@@ -346,6 +351,7 @@ impl PtyHost {
             snapshots: None,
             jar_socket: None,
             jar_facts: super::jar::JarFacts::NONE,
+            forget: super::earlier::Forget::default(),
             adoption: None,
             adopted: false,
             wake,
@@ -895,6 +901,7 @@ fn spawn_native(
     settle_libnotify_before_fork();
     let super::earlier::Started::Pty(child) = super::earlier::start_program(
         spec.earlier,
+        &spec.forget,
         super::earlier::How::Pty(super::earlier::PtyStart {
             slave: &slave,
             argv,
@@ -1017,6 +1024,7 @@ mod tests {
             record: None,
             record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
+            forget: crate::pane::earlier::Forget::default(),
         }
     }
 

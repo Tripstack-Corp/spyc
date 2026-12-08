@@ -206,7 +206,12 @@ pub(super) fn saved_tab(
         pane_id: t.info.id.clone(),
         agent_hint: t.info.agent_hint,
         unopened: false,
-        jar_socket: t.pane.jar_socket().map(std::path::Path::to_path_buf),
+        // A start that made the tab forget its program keeps its jar.
+        jar_socket: t
+            .pane
+            .jar_socket()
+            .or_else(|| t.pane.host.forget.kept_jar())
+            .map(std::path::Path::to_path_buf),
         live: None,
         jar_process: t.pane.host.jar_facts.process,
         jar_program: t.pane.host.jar_facts.program,

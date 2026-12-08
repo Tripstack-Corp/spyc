@@ -865,11 +865,10 @@ impl PaneTabs {
     /// does — dropping the `TabEntry` alone would orphan its grandchildren.
     pub fn replace_at(&mut self, idx: usize, mut entry: TabEntry) {
         if idx < self.tabs.len() {
-            // A restart's stand-in keeps what the tab knew of the program in
-            // the jar it ends first (#1582), and of a kill gone to it (#1792).
+            // A restart's stand-in keeps a kill gone to the program in the
+            // jar it ends first (#1792); it names no program.
             let was = &self.tabs[idx].pane;
             if entry.pane.starting() && entry.pane.jar_socket() == was.jar_socket() {
-                entry.pane.host.jar_facts.program = was.host.jar_facts.program;
                 entry.pane.host.jar_facts.told_to_end = was.host.jar_facts.told_to_end;
             }
             let old = std::mem::replace(&mut self.tabs[idx], entry);

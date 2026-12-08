@@ -55,34 +55,50 @@ impl std::error::Error for UnseenEnd {}
 /// Why a start in the place of a tab whose jar has gone, the program's end
 /// unseen, starts nothing: what `program` left still runs (#1582), or, no
 /// program known, nothing can tell (#1792, D7). `None` to go ahead.
-pub(super) fn unseen_refusal(program: Option<jar::JarProcess>, told: bool) -> Option<String> {
+pub(super) fn unseen_refusal(
+    program: Option<jar::JarProcess>,
+    told: bool,
+    jar: Option<&Path>,
+) -> Option<String> {
     match program {
         Some(program) => survivors(program).map(|left| refusal(&left)),
-        None if told => Some(UNSEEN_GONE.to_string()),
-        None => Some(UNSEEN_LOST.to_string()),
+        None if told => Some(naming(UNSEEN_GONE, jar)),
+        None => Some(naming(UNSEEN_LOST, jar)),
+    }
+}
+
+/// `why`, naming the jar the start asked for, if any (#1792, option 1).
+fn naming(why: &str, jar: Option<&Path>) -> String {
+    match jar {
+        Some(jar) => format!("{why} (its jar: {})", jar.display()),
+        None => why.to_string(),
     }
 }
 
 /// Whether a start may go ahead in the place of a tab whose jar has gone,
 /// the program's end unseen (`told` once a kill went to it): only once
 /// nothing `program` left runs, which needs it known ([`unseen_refusal`]).
-pub(super) fn left_unseen(program: Option<jar::JarProcess>, told: bool) -> anyhow::Result<()> {
-    unseen_refusal(program, told).map_or(Ok(()), |why| Err(UnseenEnd { why, told }.into()))
+pub(super) fn left_unseen(
+    program: Option<jar::JarProcess>,
+    told: bool,
+    jar: Option<&Path>,
+) -> anyhow::Result<()> {
+    unseen_refusal(program, told, jar).map_or(Ok(()), |why| Err(UnseenEnd { why, told }.into()))
 }
 
 /// A start `start_program` refused, said as a restart says one: beside what
 /// a program left (#1582), or with nothing to look for (#1792, D7). Any
-/// other error as it is.
-pub(super) fn said(e: anyhow::Error) -> anyhow::Error {
+/// other error as it is. `jar`, the jar the start asked for, is named.
+pub(super) fn said(e: anyhow::Error, jar: Option<&Path>) -> anyhow::Error {
     let Some(refused) = crate::pane::earlier::refused(&e) else {
         return e;
     };
     let why = if refused.starting {
-        UNSEEN_STARTING.to_string()
+        naming(UNSEEN_STARTING, jar)
     } else if refused.saved {
-        UNSEEN_SAVED.to_string()
+        naming(UNSEEN_SAVED, jar)
     } else if refused.left.is_empty() {
-        unseen_refusal(None, refused.told).unwrap_or_default()
+        unseen_refusal(None, refused.told, jar).unwrap_or_default()
     } else if refused.jarred {
         refusal(&say_survivors(refused.left.clone()))
     } else {
@@ -113,26 +129,24 @@ pub(super) fn refused_at(
     e: &anyhow::Error,
     socket: Option<&Path>,
     earlier: Earlier,
+    forget: &crate::pane::earlier::Forget,
     size: (u16, u16),
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
-    let mut pane = Pane::standing_in(not_started(e, socket, None, false, size), false, size, wake)?;
-    match earlier {
-        Earlier::Ran { program, told, .. } => {
-            pane.host.jar_facts.program = Some(program);
-            pane.host.jar_facts.told_to_end = told;
-        }
-        Earlier::Unknown { told, .. } | Earlier::Starting { told } => {
-            pane.host.jar_facts.told_to_end = told;
-        }
-        Earlier::None | Earlier::Ended => {}
+    let jarred = not_started(e, socket, None, false, forget.forgot(), size);
+    let mut pane = Pane::standing_in(jarred, false, size, wake)?;
+    pane.host.forget = forget.clone();
+    if let Earlier::Ran { told, .. } | Earlier::Unknown { told, .. } | Earlier::Starting { told } =
+        earlier
+    {
+        pane.host.jar_facts.told_to_end = told;
     }
     Ok(pane)
 }
 
 /// The stand-in of a tab whose start in the place of one whose jar at
-/// `socket` had gone was refused with `e`: it keeps what the tab knew of
-/// its program, so a restart looks again.
+/// `socket` had gone was refused with `e`: it keeps that jar and a kill
+/// gone to the program, and names no program.
 pub(super) fn refused_beside(
     e: &anyhow::Error,
     socket: &Path,
@@ -140,9 +154,8 @@ pub(super) fn refused_beside(
     size: (u16, u16),
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
-    let jarred = not_started(e, Some(socket), None, false, size);
+    let jarred = not_started(e, Some(socket), None, false, false, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
-    pane.host.jar_facts.program = facts.program;
     pane.host.jar_facts.told_to_end = facts.told_to_end;
     Ok(pane)
 }
@@ -160,7 +173,7 @@ mod tests {
             saved: true,
             starting: false,
         };
-        let why = super::said(refused.into()).to_string();
+        let why = super::said(refused.into(), None).to_string();
         assert!(why.starts_with("restart: nothing was started; "), "{why}");
         assert!(
             why.contains("End anything of it you know still runs"),
@@ -192,7 +205,7 @@ mod tests {
             };
             let carried = refused.to_string();
             let beside = !refused.left.is_empty() && !jarred;
-            let why = super::said(refused.into()).to_string();
+            let why = super::said(refused.into(), None).to_string();
             for text in [&carried, &why] {
                 assert!(text.starts_with("restart: nothing was started; "), "{text}");
             }

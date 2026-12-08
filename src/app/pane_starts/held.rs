@@ -157,7 +157,7 @@ impl App {
         if !(away && gone) {
             return None;
         }
-        unseen_refusal(facts.program, facts.told_to_end)
+        unseen_refusal(facts.program, facts.told_to_end, entry.pane.jar_socket())
     }
 
     /// Why `^a R` can't end the program the jar at `socket` holds, if it

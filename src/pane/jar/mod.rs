@@ -695,7 +695,7 @@ pub fn spawn(
     cwd: &Path,
     (rows, cols): (u16, u16),
     env: &[(String, String)],
-    earlier: crate::pane::earlier::Earlier,
+    (earlier, forget): (crate::pane::earlier::Earlier, &crate::pane::earlier::Forget),
 ) -> anyhow::Result<Jarred> {
     let place = &spec.place;
     place.prepare().context("no place for the tab's jar")?;
@@ -750,7 +750,7 @@ pub fn spawn(
         env,
     };
     let started =
-        crate::pane::earlier::start_program(earlier, crate::pane::earlier::How::Jar(start));
+        crate::pane::earlier::start_program(earlier, forget, crate::pane::earlier::How::Jar(start));
     let mut jar = match started {
         Ok(crate::pane::earlier::Started::Jar(jar)) => jar,
         Ok(crate::pane::earlier::Started::Pty(_)) => {

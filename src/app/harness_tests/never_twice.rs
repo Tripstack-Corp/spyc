@@ -1359,15 +1359,16 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
 /// while its program, which ignored the hangup, outlived the jar: the tab
 /// isn't labelled `[detached]`, as its jar has gone, and neither `^a R`
 /// again nor `:hooks on!`'s restart starts a second copy beside the
-/// program, whose end nothing saw: they refuse, naming what outlived the
-/// jar (#1792, D3 and D5).
+/// program, whose end nothing saw: they refuse, naming the tab's jar and
+/// `^a x`, since nothing names the program once a start has refused in its
+/// place (#1792, D3 and D5; option 1).
 #[test]
 fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
     let dir = short_dir();
     let jar = pausing_at(dir.path(), "signal-looked");
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
-        let (first, _) = told_and_outlived(&mut app, dir.path());
+        let (first, socket) = told_and_outlived(&mut app, dir.path());
         let _ends = Ends(vec![first]);
         let label = tabs(&mut app)
             .active()
@@ -1394,9 +1395,9 @@ fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
             wrong.push(format!(
                 "^a R started a second copy beside the program: {said}"
             ));
-        } else if !names_what_outlived(&said, first) {
+        } else if !names_its_jar(&said, &socket) {
             wrong.push(format!(
-                "^a R refused without naming what outlived the jar: {said}"
+                "^a R refused without naming the tab's jar and ^a x: {said}"
             ));
         }
         if !app.refuses_restart_beside_its_jar(idx) {
@@ -1699,8 +1700,9 @@ fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
 /// A restart that ends its program with this spyc's token, whose jar dies
 /// once the kill has gone, taking its socket and lock file with it as a jar
 /// that panics does, starts no second copy beside the program, which
-/// ignored the hangup and outlived the jar: it refuses, naming what
-/// outlived it (#1792, #1582).
+/// ignored the hangup and outlived the jar: it refuses, naming the tab's
+/// jar and `^a x`, since no welcome to this spyc named the program of a
+/// tab restored `[detached]` (#1792, option 1).
 #[test]
 fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second_copy() {
     let dir = short_dir();
@@ -1745,7 +1747,7 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
             "a second copy started beside the first: {shown}"
         );
         assert!(
-            names_what_outlived(&shown, first) && !shown.contains("still run"),
+            names_its_jar(&shown, &socket) && !shown.contains("still run"),
             "{shown}"
         );
     });
@@ -1754,9 +1756,9 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
 /// A tab labelled `[detached]` whose jar has since died, its program, which
 /// ignored the hangup, outliving the jar: `^a R`, `:hooks on!` and `^a x`
 /// each act on the jar as it is, not on the label decided when the tab
-/// landed (#1792, D8). The restarts refuse, naming what outlived the jar,
-/// and start no second copy; the close starts nothing and leaves the
-/// program running, as the refusal says.
+/// landed (#1792, D8). The restarts refuse, naming the tab's jar and `^a x`
+/// (no welcome here named the program, option 1), and start no second copy;
+/// the close starts nothing and leaves the program running.
 #[test]
 fn r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label() {
     let dir = short_dir();
@@ -1788,14 +1790,14 @@ fn r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label()
             app.handle_key(key('n')).unwrap();
         }
         let r = app.flash_text().unwrap_or_default().to_string();
-        if asked || !names_what_outlived(&r, first) || tabs(&mut app).active().starting() {
+        if asked || !names_its_jar(&r, &socket) || tabs(&mut app).active().starting() {
             wrong.push(format!("^a R (asked: {asked}): {r}"));
         }
 
         let idx = tabs(&mut app).active_index();
         let refused = app.refuses_restart_beside_its_jar(idx);
         let hooks = app.flash_text().unwrap_or_default().to_string();
-        if !refused || !names_what_outlived(&hooks, first) {
+        if !refused || !names_its_jar(&hooks, &socket) {
             wrong.push(format!(":hooks on! (refused: {refused}): {hooks}"));
         }
 
@@ -2261,6 +2263,14 @@ fn settled_shows(app: &mut App, dir: &Path) -> String {
     shown
 }
 
+/// Whether `said` is a refusal naming the tab's jar at `socket` and the way
+/// out, `^a x`, as one beside a program nothing names says (#1792, option
+/// 1). Read without whitespace, so a screen's wrapping doesn't hide it.
+fn names_its_jar(said: &str, socket: &Path) -> bool {
+    let said: String = said.split_whitespace().collect();
+    said.contains(&socket.display().to_string()) && said.contains("^ax")
+}
+
 /// Whether `said` is a restart's refusal beside what outlived a lost jar,
 /// naming the program `pid` (#1582).
 fn names_what_outlived(said: &str, pid: i32) -> bool {
@@ -2327,7 +2337,7 @@ fn a_told_tabs_restart_confirmed_once_its_jar_is_seen_gone_starts_no_second_copy
             vec![first],
             "a second copy started beside the program: {shown}"
         );
-        assert!(names_what_outlived(&shown, first), "{shown}");
+        assert!(names_its_jar(&shown, &socket), "{shown}");
     });
 }
 
@@ -2408,11 +2418,12 @@ fn runs(pid: i32) -> bool {
 /// App's start: a restart whose jar goes before its kill went
 /// (`jar::GoneFirst`) looks for what the program left as it starts. While
 /// the program, which ignored the hangup, outlives the jar, nothing starts
-/// beside it; once it has gone, the next restart starts it once, the first
-/// copy gone before the second runs (#1792). The jar's half is
+/// beside it; once it has gone, nothing names the program the restart
+/// replaced (option 1), so the next restart refuses too, naming the jar and
+/// `^a x` (#1792). The jar's half is
 /// `jar::tests::a_tab_whose_jar_still_runs_never_starts_its_program_twice`.
 #[test]
-fn a_restart_whose_jar_went_first_runs_one_copy_at_a_time() {
+fn a_restart_whose_jar_went_first_never_runs_two_copies_and_then_refuses() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -2445,21 +2456,14 @@ fn a_restart_whose_jar_went_first_runs_one_copy_at_a_time() {
         if restart_asked(&app) {
             app.handle_key(key('y')).unwrap();
         }
-        eventually("the restart to start its program again", || {
-            app.apply_pane_starts();
-            starts(dir.path()).len() > 1
-        });
+        let shown = settled_shows(&mut app, dir.path());
         let _started = Ends(starts(dir.path()));
-        let running: Vec<i32> = starts(dir.path())
-            .into_iter()
-            .filter(|&p| runs(p))
-            .collect();
-        assert_eq!(starts(dir.path()).len(), 2, "started more than once");
-        assert!(
-            running.len() == 1 && running[0] != first,
-            "not one copy, the second: {running:?} of {:?}",
-            starts(dir.path())
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "a restart started a program nothing named: {shown}"
         );
+        assert!(names_its_jar(&shown, &socket), "{shown}");
     });
 }
 

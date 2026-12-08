@@ -27,6 +27,8 @@ pub struct Launch<'a> {
     /// The program the tab had before, which must have ended before this
     /// one starts (`super::earlier`).
     pub earlier: super::earlier::Earlier,
+    /// What the tab knows of what this start starts (`super::earlier::Forget`).
+    pub forget: super::earlier::Forget,
 }
 
 impl Pane {
@@ -75,6 +77,7 @@ impl Pane {
                 record: None,
                 record_process: None,
                 earlier: super::earlier::Earlier::None,
+                forget: crate::pane::earlier::Forget::default(),
             },
             wake,
         )
@@ -96,6 +99,7 @@ impl Pane {
             record,
             record_process,
             earlier,
+            forget,
         } = launch;
         // Pane env: tell child processes (e.g. Claude CLI's MCP server)
         // where this spyc instance's context file lives, and advertise
@@ -134,6 +138,7 @@ impl Pane {
             record,
             record_process,
             earlier,
+            forget,
         })?;
         // A program taken back from its jar: its pane starts from the jar's
         // snapshot, and the replay brings it up to date; the jar says, when it

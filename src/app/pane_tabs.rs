@@ -369,6 +369,7 @@ impl App {
                     crate::pane::earlier::Earlier::of_saved,
                 ),
             },
+            forget: crate::pane::earlier::Forget::default(),
         };
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
@@ -499,6 +500,7 @@ impl App {
             record: None,
             record_process: None,
             earlier: self.earlier_of(tab_idx),
+            forget: crate::pane::earlier::Forget::default(),
         };
         let replaced = self.held_jar_of(tab_idx);
         let lost = self.lost_jar_of(tab_idx);

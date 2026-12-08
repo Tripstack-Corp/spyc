@@ -293,6 +293,7 @@ fn spawn_capture(
         record: None,
         record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
+        forget: crate::pane::earlier::Forget::default(),
         jar,
     })
 }
