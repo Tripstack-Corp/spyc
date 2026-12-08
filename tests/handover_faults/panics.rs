@@ -1,7 +1,8 @@
 //! #1875: a panic of spyc's is a crash, not a quit. One that ends spyc,
 //! its UI thread's or its input reader's, leaves every jar running, its
-//! programs for `spyc -r` to take back. One spyc outlives, a worker's, ends
-//! what that worker started. A quit still ends every tab's program.
+//! programs for `spyc -r` to take back; an attached session's says so.
+//! One spyc outlives, a worker's, ends what that worker started. A quit
+//! still ends every tab's program.
 
 use super::*;
 
@@ -529,4 +530,126 @@ fn a_restart_that_panics_on_its_worker_leaves_no_second_copy() {
     // `^a k` takes focus back up to the files.
     a.type_keys(b"\x01k");
     quit_ends_all(&world, &mut a, &seen);
+}
+
+/// A session in its own jar, from a plain spyc's `^d`, its spyc inheriting
+/// `vars`, and `spyc attach` attached to it, drawing it: the client, the
+/// session's spyc's pid, and what ran before.
+fn attached_session(world: &World, vars: &[(&str, &str)]) -> (Spyc, i32, Before) {
+    let (mut a, before) = plain_with(world, false, vars);
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    eventually(
+        "the session's jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        || format!("{:?}", world.sessions()),
+    );
+    let socket = world.sessions().remove(0);
+    let spyc = answered_pid(&socket, "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(world, &jars, spyc);
+    let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
+    let home = world.home("attach-home", 0);
+    let client = Spyc::start(
+        world,
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        (&home, &world.root),
+        &["attach", &name],
+        None,
+    );
+    client.wait_drawn("alpha-files.txt");
+    (client, spyc, before)
+}
+
+/// How many times a spyc has said it started, in every session's event log.
+fn spyc_starts(world: &World) -> usize {
+    std::fs::read_dir(world.state().join("spyc/events"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .map(|text| text.matches(" started, pid ").count())
+        .sum()
+}
+
+/// #1875, the owner's ruling for an attached session: its jar may end with
+/// its spyc's panic, but `spyc attach` gives the terminal back as it found it
+/// (raw mode off, the alternate screen left, the keyboard flags spyc pushed
+/// popped) and says that `spyc -r` brings the session back.
+#[test]
+#[ignore = "red: #1875, spyc attach doesn't say spyc -r once its session's spyc panics"]
+fn a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut client, _, _) = attached_session(&world, &[("SPYC_PANIC_AT", "tui.command")]);
+    assert!(
+        client.raw(),
+        "premise: spyc attach puts its terminal in raw mode"
+    );
+    client.type_keys(b":panic-here\r");
+    client.exit();
+    let text = client.text();
+    let last = |pattern: &str| {
+        regex::Regex::new(pattern)
+            .unwrap()
+            .find_iter(&text)
+            .last()
+            .map(|m| m.start())
+    };
+    let left = last(r"\x1b\[\?1049l");
+    assert!(
+        left > last(r"\x1b\[\?1049h"),
+        "the alternate screen wasn't left: {}",
+        client.tail()
+    );
+    assert!(
+        last(r"\x1b\[<1u") > last(r"\x1b\[>[0-9]+u"),
+        "the keyboard flags spyc pushed weren't popped: {}",
+        client.tail()
+    );
+    assert!(!client.raw(), "the terminal was left in raw mode");
+    assert!(
+        squeezed(&text[left.unwrap()..]).contains("`spyc-r`"),
+        "spyc attach didn't say spyc -r brings the session back: {}",
+        client.tail()
+    );
+}
+
+/// #1875, the owner's ruling for an attached session: after its spyc's panic
+/// nothing restarts spyc by itself. The session's spyc and its jar end, and
+/// given time no spyc starts, no session jar runs, and no jar is taken back:
+/// every tab's program runs on, in a jar no spyc owns, for `spyc -r`.
+#[test]
+fn a_panic_in_an_attached_session_restarts_nothing() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut client, spyc, before) = attached_session(&world, &[("SPYC_PANIC_AT", "tui.command")]);
+    let started = spyc_starts(&world);
+    client.type_keys(b":panic-here\r");
+    client.exit();
+    eventually(
+        "the session's spyc and its jar end",
+        || !alive(spyc) && world.sessions().is_empty(),
+        || {
+            format!(
+                "spyc {spyc} runs: {}; sessions {:?}",
+                alive(spyc),
+                world.sessions()
+            )
+        },
+    );
+    std::thread::sleep(QUIET);
+    let owners: Vec<_> = before.jars.keys().map(|s| answered_owner(s)).collect();
+    assert!(
+        spyc_starts(&world) == started
+            && world.sessions().is_empty()
+            && owners.iter().all(Option::is_none),
+        "something started after the panic: {} spyc starts were {started}, sessions {:?}, \
+         jar owners {owners:?}",
+        spyc_starts(&world),
+        world.sessions()
+    );
+    nothing_lost(&world, &before, "after the attached session's panic");
 }

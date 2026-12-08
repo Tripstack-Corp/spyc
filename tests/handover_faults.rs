@@ -474,6 +474,9 @@ fn holding(tty: Option<&Path>) -> String {
 /// terminal would. Killed when it drops.
 struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
+    /// Its PTY's master, open until it drops, so the PTY's modes can be read
+    /// once spyc has gone.
+    _master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
     /// Ends when its terminal's reader has read the PTY to its end.
@@ -532,10 +535,12 @@ impl Spyc {
         let (reading, read_out) = mpsc::channel::<()>();
         let tty = pair.master.tty_name();
         let mut reader = pair.master.try_clone_reader().unwrap();
+        let master = Arc::new(Mutex::new(pair.master));
         {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
+            let kept = Arc::clone(&master);
             std::thread::spawn(move || {
-                let _master = pair.master;
+                let _master = kept;
                 let _reading = reading;
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
@@ -555,11 +560,25 @@ impl Spyc {
         }
         Self {
             child,
+            _master: master,
             seen,
             keys,
             read_out,
             tty,
         }
+    }
+
+    /// Whether its terminal is in raw mode: no line editing, no echo.
+    fn raw(&self) -> bool {
+        use rustix::fs::{Mode, OFlags};
+        use rustix::termios::LocalModes;
+        let tty = self.tty.as_deref().expect("the PTY's name");
+        let fd = rustix::fs::open(tty, OFlags::RDWR | OFlags::NOCTTY, Mode::empty())
+            .unwrap_or_else(|e| panic!("open {}: {e}", tty.display()));
+        let modes = rustix::termios::tcgetattr(&fd).expect("the PTY's modes");
+        !modes
+            .local_modes
+            .intersects(LocalModes::ICANON | LocalModes::ECHO)
     }
 
     fn pid(&self) -> i32 {
@@ -2713,3 +2732,7 @@ fn r1947_a_write_under_way_when_the_wait_ends_decides() {
     );
     no_check_fired(&world, "after the release");
 }
+
+/// How long nothing must start after a panic: past a spyc's start, were
+/// anything to start one.
+const QUIET: Duration = Duration::from_secs(5);
