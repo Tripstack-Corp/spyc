@@ -69,7 +69,10 @@ fn a_killed_tests_helper() {
         return;
     };
     let script = test_programs::outlives_its_terminal_noting_pid(&dir.join("pid"), &dir);
-    let jar = Jar::start(&[], &sh(&script));
+    // The shell execs the program, so the program is the jar's own child on
+    // every `/bin/sh`. Ubuntu's dash keeps a `sh -c` running above its last
+    // command, and a program below the jar's child is one its end may leave.
+    let jar = Jar::start(&[], &sh(&format!("exec {script}")));
     std::fs::write(dir.join("jar"), jar.process.id().to_string()).expect("note the jar's pid");
     // Until killed: nothing writes to its input, nor closes it while it runs.
     let _ = std::io::stdin().read(&mut [0u8]);
