@@ -1045,7 +1045,6 @@ fn outline_verbs_are_inert_without_a_rendered_outline() {
 /// A multi-column pager handed a rect past the buffer's edge draws only what
 /// fits (#1874): its column rule was written row by row, past the last one.
 #[test]
-#[ignore = "red: #1874 the pager's column rule writes past the buffer's edge"]
 fn a_multi_column_pager_past_the_buffer_edge_draws_only_what_fits() {
     let mut view = PagerView::new_plain("help", (0..40).map(|i| format!("line {i}")).collect());
     view.columns = 2;

@@ -731,7 +731,6 @@ fn spyc_runs(jar: &Jar) -> bool {
 /// each size, draws for it and lives through it, and draws its frame again
 /// once the terminal grows back.
 #[test]
-#[ignore = "red: a session squeezed to 0 rows panics and ends"]
 fn an_attached_session_lives_through_every_size_up_to_4x12() {
     let dirs = Dirs::new();
     let jar = session(&dirs, NAME);
@@ -770,7 +769,6 @@ fn an_attached_session_lives_through_every_size_up_to_4x12() {
 /// and `:q` typed there quit nothing, and `^d` detaches, the session's spyc
 /// running on.
 #[test]
-#[ignore = "red: an attached session squeezed below the floor takes every key"]
 fn an_attached_session_below_the_floor_takes_only_detach() {
     let dirs = Dirs::new();
     let jar = session(&dirs, NAME);

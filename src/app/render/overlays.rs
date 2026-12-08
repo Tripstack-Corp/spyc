@@ -64,7 +64,23 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
     })
 }
 
+/// The one line a terminal too small to lay out shows.
+const TOO_SMALL: &str = "spyc: window too small";
+
 impl App {
+    /// The frame of a terminal below [`super::layout::frame_fits`]: its top row
+    /// says so, as far as it fits; nothing else is drawn.
+    pub(super) fn render_too_small(&self, frame: &mut Frame) {
+        use ratatui::{style::Style, text::Span, widgets::Paragraph};
+        let area = frame.area();
+        let row = ratatui::layout::Rect {
+            height: area.height.min(1),
+            ..area
+        };
+        let style = Style::default().fg(self.view.theme.status_suffix);
+        frame.render_widget(Paragraph::new(Span::styled(TOO_SMALL, style)), row);
+    }
+
     /// P3-1 visual bell: paint spyc's spice-heat gradient border pulse over the
     /// outermost ring of cells — a non-destructive bg tint, no reflow / layout
     /// change. Reads `view.visual_bell.frame` (advanced off the draw in

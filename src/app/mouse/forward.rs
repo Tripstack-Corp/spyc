@@ -31,7 +31,7 @@ impl super::super::App {
         // A press we forwarded owes the child a release. Wheel ticks don't (they
         // have no release half), so only a real button arms the obligation.
         if matches!(ev.kind, MouseEventKind::Down(_)) {
-            self.view.mouse_press_forwarded = true;
+            self.view.mouse_press_forwarded = Some(tabs.active_info().id.clone());
         }
         // `Effect::SendToPane`, not a direct `send_bytes`: the executor is the only
         // thing that touches the OS.
@@ -55,10 +55,13 @@ impl super::super::App {
         ev: MouseEvent,
         frame: ratatui::layout::Rect,
     ) -> Vec<Effect> {
-        if !self.view.mouse_press_forwarded {
+        let Some(tab) = self.view.mouse_press_forwarded.clone() else {
+            return Vec::new();
+        };
+        let layout = self.frame_layout(frame);
+        if !self.shows_tab(&tab, &layout) {
             return Vec::new();
         }
-        let layout = self.frame_layout(frame);
         self.forward_to_child(ev, &layout)
     }
 
@@ -76,11 +79,27 @@ impl super::super::App {
         _button: MouseButton,
         frame: ratatui::layout::Rect,
     ) -> Vec<Effect> {
-        if !std::mem::take(&mut self.view.mouse_press_forwarded) {
+        let Some(tab) = self.view.mouse_press_forwarded.take() else {
+            return Vec::new();
+        };
+        let layout = self.frame_layout(frame);
+        // The tab that took the press has closed, or another tab or no pane is
+        // shown: the release is dropped, never sent to a child that saw no press.
+        if !self.shows_tab(&tab, &layout) {
             return Vec::new();
         }
-        let layout = self.frame_layout(frame);
         self.forward_to_child(ev, &layout)
+    }
+
+    /// Whether `layout` shows the pane with the tab `id` active.
+    fn shows_tab(&self, id: &str, layout: &FrameLayout) -> bool {
+        layout.pane.is_some()
+            && self
+                .runtime
+                .project()
+                .pane_tabs
+                .as_ref()
+                .is_some_and(|tabs| tabs.active_info().id == id)
     }
 }
 
@@ -242,7 +261,6 @@ mod tests {
     /// (#1874): with another tab shown, or no pane shown, it is dropped, and
     /// the tab that took the press, still shown, gets it.
     #[test]
-    #[ignore = "red: a release owed before a squeeze goes to whichever tab is shown"]
     fn a_release_goes_only_to_the_tab_that_took_the_press() {
         let _lock = crate::mouse_test_lock();
         let tmp = tempfile::tempdir().unwrap();
@@ -326,7 +344,7 @@ mod tests {
                 "the press reaches the child: {press:?}"
             );
             assert!(
-                app.view.mouse_press_forwarded,
+                app.view.mouse_press_forwarded.is_some(),
                 "and arms the obligation to deliver the release"
             );
 
@@ -342,7 +360,7 @@ mod tests {
                 "the release reaches the same child: {release:?}"
             );
             assert!(
-                !app.view.mouse_press_forwarded,
+                app.view.mouse_press_forwarded.is_none(),
                 "and the obligation is discharged, not left standing"
             );
 
@@ -370,7 +388,7 @@ mod tests {
             let (mut app, (col, row)) = app_with_a_mouse_pane(tmp.path());
             let frame = ratatui::layout::Rect::new(0, 0, 120, 24);
             // Nothing armed the flag — the press landed on the file list.
-            assert!(!app.view.mouse_press_forwarded);
+            assert!(app.view.mouse_press_forwarded.is_none());
             let fx = app.forward_release(
                 at(MouseEventKind::Up(MouseButton::Left), col, row),
                 MouseButton::Left,
@@ -396,13 +414,18 @@ mod tests {
                 "a drag whose press went elsewhere never reaches the child"
             );
 
-            app.view.mouse_press_forwarded = true;
+            app.view.mouse_press_forwarded = app
+                .runtime
+                .project()
+                .pane_tabs
+                .as_ref()
+                .map(|tabs| tabs.active_info().id.clone());
             assert!(
                 sent(&app.forward_drag(drag, frame)).is_some(),
                 "a claimed drag is delivered"
             );
             assert!(
-                app.view.mouse_press_forwarded,
+                app.view.mouse_press_forwarded.is_some(),
                 "and the flag survives, or the release that follows would be dropped"
             );
         });
@@ -424,7 +447,7 @@ mod tests {
                 "the tick still reaches the child: {fx:?}"
             );
             assert!(
-                !app.view.mouse_press_forwarded,
+                app.view.mouse_press_forwarded.is_none(),
                 "a wheel tick owes no release"
             );
         });

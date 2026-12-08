@@ -404,6 +404,12 @@ pub fn grid_at(rows: &[Row], view_top: usize, area: Rect) -> Grid {
 
 impl Widget for ListView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        // `set_string` panics on a row outside the buffer, and a frame squeezed
+        // to nothing can lay the list out there (#1874).
+        let area = area.intersection(buf.area);
+        if area.is_empty() {
+            return;
+        }
         if self.rows.is_empty() {
             if self.empty_marker {
                 let style = Style::default().fg(self.theme.empty_marker);
@@ -599,7 +605,6 @@ mod tests {
     /// A list handed a rect past the buffer's edge draws only what fits
     /// (#1874): a frame squeezed to 0 rows laid the list out below it.
     #[test]
-    #[ignore = "red: #1874 the list writes past the buffer's edge"]
     fn a_list_past_the_buffer_edge_draws_only_what_fits() {
         let theme = Theme::default();
         let names: Vec<Row> = ["a", "b", "c"].iter().map(|n| row(n)).collect();

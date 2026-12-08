@@ -182,7 +182,6 @@ fn first_act(app: &mut App, size: (u16, u16)) -> Option<String> {
 }
 
 #[test]
-#[ignore = "red: a squeezed frame hit-tests clicks against the layout it no longer draws"]
 fn below_the_floor_no_click_wheel_or_drag_acts() {
     let mut acted = Vec::new();
     for showing in [Showing::ListAndTwoTabs, Showing::Help, Showing::ObjectMenu] {
@@ -204,7 +203,6 @@ fn below_the_floor_no_click_wheel_or_drag_acts() {
 /// below the floor copies nothing, and the release a later full-size frame
 /// sees has no drag left to finish.
 #[test]
-#[ignore = "red: a drag begun at full size finishes on a squeezed frame"]
 fn a_drag_cut_short_by_a_squeeze_does_not_act() {
     listing(|app, _| {
         app.set_pager(PagerView::new_plain(
@@ -291,7 +289,6 @@ fn first_key_act(app: &mut App) -> Option<String> {
 }
 
 #[test]
-#[ignore = "red: a squeezed frame takes keys as a full-size one does"]
 fn below_the_floor_no_key_acts() {
     let mut acted = Vec::new();
     for showing in [Showing::ListAndTwoTabs, Showing::Help, Showing::ObjectMenu] {
@@ -320,7 +317,6 @@ fn below_the_floor_no_key_acts() {
 /// from the list, `^a Space d` from the list and from the pane, where `^d` is
 /// the program's and goes nowhere.
 #[test]
-#[ignore = "red: a squeezed frame panics the draw before a key is read"]
 fn below_the_floor_detach_still_works() {
     let forms: [(&str, Vec<KeyEvent>); 3] = [
         ("^d", vec![ctrl('d')]),
@@ -379,7 +375,6 @@ fn pane_sizes(app: &App) -> Vec<(u16, u16)> {
 /// Below the floor no resize reaches a pane: each keeps its rows and columns,
 /// and the next size that fits lays them out again.
 #[test]
-#[ignore = "red: a squeezed terminal resizes every tab to its tiny layout"]
 fn below_the_floor_the_panes_keep_their_size() {
     listing(|app, work| {
         arrange(app, work, Showing::ListAndTwoTabs);
@@ -429,7 +424,6 @@ fn after_growing_back(start: Option<KeyEvent>, end: KeyEvent) -> String {
 /// typed next does what it does alone, never what it would have done as the
 /// chord's end.
 #[test]
-#[ignore = "red: a chord typed below the floor ends on the first key after growing back"]
 fn a_chord_begun_below_the_floor_does_not_end_above_it() {
     for (start, end) in [
         (ctrl('a'), key('z')),
@@ -448,7 +442,6 @@ fn a_chord_begun_below_the_floor_does_not_end_above_it() {
 /// Below the floor a chord is kept only on its way to detach: `^a` and
 /// `Space` are (`^a Space d`, `Space d`), `g`, `d`, `Z` and `[` are not.
 #[test]
-#[ignore = "red: below the floor any chord is kept"]
 fn below_the_floor_only_a_chord_toward_detach_is_kept() {
     listing(|app, _| {
         app.handle_resize(9, 2);
@@ -538,7 +531,6 @@ fn below_the_floor_a_config_reload_s_lua_acts() {
 /// Detach passes through a prompt nothing draws below the floor, a Lua
 /// script's "keep waiting?" among them, and no other key does (#1874).
 #[test]
-#[ignore = "red: below the floor a prompt takes no detach"]
 fn below_the_floor_detach_passes_through_a_prompt() {
     listing(|app, _| {
         app.state.session_name = Some("session".to_string());
@@ -604,7 +596,6 @@ fn growing_back_leaves_an_open_menu_open() {
 /// Below the floor a key bound to a script starts nothing: the key is
 /// dropped where input is dispatched, so the script never runs (#1874).
 #[test]
-#[ignore = "red: below the floor a key bound to a script starts it"]
 fn below_the_floor_a_key_bound_to_a_script_starts_none() {
     listing(|app, work| {
         let _rx = lua_worker(app);
@@ -630,7 +621,6 @@ fn below_the_floor_a_key_bound_to_a_script_starts_none() {
 /// A key bound to detach with `map <F8> detach` passes through a prompt
 /// nothing draws below the floor, as `^d` does (#1874).
 #[test]
-#[ignore = "red: below the floor a prompt takes no mapped detach"]
 fn below_the_floor_a_key_mapped_to_detach_passes_through_a_prompt() {
     listing(|app, _| {
         app.state.session_name = Some("session".to_string());

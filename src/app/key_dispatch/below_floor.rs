@@ -1,21 +1,165 @@
-//! Input from the terminal: its keys, pastes and mouse events, dispatched
-//! from one place, [`App::handle_input`].
+//! Input on a terminal below the size a frame is laid out in (#1874). The
+//! frame there is one line of notice, so a key or a click would act on a
+//! screen nobody can see: only detach answers, as `^d`, `Space d` or, from
+//! the pane, `^a Space d`, or as a key bound to detach (`map … detach`). A
+//! key bound to a script starts nothing, and a script already running carries
+//! on. The floor applies in one place, [`App::handle_input`], where the
+//! terminal's keys, pastes and clicks are dispatched; a guard below keeps it
+//! there.
 
 use anyhow::Result;
-use crossterm::event::Event;
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
-use super::super::{App, Effect};
+use super::super::{App, Effect, route};
+use crate::keymap::{Action, BoundAction, Resolver, ResolverOutcome, UserKeymap};
 
 impl App {
-    /// A key, paste or mouse event from the terminal.
+    /// A key, paste or mouse event from the terminal: the one place the floor
+    /// applies. Below it a paste and every mouse event are dropped, a drag
+    /// under way ends without finishing, and a key answers only on its way to
+    /// detach ([`Self::key_below_the_floor`]).
     pub(in crate::app) fn handle_input(&mut self, event: Event) -> Result<Vec<Effect>> {
+        let below = self.frame_too_small();
         match event {
+            Event::Key(key) if below => self.key_below_the_floor(key),
             Event::Key(key) => self.handle_key(key),
+            Event::Paste(_) if below => Ok(Vec::new()),
             Event::Paste(text) => Ok(self.handle_paste(text)),
+            Event::Mouse(_) if below => {
+                self.abandon_drag();
+                Ok(Vec::new())
+            }
             Event::Mouse(mouse) => Ok(self.handle_mouse(mouse)),
             _ => Ok(Vec::new()),
         }
     }
+
+    /// `key` below the floor. A key that ends a detach chord detaches, and one
+    /// that begins or continues a chord arms it, if the chord can still end in
+    /// detach. Any other key is dropped and cancels the chord it would have
+    /// ended, so nothing it began can finish. A key bound for a pager, a menu
+    /// or the pane's program is dropped too, and a prompt takes only detach:
+    /// none of them is drawn. A key bound to a script starts nothing.
+    fn key_below_the_floor(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
+        let snap = self.route_snapshot();
+        match route::route_input(snap, route::InputKind::Key(key)) {
+            route::InputSink::Resolver => {}
+            route::InputSink::Prompt => return self.detach_through_prompt(key),
+            _ => return Ok(Vec::new()),
+        }
+        let keymap = &self.state.active_project().user_keymap;
+        let mut trial = self.state.resolver.clone();
+        let outcome = trial.feed(key, keymap);
+        if matches!(outcome, ResolverOutcome::Pending) && !leads_to_detach(&trial, keymap) {
+            self.state.resolver.cancel();
+            return Ok(Vec::new());
+        }
+        match outcome {
+            ResolverOutcome::Action(Action::Detach) => {
+                self.state.resolver = trial;
+                self.dispatch_key_action(Action::Detach, key.code)
+            }
+            ResolverOutcome::User(bound) if detaches(&bound) => {
+                self.state.resolver = trial;
+                self.dispatch_key_binding(bound)
+            }
+            ResolverOutcome::Pending => {
+                self.state.resolver = trial;
+                Ok(Vec::new())
+            }
+            ResolverOutcome::Action(_) | ResolverOutcome::User(_) | ResolverOutcome::Ignored => {
+                self.state.resolver.cancel();
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    /// A key typed into a prompt below the floor. Nothing draws the prompt, a
+    /// Lua script's "keep waiting?" among them, so it takes no key, but a key
+    /// that detaches on its own (`^d`, or one bound to detach) passes through.
+    fn detach_through_prompt(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
+        let mut fresh = self.state.resolver.clone();
+        fresh.cancel();
+        match fresh.feed(key, &self.state.active_project().user_keymap) {
+            ResolverOutcome::Action(Action::Detach) => {
+                self.dispatch_key_action(Action::Detach, key.code)
+            }
+            ResolverOutcome::User(bound) if detaches(&bound) => self.dispatch_key_binding(bound),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// The terminal grew back above the floor: a chord still pending was typed
+    /// where nothing showed it, so it ends here rather than taking the next key
+    /// as its end. An open menu keeps its own state.
+    pub(super) fn end_blind_chord(&mut self) {
+        if self
+            .view
+            .chord_hint
+            .as_ref()
+            .is_some_and(|hint| hint.menu.is_some())
+        {
+            return;
+        }
+        self.state.resolver.cancel();
+        self.clear_chord_hint();
+    }
+}
+
+/// Whether `bound` is the detach action, as a plain binding or a `:detach`.
+fn detaches(bound: &BoundAction) -> bool {
+    match bound {
+        BoundAction::Plain(action) => *action == Action::Detach,
+        BoundAction::Command(line) => line.trim() == "detach",
+        _ => false,
+    }
+}
+
+/// Whether an outcome detaches.
+fn detaches_outcome(outcome: &ResolverOutcome) -> bool {
+    match outcome {
+        ResolverOutcome::Action(action) => *action == Action::Detach,
+        ResolverOutcome::User(bound) => detaches(bound),
+        ResolverOutcome::Pending | ResolverOutcome::Ignored => false,
+    }
+}
+
+/// Whether the pending `chord` can still end in detach: one or two more keys
+/// detach after it, where the first of them alone would not. `^a` and `Space`
+/// can (`^a Space d`, `Space d`); `g` cannot, since `g ^d` detaches only as
+/// `^d` alone does.
+fn leads_to_detach(chord: &Resolver, keymap: &UserKeymap) -> bool {
+    let mut fresh = chord.clone();
+    fresh.cancel();
+    candidate_keys().any(|first| {
+        if detaches_outcome(&fresh.clone().feed(first, keymap)) {
+            return false;
+        }
+        let mut next = chord.clone();
+        match next.feed(first, keymap) {
+            ResolverOutcome::Pending => {
+                candidate_keys().any(|second| detaches_outcome(&next.clone().feed(second, keymap)))
+            }
+            outcome => detaches_outcome(&outcome),
+        }
+    })
+}
+
+/// Every key a chord could continue with: the printable characters, the
+/// control letters and the named keys a binding can take.
+fn candidate_keys() -> impl Iterator<Item = KeyEvent> {
+    let plain = (' '..='~').map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    let control = ('a'..='z').map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+    let named = [
+        KeyCode::Esc,
+        KeyCode::Enter,
+        KeyCode::Tab,
+        KeyCode::Backspace,
+    ]
+    .into_iter()
+    .chain((1..=12).map(KeyCode::F))
+    .map(|code| KeyEvent::new(code, KeyModifiers::NONE));
+    plain.chain(control).chain(named)
 }
 
 #[cfg(test)]
@@ -46,7 +190,6 @@ mod floor_guard {
     }
 
     #[test]
-    #[ignore = "red: #1874 no floor yet"]
     fn the_floor_is_checked_only_where_input_is_dispatched() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
         let sources = rust_sources(repo);

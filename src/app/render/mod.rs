@@ -217,19 +217,18 @@ impl App {
 
     /// One pass of [`Self::render`].
     fn render_once(&mut self, frame: &mut Frame) {
+        // A terminal squeezed below a usable size gets one line and nothing
+        // else: no layout, no pane resize, until it grows again (#1874).
+        if !layout::frame_fits(frame.area()) {
+            self.forget_drawn_rows();
+            self.render_too_small(frame);
+            return;
+        }
         // MVU Stage 2: settle the frame's derived state (layout + the list
         // rows/grid) BEFORE drawing, so the draw path itself performs no
         // domain/view transitions.
         let layout = self.prepare_frame(frame.area());
-        // Chrome rows are re-recorded every frame by `draw_chrome_line`. Clearing
-        // here (not on read) means a row that stops being drawn — the status bar
-        // yields its row to the prompt when the pane is zoomed, the divider vanishes
-        // with the pane — leaves no stale rect behind for the mouse to hit-test
-        // against, which is the trap `pager_slot_at` documents for pager rects.
-        self.view.chrome_rows.borrow_mut().clear();
-        self.view.status_row.borrow_mut().take();
-        self.view.tasks_indicator.borrow_mut().take();
-        self.view.confirm_choices.borrow_mut().clear();
+        self.forget_drawn_rows();
         // The two structural rules a centred popup border could land on (and so
         // visually merge with): the horizontal pane divider and the vertical
         // split separator. Captured before `layout` is consumed by render_inner.
@@ -253,6 +252,20 @@ impl App {
         // Full-screen mermaid image overlay (the `i` key) — drawn last so it
         // sits on top of everything, including the HUD.
         self.render_image_overlay(frame, frame_area);
+    }
+
+    /// Drop the rows the last frame recorded for the mouse. Chrome rows are
+    /// re-recorded every frame by `draw_chrome_line`. Clearing here (not on
+    /// read) means a row that stops being drawn — the status bar yields its row
+    /// to the prompt when the pane is zoomed, the divider vanishes with the
+    /// pane, the whole frame shrinks to the too-small line — leaves no stale
+    /// rect behind for the mouse to hit-test against, which is the trap
+    /// `pager_slot_at` documents for pager rects.
+    fn forget_drawn_rows(&self) {
+        self.view.chrome_rows.borrow_mut().clear();
+        self.view.status_row.borrow_mut().take();
+        self.view.tasks_indicator.borrow_mut().take();
+        self.view.confirm_choices.borrow_mut().clear();
     }
 
     /// The frame's geometry for `area` — **the single source of truth**.

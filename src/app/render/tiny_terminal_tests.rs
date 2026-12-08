@@ -333,21 +333,18 @@ fn row(buf: &Buffer, y: u16) -> String {
 }
 
 #[test]
-#[ignore = "red: #1874 a 0-row terminal with the pane showing panics the draw"]
 fn the_pane_showing_survives_a_terminal_of_0_rows() {
     let failures = panics(Layout::PaneShowing, &[(80, 0)]);
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-#[ignore = "red: #1874 a hidden pane over an empty directory at 1x1 panics the draw"]
 fn a_hidden_pane_survives_0x0_and_2x2() {
     let failures = panics(Layout::PaneHidden, &[(0, 0), (1, 1), (2, 2)]);
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-#[ignore = "red: #1874 a zoomed pane over an empty directory at 1x1 panics the draw"]
 fn a_zoomed_pane_survives_0x0() {
     let failures = panics(Layout::PaneZoomed, &[(0, 0), (1, 1)]);
     assert!(failures.is_empty(), "{failures:#?}");
@@ -360,7 +357,6 @@ fn a_zoomed_list_survives_0x0_24x0_3x3_and_1x1() {
 }
 
 #[test]
-#[ignore = "red: #1874 some layouts panic the draw at sizes up to 4x12"]
 fn no_layout_panics_at_any_size_up_to_4x12() {
     let sizes = small_sizes();
     let mut drawn = 0;
@@ -388,7 +384,6 @@ fn no_layout_panics_at_any_size_up_to_4x12() {
 /// `App::handle_resize` and the next frame. Squeezed to 0 rows and back, it
 /// must draw its whole frame again.
 #[test]
-#[ignore = "red: #1874 a resize to 0 rows with the pane showing panics the next frame"]
 fn a_resize_to_0_rows_and_back_draws_the_whole_frame_again() {
     let tmp = tempfile::tempdir().expect("tempdir");
     crate::state::with_state_root(tmp.path(), || {
@@ -417,7 +412,6 @@ fn a_resize_to_0_rows_and_back_draws_the_whole_frame_again() {
 /// Below a usable size the frame is one line saying so and nothing else, and
 /// it lays out again from the smallest size it fits.
 #[test]
-#[ignore = "red: #1874 a window too small to lay out draws its layout anyway"]
 fn a_window_too_small_shows_one_line_until_it_fits() {
     let tmp = tempfile::tempdir().expect("tempdir");
     crate::state::with_state_root(tmp.path(), || {
@@ -447,7 +441,6 @@ fn a_window_too_small_shows_one_line_until_it_fits() {
 /// A window too small to lay out keeps none of the rows the last frame
 /// recorded for the mouse, so a click there hits nothing that isn't drawn.
 #[test]
-#[ignore = "red: #1874 a window too small to lay out still records rows for the mouse"]
 fn a_window_too_small_leaves_the_mouse_nothing_to_hit() {
     let tmp = tempfile::tempdir().expect("tempdir");
     crate::state::with_state_root(tmp.path(), || {
@@ -479,7 +472,6 @@ fn a_window_too_small_leaves_the_mouse_nothing_to_hit() {
 /// has no tool that opens a pane tab, so the tab opens as `[pane] tabs` and
 /// an agent's own start open one.
 #[test]
-#[ignore = "red: #1874 a squeezed frame panics the draw"]
 fn what_an_agent_opens_below_the_floor_is_there_once_it_grows() {
     let tmp = tempfile::tempdir().expect("tempdir");
     crate::state::with_state_root(tmp.path(), || {
@@ -545,7 +537,6 @@ fn what_an_agent_opens_below_the_floor_is_there_once_it_grows() {
 /// the floor it lands while the frame is one line, with no panic, and what it
 /// asked for is done.
 #[test]
-#[ignore = "red: #1874 a squeezed frame panics the draw"]
 fn a_script_running_across_the_shrink_carries_on() {
     let tmp = tempfile::tempdir().expect("tempdir");
     crate::state::with_state_root(tmp.path(), || {
