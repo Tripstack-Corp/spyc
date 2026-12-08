@@ -44,10 +44,20 @@ fn running(all: &[i32]) -> Vec<i32> {
     all.iter().copied().filter(|p| runs(*p)).collect()
 }
 
+/// Notes the copies started in `dir`, and those of them running, whenever
+/// more run at once than `most` holds.
+fn note_running(dir: &Path, most: &mut (Vec<i32>, Vec<i32>)) {
+    let all = starts(dir);
+    let now = running(&all);
+    if now.len() > most.1.len() {
+        *most = (all, now);
+    }
+}
+
 /// An autosave taken while a tab restarts, the restart then landing, and
 /// spyc ending as a crash leaves it (the refuter's T3b): the restore takes
-/// the restart's program back, starting nothing, and `^a R` on it ends that
-/// program before it starts another.
+/// the restart's program back, starting nothing, and `^a R` on it never
+/// has two copies running at once.
 #[test]
 fn a_restore_of_a_save_taken_mid_restart_runs_one_copy() {
     let dir = short_dir();
@@ -83,7 +93,9 @@ fn a_restore_of_a_save_taken_mid_restart_runs_one_copy() {
         if restart_asked(&app) {
             app.handle_key(key('y')).unwrap();
         }
+        let mut most = (Vec::new(), Vec::new());
         eventually("the restart to start or say why it didn't", || {
+            note_running(dir.path(), &mut most);
             app.apply_pane_starts();
             starts(dir.path()).len() > 2
                 || format!(
@@ -94,10 +106,18 @@ fn a_restore_of_a_save_taken_mid_restart_runs_one_copy() {
                 .replace('\n', "")
                 .contains("nothing was started")
         });
-        let all = starts(dir.path());
-        let _started = Ends(all.clone());
-        eventually("a copy to end", || running(&all).len() <= 1);
-        assert_eq!(running(&all).len(), 1, "{all:?}: {shown}");
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            app.apply_pane_starts();
+            note_running(dir.path(), &mut most);
+        }
+        let _started = Ends(starts(dir.path()));
+        let (started, running) = most;
+        assert!(
+            running.len() <= 1,
+            "two copies at once: started {started:?}, running {running:?}; the restore \
+             showed {shown}"
+        );
     });
 }
 
