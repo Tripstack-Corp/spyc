@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 #[cfg(target_os = "linux")]
 use super::upgrade::assert_program_survives;
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 
 /// `café` in Latin-1: a byte no UTF-8 text has there.
 const NOT_UTF8: &[u8] = b"caf\xe9";

@@ -1,7 +1,7 @@
 //! An owner's going, as the jar reports it while it happens.
 
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 
 /// Issue #1398: an owner going is never reported half-gone. While the jar
 /// releases an owner (paused at `owner-released`), a lookup's `describe`

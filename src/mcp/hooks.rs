@@ -384,6 +384,7 @@ pub fn agy_hooks_without_spyc(text: &str) -> Option<Removal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     fn parse(text: &str) -> Value {
         serde_json::from_str(text).unwrap()
@@ -542,7 +543,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let f = tmp.path().join("spyc");
-        std::fs::write(&f, b"#!/bin/sh\n").unwrap();
+        crate::fork_lock::writing(|| std::fs::write(&f, b"#!/bin/sh\n")).unwrap();
         std::fs::set_permissions(&f, Permissions::from_mode(0o644)).unwrap();
         assert!(!is_executable_file(&f), "a non-exec file must not resolve");
         std::fs::set_permissions(&f, Permissions::from_mode(0o755)).unwrap();
@@ -655,7 +656,7 @@ mod tests {
         let out = std::process::Command::new("sh")
             .arg("-c")
             .arg(&cmd)
-            .output()
+            .fork_output()
             .expect("run hook command");
         assert!(out.status.success(), "hook command failed: {cmd:?}");
         let parsed: Value = serde_json::from_slice(&out.stdout)

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 
 /// The variable that makes [`a_slot_taking_helper`] do its part: the file
 /// it makes while it holds the slot.

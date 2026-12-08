@@ -7,7 +7,7 @@
 //! a reset. A partial frame at the end is dropped.
 
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 
 /// How the owner ends its connection.
 #[derive(Clone, Copy, Debug)]

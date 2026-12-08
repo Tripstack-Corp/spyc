@@ -53,6 +53,7 @@ pub fn cwd_for_pid(_pid: u32) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::cwd_for_pid;
+    use crate::fork_lock::Fork;
 
     /// Resolve a live child's cwd — the real shape of the call (the pane asks
     /// about its *subprocess*, never itself), and the case a wrong struct
@@ -67,7 +68,7 @@ mod tests {
         let mut child = std::process::Command::new("sleep")
             .arg("30")
             .current_dir(&expected)
-            .spawn()
+            .fork_spawn()
             .expect("spawn sleep");
 
         let got = cwd_for_pid(child.id());

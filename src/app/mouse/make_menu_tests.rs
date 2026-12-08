@@ -4,6 +4,8 @@
 //! `dispatch_command`, runs the effects as the loop does, lands the worker's
 //! read through the pre-recv drain, and reads the menu as the frame draws it.
 
+use crate::fork_lock::Fork;
+
 use super::menu_tests::{cursor_on, flash, menu_lines, offers, right_click};
 use super::tests::{FRAME, centre, click, drawn, drawn_row, press};
 use crate::app::{App, Effect, ForegroundExec, RunCtx};
@@ -543,7 +545,7 @@ fn fifo_makefile(dir: &Path) {
     assert!(
         std::process::Command::new("mkfifo")
             .arg(dir.join("Makefile"))
-            .status()
+            .fork_status()
             .unwrap()
             .success()
     );

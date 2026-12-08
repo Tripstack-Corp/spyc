@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, copy_program, forking};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, copy_program, forking};
 
 /// Copies of a program made, each started at once.
 const ROUNDS: usize = 40;

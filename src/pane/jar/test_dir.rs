@@ -257,10 +257,12 @@ mod checks {
         let dir = super::TestDir::new("bj");
         let stand_in = |name: &str, commit: &str| {
             let path = dir.path().join(name);
-            std::fs::write(
-                &path,
-                format!("#!/bin/sh\necho '{commit}'\necho '1970-01-01 00:00:00 UTC'\n"),
-            )
+            crate::fork_lock::writing(|| {
+                std::fs::write(
+                    &path,
+                    format!("#!/bin/sh\necho '{commit}'\necho '1970-01-01 00:00:00 UTC'\n"),
+                )
+            })
             .unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
             path

@@ -1,6 +1,8 @@
 //! #1708's tests: a saved process's exact identity, as the kernel keeps it,
 //! tells it from a later process with its pid where seconds can't.
 
+use crate::fork_lock::Fork;
+
 use crate::pane::jar::{JarProcess, runs};
 
 /// The exact identity of live process `pid` as a record's fields, read
@@ -258,7 +260,7 @@ fn a_program_of_another_boot_left_nothing_here() {
         .process_group(0)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .spawn()
+        .fork_spawn()
         .expect("a leader starts");
     let pgid = leader.id();
     let program = crate::pane::jar::process_of(pgid).expect("premise: the leader's start reads");

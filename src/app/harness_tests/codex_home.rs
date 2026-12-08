@@ -241,14 +241,16 @@ fn codex_home_is_the_environment_after_shell_rc() {
         let after_rc = cwd.join("after-rc");
         std::fs::create_dir(&after_rc).unwrap();
         let shell = cwd.join("rc-shell");
-        std::fs::write(
-            &shell,
-            format!(
-                "#!/bin/sh\nexport HOME={}\nexport CODEX_HOME={}\nexec /bin/sh \"$@\"\n",
-                crate::shell::shell_quote(cwd.to_str().unwrap()),
-                crate::shell::shell_quote(after_rc.to_str().unwrap()),
-            ),
-        )
+        crate::fork_lock::writing(|| {
+            std::fs::write(
+                &shell,
+                format!(
+                    "#!/bin/sh\nexport HOME={}\nexport CODEX_HOME={}\nexec /bin/sh \"$@\"\n",
+                    crate::shell::shell_quote(cwd.to_str().unwrap()),
+                    crate::shell::shell_quote(after_rc.to_str().unwrap()),
+                ),
+            )
+        })
         .unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
         crate::shell::with_test_shell(shell.to_str().unwrap(), || {
@@ -283,14 +285,16 @@ fn codex_home_is_the_environment_after_shell_rc() {
             );
             let changed = cwd.join("changed-home");
             std::fs::create_dir(&changed).unwrap();
-            std::fs::write(
-                &shell,
-                format!(
-                    "#!/bin/sh\nexport HOME={}\nexport CODEX_HOME={}\nexec /bin/sh \"$@\"\n",
-                    crate::shell::shell_quote(cwd.to_str().unwrap()),
-                    crate::shell::shell_quote(changed.to_str().unwrap()),
-                ),
-            )
+            crate::fork_lock::writing(|| {
+                std::fs::write(
+                    &shell,
+                    format!(
+                        "#!/bin/sh\nexport HOME={}\nexport CODEX_HOME={}\nexec /bin/sh \"$@\"\n",
+                        crate::shell::shell_quote(cwd.to_str().unwrap()),
+                        crate::shell::shell_quote(changed.to_str().unwrap()),
+                    ),
+                )
+            })
             .unwrap();
             std::fs::remove_file(cwd.join("codex.argv")).unwrap();
             app.fork_active_tab();

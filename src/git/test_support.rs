@@ -6,6 +6,8 @@
 //! (`status`, `discovery`) predated the CWD-thrash hardening below, so they
 //! were the flaky ones under the parallel suite.
 
+use crate::fork_lock::Fork;
+
 use std::path::Path;
 
 /// Retry budget for [`run_git`]. Observed failure (2026-07-02, `make check`'s
@@ -90,7 +92,10 @@ pub fn git_command(dir: &Path) -> std::process::Command {
 pub fn run_git(dir: &Path, args: &[&str]) -> String {
     let mut last_err = String::new();
     for attempt in 0..RUN_GIT_MAX_ATTEMPTS {
-        let out = git_command(dir).args(args).output().expect("spawn git");
+        let out = git_command(dir)
+            .args(args)
+            .fork_output()
+            .expect("spawn git");
         if out.status.success() {
             return String::from_utf8(out.stdout).expect("utf8 stdout");
         }
@@ -201,6 +206,7 @@ pub fn stale_main_repo(root: &Path) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{GIT_REDIRECT_ENV, git_command};
+    use crate::fork_lock::Fork;
 
     /// A scratch repo gets no background git process outliving the command
     /// that made it.
@@ -256,7 +262,7 @@ mod tests {
             .arg(&target)
             .args(["config", "spyc.probe", "leaked"])
             .env("GIT_DIR", decoy.join(".git"))
-            .status()
+            .fork_status()
             .expect("spawn git")
             .success();
         assert!(ok, "probe write must succeed");
@@ -271,7 +277,7 @@ mod tests {
             .arg("-C")
             .arg(&target)
             .args(["config", "--get", "spyc.probe"])
-            .output()
+            .fork_output()
             .expect("spawn git");
         assert!(
             !target_val.status.success(),

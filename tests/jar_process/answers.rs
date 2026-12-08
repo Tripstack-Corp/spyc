@@ -6,7 +6,7 @@
 //! with it, whatever the outcome).
 
 use super::*;
-use crate::programs::{Fork, write_program};
+use crate::fork_lock::{Fork, write_program};
 use spyc_jar::proto::reason;
 
 /// A new binary at `name` in the jar's directory: `case` does `arm` for its

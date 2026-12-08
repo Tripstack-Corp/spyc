@@ -15,7 +15,7 @@ use std::path::Path;
 
 use super::upgrade::{assert_program_survives, upgrade_answer};
 use super::*;
-use crate::programs::{Fork, copy_program, write_program, writing};
+use crate::fork_lock::{Fork, copy_program, write_program, writing};
 
 /// How the build at the named path is replaced after it ran.
 #[derive(Clone, Copy, Debug)]
