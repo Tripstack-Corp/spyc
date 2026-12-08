@@ -344,6 +344,53 @@ mod tests {
         assert_eq!(seen(&seen(raw)), seen(raw));
     }
 
+    /// The cut's mark fits the floor whatever the count, so even a cut of
+    /// a hundred million characters at [`AT_LEAST`] is shown again unchanged.
+    #[test]
+    #[ignore = "red: a count of 9 digits widens the mark past the floor (#1868)"]
+    fn the_cut_mark_fits_the_floor_for_any_count() {
+        use unicode_width::UnicodeWidthStr as _;
+        for hidden in [0, 99_999_999, 100_000_000, usize::MAX] {
+            assert!(
+                super::cut_mark(hidden).width() <= super::AT_LEAST,
+                "{hidden}"
+            );
+            assert!(
+                super::front_mark(hidden).width() <= super::AT_LEAST,
+                "{hidden}"
+            );
+        }
+    }
+
+    /// A cut keeps or drops an escape whole: half of one would hide what it
+    /// stands for.
+    #[test]
+    #[ignore = "red: a cut can land inside an escape (#1868)"]
+    fn a_cut_never_splits_an_escape() {
+        let end = shown(
+            &format!("{}\u{202e}{}", "x".repeat(18), "y".repeat(100)),
+            40,
+        );
+        assert_eq!(end, format!("{}… (+108 more chars)", "x".repeat(18)));
+        let front = shown_path(
+            &format!("/{}\u{202e}{}", "y".repeat(100), "x".repeat(18)),
+            40,
+        );
+        assert_eq!(front, format!("(+109 more chars) …{}", "x".repeat(18)));
+    }
+
+    /// What a front cut keeps never starts with a mark that would join the
+    /// `…` before it.
+    #[test]
+    #[ignore = "red: a front cut can keep a combining mark first (#1868)"]
+    fn a_front_cut_never_starts_with_a_joining_mark() {
+        let path = format!("/{}\u{301}{}", "y".repeat(100), "x".repeat(21));
+        assert_eq!(
+            shown_path(&path, 40),
+            format!("(+102 more chars) …{}", "x".repeat(21))
+        );
+    }
+
     #[test]
     fn shown_again_it_is_unchanged() {
         for raw in [

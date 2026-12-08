@@ -411,6 +411,52 @@ fn no_text_spyc_builds_shows_a_name_it_didnt_write_uncleaned() {
     );
 }
 
+/// The end-cutting cleaners' calls in `code`, and each one that takes a
+/// path.
+fn path_cut_offenders(code: &[char]) -> (usize, Vec<String>) {
+    let mut end_cuts = 0;
+    let mut offenders = Vec::new();
+    for cleaner in ["clean::shown(", "clean::shown_name("] {
+        for at in find_all(code, cleaner) {
+            let open = at + cleaner.chars().count() - 1;
+            let Some(close) = closing(code, open) else {
+                continue;
+            };
+            end_cuts += 1;
+            let args: String = code[open..=close].iter().collect();
+            if PATH_READS.iter().any(|read| args.contains(read)) {
+                let args = args.split_whitespace().collect::<Vec<_>>().join(" ");
+                offenders.push(format!("{cleaner}{args}"));
+            }
+        }
+    }
+    (end_cuts, offenders)
+}
+
+/// Rule 3 reads each shape a path takes on its way to a cleaner.
+#[test]
+#[ignore = "red: rule 3 sees a path only as a .display() inside the call (#1868)"]
+fn rule_three_reads_every_shape_of_a_path() {
+    let offenders = |snippet: &str| {
+        let code: Vec<char> = crate::guard_support::code_only(snippet).chars().collect();
+        path_cut_offenders(&code).1
+    };
+    for snippet in [
+        "fn f(o: &O) -> String { spyc_jar::clean::shown_name(&o.dir) }",
+        "fn f(s: &Path) -> String { spyc_jar::clean::shown(&s.to_string_lossy(), 60) }",
+        "use spyc_jar::clean::shown_name as name_of;\nfn f(p: &Path) -> String { name_of(&p.display().to_string()) }",
+        "fn f(p: &Path) -> String { let s = p.display().to_string(); spyc_jar::clean::shown_name(&s) }",
+    ] {
+        assert!(!offenders(snippet).is_empty(), "missed: {snippet}");
+    }
+    for snippet in [
+        "fn f(p: &Path) -> String { spyc_jar::clean::shown_path(&p.display().to_string(), 60) }",
+        "fn f(o: &O) -> String { spyc_jar::clean::shown_name(&o.label) }",
+    ] {
+        assert!(offenders(snippet).is_empty(), "read as a path: {snippet}");
+    }
+}
+
 /// A path is shown by its end (#1868): no end-cutting cleaner takes one.
 #[test]
 fn a_path_is_cut_so_its_end_shows() {
@@ -419,20 +465,9 @@ fn a_path_is_cut_so_its_end_shows() {
     let mut offenders = Vec::new();
     for file in &files {
         path_cuts += find_all(&file.code, "clean::shown_path(").len();
-        for cleaner in ["clean::shown(", "clean::shown_name("] {
-            for at in find_all(&file.code, cleaner) {
-                let open = at + cleaner.chars().count() - 1;
-                let Some(close) = closing(&file.code, open) else {
-                    continue;
-                };
-                end_cuts += 1;
-                let args: String = file.code[open..=close].iter().collect();
-                if PATH_READS.iter().any(|read| args.contains(read)) {
-                    let args = args.split_whitespace().collect::<Vec<_>>().join(" ");
-                    offenders.push(format!("{}: {cleaner}{args}", file.path));
-                }
-            }
-        }
+        let (cuts, found) = path_cut_offenders(&file.code);
+        end_cuts += cuts;
+        offenders.extend(found.into_iter().map(|o| format!("{}: {o}", file.path)));
     }
     assert!(
         end_cuts > 20 && path_cuts >= 2,
