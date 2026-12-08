@@ -321,6 +321,14 @@ mod tests {
         );
     }
 
+    /// A path ending in `/` keeps the end of its last segment: the cut
+    /// never lands on that closing slash and leaves only `…/`.
+    #[test]
+    fn a_trailing_slash_path_keeps_its_last_segment() {
+        let out = shown_path(&format!("/{}/{}/", "y".repeat(50), "z".repeat(30)), 40);
+        assert_eq!(out, format!("(+61 more chars) …{}/", "z".repeat(21)));
+    }
+
     #[test]
     fn a_last_component_wider_than_the_room_keeps_its_end() {
         use unicode_width::UnicodeWidthStr as _;
