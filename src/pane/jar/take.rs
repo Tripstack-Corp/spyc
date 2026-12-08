@@ -25,7 +25,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use portable_pty::PtySize;
-use spyc_jar::client::{Client, Refusal};
+use spyc_jar::client::{Client, Refusal, UnknownKind};
 use spyc_jar::proto::{JarSignal, Msg, Role, reason};
 
 use super::link::{self, Watch};
@@ -104,11 +104,17 @@ enum Holder {
     /// spyc's.
     Unnamed,
     Nobody,
+    /// The lookup met a critical kind spyc doesn't know, and the client rule
+    /// closed it (SPYC-TRAP `jar-client-rule`): the jar isn't asked again.
+    Met(UnknownKind),
 }
 
 /// Who owns the jar at `socket`; `None` when it doesn't answer.
 fn holder(socket: &Path) -> Option<Holder> {
-    let fields = super::place::describe(socket).ok()?;
+    let fields = match super::place::describe(socket) {
+        Ok(fields) => fields,
+        Err(e) => return spyc_jar::client::met_in(&e).map(Holder::Met),
+    };
     let field = |key: &str| {
         fields
             .iter()
@@ -140,11 +146,15 @@ enum LetGo {
     /// owner it hears nothing from: a live connection of this process
     /// holds it, never the closed one a retake or a restore waits on.
     StillThis,
+    /// A lookup met a critical kind spyc doesn't know: the take-back is
+    /// over, and the jar isn't asked again.
+    Met(UnknownKind),
 }
 
 /// Wait for the jar at `socket` to let go of a connection of this spyc's,
 /// `since` the jar first said this spyc held it. Only a restore (`verdict`)
-/// concludes anything: from the jar's own answer, never from silence.
+/// concludes anything: from the jar's own answer, never from silence. A
+/// lookup that meets a critical kind spyc doesn't know ends it at once.
 fn wait_let_go(socket: &Path, watch: Option<&Watch>, since: Instant, verdict: bool) -> LetGo {
     loop {
         let answer = holder(socket);
@@ -186,6 +196,7 @@ fn let_go_verdict(answer: Option<&Holder>, held: Duration, verdict: bool) -> Opt
     match answer {
         Some(Holder::This) if verdict && held >= LET_GO_RESTORING => Some(LetGo::StillThis),
         Some(Holder::This | Holder::Predecessor(_)) => None,
+        Some(Holder::Met(met)) => Some(LetGo::Met(*met)),
         Some(_) => Some(LetGo::Answered),
         None => Some(LetGo::Unanswered),
     }
@@ -226,6 +237,9 @@ enum Try {
     /// No welcome in time, or the connection lost after one: the jar is
     /// asked again for as long as it runs.
     Silent(String),
+    /// The client rule closed the connection on a critical kind spyc doesn't
+    /// know: the take-back is over, and isn't tried again on its own.
+    Met(UnknownKind),
 }
 
 /// One ask of the jar at `socket` to be taken, from `from` when given;
@@ -252,7 +266,7 @@ fn try_once(
             return match e.downcast_ref::<Refusal>() {
                 Some(r) if r.reason == reason::OWNER_PRESENT => Try::Owned,
                 Some(r) => Try::Refused(r.why.clone()),
-                None => Try::Silent(format!("{e:#}")),
+                None => silent_or_met(&e),
             };
         }
     };
@@ -267,8 +281,14 @@ fn try_once(
     }
     match take(client, welcome, place, socket, size, from) {
         Ok(jarred) => Try::Taken(Box::new(jarred.or_process(*known))),
-        Err(e) => Try::Silent(format!("{e:#}")),
+        Err(e) => silent_or_met(&e),
     }
+}
+
+/// A try that got no welcome in time or lost its connection, asked again;
+/// or one the client rule closed (SPYC-TRAP `jar-client-rule`), which isn't.
+fn silent_or_met(e: &anyhow::Error) -> Try {
+    spyc_jar::client::met_in(e).map_or_else(|| Try::Silent(format!("{e:#}")), Try::Met)
 }
 
 /// Take back the running jar at `socket` for `spec`'s tab: its program,
@@ -322,22 +342,10 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
         match try_once(&spec.place, socket, size, spec.replay_from, &mut known) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
             Try::NoToken => return Ok(Some(link::detached(socket, &no_token(socket), size))),
-            Try::Untrusted(why) => {
-                let why = format!(
-                    "This tab's jar at {} isn't trusted ({why}). Nothing was taken back or \
-                     started here.\n^a x closes this tab.",
-                    socket.display()
-                );
-                return Ok(Some(link::detached(socket, &why, size)));
-            }
-            Try::Refused(why) => {
-                let why = format!(
-                    "This tab's jar at {} refused this spyc ({why}). Its program runs on, and \
-                     nothing was started here.\n^a x closes this tab.",
-                    socket.display()
-                );
-                return Ok(Some(link::detached(socket, &why, size)));
-            }
+            Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),
+            Try::Refused(why) => return Ok(Some(refused_tab(socket, &why, size))),
+            // One try, then no more on spyc's own: `^a R` is the person asking.
+            Try::Met(met) => return Ok(Some(met_tab(socket, met, size))),
             Try::Owned => match holder(socket) {
                 Some(Holder::Other(pid)) => {
                     let why = owned_elsewhere(pid);
@@ -363,6 +371,7 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
                             );
                             return Ok(Some(link::detached(socket, &why, size)));
                         }
+                        LetGo::Met(met) => return Ok(Some(met_tab(socket, met, size))),
                         LetGo::Answered => Heard::Other,
                         LetGo::Unanswered => Heard::Nothing,
                     };
@@ -375,9 +384,12 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
                     ));
                     // That spyc lets go once this one runs, or its jar drops it
                     // at the jar's deadline if it died: the jar says which.
-                    wait_let_go(socket, watch, Instant::now(), false);
+                    if let LetGo::Met(met) = wait_let_go(socket, watch, Instant::now(), false) {
+                        return Ok(Some(met_tab(socket, met, size)));
+                    }
                     this_since = this_since_after(this_since, Heard::Other, Instant::now());
                 }
+                Some(Holder::Met(met)) => return Ok(Some(met_tab(socket, met, size))),
                 Some(Holder::Nobody | Holder::Unnamed) => {
                     this_since = this_since_after(this_since, Heard::Other, Instant::now());
                 }
@@ -392,6 +404,34 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
             }
         }
     }
+}
+
+/// A detached tab whose jar at `socket` the ownership check refused.
+fn untrusted_tab(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
+    let why = format!(
+        "This tab's jar at {} isn't trusted ({why}). Nothing was taken back or started \
+         here.\n^a x closes this tab.",
+        socket.display()
+    );
+    link::detached(socket, &why, size)
+}
+
+/// A detached tab whose jar at `socket` refused this spyc.
+fn refused_tab(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
+    let why = format!(
+        "This tab's jar at {} refused this spyc ({why}). Its program runs on, and nothing was \
+         started here.\n^a x closes this tab.",
+        socket.display()
+    );
+    link::detached(socket, &why, size)
+}
+
+/// A detached tab whose jar at `socket` sent a critical kind spyc doesn't
+/// know, so the client rule closed the connection (SPYC-TRAP
+/// `jar-client-rule`): its program runs on in the jar, and nothing takes it
+/// back on spyc's own.
+fn met_tab(socket: &Path, met: UnknownKind, size: (u16, u16)) -> Jarred {
+    link::detached(socket, &link::met_screen(met), size)
 }
 
 /// A detached tab whose jar `jar` runs but can't be reached at `socket`
@@ -684,8 +724,10 @@ pub fn end_held(
             Err(e) => match e.downcast_ref::<Refusal>() {
                 Some(r) if r.reason == reason::OWNER_PRESENT => match holder(socket) {
                     Some(Holder::Other(pid)) => return Err(OwnedElsewhere(pid).into()),
+                    Some(Holder::Met(met)) => return Err(end_met(met.into())),
                     _ => std::thread::sleep(LET_GO_POLL),
                 },
+                _ if spyc_jar::client::met_in(&e).is_some() => return Err(end_met(e)),
                 // The jar went, or lost its socket, while this connected: the
                 // loop's head tells which.
                 _ if held(Some(socket), process).is_none()
@@ -705,6 +747,21 @@ pub fn end_held(
                 }
             },
         }
+    }
+}
+
+/// `e`, from a restart's end of its tab's program, said as the client rule's
+/// when it met a critical kind spyc doesn't know (SPYC-TRAP
+/// `jar-client-rule`): one try, and nothing started, since nobody saw the
+/// program end.
+fn end_met(e: anyhow::Error) -> anyhow::Error {
+    match spyc_jar::client::met_in(&e) {
+        Some(met) => e.context(format!(
+            "this tab's jar sent a message this spyc doesn't know (kind {}), so the restart let \
+             go of it: its program may still run in the jar, and nothing was started",
+            met.kind
+        )),
+        None => e,
     }
 }
 
@@ -784,7 +841,7 @@ fn end_through(
             }
             Ok(Some(_) | None) => {}
             Err(e) if closed_unanswered(&e) => return Ok(false),
-            Err(e) => return Err(e),
+            Err(e) => return Err(end_met(e)),
         }
     }
     // A jar already gone needs no ack: the wait below sees it went.

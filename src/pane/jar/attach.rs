@@ -393,12 +393,12 @@ fn attached_now(session: &Running) -> anyhow::Result<Option<(i32, Identity)>> {
             "{} ended while `spyc attach` asked; nothing to attach to",
             session.name
         );
-        if let Ok(first) = client_of(&session.socket) {
+        if let Some(first) = unless_met(client_of(&session.socket))? {
             let Some(pid) = first else {
                 return Ok(None);
             };
             if let Some(started) = u32::try_from(pid).ok().and_then(identity)
-                && client_of(&session.socket).ok().flatten() == Some(pid)
+                && unless_met(client_of(&session.socket))?.flatten() == Some(pid)
             {
                 return Ok(Some((pid, started)));
             }
@@ -409,6 +409,17 @@ fn attached_now(session: &Running) -> anyhow::Result<Option<(i32, Identity)>> {
             session.name
         );
         std::thread::sleep(TAKEOVER_POLL);
+    }
+}
+
+/// `answer`, a lookup of a session's jar, unless the client rule closed it on
+/// a critical kind spyc doesn't know (SPYC-TRAP `jar-client-rule`): that ends
+/// the takeover, naming the kind, and the jar isn't asked again.
+fn unless_met<T>(answer: anyhow::Result<T>) -> anyhow::Result<Option<T>> {
+    match answer {
+        Ok(answer) => Ok(Some(answer)),
+        Err(e) if spyc_jar::client::met_in(&e).is_some() => Err(e),
+        Err(_) => Ok(None),
     }
 }
 
@@ -618,6 +629,7 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
                 session.name
             ),
             Ok(None) => return Ok(()),
+            Err(e) if spyc_jar::client::met_in(&e).is_some() => return Err(e),
             Err(_) => {}
         }
         anyhow::ensure!(

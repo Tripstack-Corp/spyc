@@ -355,10 +355,10 @@ pub fn host_met_by(jar: &MetJar) -> PtyHost {
     let mut host = host_at(&jar.socket, 0);
     let rx = host.event_rx.take().expect("the host's output");
     loop {
-        match rx.recv_timeout(WAIT) {
+        match rx.recv() {
             Ok(PtyEvent::Closed) => break,
             Ok(PtyEvent::Bytes(_)) => {}
-            Err(e) => panic!("the host's connection never closed: {e}"),
+            Err(e) => panic!("the host's output ended with no close: {e}"),
         }
     }
     let status = host.child.try_wait().expect("the host's exit");

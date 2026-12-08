@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 
 use crate::proto::{self, Msg, Role};
 
+mod rule;
+pub use rule::{UnknownKind, met_in};
+
 /// A jar's refusal of a `hello`: its reason (`proto::reason`) and text. A
 /// caller tells "another spyc owns it" from "this token is stale" by the
 /// reason, through `anyhow::Error::downcast_ref`.
@@ -222,7 +225,9 @@ impl Client {
 
     /// The next frame, or `None` when `wait` passes before one begins. Once
     /// a frame's first byte is in, the rest is read under [`REST_OF_FRAME`]:
-    /// a wait that ran out partway through would lose what was read of it.
+    /// a wait that ran out partway through would lose what was read of it. A
+    /// critical kind this client doesn't know closes the connection, every
+    /// half of it, and is an [`UnknownKind`] (the client rule).
     pub fn recv(&mut self, wait: Duration) -> anyhow::Result<Option<Msg>> {
         use std::io::BufRead as _;
         let until = Instant::now() + wait;
@@ -270,6 +275,12 @@ impl Client {
             match proto::read_msg(&mut self.read) {
                 Ok(Some(m)) => return Ok(Some(m)),
                 Ok(None) => left = wait,
+                // SPYC-TRAP(jar-client-rule): every client meets a critical kind
+                // it doesn't know here; the rule closes the connection and names
+                // the kind, and its holder connects again only when asked.
+                Err(proto::ReadError::UnknownCritical(kind)) => {
+                    return Err(rule::closed(self.read.get_ref(), kind).into());
+                }
                 Err(e) => return Err(e.into()),
             }
         }
@@ -495,7 +506,8 @@ impl Outbox {
     }
 
     /// End the connection now, as a crash would: nothing still queued is
-    /// written, and the jar sees it close however much was waiting.
+    /// written, however much was waiting. The jar reads what was already
+    /// sent, then the end.
     pub fn abort(&self) {
         let _ = self.sock.shutdown(std::net::Shutdown::Both);
         #[cfg(any(test, feature = "test-support"))]
