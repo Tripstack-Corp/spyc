@@ -433,6 +433,7 @@ mod tests {
             project_home: home.path().display().to_string(),
             pane_id: String::new(),
             cwd: String::from_utf8_lossy(b"/home/u/caf\xe9").into_owned(),
+            cwd_gone: true,
         };
         assert_eq!(saved_tab(orphan).cwd, home.path());
     }
@@ -451,6 +452,7 @@ mod tests {
             project_home: String::new(),
             pane_id: String::new(),
             cwd: cwd.into(),
+            cwd_gone: false,
         }
     }
 
@@ -480,6 +482,30 @@ mod tests {
             "/home/u/alpha"
         );
         assert_eq!(described(&orphan("", "", "", "")), "0123abcd");
+    }
+
+    /// #1875: a jar named by where its program started, a directory that has
+    /// since gone, says so, rather than show it as if it were there.
+    #[test]
+    #[ignore = "red: #1875, a start directory that has gone is shown as if it were there"]
+    fn an_orphan_named_by_a_directory_that_has_gone_says_so() {
+        let gone = Orphan {
+            cwd_gone: true,
+            ..orphan("", "", "", "/home/u/alpha")
+        };
+        assert_eq!(described(&gone), "/home/u/alpha (gone)");
+        assert_eq!(
+            described(&orphan("", "", "", "/home/u/alpha")),
+            "/home/u/alpha"
+        );
+        assert_eq!(
+            described(&Orphan {
+                cwd_gone: true,
+                ..orphan("build", "", "", "/home/u/alpha")
+            }),
+            "build",
+            "only a name taken from the directory says it has gone"
+        );
     }
 
     /// #1875: a name fits the pop-up's line, however long the command: cut,

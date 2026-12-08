@@ -618,9 +618,10 @@ fn a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r() {
 /// #1875, the owner's ruling for an attached session: after its spyc's panic
 /// nothing restarts spyc by itself. Decided by facts: the client has gone,
 /// then the session's spyc, then its jar, which started that spyc, so nothing
-/// that could start a spyc of this session runs. Then no spyc of this world
-/// runs, none has said it started, no session jar runs, and no jar is taken
-/// back: every tab's program runs on, in a jar no spyc owns, for `spyc -r`.
+/// that could start a spyc of this session runs. Then no process of this
+/// world runs but the tabs' programs and their jars, no spyc has said it
+/// started, no session jar runs, and no jar is taken back: every tab's program
+/// runs on, in a jar no spyc owns, for `spyc -r`.
 #[test]
 fn a_panic_in_an_attached_session_restarts_nothing() {
     let _turn = Turn::take();
@@ -629,6 +630,15 @@ fn a_panic_in_an_attached_session_restarts_nothing() {
     let (mut client, spyc, before) = attached_session(&world, &[("SPYC_PANIC_AT", "tui.command")]);
     let session = world.sessions().remove(0);
     let jar = answered_pid(&session, "pid");
+    let tabs: Vec<i32> = before
+        .jars
+        .iter()
+        .flat_map(|(socket, program)| [*program, answered_pid(socket, "pid")])
+        .collect();
+    assert!(
+        processes_of(&world.state(), &tabs).contains(&spyc),
+        "premise: the look at every process sees the session's spyc {spyc}"
+    );
     let started = spyc_starts(&world);
     client.type_keys(b":panic-here\r");
     client.exit();
@@ -642,17 +652,50 @@ fn a_panic_in_an_attached_session_restarts_nothing() {
         || !alive(jar),
         || format!("jar {jar}"),
     );
-    let spycs = spycs_of(&world.state());
+    let others = processes_of(&world.state(), &tabs);
     let owners: Vec<_> = before.jars.keys().map(|s| answered_owner(s)).collect();
     assert!(
-        spycs.is_empty()
+        others.is_empty()
             && spyc_starts(&world) == started
             && world.sessions().is_empty()
             && owners.iter().all(Option::is_none),
-        "something started after the panic: spycs of this world {spycs:?}, {} spyc starts \
-         were {started}, sessions {:?}, jar owners {owners:?}",
+        "something started after the panic: processes of this world {others:?}, {} spyc \
+         starts were {started}, sessions {:?}, jar owners {owners:?}",
         spyc_starts(&world),
         world.sessions()
     );
     nothing_lost(&world, &before, "after the attached session's panic");
+}
+
+/// Every live process but `known` whose environment names `state` as its
+/// state home: on Linux read from `/proc`, elsewhere from `ps -E`, which
+/// shows no environment for a platform binary (macOS's `/bin/sh`, say).
+fn processes_of(state: &Path, known: &[i32]) -> Vec<i32> {
+    let want = format!("XDG_STATE_HOME={}", state.display());
+    let found: Vec<i32> = if cfg!(target_os = "linux") {
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+            .filter(|pid| {
+                let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+                env.split(|b| *b == 0).any(|kv| kv == want.as_bytes())
+            })
+            .collect()
+    } else {
+        let listed = std::process::Command::new("ps")
+            .args(["-E", "-ww", "-o", "pid=,command="])
+            .fork_output()
+            .expect("ps lists every process");
+        String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .filter(|line| line.split(' ').any(|word| word == want))
+            .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+            .collect()
+    };
+    found
+        .into_iter()
+        .filter(|pid| !known.contains(pid))
+        .collect()
 }

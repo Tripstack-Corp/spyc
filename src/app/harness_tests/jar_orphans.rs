@@ -7,6 +7,7 @@ use super::jar_start::{
     built_jar, end, eventually, jar_app, jar_says, land, live_tab, short_dir, tabs,
 };
 use super::*;
+use crate::fork_lock::Fork;
 use std::path::Path;
 
 /// A spyc's tab, left by a crash of that spyc: its jar and program run on,
@@ -444,4 +445,62 @@ fn a_pop_up_counts_keys_from_after_its_frame_is_written() {
         written < counted && counted < noted,
         "the reader's count is read before the frame is written"
     );
+}
+
+/// #1875: what `spyc attach` says as its session's spyc crashes, read as it
+/// reads it (`ended_hint_in`): `spyc -r` for a saved session whose jar runs
+/// on, but never one a spyc runs, and never for a jar whose token this spyc
+/// doesn't keep, which `spyc -r` couldn't take back.
+#[test]
+fn a_crashed_sessions_hint_needs_no_spyc_running_it_and_its_jars_token() {
+    use crate::pane::jar::attach::ended_hint_in;
+    use crate::state::sessions::{Manifest, SavedTask};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        // Its token, kept where a spyc of this user's keeps tokens, as
+        // `spyc attach` reads them: the test's jar place keeps its own.
+        let kept = crate::state::state_root()
+            .expect("a state root")
+            .join("jar-tokens");
+        std::fs::create_dir_all(&kept).unwrap();
+        for token in std::fs::read_dir(dir.path().join("tokens"))
+            .unwrap()
+            .flatten()
+        {
+            std::fs::copy(token.path(), kept.join(token.file_name())).unwrap();
+        }
+        let mut saved = Manifest::one_project(1, 0, "ANISE", dir.path(), Vec::new());
+        saved.tasks.push(SavedTask {
+            title: "t".into(),
+            cmd_display: "t".into(),
+            jar_socket: socket.clone(),
+        });
+        let hint = |m: &Manifest| ended_hint_in(std::slice::from_ref(m), "ANISE");
+        assert!(
+            hint(&saved).is_some_and(|h| h.contains("`spyc -r`")),
+            "premise: a crashed session whose jar runs on is named: {:?}",
+            hint(&saved)
+        );
+        let mut other = std::process::Command::new("sleep")
+            .arg("60")
+            .fork_spawn()
+            .expect("a process to stand for a spyc that runs the session");
+        let mut running = saved.clone();
+        running.pid = Some(other.id());
+        running.process_started = crate::proc_group::started_epoch_secs(other.id());
+        let named = hint(&running);
+        let _ = other.kill();
+        let _ = other.wait();
+        assert_eq!(named, None, "a session a spyc runs is named");
+        crate::pane::jar::session::forget_token(&socket);
+        assert_eq!(
+            hint(&saved),
+            None,
+            "a jar whose token isn't kept is counted"
+        );
+        if let Some(pid) = rustix::process::Pid::from_raw(program) {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    });
 }

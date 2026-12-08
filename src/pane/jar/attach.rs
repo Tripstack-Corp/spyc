@@ -550,8 +550,12 @@ fn restorable(manifests: &[Manifest]) -> Vec<String> {
 /// with no quit of its own, a crash or a panic: that `spyc -r` brings back
 /// what its tabs still run.
 fn ended_hint(name: &str) -> Option<String> {
-    let manifests = crate::state::sessions::load_manifests();
-    restore_hint(&left_running(&manifests, name, Manifest::running, jar_said))
+    ended_hint_in(&crate::state::sessions::load_manifests(), name)
+}
+
+/// [`ended_hint`], the saved sessions `manifests`.
+pub fn ended_hint_in(manifests: &[Manifest], name: &str) -> Option<String> {
+    restore_hint(&left_running(manifests, name, Manifest::running, jar_said))
 }
 
 /// The saved session `name` in `manifests`, when no spyc runs it (`running`)

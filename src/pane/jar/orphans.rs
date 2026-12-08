@@ -30,6 +30,8 @@ pub struct Orphan {
     pub pane_id: String,
     /// Where its program started.
     pub cwd: String,
+    /// That directory has since gone.
+    pub cwd_gone: bool,
 }
 
 /// The jars in `place` (this user's when `None`) that no spyc owns. Waits
@@ -78,6 +80,10 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
         project: get("project"),
         project_home: get("project_home"),
         pane_id: get("pane_id"),
+        cwd_gone: {
+            let cwd = get("cwd");
+            !cwd.is_empty() && !Path::new(&cwd).is_dir()
+        },
         cwd: get("cwd"),
     })
 }
