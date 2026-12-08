@@ -606,3 +606,90 @@ fn a_take_over_writes_the_takers_pid_and_start_at_the_take() {
         );
     });
 }
+
+/// The two spycs of [`two_spycs_and_a_session_saved_elsewhere`], each at
+/// the question for the session, which `taker` claimed and left.
+fn two_spycs_asked_of_a_session_claimed_by(
+    dir: &std::path::Path,
+    taker: &crate::state::sessions::claim::Claimant,
+) -> (App, App) {
+    let (mut first, mut second) = two_spycs_and_a_session_saved_elsewhere(dir);
+    for app in [&mut first, &mut second] {
+        app.show_session_picker();
+        press(app, KeyCode::Enter);
+    }
+    elsewhere::claim_left(1, taker);
+    (first, second)
+}
+
+/// A spyc that dies between its claim on a session and the record it writes
+/// leaves the claim behind. Its pid names no process here, so the claim is
+/// stale, and a later take over goes through.
+#[test]
+fn a_session_whose_taker_died_mid_take_can_be_taken_over() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut later, _) =
+            two_spycs_asked_of_a_session_claimed_by(&dir, &elsewhere::dead_taker());
+        press(&mut later, KeyCode::Char('t'));
+        assert!(
+            restored(&later),
+            "the claim a dead taker left refused the take: {:?}",
+            later.flash_text()
+        );
+        assert!(resumed(&dir), "its conversation didn't resume");
+    });
+}
+
+/// Two spycs at the question for a session whose taker died mid-take both
+/// press `t`: one takes it over, the other is refused, and told which spyc
+/// took it.
+#[test]
+fn of_two_spycs_taking_over_a_dead_takers_session_only_one_does() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut first, mut second) =
+            two_spycs_asked_of_a_session_claimed_by(&dir, &elsewhere::dead_taker());
+        press(&mut first, KeyCode::Char('t'));
+        assert!(
+            restored(&first),
+            "the first was refused: {:?}",
+            first.flash_text()
+        );
+        press(&mut second, KeyCode::Char('t'));
+        assert!(
+            refused_naming_the_taker(&second),
+            "the second took it over too, or wasn't told who had: {:?}",
+            second.flash_text()
+        );
+    });
+}
+
+/// A claim left by a spyc on another process table can't be judged from
+/// here: the take is refused, naming that spyc and the way out, a copy,
+/// which then restores it.
+#[test]
+fn a_take_over_claimed_on_another_table_is_refused_naming_the_way_out() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut app, _) =
+            two_spycs_asked_of_a_session_claimed_by(&dir, &elsewhere::other_tables_taker());
+        press(&mut app, KeyCode::Char('t'));
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            !restored(&app),
+            "it took over a session another table's spyc claimed"
+        );
+        assert!(
+            said.contains(elsewhere::HOST) && said.contains("`c`"),
+            "the refusal doesn't name the taker's host and the way out: {said:?}"
+        );
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(restored(&app), "the way out it named didn't restore a copy");
+    });
+}

@@ -15,7 +15,7 @@ pub const PANE_PCT: u16 = 37;
 
 /// A pid no process has here: a child of the test's, ended and reaped. In
 /// the other process table it may be any process at all.
-fn ended_pid() -> u32 {
+pub fn ended_pid() -> u32 {
     use crate::fork_lock::Fork as _;
     let mut child = std::process::Command::new("true")
         .fork_spawn()
@@ -301,4 +301,44 @@ fn owner_path(dir: &Path, socket: &Path) -> PathBuf {
         .expect("the tokens directory has a parent")
         .join("jar-token-owners")
         .join(socket.file_stem().expect("a socket has a name"))
+}
+
+/// A spyc on this process table that took a session over and died before it
+/// wrote the record: its pid names no process here.
+pub fn dead_taker() -> super::claim::Claimant {
+    super::claim::Claimant {
+        pid: Some(ended_pid()),
+        process_started: crate::proc_group::own_start_secs(),
+        table: crate::proc_group::table::here(),
+    }
+}
+
+/// A spyc on the other process table that took a session over: whether it
+/// still runs can't be seen from here.
+pub fn other_tables_taker() -> super::claim::Claimant {
+    let mut taker: serde_json::Map<String, serde_json::Value> = marks(false)
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+    taker.insert("pid".to_owned(), 4242.into());
+    serde_json::from_value(taker.into()).expect("a claimant is JSON")
+}
+
+/// Leave `taker`'s claim on session `id`'s record as it is now, in the
+/// test's state root, as a spyc that took it and stopped before it wrote
+/// the record leaves it.
+pub fn claim_left(id: u64, taker: &super::claim::Claimant) {
+    let record = super::load_manifests()
+        .into_iter()
+        .find(|m| m.id == id)
+        .expect("the record to claim");
+    let claims = super::sessions_dir()
+        .expect("a sessions directory")
+        .join("claims");
+    std::fs::create_dir_all(&claims).expect("make the claims directory");
+    std::fs::write(
+        claims.join(super::claim::generation(&record)),
+        serde_json::to_vec(taker).expect("a claimant is JSON"),
+    )
+    .expect("leave the claim");
 }
