@@ -128,14 +128,15 @@ impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.left.is_empty() {
             f.write_str(
-                "restart: nothing was started; this tab's program's end wasn't seen, so nothing can \
-                 tell whether it still runs",
+                "restart: nothing was started; this tab's program's end wasn't seen, so this tab \
+                 can't be restarted",
             )
         } else {
             let pids: Vec<String> = self.left.iter().map(|(pid, _)| pid.to_string()).collect();
             write!(
                 f,
-                "restart: nothing was started; what this tab's program left still runs (pid {})",
+                "restart: nothing was started; what this tab's program left still runs (pid {}), \
+                 and this tab can't be restarted",
                 pids.join(" ")
             )
         }

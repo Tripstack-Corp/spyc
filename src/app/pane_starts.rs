@@ -871,7 +871,8 @@ fn not_started_at(
         let (lost, then) = jar::held(socket, process).map_or(
             (
                 jar::Lost::Gone,
-                "Its jar has gone, and nothing names its program now: ^a x closes the tab.",
+                "Its jar has gone, and nothing names its program now, so this tab can't be \
+                 restarted: ^a x closes the tab.",
             ),
             |_| {
                 (
@@ -913,7 +914,8 @@ fn not_started_at(
         &format!(
             "spyc: {e:#}\n\n{}\n",
             if forgot {
-                "Nothing names what its start may have started: ^a x closes the tab."
+                "Nothing names what its start may have started, so this tab can't be restarted: \
+             ^a x closes the tab."
             } else {
                 "^a R starts it again"
             }

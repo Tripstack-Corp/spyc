@@ -15,20 +15,20 @@ use super::{Survivors, not_started, refusal, say_survivors, survivors};
 /// has gone, the program's end unseen, with no program known to look for
 /// (#1792, D7).
 const UNSEEN_GONE: &str = "restart: nothing was started; this tab's program was told to end in its \
-                           jar, which has gone, and its end wasn't seen, so nothing can tell \
-                           whether it outlived the jar. ^a x closes the tab";
+                           jar, which has gone, and its end wasn't seen, so this tab can't be \
+                           restarted. ^a x closes the tab";
 
 /// What a restart says when its tab's jar has gone before any kill went,
 /// the program's end unseen, with no program known to look for (#1792).
 const UNSEEN_LOST: &str = "restart: nothing was started; this tab's jar has gone and its \
-                           program's end wasn't seen, so nothing can tell whether it outlived \
-                           the jar. ^a x closes the tab";
+                           program's end wasn't seen, so this tab can't be restarted. ^a x \
+                           closes the tab";
 
 /// What a restored tab says when its save named no program spyc can look
 /// for, written while one ran or while a start was in flight (#1869).
 const UNSEEN_SAVED: &str = "restart: nothing was started; this tab's save names no program spyc \
-                            can look for, so nothing can tell whether the one it ran still runs. \
-                            End anything of it you know still runs; ^a x closes the tab";
+                            can look for, so this tab can't be restarted. Ending anything of it \
+                            you know still runs doesn't make it startable; ^a x closes the tab";
 
 /// What a restart says when its tab was still starting: what that start
 /// began, if anything, nothing names yet (#1792, refuter round 4b).
@@ -117,8 +117,9 @@ pub(super) fn said(e: anyhow::Error, jar: Option<&Path>) -> anyhow::Error {
 fn refusal_without_jar(left: &Survivors) -> String {
     let Survivors { named, pids } = left;
     format!(
-        "restart: nothing was started; what this tab's program left still runs. This ends it:\nkill \
-         {pids}\nor ^a x closes the tab and leaves it running. It runs: {named}"
+        "restart: nothing was started; what this tab's program left still runs, and this tab \
+         can't be restarted. This ends what still runs:\nkill {pids}\nbut doesn't make this tab \
+         startable; ^a x closes the tab and leaves it running. It runs: {named}"
     )
 }
 
@@ -176,7 +177,7 @@ mod tests {
         let why = super::said(refused.into(), None).to_string();
         assert!(why.starts_with("restart: nothing was started; "), "{why}");
         assert!(
-            why.contains("End anything of it you know still runs"),
+            why.contains("Ending anything of it you know still runs"),
             "{why}"
         );
         assert!(why.contains("^a x closes the tab"), "{why}");

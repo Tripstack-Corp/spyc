@@ -356,15 +356,18 @@ Each tab's program runs in a `spyc-jar`: a small process that holds its
 terminal, so the program outlives spyc. After a crash, `spyc -r` takes each
 tab's program back, still running, with what it printed meanwhile. A tab
 whose jar can't start says why and ends `[not started]`, and `^a R` starts
-it again. A program slow to start (macOS checking a new binary before its
+it again; a jar that started and then failed before spyc reached it leaves a
+tab that can't be restarted, which `^a x` closes. A program slow to start (macOS checking a new binary before its
 first run, a loaded machine) is waited for as long as its jar runs: after
 10 s the tab says it hasn't started yet, and it opens once it has. A
 program that ignores the hangup can outlive its jar: `^a R` on that
 `[jar lost]` tab then starts nothing and says so in one line: first the
 `kill` that ends what still runs, listing every pid, then up to three of
 them with their commands and "and N more" for the rest, for you to end or
-keep (closing the tab keeps them). `spyc -r` leaves such a tab `[detached]`
-with a note naming them the same way, its `kill` on a line of its own. A
+keep (closing the tab keeps them). Ending them doesn't make that tab
+startable again: `^a x` closes it, and a new tab starts the program.
+`spyc -r` leaves such a tab `[detached]` with a note naming them the same
+way, its `kill` on a line of its own. A
 command is shown as the process gives it, so wherever spyc names a
 process, a tab or a program it didn't name itself, a control or invisible
 character in it (a bidi override, a zero-width space) is shown escaped,
