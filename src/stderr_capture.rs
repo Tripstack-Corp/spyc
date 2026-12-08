@@ -207,6 +207,7 @@ pub fn prune() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     /// Only the image whose pid the variable names is the upgrade: a program
     /// spyc starts, which inherits it, has another.
@@ -234,7 +235,7 @@ mod tests {
             eprintln!("spyc, captured");
             std::process::Command::new("/bin/sh")
                 .args(["-c", "echo a child, captured >&2"])
-                .status()
+                .fork_status()
                 .unwrap();
             release();
             eprintln!("spyc, released");
@@ -253,7 +254,7 @@ mod tests {
                 "--test-threads=1",
             ])
             .env(CHILD, dir.path())
-            .output()
+            .fork_output()
             .unwrap();
         let terminal = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "the child failed: {terminal}");
@@ -314,7 +315,7 @@ mod tests {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(args)
             .env(UPGRADE_CHILD, dir.path())
-            .output()
+            .fork_output()
             .unwrap();
         assert!(
             out.status.success(),
@@ -359,7 +360,7 @@ mod tests {
                 "--include-ignored",
             ])
             .env(STALE_CHILD, dir.path())
-            .output()
+            .fork_output()
             .unwrap();
         assert!(
             out.status.success(),

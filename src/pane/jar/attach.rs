@@ -644,6 +644,7 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     /// The start_of refuter's m1: a live spyc whose start can't be read just
     /// now hasn't gone, so `spyc attach` keeps its session's token rather
@@ -922,7 +923,7 @@ mod tests {
             .arg(&lock)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let mut said = String::new();
         std::io::BufRead::read_line(

@@ -223,6 +223,7 @@ pub(super) fn forget_in(dir: &Path, socket: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use crate::fork_lock::Fork;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
@@ -365,7 +366,7 @@ mod tests {
         std::fs::create_dir(&place.tokens).unwrap();
         let made = std::process::Command::new("mkfifo")
             .arg(place.tokens.join("a1"))
-            .status()
+            .fork_status()
             .unwrap();
         assert!(made.success());
         assert_eq!(super::load(&place, &place.sockets().join("a1.sock")), None);

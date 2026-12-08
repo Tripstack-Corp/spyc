@@ -458,10 +458,10 @@ mod tests {
         crate::state::with_state_root(root.path(), || {
             let work = tempdir().unwrap();
             let src = work.path().join("hello.sh");
-            {
+            crate::fork_lock::writing(|| {
                 let mut f = std::fs::File::create(&src).unwrap();
                 writeln!(f, "#!/bin/sh\necho hi").unwrap();
-            }
+            });
             // Mark executable so we can verify mode-bit preservation.
             #[cfg(unix)]
             {

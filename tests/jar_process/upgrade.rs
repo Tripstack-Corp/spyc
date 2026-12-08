@@ -12,7 +12,7 @@ use spyc_jar::client::Client;
 use spyc_jar::proto::{Msg, Role};
 
 use super::*;
-use crate::programs::write_program;
+use crate::fork_lock::write_program;
 
 // The upgrade step's red tests (`JAR_UPGRADE_BRIEF.md` → "1. Red tests first";
 // `JAR_PROTOCOL.md`, decision L): an upgrade must never cost the program it

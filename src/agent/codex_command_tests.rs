@@ -1,3 +1,5 @@
+use crate::fork_lock::Fork;
+
 use super::*;
 
 const SESSION: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
@@ -169,7 +171,7 @@ fn raw_quoting_and_expansions_survive_a_real_shell() {
     let output = std::process::Command::new("sh")
         .args(["-c", &format!("printf '%s\\n' {args}")])
         .env("HOME", "/test home")
-        .output()
+        .fork_output()
         .unwrap();
     assert!(output.status.success());
     assert_eq!(

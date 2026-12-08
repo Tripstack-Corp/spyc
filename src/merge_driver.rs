@@ -188,6 +188,7 @@ fn names_driver(attributes: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     #[test]
     fn parses_well_formed_version_lines() {
@@ -292,7 +293,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let ok = crate::git::test_support::git_command(tmp.path())
             .args(["init", "-q"])
-            .status()
+            .fork_status()
             .expect("git init")
             .success();
         assert!(ok, "git init failed");

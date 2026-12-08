@@ -220,6 +220,7 @@ pub fn looks_like_text(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     /// A pane a unit test spawns must not run the developer's interactive
     /// shell. Its rc is outside the test's control, and powerlevel10k's
@@ -338,7 +339,10 @@ mod tests {
     fn an_env_prefixed_pane_command_runs_with_its_variables() {
         let command = r#"SPYC_A=1 SPYC_B="two words" sh -c 'echo "$SPYC_A:$SPYC_B"'"#;
         let (sh, args) = pane_invocation_for(Some("/bin/sh"), command, true);
-        let out = std::process::Command::new(sh).args(&args).output().unwrap();
+        let out = std::process::Command::new(sh)
+            .args(&args)
+            .fork_output()
+            .unwrap();
         assert!(
             out.status.success(),
             "{}",

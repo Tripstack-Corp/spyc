@@ -158,7 +158,8 @@ fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let incoming = root.join(format!(".incoming.{}.{nanos:x}", std::process::id()));
-    let hash = (|| -> anyhow::Result<String> {
+    // Written while no test's thread forks (`crate::fork_lock`).
+    let hash = crate::fork_lock::writing(|| -> anyhow::Result<String> {
         let mut from =
             std::fs::File::open(source).with_context(|| format!("open {}", source.display()))?;
         let mut to = std::fs::OpenOptions::new()
@@ -170,7 +171,7 @@ fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
         let hash = copy_hashing(&mut from, &mut to)?;
         to.sync_all()?;
         Ok(hash)
-    })();
+    });
     let hash = match hash {
         Ok(h) => h,
         Err(e) => {
@@ -253,12 +254,13 @@ pub(super) fn build_info(binary: &Path) -> anyhow::Result<(String, String)> {
     let (mut said, theirs) = crate::child_io::output().context("a file for build-info")?;
     // A copy just written into the store can be busy a moment (#1891).
     let mut child = crate::child_io::retry_text_busy(|| {
-        std::process::Command::new(binary)
+        let mut command = std::process::Command::new(binary);
+        command
             .arg("build-info")
             .stdin(std::process::Stdio::null())
             .stdout(theirs.try_clone()?)
-            .stderr(std::process::Stdio::null())
-            .spawn()
+            .stderr(std::process::Stdio::null());
+        crate::fork_lock::forking(|| command.spawn())
     })
     .with_context(|| format!("run {}", binary.display()))?;
     drop(theirs);

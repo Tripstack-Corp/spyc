@@ -153,6 +153,7 @@ fn command_path<'a>(p: &'a Path, cwd: Option<&Path>) -> Cow<'a, Path> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
     use std::path::PathBuf;
 
     fn payload(paths: &[&str], cwd: Option<&str>) -> String {
@@ -476,7 +477,7 @@ mod tests {
             let out = std::process::Command::new("sh")
                 .arg("-c")
                 .arg(format!("printf %s {quoted}"))
-                .output()
+                .fork_output()
                 .expect("spawn sh");
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout),

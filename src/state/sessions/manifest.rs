@@ -559,6 +559,7 @@ struct ManifestV1 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
     use serde_json::json;
 
     fn agent_tab(
@@ -808,7 +809,7 @@ mod tests {
             "a live spyc saved without its start (#1697) is held, with no lock to say otherwise"
         );
         let mut gone = std::process::Command::new("true")
-            .spawn()
+            .fork_spawn()
             .expect("spawn true");
         m.pid = Some(gone.id());
         let _ = gone.wait();

@@ -24,9 +24,9 @@ mod test_jars;
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, forking};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, forking};
 
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);

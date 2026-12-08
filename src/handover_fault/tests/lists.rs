@@ -605,6 +605,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's verification, in a throwaway directory",
     ),
     (
+        "src/fork_lock.rs",
+        "copy_program",
+        "a test's program copied, in its own directory: test code only",
+    ),
+    (
+        "src/fork_lock.rs",
+        "write_program",
+        "a test's program written, in its own directory: test code only",
+    ),
+    (
         "src/fs/atomic.rs",
         "write_atomic_inner",
         "the write helper itself: a call to it counts as a write wherever it is",

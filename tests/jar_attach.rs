@@ -21,9 +21,9 @@ mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, forking};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, forking};
 
 const TOKEN: &[u8] = b"attach-test-token-0123456789";
 

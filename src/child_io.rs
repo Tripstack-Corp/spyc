@@ -60,6 +60,7 @@ pub fn retry_text_busy<T>(mut start: impl FnMut() -> io::Result<T>) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     /// A child reads its input to the end and writes its output where spyc
     /// reads it back, while another process holds both files open: neither
@@ -103,12 +104,12 @@ mod tests {
             .arg("600")
             .stdin(given.try_clone().unwrap())
             .stdout(theirs.try_clone().unwrap())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let status = std::process::Command::new("/bin/cat")
             .stdin(given)
             .stdout(theirs)
-            .status()
+            .fork_status()
             .unwrap();
         let mut holder = holder;
         let _ = holder.kill();

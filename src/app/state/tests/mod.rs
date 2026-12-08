@@ -1,6 +1,8 @@
 //! Unit tests for `AppState`, split out of `state` thematically.
 #![allow(clippy::wildcard_imports)]
 
+use crate::fork_lock::Fork;
+
 use super::*;
 use crate::app::effect::matchers::EffectSliceExt;
 use crate::app::{FlashKind, PromptKind};
@@ -932,7 +934,7 @@ fn refresh_listing_picks_up_edit_and_clears_after_commit() {
     let run_git = |args: &[&str]| {
         let status = crate::git::test_support::git_command(&root)
             .args(args)
-            .status()
+            .fork_status()
             .expect("spawn git");
         assert!(status.success(), "git {args:?} failed");
     };
@@ -994,7 +996,7 @@ fn throttled_worktree_edit_converges_on_next_poll() {
     let run_git = |args: &[&str]| {
         let status = crate::git::test_support::git_command(&root)
             .args(args)
-            .status()
+            .fork_status()
             .expect("spawn git");
         assert!(status.success(), "git {args:?} failed");
     };
@@ -1074,7 +1076,7 @@ fn git_worker_available_enqueues_request_instead_of_spawning() {
     let run_git = |args: &[&str]| {
         let status = crate::git::test_support::git_command(&root)
             .args(args)
-            .status()
+            .fork_status()
             .expect("spawn git");
         assert!(status.success(), "git {args:?} failed");
     };
@@ -1158,7 +1160,7 @@ fn forced_rewalk_keeps_stale_markers_and_star_instead_of_blanking() {
     let run_git = |args: &[&str]| {
         let status = crate::git::test_support::git_command(&root)
             .args(args)
-            .status()
+            .fork_status()
             .expect("spawn git");
         assert!(status.success(), "git {args:?} failed");
     };
@@ -1287,7 +1289,7 @@ fn compute_git_info_fast_memoizes_branch_by_head_mtime() {
     let run_git = |args: &[&str]| {
         let status = crate::git::test_support::git_command(&root)
             .args(args)
-            .status()
+            .fork_status()
             .expect("spawn git");
         assert!(status.success(), "git {args:?} failed");
     };

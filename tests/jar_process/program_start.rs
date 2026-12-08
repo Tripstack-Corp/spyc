@@ -2,7 +2,7 @@
 //! of its starter would, and the jar holding no directory of its starter's.
 
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 use nix::sys::signal::Signal;
 
 /// The directory process `pid` works in, as the system says.
