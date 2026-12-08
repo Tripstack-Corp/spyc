@@ -10,6 +10,7 @@
 //! - [`handover`] and [`upgrade`]: the jar replacing its own binary across
 //!   `exec` (R33), and the blob that carries it; [`store`]: the one file an
 //!   upgrade runs; `validation`: what the new binary's check answers;
+//!   `holder`: the child that keeps the sockets across the `exec`;
 //!   `resume`: the new image taking over; `held`: a new image that
 //!   couldn't resume, holding the program it was handed.
 //! - [`lock`]: the lock a jar holds beside its socket for its life, which
@@ -40,6 +41,7 @@ pub mod cli;
 pub mod client;
 pub mod handover;
 mod held;
+mod holder;
 pub mod jar;
 pub mod limits;
 pub mod lock;
