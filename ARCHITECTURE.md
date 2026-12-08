@@ -888,7 +888,11 @@ that it no longer runs there, makes its record and its jar tokens this
 table's before restoring it as it was. The take is one step only one spyc
 wins (`sessions::claim`): a `link(2)` to a name the record's generation
 gives, exclusive on a local filesystem and on NFS, so two spycs at the
-question, or one asked before another took the session, can't both take it. A container with no machine id reads
+question, or one asked before another took the session, can't both take it.
+A taker that stops before it writes the record leaves its claim: one whose
+spyc this table judges gone is passed over to the next slot of the same
+generation, by the same `link`, and one another table made is refused with
+the way out, a copy. A container with no machine id reads
 its own earlier boot as another table, and that choice is how it gets its
 session back. A jar token records the table of the spyc that wrote it
 (`jar-token-owners/`), and one another table keeps is never replaced or

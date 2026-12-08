@@ -8,12 +8,20 @@
 //! `link(2)` is exclusive on a local filesystem, which containers sharing a
 //! bind-mounted home share, and on NFS, where it is the long-standing lock
 //! file method; there a lost reply can report `EEXIST` for a link that was
-//! made, which the linked file's link count tells.
+//! made, which the linked file's link count tells ([`linked`]).
 //!
 //! A claim is on one generation of a record: its id, when it was saved, and
 //! the spyc that saved it. The taker saves the record again at once, as its
 //! own, so the next take is a claim on the next generation, and a question
 //! still holding an earlier one finds that one claimed.
+//!
+//! A taker that stops between its claim and that save leaves the claim. When
+//! this process table says its spyc is gone, by its pid and exact start as a
+//! record's own is judged, the claim is stale, and the next take claims the
+//! slot after it (`<generation>.1`, `.2`, …), by the same `link`, so of
+//! two takers of a stale claim one wins. Slots are only ever added, so no
+//! take removes a claim another made. A claim whose spyc this table can't
+//! judge, another table's, is never stale.
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +29,8 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use super::Manifest;
-use crate::proc_group::table::Table;
+use super::manifest::ProcessExact;
+use crate::proc_group::table::{Table, Whereabouts};
 
 /// The spyc a claim names, as its claim says.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -30,6 +39,8 @@ pub struct Claimant {
     pub pid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_started: Option<u64>,
+    #[serde(flatten)]
+    pub exact: ProcessExact,
     #[serde(flatten)]
     pub table: Table,
 }
@@ -40,17 +51,34 @@ impl Claimant {
         Self {
             pid: Some(std::process::id()),
             process_started: crate::proc_group::own_start_secs(),
+            exact: crate::proc_group::own_exact().into(),
             table: crate::proc_group::table::here(),
+        }
+    }
+
+    /// Whether this process table says the spyc is gone: one of an earlier
+    /// boot, or one here whose pid and start name no live process. Another
+    /// table's, or one that names no pid, is never gone as far as this
+    /// spyc can tell.
+    fn gone(&self) -> bool {
+        match crate::proc_group::table::judge(&self.table, &crate::proc_group::table::here()) {
+            Whereabouts::EarlierBoot => true,
+            Whereabouts::Elsewhere => false,
+            Whereabouts::Here => self.pid.is_some_and(|pid| {
+                matches!(
+                    super::manifest::judged(pid, self.process_started, self.exact.into()),
+                    crate::proc_group::Saved::Gone
+                )
+            }),
         }
     }
 
     /// How a person is told which spyc it is.
     pub fn named(&self) -> String {
-        let host = self
-            .table
-            .host
-            .as_deref()
-            .unwrap_or("a machine it didn't name");
+        let host = self.table.host.as_deref().map_or_else(
+            || "a machine it didn't name".to_owned(),
+            crate::proc_group::table::shown_host,
+        );
         match self.pid {
             Some(pid) => format!("the spyc in pid {pid} on {host}"),
             None => format!("a spyc on {host}"),
@@ -87,61 +115,131 @@ fn claims_dir() -> anyhow::Result<PathBuf> {
         .join("claims"))
 }
 
-/// Claim `record`, as this spyc read it: `Ok(None)` when this spyc won it,
-/// `Ok(Some(who))` when another claimed it first.
-pub fn claim_session(record: &Manifest) -> anyhow::Result<Option<Claimant>> {
+/// How far past a record's first claim a take looks for a free slot: as
+/// many takers as stopped mid-take on one generation of one record.
+const SLOTS: u32 = 64;
+
+/// A claim this spyc won: [`Claim::give_up`] lets it go.
+#[derive(Debug)]
+pub struct Claim {
+    path: PathBuf,
+}
+
+impl Claim {
+    /// Give up this claim, when the take it was for failed before it saved
+    /// the record: the session may be taken again.
+    pub fn give_up(self) {
+        give_up_in(&self.path);
+    }
+}
+
+/// Why a claim was refused: another spyc's claim, and whether this table
+/// can judge that spyc.
+#[derive(Debug)]
+pub struct Refused {
+    pub who: Claimant,
+    path: PathBuf,
+}
+
+impl Refused {
+    /// What a person is told: who took the session and, when this table
+    /// can't see that spyc, the way out.
+    pub fn why(&self) -> String {
+        let who = self.who.named();
+        let here = crate::proc_group::table::here();
+        if crate::proc_group::table::judge(&self.who.table, &here) == Whereabouts::Here {
+            return format!("{who} took it");
+        }
+        format!(
+            "{who} took it, and spyc can't see from here whether it still runs. \
+             `c` at the question restores a copy; once that spyc has stopped, \
+             remove {} and take it over again",
+            self.path.display()
+        )
+    }
+}
+
+/// Claim `record`, as this spyc read it: the claim when this spyc won it,
+/// or why it was refused.
+pub fn claim_session(record: &Manifest) -> anyhow::Result<Result<Claim, Refused>> {
     claim_in(&claims_dir()?, record, &Claimant::this_spyc())
 }
 
 /// [`claim_session`] in `dir`, for `me`.
-fn claim_in(dir: &Path, record: &Manifest, me: &Claimant) -> anyhow::Result<Option<Claimant>> {
+fn claim_in(
+    dir: &Path,
+    record: &Manifest,
+    me: &Claimant,
+) -> anyhow::Result<Result<Claim, Refused>> {
     crate::state::private::make_dir(dir).with_context(|| format!("create {}", dir.display()))?;
-    let path = dir.join(generation(record));
+    let generation = generation(record);
     // Hidden, and this attempt's own: a random name, since pids repeat
     // across the machines that share the directory.
-    let mine = dir.join(format!(".{}.{}", generation(record), uuid::Uuid::now_v7()));
+    let mine = dir.join(format!(".{generation}.{}", uuid::Uuid::now_v7()));
     crate::state::private::write(&mine, &serde_json::to_vec(me)?)
         .with_context(|| format!("write {}", mine.display()))?;
-    let won = match crate::state::private::link_new(&mine, &path) {
-        Ok((Ok(()), _)) => true,
-        Ok((Err(e), links)) if e.kind() == std::io::ErrorKind::AlreadyExists => links == Some(2),
-        Ok((Err(e), _)) | Err(e) => {
-            let _ = crate::state::private::remove(&mine);
-            return Err(e).with_context(|| format!("claim {}", path.display()));
-        }
-    };
+    let taken = take_a_slot(dir, &generation, &mine);
     let _ = crate::state::private::remove(&mine);
-    if won {
-        return Ok(None);
-    }
-    let who = crate::state::private::read_linked(&path)
-        .ok()
-        .and_then(|text| serde_json::from_slice(&text).ok())
-        .unwrap_or_default();
-    Ok(Some(who))
+    taken
 }
 
-/// Give up this spyc's claim on `record`, when the take it was for failed
-/// before it saved the record: it may be tried again.
-pub fn release_session_claim(record: &Manifest) {
-    if let Ok(dir) = claims_dir() {
-        release_in(&dir, record);
+/// The first slot of `generation` in `dir` that `mine` links to, past
+/// those whose claimant is gone; or the claim, not gone, that holds one.
+fn take_a_slot(
+    dir: &Path,
+    generation: &str,
+    mine: &Path,
+) -> anyhow::Result<Result<Claim, Refused>> {
+    for slot in 0..SLOTS {
+        let path = match slot {
+            0 => dir.join(generation),
+            n => dir.join(format!("{generation}.{n}")),
+        };
+        let (answer, links) = crate::state::private::link_new(mine, &path)
+            .with_context(|| format!("claim {}", path.display()))?;
+        let won = linked(answer, || links).with_context(|| format!("claim {}", path.display()))?;
+        if won {
+            return Ok(Ok(Claim { path }));
+        }
+        let who: Claimant = crate::state::private::read_linked(&path)
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default();
+        if !who.gone() {
+            return Ok(Err(Refused { who, path }));
+        }
+    }
+    anyhow::bail!("{SLOTS} takers of it stopped before they finished")
+}
+
+/// Whether a `link(2)` that answered `result` made the link: `EEXIST`
+/// made it all the same when the linked file has two names (`links`), as
+/// an NFS reply lost and the request sent again answers.
+fn linked(
+    result: std::io::Result<()>,
+    links: impl FnOnce() -> Option<u64>,
+) -> std::io::Result<bool> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(links() == Some(2)),
+        Err(e) => Err(e),
     }
 }
 
-/// [`release_session_claim`] in `dir`.
-fn release_in(dir: &Path, record: &Manifest) {
-    let _ = crate::state::private::remove(&dir.join(generation(record)));
+/// [`Claim::give_up`] of the claim at `path`.
+fn give_up_in(path: &Path) {
+    let _ = crate::state::private::remove(path);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Claimant, claim_in, release_in};
+    use super::{Claimant, claim_in, linked};
 
     fn record() -> super::Manifest {
         super::Manifest::one_project(7, 1, "CLAIMED", std::path::Path::new("/"), Vec::new())
     }
 
+    /// A spyc of another table, whose claims this one can't judge.
     fn spyc(pid: u32) -> Claimant {
         Claimant {
             pid: Some(pid),
@@ -149,17 +247,27 @@ mod tests {
         }
     }
 
+    /// A spyc of this table that has stopped.
+    fn gone() -> Claimant {
+        Claimant {
+            pid: Some(super::super::elsewhere::ended_pid()),
+            ..Claimant::this_spyc()
+        }
+    }
+
     /// Of two claims on one generation, the first wins and the second is
-    /// told who has it; after a release it can be claimed again.
+    /// told who has it; after the first gives up, it can be claimed again.
     #[test]
     fn one_claim_wins_a_generation() {
         let tmp = tempfile::tempdir().unwrap();
         let record = record();
-        assert!(claim_in(tmp.path(), &record, &spyc(11)).unwrap().is_none());
-        let who = claim_in(tmp.path(), &record, &spyc(22)).unwrap();
-        assert_eq!(who.and_then(|c| c.pid), Some(11));
-        release_in(tmp.path(), &record);
-        assert!(claim_in(tmp.path(), &record, &spyc(22)).unwrap().is_none());
+        let first = claim_in(tmp.path(), &record, &spyc(11)).unwrap().unwrap();
+        let who = claim_in(tmp.path(), &record, &spyc(22))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(who.who.pid, Some(11));
+        first.give_up();
+        assert!(claim_in(tmp.path(), &record, &spyc(22)).unwrap().is_ok());
     }
 
     /// A record saved again is a new generation, with a claim of its own.
@@ -167,8 +275,48 @@ mod tests {
     fn a_record_saved_again_is_claimed_afresh() {
         let tmp = tempfile::tempdir().unwrap();
         let mut record = record();
-        assert!(claim_in(tmp.path(), &record, &spyc(11)).unwrap().is_none());
+        assert!(claim_in(tmp.path(), &record, &spyc(11)).unwrap().is_ok());
         record.pid = Some(11);
-        assert!(claim_in(tmp.path(), &record, &spyc(22)).unwrap().is_none());
+        assert!(claim_in(tmp.path(), &record, &spyc(22)).unwrap().is_ok());
+    }
+
+    /// A claim whose spyc this table says is gone is passed over, and of the
+    /// two that claim after it one wins, the other told it lost to it.
+    #[test]
+    fn of_two_claims_past_a_gone_spyc_one_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let record = record();
+        claim_in(tmp.path(), &record, &gone()).unwrap().unwrap();
+        let first = Claimant::this_spyc();
+        assert!(claim_in(tmp.path(), &record, &first).unwrap().is_ok());
+        let lost = claim_in(tmp.path(), &record, &spyc(22))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(lost.who.pid, first.pid, "lost to another than the winner");
+    }
+
+    /// A claim of another table's spyc is never passed over, and the refusal
+    /// says how to get the session all the same.
+    #[test]
+    fn a_claim_another_table_made_is_refused_with_the_way_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let record = record();
+        claim_in(tmp.path(), &record, &spyc(11)).unwrap().unwrap();
+        let refused = claim_in(tmp.path(), &record, &Claimant::this_spyc())
+            .unwrap()
+            .unwrap_err();
+        assert!(refused.why().contains("`c`"), "{}", refused.why());
+    }
+
+    /// A link the filesystem made though it answered `EEXIST` (an NFS reply
+    /// lost and the request sent again) is a win, which the linked file's
+    /// second name tells; one it didn't make, with one name, isn't.
+    #[test]
+    fn a_link_made_though_it_answered_that_it_exists_is_a_win() {
+        let exists = || Err(std::io::ErrorKind::AlreadyExists.into());
+        assert!(linked(exists(), || Some(2)).unwrap());
+        assert!(!linked(exists(), || Some(1)).unwrap());
+        assert!(linked(Ok(()), || None).unwrap());
+        assert!(linked(Err(std::io::ErrorKind::PermissionDenied.into()), || Some(2)).is_err());
     }
 }

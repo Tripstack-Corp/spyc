@@ -681,7 +681,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/sessions/claim.rs",
-        "release_in",
+        "take_a_slot",
+        "a take-over's claim on a saved session, at a person's answer: no handover takes one",
+    ),
+    (
+        "src/state/sessions/claim.rs",
+        "give_up_in",
         "a failed take-over giving up its claim: no handover takes one",
     ),
     (
