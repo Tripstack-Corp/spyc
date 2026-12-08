@@ -175,6 +175,18 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
     }
 }
 
+/// A copy an upgrade made and was busy with, kept for the next request
+/// naming the same file (the owner's ruling on refuter round 2's R2): run
+/// again when it is still a copy of that file (`store::still_a_copy_of`),
+/// so a new file's first run, which macOS checks, is paid once.
+struct Kept {
+    named: String,
+    copy: PathBuf,
+}
+
+/// This jar's kept copy: one upgrade runs at a time, so one at most.
+static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+
 /// The one upgrade a jar runs at a time, held from its request to its end.
 /// Dropped, however the upgrade ends (a refusal, a thread the OS refused),
 /// it unparks the jar and lets the next request run.
@@ -205,6 +217,13 @@ impl Drop for Claim {
 /// the claim go and tell `reply` why, then remove the copy it made.
 fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answered: &AtomicBool) {
     crate::threads::panic_if_asked("jar-upgrade");
+    let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner).take();
+    // A kept copy of another file goes; one of this file may run again.
+    let (reusable, mut gone) = match kept {
+        Some(k) if k.named == binary => (Some(k.copy), Vec::new()),
+        Some(k) => (None, vec![k.copy]),
+        None => (None, Vec::new()),
+    };
     let mut copied = None;
     // The blob always has a program (decision M): nothing is copied or run
     // for an upgrade asked before it has started.
@@ -217,7 +236,7 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
         // The copy and the first start share one deadline, paid while the
         // program is still served.
         let started_by = Instant::now() + FIRST_START;
-        match one_file_by(shared, binary, started_by) {
+        match one_file_by(shared, binary, reusable.clone(), started_by) {
             Ok(image) => {
                 let failed = run(shared, &image.path, started_by);
                 copied = image.copied.then_some(image.path);
@@ -236,11 +255,27 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
     );
     answered.store(true, Ordering::SeqCst);
     // Review finding A3: a copy made for an upgrade that didn't happen goes;
-    // a store entry stays. Removed after the answer and the claim, which a
-    // file system that hangs can then hold neither of (#1721). Such a
-    // removal holds this thread alone, and the next request's copy, on the
-    // same file system, lingers and keeps every later one busy.
+    // a store entry stays. A busy upgrade's copy is kept for the next
+    // request instead. Removed after the answer and the claim, which a file
+    // system that hangs can then hold neither of (#1721). Such a removal
+    // holds this thread alone, and the next request's copy, on the same
+    // file system, lingers and keeps every later one busy.
+    if let Some(r) = reusable
+        && copied.as_ref() != Some(&r)
+    {
+        gone.push(r);
+    }
     if let Some(path) = copied {
+        if why == reason::UPGRADE_BUSY {
+            *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept {
+                named: binary.to_string(),
+                copy: path,
+            });
+        } else {
+            gone.push(path);
+        }
+    }
+    for path in gone {
         // A debug build's removal may be held here, as a hung file system
         // would hold it.
         crate::pause::at("copy-removing");
@@ -269,6 +304,7 @@ pub(crate) fn copies_dir(shared: &Shared) -> PathBuf {
 fn one_file_by(
     shared: &Shared,
     binary: &str,
+    kept: Option<PathBuf>,
     until: Instant,
 ) -> Result<crate::store::OneFile, (u16, anyhow::Error)> {
     let busy = |e: anyhow::Error| (reason::UPGRADE_BUSY, e);
@@ -280,7 +316,7 @@ fn one_file_by(
             // A debug build's copy may be held here, as a hung file system
             // would hold it.
             crate::pause::at("upgrade-copying");
-            one_file(&named, &into)
+            one_file(&named, &into, kept.as_deref())
         },
         |late| {
             if let Ok(image) = late
@@ -301,7 +337,11 @@ fn one_file_by(
 
 /// The one file an upgrade to `binary` runs (decision L, part 1), copied
 /// into `copies` for a jar with no store.
-fn one_file(binary: &str, copies: &Path) -> Result<crate::store::OneFile, (u16, anyhow::Error)> {
+fn one_file(
+    binary: &str,
+    copies: &Path,
+    kept: Option<&Path>,
+) -> Result<crate::store::OneFile, (u16, anyhow::Error)> {
     let named = Path::new(binary);
     if !named.is_absolute() {
         return Err((reason::INVALID, anyhow!("{binary} isn't an absolute path")));
@@ -309,7 +349,7 @@ fn one_file(binary: &str, copies: &Path) -> Result<crate::store::OneFile, (u16, 
     let store = crate::store::store_of(&own_image());
     // SPYC-TRAP(jar-upgrade-one-file): every step after this runs the file it
     // returns; looking `named` up again would run whatever is there by then.
-    crate::store::one_file(named, store.as_deref(), copies).map_err(|e| {
+    crate::store::one_file(named, store.as_deref(), copies, kept).map_err(|e| {
         let machines = e
             .chain()
             .find_map(|c| c.downcast_ref::<std::io::Error>())
