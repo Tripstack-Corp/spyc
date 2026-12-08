@@ -156,6 +156,54 @@ fn a_lookup_that_wont_take_its_answers_is_closed_at_its_deadline() {
     );
 }
 
+/// The refuter on #1789, round 4: a lookup's 5 s bound its answer however
+/// slowly it is taken. A description too big for the socket, read 32 KiB a
+/// second, is cut at the lookup's deadline: the jar has shut it by the time
+/// it closes, unasked, a lookup it welcomed later. A jar that gives each of
+/// the answer's writes what is left of the 5 s anew writes it for half a
+/// minute.
+#[test]
+fn a_lookup_that_takes_its_answer_slowly_is_closed_at_its_deadline() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let value = "x".repeat(64 << 10);
+    for i in 0..15 {
+        owner
+            .send(&Msg::SetInfo {
+                key: format!("key-{i}"),
+                value: value.clone(),
+            })
+            .expect("set a pair");
+    }
+    owner.send(&Msg::Ping { n: 1 }).expect("ping");
+    recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 1 }));
+    let slow = raw_lookup(&jar.socket);
+    (&slow)
+        .write_all(&proto::encode(&Msg::Describe))
+        .expect("the question");
+    let control = raw_lookup(&jar.socket);
+    let shut = std::thread::scope(|s| {
+        s.spawn(|| {
+            let mut chunk = vec![0u8; 32 << 10];
+            while matches!((&slow).read(&mut chunk), Ok(n) if n > 0) {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let closed = (&control).read(&mut [0u8; 1]);
+        assert!(
+            matches!(closed, Ok(0)),
+            "premise: the jar closes the later lookup unasked: {closed:?}"
+        );
+        let shut = shut_by_the_jar(&slow);
+        let _ = slow.shutdown(std::net::Shutdown::Both);
+        shut
+    });
+    assert!(
+        shut,
+        "a lookup taking its answer slowly outlived one the jar welcomed after it"
+    );
+}
+
 /// A lookup's question is whole within 5 s of its welcome: one begun inside
 /// them and trickled past them is not answered. Begun 3 s on, a byte every
 /// 600 ms, it is whole about 6 s on, where a frame's own 5 s from its start
