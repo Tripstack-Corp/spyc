@@ -31,6 +31,9 @@ pub struct PaneWidget<'a, S: TerminalScreen> {
 
 impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        // `set_string` panics on a row outside the buffer, and a frame squeezed
+        // to nothing can lay the pane out there (#1874).
+        let area = area.intersection(buf.area);
         let (screen_rows, screen_cols) = self.screen.size();
         let draw_rows = area.height.min(screen_rows);
         let draw_cols = area.width.min(screen_cols);
@@ -220,7 +223,6 @@ mod attribute_tests {
     /// A pane handed a rect past the buffer's edge draws only the rows that
     /// fit (#1874): a frame squeezed to 0 rows laid the pane out below it.
     #[test]
-    #[ignore = "red: #1874 the pane writes past the buffer's edge"]
     fn a_pane_past_the_buffer_edge_draws_only_what_fits() {
         let mut parser = <PaneEngine as EngineT>::new(5, 10, 0);
         parser.process(b"one\r\ntwo\r\nthree");

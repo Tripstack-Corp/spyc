@@ -473,7 +473,10 @@ pub struct ViewState {
     /// a press the child DID receive must get its release even if the pointer left
     /// the pane first. Children track button state — claude fires its click on the
     /// release — so both an unpaired and a missing release misbehave.
-    pub(super) mouse_press_forwarded: bool,
+    ///
+    /// Holds the id of the tab that took the press: its release goes to that
+    /// tab alone, and is dropped if the tab has gone or is no longer shown.
+    pub(super) mouse_press_forwarded: Option<String>,
     /// A left press landed on a pager and a spyc-side text selection owns the
     /// drag until the button comes up.
     ///
@@ -647,7 +650,7 @@ impl ViewState {
             // turns it on at the first loop bottom if config asks for it.
             tab_state: None,
             scroll_last: None,
-            mouse_press_forwarded: false,
+            mouse_press_forwarded: None,
             mouse_selection: None,
             project_drag: None,
             list_selection: None,

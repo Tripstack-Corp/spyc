@@ -28,6 +28,15 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   scroll the doc. Files past 5 MB fall back to `$PAGER` as a top
   overlay (streaming from disk wins for multi-GB logs)
 - **u / -** climb to the parent directory (cursor returns to the dir you came from)
+- **A window too small to lay out**, under 3 rows or 10 columns, shows one
+  line, `spyc: window too small`, and nothing else until it grows again.
+  Keys, pastes, clicks, the wheel and drags do nothing there but detach
+  (`^d` or `Space d`, `^a Space d` from the pane, or a key you bound to
+  detach), a chord begun there ends when the window grows back, and a drag
+  the squeeze cut short copies nothing. A key bound to a Lua script starts
+  nothing there; a script already running carries on. The panes keep the
+  size they had and their programs keep running, and the frame comes back
+  whole.
 - **The cursor stays on its file** when the listing changes under it: a file
   an agent writes above it, one deleted, a new `:sort`. Once its own file has
   gone, it stays on its row.
