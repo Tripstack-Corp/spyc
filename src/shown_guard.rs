@@ -17,12 +17,31 @@
 //!   as one ([`PATH_READS`], [`PATH_WORDS`]) or a `let` bound from one,
 //!   and nothing imports a cleaner by name, so every call reads `clean::`.
 //!
-//! What it can't see: a path shown with no cleaner at all, a
-//! `format!("{}", p.display())`, since a path isn't among [`SOURCES`] (the
-//! sites under `src/app` and `src/pane` that show one so number in the
-//! hundreds); a name handed to a helper under a parameter of another name,
-//! read through a field [`SOURCES`] doesn't list, or bound by a pattern
-//! rather than a plain `let`.
+//! It matches words, so a shape it doesn't know passes. What it can't see,
+//! as #1868's round-3 refuter got past it:
+//!
+//! - the cleaner reached another way: `use spyc_jar::clean as c`, or a
+//!   cleaner taken as a value (`let cut = clean::shown_name;`);
+//! - a path read it doesn't list, bound by a `let`: `home.to_str()`,
+//!   `String::from_utf8_lossy(…)`, `p.as_os_str()`;
+//! - a field naming a path in a word [`PATH_WORDS`] doesn't split out:
+//!   `dirs`, `workdir`, `anchor`, `workDir`;
+//! - a name or path handed to a wrapper function under a parameter of
+//!   another name, or bound by a pattern (`let (s, _) = …`) rather than a
+//!   plain `let`; a name read through a field [`SOURCES`] doesn't list;
+//! - a path shown with no cleaner at all, a `format!("{}", p.display())`:
+//!   a path isn't among [`SOURCES`], and some 237 sites under `src/app` and
+//!   `src/pane` show one so.
+//!
+//! What it flags wrongly: an identifier with a [`PATH_WORDS`] part that
+//! names no path (`dir_count`, `socket_error`, `path_label`,
+//! `cwd_changed`), and a `use` of anything in `clean`, a constant
+//! (`use spyc_jar::clean::NAME_AT_MOST`) or the module itself
+//! (`use spyc_jar::clean::{self}`).
+//!
+//! A wrapper type for text spyc didn't write, which only a cleaner turns into
+//! text to show, is the replacement for this word-matching: B4, staged as an
+//! issue of its own.
 
 use std::path::{Path, PathBuf};
 
