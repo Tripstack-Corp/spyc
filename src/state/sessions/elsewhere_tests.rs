@@ -310,6 +310,7 @@ pub fn dead_taker() -> super::claim::Claimant {
         pid: Some(ended_pid()),
         process_started: crate::proc_group::own_start_secs(),
         table: crate::proc_group::table::here(),
+        ..super::claim::Claimant::default()
     }
 }
 

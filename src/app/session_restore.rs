@@ -174,31 +174,34 @@ impl App {
         } else {
             seen.name.clone()
         };
-        let refused = match claim::claim_session(&seen) {
-            Ok(None) => None,
-            Ok(Some(who)) => Some(format!("{} took it", who.named())),
-            Err(e) => Some(format!("{e:#}")),
+        let taken = match claim::claim_session(&seen) {
+            Ok(Ok(taken)) => taken,
+            Ok(Err(refused)) => {
+                self.state
+                    .flash_error(format!("{name} wasn't taken over: {}", refused.why()));
+                return Vec::new();
+            }
+            Err(e) => {
+                self.state
+                    .flash_error(format!("{name} wasn't taken over: {e:#}"));
+                return Vec::new();
+            }
         };
-        if let Some(why) = refused {
-            self.state
-                .flash_error(format!("{name} wasn't taken over: {why}"));
-            return Vec::new();
-        }
         let now = crate::state::sessions::load_manifests()
             .into_iter()
             .find(|m| m.id == seen.id);
         if now.as_ref().map(claim::generation) != Some(claim::generation(&seen)) {
-            claim::release_session_claim(&seen);
+            taken.give_up();
             self.state.flash_error(format!(
                 "{name} wasn't taken over: it was saved again since you were asked. \
                  `spyc -r` asks again"
             ));
             return Vec::new();
         }
-        match self.make_taken_session_ours(seen.clone()) {
+        match self.make_taken_session_ours(seen) {
             Ok(manifest) => self.restore_session(&manifest),
             Err(e) => {
-                claim::release_session_claim(&seen);
+                taken.give_up();
                 self.state
                     .flash_error(format!("{name} wasn't taken over: {e:#}"));
                 Vec::new()

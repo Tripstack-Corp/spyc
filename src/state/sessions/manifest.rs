@@ -247,7 +247,7 @@ pub fn another_spyc_runs(
 /// (#1708): one that couldn't read its seconds (#1697) is held, never taken
 /// for gone while a process of this user's has its pid, unless its exact
 /// start says otherwise.
-fn judged(
+pub(super) fn judged(
     pid: u32,
     started: Option<u64>,
     exact: crate::proc_group::Exact,

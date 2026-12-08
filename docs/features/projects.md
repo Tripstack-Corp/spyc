@@ -241,7 +241,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     A container restarted without a machine id reads its earlier run as
     another machine's, so this is how it gets its session back. Only one
     spyc can take a session: another that tries, or that was asked before
-    the session was taken, is refused and told which spyc took it.
+    the session was taken, is refused and told which spyc took it. If that
+    spyc stopped before it finished, a later `t` takes the session; if it
+    ran on another machine, spyc can't tell, and says to make a copy with
+    `c`, or to remove its claim once it has stopped.
   - `c` restores a copy, when it may still run there: its agents start
     fresh, and the other machine's saved session and jar tokens stay as
     they were.
