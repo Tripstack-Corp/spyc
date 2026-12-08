@@ -580,10 +580,9 @@ pub(super) fn offering(app: &App) -> bool {
 }
 
 /// No usable jar, with jars on: the tab doesn't start, says to check spyc's
-/// installation, and spyc offers to run tabs without jars. Taken, a tab
-/// opened after runs its program once, outside any jar. The tab whose jar's
-/// start ran names nothing that start may have started (option 1, #1792),
-/// so it refuses and starts nothing.
+/// installation, and spyc offers to run tabs without jars. Taken, the tab's
+/// program runs once, outside any jar, and so does a tab opened after: its
+/// jar's spawn failed, so nothing ran in its place (#1792, the owner's (B)).
 #[test]
 fn with_no_usable_jar_a_tab_opened_once_the_user_says_so_runs_without_one() {
     let dir = short_dir();
@@ -602,16 +601,24 @@ fn with_no_usable_jar_a_tab_opened_once_the_user_says_so_runs_without_one() {
         assert!(matches!(fx.as_slice(), [Effect::RunTabsWithoutJars]));
         app.run_tabs_without_jars();
         assert!(!offering(&app));
-        shows(&mut app, "restart: nothing was started");
-        assert!(!ran.exists(), "a start nothing named ran the program");
-
-        assert!(app.open_pane_tab_in(&noting_pid(&ran), dir.path()));
-        assert!(!tabs(&mut app).active().starting(), "a later tab, unasked");
+        eventually("the tab to run its program or refuse", || {
+            app.drain_pane_output();
+            ran.exists() || screen(&mut app).contains("nothing was started")
+        });
+        assert!(
+            ran.exists(),
+            "the tab refused to start: {}",
+            screen(&mut app)
+        );
+        assert!(!tabs(&mut app).active().starting(), "started without a jar");
         assert!(tabs(&mut app).active().jar_socket().is_none(), "no jar");
-        assert!(!offering(&app));
         type_into(&mut app, b"typed\r");
         shows(&mut app, "typed");
         assert_started_once(&mut app, dir.path(), &ran);
+
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        assert!(!tabs(&mut app).active().starting(), "a later tab, unasked");
+        assert!(!offering(&app));
         end(&mut app);
     });
 }
