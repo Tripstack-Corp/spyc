@@ -9,12 +9,16 @@ use std::path::Path;
 
 use syn::visit::Visit;
 
-/// The writes of a tab's program found, by file and function.
+/// The writes of a tab's program found, by file and function, and each
+/// place that says a start ran nothing, with whether it is a spawn's `Err`
+/// arm.
 struct Writes {
     file: String,
     func: Vec<String>,
     impl_of: Vec<String>,
+    in_err_arm: usize,
     found: BTreeSet<(String, String)>,
+    ran_nothing: Vec<(String, String, bool)>,
 }
 
 impl Writes {
@@ -77,6 +81,22 @@ impl<'ast> Visit<'ast> for Writes {
         self.func.pop();
     }
 
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        let err = matches!(&arm.pat, syn::Pat::TupleStruct(t) if t.path.is_ident("Err"));
+        self.in_err_arm += usize::from(err);
+        syn::visit::visit_arm(self, arm);
+        self.in_err_arm -= usize::from(err);
+    }
+
+    fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+        if m.method == "nothing_ran" {
+            let func = self.func.last().cloned().unwrap_or_default();
+            self.ran_nothing
+                .push((self.file.clone(), func, self.in_err_arm > 0));
+        }
+        syn::visit::visit_expr_method_call(self, m);
+    }
+
     fn visit_expr_assign(&mut self, a: &'ast syn::ExprAssign) {
         if let syn::Expr::Field(f) = &*a.left
             && (named(&f.member, "program") || named(&f.member, "jar_facts"))
@@ -122,6 +142,7 @@ impl<'ast> Visit<'ast> for Writes {
 fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = BTreeSet::new();
+    let mut ran_nothing = Vec::new();
     let mut files = 0;
     let mut dirs = vec![root.clone()];
     while let Some(dir) = dirs.pop() {
@@ -152,10 +173,13 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
                 file: path.strip_prefix(&root).unwrap().display().to_string(),
                 func: Vec::new(),
                 impl_of: Vec::new(),
+                in_err_arm: 0,
                 found: BTreeSet::new(),
+                ran_nothing: Vec::new(),
             };
             writes.visit_file(&file);
             found.extend(writes.found);
+            ran_nothing.extend(writes.ran_nothing);
         }
     }
     assert!(files > 100, "premise: the sources were read ({files})");
@@ -172,5 +196,15 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     assert_eq!(
         found, expected,
         "what writes a tab's program, by file and function: only a welcome or a spawn's pid"
+    );
+    // "Nothing ran" (the owner's (B)): written once, at the spawn's own error.
+    assert_eq!(
+        ran_nothing,
+        vec![(
+            "pane/earlier.rs".to_string(),
+            "start_program".to_string(),
+            true
+        )],
+        "what says a start ran nothing: only start_program's spawn, at its Err arm"
     );
 }

@@ -177,22 +177,45 @@ pub enum Started {
 
 /// What a tab knows of the program a start in its place may have started:
 /// once [`start_program`] has run, it names none, and only the start's
-/// welcome or its spawn's pid names one (#1792, owner's option 1). The tab
-/// and the start share it, so a save taken meanwhile says it too.
+/// welcome or its spawn's pid names one (#1792, owner's option 1); a spawn
+/// the OS refused ran nothing (the owner's (B)). The tab and the start share
+/// it, so a save taken meanwhile says it too.
 #[derive(Clone, Debug, Default)]
-pub struct Forget(std::sync::Arc<(std::sync::atomic::AtomicBool, std::sync::OnceLock<PathBuf>)>);
+pub struct Forget(std::sync::Arc<(std::sync::atomic::AtomicU8, std::sync::OnceLock<PathBuf>)>);
+
+/// A [`Forget`] once the tab has forgotten its program.
+const FORGOT: u8 = 1;
+/// A [`Forget`] once its start's spawn failed: no process was made.
+const NOTHING_RAN: u8 = 2;
 
 impl Forget {
     /// The tab forgets the program it had: it reads [`Earlier::Unknown`]
     /// until a program is named.
     pub fn forget(&self) {
-        self.0.0.store(true, std::sync::atomic::Ordering::Release);
+        self.0.0.store(FORGOT, std::sync::atomic::Ordering::Release);
     }
 
-    /// Whether a start in the tab's place has run.
+    /// The start's spawn failed, and the OS made no process (a failed spawn
+    /// reaps the child it forked before it returns): nothing ran in the
+    /// tab's place. Written only at the spawn's `Err` arm in
+    /// [`start_program`] (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
+    fn nothing_ran(&self) {
+        self.0
+            .0
+            .store(NOTHING_RAN, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether a start in the tab's place has run, and nothing names what
+    /// it started.
     #[must_use]
     pub fn forgot(&self) -> bool {
-        self.0.0.load(std::sync::atomic::Ordering::Acquire)
+        self.0.0.load(std::sync::atomic::Ordering::Acquire) == FORGOT
+    }
+
+    /// Whether the start's spawn failed, so that nothing ran.
+    #[must_use]
+    pub fn ran_nothing(&self) -> bool {
+        self.0.0.load(std::sync::atomic::Ordering::Acquire) == NOTHING_RAN
     }
 
     /// The start asks for the jar at `jar`, which the tab keeps once it
@@ -214,15 +237,16 @@ impl Forget {
 
 /// Start a tab's program as `how` says, once the program the tab had
 /// before, `earlier`, has ended as it is now: the one place a tab's program
-/// starts (`one_function_starts_a_tabs_program_and_checks_first`). The tab
-/// forgets its program first, whatever follows (`forget`).
+/// starts (`one_function_starts_a_tabs_program_and_checks_first`). The
+/// earlier program is looked at, then the tab forgets it, whatever the look
+/// found (`forget`), then the spawn: only its own error says nothing ran.
 pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow::Result<Started> {
+    let shown = earlier.shown_ended();
     forget.forget();
-    earlier.shown_ended()?;
-    match how {
-        How::Pty(pty) => Ok(Started::Pty(Box::new(super::pty_host::native::spawn(
-            pty.slave, pty.argv, pty.cwd, pty.env,
-        )?))),
+    shown?;
+    let spawned = match how {
+        How::Pty(pty) => super::pty_host::native::spawn(pty.slave, pty.argv, pty.cwd, pty.env)
+            .map(|child| Started::Pty(Box::new(child))),
         How::Jar(jar) => {
             let cmd = jar.env.iter().fold(
                 spyc_jar::spawn::Spawn::new(jar.binary)
@@ -234,7 +258,16 @@ pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow:
             // A test's jar ends once the test process has (`crate::test_jars`).
             #[cfg(test)]
             let cmd = cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
-            Ok(Started::Jar(crate::fork_lock::forking(|| cmd.spawn())?))
+            crate::fork_lock::forking(|| cmd.spawn())
+                .map(Started::Jar)
+                .map_err(anyhow::Error::from)
+        }
+    };
+    match spawned {
+        Ok(started) => Ok(started),
+        Err(e) => {
+            forget.nothing_ran();
+            Err(e)
         }
     }
 }
@@ -308,6 +341,11 @@ impl super::Pane {
         // A start ran in the tab's place and nothing named what it started.
         if self.host.forget.forgot() {
             return Earlier::Unknown { told, saved: false };
+        }
+        // A start whose spawn the OS refused ran nothing in the tab's place,
+        // its earlier program shown ended first.
+        if self.host.forget.ran_nothing() {
+            return Earlier::None;
         }
         match lost {
             // A stand-in for a start that ran nothing.

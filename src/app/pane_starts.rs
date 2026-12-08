@@ -1400,8 +1400,10 @@ mod tests {
             .map(|(_, rest)| rest.trim_start())
             .expect("premise: start_program has a body");
         assert!(
-            first.starts_with("forget.forget();\n    earlier.shown_ended()?;"),
-            "start_program forgets the tab's program, then checks it: {body}"
+            first.starts_with(
+                "let shown = earlier.shown_ended();\n    forget.forget();\n    shown?;"
+            ),
+            "start_program looks at the tab's program, forgets it, then spawns: {body}"
         );
     }
 
