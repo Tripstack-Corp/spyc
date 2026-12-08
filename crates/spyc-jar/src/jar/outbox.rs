@@ -4,8 +4,9 @@
 //! Only a connection's writer writes to its socket, so no other thread waits
 //! on a client that has stopped reading, and no frame is ever written into
 //! the middle of another. A lookup has no writer: its one thread asks one
-//! thing and writes the answer itself, each write with only what is left of
-//! the lookup's deadline. An upgrade's flush writes too, its writers parked.
+//! thing and writes the answer itself, with no time of its own, since the
+//! acceptor closes the lookup at its deadline whatever a write is doing. An
+//! upgrade's flush writes too, its writers parked.
 
 use std::collections::VecDeque;
 use std::sync::PoisonError;
@@ -34,17 +35,9 @@ impl Conn {
         // SPYC-TRAP(jar-one-writer): only the writer writes a connection's
         // socket; a thread that writes it under a lock wedges the jar.
         if self.role == Role::Lookup {
-            // Only what is left of the lookup's deadline, never a write
-            // timeout of its own: one that won't take its answers is closed
-            // at its deadline, whatever they are doing (#1789).
-            let left = self
-                .answer_by()
-                .map(|by| by.saturating_duration_since(Instant::now()))
-                .filter(|left| !left.is_zero());
-            let mut sock = &*self.sock;
-            let written = left.is_some_and(|left| sock.set_write_timeout(Some(left)).is_ok())
-                && proto::write_msg(&mut sock, msg).is_ok();
-            if !written {
+            // No write timeout: one that won't take its answers is closed at
+            // its deadline by the acceptor, which ends the write (#1789).
+            if proto::write_msg(&mut &*self.sock, msg).is_err() {
                 self.close();
             }
             return;

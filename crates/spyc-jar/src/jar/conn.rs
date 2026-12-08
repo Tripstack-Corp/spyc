@@ -125,18 +125,12 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
         if shared.upgrading() {
             shared.park(Who::ConnRead(id));
             last_heard = Instant::now();
-            // A jar's own pause for an upgrade starts a lookup's 5 s over
-            // (#1788).
-            conn.answer_from(last_heard);
             continue;
         }
-        // Until the client sends, a park, or the client's deadline: an
-        // owner's lease, a lookup's one question. A reader has none.
-        let until = if owner {
-            Some(last_heard + shared.cfg.deadline)
-        } else {
-            conn.answer_by()
-        };
+        // Until the client sends, a park, or the owner's lease runs out. A
+        // lookup's 5 s are the acceptor's to keep (`close_lookups_due`), and
+        // a reader has none.
+        let until = owner.then(|| last_heard + shared.cfg.deadline);
         match wait_for(
             &*conn.sock,
             rustix::event::PollFlags::IN,
@@ -219,13 +213,13 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
 /// Reads of a frame `conn` has begun, given up at its deadline. For the
 /// owner it is its lease's: one paused mid-frame is waited for as long as a
 /// silent one (R21), and holds off an upgrade meanwhile, which is busy. For
-/// a lookup it is its question's (`Conn::answer_by`), however the frame
-/// trickles. For anyone else it is a frame's own.
+/// anyone else it is a frame's own; a lookup's question, however it
+/// trickles, ends sooner, when the acceptor closes the lookup at its 5 s.
 fn frame_reads<'a>(shared: &Shared, conn: &'a Conn) -> By<'a> {
-    match (conn.role, conn.answer_by()) {
-        (Role::Owner, _) => By::until(&conn.sock, Instant::now() + shared.cfg.deadline),
-        (_, Some(by)) => By::until(&conn.sock, by),
-        _ => By::frame(&conn.sock),
+    if conn.role == Role::Owner {
+        By::until(&conn.sock, Instant::now() + shared.cfg.deadline)
+    } else {
+        By::frame(&conn.sock)
     }
 }
 
