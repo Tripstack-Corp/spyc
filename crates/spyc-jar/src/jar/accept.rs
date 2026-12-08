@@ -62,7 +62,43 @@ pub(super) fn register(shared: &Shared, id: u64, role: Role, sock: Arc<UnixStrea
         answer_by: Mutex::new((role == Role::Lookup).then(|| Instant::now() + lookup_deadline())),
     });
     shared.conns().insert(id, Arc::clone(&conn));
+    if role == Role::Lookup {
+        shared.lookup_bell.ring();
+    }
     conn
+}
+
+/// Close every lookup past its deadline, earliest first: the acceptor's
+/// part, the one place a lookup is closed at its deadline, whatever its
+/// thread is doing (#1789). Returns the next deadline to come.
+pub(super) fn close_lookups_due(shared: &Shared) -> Option<Instant> {
+    let now = Instant::now();
+    let mut due = Vec::new();
+    let mut next: Option<Instant> = None;
+    for conn in shared.conns().values() {
+        match conn.answer_by() {
+            Some(by) if by <= now => {
+                if !conn.closed.load(Ordering::SeqCst) {
+                    due.push((by, Arc::clone(conn)));
+                }
+            }
+            Some(by) => next = Some(next.map_or(by, |n| n.min(by))),
+            None => {}
+        }
+    }
+    due.sort_by_key(|(by, _)| *by);
+    for (_, conn) in due {
+        conn.close();
+    }
+    next
+}
+
+/// Start every lookup's 5 s over at `at`, as the end of an upgrade's park
+/// does (#1788).
+pub(super) fn restart_lookups(shared: &Shared, at: Instant) {
+    for conn in shared.conns().values() {
+        conn.answer_from(at);
+    }
 }
 
 /// Count a new connection as tokenless, closing the oldest past
