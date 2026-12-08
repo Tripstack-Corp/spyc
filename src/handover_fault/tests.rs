@@ -1755,6 +1755,7 @@ const CHANGES: &[&str] = &[
     "private::rename(",
     "private::make_dir(",
     "private::make_link(",
+    "private::link_new(",
     "private::open_file(",
     "private::copy_in(",
     "private::temp_dir(",

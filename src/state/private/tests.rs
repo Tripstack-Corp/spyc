@@ -243,3 +243,64 @@ fn a_temporary_directory_is_the_users_alone() {
     let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700, "a temporary directory others can reach");
 }
+
+/// #1848's claim: a link onto a name already there is refused and leaves
+/// that file as it was; one to a new name is made, and its second name is
+/// told and read.
+#[test]
+fn a_link_onto_a_name_there_is_refused() {
+    let (_tmp, dir, _fd) = private_folder();
+    let mine = dir.join(".claim.mine");
+    write(&mine, b"mine").unwrap();
+    let theirs = dir.join("claim");
+    write(&theirs, b"theirs").unwrap();
+    let (answer, links) = link_new(&mine, &theirs).unwrap();
+    assert_eq!(
+        answer.map_err(|e| e.kind()),
+        Err(io::ErrorKind::AlreadyExists),
+        "a link was made over a name there"
+    );
+    assert_eq!(links, Some(1), "the refused link counted as a name");
+    assert_eq!(
+        std::fs::read(&theirs).unwrap(),
+        b"theirs",
+        "the file there was replaced"
+    );
+    let next = dir.join("claim.1");
+    let (answer, links) = link_new(&mine, &next).unwrap();
+    assert!(answer.is_ok(), "premise: a link to a new name: {answer:?}");
+    assert_eq!(links, Some(2), "the link made wasn't told");
+    assert_eq!(
+        read_linked(&next).unwrap(),
+        b"mine",
+        "a claim with two names"
+    );
+}
+
+/// #1848's claim: a folder that is a link is refused, and nothing is linked
+/// where it leads; so is a claimant's file that is a link.
+#[test]
+fn a_link_through_a_linked_folder_is_refused() {
+    let (_tmp, dir, _fd) = private_folder();
+    let mine = dir.join(".claim.mine");
+    write(&mine, b"mine").unwrap();
+    let real = dir.join("real");
+    make_dir(&real).unwrap();
+    let claims = dir.join("claims");
+    std::os::unix::fs::symlink(&real, &claims).unwrap();
+    let got = link_new(&mine, &claims.join("claim"));
+    assert!(
+        got.is_err(),
+        "a claim was linked in a linked folder: {got:?}"
+    );
+    assert!(
+        real.join("claim").symlink_metadata().is_err(),
+        "a claim was made where the link leads"
+    );
+    let link = dir.join(".claim.link");
+    std::os::unix::fs::symlink(&mine, &link).unwrap();
+    assert!(
+        link_new(&link, &dir.join("claim")).is_err(),
+        "a claimant's file that is a link was linked"
+    );
+}

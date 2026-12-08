@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub mod claim;
 mod manifest;
 mod program_state;
 mod saved_path;

@@ -885,7 +885,10 @@ machine is gone, and one from another table counts as running. Such a
 session is never pruned and its token and name are never swept. `-r` asks
 about it: a copy leaves it alone, and taking it over, on the person's word
 that it no longer runs there, makes its record and its jar tokens this
-table's before restoring it as it was. A container with no machine id reads
+table's before restoring it as it was. The take is one step only one spyc
+wins (`sessions::claim`): a `link(2)` to a name the record's generation
+gives, exclusive on a local filesystem and on NFS, so two spycs at the
+question, or one asked before another took the session, can't both take it. A container with no machine id reads
 its own earlier boot as another table, and that choice is how it gets its
 session back. A jar token records the table of the spyc that wrote it
 (`jar-token-owners/`), and one another table keeps is never replaced or
