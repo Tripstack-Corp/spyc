@@ -2565,12 +2565,15 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         /// A debug build's stretch of a deadline, for a test that tells "at
         /// once" from "at the deadline"; a release build has none.
         DebugStretch,
+        /// A test's wait (`patience`, behind `test-support`): running out
+        /// fails a hung test; no build that ships has it.
+        TestWait,
     }
     use Kind::{
         AfterExec, Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served,
-        Start, Unbounded,
+        Start, TestWait, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 50] = [
+    const TIMERS: [(&str, Kind); 52] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
@@ -2621,6 +2624,8 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("PARKED_AT_MOST", Limit),
         ("UPGRADE_AT_MOST", Limit),
         ("STRETCHED", DebugStretch),
+        ("HANG_GUARD", TestWait),
+        ("SAY_EVERY", TestWait),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     let mut found = std::collections::BTreeSet::new();

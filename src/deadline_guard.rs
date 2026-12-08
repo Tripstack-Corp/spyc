@@ -90,7 +90,7 @@ const SHAPES: &[&str] = &["Instant::now()", ".elapsed()"];
 /// Files left out: the hang guard itself, and the guards that name the
 /// shapes (this one and `jar_process`'s `fixed_waits`).
 const EXEMPT: &[&str] = &[
-    "src/patience.rs",
+    "crates/spyc-jar/src/patience.rs",
     "src/deadline_guard.rs",
     "src/deadline_guard/verdicts.rs",
     "tests/jar_process/fixed_waits.rs",

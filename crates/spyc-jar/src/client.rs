@@ -22,10 +22,6 @@ use std::time::{Duration, Instant};
 
 use crate::proto::{self, Msg, Role};
 
-#[cfg(test)]
-#[path = "../../../src/patience.rs"]
-mod patience;
-
 /// A jar's refusal of a `hello`: its reason (`proto::reason`) and text. A
 /// caller tells "another spyc owns it" from "this token is stale" by the
 /// reason, through `anyhow::Error::downcast_ref`.
@@ -900,7 +896,7 @@ mod tests {
             .unwrap();
         writer_held(&out);
         let close = closing(&out, Duration::ZERO);
-        super::patience::until(
+        crate::patience::until(
             "the close to return at its bound",
             Duration::from_millis(10),
             || close.is_finished(),
@@ -921,7 +917,7 @@ mod tests {
             .unwrap();
         writer_held(&out);
         let close = closing(&out, Duration::from_secs(3600));
-        super::patience::until(
+        crate::patience::until(
             "the close to wait for its writer",
             Duration::from_millis(10),
             || {
@@ -935,7 +931,7 @@ mod tests {
         // The writer shuts the connection once it has written the lot.
         let mut read = Vec::new();
         jar.read_to_end(&mut read).unwrap();
-        super::patience::until(
+        crate::patience::until(
             "the close to return as its writer ended",
             Duration::from_millis(10),
             || close.is_finished(),

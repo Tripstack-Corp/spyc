@@ -22,6 +22,8 @@
 //! - `threads`: every thread the crate starts, the OS's refusal an error.
 //! - `pause`: a debug build's pause points, for tests.
 //! - [`panic_at`]: a debug build's panic at a named point, for the tests.
+//! - `patience`: a test's wait for a state, under a hang guard, for this
+//!   crate's tests and, behind the `test-support` feature, spyc's.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
 //! - [`process`]: what the jar asks about another process, a 0 the kernel
 //!   answers kept a number; [`spawn`]: a child started with only the
@@ -46,6 +48,8 @@ pub mod jar;
 pub mod limits;
 pub mod lock;
 pub mod panic_at;
+#[cfg(any(test, feature = "test-support"))]
+pub mod patience;
 mod pause;
 pub mod process;
 pub mod proto;

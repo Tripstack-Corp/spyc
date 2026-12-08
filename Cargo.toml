@@ -250,6 +250,10 @@ libproc = "0.15"
 
 [dev-dependencies]
 insta = "1"
+# The tests' patience (`src/patience.rs`), one copy in spyc-jar: a test build
+# only, so a build that ships has none of it. By path alone: a dev-dependency
+# isn't published, and `make set-version` moves only the two version lines.
+spyc-jar = { path = "crates/spyc-jar", features = ["test-support"] }
 # `span-locations` gives `fn_size_guard` the line numbers syn parses outside a proc macro.
 proc-macro2 = { version = "1", features = ["span-locations"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
