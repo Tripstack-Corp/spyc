@@ -1250,7 +1250,7 @@ mod panic_drop_tests {
 
     use spyc_jar::proto::{JarSignal, Msg};
 
-    use crate::pane::jar::fake::host_in_fake_jar;
+    use crate::pane::jar::fake::{Heard, host_in_fake_jar};
 
     /// A process for the fake jar to name as its program, which nothing here
     /// may signal, ended when the test ends.
@@ -1321,6 +1321,45 @@ mod panic_drop_tests {
             )),
             "spyc outlives this panic, but its jar wasn't told to kill the program: {frames:?}"
         );
+    }
+
+    /// A crash's sever is what keeps the program, not only that no Kill is
+    /// sent: a Kill queued before the panic, behind frames the jar hasn't
+    /// read, is never written. A host dropped without its sever would write
+    /// what it had queued, the Kill too, once the jar reads again.
+    #[test]
+    fn a_kill_queued_before_a_crash_goes_with_the_connection() {
+        let bystander = Bystander::start();
+        let (jar, host) = host_in_fake_jar(bystander.0.id());
+        let held = jar.hold();
+        // More than the connection holds, so what is queued after waits in the
+        // outbox until the jar reads.
+        for _ in 0..200_000 {
+            host.signal(JarSignal::Continue)
+                .expect("premise: a frame is queued");
+        }
+        host.signal(JarSignal::Kill)
+            .expect("premise: the Kill is queued");
+        let worker = std::thread::spawn(move || {
+            crate::terminal::this_thread_runs_the_tui();
+            let _host = host;
+            panic!("a bug, a Kill queued");
+        });
+        assert!(worker.join().is_err(), "premise: the worker panicked");
+        held.go_on();
+        // Until the connection closes, or the Kill comes: a host that wasn't
+        // severed keeps its connection, pinging, once it has written the Kill.
+        loop {
+            match jar.heard() {
+                Heard::Frame(Msg::Signal { signal })
+                    if JarSignal::from_wire(signal) == Some(JarSignal::Kill) =>
+                {
+                    panic!("a crash wrote the Kill it had queued");
+                }
+                Heard::Frame(_) => {}
+                Heard::Closed => break,
+            }
+        }
     }
 
     /// The control: a host dropped with no panic, as a quit drops one, has its

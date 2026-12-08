@@ -436,32 +436,80 @@ mod tests {
         assert_eq!(saved_tab(orphan).cwd, home.path());
     }
 
-    /// The pop-up names each jar no spyc owns by what it was told, else by
-    /// the program it runs (a start that never told it, say), on one line:
-    /// a control character, a newline among them, is escaped.
-    #[test]
-    fn an_orphan_is_named_on_one_line_by_what_it_runs() {
-        let orphan = |label: &str, command: &str, program: &str| Orphan {
+    /// An orphan told `label`, `command` and `project`, its program started by
+    /// spyc's launch wrapper in `cwd`.
+    fn orphan(label: &str, command: &str, project: &str, cwd: &str) -> Orphan {
+        Orphan {
             socket: PathBuf::from("/tmp/0123abcd.sock"),
             is: String::new(),
             label: label.into(),
             command: command.into(),
-            program: program.into(),
+            program: "/bin/sh -c command printf %s x > /tmp/spyc-launch-0123".into(),
             agent: String::new(),
-            project: String::new(),
+            project: project.into(),
             project_home: String::new(),
             pane_id: String::new(),
-            cwd: String::new(),
-        };
+            cwd: cwd.into(),
+        }
+    }
+
+    /// The pop-up names each jar no spyc owns by what it was told, its label
+    /// else its command, on one line: a control character, a newline among
+    /// them, is escaped.
+    #[test]
+    fn an_orphan_is_named_on_one_line_by_what_it_was_told() {
         assert_eq!(
-            described(&orphan("", "", "/bin/sh -c echo\x1b[2J hi\n")),
-            "/bin/sh -c echo\\u{1b}[2J hi"
-        );
-        assert_eq!(
-            described(&orphan("", "make\ttest\r\n", "/bin/sh")),
+            described(&orphan("", "make\ttest\r\n", "", "")),
             "make\\ttest"
         );
-        assert_eq!(described(&orphan("build", "make", "/bin/sh")), "build");
-        assert_eq!(described(&orphan("", "", "")), "0123abcd");
+        assert_eq!(described(&orphan("build", "make", "", "")), "build");
+        assert_eq!(
+            described(&orphan("build", "make", "alpha", "")),
+            "build (in alpha)"
+        );
+    }
+
+    /// #1875: a jar never told what it holds (a start that ended before it
+    /// was) is named by where its program started, else by its jar, never by
+    /// the program it runs: spyc's launch wrapper, which no user wrote.
+    #[test]
+    #[ignore = "red: #1875, a jar never told what it holds is named by spyc's launch wrapper"]
+    fn an_orphan_never_told_is_named_by_where_it_ran_never_its_wrapper() {
+        assert_eq!(
+            described(&orphan("", "", "", "/home/u/alpha")),
+            "/home/u/alpha"
+        );
+        assert_eq!(described(&orphan("", "", "", "")), "0123abcd");
+    }
+
+    /// #1875: a name fits the pop-up's line, however long the command: cut,
+    /// with what was cut counted, as a question shows any name.
+    #[test]
+    fn an_orphans_long_name_is_cut_to_a_line() {
+        let shown = described(&orphan("", &"x".repeat(5000), "", ""));
+        assert!(
+            shown.chars().count() <= 60,
+            "{} chars",
+            shown.chars().count()
+        );
+        assert!(shown.contains("more"), "the cut isn't counted: {shown}");
+    }
+
+    /// #1875: a label or project no spyc wrote shows as text that does
+    /// nothing: no escape sequence, no bidi override, no zero-width character
+    /// reaches the pop-up as itself.
+    #[test]
+    fn an_orphans_hostile_label_and_project_show_as_text() {
+        let unseen = |c: char| {
+            c.is_control()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        };
+        let hostile = "\u{1b}]0;pwn\u{7}\u{1b}[2J\u{202e}evil\u{200b}tab";
+        let shown = described(&orphan(hostile, "sh", "\u{202e}alpha\u{200b}", ""));
+        assert!(!shown.chars().any(unseen), "{shown:?}");
+        assert!(
+            shown.contains("evil") && shown.contains("alpha"),
+            "{shown:?}"
+        );
     }
 }

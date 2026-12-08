@@ -2733,6 +2733,27 @@ fn r1947_a_write_under_way_when_the_wait_ends_decides() {
     no_check_fired(&world, "after the release");
 }
 
-/// How long nothing must start after a panic: past a spyc's start, were
-/// anything to start one.
-const QUIET: Duration = Duration::from_secs(5);
+/// Every live spyc whose environment names `state` as its state home, read
+/// from `/proc`. Elsewhere none is read: the client, the session's spyc and
+/// its jar all gone are what decide there.
+fn spycs_of(state: &Path) -> Vec<i32> {
+    if cfg!(not(target_os = "linux")) {
+        return Vec::new();
+    }
+    let want = format!("XDG_STATE_HOME={}", state.display());
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|pid| {
+            let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok();
+            let spyc = exe
+                .as_deref()
+                .and_then(Path::file_name)
+                .is_some_and(|n| n == "spyc");
+            let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+            spyc && env.split(|b| *b == 0).any(|kv| kv == want.as_bytes())
+        })
+        .collect()
+}

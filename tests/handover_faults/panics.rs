@@ -616,37 +616,41 @@ fn a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r() {
 }
 
 /// #1875, the owner's ruling for an attached session: after its spyc's panic
-/// nothing restarts spyc by itself. The session's spyc and its jar end, and
-/// given time no spyc starts, no session jar runs, and no jar is taken back:
-/// every tab's program runs on, in a jar no spyc owns, for `spyc -r`.
+/// nothing restarts spyc by itself. Decided by facts: the client has gone,
+/// then the session's spyc, then its jar, which started that spyc, so nothing
+/// that could start a spyc of this session runs. Then no spyc of this world
+/// runs, none has said it started, no session jar runs, and no jar is taken
+/// back: every tab's program runs on, in a jar no spyc owns, for `spyc -r`.
 #[test]
 fn a_panic_in_an_attached_session_restarts_nothing() {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let (mut client, spyc, before) = attached_session(&world, &[("SPYC_PANIC_AT", "tui.command")]);
+    let session = world.sessions().remove(0);
+    let jar = answered_pid(&session, "pid");
     let started = spyc_starts(&world);
     client.type_keys(b":panic-here\r");
     client.exit();
     eventually(
-        "the session's spyc and its jar end",
-        || !alive(spyc) && world.sessions().is_empty(),
-        || {
-            format!(
-                "spyc {spyc} runs: {}; sessions {:?}",
-                alive(spyc),
-                world.sessions()
-            )
-        },
+        "the session's spyc ends",
+        || !alive(spyc),
+        || format!("spyc {spyc}"),
     );
-    std::thread::sleep(QUIET);
+    eventually(
+        "the session's jar ends",
+        || !alive(jar),
+        || format!("jar {jar}"),
+    );
+    let spycs = spycs_of(&world.state());
     let owners: Vec<_> = before.jars.keys().map(|s| answered_owner(s)).collect();
     assert!(
-        spyc_starts(&world) == started
+        spycs.is_empty()
+            && spyc_starts(&world) == started
             && world.sessions().is_empty()
             && owners.iter().all(Option::is_none),
-        "something started after the panic: {} spyc starts were {started}, sessions {:?}, \
-         jar owners {owners:?}",
+        "something started after the panic: spycs of this world {spycs:?}, {} spyc starts \
+         were {started}, sessions {:?}, jar owners {owners:?}",
         spyc_starts(&world),
         world.sessions()
     );

@@ -22,6 +22,17 @@ use crate::pane::pty_host::PtyHost;
 /// How long one frame may take to arrive.
 pub const WAIT: Duration = Duration::from_secs(5);
 
+/// How long [`FakeJar::heard`] waits for a frame between its patience's ticks.
+const HEARD_POLL: Duration = Duration::from_millis(200);
+
+/// What the jar heard next from its owner.
+#[derive(Debug)]
+pub enum Heard {
+    Frame(Msg),
+    /// The connection closed.
+    Closed,
+}
+
 /// The jar's side of the one connection, and its directory.
 pub struct FakeJar {
     frames: mpsc::Receiver<Msg>,
@@ -69,6 +80,22 @@ impl FakeJar {
     pub fn hold(&self) -> Reading {
         self.reading.set(true);
         self.reading.clone()
+    }
+
+    /// The next frame that isn't a ping, or that the owner's connection has
+    /// closed: waited for through [`crate::patience`], whose hang guard is
+    /// no verdict, so only a frame or the close decides.
+    pub fn heard(&self) -> Heard {
+        let mut patience =
+            crate::patience::Patience::new("a frame, or the owner's connection to close");
+        loop {
+            match self.frames.recv_timeout(HEARD_POLL) {
+                Ok(Msg::Ping { .. }) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Ok(m) => return Heard::Frame(m),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Heard::Closed,
+            }
+            patience.tick(|| "only pings, or nothing, the connection open".to_string());
+        }
     }
 
     /// Every frame still to come, pings aside, until the connection ends:
