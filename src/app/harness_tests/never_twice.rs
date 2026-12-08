@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod earlier;
+mod refuted;
 mod saved;
 
 /// A test's program is ended before the test is: a pane's jar outlives it.
