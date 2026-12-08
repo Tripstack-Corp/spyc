@@ -1947,14 +1947,20 @@ the loop with a `ReaderPanicked` error, and `App::end_loop` then severs every
 tab's, task's and capture's jar where a quit or a read error runs
 `run_teardown`. A saved session names no capture, so `spyc -r` takes back
 the tabs and tasks, and the capture's jar is among the jars no spyc owns that
-the next spyc offers back. `tests/handover_faults/panics.rs` panics each: the UI
+the next spyc offers back. In a session's own jar (`spyc attach`) the
+owner's ruling for 3.0: the session's jar ends with its spyc's panic, and
+nothing starts spyc again, but its tabs' jars run on, and the attach client,
+the terminal given back, says `spyc -r` when the session's saved tabs still
+run (`pane::jar::attach`'s `ended_hint`). `tests/handover_faults/panics.rs` panics each: the UI
 thread (`a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running`,
 `SPYC_PANIC_AT=tui.command`), the input reader with tabs, a task and a
 capture (`an_input_reader_panic_is_a_crash_not_a_quit`,
 `an_input_reader_panic_leaves_a_tasks_jar_running`,
 `an_input_reader_panic_leaves_a_captures_jar_running`, `tui.input`), the UI
 thread of the spyc in a session's own jar
-(`a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit`), and a tab's start
+(`a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit`,
+`a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r`,
+`a_panic_in_an_attached_session_restarts_nothing`), and a tab's start
 and a restart on their worker
 (`a_start_that_panics_on_its_worker_leaves_no_program_running`,
 `a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`);

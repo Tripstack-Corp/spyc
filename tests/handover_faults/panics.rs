@@ -577,7 +577,6 @@ fn spyc_starts(world: &World) -> usize {
 /// (raw mode off, the alternate screen left, the keyboard flags spyc pushed
 /// popped) and says that `spyc -r` brings the session back.
 #[test]
-#[ignore = "red: #1875, spyc attach doesn't say spyc -r once its session's spyc panics"]
 fn a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r() {
     let _turn = Turn::take();
     let world = World::new();
