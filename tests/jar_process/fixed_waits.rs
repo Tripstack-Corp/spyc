@@ -740,18 +740,13 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
     (found, sleeps)
 }
 
-#[test]
-fn no_fixed_wait_concludes_a_jar_test() {
-    let sources = sources();
+/// What the guard finds in `sources` against `kept`: the sites no entry
+/// keeps, the entries no site matches, and how many sleeps it read.
+fn check(sources: &[Source], kept: &[Kept]) -> (Vec<String>, Vec<String>, usize) {
     let mut offenders = Vec::new();
-    let mut kept_seen = vec![false; KEPT.len()];
+    let mut kept_seen = vec![false; kept.len()];
     let mut sleeps = 0;
-    for src in &sources {
-        assert!(
-            src.text.contains("#[test]"),
-            "{}: no test read; the guard would check nothing",
-            src.path
-        );
+    for src in sources {
         let (found, n) = sites(src);
         sleeps += n;
         for (i, (function, shape, text, line)) in found.iter().enumerate() {
@@ -760,7 +755,7 @@ fn no_fixed_wait_concludes_a_jar_test() {
                 .iter()
                 .filter(|(f, s, t, _)| f == function && *s == shape && t == text)
                 .count();
-            match KEPT.iter().position(|k| {
+            match kept.iter().position(|k| {
                 k.path == src.path
                     && k.function == function
                     && k.shape == shape
@@ -775,6 +770,31 @@ fn no_fixed_wait_concludes_a_jar_test() {
             }
         }
     }
+    let stale = kept
+        .iter()
+        .zip(&kept_seen)
+        .filter(|(_, seen)| !**seen)
+        .map(|(k, _)| {
+            format!(
+                "{} {} {:?} {:?} #{}: {}",
+                k.path, k.function, k.shape, k.line, k.nth, k.why
+            )
+        })
+        .collect();
+    (offenders, stale, sleeps)
+}
+
+#[test]
+fn no_fixed_wait_concludes_a_jar_test() {
+    let sources = sources();
+    for src in &sources {
+        assert!(
+            src.text.contains("#[test]"),
+            "{}: no test read; the guard would check nothing",
+            src.path
+        );
+    }
+    let (offenders, stale, sleeps) = check(&sources, KEPT);
     // Fails closed: the files hold dozens of polling sleeps, so a guard that
     // counts few is reading the wrong thing.
     assert!(
@@ -787,19 +807,35 @@ fn no_fixed_wait_concludes_a_jar_test() {
          `Instant::now() < deadline`:\n{}",
         offenders.join("\n")
     );
-    let stale: Vec<_> = KEPT
-        .iter()
-        .zip(&kept_seen)
-        .filter(|(_, seen)| !**seen)
-        .map(|(k, _)| {
-            format!(
-                "{} {} {:?} {:?} #{}: {}",
-                k.path, k.function, k.shape, k.line, k.nth, k.why
-            )
-        })
-        .collect();
     assert!(
         stale.is_empty(),
         "kept sites that no longer match: {stale:?}"
+    );
+}
+
+/// An entry keeps the one line it names: a second sleep with the same text
+/// as a kept one, straight after it and before an assertion, is a site of
+/// its own.
+#[test]
+fn a_kept_site_keeps_only_its_own_line() {
+    let probe = [Source {
+        path: "tests/probe.rs",
+        text: "#[test]\nfn probe() {\n    std::thread::sleep(Duration::from_millis(1500));\n    std::thread::sleep(Duration::from_millis(1500));\n    assert!(done());\n}\n".to_string(),
+    }];
+    let entries = [kept(
+        "tests/probe.rs",
+        "probe",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(Duration::from_millis(1500));",
+        1,
+        "the probe's one kept sleep",
+    )];
+    let (offenders, stale, _) = check(&probe, &entries);
+    assert!(
+        offenders
+            .iter()
+            .any(|o| o.starts_with("tests/probe.rs:4 in probe:")),
+        "an entry for a function's first sleep kept a second one with the same text: \
+         offenders {offenders:?}, stale {stale:?}"
     );
 }
