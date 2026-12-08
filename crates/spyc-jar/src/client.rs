@@ -109,6 +109,10 @@ const REST_OF_FRAME: Duration = Duration::from_secs(3600);
 
 /// The least a connection waits for its welcome.
 const WELCOME_WAIT: Duration = Duration::from_secs(5);
+// spyc's `a_start_whose_jar_is_slow_to_welcome_is_not_called_taken_by_a_clock`
+// looks at 10 s, past this wait, or a start given up on at its end would
+// pass it.
+const _: () = assert!(WELCOME_WAIT.as_secs() < 10);
 
 impl Client {
     /// Connect to the jar at `socket` as `role`, presenting its `token`
