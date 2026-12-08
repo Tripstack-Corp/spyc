@@ -358,7 +358,11 @@ program that ignores the hangup can outlive its jar: `^a R` on that
 `kill` that ends what still runs, listing every pid, then up to three of
 them with their commands and "and N more" for the rest, for you to end or
 keep (closing the tab keeps them). `spyc -r` leaves such a tab `[detached]`
-with a note naming them the same way. When no
+with a note naming them the same way. A jar left with no spyc past its `--linger-ownerless-ms` (spyc
+itself never sets one) ends its program as closing its terminal would, but
+if the program still runs two seconds after the hangup, the jar kills its
+whole process group, so a job that ignores the hangup in that group ends
+with it. When no
 `spyc-jar`
 beside spyc is usable, spyc says to check its installation and offers, once
 a session, to run tabs without jars. When spyc's own copy of `spyc-jar` can't
