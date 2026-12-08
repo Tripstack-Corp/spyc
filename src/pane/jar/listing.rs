@@ -70,6 +70,11 @@ fn line(socket: &Path, now: u64) -> String {
         Ok(fields) => fields,
         Err(e) => return format!("{id}  no answer ({e:#})"),
     };
+    described(&id, socket, &fields, now)
+}
+
+/// The line of jar `id` at `socket` from the fields it described.
+fn described(id: &str, socket: &Path, fields: &[(String, String)], now: u64) -> String {
     // What a jar describes came off its socket: each field cleaned, and a
     // path cut so its end shows (#1868).
     let field = |key: &str| {
@@ -142,6 +147,29 @@ mod tests {
         drop(std::os::unix::net::UnixListener::bind(path).unwrap());
         std::fs::write(spyc_jar::lock::path(path), b"").unwrap();
         assert_eq!(socket_state(path), SocketState::Stale, "premise");
+    }
+
+    /// #1868: a jar's log and record are paths, cut at their front so the
+    /// file they name still shows; an end cut would leave only their start.
+    #[test]
+    fn a_long_log_or_record_path_keeps_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = format!("/{}", "a-deep-directory/".repeat(20));
+        let fields: Vec<(String, String)> = [
+            ("program", "zsh".to_owned()),
+            ("log", format!("{deep}the-jar.log")),
+            ("record", format!("{deep}the-jar.record")),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        let line = described("SAGE", &dir.path().join("SAGE.sock"), &fields, 0);
+        let log = line
+            .split_once("  log ")
+            .and_then(|(_, rest)| rest.split_once("  record "))
+            .unwrap_or_else(|| panic!("no log and record: {line}"));
+        assert!(log.0.ends_with("/the-jar.log"), "{line}");
+        assert!(log.1.ends_with("/the-jar.record"), "{line}");
     }
 
     /// #1427: a jar that failed leaves its record beside its socket, and
