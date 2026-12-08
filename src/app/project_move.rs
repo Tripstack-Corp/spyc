@@ -898,6 +898,84 @@ impl crate::pane::jar::session::StartNotes for MoveNotes {
 mod tests {
     use super::*;
 
+    /// #1742, the owner's ruling: a detached session's jar that hasn't
+    /// answered is said so, with how to stop waiting; `:detach` again stops
+    /// it, its worker ends that jar by its pid, and the detach says it
+    /// stopped. The jar here is held at `lock-taken`, so it never answers.
+    #[test]
+    fn a_detached_sessions_jar_that_hasnt_answered_is_stopped_by_detach_again() {
+        use crate::fork_lock::Fork as _;
+        let tmp = tempfile::Builder::new()
+            .prefix("ms")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let dir = tmp.path();
+        crate::state::with_state_root(&dir.join("state"), || {
+            let mut app = App::test_app(dir.to_path_buf());
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(dir.join("lock-taken"))
+                    .fork_status()
+                    .unwrap()
+                    .success()
+            );
+            let held = dir.join("held-jar");
+            crate::fork_lock::write_program(
+                &held,
+                format!(
+                    "#!/bin/sh\necho $$ > '{d}/jar-pid'\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{d}' exec '{jar}' \"$@\"\n",
+                    d = dir.display(),
+                    jar = crate::pane::jar::test_dir::built_jar().display()
+                ),
+            )
+            .unwrap();
+            app.runtime.jar_place = Some(crate::pane::jar::Place {
+                binary: held,
+                dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+                tokens: dir.join("tokens"),
+                hold: Duration::from_secs(1),
+                repaint_hold: Duration::from_secs(1),
+            });
+            app.start_moved_session("ANISE".into(), "MOVE_NAME".into(), dir.to_path_buf());
+            let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
+            assert!(
+                shown.contains("MOVE_NAME's jar hasn't answered")
+                    && shown.contains(":detach again stops waiting"),
+                "the status line didn't say how to stop waiting: {shown:?}"
+            );
+            let jar: u32 = std::fs::read_to_string(dir.join("jar-pid"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            super::cmd_detach(&mut app, "project");
+            let shown = shown_once(&mut app, &["didn't start", "runs on as"]);
+            assert!(
+                shown.contains("stopped waiting for MOVE_NAME's jar"),
+                "the detach didn't say it stopped waiting: {shown:?}"
+            );
+            assert!(
+                !crate::proc_group::alive(jar),
+                "the detached session's jar {jar} runs on after the stop"
+            );
+        });
+    }
+
+    /// The status line once it shows any of `said`, as the detached
+    /// session's start lands.
+    fn shown_once(app: &mut App, said: &[&str]) -> String {
+        let mut patience = crate::patience::Patience::new("the detach to say what its start did");
+        loop {
+            app.apply_moved_starts();
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            if said.iter().any(|s| shown.contains(s)) {
+                return shown;
+            }
+            patience.tick(String::new);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn carrying(status: &str) -> TabInfo {
         let mut info = TabInfo::new("claude", std::path::Path::new("/"));
         info.carried_live = Some(SavedLive {
