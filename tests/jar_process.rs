@@ -2290,6 +2290,21 @@ fn shut_by_the_jar(s: &UnixStream) -> bool {
         && fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR)
 }
 
+/// Whether `client`'s jar answers its ping `n`: false once the jar has ended
+/// its connection.
+fn answers_ping(client: &mut Client, n: u64) -> bool {
+    if client.send(&Msg::Ping { n }).is_err() {
+        return false;
+    }
+    loop {
+        match next_msg(client) {
+            Ok(Some(Msg::Pong { n: got })) if got == n => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+}
+
 /// What a lookup on `socket`'s jar is sent once its 5 s have run out while
 /// the jar worked on its answer: the jar, its question read, is held at
 /// `pause`'s point `at` until it has closed, unasked, a lookup it welcomed
