@@ -1363,6 +1363,25 @@ mod tests {
         });
     }
 
+    /// #1848: `spyc attach NAME`'s error shows a host name with a tag
+    /// character and U+FFF9 in it cleaned, all of it read as `run` writes it.
+    #[test]
+    #[ignore = "red until #1868: every #1848 site shows another machine's text through spyc_jar::clean"]
+    fn attach_shows_a_host_name_from_another_machine_cleaned() {
+        use crate::state::sessions::elsewhere;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let saved = elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
+            elsewhere::set(&saved, "process_host", elsewhere::odd_text().into());
+            let why = choose(&[], Some("ELSEWHERE_TEST")).unwrap_err();
+            let said = or_restore(why, &[], || {
+                restorable(&crate::state::sessions::load_manifests())
+            });
+            assert!(said.contains("another machine"), "premise: {said:?}");
+            elsewhere::assert_shown_safely(&said, "spyc attach's error");
+        });
+    }
+
     #[test]
     fn no_name_takes_the_only_session_and_asks_among_several() {
         let one = [session("ANISE", None)];

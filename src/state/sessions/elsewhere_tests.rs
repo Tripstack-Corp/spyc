@@ -233,13 +233,21 @@ pub fn odd_host() -> String {
     format!("\u{1b}[31m\u{7}\u{202e}{}", "x".repeat(5_000))
 }
 
-/// `text`, where spyc shows [`odd_host`] to a person (`what`), shows none of
-/// its control or format characters raw, and not all of it.
+/// [`odd_host`] with a tag character and U+FFF9 in it too, which the one
+/// cleaner (#1868) escapes, as a host or a session's name.
+pub fn odd_text() -> String {
+    format!("\u{e0041}\u{fff9}{}", odd_host())
+}
+
+/// `text`, where spyc shows [`odd_host`] or [`odd_text`] to a person
+/// (`what`), shows none of its control or format characters raw, and not
+/// all of it.
 pub fn assert_shown_safely(text: &str, what: &str) {
     assert!(
-        !text
-            .chars()
-            .any(|c| matches!(c, '\u{1b}' | '\u{7}' | '\u{202e}')),
+        !text.chars().any(|c| matches!(
+            c,
+            '\u{1b}' | '\u{7}' | '\u{202e}' | '\u{e0041}' | '\u{fff9}'
+        )),
         "{what} shows the host's control or format characters raw: {text:?}"
     );
     let shown = text.chars().count();

@@ -468,3 +468,45 @@ fn taking_a_session_over_leaves_a_third_machines_tokens_of_its_name() {
         }
     });
 }
+
+/// Where `-r` shows another machine's text, `key` of its record set to
+/// [`elsewhere::odd_text`]: the picker row, the take-over question, and,
+/// once a copy is restored, its headline and the event log's lines.
+fn assert_every_site_shows_it_cleaned(key: &str) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        let saved = elsewhere::save(1, "ELSEWHERE_TEST", crate_root());
+        elsewhere::set(&saved, key, elsewhere::odd_text().into());
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.show_session_picker();
+        let row = cursored_line(&app);
+        assert!(row.contains("saved on"), "premise: its row: {row:?}");
+        elsewhere::assert_shown_safely(&row, "the picker row");
+        press(&mut app, KeyCode::Enter);
+        let crate::app::Mode::Prompting(prompt) = &app.state.mode else {
+            panic!("premise: Enter asks");
+        };
+        elsewhere::assert_shown_safely(&prompt.prefix, "the take-over question");
+        press(&mut app, KeyCode::Char('c'));
+        assert!(restored(&app), "premise: a copy was restored");
+        let headline = app.flash_text().unwrap_or_default().to_owned();
+        elsewhere::assert_shown_safely(&headline, "the restore's headline");
+        for event in app.state.events.iter() {
+            elsewhere::assert_shown_safely(&event.to_line(), "the event log");
+        }
+    });
+}
+
+/// A record's host name is shown cleaned wherever `-r` shows it.
+#[test]
+#[ignore = "red until #1868: every #1848 site shows another machine's text through spyc_jar::clean"]
+fn every_site_shows_a_host_name_from_another_machine_cleaned() {
+    assert_every_site_shows_it_cleaned("process_host");
+}
+
+/// A record's session name is shown cleaned wherever `-r` shows it.
+#[test]
+#[ignore = "red until #1868: every #1848 site shows another machine's text through spyc_jar::clean"]
+fn every_site_shows_a_session_name_from_another_machine_cleaned() {
+    assert_every_site_shows_it_cleaned("name");
+}
