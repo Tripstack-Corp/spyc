@@ -667,30 +667,125 @@ fn of_two_spycs_taking_over_a_dead_takers_session_only_one_does() {
     });
 }
 
-/// A claim left by a spyc on another process table can't be judged from
-/// here: the take is refused, naming that spyc and the way out, a copy,
-/// which then restores it.
+/// The question, its text.
+fn question(app: &App) -> Option<&str> {
+    let crate::app::Mode::Prompting(prompt) = &app.state.mode else {
+        return None;
+    };
+    Some(&prompt.prefix)
+}
+
+/// The claims left on sessions' records, by name.
+fn claims() -> Vec<String> {
+    let dir = crate::state::sessions::sessions_dir()
+        .expect("a sessions directory")
+        .join("claims");
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A session another table's spyc claimed, to take it over, is asked about
+/// with that claim: the host that claimed it and when, never a pid, which
+/// names nothing here.
 #[test]
-fn a_take_over_claimed_on_another_table_is_refused_naming_the_way_out() {
+fn the_question_shows_a_claim_from_another_table_by_host_and_when() {
     let tmp = tempfile::tempdir().expect("tempdir");
     super::manifest_v2::in_temp_home(tmp.path(), |_| {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let (mut app, _) =
-            two_spycs_asked_of_a_session_claimed_by(&dir, &elsewhere::other_tables_taker());
-        press(&mut app, KeyCode::Char('t'));
-        let said = app.flash_text().unwrap_or_default();
-        assert!(
-            !restored(&app),
-            "it took over a session another table's spyc claimed"
-        );
-        assert!(
-            said.contains(elsewhere::HOST) && said.contains("`c`"),
-            "the refusal doesn't name the taker's host and the way out: {said:?}"
-        );
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
         app.show_session_picker();
         press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Char('c'));
-        assert!(restored(&app), "the way out it named didn't restore a copy");
+        let asked = question(&app).unwrap_or_default().to_owned();
+        assert!(
+            asked.contains("claimer-1848") && asked.contains("2 minutes ago"),
+            "the question doesn't show the claim, its host and when: {asked:?}"
+        );
+        assert!(
+            !asked.contains("pid") && !asked.contains("4242"),
+            "the question names another table's pid: {asked:?}"
+        );
+    });
+}
+
+/// `t` at a question that showed another table's claim takes the session
+/// over all the same: the person was told of it.
+#[test]
+fn t_takes_over_a_session_whose_claim_the_question_showed() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('t'));
+        assert!(
+            restored(&app),
+            "the take of a claim the question showed was refused: {:?}",
+            app.flash_text()
+        );
+        assert!(resumed(&dir), "its conversation didn't resume");
+    });
+}
+
+/// Another table's claim made after the question showed one: `t` takes
+/// nothing and asks again, naming the new claim; `t` then takes it over.
+#[test]
+fn t_asks_again_naming_a_claim_made_after_the_question() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        elsewhere::claim_left_in(1, 1, &elsewhere::taker_on("third-1848", 30));
+        let before = claims();
+        press(&mut app, KeyCode::Char('t'));
+        let asked = question(&app).unwrap_or_default().to_owned();
+        assert!(
+            asked.contains("third-1848"),
+            "`t` didn't ask again naming the claim made since: {asked:?}, {:?}",
+            app.flash_text()
+        );
+        assert!(!restored(&app), "it took over past a claim nobody saw");
+        assert_eq!(claims(), before, "it claimed past a claim nobody saw");
+        press(&mut app, KeyCode::Char('t'));
+        assert!(
+            restored(&app),
+            "the take of the claims the questions showed was refused: {:?}",
+            app.flash_text()
+        );
+    });
+}
+
+/// Another table's claim made after a question that showed none: `t` takes
+/// nothing and asks again, naming it.
+#[test]
+fn t_asks_again_naming_a_claim_made_after_a_question_that_showed_none() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 30));
+        press(&mut app, KeyCode::Char('t'));
+        let asked = question(&app).unwrap_or_default().to_owned();
+        assert!(
+            asked.contains("claimer-1848"),
+            "`t` didn't ask again naming the claim made since: {asked:?}, {:?}",
+            app.flash_text()
+        );
+        assert!(!restored(&app), "it took over past a claim nobody saw");
+        assert_eq!(claims().len(), 1, "it claimed past a claim nobody saw");
     });
 }
 
