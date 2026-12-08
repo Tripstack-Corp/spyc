@@ -14,11 +14,15 @@
 //!   calls [`SHOWN_RAW`] names.
 //! - A path is cut at its front, through `clean::shown_path`, so its last
 //!   component shows: no end-cutting cleaner takes an argument that reads
-//!   as one ([`PATH_READS`]).
+//!   as one ([`PATH_READS`], [`PATH_WORDS`]) or a `let` bound from one,
+//!   and nothing imports a cleaner by name, so every call reads `clean::`.
 //!
-//! What it can't see: a name handed to a helper under a parameter of
-//! another name, read through a field [`SOURCES`] doesn't list, or bound by
-//! a pattern rather than a plain `let`.
+//! What it can't see: a path shown with no cleaner at all, a
+//! `format!("{}", p.display())`, since a path isn't among [`SOURCES`] (the
+//! sites under `src/app` and `src/pane` that show one so number in the
+//! hundreds); a name handed to a helper under a parameter of another name,
+//! read through a field [`SOURCES`] doesn't list, or bound by a pattern
+//! rather than a plain `let`.
 
 use std::path::{Path, PathBuf};
 
@@ -68,7 +72,11 @@ const CLEANERS: &[&str] = &[
 
 /// What marks a cleaner's argument as a path, which [`CLEANERS`]' end cut
 /// would lose the last component of: it goes through `clean::shown_path`.
-const PATH_READS: &[&str] = &["display_tilde(", ".display()", "cwd", "path"];
+const PATH_READS: &[&str] = &["display_tilde(", ".display()", ".to_string_lossy()"];
+
+/// An identifier, a field's included, with one of these as a `_`-separated
+/// part names a path: `dir`, `start_dir`, `jar_socket`.
+const PATH_WORDS: &[&str] = &["dir", "cwd", "path", "socket"];
 
 /// Text calls that show such a name as it is, each by its file and a piece
 /// of its arguments, and why.
@@ -411,11 +419,85 @@ fn no_text_spyc_builds_shows_a_name_it_didnt_write_uncleaned() {
     );
 }
 
+/// Every identifier in `code`, a field's and a path's tail included.
+fn idents(code: &[char]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < code.len() {
+        if ident(code[at]) && (at == 0 || !ident(code[at - 1])) {
+            let end = (at..code.len())
+                .find(|&i| !ident(code[i]))
+                .unwrap_or(code.len());
+            out.push(code[at..end].iter().collect());
+            at = end;
+        } else {
+            at += 1;
+        }
+    }
+    out
+}
+
+/// Whether `code` reads a path: a [`PATH_READS`] call, an identifier a
+/// [`PATH_WORDS`] part names, or one of `names`.
+fn reads_a_path(code: &[char], names: &[String]) -> bool {
+    let text: String = code.iter().collect();
+    PATH_READS.iter().any(|read| text.contains(read))
+        || idents(code).iter().any(|word| {
+            names.contains(word) || word.split('_').any(|part| PATH_WORDS.contains(&part))
+        })
+}
+
+/// The names in `code` (a function, up to a call) a plain `let` binds from
+/// a path.
+fn path_names(code: &[char]) -> Vec<String> {
+    let mut names = Vec::new();
+    for at in find_all(code, "let ") {
+        if at > 0 && ident(code[at - 1]) {
+            continue;
+        }
+        let rest = &code[at + 4..];
+        let Some(eq) = rest.iter().position(|&c| c == '=' || c == ';') else {
+            continue;
+        };
+        let pattern: String = rest[..eq].iter().collect();
+        let name = pattern
+            .trim_start_matches("mut ")
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if rest[eq] != '=' || name.is_empty() || !name.chars().all(ident) {
+            continue;
+        }
+        let init = &rest[eq + 1..];
+        let end = init.iter().position(|&c| c == ';').unwrap_or(init.len());
+        if reads_a_path(&init[..end], &names) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 /// The end-cutting cleaners' calls in `code`, and each one that takes a
-/// path.
+/// path; and each `use` that imports a cleaner by name, whose calls (under
+/// any name) this rule couldn't find.
 fn path_cut_offenders(code: &[char]) -> (usize, Vec<String>) {
     let mut end_cuts = 0;
     let mut offenders = Vec::new();
+    for at in find_all(code, "use ") {
+        if at > 0 && ident(code[at - 1]) {
+            continue;
+        }
+        let end = code[at..]
+            .iter()
+            .position(|&c| c == ';')
+            .map_or(code.len(), |n| at + n);
+        let statement: String = code[at..end].iter().collect();
+        if statement.contains("clean::") {
+            offenders.push(statement.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+    }
     for cleaner in ["clean::shown(", "clean::shown_name("] {
         for at in find_all(code, cleaner) {
             let open = at + cleaner.chars().count() - 1;
@@ -423,8 +505,9 @@ fn path_cut_offenders(code: &[char]) -> (usize, Vec<String>) {
                 continue;
             };
             end_cuts += 1;
-            let args: String = code[open..=close].iter().collect();
-            if PATH_READS.iter().any(|read| args.contains(read)) {
+            let names = path_names(&code[function_start(code, at)..at]);
+            if reads_a_path(&code[open..=close], &names) {
+                let args: String = code[open..=close].iter().collect();
                 let args = args.split_whitespace().collect::<Vec<_>>().join(" ");
                 offenders.push(format!("{cleaner}{args}"));
             }
@@ -435,7 +518,6 @@ fn path_cut_offenders(code: &[char]) -> (usize, Vec<String>) {
 
 /// Rule 3 reads each shape a path takes on its way to a cleaner.
 #[test]
-#[ignore = "red: rule 3 sees a path only as a .display() inside the call (#1868)"]
 fn rule_three_reads_every_shape_of_a_path() {
     let offenders = |snippet: &str| {
         let code: Vec<char> = crate::guard_support::code_only(snippet).chars().collect();

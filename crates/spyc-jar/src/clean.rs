@@ -3,10 +3,11 @@
 //! Such text is a process's command line, a tab's label or command, a
 //! program's name, a refusal that came off a socket. Every question, flash,
 //! stand-in line and terminal message built from such a name goes through
-//! [`shown`], or [`shown_path`] for a path, which keeps its end. It lives here because spyc depends on this crate and never the
-//! reverse, so both use the one cleaner.
+//! [`shown`], or [`shown_path`] for a path, which keeps its end. It lives
+//! here because spyc depends on this crate and never the reverse, so both
+//! use the one cleaner.
 
-use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
+use unicode_width::UnicodeWidthStr as _;
 
 /// The most of a name a question, a flash or a stand-in line shows, in
 /// columns, the cut's count included.
@@ -24,34 +25,38 @@ pub const AT_LEAST: usize = 24;
 /// escaped, `\u{202e}`, so it is seen and does nothing to the text around
 /// it. A run of other whitespace becomes one space, so padding can't push the
 /// rest out of view. Past `at_most` columns the text is cut, by display
-/// width, and the characters cut counted,
+/// width and never inside an escape, and the characters cut counted,
 /// `… (+40 more chars)`, so a long name reads as long rather than as its
-/// start; the count fits inside `at_most`, given room for it (some 25
-/// characters). Shown again, it is unchanged.
+/// start; the count fits inside `at_most`, which is at least [`AT_LEAST`].
+/// Shown again, it is unchanged.
 pub fn shown(text: &str, at_most: usize) -> String {
     let at_most = at_most.max(AT_LEAST);
-    let out = escaped(text);
+    let pieces = pieces(text);
+    let out = pieces.concat();
     if out.width() <= at_most {
         return out;
     }
     let total = out.chars().count();
     // The count of everything is at least as wide as the count of what's cut.
     let room = at_most.saturating_sub(cut_mark(total).width());
-    let mut kept = String::new();
+    let mut kept: Vec<&str> = Vec::new();
     let mut columns = 0;
-    for c in out.chars() {
-        columns += c.width().unwrap_or(0);
+    for piece in &pieces {
+        columns += piece.width();
         if columns > room {
             break;
         }
-        kept.push(c);
+        kept.push(piece);
     }
-    // A sequence can be wider than its characters (an emoji and its
-    // variation selector): the whole is measured.
-    while kept.width() > room {
+    // A sequence can be wider than its pieces (an emoji and its variation
+    // selector): the whole is measured.
+    while kept.concat().width() > room {
         kept.pop();
     }
-    let kept = kept.trim_end();
+    while kept.last() == Some(&" ") {
+        kept.pop();
+    }
+    let kept = kept.concat();
     format!("{kept}{}", cut_mark(total - kept.chars().count()))
 }
 
@@ -61,36 +66,41 @@ pub fn shown(text: &str, at_most: usize) -> String {
 /// the last components that tell it from its neighbours:
 /// `(+40 more chars) …/project/src/main.rs`. The cut falls where a
 /// component starts when a whole one fits; a last component wider than the
-/// room keeps its end. Shown again, it is unchanged.
+/// room keeps its end. What is kept never starts with a mark that would join
+/// the `…`. Shown again, it is unchanged.
 pub fn shown_path(path: &str, at_most: usize) -> String {
     let at_most = at_most.max(AT_LEAST);
-    let out = escaped(path);
+    let pieces = pieces(path);
+    let out = pieces.concat();
     if out.width() <= at_most {
         return out;
     }
     let total = out.chars().count();
     let room = at_most.saturating_sub(front_mark(total).width());
-    let mut kept: Vec<char> = Vec::new();
+    let mut kept: Vec<&str> = Vec::new();
     let mut columns = 0;
-    for c in out.chars().rev() {
-        columns += c.width().unwrap_or(0);
+    for piece in pieces.iter().rev() {
+        columns += piece.width();
         if columns > room {
             break;
         }
-        kept.push(c);
+        kept.push(piece);
     }
     kept.reverse();
-    let mut kept: String = kept.into_iter().collect();
-    while kept.width() > room {
+    while kept.concat().width() > room {
         kept.remove(0);
     }
-    if let Some(slash) = kept.find('/')
+    if let Some(slash) = kept.iter().position(|p| *p == "/")
         && slash > 0
         && slash + 1 < kept.len()
     {
         kept.drain(..slash);
     }
-    let kept = kept.trim_start();
+    let lead = kept
+        .iter()
+        .take_while(|p| **p == " " || p.width() == 0)
+        .count();
+    let kept = kept[lead..].concat();
     format!("{}{kept}", front_mark(total - kept.chars().count()))
 }
 
@@ -111,24 +121,21 @@ pub fn seen(text: &str) -> String {
     out
 }
 
-/// `text` escaped as [`seen`] escapes it.
+/// `text` escaped as [`seen`] escapes it, as the pieces a cut keeps or
+/// drops whole: a character, or a whole escape.
 ///
 /// Each run of other whitespace becomes one space, and the ends are trimmed.
-fn escaped(text: &str) -> String {
-    let mut out = String::new();
-    let mut in_space = false;
+fn pieces(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     for c in text.trim().chars() {
         if c.is_control() || unseen(c) {
-            out.extend(c.escape_default());
-            in_space = false;
+            out.push(c.escape_default().collect());
         } else if c.is_whitespace() {
-            if !in_space {
-                out.push(' ');
+            if out.last().is_none_or(|p| p != " ") {
+                out.push(" ".to_owned());
             }
-            in_space = true;
         } else {
-            out.push(c);
-            in_space = false;
+            out.push(c.to_string());
         }
     }
     out
@@ -140,14 +147,27 @@ pub fn shown_name(name: &str) -> String {
     shown(name, NAME_AT_MOST)
 }
 
+/// The most a cut's mark counts; past it the mark says `9999999+`, so it fits
+/// [`AT_LEAST`] whatever was cut.
+const COUNT_AT_MOST: usize = 9_999_999;
+
+/// The count a cut's mark gives for `hidden` characters.
+fn count(hidden: usize) -> String {
+    if hidden > COUNT_AT_MOST {
+        format!("{COUNT_AT_MOST}+")
+    } else {
+        hidden.to_string()
+    }
+}
+
 /// What a cut of `hidden` characters says.
 fn cut_mark(hidden: usize) -> String {
-    format!("… (+{hidden} more chars)")
+    format!("… (+{} more chars)", count(hidden))
 }
 
 /// What a cut of a path's first `hidden` characters says.
 fn front_mark(hidden: usize) -> String {
-    format!("(+{hidden} more chars) …")
+    format!("(+{} more chars) …", count(hidden))
 }
 
 /// A format character (Unicode's general category Cf, as of Unicode 16.0).
@@ -347,7 +367,6 @@ mod tests {
     /// The cut's mark fits the floor whatever the count, so even a cut of
     /// a hundred million characters at [`AT_LEAST`] is shown again unchanged.
     #[test]
-    #[ignore = "red: a count of 9 digits widens the mark past the floor (#1868)"]
     fn the_cut_mark_fits_the_floor_for_any_count() {
         use unicode_width::UnicodeWidthStr as _;
         for hidden in [0, 99_999_999, 100_000_000, usize::MAX] {
@@ -365,7 +384,6 @@ mod tests {
     /// A cut keeps or drops an escape whole: half of one would hide what it
     /// stands for.
     #[test]
-    #[ignore = "red: a cut can land inside an escape (#1868)"]
     fn a_cut_never_splits_an_escape() {
         let end = shown(
             &format!("{}\u{202e}{}", "x".repeat(18), "y".repeat(100)),
@@ -382,12 +400,32 @@ mod tests {
     /// What a front cut keeps never starts with a mark that would join the
     /// `…` before it.
     #[test]
-    #[ignore = "red: a front cut can keep a combining mark first (#1868)"]
     fn a_front_cut_never_starts_with_a_joining_mark() {
         let path = format!("/{}\u{301}{}", "y".repeat(100), "x".repeat(21));
         assert_eq!(
             shown_path(&path, 40),
             format!("(+102 more chars) …{}", "x".repeat(21))
+        );
+    }
+
+    #[test]
+    fn a_path_of_wide_sequences_is_cut_by_the_columns_it_takes() {
+        use unicode_width::UnicodeWidthStr as _;
+        let out = shown_path(&format!("/{}", "\u{2764}\u{fe0f}".repeat(50)), 30);
+        assert!(out.width() <= 30, "{out}");
+        assert!(out.ends_with("\u{2764}\u{fe0f}"), "{out}");
+    }
+
+    #[test]
+    fn a_cut_drops_the_space_beside_it_and_the_ends_are_trimmed() {
+        assert_eq!(shown("  x   y  ", 60), "x y");
+        assert_eq!(
+            shown(&format!("{} {}", "a".repeat(20), "b".repeat(100)), 40),
+            format!("{}… (+101 more chars)", "a".repeat(20))
+        );
+        assert_eq!(
+            shown_path(&format!("{} {}", "a".repeat(100), "b".repeat(20)), 40),
+            format!("(+101 more chars) …{}", "b".repeat(20))
         );
     }
 

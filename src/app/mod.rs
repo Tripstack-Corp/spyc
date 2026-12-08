@@ -196,6 +196,7 @@ mod run;
 mod runtime;
 mod scheduler;
 mod session;
+mod session_picker;
 mod session_restore;
 mod shell_agents;
 mod skill;
