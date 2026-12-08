@@ -204,6 +204,19 @@ fn a_lookup_that_takes_its_answer_slowly_is_closed_at_its_deadline() {
     );
 }
 
+/// A lookup whose 5 s run out while the jar works on its answer is sent
+/// nothing: with no time left, the jar closes it without writing.
+#[test]
+fn a_lookup_out_of_time_as_its_answer_is_ready_is_sent_nothing() {
+    let pause = super::pause_points::Pause::new(&["lookup-asked"]);
+    let jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
+    let sent = sent_a_lookup_out_of_time(&jar.socket, &pause, "lookup-asked");
+    assert!(
+        sent.is_empty(),
+        "a lookup out of time was sent its answer: {sent:?}"
+    );
+}
+
 /// A lookup's question is whole within 5 s of its welcome: one begun inside
 /// them and trickled past them is not answered. Begun 3 s on, a byte every
 /// 600 ms, it is whole about 6 s on, where a frame's own 5 s from its start
