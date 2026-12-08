@@ -212,4 +212,35 @@ mod tests {
             assert!(!beside || why.lines().any(|l| l == "kill 4242"), "{why}");
         }
     }
+    /// A refusal of a tab nothing can make startable says so, and gives
+    /// `^a x`; one that gives a kill for what still runs says the kill
+    /// doesn't make the tab startable (#1792, the owner's ruling for rc.1).
+    #[test]
+    fn a_refusal_that_lasts_says_the_tab_cant_be_restarted() {
+        let left = vec![(4242, Some("sh -c cat".to_string()))];
+        for (left, told, jarred, saved) in [
+            (Vec::new(), false, true, false),
+            (Vec::new(), true, true, false),
+            (Vec::new(), false, true, true),
+            (left, false, false, false),
+        ] {
+            let kill = !left.is_empty();
+            let refused = crate::pane::earlier::Refused {
+                left,
+                told,
+                jarred,
+                saved,
+                starting: false,
+            };
+            let why = super::said(refused.into(), None).to_string();
+            assert!(
+                why.contains("can't be restarted") && why.contains("^a x"),
+                "{why}"
+            );
+            assert!(
+                !kill || why.contains("doesn't make this tab startable"),
+                "{why}"
+            );
+        }
+    }
 }
