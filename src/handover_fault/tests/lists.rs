@@ -676,7 +676,7 @@ pub(super) const DATA_TRAITS: &[&str] = &[
 pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/state/sessions/claim.rs",
-        "claim_in",
+        "claim_shown_in",
         "a take-over's claim on a saved session, at a person's answer: no handover takes one",
     ),
     (
