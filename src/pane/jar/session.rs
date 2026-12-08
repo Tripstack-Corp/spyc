@@ -543,12 +543,14 @@ pub(super) fn start_in(
     // (`crate::child_io`).
     let input = crate::child_io::input(&start.encode()).context("hand the jar its start")?;
     // Only its start, of spyc's descriptors (#1614).
-    let mut jar = spyc_jar::spawn::Spawn::new(&place.binary)
-        .arg0(format!("spyc-jar {name}"))
-        .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
-        .stdin(input)
-        .spawn()
-        .with_context(|| format!("start {}", place.binary.display()))?;
+    let mut jar = tied(
+        spyc_jar::spawn::Spawn::new(&place.binary)
+            .arg0(format!("spyc-jar {name}"))
+            .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
+            .stdin(input),
+    )
+    .spawn()
+    .with_context(|| format!("start {}", place.binary.display()))?;
     // Its point is the caller's (`detach.jar-started`, `move.jar-started`),
     // once this returns with the jar live.
     crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionJar);
@@ -567,6 +569,20 @@ pub(super) fn start_in(
         std::thread::sleep(START_POLL);
     }
     Ok(socket)
+}
+
+/// `spawn`, tied to the test process, so a test's jar ends once its test
+/// has (`crate::test_jars`). Called inside the start's statement, so the
+/// handover guard reads that as the session jar's start.
+#[cfg(test)]
+fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
+    spawn.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline())
+}
+
+/// `spawn` as it is: only a test's jar is tied.
+#[cfg(not(test))]
+const fn tied(spawn: spyc_jar::spawn::Spawn) -> spyc_jar::spawn::Spawn {
+    spawn
 }
 
 #[cfg(test)]

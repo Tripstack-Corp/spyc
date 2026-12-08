@@ -56,6 +56,10 @@ mod sysinfo;
 mod taskfile;
 mod term_title;
 mod terminal;
+#[cfg(test)]
+mod test_jars;
+#[cfg(test)]
+mod test_programs;
 mod ui;
 mod wiring;
 
@@ -720,6 +724,12 @@ mod module_doc_guard;
 
 #[cfg(test)]
 mod pid_guard;
+
+#[cfg(test)]
+mod test_program_guard;
+
+#[cfg(test)]
+mod lifeline_guard;
 
 #[cfg(test)]
 mod size_guard;

@@ -20,6 +20,10 @@ use spyc_jar::proto::{self, Msg, Role, reason};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 #[path = "common/programs.rs"]
 mod programs;
@@ -37,8 +41,7 @@ struct Jar {
 
 impl Drop for Jar {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        test_jars::end_jar(&mut self.process, None);
     }
 }
 
@@ -53,7 +56,7 @@ impl Jar {
             .tempdir_in("/tmp")
             .unwrap();
         let socket = dir.path().join("j.sock");
-        let mut process = Command::new(binary)
+        let mut process = test_jars::tie(&mut Command::new(binary))
             .args(["--wire", "1"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -73,9 +76,7 @@ impl Jar {
                     cols: 80,
                     hold: None,
                     exit_linger: None,
-                    argv: ["/bin/sh", "-c", "while read l; do echo got=$l; done"]
-                        .map(String::from)
-                        .to_vec(),
+                    argv: vec!["/bin/sh".into(), "-c".into(), test_programs::echoes_lines()],
                 }
                 .encode(),
             )

@@ -32,6 +32,10 @@ use spyc_jar::proto::{self, JarSignal, Msg, Role, SNAPSHOT_VT, Snapshot};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 #[path = "jar_compat/downgrade.rs"]
 mod downgrade;
@@ -68,8 +72,6 @@ const WELCOME: u8 = 64;
 /// them picks another unassigned number below 64 here.
 const UNKNOWN_CRITICAL: u8 = 59;
 const UNKNOWN_ANCILLARY: u8 = 60;
-/// The program: an echo of each line it reads, until its input ends.
-const PROGRAM: &str = "stty -echo; while read l; do echo got=$l; done";
 
 #[test]
 fn a_later_spyc_drives_a_released_jar() {
@@ -318,7 +320,7 @@ struct OldJar {
 
 impl OldJar {
     fn start() -> Self {
-        Self::start_with(&[], PROGRAM)
+        Self::start_with(&[], &test_programs::echoes_lines_quietly())
     }
 
     /// A jar started with `extra` after `--wire 1`, running `program`.
@@ -357,7 +359,7 @@ impl OldJar {
             .prefix("jar-stderr")
             .tempfile()
             .expect("the jar's stderr file");
-        let process = Command::new(&binary)
+        let process = test_jars::tie(&mut Command::new(&binary))
             .args(["--wire", "1"])
             .args(extra)
             .stdin(stdin)
@@ -463,13 +465,7 @@ impl Drop for OldJar {
                 std::fs::read_to_string(self.stderr.path()).unwrap_or_else(|e| format!("({e})"))
             );
         }
-        if let Some(pid) = self.program.and_then(|p| i32::try_from(p).ok())
-            && let Some(pid) = rustix::process::Pid::from_raw(pid)
-        {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        test_jars::end_jar(&mut self.process, self.program);
     }
 }
 

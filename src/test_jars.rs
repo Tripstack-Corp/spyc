@@ -1,0 +1,331 @@
+#![allow(dead_code)]
+
+//! Ending what a test started in a jar, however the test ends: a jar a test
+//! drops, or unwinds past in a panic, takes with it every process group its
+//! children lead, its program's among them, whether or not the test learned
+//! the program's pid. A program that ignores the hangup its terminal's end
+//! sends outlives its jar else. And a jar whose test was killed, so dropped
+//! nothing, ends itself: [`lifeline`]. And no test process starts a jar or
+//! a program before it holds the Mac's one-run slot: [`take_slot`]. One file for every test crate, as
+//! `crate::patience` is: the library's tests reach it as `crate::test_jars`,
+//! an integration test includes it with
+//! `#[path = "../src/test_jars.rs"] mod test_jars;`. Each crate uses only
+//! some of it.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::OnceLock;
+
+use rustix::process::{Pid, Signal, kill_process_group};
+
+/// The process groups the children of `parent` lead: a jar's program leads
+/// its own, its terminal's session, and so does each helper an upgrade
+/// starts.
+pub fn groups_its_children_lead(parent: u32) -> Vec<Pid> {
+    ps_says(&["-A", "-o", "pid=,ppid=,pgid="])
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace().map(|w| w.parse::<u32>().ok());
+            let (pid, ppid, pgid) = (fields.next()??, fields.next()??, fields.next()??);
+            (ppid == parent && pgid == pid)
+                .then(|| i32::try_from(pid).ok().and_then(Pid::from_raw))
+                .flatten()
+        })
+        .collect()
+}
+
+/// What `ps` says given `args`, read from a file: a pipe's reader waits
+/// for its end, which a child another thread spawns meanwhile can hold.
+fn ps_says(args: &[&str]) -> String {
+    use std::io::{Read, Seek};
+    let Ok(mut out) = tempfile::tempfile() else {
+        return String::new();
+    };
+    let Ok(to) = out.try_clone() else {
+        return String::new();
+    };
+    let ran = Command::new("ps")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(to)
+        .stderr(std::process::Stdio::null())
+        .status();
+    let mut said = String::new();
+    if ran.is_ok() && out.rewind().is_ok() {
+        let _ = out.read_to_string(&mut said);
+    }
+    said
+}
+
+/// End `jar`, every process group its children lead, and `program`'s
+/// group when the test learned it. The jar goes first, so it starts nothing
+/// more; a stopped group is continued so it takes the kill. A jar already
+/// ended has no children left to find, so only `program` is ended then.
+pub fn end_jar(jar: &mut Child, program: Option<u32>) {
+    let mut groups = match jar.try_wait() {
+        Ok(None) => groups_its_children_lead(jar.id()),
+        _ => Vec::new(),
+    };
+    groups.extend(
+        program
+            .and_then(|p| i32::try_from(p).ok())
+            .and_then(Pid::from_raw),
+    );
+    let _ = jar.kill();
+    let _ = jar.wait();
+    for group in groups {
+        let _ = kill_process_group(group, Signal::CONT);
+        let _ = kill_process_group(group, Signal::KILL);
+    }
+}
+
+/// A jar a test started itself, ended with [`end_jar`] when the test is,
+/// passing or not.
+pub struct Ending(pub Child);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        end_jar(&mut self.0, None);
+    }
+}
+
+/// The variable that ties a jar to this test process (`spyc-jar`'s
+/// `jar::lifeline`, a debug build's): it names [`lifeline`].
+pub const LIFELINE: &str = "SPYC_JAR_TEST_LIFELINE";
+
+/// The start of a lifeline's name; the test process's pid follows.
+const LIFELINE_PREFIX: &str = "spyc-test-lifeline-";
+
+/// This test process's lifeline, made the first time it is asked for: a
+/// FIFO it holds open until it ends, however it ends. A jar started with
+/// [`LIFELINE`] naming it ends its program and goes once nothing holds it.
+/// The lifelines of test processes that have gone are removed first. When
+/// none can be held, it is the empty path, which ties no jar, and that is
+/// said once.
+pub fn lifeline() -> &'static Path {
+    static MADE: OnceLock<(PathBuf, Option<File>)> = OnceLock::new();
+    &MADE
+        .get_or_init(|| {
+            take_slot();
+            let dir = std::env::temp_dir();
+            remove_gone_lifelines(&dir);
+            let path = dir.join(format!("{LIFELINE_PREFIX}{}", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            let made = Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .is_ok_and(|s| s.success());
+            // Read and write, so opening it waits for no reader.
+            let held = made
+                .then(|| {
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&path)
+                        .ok()
+                })
+                .flatten();
+            if held.is_none() {
+                // Left there unheld, it would end every jar that opened it.
+                let _ = std::fs::remove_file(&path);
+                eprintln!(
+                    "no lifeline at {}: a jar this test starts outlives the test if it is killed",
+                    path.display()
+                );
+                return (PathBuf::new(), None);
+            }
+            (path, held)
+        })
+        .0
+}
+
+/// Remove the lifelines in `dir` whose test processes have gone.
+fn remove_gone_lifelines(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let gone = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(LIFELINE_PREFIX))
+            .and_then(|pid| pid.parse::<i32>().ok())
+            .and_then(Pid::from_raw)
+            .is_some_and(|pid| {
+                rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
+            });
+        if gone {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// `command`, a jar or a spyc that may start one, tied to this test
+/// process by [`lifeline`].
+pub fn tie(command: &mut Command) -> &mut Command {
+    command.env(LIFELINE, lifeline())
+}
+
+/// The variable a run that holds the slot already names its descriptor on
+/// it in, as `heavy.sh` does for a run on the Mac.
+pub const SLOT_FD: &str = "SPYC_TEST_SLOT_FD";
+
+/// The slot's file, under `home`.
+fn slot_path(home: &Path) -> PathBuf {
+    home.join(".cache/spyc/mac-slot.lock")
+}
+
+/// Take the Mac's one-run slot for this test process, the first time it is
+/// asked, and hold it until the process ends: a kernel `flock` on
+/// `$HOME/.cache/spyc/mac-slot.lock`, as `heavy.sh` takes it, so two test
+/// runs never load the machine at once. In a container it is the
+/// container's own, under its `HOME`. A run that holds it already says so
+/// in [`SLOT_FD`], and nothing is taken; nor is it when a test process this
+/// one descends from holds it (a test run again as a helper). A wait says who holds it; a slot
+/// that can't be taken is said once, and the test carries on.
+pub fn take_slot() {
+    static TAKEN: OnceLock<Option<File>> = OnceLock::new();
+    TAKEN.get_or_init(|| {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            eprintln!("no HOME, so no test slot: this test process runs beside any other");
+            return None;
+        };
+        let path = slot_path(&home);
+        if let Some(fd) = std::env::var_os(SLOT_FD) {
+            let numbered = fd.to_str().is_some_and(|f| f.parse::<u32>().is_ok());
+            if numbered && !names(&fd, &path) {
+                eprintln!(
+                    "{SLOT_FD}={} names no descriptor on {}: taken as held by the run that set it",
+                    fd.to_string_lossy(),
+                    path.display()
+                );
+            }
+            return None;
+        }
+        match hold(&path) {
+            Ok(file) => file,
+            Err(e) => {
+                eprintln!(
+                    "the test slot {} can't be taken ({e:#}): this test process runs beside any other",
+                    path.display()
+                );
+                None
+            }
+        }
+    });
+}
+
+/// Whether descriptor `fd` of this process is open on the file at `path`.
+fn names(fd: &std::ffi::OsStr, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(fd) = fd.to_str().and_then(|f| f.parse::<u32>().ok()) else {
+        return false;
+    };
+    match (
+        std::fs::metadata(format!("/dev/fd/{fd}")),
+        std::fs::metadata(path),
+    ) {
+        (Ok(open), Ok(slot)) => open.dev() == slot.dev() && open.ino() == slot.ino(),
+        _ => false,
+    }
+}
+
+/// The slot at `path`, locked: at once when it is free, else once its
+/// holder, named on standard error meanwhile, lets it go. None when its
+/// holder is a test process this one descends from, a test run again as a
+/// helper: the run is its ancestor's, which a wait would never end.
+fn hold(path: &Path) -> anyhow::Result<Option<File>> {
+    use anyhow::Context;
+    use rustix::fs::{FlockOperation, flock};
+    use rustix::io::Errno;
+    let dir = path.parent().context("the slot's directory")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    let holder = path.with_extension("lock.holder");
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(Errno::WOULDBLOCK) => {
+            let said = std::fs::read_to_string(&holder).unwrap_or_default();
+            if held_by_an_ancestor(&said) {
+                return Ok(None);
+            }
+            wait_for(&file, path, &said)?;
+        }
+        Err(e) => return Err(e).context("lock the slot"),
+    }
+    let exe = std::env::current_exe().map_or_default(|e| e.display().to_string());
+    let _ = std::fs::write(
+        &holder,
+        format!("a test process, pid {}: {exe}\n", std::process::id()),
+    );
+    Ok(Some(file))
+}
+
+/// Whether `said`, the slot's holder as its `.holder` file names it
+/// (`... pid N ...`), is an ancestor of this process.
+fn held_by_an_ancestor(said: &str) -> bool {
+    let Some(holder) = said
+        .split_once("pid ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|n| n.parse::<u32>().ok())
+    else {
+        return false;
+    };
+    let mut at = std::process::id();
+    // A helper is a test's child; a few generations more allow for a shell
+    // between them.
+    for _ in 0..8 {
+        let Some(parent) = parent_of(at) else {
+            return false;
+        };
+        if parent == holder {
+            return true;
+        }
+        if parent <= 1 {
+            return false;
+        }
+        at = parent;
+    }
+    false
+}
+
+/// Process `pid`'s parent, as `ps` reads it.
+fn parent_of(pid: u32) -> Option<u32> {
+    ps_says(&["-o", "ppid=", "-p", &pid.to_string()])
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// Lock `file`, the slot at `path`, once its holder, `said`, named on
+/// standard error meanwhile, lets it go.
+fn wait_for(file: &File, path: &Path, said: &str) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use rustix::fs::{FlockOperation, flock};
+    use rustix::io::Errno;
+    eprintln!(
+        "waiting for the test slot {}, held by: {}",
+        path.display(),
+        if said.trim().is_empty() {
+            "(not said)"
+        } else {
+            said.trim()
+        }
+    );
+    loop {
+        match flock(file, FlockOperation::LockExclusive) {
+            Err(Errno::INTR) => {}
+            done => return done.context("lock the slot"),
+        }
+    }
+}
+
+/// `command`, a test process this one starts, told that it runs in this
+/// one's slot, so it takes none of its own (and waits on no parent).
+pub fn in_this_slot(command: &mut Command) -> &mut Command {
+    command.env(SLOT_FD, "held by the test process that started this one")
+}

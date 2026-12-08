@@ -1431,15 +1431,7 @@ fn a_tab_taken_back_across_a_gap_has_its_program_repaint() {
     let program = dir.path().join("program.sh");
     std::fs::write(
         &program,
-        format!(
-            "trap 'stty size' WINCH\n\
-             printf 'ready\\n'\n\
-             while [ ! -e {go} ]; do sleep 0.05; done\n\
-             head -c 6000000 /dev/zero | tr '\\0' x\n\
-             printf '\\nflooded\\n'\n\
-             while :; do sleep 0.05; done\n",
-            go = go.display()
-        ),
+        crate::test_programs::repaints_on_resize_after(&go),
     )
     .unwrap();
     let command = format!("sh {}", program.display());

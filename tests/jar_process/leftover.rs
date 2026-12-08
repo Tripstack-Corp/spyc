@@ -25,7 +25,7 @@ impl Drop for Leftover {
 /// end-of-file waits for the leftover.
 #[test]
 fn a_program_that_leaves_a_process_on_its_terminal_is_reported_ended() {
-    let mut jar = Jar::keeping_its_exit(&[], &sh("set -m; sleep 300 & echo \"bg=$!\"; exit 3"));
+    let mut jar = Jar::keeping_its_exit(&[], &sh(&test_programs::leaves_a_job_on_its_terminal()));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let seen = read_until(&mut owner, true, |s| {

@@ -379,7 +379,7 @@ fn lingered(shared: &Shared, st: &State) -> bool {
 /// End the program as closing its terminal would: `SIGHUP` to its process
 /// group, then `SIGKILL` if it hasn't gone within two seconds. The reaper ends
 /// the jar once the exit is recorded, no owner being there to collect it.
-fn end_program(shared: &Shared) {
+pub(super) fn end_program(shared: &Shared) {
     use rustix::process::Signal;
     let Some(pid) = i32::try_from(shared.child_pid())
         .ok()

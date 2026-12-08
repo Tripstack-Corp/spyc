@@ -65,6 +65,7 @@ impl Spyc {
         cmd.args(args);
         cmd.cwd(&dirs.project);
         cmd.env_clear();
+        cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
         for (k, v) in dirs.env() {
             cmd.env(k, v);
         }
@@ -496,6 +497,7 @@ impl Proxy {
             .arg("--mcp")
             .current_dir(&dirs.project)
             .env_clear()
+            .env(crate::test_jars::LIFELINE, crate::test_jars::lifeline())
             .envs(dirs.env())
             .envs(agent_env.iter().map(|(k, v)| (k, v)))
             .stdin(std::process::Stdio::piped())

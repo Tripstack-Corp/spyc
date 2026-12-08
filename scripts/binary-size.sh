@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Hold each shipped binary to its size budget (#933).
+# Hold each shipped binary to its size budget (#933), and to carrying no test's
+# variable: SPYC_JAR_TEST_LIFELINE is read and set by debug builds only.
 #
 #   scripts/binary-size.sh NAME=PATH...
 #
 # NAME is a line in the budgets file (scripts/binary-size-budgets, or
 # $SPYC_SIZE_BUDGETS), PATH the binary. Prints each one's size, its budget and
-# the room left, and fails when one is over its budget, has none, or isn't
-# there. On CI the same table goes to the job's summary.
+# the room left, and fails when one is over its budget, has none, isn't
+# there, or carries the variable. On CI the same table goes to the job's
+# summary.
 set -euo pipefail
 
 budgets="${SPYC_SIZE_BUDGETS:-$(dirname "$0")/binary-size-budgets}"
@@ -40,6 +42,11 @@ for pair in "$@"; do
     else
         verdict="$(mib "$room") left"
     fi
+    if LC_ALL=C grep -q -a -F SPYC_JAR_TEST_LIFELINE "$path"; then
+        echo "$name: carries SPYC_JAR_TEST_LIFELINE, which only a debug build may"
+        verdict="$verdict; carries SPYC_JAR_TEST_LIFELINE"
+        failed=1
+    fi
     printf '%-26s %10s of %10s  %s\n' "$name" "$(mib "$size")" "$(mib "$budget")" "$verdict"
     table="$table
 | \`$name\` | $(mib "$size") | $(mib "$budget") | $verdict |"
@@ -49,6 +56,6 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '### Release binary sizes\n\n%s\n' "$table" >> "$GITHUB_STEP_SUMMARY"
 fi
 if [ "$failed" != 0 ]; then
-    echo "over a budget, or unchecked: see BUILD.md, \"Release binary size\", to raise one"
+    echo "over a budget, unchecked, or carrying a test's variable: see BUILD.md, \"Release binary size\""
     exit 1
 fi

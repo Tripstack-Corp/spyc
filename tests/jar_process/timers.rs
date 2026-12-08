@@ -500,9 +500,7 @@ fn a_slow_holder_is_busy_leaks_nothing_and_the_next_upgrade_works() {
 fn a_holder_that_never_takes_the_blob_cannot_hold_the_jar_parked() {
     let mut jar = Jar::start(
         &[],
-        &sh(
-            "yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c 1000000; while read l; do echo got=$l; done",
-        ),
+        &sh(&test_programs::prints_lines_then_echoes(1_000_000)),
     );
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");

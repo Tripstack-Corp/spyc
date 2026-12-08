@@ -15,13 +15,6 @@ const ALONE: &str = "PTY_TEST_STRAYS";
 const STRAYS: usize = 2000;
 /// Threads opening PTYs.
 const OPENERS: usize = 4;
-/// A stray: it names the terminals it inherited (each descriptor from 3 to
-/// 255 that `test -t` finds one) on a `held` line, then ends. Its standard
-/// streams aren't terminals: input is `/dev/null`, output a file.
-const STRAY: &str = "fd=3; held=; while [ $fd -lt 256 ]; do \
-     if [ -t $fd ]; then held=\"$held $fd\"; fi; fd=$((fd + 1)); done; \
-     if [ -n \"$held\" ]; then echo held$held; fi";
-
 /// The descriptors each `held` line in `report` names.
 fn held(report: &std::path::Path) -> Vec<Vec<String>> {
     std::fs::read_to_string(report)
@@ -71,10 +64,13 @@ impl Drop for Done {
     }
 }
 
-/// Run one stray, told to say `held` to `report`.
+/// Run one stray (`test_programs::names_the_terminals_it_inherited`), told
+/// to say `held` to `report`. Its standard streams aren't terminals: input
+/// is `/dev/null`, output a file.
 fn run_stray(report: &std::fs::File) {
+    let stray = crate::test_programs::names_the_terminals_it_inherited();
     let status = Command::new("/bin/sh")
-        .args(["-c", STRAY])
+        .args(["-c", &stray])
         .stdin(Stdio::null())
         .stdout(report.try_clone().expect("a copy of the report"))
         .stderr(Stdio::null())

@@ -49,9 +49,8 @@ fn a_stopped_jars_tab_reads_not_answering_and_live_again_once_it_answers() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let ticks =
-            "sh -c 'printf ready; while :; do sleep 1; [ -e go ] && printf back && rm go; done'";
-        assert!(app.open_pane_tab_in(ticks, dir.path()));
+        let ticks = crate::test_programs::ticks_until_told();
+        assert!(app.open_pane_tab_in(&ticks, dir.path()));
         land(&mut app);
         shows(&mut app, "ready");
         let socket = tabs(&mut app)

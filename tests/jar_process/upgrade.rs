@@ -76,16 +76,7 @@ pub fn upgrade_answer(
     (None, at.elapsed())
 }
 
-/// A shell loop that waits for `go` to exist: a step held until the test
-/// lets it go. It ends with the test's directory too, so a test that fails
-/// first leaves nothing waiting behind it.
-pub fn held_until(go: &std::path::Path) -> String {
-    format!(
-        "while [ -d {dir} ] && [ ! -e {go} ]; do sleep 0.05; done",
-        dir = go.parent().expect("a directory").display(),
-        go = go.display()
-    )
-}
+pub use super::test_programs::held_until;
 
 /// Read on `owner`, acknowledging, until `more` counts have come past the
 /// last one `seen` holds: the program runs and the jar serves it.

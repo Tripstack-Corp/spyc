@@ -57,10 +57,7 @@ fn a_signal_for_a_program_that_ended_meanwhile_goes_nowhere() {
     use spyc_jar::proto::reason;
     let marks = tempfile::tempdir().expect("tempdir");
     let go = marks.path().join("go");
-    let program = format!(
-        "trap '' TERM; while [ ! -e {go} ]; do sleep 0.05; done; echo bye",
-        go = go.display()
-    );
+    let program = test_programs::ignores_terminate_until(&go);
     let pause = Pause::new(&["signal-looked"]);
     let mut jar = Jar::start_env(&pause.env(), &[], &sh(&program));
     let mut owner = jar.connect(Role::Owner);

@@ -15,6 +15,8 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 
 #[path = "common/programs.rs"]
 mod programs;
@@ -54,6 +56,7 @@ impl Spyc {
         let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_spyc"));
         cmd.cwd(root);
         cmd.env_clear();
+        cmd.env(test_jars::LIFELINE, test_jars::lifeline());
         for (k, v) in [
             ("HOME", root.join("home")),
             ("XDG_STATE_HOME", root.join("state")),

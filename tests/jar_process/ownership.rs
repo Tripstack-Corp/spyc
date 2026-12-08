@@ -43,7 +43,7 @@ fn an_owner_that_pings_keeps_its_lease_while_it_stops_reading() {
     let deadline = Duration::from_millis(1000);
     let mut jar = Jar::start(
         &["--deadline-ms", "1000"],
-        &sh("i=0; while :; do i=$((i+1)); echo n=$i; done"),
+        &sh(&test_programs::counts_flat_out()),
     );
     let owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");

@@ -219,6 +219,7 @@ impl Jar {
             c.arg0(NAME);
             c
         };
+        test_jars::tie(&mut command);
         let process = command
             .envs(env.iter().copied())
             .args(["--wire", "1"])
@@ -321,13 +322,7 @@ impl Drop for Jar {
                 std::fs::read_to_string(self.stderr.path()).unwrap_or_else(|e| format!("({e})"))
             );
         }
-        if let Some(pid) = self.program.and_then(|p| i32::try_from(p).ok())
-            && let Some(pid) = rustix::process::Pid::from_raw(pid)
-        {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        test_jars::end_jar(&mut self.process, self.program);
     }
 }
 
@@ -638,7 +633,7 @@ fn a_live_owner_paces_the_program_and_loses_nothing() {
 fn a_new_owner_replays_from_what_the_last_one_acknowledged() {
     let mut jar = Jar::start(
         &["--ring", "8388608"],
-        &sh("i=0; while [ $i -lt 20000 ]; do echo line$i; i=$((i+1)); done; echo END"),
+        &sh(&test_programs::numbered_lines(20_000)),
     );
     let mut first = jar.connect(Role::Owner);
     first.send(&Msg::Replay { from: 0 }).unwrap();
@@ -740,7 +735,7 @@ fn while_it_grows(what: &str, mut measure: impl FnMut() -> u64, enough: impl Fn(
     }
 }
 
-/// With no owner, `jar`'s program printed [`MILLION_BS`] past its 64 KiB
+/// With no owner, `jar`'s program printed a million `b`s past its 64 KiB
 /// ring and then `END`: once the log stops growing, a new owner is replayed
 /// every byte from the first, with no gap.
 pub(crate) fn assert_every_byte_replays(jar: &mut Jar) {
@@ -1028,11 +1023,9 @@ fn the_foreground_process_group_is_reported_as_it_changes() {
 /// terminal doesn't echo what's typed: an echo lands inside a count's line
 /// under load (refute-B, B13), which reads as a count missing.
 fn counter() -> Vec<&'static str> {
-    vec![
-        "/bin/sh",
-        "-c",
-        "stty -echo; (i=0; while :; do i=$((i+1)); echo n=$i; sleep 0.005; done) & while read l; do echo got=$l; done",
-    ]
+    static PROGRAM: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(test_programs::counts_and_echoes);
+    vec!["/bin/sh", "-c", &PROGRAM]
 }
 
 /// The counts seen, which must run 1, 2, 3… with nothing missing or doubled.
@@ -1217,6 +1210,19 @@ fn an_upgrade_keeps_the_program_its_pty_and_every_connection() {
     assert!(!s.frames.is_empty(), "the resize is in the log");
 }
 
+/// A new binary for an upgrade, in `dir`, that refuses it, marking `mark`
+/// as it does. Built here, not a system binary: macOS kills a copy of
+/// `/usr/bin/false` for its signature, a refusal the binary never made.
+fn refusing_jar(dir: &std::path::Path, mark: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("jar-refusing");
+    write_program(
+        &path,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", mark.display()),
+    )
+    .expect("write the refusing jar");
+    path
+}
+
 #[test]
 fn an_upgrade_the_new_binary_refuses_leaves_the_old_jar_running() {
     let mut jar = Jar::start(&[], &counter());
@@ -1225,7 +1231,10 @@ fn an_upgrade_the_new_binary_refuses_leaves_the_old_jar_running() {
     let mut seen = read_while_it_comes(&mut owner, true, |s| {
         counts(s).last().is_some_and(|n| *n >= 10)
     });
-    for binary in ["/usr/bin/false", "/nonexistent/spyc-jar"] {
+    // The refusal must be the new binary's own: one that ran, and said no.
+    let refused = jar.dir.path().join("refused");
+    let refusing = refusing_jar(jar.dir.path(), &refused);
+    for binary in [refusing.to_str().expect("a path"), "/nonexistent/spyc-jar"] {
         owner
             .send(&Msg::Upgrade {
                 binary: binary.into(),
@@ -1259,6 +1268,10 @@ fn an_upgrade_the_new_binary_refuses_leaves_the_old_jar_running() {
     );
     more.text.splice(0..0, seen.text.clone());
     assert_unbroken(&more);
+    assert!(
+        refused.exists(),
+        "the refusing binary never ran: the refusal wasn't its own"
+    );
 }
 
 #[test]
@@ -1365,13 +1378,10 @@ fn field(fields: &[(String, String)], key: &str) -> String {
 #[test]
 fn a_finite_linger_ends_the_program_once_its_owner_has_gone() {
     for (program, why) in [
-        ("sleep 1000", "a program that ends on a hangup"),
-        (
-            "trap '' HUP; while :; do sleep 1; done",
-            "a program that ignores it",
-        ),
+        ("sleep 1000".to_string(), "a program that ends on a hangup"),
+        (test_programs::ignores_hangup(), "a program that ignores it"),
     ] {
-        let mut jar = Jar::start(&["--linger-ownerless-ms", "300"], &sh(program));
+        let mut jar = Jar::start(&["--linger-ownerless-ms", "300"], &sh(&program));
         let owner = jar.connect(Role::Owner);
         std::thread::sleep(Duration::from_millis(500));
         assert!(
@@ -1669,6 +1679,7 @@ fn a_jar_asked_for_a_wire_version_it_doesnt_speak_exits_75() {
         let dir = socket_dir();
         let socket = dir.path().join("j.sock");
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_spyc-jar"));
+        test_jars::tie(&mut cmd);
         if let Some(w) = wire {
             cmd.args(["--wire", w]);
         }
@@ -1716,7 +1727,7 @@ fn a_jar_refuses_a_socket_directory_others_could_reach() {
         let socket = sockets.join(format!("j{i}.sock"));
         let mark = dir.path().join("ran");
         let _ = std::fs::remove_file(&mark);
-        let mut jar = Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+        let mut jar = test_jars::tie(&mut Command::new(env!("CARGO_BIN_EXE_spyc-jar")))
             .args(["--wire", "1"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -2006,12 +2017,19 @@ fn a_failed_exec_leaves_a_jar_that_survives_the_next_refusal() {
         ),
         "{m:?}"
     );
+    // The refusal must be the new binary's own: one that ran, and said no.
+    let refused = jar.dir.path().join("refused");
+    let refusing = refusing_jar(jar.dir.path(), &refused);
     owner
         .send(&Msg::Upgrade {
-            binary: "/usr/bin/false".into(),
+            binary: refusing.display().to_string(),
         })
         .unwrap();
     let m = upgrade_answer_pinging(&mut owner, |m| matches!(m, Msg::Refused { .. }));
+    assert!(
+        refused.exists(),
+        "the refusing binary never ran: the refusal wasn't its own"
+    );
     assert!(
         matches!(
             m,
@@ -2419,7 +2437,7 @@ fn a_paste_the_program_never_reads_does_not_block_its_owner() {
 #[test]
 fn a_window_must_fit_inside_the_ring() {
     let dir = socket_dir();
-    let mut refused = Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+    let mut refused = test_jars::tie(&mut Command::new(env!("CARGO_BIN_EXE_spyc-jar")))
         .args(["--wire", "1", "--ring", "65536"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -2716,3 +2734,17 @@ fn a_snapshot_too_big_to_hand_back_is_refused() {
 // checking the property after every sequence.
 #[path = "jar_process/sequences.rs"]
 mod sequences;
+
+#[path = "../src/test_jars.rs"]
+mod test_jars;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
+
+#[path = "jar_process/programs.rs"]
+mod on_dead_terminals;
+
+#[path = "jar_process/drops.rs"]
+mod drops;
+
+#[path = "jar_process/slot.rs"]
+mod slot;
