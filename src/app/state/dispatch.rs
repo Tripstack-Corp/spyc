@@ -360,7 +360,7 @@ impl AppState {
             | PromptKind::QuitConfirm
             | PromptKind::CloseProject(_)
             | PromptKind::PipeConfirm { .. }
-            | PromptKind::RestoreElsewhere(_)
+            | PromptKind::RestoreElsewhere(..)
             | PromptKind::RestartPane
             | PromptKind::LuaRunaway
             | PromptKind::JarlessFallback

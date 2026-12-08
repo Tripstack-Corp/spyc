@@ -891,8 +891,11 @@ gives, exclusive on a local filesystem and on NFS, so two spycs at the
 question, or one asked before another took the session, can't both take it.
 A taker that stops before it writes the record leaves its claim: one whose
 spyc this table judges gone is passed over to the next slot of the same
-generation, by the same `link`, and one another table made is refused with
-the way out, a copy. A container with no machine id reads
+generation, by the same `link`. One another table made can't be judged:
+the question shows it, by host and when, and `t` passes only the claims
+the person was shown (`claim::Shown`), each as it was read, so a claim made
+since asks again, and with no person asked it is refused. A container with
+no machine id reads
 its own earlier boot as another table, and that choice is how it gets its
 session back. A jar token records the table of the spyc that wrote it
 (`jar-token-owners/`), and one another table keeps is never replaced or

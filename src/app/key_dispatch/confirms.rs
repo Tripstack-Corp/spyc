@@ -54,7 +54,7 @@ impl App {
             PromptKind::OrphanJars => Self::handle_orphan_jars_key,
             PromptKind::OrphanJarsDiscard => Self::handle_orphan_jars_discard_key,
             PromptKind::PipeConfirm { .. } => Self::handle_pipe_confirm_key,
-            PromptKind::RestoreElsewhere(_) => Self::handle_restore_elsewhere_key,
+            PromptKind::RestoreElsewhere(..) => Self::handle_restore_elsewhere_key,
             PromptKind::PatternPick
             | PromptKind::ShellCmd
             | PromptKind::Search { .. }
@@ -245,14 +245,14 @@ impl App {
         let prev = std::mem::replace(&mut self.state.mode, Mode::Normal);
         self.view.needs_full_repaint = true;
         let Mode::Prompting(Prompt {
-            kind: PromptKind::RestoreElsewhere(session),
+            kind: PromptKind::RestoreElsewhere(session, shown),
             ..
         }) = prev
         else {
             return Vec::new();
         };
         match key.code {
-            KeyCode::Char('t' | 'T') => self.take_over_session(*session),
+            KeyCode::Char('t' | 'T') => self.take_over_session(*session, &shown),
             KeyCode::Char('c' | 'C') => self.restore_session(&session),
             _ => {
                 self.state.flash_info("not restored: a new session");

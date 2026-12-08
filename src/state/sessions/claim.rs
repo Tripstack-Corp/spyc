@@ -21,7 +21,9 @@
 //! slot after it (`<generation>.1`, `.2`, …), by the same `link`, so of
 //! two takers of a stale claim one wins. Slots are only ever added, so no
 //! take removes a claim another made. A claim whose spyc this table can't
-//! judge, another table's, is never stale.
+//! judge, another table's, is never stale: a take passes it only when the
+//! person asked was shown it ([`Shown`]), and with no person asked it is
+//! refused.
 
 use std::path::{Path, PathBuf};
 
@@ -43,6 +45,14 @@ pub struct Claimant {
     pub exact: ProcessExact,
     #[serde(flatten)]
     pub table: Table,
+    /// When it claimed, in seconds since the epoch: shown to a person, never
+    /// judged.
+    #[serde(
+        rename = "claimed_at",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub at: Option<u64>,
 }
 
 impl Claimant {
@@ -53,6 +63,7 @@ impl Claimant {
             process_started: crate::proc_group::own_start_secs(),
             exact: crate::proc_group::own_exact().into(),
             table: crate::proc_group::table::here(),
+            at: Some(crate::sysinfo::epoch_secs()),
         }
     }
 
@@ -61,7 +72,12 @@ impl Claimant {
     /// table's, or one that names no pid, is never gone as far as this
     /// spyc can tell.
     fn gone(&self) -> bool {
-        match crate::proc_group::table::judge(&self.table, &crate::proc_group::table::here()) {
+        self.gone_from(&crate::proc_group::table::here())
+    }
+
+    /// [`Self::gone`], seen from the table `here`.
+    fn gone_from(&self, here: &Table) -> bool {
+        match crate::proc_group::table::judge(&self.table, here) {
             Whereabouts::EarlierBoot => true,
             Whereabouts::Elsewhere => false,
             Whereabouts::Here => self.pid.is_some_and(|pid| {
@@ -83,6 +99,26 @@ impl Claimant {
             Some(pid) => format!("the spyc in pid {pid} on {host}"),
             None => format!("a spyc on {host}"),
         }
+    }
+
+    /// Whether it is another table's, a spyc this one can't judge.
+    fn elsewhere(&self) -> bool {
+        crate::proc_group::table::judge(&self.table, &crate::proc_group::table::here())
+            == Whereabouts::Elsewhere
+    }
+
+    /// How another table's claim is told to a person: its host and when,
+    /// never its pid, which names nothing here.
+    pub fn described(&self) -> String {
+        let host = self.table.host.as_deref().map_or_else(
+            || "another machine".to_owned(),
+            crate::proc_group::table::shown_host,
+        );
+        let when = self.at.map_or_else(
+            || "at a time it didn't record".to_owned(),
+            super::format_relative_time,
+        );
+        format!("{host} claimed it {when}")
     }
 }
 
@@ -133,43 +169,116 @@ impl Claim {
     }
 }
 
-/// Why a claim was refused: another spyc's claim, and whether this table
-/// can judge that spyc.
+/// Why a claim was refused: another spyc's claim.
 #[derive(Debug)]
 pub struct Refused {
     pub who: Claimant,
-    path: PathBuf,
 }
 
 impl Refused {
+    /// Whether it is another table's claim, which the person wasn't shown:
+    /// a person is asked again, naming it.
+    pub fn unseen(&self) -> bool {
+        self.who.elsewhere()
+    }
+
     /// What a person is told: who took the session and, when this table
-    /// can't see that spyc, the way out.
+    /// can't see that spyc, what to run to be asked.
     pub fn why(&self) -> String {
-        let who = self.who.named();
-        let here = crate::proc_group::table::here();
-        if crate::proc_group::table::judge(&self.who.table, &here) == Whereabouts::Here {
-            return format!("{who} took it");
+        if !self.who.elsewhere() {
+            return format!("{} took it", self.who.named());
         }
         format!(
-            "{who} took it, and spyc can't see from here whether it still runs. \
-             `c` at the question restores a copy; once that spyc has stopped, \
-             remove {} and take it over again",
-            self.path.display()
+            "{}, and spyc can't see from here whether that spyc still runs. \
+             Run `spyc -r` again to be asked whether to take it over anyway",
+            self.who.described()
         )
     }
 }
 
-/// Claim `record`, as this spyc read it: the claim when this spyc won it,
-/// or why it was refused.
-pub fn claim_session(record: &Manifest) -> anyhow::Result<Result<Claim, Refused>> {
-    claim_in(&claims_dir()?, record, &Claimant::this_spyc())
+/// The claims of other tables standing on a record when a person was asked
+/// about it, each as it was read: a take passes those and no others.
+#[derive(Debug, Clone, Default)]
+pub struct Shown {
+    claims: Vec<(PathBuf, Vec<u8>)>,
+    newest: Option<Claimant>,
 }
 
-/// [`claim_session`] in `dir`, for `me`.
+impl Shown {
+    /// The last of them, the one a person is told of.
+    pub const fn newest(&self) -> Option<&Claimant> {
+        self.newest.as_ref()
+    }
+
+    /// Whether the claim at `path`, reading `text`, is one of them.
+    fn has(&self, path: &Path, text: &[u8]) -> bool {
+        self.claims.iter().any(|(p, t)| p == path && t == text)
+    }
+}
+
+/// The claims of other tables a take of `record` would meet now, to show a
+/// person: past those whose spyc is gone, up to a free slot or the claim of
+/// a spyc of this table that runs.
+pub fn shown_claims(record: &Manifest) -> Shown {
+    let Ok(dir) = claims_dir() else {
+        return Shown::default();
+    };
+    let generation = generation(record);
+    let mut shown = Shown::default();
+    for slot in 0..SLOTS {
+        let path = slot_path(&dir, &generation, slot);
+        let Ok(text) = crate::state::private::read_linked(&path) else {
+            break;
+        };
+        let who = claimant(&text);
+        if who.gone() {
+            continue;
+        }
+        if !who.elsewhere() {
+            break;
+        }
+        shown.claims.push((path, text));
+        shown.newest = Some(who);
+    }
+    shown
+}
+
+/// The claimant a claim's text names: none it can judge when it doesn't read.
+fn claimant(text: &[u8]) -> Claimant {
+    serde_json::from_slice(text).unwrap_or_default()
+}
+
+/// The path of `generation`'s claim `slot` in `dir`.
+fn slot_path(dir: &Path, generation: &str, slot: u32) -> PathBuf {
+    match slot {
+        0 => dir.join(generation),
+        n => dir.join(format!("{generation}.{n}")),
+    }
+}
+
+/// Claim `record`, as this spyc read it, past the claims a person was
+/// `shown` (none with no person asked): the claim when this spyc won it, or
+/// why it was refused.
+pub fn claim_session(record: &Manifest, shown: &Shown) -> anyhow::Result<Result<Claim, Refused>> {
+    claim_shown_in(&claims_dir()?, record, &Claimant::this_spyc(), shown)
+}
+
+/// [`claim_session`] in `dir`, for `me`, with no person asked.
+#[cfg(test)]
 fn claim_in(
     dir: &Path,
     record: &Manifest,
     me: &Claimant,
+) -> anyhow::Result<Result<Claim, Refused>> {
+    claim_shown_in(dir, record, me, &Shown::default())
+}
+
+/// [`claim_session`] in `dir`, for `me`.
+fn claim_shown_in(
+    dir: &Path,
+    record: &Manifest,
+    me: &Claimant,
+    shown: &Shown,
 ) -> anyhow::Result<Result<Claim, Refused>> {
     crate::state::private::make_dir(dir).with_context(|| format!("create {}", dir.display()))?;
     let generation = generation(record);
@@ -178,38 +287,38 @@ fn claim_in(
     let mine = dir.join(format!(".{generation}.{}", uuid::Uuid::now_v7()));
     crate::state::private::write(&mine, &serde_json::to_vec(me)?)
         .with_context(|| format!("write {}", mine.display()))?;
-    let taken = take_a_slot(dir, &generation, &mine);
+    let taken = take_a_slot(dir, &generation, (&mine, shown));
     let _ = crate::state::private::remove(&mine);
     taken
 }
 
 /// The first slot of `generation` in `dir` that `mine` links to, past
-/// those whose claimant is gone; or the claim, not gone, that holds one.
+/// those whose claimant is gone and those a person was `shown`; or the
+/// claim that holds one.
 fn take_a_slot(
     dir: &Path,
     generation: &str,
-    mine: &Path,
+    (mine, shown): (&Path, &Shown),
 ) -> anyhow::Result<Result<Claim, Refused>> {
     for slot in 0..SLOTS {
-        let path = match slot {
-            0 => dir.join(generation),
-            n => dir.join(format!("{generation}.{n}")),
-        };
+        let path = slot_path(dir, generation, slot);
         let (answer, links) = crate::state::private::link_new(mine, &path)
             .with_context(|| format!("claim {}", path.display()))?;
         let won = linked(answer, || links).with_context(|| format!("claim {}", path.display()))?;
         if won {
             return Ok(Ok(Claim { path }));
         }
-        let who: Claimant = crate::state::private::read_linked(&path)
-            .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default();
-        if !who.gone() {
-            return Ok(Err(Refused { who, path }));
+        let text = crate::state::private::read_linked(&path).unwrap_or_default();
+        let who = claimant(&text);
+        if !who.gone() && !shown.has(&path, &text) {
+            return Ok(Err(Refused { who }));
         }
     }
-    anyhow::bail!("{SLOTS} takers of it stopped before they finished")
+    anyhow::bail!(
+        "{SLOTS} spycs that claimed it stopped before they finished: remove the files \
+         named {generation}* in {}, then run `spyc -r` again",
+        dir.display()
+    )
 }
 
 /// Whether a `link(2)` that answered `result` made the link: `EEXIST`
@@ -233,7 +342,7 @@ fn give_up_in(path: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Claimant, claim_in, linked};
+    use super::{Claimant, claim_in, claim_shown_in, linked};
 
     fn record() -> super::Manifest {
         super::Manifest::one_project(7, 1, "CLAIMED", std::path::Path::new("/"), Vec::new())
@@ -326,6 +435,71 @@ mod tests {
         assert!(
             said.contains(&tmp.path().display().to_string()) && said.contains("`spyc -r`"),
             "no way out: {said}"
+        );
+    }
+
+    /// A claim of this machine's spyc in an earlier boot is gone, though its
+    /// pid names a process that runs now; one of this boot's isn't, and one
+    /// of another machine's can't be judged.
+    #[test]
+    fn a_claim_from_an_earlier_boot_of_this_machine_is_gone() {
+        use crate::proc_group::table::Table;
+        let here = Table {
+            boot: Some(uuid::Uuid::from_u128(0x1848)),
+            place: Some("machine-1848".to_owned()),
+            ..Table::default()
+        };
+        let as_of = |table: Table| Claimant {
+            table,
+            ..Claimant::this_spyc()
+        };
+        let earlier = Table {
+            boot: Some(uuid::Uuid::from_u128(0x1847)),
+            ..here.clone()
+        };
+        assert!(as_of(earlier.clone()).gone_from(&here), "an earlier boot's");
+        assert!(
+            !as_of(here.clone()).gone_from(&here),
+            "premise: this spyc runs"
+        );
+        let another = Table {
+            place: Some("machine-1849".to_owned()),
+            ..earlier
+        };
+        assert!(!as_of(another).gone_from(&here), "another machine's");
+    }
+
+    /// A take passes another table's claim a person was shown, and refuses
+    /// one made since, as unseen.
+    #[test]
+    fn a_take_passes_only_the_claims_a_person_was_shown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let record = record();
+        claim_in(tmp.path(), &record, &spyc(11)).unwrap().unwrap();
+        let generation = super::generation(&record);
+        let first = super::slot_path(tmp.path(), &generation, 0);
+        let mut shown = super::Shown::default();
+        shown
+            .claims
+            .push((first.clone(), std::fs::read(&first).unwrap()));
+        let me = Claimant::this_spyc();
+        claim_shown_in(tmp.path(), &record, &spyc(22), &shown)
+            .unwrap()
+            .unwrap();
+        let refused = claim_shown_in(tmp.path(), &record, &me, &shown)
+            .unwrap()
+            .unwrap_err();
+        assert!(refused.unseen(), "a claim made since was taken as shown");
+        assert_eq!(refused.who.pid, Some(22));
+        shown.claims.push({
+            let second = super::slot_path(tmp.path(), &generation, 1);
+            let text = std::fs::read(&second).unwrap();
+            (second, text)
+        });
+        assert!(
+            claim_shown_in(tmp.path(), &record, &me, &shown)
+                .unwrap()
+                .is_ok()
         );
     }
 

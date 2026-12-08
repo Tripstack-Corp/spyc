@@ -11,6 +11,8 @@ use super::{
 use crate::agent::ResumeAction;
 use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
+mod take;
+
 impl App {
     /// Restore's spawn: [`Self::open_pane_tab_in_home`], as the saved tab's
     /// agent hint, taking back its saved `pane_id` (see `TabInfo::id`) unless
@@ -135,120 +137,6 @@ impl App {
             .then_some(tab.codex_home.as_deref())
             .flatten();
         self.open_restored_pane_tab(command, cwd, home, tab)
-    }
-
-    /// The `-r` picker's choice: a session saved on this process table comes
-    /// back at once; one saved on another, where this spyc can't see whether
-    /// it still runs, on a person's answer (#1848): take it over, a copy, or
-    /// no, the default.
-    pub(super) fn restore_or_ask(&mut self, session: Manifest) -> Vec<Effect> {
-        let Some(saved) = session.saved_where() else {
-            return self.restore_session(&session);
-        };
-        let name = if session.name.is_empty() {
-            "(unnamed)".to_owned()
-        } else {
-            session.name.clone()
-        };
-        self.state.mode = super::Mode::Prompting(super::Prompt::simple(
-            super::PromptKind::RestoreElsewhere(Box::new(session)),
-            format!(
-                "{name} was {saved}; spyc can't see whether it still runs there. \
-                 t: take it over (it doesn't)  c: a copy (it may)  [N]o "
-            ),
-        ));
-        Vec::new()
-    }
-
-    /// Take over a session saved on another process table, on a person's
-    /// word that it no longer runs there (#1848), as `seen` was when they
-    /// were asked. The take is one step only one spyc wins (`claim`): a spyc
-    /// that loses, or finds the record saved again since, is refused and
-    /// told why. The winner makes the record this spyc's, its pid and start
-    /// written at once, and its jars' tokens this table's, then restores it
-    /// as it was, in its own file, its conversations resumed.
-    pub(super) fn take_over_session(&mut self, seen: Manifest) -> Vec<Effect> {
-        use crate::state::sessions::claim;
-        let name = if seen.name.is_empty() {
-            "(unnamed)".to_owned()
-        } else {
-            seen.name.clone()
-        };
-        let taken = match claim::claim_session(&seen) {
-            Ok(Ok(taken)) => taken,
-            Ok(Err(refused)) => {
-                self.state
-                    .flash_error(format!("{name} wasn't taken over: {}", refused.why()));
-                return Vec::new();
-            }
-            Err(e) => {
-                self.state
-                    .flash_error(format!("{name} wasn't taken over: {e:#}"));
-                return Vec::new();
-            }
-        };
-        let now = crate::state::sessions::load_manifests()
-            .into_iter()
-            .find(|m| m.id == seen.id);
-        if now.as_ref().map(claim::generation) != Some(claim::generation(&seen)) {
-            taken.give_up();
-            self.state.flash_error(format!(
-                "{name} wasn't taken over: it was saved again since you were asked. \
-                 `spyc -r` asks again"
-            ));
-            return Vec::new();
-        }
-        match self.make_taken_session_ours(seen) {
-            Ok(manifest) => self.restore_session(&manifest),
-            Err(e) => {
-                taken.give_up();
-                self.state
-                    .flash_error(format!("{name} wasn't taken over: {e:#}"));
-                Vec::new()
-            }
-        }
-    }
-
-    /// Make the record of a session this spyc won the claim on its own: this
-    /// table's, with this spyc's pid and start, saved at once, and its jars'
-    /// tokens, those its spyc's table keeps (`take_over_token` leaves
-    /// another's), this table's. A take that fails gives back the tokens it
-    /// took, so the session and its tokens stay the other machine's.
-    fn make_taken_session_ours(&self, mut manifest: Manifest) -> anyhow::Result<Manifest> {
-        let from = std::mem::replace(
-            &mut manifest.process_table,
-            crate::proc_group::table::here(),
-        );
-        manifest.pid = Some(std::process::id());
-        manifest.process_started = crate::proc_group::own_start_secs();
-        manifest.process_exact = crate::proc_group::own_exact().into();
-        let mut taken = Vec::new();
-        if let Some(place) = self.runtime.jar_place.as_ref() {
-            // Its own jar's token by every address that goes by its name.
-            let session = if manifest.name.is_empty() {
-                Vec::new()
-            } else {
-                crate::pane::jar::session::sockets_named(&place.tokens, &manifest.name)
-            };
-            let tabs = manifest.projects.iter().flat_map(|p| &p.tabs);
-            let sockets = tabs
-                .flat_map(|t| {
-                    let by_id = (!t.pane_id.is_empty()).then(|| place.socket(&t.pane_id));
-                    t.jar_socket.clone().into_iter().chain(by_id)
-                })
-                .chain(manifest.tasks.iter().map(|t| t.jar_socket.clone()))
-                .chain(session);
-            for socket in sockets {
-                match crate::pane::jar::take_over_token(place, &socket, &from) {
-                    Ok(token) => taken.extend(token),
-                    Err(e) => return Err(crate::pane::jar::give_back_tokens(e, taken)),
-                }
-            }
-        }
-        if let Err(e) = crate::state::sessions::save_session(&manifest) {
-            return Err(crate::pane::jar::give_back_tokens(e.into(), taken));
-        }
-        Ok(manifest)
     }
 
     /// Restore every project in `manifest`: the one the user was in into this

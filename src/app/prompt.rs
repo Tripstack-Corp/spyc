@@ -194,9 +194,13 @@ pub enum PromptKind {
     /// `Alt` held is no answer, here as at every single-key confirm.
     OrphanJars,
     /// The `-r` picker's choice of a session saved on another machine
-    /// (#1848): `t` takes it over, `c` restores a copy here; anything else,
-    /// `Enter` too, restores nothing.
-    RestoreElsewhere(Box<crate::state::sessions::Manifest>),
+    /// (#1848), with the claims of other machines' spycs on it the question
+    /// showed: `t` takes it over past those, `c` restores a copy here;
+    /// anything else, `Enter` too, restores nothing.
+    RestoreElsewhere(
+        Box<crate::state::sessions::Manifest>,
+        Box<crate::state::sessions::claim::Shown>,
+    ),
     /// `d` at [`Self::OrphanJars`]: end their programs? Only `Y`, shift-y,
     /// does, which no word typed by accident gives; any other key goes back to
     /// the offer.
