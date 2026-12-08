@@ -1,6 +1,7 @@
 //! Shared test harness: `App::test_app` / `seed_rows` / `flash_text`, used by
 //! unit tests across the app child modules.
 
+use super::harness_tests::stuck_start;
 use super::*;
 
 impl App {
@@ -106,7 +107,7 @@ impl App {
             .pane_starts
             .wait(std::time::Duration::from_millis(50))
         {
-            patience.tick(|| "no pane has landed".to_string());
+            patience.tick(|| format!("no pane has landed{}", stuck_start::pane_start_dump(self)));
         }
         assert!(self.apply_pane_starts());
     }

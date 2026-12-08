@@ -624,6 +624,7 @@ mod sessions_elsewhere;
 mod setenv;
 mod ssh_agent_links;
 mod startup_commands;
+pub(super) mod stuck_start;
 mod tab_completion;
 mod tab_cwd;
 mod thinking_history;
