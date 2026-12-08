@@ -2261,6 +2261,32 @@ fn shut_by_the_jar(s: &UnixStream) -> bool {
         && fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR)
 }
 
+/// What a lookup on `socket`'s jar is sent once its 5 s have run out while
+/// the jar worked on its answer: the jar, its question read, is held at
+/// `pause`'s point `at` until it has closed, unasked, a lookup it welcomed
+/// later, then let go, and the lookup reads to the end of its connection.
+fn sent_a_lookup_out_of_time(
+    socket: &std::path::Path,
+    pause: &pause_points::Pause,
+    at: &str,
+) -> Vec<u8> {
+    let asker = raw_lookup(socket);
+    (&asker)
+        .write_all(&spyc_jar::proto::encode(&Msg::Ping { n: 1 }))
+        .expect("the question");
+    let held = pause.reached(at);
+    let control = raw_lookup(socket);
+    let closed = (&control).read(&mut [0u8; 1]);
+    assert!(
+        matches!(closed, Ok(0)),
+        "premise: the jar closes the later lookup unasked: {closed:?}"
+    );
+    drop(held);
+    let mut sent = Vec::new();
+    let _ = (&asker).read_to_end(&mut sent);
+    sent
+}
+
 /// The refuter on #1789: whether a lookup on `socket`'s jar that sends
 /// critical frames of a kind the jar doesn't know, late in its 5 s, and never
 /// reads the `unsupported` answers, is still open when the jar closes,
