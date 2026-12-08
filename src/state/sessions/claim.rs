@@ -15,15 +15,24 @@
 //! own, so the next take is a claim on the next generation, and a question
 //! still holding an earlier one finds that one claimed.
 //!
+//! A generation's claims are numbered slots (`<generation>`, `.1`, `.2`,
+//! …), and its holder is the highest: every slot is read, and a free one
+//! below the highest counts for nothing. A take claims the slot one past the
+//! highest, by the same `link`, never a free one below it, so of two takers
+//! that read the same holder one wins, and the other reads the winner as the
+//! new holder.
+//!
 //! A taker that stops between its claim and that save leaves the claim. When
 //! this process table says its spyc is gone, by its pid and exact start as a
-//! record's own is judged, the claim is stale, and the next take claims the
-//! slot after it (`<generation>.1`, `.2`, …), by the same `link`, so of
-//! two takers of a stale claim one wins. Slots are only ever added, so no
-//! take removes a claim another made. A claim whose spyc this table can't
-//! judge, another table's, is never stale: a take passes it only when the
-//! person asked was shown it ([`Shown`]), and with no person asked it is
-//! refused.
+//! record's own is judged, the claim is stale, and the next take claims past
+//! it. A stale claim is never removed: no take removes a claim another made.
+//! A holder whose spyc this table can't judge, another table's, is never
+//! stale: a take passes it only when the person asked was shown that very
+//! claim ([`Shown`]), and with no person asked it is refused.
+//!
+//! A slot below the highest is free only when a take that failed gave its
+//! claim up ([`Claim::give_up`]) after another table's spyc had claimed past
+//! it; a give-up of the highest makes the claim below it the holder again.
 
 use std::path::{Path, PathBuf};
 
@@ -151,8 +160,8 @@ fn claims_dir() -> anyhow::Result<PathBuf> {
         .join("claims"))
 }
 
-/// How far past a record's first claim a take looks for a free slot: as
-/// many takers as stopped mid-take on one generation of one record.
+/// How many claims one generation of a record takes, by slot number: as many
+/// takers as stopped mid-take on it, or took it from another table.
 const SLOTS: u32 = 64;
 
 /// A claim this spyc won: [`Claim::give_up`] lets it go.
@@ -196,51 +205,57 @@ impl Refused {
     }
 }
 
-/// The claims of other tables standing on a record when a person was asked
-/// about it, each as it was read: a take passes those and no others.
+/// The holder of a record when a person was asked about it, when it was
+/// another table's spyc, as it was read: a take passes that claim and no
+/// other.
 #[derive(Debug, Clone, Default)]
 pub struct Shown {
-    claims: Vec<(PathBuf, Vec<u8>)>,
-    newest: Option<Claimant>,
+    holder: Option<(PathBuf, Vec<u8>)>,
+    who: Option<Claimant>,
 }
 
 impl Shown {
-    /// The last of them, the one a person is told of.
+    /// The spyc whose claim a person is told of.
     pub const fn newest(&self) -> Option<&Claimant> {
-        self.newest.as_ref()
+        self.who.as_ref()
     }
 
-    /// Whether the claim at `path`, reading `text`, is one of them.
+    /// Whether the claim at `path`, reading `text`, is the one shown.
     fn has(&self, path: &Path, text: &[u8]) -> bool {
-        self.claims.iter().any(|(p, t)| p == path && t == text)
+        self.holder
+            .as_ref()
+            .is_some_and(|(p, t)| p == path && t == text)
     }
 }
 
-/// The claims of other tables a take of `record` would meet now, to show a
-/// person: past those whose spyc is gone, up to a free slot or the claim of
-/// a spyc of this table that runs.
+/// The holder of `record` now, to show a person, when it is another
+/// table's spyc: one gone, or of this table, a take judges without them.
 pub fn shown_claims(record: &Manifest) -> Shown {
     let Ok(dir) = claims_dir() else {
         return Shown::default();
     };
-    let generation = generation(record);
-    let mut shown = Shown::default();
-    for slot in 0..SLOTS {
-        let path = slot_path(&dir, &generation, slot);
-        let Ok(text) = crate::state::private::read_linked(&path) else {
-            break;
-        };
-        let who = claimant(&text);
-        if who.gone() {
-            continue;
-        }
-        if !who.elsewhere() {
-            break;
-        }
-        shown.claims.push((path, text));
-        shown.newest = Some(who);
+    let Some((_, path, text)) = holder(&dir, &generation(record)) else {
+        return Shown::default();
+    };
+    let who = claimant(&text);
+    if who.gone() || !who.elsewhere() {
+        return Shown::default();
     }
-    shown
+    Shown {
+        holder: Some((path, text)),
+        who: Some(who),
+    }
+}
+
+/// The highest claim on `generation` in `dir`: its slot, path and text,
+/// every slot read, a free one below it counting for nothing.
+fn holder(dir: &Path, generation: &str) -> Option<(u32, PathBuf, Vec<u8>)> {
+    (0..SLOTS).rev().find_map(|slot| {
+        let path = slot_path(dir, generation, slot);
+        crate::state::private::look(&path).ok()?;
+        let text = crate::state::private::read_linked(&path).unwrap_or_default();
+        Some((slot, path, text))
+    })
 }
 
 /// The claimant a claim's text names: none it can judge when it doesn't read.
@@ -292,31 +307,42 @@ fn claim_shown_in(
     taken
 }
 
-/// The first slot of `generation` in `dir` that `mine` links to, past
-/// those whose claimant is gone and those a person was `shown`; or the
-/// claim that holds one.
+/// The slot one past the holder of `generation` in `dir`, linked to
+/// `mine`, when the holder's spyc is gone or its claim was `shown`; else
+/// the holder. A link that finds the slot taken reads the holder again: the
+/// one that took it.
 fn take_a_slot(
     dir: &Path,
     generation: &str,
     (mine, shown): (&Path, &Shown),
 ) -> anyhow::Result<Result<Claim, Refused>> {
-    for slot in 0..SLOTS {
-        let path = slot_path(dir, generation, slot);
+    // Each lost link leaves a higher holder, so this ends by the last slot.
+    for _ in 0..=SLOTS {
+        let next = match holder(dir, generation) {
+            None => 0,
+            Some((slot, path, text)) => {
+                let who = claimant(&text);
+                if !who.gone() && !shown.has(&path, &text) {
+                    return Ok(Err(Refused { who }));
+                }
+                slot + 1
+            }
+        };
+        if next >= SLOTS {
+            break;
+        }
+        let path = slot_path(dir, generation, next);
         let (answer, links) = crate::state::private::link_new(mine, &path)
             .with_context(|| format!("claim {}", path.display()))?;
         let won = linked(answer, || links).with_context(|| format!("claim {}", path.display()))?;
         if won {
             return Ok(Ok(Claim { path }));
         }
-        let text = crate::state::private::read_linked(&path).unwrap_or_default();
-        let who = claimant(&text);
-        if !who.gone() && !shown.has(&path, &text) {
-            return Ok(Err(Refused { who }));
-        }
     }
     anyhow::bail!(
-        "{SLOTS} spycs that claimed it stopped before they finished: remove the files \
-         named {generation}* in {}, then run `spyc -r` again",
+        "all {SLOTS} claims on it are taken, by spycs that stopped before they \
+         finished or took it from another machine: remove the files named \
+         {generation}* in {}, then run `spyc -r` again",
         dir.display()
     )
 }
@@ -343,6 +369,9 @@ fn give_up_in(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::{Claimant, claim_in, claim_shown_in, linked};
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Barrier};
 
     fn record() -> super::Manifest {
         super::Manifest::one_project(7, 1, "CLAIMED", std::path::Path::new("/"), Vec::new())
@@ -478,10 +507,10 @@ mod tests {
         claim_in(tmp.path(), &record, &spyc(11)).unwrap().unwrap();
         let generation = super::generation(&record);
         let first = super::slot_path(tmp.path(), &generation, 0);
-        let mut shown = super::Shown::default();
-        shown
-            .claims
-            .push((first.clone(), std::fs::read(&first).unwrap()));
+        let mut shown = super::Shown {
+            holder: Some((first.clone(), std::fs::read(&first).unwrap())),
+            ..super::Shown::default()
+        };
         let me = Claimant::this_spyc();
         claim_shown_in(tmp.path(), &record, &spyc(22), &shown)
             .unwrap()
@@ -491,7 +520,7 @@ mod tests {
             .unwrap_err();
         assert!(refused.unseen(), "a claim made since was taken as shown");
         assert_eq!(refused.who.pid, Some(22));
-        shown.claims.push({
+        shown.holder = Some({
             let second = super::slot_path(tmp.path(), &generation, 1);
             let text = std::fs::read(&second).unwrap();
             (second, text)
@@ -532,5 +561,107 @@ mod tests {
         assert!(!linked(exists(), || Some(1)).unwrap());
         assert!(linked(Ok(()), || None).unwrap());
         assert!(linked(Err(std::io::ErrorKind::PermissionDenied.into()), || Some(2)).is_err());
+    }
+
+    /// A racing claim's outcome: its slot when it won, else the pid it was
+    /// told holds the generation.
+    type Raced = Result<PathBuf, Option<u32>>;
+
+    /// `body`, under the state root `root` when there is one.
+    fn under<R>(root: Option<&Path>, body: impl FnOnce() -> R) -> R {
+        match root {
+            Some(root) => crate::state::with_state_root(root, body),
+            None => body(),
+        }
+    }
+
+    /// A claim on `record` in `dir` by each of `pids`, all at once, each
+    /// under the state root `root` when there is one.
+    fn race(dir: &Path, record: &super::Manifest, pids: &[u32], root: Option<&Path>) -> Vec<Raced> {
+        let barrier = Arc::new(Barrier::new(pids.len()));
+        // Every racer starts before any is joined: the barrier waits for all.
+        let mut racers = Vec::with_capacity(pids.len());
+        for &pid in pids {
+            let barrier = Arc::clone(&barrier);
+            let (dir, record) = (dir.to_path_buf(), record.clone());
+            let root = root.map(Path::to_path_buf);
+            racers.push(std::thread::spawn(move || {
+                let claim = || {
+                    barrier.wait();
+                    claim_in(&dir, &record, &spyc(pid))
+                };
+                under(root.as_deref(), claim)
+                    .expect("a racing claim errored")
+                    .map(|claim| claim.path)
+                    .map_err(|refused| refused.who.pid)
+            }));
+        }
+        racers
+            .into_iter()
+            .map(|racer| racer.join().expect("a racer panicked"))
+            .collect()
+    }
+
+    /// The permission bits of `path`.
+    fn mode(path: &Path) -> u32 {
+        let meta = std::fs::symlink_metadata(path).unwrap();
+        meta.permissions().mode() & 0o777
+    }
+
+    /// Of `raced` exactly one claim won, at `want`, and every other was told
+    /// the winner; no claimant's own file is left in `dir`; and the folder
+    /// and the claim are private.
+    fn one_won(round: u32, raced: &[Raced], dir: &Path, want: &Path) {
+        let won: Vec<&PathBuf> = raced.iter().filter_map(|r| r.as_ref().ok()).collect();
+        assert!(
+            won.len() == 1,
+            "round {round}: {} of {} racing claims won: {raced:?}",
+            won.len(),
+            raced.len()
+        );
+        assert_eq!(won[0].as_path(), want, "round {round}: won another slot");
+        let text = std::fs::read(want).unwrap();
+        let winner = serde_json::from_slice::<Claimant>(&text).unwrap().pid;
+        for lost in raced.iter().filter_map(|r| r.as_ref().err()) {
+            assert_eq!(*lost, winner, "round {round}: told another spyc");
+        }
+        let left: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            left.iter().all(|n| !n.starts_with('.')),
+            "round {round}: a claimant's own file was left: {left:?}"
+        );
+        assert_eq!(mode(dir), 0o700, "round {round}: the folder's mode");
+        assert_eq!(mode(want), 0o600, "round {round}: the claim's mode");
+    }
+
+    /// Of 2 to 8 claims racing on one generation exactly one wins and each
+    /// other is told which, past a gone spyc's claim too, in a plain folder
+    /// and under a state root; no claimant's own file is left, and the folder
+    /// and the claim stay private.
+    #[test]
+    fn of_claims_racing_on_a_generation_exactly_one_wins() {
+        let record = record();
+        let generation = super::generation(&record);
+        for round in 0..200_u32 {
+            let tmp = tempfile::tempdir().unwrap();
+            let (dir, root) = if round % 2 == 0 {
+                (tmp.path().join("claims"), None)
+            } else {
+                let root = tmp.path().join("state");
+                (root.join("sessions/claims"), Some(root))
+            };
+            let past_gone = round % 3 == 0;
+            if past_gone {
+                let held = || claim_in(&dir, &record, &gone()).unwrap().unwrap();
+                under(root.as_deref(), held);
+            }
+            let pids: Vec<u32> = (1000..1002 + round % 7).collect();
+            let raced = race(&dir, &record, &pids, root.as_deref());
+            let want = super::slot_path(&dir, &generation, u32::from(past_gone));
+            one_won(round, &raced, &dir, &want);
+        }
     }
 }
