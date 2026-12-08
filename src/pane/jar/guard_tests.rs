@@ -2,6 +2,7 @@
 //! pattern out of `crates/spyc-jar/src`, every site of it, and fails closed
 //! when it finds nothing to check.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Issue #1343, every site: a signal the jar sends to a process group goes
@@ -421,7 +422,8 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("SAY_EVERY", TestWait),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
-    let mut found = std::collections::BTreeSet::new();
+    // Each timer's name, and the files it is in.
+    let mut found = BTreeMap::<String, BTreeSet<String>>::new();
     let mut dirs = vec![src.clone()];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
@@ -441,20 +443,30 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
                 if let Some(name) = head.trim_start().split("const ").nth(1)
                     && rest.contains("Duration =")
                 {
-                    found.insert(name.to_string());
+                    let file = path.strip_prefix(&src).unwrap().display().to_string();
+                    found.entry(name.to_string()).or_default().insert(file);
                 }
             }
         }
     }
     assert!(
-        found.contains("FIRST_VALIDATION"),
+        found.contains_key("FIRST_VALIDATION"),
         "premise: the scan finds timers"
     );
-    let listed: std::collections::BTreeSet<String> =
-        TIMERS.iter().map(|(n, _)| (*n).to_string()).collect();
+    let listed: BTreeSet<String> = TIMERS.iter().map(|(n, _)| (*n).to_string()).collect();
     assert_eq!(
-        found, listed,
+        found.keys().cloned().collect::<BTreeSet<_>>(),
+        listed,
         "every time constant in spyc-jar is classified by what running out costs"
+    );
+    let test_waits: Vec<&str> = (TIMERS.iter())
+        .filter(|(_, kind)| *kind == TestWait)
+        .map(|(name, _)| *name)
+        .collect();
+    let elsewhere = test_waits_elsewhere(&test_waits, &found);
+    assert!(
+        elsewhere.is_empty(),
+        "a test's wait is in no build that ships, so it is only {TEST_WAIT_FILE}'s: {elsewhere:?}"
     );
     let limits = std::fs::read_to_string(src.join("limits.rs")).unwrap();
     let parked_at_most = crate::guard_support::production_half(&limits)
@@ -471,4 +483,50 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
             );
         }
     }
+}
+
+/// The one file a timer classified as a test's wait may be in: the tests'
+/// patience, behind `test-support`, which no build that ships has.
+const TEST_WAIT_FILE: &str = "patience.rs";
+
+/// Each of `test_waits` found in a file but [`TEST_WAIT_FILE`], and where:
+/// `found` names the files each timer is in.
+fn test_waits_elsewhere(
+    test_waits: &[&str],
+    found: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<String> {
+    (test_waits.iter())
+        .filter_map(|name| {
+            let files = found.get(*name)?;
+            (files.iter().any(|f| f != TEST_WAIT_FILE)).then(|| format!("{name} in {files:?}"))
+        })
+        .collect()
+}
+
+/// A timer classified as a test's wait fails the timer guard anywhere but in
+/// the tests' patience: a production timer filed as one would ship with
+/// nothing said of what its running out costs.
+#[test]
+fn a_test_wait_outside_patience_fails_the_timer_guard() {
+    let in_files =
+        |files: &[&str]| -> BTreeSet<String> { files.iter().map(|f| (*f).to_string()).collect() };
+    let found = BTreeMap::from([
+        ("HANG_GUARD".to_string(), in_files(&["patience.rs"])),
+        ("OWNER_DEADLINE".to_string(), in_files(&["limits.rs"])),
+        (
+            "SAY_EVERY".to_string(),
+            in_files(&["jar/mod.rs", "patience.rs"]),
+        ),
+    ]);
+    assert_eq!(
+        test_waits_elsewhere(&["HANG_GUARD"], &found),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        test_waits_elsewhere(&["HANG_GUARD", "OWNER_DEADLINE", "SAY_EVERY"], &found),
+        [
+            r#"OWNER_DEADLINE in {"limits.rs"}"#,
+            r#"SAY_EVERY in {"jar/mod.rs", "patience.rs"}"#,
+        ]
+    );
 }
