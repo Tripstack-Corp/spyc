@@ -505,6 +505,14 @@ const KEPT: &[Kept] = &[
         1,
         ABSENCE,
     ),
+    kept(
+        "tests/handover_faults/panics.rs",
+        "a_panic_in_an_attached_session_restarts_nothing",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(QUIET);",
+        1,
+        ABSENCE,
+    ),
 ];
 
 fn code(line: &str) -> bool {
