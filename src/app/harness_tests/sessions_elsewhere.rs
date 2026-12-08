@@ -866,3 +866,112 @@ fn a_take_over_that_fails_at_its_save_gives_back_its_tokens() {
         );
     });
 }
+
+/// The generation of session 1's record as it is now.
+fn generation_now() -> String {
+    let record = crate::state::sessions::load_manifests()
+        .into_iter()
+        .find(|m| m.id == 1)
+        .expect("its record");
+    crate::state::sessions::claim::generation(&record)
+}
+
+/// The slots of `generation` that hold a claim.
+fn slots(generation: &str) -> Vec<u32> {
+    let mut slots: Vec<u32> = claims()
+        .iter()
+        .filter_map(|name| {
+            let rest = name.strip_prefix(generation)?;
+            match rest.strip_prefix('.') {
+                None if rest.is_empty() => Some(0),
+                Some(n) => n.parse().ok(),
+                None => None,
+            }
+        })
+        .collect();
+    slots.sort_unstable();
+    slots
+}
+
+/// Claims of other tables in slots 0 and 2, slot 1 free: the question names
+/// the holder, the highest, though a free slot lies below it.
+#[test]
+fn the_question_names_the_highest_claim_past_a_gap() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
+        elsewhere::claim_left_in(1, 2, &elsewhere::taker_on("third-1848", 60));
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        let asked = question(&app).unwrap_or_default().to_owned();
+        assert!(
+            asked.contains("third-1848"),
+            "the question doesn't name the highest claim: {asked:?}"
+        );
+    });
+}
+
+/// After a question that showed the claim in slot 0, another table's spyc
+/// claims slot `past`, leaving a gap: `t` takes nothing and asks again,
+/// naming it.
+fn t_asks_again_for_a_claim_made_past(past: u32) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        elsewhere::claim_left_in(1, past, &elsewhere::taker_on("third-1848", 30));
+        let generation = generation_now();
+        press(&mut app, KeyCode::Char('t'));
+        let asked = question(&app).unwrap_or_default().to_owned();
+        assert!(
+            asked.contains("third-1848"),
+            "`t` didn't ask again naming the claim in slot {past}: {asked:?}, {:?}",
+            app.flash_text()
+        );
+        assert!(!restored(&app), "it took over below a claim nobody saw");
+        assert_eq!(
+            slots(&generation),
+            vec![0, past],
+            "it claimed below a claim nobody saw"
+        );
+    });
+}
+
+/// The refuter's gap: slot 1 free, the new claim in slot 2.
+#[test]
+fn t_asks_again_for_a_claim_made_past_a_gap() {
+    t_asks_again_for_a_claim_made_past(2);
+}
+
+/// Two gaps: slots 1 and 2 free, the new claim in slot 3.
+#[test]
+fn t_asks_again_for_a_claim_made_past_two_gaps() {
+    t_asks_again_for_a_claim_made_past(3);
+}
+
+/// A take claims the slot past the highest, never a free one below it.
+#[test]
+fn a_take_claims_past_the_highest_claim_never_into_a_gap() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut app, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        elsewhere::claim_left_in(1, 0, &elsewhere::taker_on("claimer-1848", 120));
+        elsewhere::claim_left_in(1, 2, &elsewhere::taker_on("third-1848", 60));
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        let generation = generation_now();
+        press(&mut app, KeyCode::Char('t'));
+        assert!(restored(&app), "premise: it took the session over");
+        assert_eq!(
+            slots(&generation),
+            vec![0, 2, 3],
+            "the take didn't claim past the highest"
+        );
+    });
+}
