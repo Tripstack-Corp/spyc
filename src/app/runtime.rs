@@ -351,6 +351,8 @@ pub(super) struct Runtime {
     pub(super) jar_upgrade_results: Landing<(String, String, super::jar_upgrades::Looked)>,
     /// A detached project's session jar, started or not (`project_move`).
     pub(super) moved_starts: Landing<super::landing::Progress<super::project_move::MovedStart>>,
+    /// Those starts still waited for, each with its stop.
+    pub(super) moved_waits: Vec<super::project_move::MovedWait>,
     /// Another session's spyc, asked to let its session go (`:attach project`).
     pub(super) attach_releases: Landing<super::project_move::Released>,
     /// This spyc let its session go to another (`spyc/release`): it saves
@@ -533,6 +535,7 @@ impl Runtime {
             jar_upgrades: super::jar_upgrades::JarUpgrades::default(),
             jar_upgrade_results: Landing::default(),
             moved_starts: Landing::default(),
+            moved_waits: Vec::new(),
             attach_releases: Landing::default(),
             released: false,
             release_on_quit: None,

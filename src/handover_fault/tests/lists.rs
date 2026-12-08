@@ -49,7 +49,7 @@ pub(super) const PROBES: &[(&str, &str)] = &[
         "let _ = crate::state::sessions::save_session_durably(&self.build_manifest());",
     ),
     (
-        "src/app/project_move.rs",
+        "src/app/project_move/moved_start.rs",
         "let _ = crate::state::sessions::save_session_durably(saved);",
     ),
 ];
@@ -102,11 +102,11 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          not a `PtyHost`",
     ),
     (
-        "src/app/project_move.rs",
+        "src/app/project_move/moved_start.rs",
         "start_moved_session",
         "drop",
-        "`.map(drop)` drops the session jar's socket path `session::start` returns, \
-         not a `PtyHost`",
+        "`.map(drop)` drops the session jar's socket path `session::start_noting` \
+         returns, not a `PtyHost`",
     ),
     (
         "src/fs/disk_tree.rs",

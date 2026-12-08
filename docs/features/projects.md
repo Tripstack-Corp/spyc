@@ -170,7 +170,9 @@ projects are open, their chips take the project's place) and persist across
   answers stays and says how the jar exited; one that can't tell whose jar
   holds the name stays and says so, under the same name. A `^d` whose jar
   hasn't answered after a few seconds says so on the status line and keeps
-  waiting; `^d` again stops waiting, ends that jar, and spyc stays.
+  waiting; `^d` again stops waiting, ends that jar, and spyc stays. A
+  `:detach project` or `:detach tab` whose session's jar hasn't answered
+  says so too, and `:detach` again stops waiting and ends that jar.
 
 ## Session management
 

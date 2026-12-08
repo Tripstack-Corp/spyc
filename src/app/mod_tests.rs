@@ -811,12 +811,12 @@ mod guard_tests {
             "archive",
             "effect",
             "mouse",
-            "project_move",
             "session_restore",
         ];
         /// Described as a whole; individual files are deliberately not listed.
         const AS_GROUP: &[&str] = &[
             "detach",
+            "project_move",
             "render",
             "state",
             "key_dispatch",

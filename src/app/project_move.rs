@@ -43,7 +43,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::landing::{Progress, spawn_worker};
+use super::landing::spawn_worker;
+
+mod moved_start;
 use super::message::Wake;
 use super::state::ProjectId;
 use super::{App, Effect};
@@ -51,6 +53,7 @@ use crate::handover_fault::{self, Point};
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 use crate::state::scope_registry::ScopeClaim;
 use crate::state::sessions::{Held, MANIFEST_VERSION, Manifest, SavedLive};
+pub(super) use moved_start::{MovedStart, MovedWait};
 
 /// `:detach`, `:detach project [name]` and `:detach tab [N]`.
 pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
@@ -61,6 +64,9 @@ pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
     }
     match super::command_table::split_name_args(args.trim()) {
         ("", _) => app.detach(),
+        // A detached session's jar that hasn't answered: `:detach` again stops
+        // waiting for it.
+        _ if app.stop_slow_moves() => {}
         ("project", name) => app.detach_project(name),
         ("tab", n) => app.detach_tab(n),
         _ => app.state.flash_error(format!(
@@ -69,14 +75,6 @@ pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
         )),
     }
     Vec::new()
-}
-
-/// A detached project's session jar, started or not.
-pub(super) struct MovedStart {
-    /// What moved, as its flashes name it.
-    shown: String,
-    name: String,
-    started: Result<(), String>,
 }
 
 impl App {
@@ -263,110 +261,6 @@ impl App {
         }
         crate::pause::at("move.resaved");
         handover_fault::reached(Point::MoveResaved);
-    }
-
-    /// Start session `name`'s own jar, its spyc running at once in `cwd`, on a
-    /// worker: it waits for the jar's socket. `shown` is what moved, as its
-    /// flashes name it.
-    fn start_moved_session(&mut self, shown: String, name: String, cwd: PathBuf) {
-        let _step = crate::handover_fault::step();
-        let exe = match crate::paths::installed_spyc() {
-            Ok(exe) => exe,
-            Err(e) => {
-                self.state.flash_error(format!(
-                    "{shown}'s session {name} didn't start ({e:#}); \
-                     its tabs run on in their jars, and `spyc -r` takes them back"
-                ));
-                return;
-            }
-        };
-        let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));
-        let results = self
-            .runtime
-            .moved_starts
-            .sender_waking(self.loop_waker(Wake::PaneStart));
-        let waits = self
-            .runtime
-            .moved_starts
-            .sender_waking(self.loop_waker(Wake::PaneStart));
-        let (for_work, named) = (shown.clone(), name.clone());
-        let place = self.runtime.jar_place.clone();
-        spawn_worker(
-            results,
-            move || {
-                let _step = crate::handover_fault::step();
-                let argv = super::detach::handover_argv(&exe, None);
-                let started = crate::pane::jar::session::start_noting(
-                    place,
-                    &named,
-                    argv,
-                    &cwd,
-                    size,
-                    MoveNotes(waits),
-                )
-                .map(drop)
-                .map_err(|e| format!("{e:#}"));
-                if started.is_ok() {
-                    handover_fault::reached(Point::MoveJarStarted);
-                }
-                if handover_fault::probe("worker-write") {
-                    // The run-time check's probe on a worker (#1423): a write
-                    // with no point after it, which must end this step.
-                    if let Some(saved) = crate::state::sessions::load_manifests().first() {
-                        let _ = crate::state::sessions::save_session_durably(saved);
-                    }
-                }
-                Progress::Done(MovedStart {
-                    shown: for_work,
-                    name: named,
-                    started,
-                })
-            },
-            move |why| {
-                Progress::Done(MovedStart {
-                    shown,
-                    name,
-                    started: Err(why),
-                })
-            },
-        );
-    }
-
-    /// What the detached projects' session jars did. Whether there is
-    /// anything to draw.
-    pub(crate) fn apply_moved_starts(&mut self) -> bool {
-        let landed = self.runtime.moved_starts.drain();
-        let drawn = !landed.is_empty();
-        for landed in landed {
-            let MovedStart {
-                shown,
-                name,
-                started,
-            } = match landed {
-                Progress::Done(start) => start,
-                Progress::Waiting => {
-                    self.state
-                        .flash_progress("detach: waiting for another session's jar to start");
-                    continue;
-                }
-                Progress::Slow(secs) => {
-                    self.state.flash_progress(format!(
-                        "detach: a session's jar hasn't answered after {secs} s; spyc keeps waiting"
-                    ));
-                    continue;
-                }
-            };
-            match started {
-                Ok(()) => self.state.flash_info(format!(
-                    "{shown} runs on as session {name}: `spyc attach {name}` reaches it"
-                )),
-                Err(why) => self.state.flash_error(format!(
-                    "{shown}'s session {name} didn't start ({why}); \
-                     its tabs run on in their jars, and `spyc -r` takes them back"
-                )),
-            }
-        }
-        drawn
     }
 }
 
@@ -879,19 +773,6 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
     info.last_reported = Some(report.clone());
     info.reported = Some(report);
     info.activity = status;
-}
-
-/// What a detached project's session jar start tells the loop while it
-/// waits; nothing stops it.
-struct MoveNotes(crate::fs::WakingSender<Progress<MovedStart>>);
-
-impl crate::pane::jar::session::StartNotes for MoveNotes {
-    fn waiting(&mut self) {
-        let _ = self.0.send(Progress::Waiting);
-    }
-    fn slow(&mut self, secs: u64) {
-        let _ = self.0.send(Progress::Slow(secs));
-    }
 }
 
 #[cfg(test)]
