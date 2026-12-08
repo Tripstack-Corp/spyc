@@ -21,7 +21,8 @@ pub struct Orphan {
     pub label: String,
     /// What its tab or task ran; empty for a jar never told.
     pub command: String,
-    /// The program it runs, as the jar started it.
+    /// The program it runs, as the jar started it: for a tab, spyc's launch
+    /// wrapper, never a name to show.
     pub program: String,
     pub agent: String,
     pub project: String,

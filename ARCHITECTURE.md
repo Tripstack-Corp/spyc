@@ -1930,7 +1930,8 @@ shuts down; done as a panic unwinds, that would end every tab's program,
 where a `kill -9` of spyc leaves them all for `spyc -r`. So a jarred host
 dropped while a panic that ends spyc unwinds ends its jar's connection as a
 crash would (`PtyHost::sever_jar`) and tells it nothing. The sever is what
-keeps the program: a Kill queued before it goes with the connection. A host
+keeps the program: a Kill queued before it goes with the connection
+(`pty_host`'s `a_kill_queued_before_a_crash_goes_with_the_connection`). A host
 without a jar is still killed: its program can't outlive spyc's PTY. Setting
 `panic = "abort"` would leave the jars too, but loses the parser's recovery.
 A panic spyc outlives is no crash. A tab's start, or a `^a R`, that panics

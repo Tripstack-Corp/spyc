@@ -322,13 +322,14 @@ impl App {
     }
 }
 
-/// An orphan as the pop-up names it: by what it was told, else by the
-/// program it runs, else by its jar's name, each field cleaned (#1868).
+/// An orphan as the pop-up names it: by what it was told, else by where its
+/// program started, else by its jar's name, each field cleaned (#1868).
+/// Never by the program it runs, which for a tab is spyc's launch wrapper.
 fn described(o: &Orphan) -> String {
     let name = [
         spyc_jar::clean::shown_name(&o.label),
         spyc_jar::clean::shown_name(&o.command),
-        spyc_jar::clean::shown_name(&o.program),
+        spyc_jar::clean::shown_path(&o.cwd, spyc_jar::clean::NAME_AT_MOST),
     ]
     .into_iter()
     .find(|text| !text.is_empty())
@@ -473,7 +474,6 @@ mod tests {
     /// was) is named by where its program started, else by its jar, never by
     /// the program it runs: spyc's launch wrapper, which no user wrote.
     #[test]
-    #[ignore = "red: #1875, a jar never told what it holds is named by spyc's launch wrapper"]
     fn an_orphan_never_told_is_named_by_where_it_ran_never_its_wrapper() {
         assert_eq!(
             described(&orphan("", "", "", "/home/u/alpha")),
