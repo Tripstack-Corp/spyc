@@ -37,4 +37,67 @@ mod checks {
             "the fallback's reason: {why}"
         );
     }
+    /// One start of `true` on a PTY of its own, reaped, as other tests start
+    /// their programs.
+    fn start_on_a_pty() {
+        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+        let pair = native_pty_system()
+            .openpty(PtySize::default())
+            .expect("open a PTY");
+        let mut child = pair
+            .slave
+            .spawn_command(CommandBuilder::new("true"))
+            .expect("start true");
+        drop(pair.slave);
+        let _ = child.wait();
+    }
+
+    /// #1891: the store's copy of the jar runs when `install` checks it,
+    /// while other threads start programs. A process forked while the copy is
+    /// open for writing holds it open too, and Linux refuses to `exec` a file
+    /// open for writing (`ETXTBSY`): `install` then made no entry, and fell
+    /// back to the `spyc-jar` beside spyc.
+    #[test]
+    fn an_entry_installed_while_other_threads_start_programs_is_made() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const ROUNDS: usize = 100;
+        const STARTERS: usize = 6;
+        let source = super::super::test_dir::built_jar();
+        let (commit, built) = store::build_info(&source).expect("the built jar's build");
+        let build = store::Build {
+            commit: &commit,
+            built: &built,
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let starters: Vec<_> = (0..STARTERS)
+            .map(|_| {
+                let stop = Arc::clone(&stop);
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        start_on_a_pty();
+                    }
+                })
+            })
+            .collect();
+        let missed: Vec<String> = (0..ROUNDS)
+            .filter_map(|round| {
+                let dir = TestDir::new("jbr");
+                match store::install(&dir.path().join("jar-bin"), &source, build) {
+                    store::Binary::Entry(_) => None,
+                    other => Some(format!("install {round}: {other:?}")),
+                }
+            })
+            .collect();
+        stop.store(true, Ordering::Relaxed);
+        for starter in starters {
+            starter.join().expect("a starter thread");
+        }
+        assert!(
+            missed.is_empty(),
+            "{} of {ROUNDS} installs made no entry:\n{}",
+            missed.len(),
+            missed.join("\n")
+        );
+    }
 }
