@@ -503,6 +503,25 @@ mod tests {
         );
     }
 
+    /// A take claims the slot past the highest claim, never a free slot
+    /// below it, whatever left the gap.
+    #[test]
+    fn a_take_claims_one_past_the_highest_slot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let record = record();
+        claim_in(tmp.path(), &record, &gone()).unwrap().unwrap();
+        let generation = super::generation(&record);
+        std::fs::write(
+            tmp.path().join(format!("{generation}.2")),
+            serde_json::to_vec(&gone()).unwrap(),
+        )
+        .unwrap();
+        let won = claim_in(tmp.path(), &record, &Claimant::this_spyc())
+            .unwrap()
+            .unwrap();
+        assert_eq!(won.path, tmp.path().join(format!("{generation}.3")));
+    }
+
     /// A link the filesystem made though it answered `EEXIST` (an NFS reply
     /// lost and the request sent again) is a win, which the linked file's
     /// second name tells; one it didn't make, with one name, isn't.
