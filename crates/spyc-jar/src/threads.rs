@@ -12,6 +12,7 @@
 //! no limit reaches it, and panics the one `SPYC_JAR_PANIC` names where it
 //! calls [`panic_if_asked`]; a release build has no such hooks.
 
+use std::cell::Cell;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -28,6 +29,31 @@ where
     std::thread::Builder::new().name(name.into()).spawn(f)
 }
 
+thread_local! {
+    /// Whether this thread is one of an upgrade's own, whose panic the
+    /// upgrade contains: it is refused, and the jar runs on (S16, #1721).
+    static CONTAINED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// [`start`], the thread marked as one of an upgrade's own: the jar's panic
+/// hook lets its panic unwind to the upgrade that contains it, where any
+/// other thread's ends the jar.
+pub fn start_contained<F, T>(name: &'static str, f: F) -> io::Result<JoinHandle<T>>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    start(name, move || {
+        CONTAINED.set(true);
+        f()
+    })
+}
+
+/// Whether this thread is one of an upgrade's own ([`start_contained`]).
+pub fn contained() -> bool {
+    CONTAINED.get()
+}
+
 /// Steps [`within`] gave up on that still run.
 static LINGERING: AtomicUsize = AtomicUsize::new(0);
 
@@ -40,6 +66,7 @@ pub fn lingering() -> bool {
 enum Slot<T> {
     Waiting,
     Done(T),
+    Panicked,
     GaveUp,
 }
 
@@ -48,8 +75,9 @@ enum Slot<T> {
 /// can't wait on (#1721). `Ok(None)` when it hasn't finished by then: the
 /// wait ends, and its result, whenever it comes, goes to `late` on its own
 /// thread, so nothing it made (a copy, a child) is left behind. `Err` when
-/// the OS refused the thread. A step given up on counts as [`lingering`]
-/// until it ends.
+/// the OS refused the thread, or the step panicked. A step given up on
+/// counts as [`lingering`] until it ends. It runs as one of an upgrade's own
+/// threads ([`start_contained`]).
 pub fn within<T, F, L>(name: &'static str, until: Instant, f: F, late: L) -> io::Result<Option<T>>
 where
     T: Send + 'static,
@@ -58,29 +86,40 @@ where
 {
     let slot = Arc::new((Mutex::new(Slot::Waiting), Condvar::new()));
     let theirs = Arc::clone(&slot);
-    start(name, move || {
-        let done = f();
+    start_contained(name, move || {
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
         let (lock, cv) = &*theirs;
         let gave_up = {
             let mut s = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            if matches!(*s, Slot::GaveUp) {
-                Some(done)
-            } else {
-                *s = Slot::Done(done);
-                None
+            let gave_up = matches!(*s, Slot::GaveUp);
+            match done {
+                Ok(done) if gave_up => Some(Some(done)),
+                Err(_) if gave_up => Some(None),
+                Ok(done) => {
+                    *s = Slot::Done(done);
+                    None
+                }
+                Err(_) => {
+                    *s = Slot::Panicked;
+                    None
+                }
             }
         };
         cv.notify_all();
         if let Some(done) = gave_up {
-            late(done);
+            if let Some(done) = done {
+                late(done);
+            }
             LINGERING.fetch_sub(1, Ordering::SeqCst);
         }
     })?;
     let (lock, cv) = &*slot;
     let mut s = lock.lock().unwrap_or_else(PoisonError::into_inner);
     loop {
-        if let Slot::Done(done) = std::mem::replace(&mut *s, Slot::Waiting) {
-            return Ok(Some(done));
+        match std::mem::replace(&mut *s, Slot::Waiting) {
+            Slot::Done(done) => return Ok(Some(done)),
+            Slot::Panicked => return Err(io::Error::other(format!("the {name} thread panicked"))),
+            _ => {}
         }
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {

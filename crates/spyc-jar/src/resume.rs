@@ -205,7 +205,7 @@ fn take_over(blob: &[u8], crossed: &crate::held::Crossed) -> anyhow::Result<crat
 }
 
 /// What a panic said, as far as it can be told.
-fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<&str>()
         .map(|s| (*s).to_string())
         .or_else(|| p.downcast_ref::<String>().cloned())

@@ -15,6 +15,9 @@
 //! and write so neither waits. At the point it writes a byte to `.at`, which
 //! the test reads, and reads one from `.go`, which the test writes to let it
 //! go.
+//!
+//! Every point is also a fault point: `SPYC_JAR_PANIC_AT` names one where a
+//! debug build panics, once per process.
 
 /// The FIFOs of points that can't open theirs when they are reached.
 #[cfg(debug_assertions)]
@@ -53,6 +56,20 @@ pub fn prepare() {
 #[cfg(not(debug_assertions))]
 pub const fn prepare() {}
 
+/// Panic at the point `name`, once per process, when a debug build's
+/// `SPYC_JAR_PANIC_AT` names it: a test's fault point, every pause point
+/// being one.
+#[cfg(debug_assertions)]
+fn panic_if_asked(name: &'static str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FIRED: AtomicBool = AtomicBool::new(false);
+    if std::env::var("SPYC_JAR_PANIC_AT").as_deref() == Ok(name)
+        && !FIRED.swap(true, Ordering::SeqCst)
+    {
+        panic!("a panic at {name}, as SPYC_JAR_PANIC_AT asks");
+    }
+}
+
 /// Stop at the pause point `name` when a debug build is asked to.
 #[cfg(debug_assertions)]
 pub fn at(name: &'static str) {
@@ -60,6 +77,7 @@ pub fn at(name: &'static str) {
     use std::os::unix::fs::FileTypeExt;
     use std::sync::{Mutex, PoisonError};
     static PASSED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    panic_if_asked(name);
     let prepared = {
         let mut all = PREPARED
             .lock()

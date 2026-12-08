@@ -47,7 +47,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -137,8 +137,29 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
     let started = {
         let shared = Arc::clone(shared);
         let reply = Arc::clone(reply);
-        crate::threads::start("jar-upgrade", move || {
-            run_upgrade(claim, &shared, &reply, &binary);
+        crate::threads::start_contained("jar-upgrade", move || {
+            // A panic here (S16, #1721) unwinds through the claim and the
+            // validator or holder it ran, each given back or ended as it
+            // drops; the hook has written it down. The requester hears it,
+            // unless it has its answer already.
+            let answered = AtomicBool::new(false);
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_upgrade(claim, &shared, &reply, &binary, &answered);
+            }));
+            if let Err(p) = ran
+                && !answered.load(Ordering::SeqCst)
+            {
+                reply.send(
+                    &shared,
+                    &Msg::Refused {
+                        reason: reason::UPGRADE_FAILED,
+                        why: format!(
+                            "upgrade refused: it panicked: {}",
+                            crate::resume::panic_text(p.as_ref())
+                        ),
+                    },
+                );
+            }
         })
     };
     // No thread for the upgrade (review finding B1): it is busy, and the
@@ -182,7 +203,8 @@ impl Drop for Claim {
 
 /// An upgrade's own thread: run it, and on failure unpark everything, let
 /// the claim go and tell `reply` why, then remove the copy it made.
-fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str) {
+fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answered: &AtomicBool) {
+    crate::threads::panic_if_asked("jar-upgrade");
     let mut copied = None;
     // The blob always has a program (decision M): nothing is copied or run
     // for an upgrade asked before it has started.
@@ -212,6 +234,7 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str) {
             why: format!("upgrade refused: {err:#}"),
         },
     );
+    answered.store(true, Ordering::SeqCst);
     // Review finding A3: a copy made for an upgrade that didn't happen goes;
     // a store entry stays. Removed after the answer and the claim, which a
     // file system that hangs can then hold neither of (#1721). Such a
@@ -369,7 +392,9 @@ fn try_run(
         .collect();
     // SPYC-TRAP(jar-upgrade-holder): without these copies, macOS flushes
     // every connection while it is in flight across the `exec`.
-    let holder = hold(binary, &held, &blob)?;
+    let holder = Group::new(hold(binary, &held, &blob)?);
+    // The holder holds the sockets, the `exec` not yet made.
+    crate::pause::at("upgrade-held");
     drop(blob_write);
     let mut fds: Vec<BorrowedFd<'_>> =
         vec![blob_read.as_fd(), listener.as_fd(), shared.master.as_fd()];
@@ -378,13 +403,13 @@ fn try_run(
         vec![std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
     let mut control = SendAncillaryBuffer::new(&mut space);
     if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
-        end_group(holder);
+        holder.end();
         return Err(failed(anyhow!("the descriptors don't fit one message")));
     }
-    let pid = holder.id().to_be_bytes();
+    let pid = holder.child().id().to_be_bytes();
     let iov = [IoSlice::new(FDS_TAG), IoSlice::new(&pid)];
     if let Err(e) = rustix::net::sendmsg(&to_image, &iov, &mut control, crate::jar::NO_SIGNAL) {
-        end_group(holder);
+        holder.end();
         return Err(failed(anyhow!("send the descriptors: {e}")));
     }
     drop(to_image);
@@ -422,7 +447,7 @@ fn try_run(
         let _ = rustix::stdio::dup2_stdin(&null);
     }
     crate::lock::cross_exec(false);
-    end_group(holder);
+    holder.end();
     drop(outs);
     drop(conns);
     drop(st);
@@ -802,6 +827,37 @@ pub(crate) fn start_by(
     }
 }
 
+/// A validator or a holder, ended with its group ([`end_group`]) when it
+/// drops, a panic's unwinding included (S16, #1721), unless ended already.
+pub(crate) struct Group(Option<std::process::Child>);
+
+impl Group {
+    pub(crate) const fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    /// End it now.
+    pub(crate) fn end(mut self) {
+        if let Some(child) = self.0.take() {
+            end_group(child);
+        }
+    }
+
+    pub(crate) const fn child(&self) -> &std::process::Child {
+        self.0
+            .as_ref()
+            .expect("a group not yet ended holds its child")
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(child) = self.0.take() {
+            end_group(child);
+        }
+    }
+}
+
 /// End `child`, a validator or a holder, which leads a process group of its
 /// own, with everything it started, and reap it. The pid is killed as well
 /// as the group: a child that left its group (`setpgid`) isn't in it, and
@@ -819,7 +875,7 @@ pub(crate) fn end_group(mut child: std::process::Child) {
         let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
     }
     if matches!(child.try_wait(), Ok(None)) {
-        let _ = crate::threads::start("jar-reap", move || {
+        let _ = crate::threads::start_contained("jar-reap", move || {
             let _ = child.wait();
         });
     }
