@@ -693,3 +693,29 @@ fn a_take_over_claimed_on_another_table_is_refused_naming_the_way_out() {
         assert!(restored(&app), "the way out it named didn't restore a copy");
     });
 }
+
+/// The machine a session ran on saves it again between the question and the
+/// answer: the take is refused, since the person answered of the session as
+/// it was.
+#[test]
+fn a_take_over_of_a_session_saved_again_since_the_question_is_refused() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let path = elsewhere::save(1, "AGAIN_TEST", crate_root());
+        let mut app = App::test_app(dir);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read the record"))
+                .expect("a record is JSON");
+        let at = saved["epoch_secs"].as_u64().expect("a record says when");
+        elsewhere::set(&path, "epoch_secs", (at + 5).into());
+        press(&mut app, KeyCode::Char('t'));
+        assert!(
+            !restored(&app) && app.flash_text().unwrap_or_default().contains("saved again"),
+            "it took over a session saved again since the question: {:?}",
+            app.flash_text()
+        );
+    });
+}
