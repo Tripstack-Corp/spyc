@@ -285,6 +285,20 @@ fn a_held_jars_lookup_that_wont_take_its_answers_is_closed_at_its_deadline() {
     );
 }
 
+/// A held jar's lookup whose 5 s run out while the jar works on its answer
+/// is sent nothing: with no time left, the jar closes it without writing.
+#[test]
+fn a_held_jars_lookup_out_of_time_as_its_answer_is_ready_is_sent_nothing() {
+    let pause = super::pause_points::Pause::new(&["held-lookup-asked"]);
+    let h = held_by_env("error", &pause.env());
+    assert_failed(&h, "held");
+    let sent = sent_a_lookup_out_of_time(&h.jar.socket, &pause, "held-lookup-asked");
+    assert!(
+        sent.is_empty(),
+        "a held jar's lookup out of time was sent its answer: {sent:?}"
+    );
+}
+
 /// The refuter on #1788, a question that trickles: a held jar's lookup is
 /// closed unasked once its welcome is 5 s old, though its question comes a
 /// byte at a time, each well inside the wait, and is whole only past it.

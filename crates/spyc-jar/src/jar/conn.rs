@@ -194,6 +194,11 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             });
             continue;
         }
+        // A test stops here: a lookup's question read, its answer not yet
+        // written.
+        if lookup {
+            crate::pause::at("lookup-asked");
+        }
         if matches!(act(shared, id, conn, msg), Next::End) {
             break;
         }

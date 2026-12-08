@@ -428,6 +428,8 @@ fn lookup(held: &Held, sock: &UnixStream) {
             Err(_) => return,
         }
     };
+    // A test stops here: the question read, its answer not yet written.
+    crate::pause::at("held-lookup-asked");
     answer_by(&reply);
 }
 
