@@ -86,39 +86,62 @@ fn an_owner_that_pings_keeps_its_lease_while_it_stops_reading() {
 
 /// #1789: any whole frame keeps an owner's lease, a kind the jar doesn't
 /// know included, ancillary or critical: its sender is there, and a newer
-/// owner may send kinds this jar never learned. Two owners, each of its own
-/// jar and kind, send nothing else for two of their deadlines at least, then
-/// have a ping answered. That two have passed is a fact a third jar reports:
-/// it cuts its own owner, silent since both began, at twice their deadline.
+/// owner may send kinds this jar never learned. Two owners send one kind
+/// each, and a third pings, each to its own jar with a 5 s deadline, all in
+/// step, for two of those deadlines at least: a fourth jar says when, by
+/// cutting its own silent owner at twice theirs. The owners sending unknown
+/// kinds keep their leases as the one that pings keeps its own. A test
+/// stalled past the deadline cuts all three alike, which proves nothing, and
+/// the round is run again.
 #[test]
 fn an_owner_sending_kinds_the_jar_doesnt_know_keeps_its_lease() {
-    let mut ancillary = Jar::start(&["--deadline-ms", "5000"], &["/bin/cat"]);
-    let mut critical = Jar::start(&["--deadline-ms", "5000"], &["/bin/cat"]);
-    let mut third = Jar::start(&["--deadline-ms", "10000"], &["/bin/cat"]);
-    let mut owners = [
-        (ancillary.connect(Role::Owner), false),
-        (critical.connect(Role::Owner), true),
+    let mut patience =
+        Patience::new("a round of unknown kinds that no stall of the test's cut short");
+    let kept = loop {
+        if let Some(kept) = unknown_kinds_beside_a_ping() {
+            break kept;
+        }
+        patience.tick(|| "the owner that pings lost its lease too: the test stalled".into());
+    };
+    for (kept, kind) in kept.iter().zip(["ancillary", "critical"]) {
+        assert!(
+            kept,
+            "the jar ended the lease of an owner sending {kind} frames of a kind it doesn't know, \
+             while an owner pinging in step kept its own"
+        );
+    }
+}
+
+/// One round of [`an_owner_sending_kinds_the_jar_doesnt_know_keeps_its_lease`]:
+/// whether the owners sending ancillary and critical frames of unknown kinds
+/// kept their leases, or `None` when the owner that pings lost its own.
+fn unknown_kinds_beside_a_ping() -> Option<[bool; 2]> {
+    let start = || Jar::start(&["--deadline-ms", "5000"], &["/bin/cat"]);
+    let mut jars = [start(), start(), start()];
+    let mut counter = Jar::start(&["--deadline-ms", "10000"], &["/bin/cat"]);
+    let mut owners = jars.each_mut().map(|jar| jar.connect(Role::Owner));
+    let mut silent = counter.connect(Role::Owner);
+    let frames = [
+        unknown_frame(false),
+        unknown_frame(true),
+        proto::encode(&Msg::Ping { n: 0 }),
     ];
-    let mut silent = third.connect(Role::Owner);
-    let mut patience = Patience::new("the third jar to cut its silent owner");
-    // The silent owner's reads pace the frames, and end as the third jar
-    // cuts it.
+    let mut sent = [true; 3];
+    let mut patience = Patience::new("the fourth jar to cut its silent owner");
+    // The silent owner's reads pace the frames, and end as its jar cuts it.
     while silent.recv(Duration::from_millis(200)).is_ok() {
         patience.tick(String::new);
-        for (owner, critical) in &owners {
-            owner
-                .send_raw(&unknown_frame(*critical))
-                .unwrap_or_else(|e| {
-                    panic!("the jar ended a live owner's connection (critical {critical}): {e}")
-                });
+        for ((owner, frame), sent) in owners.iter().zip(&frames).zip(&mut sent) {
+            *sent &= owner.send_raw(frame).is_ok();
         }
     }
-    for (n, (owner, critical)) in (1..).zip(&mut owners) {
-        owner.send(&Msg::Ping { n }).unwrap_or_else(|e| {
-            panic!("the jar ended a live owner's connection (critical {critical}): {e}")
-        });
-        recv_matching(owner, |m| matches!(m, Msg::Pong { n: got } if *got == n));
-    }
+    let mut kept = owners
+        .iter_mut()
+        .zip(sent)
+        .zip(1..)
+        .map(|((owner, sent), n)| sent && answers_ping(owner, n));
+    let (ancillary, critical, pinged) = (kept.next()?, kept.next()?, kept.next()?);
+    pinged.then_some([ancillary, critical])
 }
 
 /// #1789's frame keeps an owner's lease alone: a lookup sent frames that
