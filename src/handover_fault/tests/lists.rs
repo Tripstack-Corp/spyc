@@ -1223,9 +1223,9 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an agent's own configuration (its MCP entry and hooks)",
     ),
     (
-        "src/pane/jar/mod.rs",
-        "spawn",
-        "starts a tab's jar, which no handover does: it starts only the session's own (session::start_in, which tells)",
+        "src/pane/earlier.rs",
+        "start_program",
+        "starts a tab's program or its jar, which no handover does: it starts only the session's own jar (session::start_in, which tells)",
     ),
     (
         "src/pane/jar/ending.rs",

@@ -1758,7 +1758,7 @@ fn changes_a_file(func: &Func, i: usize) -> bool {
     }
     if matches!(
         func.file.as_str(),
-        "src/pane/jar/mod.rs" | "src/pane/jar/session.rs"
+        "src/pane/jar/mod.rs" | "src/pane/jar/session.rs" | "src/pane/earlier.rs"
     ) && (bare.contains(".spawn()") || bare.contains("out.abort()"))
     {
         return true;
