@@ -719,3 +719,55 @@ fn a_take_over_of_a_session_saved_again_since_the_question_is_refused() {
         );
     });
 }
+
+/// A take over that fails at saving the record gives back the jar tokens it
+/// took: the session stays the other machine's, and so do its tokens.
+#[test]
+fn a_take_over_that_fails_at_its_save_gives_back_its_tokens() {
+    use crate::proc_group::table::Whereabouts;
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            std::time::Duration::from_secs(5),
+        );
+        let place = app.runtime.jar_place.clone().expect("jars are on");
+        let id = "0190f000-1848-7000-8000-00000000babe";
+        let socket = place.socket(id);
+        elsewhere::save_with(
+            1,
+            "PARTIAL_TEST",
+            crate_root(),
+            vec![elsewhere::tab("cat", crate_root(), id, &socket)],
+        );
+        elsewhere::token(&place.tokens, &socket, b"the other spyc's token");
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(sessions.join("claims")).expect("make the claims directory");
+        // The record under another name, and a folder where the take saves
+        // it: a save that fails whatever the state helper repairs.
+        let record = sessions.join("1.json");
+        std::fs::rename(&record, sessions.join("1-elsewhere.json"))
+            .expect("keep the record under another name");
+        std::fs::create_dir(&record).expect("put a folder where the record is saved");
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('t'));
+        let record = crate::state::sessions::load_manifests()
+            .into_iter()
+            .find(|m| m.id == 1)
+            .expect("its record");
+        assert!(record.saved_elsewhere(), "premise: the save failed");
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            said.contains("Is a directory"),
+            "premise: the take failed at its save: {said:?}"
+        );
+        assert_eq!(
+            elsewhere::token_owner(&place.tokens, &socket),
+            Some(Whereabouts::Elsewhere),
+            "a take over that failed kept the other machine's token: {:?}",
+            app.flash_text()
+        );
+    });
+}
