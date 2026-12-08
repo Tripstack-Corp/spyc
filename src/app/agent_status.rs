@@ -275,8 +275,9 @@ impl ActivityScan<'_> {
         // the Idle→Blocked edge before we see it (→ no ping). Decide against
         // the old `notified`, then advance it.
         if new != entry.info.notified {
+            let label = entry.info.shown_label();
             let who = Subject {
-                label: &entry.info.label,
+                label: &label,
                 tab_number: index + 1,
                 project: project.named.as_deref(),
                 blocked_on: entry.info.waiting_for(),

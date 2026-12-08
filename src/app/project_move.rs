@@ -148,11 +148,19 @@ impl App {
             }
             let tabs = project.pane_tabs.as_ref()?.tabs();
             if let Some(e) = tabs.iter().find(|e| e.pane.starting()) {
-                return Some(format!("the tab {} is still starting", e.info.label));
+                return Some(format!(
+                    "the tab {} is still starting",
+                    e.info.shown_label()
+                ));
             }
             tabs.iter()
                 .find(|e| !e.pane.is_closed() && !e.pane.host.jarred())
-                .map(|e| format!("the tab {} runs outside a jar and would end", e.info.label))
+                .map(|e| {
+                    format!(
+                        "the tab {} runs outside a jar and would end",
+                        e.info.shown_label()
+                    )
+                })
         })
     }
 
@@ -408,7 +416,7 @@ impl App {
         } else {
             return Some(index);
         };
-        let label = entry.info.label.clone();
+        let label = entry.info.shown_label();
         self.state
             .flash_error(format!("can't detach tab {label}: {why}"));
         None

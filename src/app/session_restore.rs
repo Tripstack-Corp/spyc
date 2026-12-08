@@ -471,7 +471,9 @@ impl App {
             // when an earlier tab's spawn failed and the two vectors
             // diverge. Defensive `strip_exit_suffix` heals older
             // session files saved before the save-side strip landed.
-            entry.info.label = crate::pane::tabs::strip_exit_suffix(&tab.label);
+            entry
+                .info
+                .relabel(&crate::pane::tabs::strip_exit_suffix(&tab.label));
             // P2: re-bind this respawned tab to its pre-restore scope-
             // claim owner key (empty on an older save, or a tab that
             // never had one) — leave the fresh one `TabInfo::new` just

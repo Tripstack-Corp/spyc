@@ -127,7 +127,6 @@ fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() 
 /// `kill`. The refusal shows the override escaped, never as itself, and the
 /// `kill` spyc gives comes before anything the process supplied.
 #[test]
-#[ignore = "red: #1868, a survivor's bidi override reaches the refusal's flash"]
 fn a_refusal_shows_a_survivors_bidi_override_escaped_and_its_own_kill_first() {
     let dir = short_dir();
     let _ended = Starts(dir.path());
@@ -226,7 +225,6 @@ fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
 /// and a forged `kill`. The `[detached]` tab shows the override escaped,
 /// never as itself, and the `kill` spyc gives stands on a line of its own.
 #[test]
-#[ignore = "red: #1868, a survivor's bidi override reaches the stand-in, and spyc's kill shares its line"]
 fn a_restored_tab_shows_a_survivors_bidi_override_escaped_and_its_own_kill_alone() {
     let dir = short_dir();
     let _ended = Starts(dir.path());

@@ -428,6 +428,18 @@ impl TabInfo {
         )
     }
 
+    /// Label the tab `label`, as given: the label is data other code
+    /// compares, so it is cleaned only where it is shown ([`Self::shown_label`]).
+    pub fn relabel(&mut self, label: &str) {
+        label.clone_into(&mut self.label);
+    }
+
+    /// The tab's label as the tab bar, a question or a flash shows it
+    /// ([`shown_label`]).
+    pub fn shown_label(&self) -> String {
+        shown_label(&self.label)
+    }
+
     /// Whether the tab's command wraps its agent: a hint the command doesn't
     /// name itself (`npx @openai/codex` as codex). spyc adds nothing to such a
     /// command: no resume or fork flags, no `--no-daemon`.
@@ -451,7 +463,7 @@ impl TabInfo {
         let command = command.into();
         let label = crate::shell::assignments::program_word(&command)
             .unwrap_or("???")
-            .to_string();
+            .to_owned();
         let cwd = cwd.into();
         let uid = uuid::Uuid::now_v7();
         // Phase seed = the UUID's low 64 bits. v7's high bits are a millisecond
@@ -549,6 +561,18 @@ pub struct TabEntry {
 /// re-poll. The lookup runs off-thread (see `live_cwd`), so this only
 /// bounds how often a refresh thread is spawned, not any render cost.
 const LIVE_CWD_TTL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A tab's label as the tab bar, a question or a flash shows it (#1868):
+/// cleaned and cut there, never where it is set, since the label is data
+/// other code compares. One naming a path is cut at its front, so the
+/// program's name at its end still shows.
+pub fn shown_label(label: &str) -> String {
+    if label.contains('/') {
+        spyc_jar::clean::shown_path(label, spyc_jar::clean::NAME_AT_MOST)
+    } else {
+        spyc_jar::clean::shown_name(label)
+    }
+}
 
 /// Strip the ` [exited <N>]` suffix that [`PaneTabs::mark_exited`]
 /// appends to dead-tab labels for display purposes. Returns the

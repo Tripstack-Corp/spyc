@@ -564,7 +564,7 @@ impl App {
         };
         for (_, tabs) in ending {
             for entry in tabs.tabs_mut() {
-                let label = entry.info.label.clone();
+                let label = entry.info.shown_label();
                 let pid = entry.pane.process_id();
                 entry
                     .pane

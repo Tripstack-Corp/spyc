@@ -905,7 +905,7 @@ fn hold_waiting(
         message: format!(
             "status 'waiting' recorded for pane {} ({}); not applied: {HELD_FOR_TURN_END}",
             idx + 1,
-            info.label
+            info.shown_label()
         ),
     }
 }

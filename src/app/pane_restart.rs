@@ -26,8 +26,9 @@ pub(super) struct Restart {
 }
 
 impl Restart {
-    /// The flash once the tab has restarted, `cmd` its command before.
-    pub(super) fn note(&self, cmd: &str) -> String {
+    /// The flash once the tab has restarted, `command` its command before.
+    pub(super) fn note(&self, command: &str) -> String {
+        let cmd = spyc_jar::clean::shown_name(command);
         match (self.agent, self.resumes, &self.fresh_because) {
             (true, true, _) => format!("pane: restarted {cmd}, resuming its conversation"),
             (true, false, Some(why)) => format!("pane: restarted {cmd}, fresh: {why}"),

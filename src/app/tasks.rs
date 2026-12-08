@@ -459,7 +459,7 @@ impl App {
         task.host.clear_wake_slot();
         let pane = Pane::adopt(task.host, parser, wake);
         let mut info = TabInfo::new(&cmd, &cwd);
-        info.label.clone_from(&label);
+        info.relabel(&label);
         let entry = TabEntry::new(pane, info);
 
         self.state.active_project_mut().focus = state::Focus::Pane;
@@ -473,7 +473,8 @@ impl App {
             self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry));
         }
         self.view.needs_full_repaint = true;
-        self.state.flash_info(format!("task #{id} → tab '{label}'"));
+        let shown = crate::pane::tabs::shown_label(&label);
+        self.state.flash_info(format!("task #{id} → tab '{shown}'"));
     }
 
     /// `:pane-to-task` — demote the active pane tab to a
@@ -585,8 +586,9 @@ impl App {
         };
         self.runtime.background_tasks.tasks.push(task);
         self.view.needs_full_repaint = true;
+        let shown = crate::pane::tabs::shown_label(&label);
         self.state.flash_info(format!(
-            "tab '{label}' → task #{id} (:fg or :task-to-pane to bring back)"
+            "tab '{shown}' → task #{id} (:fg or :task-to-pane to bring back)"
         ));
     }
 
@@ -628,7 +630,10 @@ impl App {
                 // `build_task_viewer_for` does for `:task N`.
                 let secs = task.started.elapsed().as_secs();
                 let mut view = PagerView::new_plain(
-                    format!("\u{23f3} {} — running... ({secs}s)", task.title),
+                    format!(
+                        "\u{23f3} {} — running... ({secs}s)",
+                        spyc_jar::clean::shown_name(&task.title)
+                    ),
                     Vec::new(),
                 );
                 view.lines = buffer_to_lines(&task.buffer);
@@ -667,7 +672,7 @@ impl App {
                 let title = format!(
                     "{} {} — {status_text} ({elapsed_secs}s)",
                     status_glyph(&status),
-                    task.title
+                    spyc_jar::clean::shown_name(&task.title)
                 );
                 let mut view = PagerView::new_plain(title, Vec::new());
                 view.lines = buffer_to_lines(&task.buffer);
@@ -707,7 +712,7 @@ impl App {
         let title = format!(
             "{} [task #{id}] {} — {status_text}",
             status_glyph(&task.status),
-            task.cmd_display
+            spyc_jar::clean::shown_name(&task.cmd_display)
         );
         let mut view = PagerView::new_plain(title, Vec::new());
         view.lines = buffer_to_lines(&task.buffer);

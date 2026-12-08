@@ -99,7 +99,6 @@ fn an_env_prefixed_agent_tab_is_that_agents() {
 /// keeping its end. The path is made deep here, so it outruns the cut on
 /// every platform, not only where the temp dir is long.
 #[test]
-#[ignore = "red: a tab's label is cut where it's stored, not where it's drawn (#1868)"]
 fn a_long_program_path_is_the_tabs_label_and_cut_only_where_drawn() {
     /// The most columns a drawn name takes (`spyc_jar::clean::NAME_AT_MOST`).
     const DRAWN_AT_MOST: usize = 60;

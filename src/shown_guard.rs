@@ -1,14 +1,16 @@
 //! #1868: a name spyc didn't write reaches a question, a flash or a stand-in
-//! line only through the one cleaner, `spyc_jar::clean`. Two rules, over the
-//! production half of every `.rs` file under `src/app/` and `src/pane/`:
+//! line only through the one cleaner, `spyc_jar::clean`, where it is shown,
+//! never where it is stored or compared. Two rules, over the production half
+//! of every `.rs` file under `src/app/` and `src/pane/`:
 //!
-//! - A tab's label is cleaned where it is set, so whatever reads
-//!   `TabInfo::label` holds clean text: nothing writes a `label` field but
-//!   through the cleaner, save the writes [`LABEL_WRITES`] names.
-//! - Every other such name is cleaned where it is shown: a tab's, a saved
-//!   tab's or an orphan jar's command, a task's or a capture's title (its
-//!   command), a saved tab's label, an orphan jar's fields, and a process's
-//!   command line ([`SOURCES`]). No text-building call ([`SINKS`]) takes
+//! - A tab's label is stored as given: no write of a `label` field, and not
+//!   `TabInfo::new` or `TabInfo::relabel`, goes through the cleaner, since
+//!   other code compares the label. It is shown through
+//!   `TabInfo::shown_label`.
+//! - Every such name is cleaned where it is shown: a tab's label, a tab's, a
+//!   saved tab's or an orphan jar's command, a task's or a capture's title
+//!   (its command), a saved tab's label, an orphan jar's fields, and a
+//!   process's command line ([`SOURCES`]). No text-building call ([`SINKS`]) takes
 //!   one, a local bound from one, or a parameter named for one
 //!   ([`NAMED_PARAMS`]) outside a cleaner's call ([`CLEANERS`]), save the
 //!   calls [`SHOWN_RAW`] names.
@@ -26,12 +28,13 @@ const SINKS: &[&str] = &[
     "writeln!(",
     "println!(",
     "eprintln!(",
-    ".flash_info(",
-    ".flash_error(",
-    ".flash_hint(",
-    ".flash_progress(",
-    ".note_event(",
-    ".note_error(",
+    // Split, so the flash guard in `app::mod_tests` doesn't read these as calls.
+    concat!(".flash", "_info("),
+    concat!(".flash", "_error("),
+    concat!(".flash", "_hint("),
+    concat!(".flash", "_progress("),
+    concat!(".note", "_event("),
+    concat!(".note", "_error("),
     "Prompt::simple(",
     "jar::detached(",
     "jar::ended_at(",
@@ -46,6 +49,9 @@ const SOURCES: &[&str] = &[
     ".title",
     "tab.label",
     "o.label",
+    "info.label",
+    "active_info.label",
+    "active_info().label",
     "o.project",
     "proc_group::commands(",
 ];
@@ -54,7 +60,12 @@ const SOURCES: &[&str] = &[
 const NAMED_PARAMS: &[&str] = &["cmd", "command", "cmd_display", "title"];
 
 /// The calls that clean a name; what is inside one is clean.
-const CLEANERS: &[&str] = &["clean::shown(", "clean::shown_name(", "shown("];
+const CLEANERS: &[&str] = &[
+    "clean::shown(",
+    "clean::shown_name(",
+    "shown_label(",
+    "shown(",
+];
 
 /// Text calls that show such a name as it is, each by its file and a piece
 /// of its arguments, and why.
@@ -74,20 +85,20 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "{title} · ? all keys",
         "`title` is the name spyc gives the menu",
     ),
-];
-
-/// The writes of a `label` field that aren't a name spyc didn't write, each
-/// by its file and a piece of its line, and why.
-const LABEL_WRITES: &[(&str, &str, &str)] = &[
     (
-        "src/pane/tabs.rs",
-        "format!(\"{} [{suffix}]\", entry.info.label)",
-        "the label, clean, and spyc's `[exited N]`",
+        "src/app/render/overlays.rs",
+        "hint.title",
+        "a which-key popup's title, the prefix spyc armed",
     ),
     (
-        "src/pane/quick_select.rs",
-        "m.label = ",
-        "a quick-select hint's letters",
+        "src/pane/jar/mod.rs",
+        "\"spyc-jar {program}\"",
+        "the jar's own name in the process table, not shown by spyc",
+    ),
+    (
+        "src/pane/tabs.rs",
+        "\"{} [{suffix}]\", entry.info.label",
+        "the label stored with spyc's `[exited N]`, shown through `shown_label`",
     ),
 ];
 
@@ -312,12 +323,7 @@ fn function_start(code: &[char], at: usize) -> usize {
         .unwrap_or(0)
 }
 
-fn line_of(chars: &[char], at: usize) -> usize {
-    chars[..at].iter().filter(|&&c| c == '\n').count() + 1
-}
-
 #[test]
-#[ignore = "red: #1868, names reach flashes, prompts and stand-ins uncleaned"]
 fn no_text_spyc_builds_shows_a_name_it_didnt_write_uncleaned() {
     let files = sources();
     let mut checked = 0;
@@ -351,10 +357,11 @@ fn no_text_spyc_builds_shows_a_name_it_didnt_write_uncleaned() {
                     excused[i] = true;
                     continue;
                 }
+                let shown: String = shown.split_whitespace().collect::<Vec<_>>().join(" ");
                 offenders.push(format!(
-                    "{}:{}: {sink}… shows {raw:?} {names_used:?} uncleaned",
+                    "{}: {sink}{} shows {raw:?} {names_used:?} uncleaned",
                     file.path,
-                    line_of(&file.text, at)
+                    shown.chars().take(90).collect::<String>()
                 ));
             }
         }
@@ -381,17 +388,17 @@ fn no_text_spyc_builds_shows_a_name_it_didnt_write_uncleaned() {
     );
 }
 
+/// A tab's label is data other code compares: it is stored as given and
+/// cleaned only where it is shown (#1868).
 #[test]
-#[ignore = "red: #1868, a tab's label is set as given"]
-fn every_tab_label_is_set_through_the_cleaner() {
+fn no_tab_label_is_cleaned_where_it_is_set() {
     let files = sources();
     let mut writes = 0;
     let mut offenders = Vec::new();
-    let mut excused = vec![false; LABEL_WRITES.len()];
     for file in &files {
         let code: String = file.code.iter().collect();
         let text: String = file.text.iter().collect();
-        for (n, (line, code_line)) in text.lines().zip(code.lines()).enumerate() {
+        for (line, code_line) in text.lines().zip(code.lines()) {
             let assigns = code_line.match_indices(".label").any(|(at, _)| {
                 let rest = code_line[at + ".label".len()..].trim_start();
                 (rest.starts_with('=') && !rest.starts_with("=="))
@@ -403,16 +410,8 @@ fn every_tab_label_is_set_through_the_cleaner() {
             }
             writes += 1;
             if code_line.contains("clean::") {
-                continue;
+                offenders.push(format!("{}: {}", file.path, line.trim()));
             }
-            if let Some(i) = LABEL_WRITES
-                .iter()
-                .position(|(path, piece, _)| *path == file.path && line.contains(piece))
-            {
-                excused[i] = true;
-                continue;
-            }
-            offenders.push(format!("{}:{}: {}", file.path, n + 1, line.trim()));
         }
     }
     let tabs = files
@@ -420,29 +419,24 @@ fn every_tab_label_is_set_through_the_cleaner() {
         .find(|f| f.path == "src/pane/tabs.rs")
         .expect("premise: src/pane/tabs.rs is scanned");
     let code: String = tabs.code.iter().collect();
-    let new = code
-        .split("pub fn new(command: impl Into<String>")
-        .nth(1)
-        .and_then(|body| body.split("\n    pub ").next())
-        .expect("premise: TabInfo::new is there");
-    assert!(
-        new.contains("clean::shown_name("),
-        "TabInfo::new labels a tab without spyc_jar::clean (#1868)"
-    );
+    for (opening, what) in [
+        ("pub fn new(command: impl Into<String>", "TabInfo::new"),
+        ("pub fn relabel(", "TabInfo::relabel"),
+    ] {
+        let body = code
+            .split(opening)
+            .nth(1)
+            .and_then(|body| body.split("\n    pub ").next())
+            .unwrap_or_else(|| panic!("premise: {what} is there"));
+        assert!(
+            !body.contains("clean::"),
+            "{what} cleans the label it stores (#1868)"
+        );
+    }
     assert!(writes >= 3, "premise: the scan found {writes} label writes");
-    let stale: Vec<_> = LABEL_WRITES
-        .iter()
-        .zip(&excused)
-        .filter(|(_, used)| !**used)
-        .map(|((path, piece, _), _)| format!("{path}: {piece}"))
-        .collect();
-    assert!(
-        stale.is_empty(),
-        "LABEL_WRITES names writes that are gone: {stale:?}"
-    );
     assert!(
         offenders.is_empty(),
-        "a tab's label is set without spyc_jar::clean (#1868):\n{}",
+        "a tab's label is cleaned where it is set, not where it is shown (#1868):\n{}",
         offenders.join("\n")
     );
 }

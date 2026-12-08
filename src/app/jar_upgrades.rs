@@ -192,7 +192,7 @@ impl App {
             .find(|e| Some(e.info.id.as_str()) == chosen)?;
         Some((
             entry.info.id.clone(),
-            entry.info.label.clone(),
+            entry.info.shown_label(),
             entry.pane.host.jar_signals()?,
             entry.pane.jar_socket()?.to_path_buf(),
         ))
