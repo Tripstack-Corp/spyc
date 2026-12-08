@@ -510,3 +510,51 @@ fn every_site_shows_a_host_name_from_another_machine_cleaned() {
 fn every_site_shows_a_session_name_from_another_machine_cleaned() {
     assert_every_site_shows_it_cleaned("name");
 }
+
+/// Save, as another machine's spyc, a session running a codex in `dir` on
+/// [`CONVERSATION`], and open two spycs on this home.
+fn two_spycs_and_a_session_saved_elsewhere(dir: &std::path::Path) -> (App, App) {
+    let codex = fake_agent(dir, "codex");
+    elsewhere::save_with(
+        1,
+        "TAKEN_TEST",
+        crate_root(),
+        vec![elsewhere::codex_tab(&codex, dir, CONVERSATION)],
+    );
+    (
+        App::test_app(dir.to_path_buf()),
+        App::test_app(dir.to_path_buf()),
+    )
+}
+
+/// Whether `app`'s take-over was refused, and its flash names the spyc that
+/// took the session: in these tests, one in this process.
+fn refused_naming_the_taker(app: &App) -> bool {
+    let said = app.flash_text().unwrap_or_default();
+    !restored(app) && said.contains(&format!("pid {}", std::process::id()))
+}
+
+/// Two spycs at the question for one session both press `t`: the first
+/// takes it over and resumes its conversation; the second is refused, and
+/// told which spyc took it.
+#[test]
+fn of_two_spycs_taking_one_session_over_only_one_does() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut first, mut second) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        for app in [&mut first, &mut second] {
+            app.show_session_picker();
+            press(app, KeyCode::Enter);
+        }
+        press(&mut first, KeyCode::Char('t'));
+        assert!(restored(&first), "premise: the first took it over");
+        assert!(resumed(&dir), "premise: its conversation resumed");
+        press(&mut second, KeyCode::Char('t'));
+        assert!(
+            refused_naming_the_taker(&second),
+            "the second took it over too, or wasn't told who had: {:?}",
+            second.flash_text()
+        );
+    });
+}
