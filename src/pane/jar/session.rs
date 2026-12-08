@@ -155,6 +155,7 @@ impl OwnJar {
         // thread only waits.
         let (mut rx, tx) = client.split();
         self.tx = Some(tx.clone());
+        let socket = self.socket.clone();
         let spawned = std::thread::Builder::new()
             .name("own-jar".into())
             .spawn(move || {
@@ -171,12 +172,27 @@ impl OwnJar {
                             wake();
                         }
                         Ok(_) => {}
-                        Err(_) => return,
+                        Err(e) => {
+                            // The client rule closed the connection (SPYC-TRAP
+                            // `jar-client-rule`): no terminal is reached through it.
+                            if let Some(met) = spyc_jar::client::met_in(&e) {
+                                attached.store(false, Ordering::SeqCst);
+                                eprintln!("spyc: own jar {}: {met}", socket.display());
+                                wake();
+                            }
+                            return;
+                        }
                     }
                 }
             });
-        if let Err(e) = spawned {
-            crate::spyc_debug!("own jar: no watcher: {e:#}");
+        match spawned {
+            Ok(_) => {
+                crate::spyc_debug!(
+                    "own jar: linked as the program of {}",
+                    self.socket.display()
+                );
+            }
+            Err(e) => crate::spyc_debug!("own jar: no watcher: {e:#}"),
         }
     }
 }

@@ -5,8 +5,12 @@
 //! spyc runs on a PTY of the test's own, with every directory the test's own.
 //! The released spyc is `SPYC_OLD_BIN` when it is set, else this build's.
 
+use std::cell::RefCell;
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -52,6 +56,12 @@ struct Spyc {
 
 impl Spyc {
     fn start(binary: &Path, dirs: &Dirs, args: &[&str]) -> Self {
+        Self::start_with_env(binary, dirs, args, &[])
+    }
+
+    /// [`Spyc::start`], with `extra` added to the environment it gives spyc,
+    /// which a spyc passes on to the session jar `^d` starts and its spyc.
+    fn start_with_env(binary: &Path, dirs: &Dirs, args: &[&str], extra: &[(&str, &str)]) -> Self {
         warm(binary);
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -67,6 +77,9 @@ impl Spyc {
         cmd.env_clear();
         cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
         for (k, v) in dirs.env() {
+            cmd.env(k, v);
+        }
+        for (k, v) in extra {
             cmd.env(k, v);
         }
         let child = forking(|| pair.slave.spawn_command(cmd)).expect("start spyc");
@@ -651,4 +664,474 @@ fn a_released_spyc_attach_brings_back_this_builds_session() {
         vec![program],
         "the tab's program was started again"
     );
+}
+
+/// The kinds version 1 names from a jar to a client (`JAR_PROTOCOL.md`, the
+/// kind table): `welcome` 64 to `detached` 77.
+const VERSION_1_JAR_KINDS: std::ops::RangeInclusive<u8> = 64..=77;
+/// A `hello`'s role byte for an owner.
+const OWNER_ROLE: u8 = 1;
+
+/// A frame from a jar that a client which listed no capability may never be
+/// sent (P2's jar half): a kind version 1 doesn't name, sent critical. Every
+/// connection in this file lists none.
+fn unnamed(kind: u8, flags: u8) -> Option<String> {
+    (!VERSION_1_JAR_KINDS.contains(&kind) && flags & proto::CRITICAL != 0)
+        .then(|| format!("kind {kind}, flags {flags:#04x}"))
+}
+
+/// One frame off `from`: its length's four bytes and its body.
+fn read_frame(from: &mut UnixStream) -> Option<([u8; 4], Vec<u8>)> {
+    let mut len = [0u8; 4];
+    from.read_exact(&mut len).ok()?;
+    let mut body = vec![0; usize::try_from(u32::from_be_bytes(len)).ok()?];
+    from.read_exact(&mut body).ok()?;
+    Some((len, body))
+}
+
+thread_local! {
+    /// What each tap the running test put in saw first that a client may
+    /// never be sent. A test runs on a thread of its own, so its waits read
+    /// only its own taps.
+    static TAPPED: RefCell<Vec<Arc<Mutex<Option<String>>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Fail the test at once if any of its taps saw a jar send a released spyc
+/// a kind version 1 doesn't name, critical. Every wait in this file asks
+/// first, at each look, so the test fails naming the kind instead of waiting
+/// out what the kind broke.
+fn no_unnamed_kind() {
+    let seen = TAPPED.with(|t| t.borrow().iter().find_map(|slot| lock(slot).clone()));
+    if let Some(seen) = seen {
+        panic!("a released spyc was sent a kind version 1 doesn't name, critical, unasked: {seen}");
+    }
+}
+
+/// A relay in front of a jar, at the path a released spyc reaches it by,
+/// passing every byte on and noting the first frame from the jar that
+/// [`unnamed`] names. Through it the jar's `owner_pid` is this test's own
+/// process, the relay's (P11): see [`owned_through`]. Nothing the tapped
+/// attach test does signals an owner a jar names: `spyc attach` signals one
+/// only when the jar has an owner as it starts, and none has.
+struct Tap {
+    at: PathBuf,
+    seen: Arc<Mutex<Option<String>>>,
+    owners: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Tap {
+    /// A tap at `socket`, where a jar listens: the jar's socket gets a
+    /// second name, `tap-jar` beside it, a name no spyc lists (it has no
+    /// `.sock`), and the tap's socket takes the first. The path never
+    /// stands empty: a socket check that found it missing would bind a new
+    /// socket there and drop the listener `tap-jar` names (`keep_socket`
+    /// and `accept_loop`, `crates/spyc-jar/src/jar/mod.rs`). One that finds
+    /// a file there leaves it be, so the jar keeps serving `tap-jar`, and
+    /// the lock beside the path stays the jar's. The second name is a hard
+    /// link when a connection reaches the jar by it, else the two names are
+    /// swapped in one step ([`swap`]); which one ran is printed.
+    fn over(socket: &Path) -> Self {
+        let dir = socket.parent().expect("the socket's directory");
+        let jar = dir.join("tap-jar");
+        let fresh = dir.join("tap-new");
+        let listener = UnixListener::bind(&fresh).expect("bind the tap");
+        std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o600))
+            .expect("the tap's socket private");
+        let by = match second_name(socket, &jar) {
+            Ok(()) => {
+                std::fs::rename(&fresh, socket).expect("the tap in the jar's place");
+                "a hard link, then a rename".to_string()
+            }
+            Err(why) => {
+                swap(socket, &fresh);
+                // `fresh` names the jar's socket now; the path stays the tap's.
+                std::fs::rename(&fresh, &jar).expect("the jar's socket at its second name");
+                format!("a swap of the two names, as {why}")
+            }
+        };
+        eprintln!("tap at {}: put in by {by}", socket.display());
+        Self::serve(listener, socket, jar)
+    }
+
+    fn serve(listener: UnixListener, at: &Path, jar: PathBuf) -> Self {
+        let tap = Self {
+            at: at.to_path_buf(),
+            seen: Arc::new(Mutex::new(None)),
+            owners: Arc::new(AtomicUsize::new(0)),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        TAPPED.with(|t| t.borrow_mut().push(Arc::clone(&tap.seen)));
+        let (seen, owners, stop) = (
+            Arc::clone(&tap.seen),
+            Arc::clone(&tap.owners),
+            Arc::clone(&tap.stop),
+        );
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Ok(client) = client else { return };
+                let Ok(upstream) = UnixStream::connect(&jar) else {
+                    continue;
+                };
+                relay(client, upstream, Arc::clone(&seen), Arc::clone(&owners));
+            }
+        });
+        tap
+    }
+
+    /// How many owner connections pass through it now.
+    fn owners(&self) -> usize {
+        self.owners.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // Wake the accept, which then sees `stop`.
+        let _ = UnixStream::connect(&self.at);
+    }
+}
+
+/// Give the jar's socket at `socket` the second name `jar` by a hard link,
+/// kept only once a connection reaches the jar by it. The connection closes
+/// without a `hello`, which the jar drops as it drops any such.
+fn second_name(socket: &Path, jar: &Path) -> Result<(), String> {
+    std::fs::hard_link(socket, jar).map_err(|e| format!("no hard link could be made: {e}"))?;
+    match UnixStream::connect(jar) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(jar);
+            Err(format!("a hard link to it didn't connect: {e}"))
+        }
+    }
+}
+
+/// Swap the names `a` and `b` in one step, so neither stands empty:
+/// rustix's `RenameFlags::EXCHANGE`, `renameat2`'s `RENAME_EXCHANGE` on
+/// Linux and `renameatx_np`'s `RENAME_SWAP` on macOS.
+fn swap(a: &Path, b: &Path) {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE).expect("the two names swapped");
+}
+
+/// Carry one connection both ways: the client's `hello` read first, for its
+/// role, and every frame the jar sends looked at before it is passed on.
+fn relay(
+    client: UnixStream,
+    jar: UnixStream,
+    seen: Arc<Mutex<Option<String>>>,
+    owners: Arc<AtomicUsize>,
+) {
+    let role = Arc::new(AtomicU8::new(0));
+    let (Ok(mut from_client), Ok(mut to_jar)) = (client.try_clone(), jar.try_clone()) else {
+        return;
+    };
+    let (noted, counted) = (Arc::clone(&role), Arc::clone(&owners));
+    std::thread::spawn(move || {
+        // The `hello`: kind, flags, version (u16), role (u8). Its role is
+        // noted before the jar can answer it.
+        if let Some((len, body)) = read_frame(&mut from_client) {
+            if let [super::HELLO, _, _, _, r, ..] = body[..] {
+                noted.store(r, Ordering::SeqCst);
+                if r == OWNER_ROLE {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            if to_jar
+                .write_all(&len)
+                .and_then(|()| to_jar.write_all(&body))
+                .is_ok()
+            {
+                let _ = std::io::copy(&mut from_client, &mut to_jar);
+            }
+        }
+        let _ = to_jar.shutdown(std::net::Shutdown::Write);
+    });
+    std::thread::spawn(move || {
+        let (mut from_jar, mut to_client) = (jar, client);
+        while let Some((len, body)) = read_frame(&mut from_jar) {
+            if let [kind, flags, ..] = body[..]
+                && let Some(what) = unnamed(kind, flags)
+            {
+                let r = role.load(Ordering::SeqCst);
+                lock(&seen).get_or_insert_with(|| format!("{what}, on a connection of role {r}"));
+            }
+            if to_client
+                .write_all(&len)
+                .and_then(|()| to_client.write_all(&body))
+                .is_err()
+            {
+                break;
+            }
+        }
+        let _ = to_client.shutdown(std::net::Shutdown::Write);
+        if role.load(Ordering::SeqCst) == OWNER_ROLE {
+            owners.fetch_sub(1, Ordering::SeqCst);
+        }
+    });
+}
+
+/// Whether the jar at `socket` is owned through `tap`. Through a tap the jar
+/// names the tap's process, this test's own, as its owner (P11), so the
+/// owner is the tap's open owner connection, which only the spyc under test
+/// makes. The direct tests above compare the owner's pid; these can't.
+fn owned_through(socket: &Path, tap: &Tap) -> bool {
+    described(socket, "owner_pid") == Some(std::process::id().to_string()) && tap.owners() > 0
+}
+
+/// Ask the jar at `socket` to describe itself, as a lookup, reading every
+/// frame before its `description`: the test fails at once on one
+/// [`unnamed`] names. The jar queues what greets a connection before it
+/// reads the `describe`, so no timing decides what is seen.
+fn probe(socket: &Path) {
+    let Ok(mut s) = UnixStream::connect(socket) else {
+        return;
+    };
+    let _ = s.set_read_timeout(Some(super::WAIT));
+    let hello = proto::encode(&Msg::Hello {
+        version: 1,
+        role: Role::Lookup,
+        token: Vec::new(),
+    });
+    if s.write_all(&hello)
+        .and_then(|()| s.write_all(&proto::encode(&Msg::Describe)))
+        .is_err()
+    {
+        return;
+    }
+    while let Some((_, body)) = read_frame(&mut s) {
+        let [kind, flags, payload @ ..] = body.as_slice() else {
+            return;
+        };
+        if let Some(what) = unnamed(*kind, *flags) {
+            panic!(
+                "this build's jar sent a lookup a kind version 1 doesn't name, critical: {what}"
+            );
+        }
+        if matches!(
+            proto::decode(*kind, *flags, payload),
+            Ok(Some(Msg::Description { .. }))
+        ) {
+            return;
+        }
+    }
+}
+
+// The attach flow with every frame the jar sends the released spyc through
+// a [`Tap`]: it fails at its next look naming a kind version 1 doesn't name
+// that the jar sent critical. Through a tap the jar names the test as its
+// owner, so where a direct test above compares the owner's pid this checks
+// an owner connection through the tap ([`owned_through`]). No connection the
+// tapped test makes through a tap is a jar's program, which the jar knows by
+// the pid that connected: the tabs' programs never connect, and the attach
+// test puts its tap in only after the session's spyc, its jar's program, has
+// linked.
+
+/// The tab's jar, if the session records it yet: [`Dirs::tab_jar`]'s find,
+/// without its wait.
+fn recorded_tab_jar(dirs: &Dirs) -> Option<PathBuf> {
+    saved_sessions::saved_session_files(&dirs.state)
+        .into_iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .find_map(|text| {
+            let at = text.find("\"jar_socket\"")?;
+            let rest = &text[at + "\"jar_socket\"".len()..];
+            let start = rest.find('"')? + 1;
+            let end = start + rest[start..].find('"')?;
+            Some(PathBuf::from(&rest[start..end]))
+        })
+}
+
+/// [`Spyc::eventually`], each look first failing the test on what a tap saw
+/// ([`no_unnamed_kind`]).
+fn watched(spyc: &Spyc, what: &str, mut done: impl FnMut() -> bool) {
+    spyc.eventually(what, || {
+        no_unnamed_kind();
+        done()
+    });
+}
+
+/// [`this_spyc_with_a_jarred_tab`] for `first`, a spyc of this build just
+/// started, with this build's jar asked once as a lookup ([`probe`]) as soon
+/// as the session names it: this build's spyc meets its own jar before a tap
+/// can be put in, and the probe fails the test on a kind the released spyc
+/// would meet, rather than leave the wait to time out.
+fn probed_jarred_tab(first: Spyc, dirs: &Dirs, left: &mut Leftovers) -> (Spyc, i32, PathBuf) {
+    left.0.push(first.pid());
+    let program = dirs.program();
+    left.0.push(program);
+    let mut probed = false;
+    first.eventually("the tab's output shows", || {
+        if !probed && let Some(socket) = recorded_tab_jar(dirs) {
+            probe(&socket);
+            probed = true;
+        }
+        first.shows("ready-mark")
+    });
+    let socket = dirs.tab_jar();
+    left.0
+        .extend(described(&socket, "pid").and_then(|p| p.parse::<i32>().ok()));
+    (first, program, socket)
+}
+
+/// Every `spyc-debug-*.log` under the test's state directory.
+fn debug_logs(dirs: &Dirs) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut dirs_left = vec![dirs.state.clone()];
+    while let Some(dir) = dirs_left.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs_left.push(path);
+            } else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with("spyc-debug-") && Path::new(n).extension().is_some_and(|x| x == "log")
+            }) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// The start of the line the session's spyc writes to its debug log once it
+/// has linked to its own jar as the jar's program, the jar's socket after it
+/// (`OwnJar::watch`, `src/pane/jar/session.rs`). A spyc built before the
+/// line never writes it, so this test fails its premise on such a build.
+const LINKED_AS_PROGRAM: &str = "own jar: linked as the program of";
+
+/// Whether `a` and `b` name one socket: the same path, or the same name in
+/// directories that resolve alike (a temporary directory on macOS is under
+/// `/var`, which is `/private/var`).
+fn same_socket(a: &Path, b: &Path) -> bool {
+    let place = |p: &Path| {
+        Some((
+            std::fs::canonicalize(p.parent()?).ok()?,
+            p.file_name()?.to_owned(),
+        ))
+    };
+    a == b || place(a).is_some_and(|at| place(b) == Some(at))
+}
+
+/// Whether the session's spyc linked to its own jar, at `socket`, as its
+/// program, on its own word: a line of its debug log that starts with
+/// [`LINKED_AS_PROGRAM`] and names `socket`. It links once, at its start
+/// (`take_terminal`, `src/lib.rs`, after `debug_log::init`), and writes the
+/// line when it starts hearing that jar, before it takes any tab back
+/// (`start_own_jar`, `src/app/detach.rs`), so one that owns a tab's jar has
+/// written it or never will. A failed link's line, "own jar: … won't take this
+/// spyc", is quoted in the error when there is one.
+fn own_jar_link(dirs: &Dirs, socket: &Path) -> Result<(), String> {
+    let logs = debug_logs(dirs);
+    if logs.is_empty() {
+        return Err(
+            "no debug log of the session's spyc: SPYC_DEBUG didn't reach it, so its \
+                    link can't be told"
+                .into(),
+        );
+    }
+    let mut linked = Vec::new();
+    let mut failed = Vec::new();
+    for log in &logs {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix(LINKED_AS_PROGRAM) {
+                let named = Path::new(rest.trim_start());
+                if same_socket(named, socket) {
+                    return Ok(());
+                }
+                linked.push(named.display().to_string());
+            } else if line.starts_with("own jar: ") && line.contains("won't take this spyc") {
+                failed.push(format!("{}: {line}", log.display()));
+            }
+        }
+    }
+    let logs: Vec<String> = logs.iter().map(|l| l.display().to_string()).collect();
+    Err(format!(
+        "no line \"{LINKED_AS_PROGRAM} {}\" in {logs:?}; linked as the program of {linked:?}; \
+         failed links {failed:?}",
+        socket.display()
+    ))
+}
+
+/// [`a_released_spyc_attach_brings_back_this_builds_session`], the session's
+/// jar reached through a tap. Mutation that turns it red: the session's jar
+/// adding a critical frame of kind 251 after each `welcome` to an owner once
+/// its program has connected, which reaches only the released spyc's attach.
+/// One that reaches the tab's jar too fails the premise instead: this build's own
+/// reclaim of the tab's jar lets go under the client rule.
+#[test]
+fn a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name() {
+    let dirs = Dirs::running("printf ready-mark; exec cat");
+    let mut left = Leftovers::default();
+    // `SPYC_DEBUG` reaches the session's spyc, whose debug log then says
+    // that it linked to its own jar ([`own_jar_link`]).
+    let (mut first, program, tab_socket) = probed_jarred_tab(
+        Spyc::start_with_env(&this_spyc(), &dirs, &[], &[("SPYC_DEBUG", "1")]),
+        &dirs,
+        &mut left,
+    );
+    // The terminal's spyc's own debug log, moved aside: any log under its
+    // name after the `^d` is the session's spyc's.
+    let logs_before = debug_logs(&dirs);
+    for (i, log) in logs_before.iter().enumerate() {
+        let _ = std::fs::rename(log, log.with_file_name(format!("terminal-spyc-{i}.txt")));
+    }
+    first.type_keys(b"\x04");
+    patience::until("the terminal's spyc ends", POLL, || first.exited());
+    let (name, socket) = dirs.session_jar();
+    left.0
+        .extend(described(&socket, "pid").and_then(|p| p.parse::<i32>().ok()));
+    let jar_spyc = found("the session's spyc runs", || {
+        described(&socket, "program_pid").filter(|p| p != "0")
+    });
+    left.0.extend(jar_spyc.parse::<i32>().ok());
+    // Under the client rule this build's reclaim lets go of a jar that sends
+    // a critical kind it doesn't know, and the test's own lookup meets that
+    // kind too: the wait ends there, naming it.
+    first.eventually("the session's spyc owns the tab's jar", || {
+        let fields = spyc_jar::client::describe(&tab_socket);
+        if let Err(e) = &fields
+            && spyc_jar::client::met_in(e).is_some()
+        {
+            panic!(
+                "premise: the session's spyc let go of the tab's jar: the jar sends a critical \
+                 kind this build doesn't know, and its lookup met it: {e:#}"
+            );
+        }
+        fields
+            .ok()
+            .and_then(|f| f.into_iter().find(|(k, _)| k == "owner_pid"))
+            .is_some_and(|(_, pid)| pid == jar_spyc)
+    });
+
+    // Premise: the session's spyc reached its jar as its program directly,
+    // before the tap, and says so in its debug log ([`own_jar_link`]). The
+    // jar knows its program by the pid of the process that connected
+    // (`crates/spyc-jar/src/jar/accept.rs`, `Role::Program`), so a program's
+    // connection through a tap would be refused. Its jar is the session's,
+    // at `socket`; the tab's jar's program is the tab's `cat`.
+    if let Err(why) = own_jar_link(&dirs, &socket) {
+        panic!("premise: the session's spyc isn't linked to its jar before the tap: {why}");
+    }
+    let tap = Tap::over(&socket);
+    let back = Spyc::start(&released_spyc(), &dirs, &["attach"]);
+    left.0.push(back.pid());
+    watched(&back, "the session drawn", || {
+        back.shows(&name) && back.shows("ready-mark")
+    });
+    assert!(
+        owned_through(&socket, &tap),
+        "the released client owns the session's jar, through the tap"
+    );
+    assert!(alive(program), "the tab's program was ended");
+    assert_eq!(
+        dirs.started(),
+        vec![program],
+        "the tab's program was started again"
+    );
+    no_unnamed_kind();
 }
