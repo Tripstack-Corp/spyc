@@ -206,3 +206,103 @@ fn a_tab_saved_before_jars_saves_as_this_spycs_record() {
         );
     });
 }
+
+/// A save taken while a new tab's jar has started its program and not yet
+/// welcomed spyc, then spyc killed before the welcome, the jar and its
+/// program running on: the restore starts nothing, and `^a R` on the
+/// restored tab refuses, starting no copy beside the program.
+#[test]
+fn a_restart_of_a_tab_restored_from_a_save_before_its_welcome_refuses() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let began = dir.path().join("began");
+        let jar = crate::app::harness_tests::jar_start::script(
+            dir.path(),
+            "unwelcoming-jar",
+            &format!(
+                "echo $$ >> '{began}'\n{program} &\nexec tail -f /dev/null\n",
+                began = began.display(),
+                program = hup_ignoring(dir.path()),
+            ),
+        );
+        let jars = || -> Vec<i32> {
+            std::fs::read_to_string(&began)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .collect()
+        };
+        let mut app = jar_app(dir.path(), jar, Duration::from_secs(3));
+        assert!(app.open_pane_tab_in("sh -c 'exec cat'", dir.path()));
+        eventually("the jar and its program to begin", || {
+            !jars().is_empty() && !starts(dir.path()).is_empty()
+        });
+        let _jars = Ends(jars());
+        let first = starts(dir.path())[0];
+        let _ends = Ends(vec![first]);
+        assert!(
+            tabs(&mut app).active().starting(),
+            "premise: no welcome yet"
+        );
+        let id = tabs(&mut app).active_info().id.clone();
+        let asked = app.runtime.jar_place.as_ref().unwrap().socket(&id);
+        let saved = saved_now(&mut app);
+        // spyc killed: the tab goes with it; the jar and its program run on.
+        std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+        let shown = restored(&mut app, dir.path(), &saved, 1);
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "premise: the restore started nothing: {shown}"
+        );
+        app.state.flash = None;
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        let mut most = (Vec::new(), Vec::new());
+        eventually("the restart to start or say why it didn't", || {
+            note_running(dir.path(), &mut most);
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 1
+                || format!(
+                    "{}{}",
+                    held_text(&mut app),
+                    app.flash_text().unwrap_or_default()
+                )
+                .replace('\n', "")
+                .contains("nothing was started")
+        });
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            app.apply_pane_starts();
+            note_running(dir.path(), &mut most);
+        }
+        let _started = Ends(starts(dir.path()));
+        let _later_jars = Ends(jars());
+        let (started, running) = most;
+        assert!(
+            running.len() <= 1 && starts(dir.path()).len() == 1,
+            "two copies at once: started {started:?}, running {running:?}; the restore \
+             showed {shown}"
+        );
+        assert_eq!(
+            saved.jar_socket.as_deref(),
+            Some(asked.as_path()),
+            "the save names not the jar the start in flight asked for"
+        );
+        let said = format!(
+            "{}{}",
+            held_text(&mut app),
+            app.flash_text().unwrap_or_default()
+        )
+        .replace('\n', "");
+        assert!(
+            said.contains("restart: nothing was started;")
+                && said.contains(&asked.display().to_string())
+                && said.contains("^a x"),
+            "the refusal names neither the jar the start asked for ({}) nor the way out: {said}",
+            asked.display()
+        );
+    });
+}
