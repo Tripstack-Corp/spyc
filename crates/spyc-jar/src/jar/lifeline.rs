@@ -12,7 +12,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 
@@ -38,10 +37,11 @@ pub(super) fn watch(shared: &Arc<Shared>) {
 }
 
 /// Return once nothing holds the FIFO at `path` open for writing, or it
-/// can't be opened or read. A read comes before any wait: a FIFO that had no
-/// writer when it was opened reads its end at once, where a poll would wait
-/// on it for ever (Linux reports no hangup for a writer that was never
-/// there).
+/// can't be opened or read. It is opened without waiting for a writer, then
+/// read blocking: a FIFO's read returns its end once no writer holds it,
+/// whether one ever did. No poll waits on it: macOS's `poll` and `kqueue`
+/// report nothing when a FIFO's last writer goes, and Linux reports no
+/// hangup for a writer that was never there.
 fn its_test_went(path: &Path) {
     let Ok(fifo) = rustix::fs::open(
         path,
@@ -50,16 +50,16 @@ fn its_test_went(path: &Path) {
     ) else {
         return;
     };
+    let Ok(flags) = rustix::fs::fcntl_getfl(&fifo) else {
+        return;
+    };
+    if rustix::fs::fcntl_setfl(&fifo, flags.difference(OFlags::NONBLOCK)).is_err() {
+        return;
+    }
     let mut buf = [0u8; 64];
     loop {
         match rustix::io::read(&fifo, &mut buf) {
             Ok(0) => return,
-            Ok(_) | Err(Errno::INTR) => continue,
-            Err(Errno::AGAIN) => {}
-            Err(_) => return,
-        }
-        let mut fds = [PollFd::new(&fifo, PollFlags::IN)];
-        match poll(&mut fds, None) {
             Ok(_) | Err(Errno::INTR) => {}
             Err(_) => return,
         }
