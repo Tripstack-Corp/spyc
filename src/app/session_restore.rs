@@ -161,20 +161,65 @@ impl App {
     }
 
     /// Take over a session saved on another process table, on a person's
-    /// word that it no longer runs there (#1848): its record and its jars'
-    /// tokens become this table's, then it is restored as it was, in its own
-    /// file, its conversations resumed.
-    pub(super) fn take_over_session(&mut self, mut manifest: Manifest) -> Vec<Effect> {
+    /// word that it no longer runs there (#1848), as `seen` was when they
+    /// were asked. The take is one step only one spyc wins (`claim`): a spyc
+    /// that loses, or finds the record saved again since, is refused and
+    /// told why. The winner makes the record this spyc's, its pid and start
+    /// written at once, and its jars' tokens this table's, then restores it
+    /// as it was, in its own file, its conversations resumed.
+    pub(super) fn take_over_session(&mut self, seen: Manifest) -> Vec<Effect> {
+        use crate::state::sessions::claim;
+        let name = if seen.name.is_empty() {
+            "(unnamed)".to_owned()
+        } else {
+            seen.name.clone()
+        };
+        let refused = match claim::claim_session(&seen) {
+            Ok(None) => None,
+            Ok(Some(who)) => Some(format!("{} took it", who.named())),
+            Err(e) => Some(format!("{e:#}")),
+        };
+        if let Some(why) = refused {
+            self.state
+                .flash_error(format!("{name} wasn't taken over: {why}"));
+            return Vec::new();
+        }
+        let now = crate::state::sessions::load_manifests()
+            .into_iter()
+            .find(|m| m.id == seen.id);
+        if now.as_ref().map(claim::generation) != Some(claim::generation(&seen)) {
+            claim::release_session_claim(&seen);
+            self.state.flash_error(format!(
+                "{name} wasn't taken over: it was saved again since you were asked. \
+                 `spyc -r` asks again"
+            ));
+            return Vec::new();
+        }
+        match self.make_taken_session_ours(seen.clone()) {
+            Ok(manifest) => self.restore_session(&manifest),
+            Err(e) => {
+                claim::release_session_claim(&seen);
+                self.state
+                    .flash_error(format!("{name} wasn't taken over: {e:#}"));
+                Vec::new()
+            }
+        }
+    }
+
+    /// Make the record of a session this spyc won the claim on its own: this
+    /// table's, with this spyc's pid and start, saved at once, and its jars'
+    /// tokens, those its spyc's table keeps (`take_over_token` leaves
+    /// another's), this table's.
+    fn make_taken_session_ours(&self, mut manifest: Manifest) -> anyhow::Result<Manifest> {
         let from = std::mem::replace(
             &mut manifest.process_table,
             crate::proc_group::table::here(),
         );
-        manifest.pid = None;
-        manifest.process_started = None;
-        manifest.process_exact = crate::state::sessions::ProcessExact::default();
-        if let Some(place) = self.runtime.jar_place.clone() {
-            // Its own jar's token by every address that goes by its name;
-            // `take_over_token` leaves those another table keeps.
+        manifest.pid = Some(std::process::id());
+        manifest.process_started = crate::proc_group::own_start_secs();
+        manifest.process_exact = crate::proc_group::own_exact().into();
+        if let Some(place) = self.runtime.jar_place.as_ref() {
+            // Its own jar's token by every address that goes by its name.
             let session = if manifest.name.is_empty() {
                 Vec::new()
             } else {
@@ -189,19 +234,11 @@ impl App {
                 .chain(manifest.tasks.iter().map(|t| t.jar_socket.clone()))
                 .chain(session);
             for socket in sockets {
-                if let Err(e) = crate::pane::jar::take_over_token(&place, &socket, &from) {
-                    self.state
-                        .flash_error(format!("{} wasn't taken over: {e:#}", manifest.name));
-                    return Vec::new();
-                }
+                crate::pane::jar::take_over_token(place, &socket, &from)?;
             }
         }
-        if let Err(e) = crate::state::sessions::save_session(&manifest) {
-            self.state
-                .flash_error(format!("{} wasn't taken over: {e:#}", manifest.name));
-            return Vec::new();
-        }
-        self.restore_session(&manifest)
+        crate::state::sessions::save_session(&manifest)?;
+        Ok(manifest)
     }
 
     /// Restore every project in `manifest`: the one the user was in into this
