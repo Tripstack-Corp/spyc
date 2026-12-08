@@ -26,9 +26,9 @@ const UNSEEN_LOST: &str = "restart: nothing was started; this tab's jar has gone
 
 /// What a restored tab says when its save named no program spyc can look
 /// for, written while one ran or while a start was in flight (#1869).
-const UNSEEN_SAVED: &str = "nothing was started: this tab's save names no program spyc can look \
-                            for, so nothing can tell whether the one it ran still runs. End \
-                            anything of it you know still runs; ^a x closes the tab";
+const UNSEEN_SAVED: &str = "restart: nothing was started; this tab's save names no program spyc \
+                            can look for, so nothing can tell whether the one it ran still runs. \
+                            End anything of it you know still runs; ^a x closes the tab";
 
 /// What a restart says when its tab was still starting: what that start
 /// began, if anything, nothing names yet (#1792, refuter round 4b).
@@ -101,7 +101,7 @@ pub(super) fn said(e: anyhow::Error) -> anyhow::Error {
 fn refusal_without_jar(left: &Survivors) -> String {
     let Survivors { named, pids } = left;
     format!(
-        "nothing was started: what this tab's program left still runs. This ends it:\nkill \
+        "restart: nothing was started; what this tab's program left still runs. This ends it:\nkill \
          {pids}\nor ^a x closes the tab and leaves it running. It runs: {named}"
     )
 }
@@ -161,11 +161,42 @@ mod tests {
             starting: false,
         };
         let why = super::said(refused.into()).to_string();
-        assert!(why.starts_with("nothing was started"), "{why}");
+        assert!(why.starts_with("restart: nothing was started; "), "{why}");
         assert!(
             why.contains("End anything of it you know still runs"),
             "{why}"
         );
         assert!(why.contains("^a x closes the tab"), "{why}");
+    }
+
+    /// Every refusal a start says, and the refusal it carries, opens the
+    /// same way: `restart: nothing was started;`, then why; beside what a
+    /// program without a jar left, spyc's `kill` on a line of its own.
+    #[test]
+    fn every_refusal_opens_with_nothing_was_started() {
+        let left = vec![(4242, Some("sh -c cat".to_string()))];
+        for (left, told, jarred, saved, starting) in [
+            (Vec::new(), false, true, false, false),
+            (Vec::new(), true, true, false, false),
+            (Vec::new(), false, true, true, false),
+            (Vec::new(), true, false, false, true),
+            (left.clone(), false, true, false, false),
+            (left, false, false, false, false),
+        ] {
+            let refused = crate::pane::earlier::Refused {
+                left,
+                told,
+                jarred,
+                saved,
+                starting,
+            };
+            let carried = refused.to_string();
+            let beside = !refused.left.is_empty() && !jarred;
+            let why = super::said(refused.into()).to_string();
+            for text in [&carried, &why] {
+                assert!(text.starts_with("restart: nothing was started; "), "{text}");
+            }
+            assert!(!beside || why.lines().any(|l| l == "kill 4242"), "{why}");
+        }
     }
 }

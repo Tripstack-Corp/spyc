@@ -174,22 +174,22 @@ impl App {
     ) -> Option<String> {
         if let Some(jar) = jar::unreached(socket, process) {
             return Some(format!(
-                "restart: this tab's jar still runs (pid {}) but can't be reached at {}; nothing \
-                 was started. ^a R tries again once it can be reached",
+                "restart: nothing was started; this tab's jar still runs (pid {}) but can't be \
+                 reached at {}. ^a R tries again once it can be reached",
                 jar.pid,
                 socket.display()
             ));
         }
         if jar::place::socket_state(socket) == jar::place::SocketState::Unknown {
             return Some(format!(
-                "restart: can't tell whether this tab's jar at {} still runs; nothing was started",
+                "restart: nothing was started; spyc can't tell whether this tab's jar at {} still runs",
                 socket.display()
             ));
         }
         if !jar::token_known(self.runtime.jar_place.as_ref(), socket) {
             return Some(
-                "restart: this spyc has no token for this tab's jar, so can't end its program \
-                 there; nothing was started"
+                "restart: nothing was started; this spyc has no token for this tab's jar, so \
+                 can't end its program there"
                     .into(),
             );
         }
@@ -198,10 +198,10 @@ impl App {
         let runs = if told {
             ""
         } else {
-            " its program runs on there, and"
+            ", where its program runs on"
         };
         Some(format!(
-            "restart: another spyc{pid} owns this tab's jar;{runs} nothing was started here"
+            "restart: nothing was started; another spyc{pid} owns this tab's jar{runs}"
         ))
     }
 

@@ -794,7 +794,7 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
 fn refusal(left: &Survivors) -> String {
     let Survivors { named, pids } = left;
     format!(
-        "restart: nothing was started. What outlived this tab's lost jar ends with: kill {pids} \
+        "restart: nothing was started; what outlived this tab's lost jar ends with: kill {pids} \
          — or close the tab to keep it. Still running: {named}"
     )
 }
