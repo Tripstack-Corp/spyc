@@ -212,7 +212,8 @@ impl App {
     /// Make the record of a session this spyc won the claim on its own: this
     /// table's, with this spyc's pid and start, saved at once, and its jars'
     /// tokens, those its spyc's table keeps (`take_over_token` leaves
-    /// another's), this table's.
+    /// another's), this table's. A take that fails gives back the tokens it
+    /// took, so the session and its tokens stay the other machine's.
     fn make_taken_session_ours(&self, mut manifest: Manifest) -> anyhow::Result<Manifest> {
         let from = std::mem::replace(
             &mut manifest.process_table,
@@ -221,6 +222,7 @@ impl App {
         manifest.pid = Some(std::process::id());
         manifest.process_started = crate::proc_group::own_start_secs();
         manifest.process_exact = crate::proc_group::own_exact().into();
+        let mut taken = Vec::new();
         if let Some(place) = self.runtime.jar_place.as_ref() {
             // Its own jar's token by every address that goes by its name.
             let session = if manifest.name.is_empty() {
@@ -237,10 +239,15 @@ impl App {
                 .chain(manifest.tasks.iter().map(|t| t.jar_socket.clone()))
                 .chain(session);
             for socket in sockets {
-                crate::pane::jar::take_over_token(place, &socket, &from)?;
+                match crate::pane::jar::take_over_token(place, &socket, &from) {
+                    Ok(token) => taken.extend(token),
+                    Err(e) => return Err(crate::pane::jar::give_back_tokens(e, taken)),
+                }
             }
         }
-        crate::state::sessions::save_session(&manifest)?;
+        if let Err(e) = crate::state::sessions::save_session(&manifest) {
+            return Err(crate::pane::jar::give_back_tokens(e.into(), taken));
+        }
         Ok(manifest)
     }
 

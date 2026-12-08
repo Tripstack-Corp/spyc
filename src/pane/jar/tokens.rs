@@ -133,26 +133,31 @@ fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> 
 /// Only a token the taken-over session's table `from` keeps, or one with no
 /// owner recorded, is taken: one another table keeps, a third machine's of
 /// the same name, stays with it. Nothing is written when there is no token.
+/// What it took, which [`give_back`] gives back; `None` when it took nothing.
 #[track_caller]
 pub fn take_over(
     place: &Place,
     socket: &Path,
     from: &crate::proc_group::table::Table,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<Taken>> {
     use crate::proc_group::table::{Table, Whereabouts, judge};
     let token = path(place, socket).context("a socket without a name")?;
     if crate::state::private::look(&token).is_err() {
-        return Ok(());
+        return Ok(None);
     }
     let owner = owner_path_in(&place.tokens, socket).context("a socket without a name")?;
-    if crate::state::private::look(&owner).is_ok() {
-        let kept = crate::state::private::read(&owner)
-            .ok()
-            .and_then(|text| serde_json::from_slice::<Table>(&text).ok());
+    let before = if crate::state::private::look(&owner).is_ok() {
+        let text = crate::state::private::read(&owner).ok();
+        let kept = text
+            .as_deref()
+            .and_then(|text| serde_json::from_slice::<Table>(text).ok());
         if kept.is_none_or(|kept| judge(&kept, from) != Whereabouts::Here) {
-            return Ok(());
+            return Ok(None);
         }
-    }
+        text
+    } else {
+        None
+    };
     if let Some(owners) = owner.parent() {
         crate::state::private::make_dir(owners)
             .with_context(|| format!("create {}", owners.display()))?;
@@ -161,7 +166,50 @@ pub fn take_over(
     crate::state::private::write(&owner, &table)
         .with_context(|| format!("write {}", owner.display()))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
+    Ok(Some(Taken { owner, before }))
+}
+
+/// A token [`take_over`] took: its owner record, and what that said before.
+#[derive(Debug)]
+pub struct Taken {
+    owner: PathBuf,
+    before: Option<Vec<u8>>,
+}
+
+/// Give back a token [`take_over`] took, when the take over it was part of
+/// failed: its owner record as it was, or none where there was none.
+#[track_caller]
+pub fn give_back(taken: Taken) -> anyhow::Result<()> {
+    let Taken { owner, before } = taken;
+    match before {
+        Some(before) => crate::state::private::write(&owner, &before)
+            .with_context(|| format!("write {}", owner.display()))?,
+        None => match crate::state::private::remove(&owner) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("remove {}", owner.display()));
+            }
+            _ => {}
+        },
+    }
+    crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
     Ok(())
+}
+
+/// Give back each token in `taken`, the last taken first, when the take over
+/// they were part of failed with `failed`: that error, saying how many
+/// couldn't be given back.
+pub fn give_back_all(failed: anyhow::Error, taken: Vec<Taken>) -> anyhow::Error {
+    let kept = taken
+        .into_iter()
+        .rev()
+        .filter_map(|token| give_back(token).err())
+        .count();
+    if kept == 0 {
+        return failed;
+    }
+    failed.context(format!(
+        "{kept} of the jar tokens it took weren't given back"
+    ))
 }
 
 /// A `jar-tokens/` that is this user's own directory, not a link, but open
