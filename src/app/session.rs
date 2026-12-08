@@ -1876,6 +1876,87 @@ mod tests {
         );
     }
 
+    /// #1868: one hostile saved session can't crowd the others out of the
+    /// `-r` picker. Each part of its row is bounded, so the row fits a wide
+    /// terminal on one line and the session saved before it stays in view.
+    #[test]
+    #[ignore = "red: the picker row's path, labels and conversation names are uncut (#1868)"]
+    fn a_hostile_sessions_row_is_bounded_and_the_others_stay_in_view() {
+        use crate::state::sessions::{AgentKind, Manifest, SavedTab};
+        let hostile = format!(
+            "\u{1b}]0;pwn\u{7}\u{202e}\u{e0041}\u{fff9}{}",
+            "z".repeat(5000)
+        );
+        let tab = SavedTab {
+            command: "claude".into(),
+            label: hostile.clone(),
+            cwd: "/w".into(),
+            agent_kind: AgentKind::Claude,
+            agent_session_id: Some("0123456789abcdef0123".into()),
+            agent_session_name: Some(hostile.clone()),
+            codex_home: None,
+            codex_home_unresolved: false,
+            claude_home: None,
+            claim_owner: String::new(),
+            pane_id: String::new(),
+            agent_hint: None,
+            unopened: false,
+            jar_socket: None,
+            live: None,
+            jar_process: None,
+            jar_program: None,
+        };
+        let tmp = tempfile::tempdir().expect("tempdir");
+        crate::state::with_state_root(tmp.path(), || {
+            let bad = Manifest::one_project(
+                2,
+                1_700_000_200,
+                &hostile,
+                format!("/w/{hostile}/{hostile}"),
+                vec![tab.clone(), tab],
+            );
+            let mut many = Manifest::one_project(3, 1_700_000_100, &hostile, "/w/a", Vec::new());
+            let mut second = many.projects[0].clone();
+            second.label.clone_from(&hostile);
+            many.projects[0].label.clone_from(&hostile);
+            many.projects.push(second);
+            for manifest in [&bad, &many, &restorable(1, 1_700_000_000, "OTHER")] {
+                crate::state::sessions::save_session(manifest).expect("seed a session");
+            }
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.view.term_size = (200, 40);
+            app.show_session_picker();
+            let lines = app
+                .view
+                .project()
+                .pager
+                .as_ref()
+                .expect("picker")
+                .lines
+                .clone();
+            for line in &lines {
+                let line: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                let width = unicode_width::UnicodeWidthStr::width(line.as_str());
+                assert!(
+                    width <= 200,
+                    "{width} columns: {}",
+                    line.chars().take(120).collect::<String>()
+                );
+            }
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40))
+                .expect("terminal");
+            terminal.draw(|f| app.render(f)).expect("draw");
+            let screen: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            assert!(screen.contains("OTHER"), "the other session is out of view");
+        });
+    }
+
     /// A one-project row reads as a session's row always has; several projects
     /// take the path's place; the running column appears only when asked for,
     /// and keeps the rows aligned when it does.
