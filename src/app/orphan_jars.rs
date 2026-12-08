@@ -323,17 +323,25 @@ impl App {
 }
 
 /// An orphan as the pop-up names it: by what it was told, else by where its
-/// program started, else by its jar's name, each field cleaned (#1868).
-/// Never by the program it runs, which for a tab is spyc's launch wrapper.
+/// program started, marked when that has gone, else by its jar's name, each
+/// field cleaned (#1868). Never by the program it runs, which for a tab is
+/// spyc's launch wrapper.
 fn described(o: &Orphan) -> String {
-    let name = [
+    let told = [
         spyc_jar::clean::shown_name(&o.label),
         spyc_jar::clean::shown_name(&o.command),
-        spyc_jar::clean::shown_path(&o.cwd, spyc_jar::clean::NAME_AT_MOST),
     ]
     .into_iter()
-    .find(|text| !text.is_empty())
-    .unwrap_or_else(|| {
+    .find(|text| !text.is_empty());
+    let started_in = || {
+        let cwd = spyc_jar::clean::shown_path(&o.cwd, spyc_jar::clean::NAME_AT_MOST);
+        match (cwd.is_empty(), o.cwd_gone) {
+            (true, _) => None,
+            (false, true) => Some(format!("{cwd} (gone)")),
+            (false, false) => Some(cwd),
+        }
+    };
+    let name = told.or_else(started_in).unwrap_or_else(|| {
         o.socket.file_stem().map_or_else(String::new, |stem| {
             spyc_jar::clean::shown_path(&stem.to_string_lossy(), spyc_jar::clean::NAME_AT_MOST)
         })
@@ -487,7 +495,6 @@ mod tests {
     /// #1875: a jar named by where its program started, a directory that has
     /// since gone, says so, rather than show it as if it were there.
     #[test]
-    #[ignore = "red: #1875, a start directory that has gone is shown as if it were there"]
     fn an_orphan_named_by_a_directory_that_has_gone_says_so() {
         let gone = Orphan {
             cwd_gone: true,
