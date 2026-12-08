@@ -58,6 +58,23 @@ pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Close `dir` to everyone else when it is this user's own directory, not a
+/// link, that others could reach: the copies directory of a jar with no
+/// store, opened by someone since (the owner's ruling on #1723). One that
+/// isn't this user's, or is a link, is left alone for [`private_dir`] to
+/// refuse, naming it.
+fn close_if_own(dir: &Path) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let own = dir.symlink_metadata().is_ok_and(|m| {
+        m.file_type().is_dir()
+            && m.uid() == rustix::process::getuid().as_raw()
+            && m.mode() & 0o077 != 0
+    });
+    if own {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
 /// The store `image` belongs to, when it runs from one.
 pub fn store_of(image: &Path) -> Option<PathBuf> {
     if image.file_name()? != ENTRY_FILE {
@@ -107,7 +124,7 @@ pub fn one_file(named: &Path, store: Option<&Path>, copies: &Path) -> anyhow::Re
         use std::os::unix::fs::DirBuilderExt;
         match std::fs::DirBuilder::new().mode(0o700).create(copies) {
             Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => close_if_own(copies),
             Err(e) => return Err(e).with_context(|| format!("create {}", copies.display())),
         }
         private_dir(copies)?;
