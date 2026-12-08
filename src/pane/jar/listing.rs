@@ -321,13 +321,18 @@ mod tests {
         .unwrap();
         let rx = host.event_rx.take().unwrap();
         let mut seen = Vec::new();
+        let mut patience = crate::patience::Patience::new("its program to start");
         while !String::from_utf8_lossy(&seen).contains("ready") {
-            match rx.recv_timeout(crate::patience::HANG_GUARD) {
+            match rx.try_recv() {
                 Ok(PtyEvent::Bytes(b)) => seen.extend(b),
-                Ok(PtyEvent::Closed) | Err(_) => panic!(
-                    "hang guard, not a verdict: the program never started: {:?}",
+                Ok(PtyEvent::Closed) | Err(std::sync::mpsc::TryRecvError::Disconnected) => panic!(
+                    "its program's output ended before it started: {:?}",
                     String::from_utf8_lossy(&seen)
                 ),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    patience.tick(|| format!("it printed {:?}", String::from_utf8_lossy(&seen)));
+                    std::thread::sleep(Duration::from_millis(20));
+                }
             }
         }
         let program = i32::try_from(host.process_id().unwrap()).unwrap();
