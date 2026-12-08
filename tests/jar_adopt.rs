@@ -26,9 +26,9 @@ mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, copy_program, forking, write_program, writing};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, copy_program, forking, write_program, writing};
 
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
 /// Linux), its sender dropped then. A process can exit with what it wrote

@@ -13,6 +13,7 @@
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
 mod checks {
+    use crate::fork_lock::Fork;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
@@ -60,10 +61,12 @@ mod checks {
                 .expect("a built spyc-jar: make test builds it"),
         );
         let gated = dir.path().join("gated-jar");
-        std::fs::write(
-            &gated,
-            crate::test_programs::gated_jar(Some(&began), &go, &jar),
-        )
+        crate::fork_lock::writing(|| {
+            std::fs::write(
+                &gated,
+                crate::test_programs::gated_jar(Some(&began), &go, &jar),
+            )
+        })
         .unwrap();
         {
             use std::os::unix::fs::PermissionsExt;
@@ -137,7 +140,7 @@ mod checks {
                 std::process::Command::new("/bin/sleep")
                     .arg("600")
                     .stdout(writer)
-                    .spawn()
+                    .fork_spawn()
                     .unwrap(),
             );
         }
@@ -184,7 +187,7 @@ mod checks {
                 "--test-threads=1",
             ])
             .env("JAR_TEST_START_LEAK", kind)
-            .output()
+            .fork_output()
             .unwrap();
         let said = format!(
             "{}{}",

@@ -53,13 +53,15 @@ pub(super) fn conversation(home: &Path, cwd: &Path, sid: &str, said: &str, runni
 pub(super) fn with_rc_home<T>(dir: &Path, home: &str, body: impl FnOnce() -> T) -> T {
     use std::os::unix::fs::PermissionsExt;
     let shell = dir.join("rc-shell");
-    std::fs::write(
-        &shell,
-        format!(
-            "#!/bin/sh\nexport CLAUDE_CONFIG_DIR={}\nexec /bin/sh \"$@\"\n",
-            crate::shell::shell_quote(home)
-        ),
-    )
+    crate::fork_lock::writing(|| {
+        std::fs::write(
+            &shell,
+            format!(
+                "#!/bin/sh\nexport CLAUDE_CONFIG_DIR={}\nexec /bin/sh \"$@\"\n",
+                crate::shell::shell_quote(home)
+            ),
+        )
+    })
     .unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
     crate::shell::with_test_shell(shell.to_str().unwrap(), body)

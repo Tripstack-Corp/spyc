@@ -1,6 +1,8 @@
 //! Tests for session save/load + agent-session discovery.
 //! Split out of `sessions.rs` verbatim during the 800-LoC decomposition.
 
+use crate::fork_lock::Fork;
+
 use super::*;
 use tempfile::tempdir;
 
@@ -674,7 +676,7 @@ fn a_running_sessions_file_outlives_any_number_of_newer_saves() {
         // The running session's spyc, standing in: a process of its own.
         let mut spyc = std::process::Command::new("sleep")
             .arg("600")
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let pid = spyc.id();
         let started = crate::proc_group::started_epoch_secs(pid).expect("its start time");

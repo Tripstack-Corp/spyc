@@ -14,9 +14,9 @@
 
 use std::process::Command;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::Fork;
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::Fork;
 
 #[test]
 fn spyc_takes_its_memory_functions_from_glibc() {

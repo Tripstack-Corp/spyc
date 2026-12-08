@@ -543,13 +543,15 @@ pub(super) fn start_in(
     // (`crate::child_io`).
     let input = crate::child_io::input(&start.encode()).context("hand the jar its start")?;
     // Only its start, of spyc's descriptors (#1614).
-    let mut jar = tied(
-        spyc_jar::spawn::Spawn::new(&place.binary)
-            .arg0(format!("spyc-jar {name}"))
-            .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
-            .stdin(input),
-    )
-    .spawn()
+    let mut jar = crate::fork_lock::forking(|| {
+        tied(
+            spyc_jar::spawn::Spawn::new(&place.binary)
+                .arg0(format!("spyc-jar {name}"))
+                .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
+                .stdin(input),
+        )
+        .spawn()
+    })
     .with_context(|| format!("start {}", place.binary.display()))?;
     // Its point is the caller's (`detach.jar-started`, `move.jar-started`),
     // once this returns with the jar live.

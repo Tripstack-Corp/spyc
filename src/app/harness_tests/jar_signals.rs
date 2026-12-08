@@ -5,6 +5,8 @@
 //! a fake jar a bystander's pid to report, does what the user does, and
 //! checks that the jar was asked and the bystander left alone.
 
+use crate::fork_lock::Fork;
+
 use super::*;
 use crate::app::ForegroundExec;
 use crate::pane::jar::fake::{FakeJar, WAIT, host_in_fake_jar};
@@ -33,7 +35,7 @@ impl Bystander {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .process_group(0)
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();

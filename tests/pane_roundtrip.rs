@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::forking;
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::forking;
 
 #[test]
 fn cat_roundtrip_echoes_the_line_crlf_translated() {

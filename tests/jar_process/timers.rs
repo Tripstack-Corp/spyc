@@ -20,7 +20,7 @@ use super::upgrade::{
     parked_then_let_go, upgrade_answer,
 };
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 
 /// A shell step that runs `then` on the `n`th time it runs, counting in
 /// `counter`.

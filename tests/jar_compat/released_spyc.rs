@@ -17,7 +17,7 @@ use super::{OLD_SPYC, OldJar, patience};
 
 #[path = "../common/saved_sessions.rs"]
 mod saved_sessions;
-use crate::programs::{Fork, forking};
+use crate::fork_lock::{Fork, forking};
 
 /// How long one look for an event waits before the wait's patience is told.
 const POLL: Duration = Duration::from_millis(50);

@@ -671,6 +671,7 @@ pub const fn left_by(boot: u64, started: u64, start: Start) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{alive, has_ancestor, members, own_start_secs, started_epoch_secs};
+    use crate::fork_lock::Fork;
     use std::os::unix::process::CommandExt;
 
     /// #1582: what still runs of a program that leads its own group is found
@@ -681,7 +682,7 @@ mod tests {
         let mut child = std::process::Command::new("sh")
             .args(["-c", "exec tail -f /dev/null"])
             .process_group(0)
-            .spawn()
+            .fork_spawn()
             .expect("a child starts");
         let pid = child.id();
         let started = match super::start_of(pid) {
@@ -718,7 +719,7 @@ mod tests {
             .process_group(0)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .spawn()
+            .fork_spawn()
             .expect("a leader starts");
         let pgid = leader.id();
         let leader_started = match super::start_of(pgid) {
@@ -843,7 +844,7 @@ mod tests {
         let mut child = std::process::Command::new("sh")
             .args(["-c", "exec tail -f /dev/null"])
             .process_group(0)
-            .spawn()
+            .fork_spawn()
             .expect("a child starts");
         let pid = child.id();
         let started = match super::start_of(pid) {
@@ -882,7 +883,7 @@ mod tests {
             other => panic!("premise: this process's start reads: {other:?}"),
         };
         let mut gone = std::process::Command::new("true")
-            .spawn()
+            .fork_spawn()
             .expect("spawn true");
         let gone_pid = gone.id();
         let _ = gone.wait();
@@ -891,7 +892,7 @@ mod tests {
             .process_group(0)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .spawn()
+            .fork_spawn()
             .expect("a leader starts");
         let pgid = leader.id();
         let leader_started = match start_of(pgid) {
@@ -984,7 +985,7 @@ mod tests {
         let mut child = std::process::Command::new("sh")
             .args(["-c", "exec tail -f /dev/null"])
             .process_group(0)
-            .spawn()
+            .fork_spawn()
             .expect("a child starts");
         let pid = child.id();
         let started = match super::start_of(pid) {
@@ -1011,7 +1012,7 @@ mod tests {
         ));
         let mut child = std::process::Command::new("sleep")
             .arg("30")
-            .spawn()
+            .fork_spawn()
             .expect("sleep starts");
         let pid = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
         assert!(
@@ -1036,7 +1037,7 @@ mod tests {
         assert!(own <= crate::sysinfo::epoch_secs());
         assert_eq!(started_epoch_secs(std::process::id()), Some(own));
         let mut child = std::process::Command::new("true")
-            .spawn()
+            .fork_spawn()
             .expect("spawn true");
         let pid = child.id();
         child.wait().expect("reap");
@@ -1098,7 +1099,7 @@ mod tests {
         let mut child = std::process::Command::new("sleep")
             .arg("30")
             .process_group(0)
-            .spawn()
+            .fork_spawn()
             .expect("spawn sleep");
         let pid = child.id();
         // `spawn` returns once the child's exec is past its point of no
@@ -1139,7 +1140,7 @@ mod tests {
     fn a_process_has_its_parent_as_an_ancestor() {
         let mut child = std::process::Command::new("sleep")
             .arg("30")
-            .spawn()
+            .fork_spawn()
             .expect("spawn sleep");
         let me = std::process::id();
         assert!(has_ancestor(child.id(), |pid, _| pid == me));
@@ -1164,7 +1165,7 @@ mod tests {
                 "--managed-daemon",
             ])
             .process_group(0)
-            .spawn()
+            .fork_spawn()
             .expect("spawn sh");
         let group = daemon.id();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1182,6 +1183,6 @@ mod tests {
         daemon.wait().expect("reap");
         let _ = std::process::Command::new("kill")
             .arg(sleeper.to_string())
-            .status();
+            .fork_status();
     }
 }

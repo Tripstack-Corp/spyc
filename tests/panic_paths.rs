@@ -18,9 +18,9 @@ mod patience;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, forking};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, forking};
 
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[

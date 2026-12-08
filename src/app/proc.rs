@@ -337,7 +337,7 @@ fn run_child_in_foreground(
         paint_subshell_banner(terminal);
     }
 
-    let mut child = match cmd.spawn() {
+    let mut child = match crate::fork_lock::forking(|| cmd.spawn()) {
         Ok(c) => c,
         Err(e) => {
             // A missing / misspelled $EDITOR or $SHELL (ENOENT) must not tear
@@ -654,7 +654,7 @@ mod foreground_path_tests {
     fn tool(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        std::fs::write(&path, "#!/bin/sh\n").unwrap();
+        crate::fork_lock::writing(|| std::fs::write(&path, "#!/bin/sh\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
@@ -777,6 +777,7 @@ mod foreground_path_tests {
 
 #[cfg(test)]
 mod foreground_exec_tests {
+    use crate::fork_lock::Fork;
     /// A reader thread that panics ends as a read error would: an error to
     /// report, the done flag, and a wake, so the loop exits; one that returns
     /// leaves nothing behind.
@@ -901,7 +902,7 @@ mod foreground_exec_tests {
             let args = ["-c".to_string(), "pwd -P".to_string()];
             let out =
                 super::foreground_command("sh", &args, false, super::ChildPlace { cwd, env: &[] })
-                    .output()
+                    .fork_output()
                     .expect("sh runs");
             std::path::PathBuf::from(String::from_utf8(out.stdout).unwrap().trim_end())
         };
@@ -931,7 +932,7 @@ mod foreground_exec_tests {
                 env: &env,
             },
         )
-        .output()
+        .fork_output()
         .expect("sh runs");
         assert_eq!(String::from_utf8(out.stdout).unwrap(), "fg");
     }

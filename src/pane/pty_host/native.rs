@@ -149,8 +149,7 @@ pub(super) fn spawn(
             Ok(())
         });
     }
-    cmd.spawn()
-        .with_context(|| format!("start {program} on a PTY"))
+    crate::fork_lock::forking(|| cmd.spawn()).with_context(|| format!("start {program} on a PTY"))
 }
 
 /// One past the highest descriptor this process may hold: the bound of the
@@ -316,7 +315,8 @@ mod tests {
         std::fs::create_dir(dir.path().join("dir")).expect("a directory");
         for (name, mode) in [("plain", 0o644), ("run", 0o755)] {
             let path = dir.path().join(name);
-            std::fs::write(&path, "#!/bin/sh\n").expect("write a program");
+            crate::fork_lock::writing(|| std::fs::write(&path, "#!/bin/sh\n"))
+                .expect("write a program");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
                 .expect("set its mode");
         }

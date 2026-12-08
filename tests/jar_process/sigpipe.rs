@@ -14,7 +14,7 @@
 //! `jar::NO_SIGNAL` (SPYC-TRAP `jar-no-sigpipe`).
 
 use super::*;
-use crate::programs::write_program;
+use crate::fork_lock::write_program;
 
 /// Fail an upgrade's `exec` on `owner`, as finding 11's test does: a new
 /// binary that loses its execute bit while it holds the sockets. The jar runs

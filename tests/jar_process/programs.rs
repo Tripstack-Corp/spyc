@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::test_programs::{self, Ends, Program, catalog};
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 
 /// How long the test sleeps between looks for what the programs left.
 const LOOK_EVERY: Duration = Duration::from_millis(100);

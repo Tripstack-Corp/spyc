@@ -7,6 +7,8 @@
 //! crate root, where the test process already runs: restoring moves the process
 //! cwd, and a temp dir there would leave parallel tests without one.
 
+use crate::fork_lock::Fork;
+
 use super::*;
 use crossterm::event::KeyCode;
 use serde_json::{Value, json};
@@ -144,7 +146,7 @@ pub(super) fn started_at(pid: u32) -> u64 {
 
 /// A pid no process holds: a child's, once it has been reaped.
 pub(super) fn dead_pid() -> u32 {
-    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let mut child = std::process::Command::new("true").fork_spawn().unwrap();
     let pid = child.id();
     child.wait().unwrap();
     pid

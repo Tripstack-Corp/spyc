@@ -1,7 +1,7 @@
 //! A debug build's pause points, as the jar tests drive them.
 
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 
 /// A debug build's pause points for one jar (`SPYC_JAR_PAUSE`): a FIFO for
 /// each, which the jar opens at that point and waits on until the test lets
