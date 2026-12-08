@@ -51,10 +51,74 @@ struct Held {
     /// No child is left to reap.
     childless: Mutex<bool>,
     childless_cv: Condvar,
-    lookups: Mutex<VecDeque<Arc<UnixStream>>>,
+    lookups: Mutex<VecDeque<Arc<Lookup>>>,
     /// The acceptor on the socket now at the jar's path, which a rebind
     /// stops before it starts the next.
     acceptor: Mutex<Option<Acceptor>>,
+}
+
+/// A lookup's connection, and when the acceptor closes it.
+struct Lookup {
+    sock: UnixStream,
+    /// By when its `hello` comes, from its accept; once it is welcomed
+    /// (`true`), by when it asks its question and takes every answer.
+    by: Mutex<(Instant, bool)>,
+}
+
+impl Lookup {
+    /// One just accepted: its `hello` is due within [`WAIT`].
+    fn accepted(sock: UnixStream) -> Self {
+        Self {
+            sock,
+            by: Mutex::new((Instant::now() + WAIT, false)),
+        }
+    }
+
+    fn deadline(&self) -> (Instant, bool) {
+        *self.by.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Start its 5 s for its question and answers, as its welcome goes.
+    /// False, and no welcome, once its `hello`'s deadline has passed: the
+    /// acceptor no longer waits on it then.
+    fn welcome(&self) -> bool {
+        let mut by = self.by.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        if now >= by.0 {
+            return false;
+        }
+        *by = (now + WAIT, true);
+        true
+    }
+}
+
+/// Close every welcomed lookup past its deadline, earliest first: the
+/// acceptor's part, the one place a lookup is closed at its deadline,
+/// whatever its thread is doing (#1789). One still unwelcomed past its
+/// `hello`'s deadline is its own thread's to refuse. Returns the next
+/// deadline to come.
+fn close_lookups_due(held: &Held) -> Option<Instant> {
+    let now = Instant::now();
+    let mut due = Vec::new();
+    let mut next: Option<Instant> = None;
+    for lookup in held
+        .lookups
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+    {
+        let (by, welcomed) = lookup.deadline();
+        if by > now {
+            next = Some(next.map_or(by, |n| n.min(by)));
+        } else if welcomed {
+            due.push((by, Arc::clone(lookup)));
+        }
+    }
+    due.sort_by_key(|(by, _)| *by);
+    for (_, lookup) in due {
+        let _ = lookup.sock.shutdown(std::net::Shutdown::Both);
+    }
+    next
 }
 
 /// One acceptor: the bell that stops it, and its thread, which the
@@ -313,50 +377,54 @@ fn accept(held: &Arc<Held>, listener: &UnixListener, stop: Option<&crate::jar::B
     let stopped = || stop.is_some_and(crate::jar::Bell::rung);
     loop {
         let bells: Vec<&crate::jar::Bell> = stop.into_iter().collect();
+        let due = close_lookups_due(held);
         // The stop before the listener: one stopped at the descriptor limit
         // with a connection queued would otherwise try for it until a
         // descriptor frees, its keeper waiting to join it.
-        if wait_for(listener, rustix::event::PollFlags::IN, &bells, None) == Woke::Bell || stopped()
-        {
-            return;
+        match wait_for(listener, rustix::event::PollFlags::IN, &bells, due) {
+            Woke::Bell => return,
+            Woke::Deadline => continue,
+            Woke::Ready if stopped() => return,
+            Woke::Ready => {}
         }
         let Some(Ok((sock, _))) = room.accept(listener) else {
             thread::sleep(ACCEPT_RETRY);
             continue;
         };
-        let sock = Arc::new(sock);
+        let conn = Arc::new(Lookup::accepted(sock));
         {
             let mut open = held.lookups.lock().unwrap_or_else(PoisonError::into_inner);
-            open.push_back(Arc::clone(&sock));
+            open.push_back(Arc::clone(&conn));
             while open.len() > MAX_LOOKUPS {
                 if let Some(oldest) = open.pop_front() {
-                    let _ = oldest.shutdown(std::net::Shutdown::Both);
+                    let _ = oldest.sock.shutdown(std::net::Shutdown::Both);
                 }
             }
         }
-        let forget = |held: &Held, sock: &Arc<UnixStream>| {
+        let forget = |held: &Held, conn: &Arc<Lookup>| {
             held.lookups
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .retain(|s| !Arc::ptr_eq(s, sock));
+                .retain(|l| !Arc::ptr_eq(l, conn));
         };
         let started = {
             let held = Arc::clone(held);
-            let sock = Arc::clone(&sock);
+            let conn = Arc::clone(&conn);
             crate::threads::start("held-lookup", move || {
-                lookup(&held, &sock);
-                forget(&held, &sock);
+                lookup(&held, &conn);
+                forget(&held, &conn);
             })
         };
         if started.is_err() {
-            let _ = sock.shutdown(std::net::Shutdown::Both);
-            forget(held, &sock);
+            let _ = conn.sock.shutdown(std::net::Shutdown::Both);
+            forget(held, &conn);
         }
     }
 }
 
 /// A new connection: its `hello`, then one question if it is a lookup.
-fn lookup(held: &Held, sock: &UnixStream) {
+fn lookup(held: &Held, conn: &Lookup) {
+    let sock = &conn.sock;
     if !crate::jar::peer_is(sock, held.uid) {
         return;
     }
@@ -367,7 +435,7 @@ fn lookup(held: &Held, sock: &UnixStream) {
     // Each read waits for what is left of one deadline, polled again after a
     // signal, rather than a socket's read timeout, which each read of a frame
     // starts over.
-    let mut hello = crate::jar::By::until(sock, Instant::now() + WAIT);
+    let mut hello = crate::jar::By::until(sock, conn.deadline().0);
     let Ok(Some(Msg::Hello { version, role, .. })) =
         proto::read_msg_max(&mut hello, proto::MAX_HELLO)
     else {
@@ -391,20 +459,18 @@ fn lookup(held: &Held, sock: &UnixStream) {
         });
         return;
     }
-    // From the welcome on, a write has only what is left of the lookup's 5 s,
-    // never a write timeout of its own: one that won't take its answers is
-    // closed at them, whatever they are doing (#1789).
-    let question_by = Instant::now() + WAIT;
-    let answer_by = |msg: &Msg| {
-        let left = question_by.saturating_duration_since(Instant::now());
-        !left.is_zero() && sock.set_write_timeout(Some(left)).is_ok() && answer(msg)
-    };
+    // From the welcome on, the acceptor closes the lookup at its 5 s,
+    // whatever a read or a write is doing (#1789): neither has a time of its
+    // own.
+    if !conn.welcome() || sock.set_write_timeout(None).is_err() {
+        return;
+    }
     let (rows, cols) = held
         .master
         .as_ref()
         .and_then(|m| rustix::termios::tcgetwinsize(m).ok())
         .map_or((0, 0), |w| (w.ws_row, w.ws_col));
-    let welcomed = answer_by(&Msg::Welcome {
+    let welcomed = answer(&Msg::Welcome {
         version: version.min(proto::VERSION),
         child_pid: 0,
         head: 0,
@@ -418,7 +484,7 @@ fn lookup(held: &Held, sock: &UnixStream) {
     // The frame rule, as `carried` keeps it: an unknown kind is skipped if
     // ancillary and answered if critical, and the question is still to come,
     // within one deadline however many frames come first.
-    let mut question = crate::jar::By::until(sock, question_by);
+    let mut question = sock;
     let reply = loop {
         match proto::read_msg(&mut question) {
             Ok(Some(Msg::Ping { n })) => break Msg::Pong { n },
@@ -435,7 +501,7 @@ fn lookup(held: &Held, sock: &UnixStream) {
             }
             Ok(None) => {}
             Err(proto::ReadError::UnknownCritical(kind)) => {
-                if !answer_by(&Msg::Unsupported { kind }) {
+                if !answer(&Msg::Unsupported { kind }) {
                     return;
                 }
             }
@@ -444,7 +510,7 @@ fn lookup(held: &Held, sock: &UnixStream) {
     };
     // A test stops here: the question read, its answer not yet written.
     crate::pause::at("held-lookup-asked");
-    answer_by(&reply);
+    answer(&reply);
 }
 
 /// What a held jar says of itself: enough to be told apart and to keep its
@@ -576,7 +642,8 @@ mod tests {
             client
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .expect("a timeout");
-            let answering = std::thread::spawn(move || lookup(&held_by(uid), &jar));
+            let answering =
+                std::thread::spawn(move || lookup(&held_by(uid), &Lookup::accepted(jar)));
             let answer = proto::read_msg(&mut client);
             // A lookup still reading ends once the test's side is gone.
             drop(client);

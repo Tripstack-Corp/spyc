@@ -94,8 +94,8 @@ pub(crate) struct Conn {
     /// its welcome until then.
     pub(crate) released: AtomicBool,
     /// A lookup's deadline: by when it asks its one question and takes every
-    /// answer, from its welcome or from the end of an upgrade's park. `None`
-    /// for every other role.
+    /// answer, from its welcome or from the end of an upgrade's park, when
+    /// the acceptor closes it. `None` for every other role.
     pub(crate) answer_by: Mutex<Option<Instant>>,
 }
 
@@ -155,6 +155,9 @@ pub(crate) struct Shared {
     /// Readable while an upgrade has every thread park: what wakes a thread
     /// waiting on a descriptor for it (issue #1425).
     pub(crate) park_bell: Bell,
+    /// Rung as a lookup is welcomed: the acceptor, which closes each lookup
+    /// at its deadline, looks at the lookups again.
+    pub(crate) lookup_bell: Bell,
     /// Rung for the PTY pump alone: the program's exit is recorded, or a
     /// detach waits for its answer.
     pub(crate) pump_bell: Bell,
@@ -592,6 +595,7 @@ pub(crate) fn prepare(
         waiter_done: AtomicBool::new(exited),
         drain: Mutex::new(Drain::default()),
         park_bell: Bell::new()?,
+        lookup_bell: Bell::new()?,
         pump_bell: Bell::new()?,
     });
     let conns = conns
@@ -730,8 +734,15 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
     loop {
         if shared.upgrading() {
             shared.park(Who::Acceptor);
+            // A jar's own pause for an upgrade starts a lookup's 5 s over
+            // (#1788).
+            accept::restart_lookups(shared, Instant::now());
             continue;
         }
+        // Hushed before the lookups are looked at, so one welcomed meanwhile
+        // rings it again.
+        shared.lookup_bell.hush();
+        let lookup_due = accept::close_lookups_due(shared);
         if Instant::now() >= next_check {
             crate::pause::at("socket-check");
             let (fresh, in_place) = check_address(&shared.cfg.socket, Some(&shared.fds));
@@ -750,12 +761,13 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
             .listener
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        // Until a connection comes, a park, or the next socket check.
+        // Until a connection comes, a park, a lookup's welcome or deadline,
+        // or the next socket check.
         let woke = wait_for(
             &*listener,
             rustix::event::PollFlags::IN,
-            &[&shared.park_bell],
-            Some(next_check),
+            &[&shared.park_bell, &shared.lookup_bell],
+            Some(lookup_due.map_or(next_check, |by| by.min(next_check))),
         );
         if woke != Woke::Ready {
             continue;
