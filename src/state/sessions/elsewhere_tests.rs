@@ -314,14 +314,18 @@ pub fn dead_taker() -> super::claim::Claimant {
     }
 }
 
-/// A spyc on the other process table that took a session over: whether it
-/// still runs can't be seen from here.
-pub fn other_tables_taker() -> super::claim::Claimant {
+/// A spyc on another process table, on `host`, that claimed a session to
+/// take it over `ago` seconds ago: whether it still runs can't be seen from
+/// here.
+pub fn taker_on(host: &str, ago: u64) -> super::claim::Claimant {
     let mut taker: serde_json::Map<String, serde_json::Value> = marks(false)
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v))
         .collect();
+    taker.insert("process_host".to_owned(), host.into());
     taker.insert("pid".to_owned(), 4242.into());
+    let at = crate::sysinfo::epoch_secs().saturating_sub(ago);
+    taker.insert("claimed_at".to_owned(), at.into());
     serde_json::from_value(taker.into()).expect("a claimant is JSON")
 }
 
@@ -329,6 +333,11 @@ pub fn other_tables_taker() -> super::claim::Claimant {
 /// test's state root, as a spyc that took it and stopped before it wrote
 /// the record leaves it.
 pub fn claim_left(id: u64, taker: &super::claim::Claimant) {
+    claim_left_in(id, 0, taker);
+}
+
+/// [`claim_left`], in the record's claim `slot`.
+pub fn claim_left_in(id: u64, slot: u32, taker: &super::claim::Claimant) {
     let record = super::load_manifests()
         .into_iter()
         .find(|m| m.id == id)
@@ -338,7 +347,10 @@ pub fn claim_left(id: u64, taker: &super::claim::Claimant) {
         .join("claims");
     std::fs::create_dir_all(&claims).expect("make the claims directory");
     std::fs::write(
-        claims.join(super::claim::generation(&record)),
+        claims.join(match slot {
+            0 => super::claim::generation(&record),
+            n => format!("{}.{n}", super::claim::generation(&record)),
+        }),
         serde_json::to_vec(taker).expect("a claimant is JSON"),
     )
     .expect("leave the claim");

@@ -295,8 +295,9 @@ mod tests {
         assert_eq!(lost.who.pid, first.pid, "lost to another than the winner");
     }
 
-    /// A claim of another table's spyc is never passed over, and the refusal
-    /// says how to get the session all the same.
+    /// A claim of another table's spyc is never passed over with no person
+    /// asked, and the refusal says what to run to be asked, naming nothing
+    /// that is no longer on screen.
     #[test]
     fn a_claim_another_table_made_is_refused_with_the_way_out() {
         let tmp = tempfile::tempdir().unwrap();
@@ -305,7 +306,27 @@ mod tests {
         let refused = claim_in(tmp.path(), &record, &Claimant::this_spyc())
             .unwrap()
             .unwrap_err();
-        assert!(refused.why().contains("`c`"), "{}", refused.why());
+        let why = refused.why();
+        assert!(why.contains("`spyc -r`"), "no way out: {why}");
+        assert!(!why.contains("question"), "it points at a question: {why}");
+    }
+
+    /// A take past as many claims as there are slots, each of a spyc gone,
+    /// fails saying the way out.
+    #[test]
+    fn a_claim_past_every_slot_says_the_way_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let record = record();
+        for _ in 0..super::SLOTS {
+            claim_in(tmp.path(), &record, &gone()).unwrap().unwrap();
+        }
+        let failed = claim_in(tmp.path(), &record, &Claimant::this_spyc())
+            .expect_err("a take past every slot");
+        let said = format!("{failed:#}");
+        assert!(
+            said.contains(&tmp.path().display().to_string()) && said.contains("`spyc -r`"),
+            "no way out: {said}"
+        );
     }
 
     /// A link the filesystem made though it answered `EEXIST` (an NFS reply
