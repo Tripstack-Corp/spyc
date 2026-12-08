@@ -20,6 +20,7 @@ use super::upgrade::{
     parked_then_let_go, upgrade_answer,
 };
 use super::*;
+use crate::programs::Fork;
 
 /// A shell step that runs `then` on the `n`th time it runs, counting in
 /// `counter`.
@@ -146,7 +147,7 @@ fn fds(pid: u32) -> Vec<String> {
         // and `n` name.
         let out = Command::new("lsof")
             .args(["-n", "-P", "-F", "ftn", "-p", &pid.to_string()])
-            .output()
+            .fork_output()
             .expect("lsof");
         let mut found: Vec<String> = Vec::new();
         let mut numbered = false;

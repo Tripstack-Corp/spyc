@@ -20,6 +20,10 @@ use spyc_jar::proto::{self, Msg, Role};
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::Fork;
+
 /// How long the read under test may wait: only the hang guard, so a loaded
 /// machine slows the frame it waits for without failing the test (#1594).
 const READ_WAIT: Duration = patience::HANG_GUARD;
@@ -137,7 +141,7 @@ fn a_read_through_a_stop_and_continue_goes_on_waiting() {
                 "-c",
                 &format!("kill -STOP {me}; sleep 0.2; kill -CONT {me}"),
             ])
-            .status()
+            .fork_status()
             .unwrap();
         assert!(status.success(), "premise: stopped and continued");
     }

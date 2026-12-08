@@ -8,6 +8,7 @@ use spyc_jar::proto::reason;
 use super::timers::counting;
 use super::upgrade::{assert_program_survives, count_on, held_until, jar_script, upgrade_answer};
 use super::*;
+use crate::programs::Fork;
 
 /// The reason in a refusal, or `None` for anything else.
 fn reason_of(answer: Option<&Msg>) -> Option<u16> {
@@ -192,7 +193,7 @@ fn threads_of(pid: u32) -> usize {
     } else {
         let out = Command::new("ps")
             .args(["-M", "-p", &pid.to_string()])
-            .output()
+            .fork_output()
             .expect("ps");
         String::from_utf8_lossy(&out.stdout)
             .lines()

@@ -9,12 +9,13 @@
 //! (`spyc_jar::store`), so an upgrade to that path again runs the new build
 //! either way, and the jar runs on.
 
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 
 use super::upgrade::{assert_program_survives, upgrade_answer};
 use super::*;
+use crate::programs::{Fork, copy_program, write_program, writing};
 
 /// How the build at the named path is replaced after it ran.
 #[derive(Clone, Copy, Debug)]
@@ -48,7 +49,7 @@ fn upgrade_after_its_file_is_replaced(how: Replaced) {
     let dir = jar.dir.path().to_path_buf();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc-jar"));
     let named = dir.join("jar-b");
-    std::fs::copy(built, &named).expect("copy the jar binary");
+    copy_program(built, &named).expect("copy the jar binary");
     let first = upgraded_build(&mut owner, &mut seen, &named, "the first upgrade");
     assert!(
         first.starts_with("jar-b."),
@@ -63,12 +64,12 @@ fn upgrade_after_its_file_is_replaced(how: Replaced) {
         .expect("stat the named binary")
         .ino();
     match how {
-        Replaced::InPlace => std::fs::write(&named, &next).expect("rewrite the binary in place"),
+        Replaced::InPlace => {
+            writing(|| std::fs::write(&named, &next)).expect("rewrite the binary in place");
+        }
         Replaced::Renamed => {
             let new = dir.join(".jar-b.new");
-            std::fs::write(&new, &next).expect("write the new build");
-            std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod the new build");
+            write_program(&new, &next).expect("write the new build");
             std::fs::rename(&new, &named).expect("rename the new build over the binary");
         }
     }
@@ -137,7 +138,7 @@ fn upgraded_build(owner: &mut Client, seen: &mut Seen, binary: &Path, what: &str
 /// build whose bytes and signature differ, as another build's do. Returns
 /// its bytes.
 fn another_build(from: &Path, to: &Path) -> Vec<u8> {
-    std::fs::copy(from, to).expect("copy the jar binary");
+    copy_program(from, to).expect("copy the jar binary");
     let signed = Command::new("/usr/bin/codesign")
         .args([
             "--force",
@@ -148,7 +149,7 @@ fn another_build(from: &Path, to: &Path) -> Vec<u8> {
         ])
         .arg(to)
         .stdin(Stdio::null())
-        .output()
+        .fork_output()
         .expect("run codesign");
     assert!(
         signed.status.success(),
@@ -166,6 +167,6 @@ fn ran(binary: &Path) -> std::process::ExitStatus {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .fork_status()
         .expect("start the binary")
 }

@@ -13,6 +13,10 @@ use spyc_jar::client::Client;
 use spyc_jar::limits::UPGRADE_AT_MOST;
 use spyc_jar::proto::{Msg, Role, SNAPSHOT_VT, Snapshot};
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::{Fork, copy_program, write_program};
+
 const WAIT: Duration = Duration::from_secs(10);
 /// How long a jar may take to bind its socket before the test reports it hung:
 /// far past a loaded machine's start, as it decides nothing else.
@@ -56,7 +60,7 @@ fn warm(jar: &str) {
             .arg("build-info")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .fork_status();
     });
 }
 
@@ -222,7 +226,7 @@ impl Jar {
             .stdin(start_file)
             .stdout(Stdio::null())
             .stderr(stderr.reopen().expect("the jar's stderr file"))
-            .spawn()
+            .fork_spawn()
             .expect("spawn the jar");
         std::fs::remove_file(&start_at).expect("remove the start");
         let mut jar = Self {
@@ -1071,7 +1075,7 @@ fn assert_unbroken(seen: &Seen) {
 /// to have run it.
 fn next_binary(dir: &std::path::Path) -> PathBuf {
     let next = dir.join("jar-next");
-    std::fs::copy(env!("CARGO_BIN_EXE_spyc-jar"), &next).expect("copy the jar binary");
+    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), &next).expect("copy the jar binary");
     next
 }
 
@@ -1673,7 +1677,7 @@ fn a_jar_asked_for_a_wire_version_it_doesnt_speak_exits_75() {
         let mut jar = cmd
             .stdin(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         // A jar that refuses may have gone before its start arrives.
         let _ = jar
@@ -1717,7 +1721,7 @@ fn a_jar_refuses_a_socket_directory_others_could_reach() {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let touch = format!("touch {}", mark.display());
         let started = start(&socket, None, &["/bin/sh", "-c", &touch]);
@@ -1967,7 +1971,6 @@ fn a_signal_after_the_exit_is_refused() {
 /// handover leaves a jar that a later refusing validator can't kill.
 #[test]
 fn a_failed_exec_leaves_a_jar_that_survives_the_next_refusal() {
-    use std::os::unix::fs::PermissionsExt;
     // An owner deadline past any stall of this process under load: a lease
     // lost to one ends the owner's connection, which isn't what's tested
     // (#1367).
@@ -1977,7 +1980,7 @@ fn a_failed_exec_leaves_a_jar_that_survives_the_next_refusal() {
     // A new binary that loses its execute bit while it holds the sockets, as
     // a package manager replacing it mid-upgrade might.
     let flaky = jar.dir.path().join("jar-flaky");
-    std::fs::write(
+    write_program(
         &flaky,
         format!(
             "#!/bin/sh\ncase \"$1\" in hold-handover) chmod -x \"$0\";; esac\nexec {} \"$@\"\n",
@@ -1985,7 +1988,6 @@ fn a_failed_exec_leaves_a_jar_that_survives_the_next_refusal() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&flaky, std::fs::Permissions::from_mode(0o755)).unwrap();
     owner
         .send(&Msg::Upgrade {
             binary: flaky.display().to_string(),
@@ -2130,7 +2132,7 @@ fn answered_at(
 fn command_line(pid: u32) -> String {
     let out = Command::new("ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
-        .output()
+        .fork_output()
         .expect("ps");
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
@@ -2213,7 +2215,7 @@ fn running(pid: u32) -> bool {
 fn cpu_seconds(pid: u32) -> f64 {
     let out = Command::new("ps")
         .args(["-o", "time=", "-p", &pid.to_string()])
-        .output()
+        .fork_output()
         .expect("ps");
     let text = String::from_utf8_lossy(&out.stdout);
     let clock = text.trim().rsplit('-').next().unwrap_or_default();
@@ -2422,7 +2424,7 @@ fn a_window_must_fit_inside_the_ring() {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .fork_spawn()
         .expect("spawn the jar");
     // A jar that refuses its options may have gone before its token arrives.
     let _ = refused

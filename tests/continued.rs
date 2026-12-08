@@ -23,6 +23,10 @@ use saved_sessions::saved_session_files;
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::{Fork, forking};
+
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[6n", b"\x1b[1;1R"),
@@ -68,7 +72,7 @@ impl Shell {
         cmd.env("TERM", "xterm-256color");
         cmd.env("SHELL", "/bin/sh");
         cmd.env("PS1", "PROMPT> ");
-        let child = pair.slave.spawn_command(cmd).unwrap();
+        let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
@@ -145,7 +149,7 @@ fn job_of(shell: &Shell) -> String {
     loop {
         let out = std::process::Command::new("pgrep")
             .args(["-P", &pid])
-            .output()
+            .fork_output()
             .unwrap();
         let found = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !found.is_empty() {
@@ -159,7 +163,7 @@ fn job_of(shell: &Shell) -> String {
 fn signal(pid: &str, sig: &str) {
     let status = std::process::Command::new("kill")
         .args([sig, pid])
-        .status()
+        .fork_status()
         .unwrap();
     assert!(status.success(), "kill {sig} {pid}");
 }
@@ -168,7 +172,9 @@ fn signal(pid: &str, sig: &str) {
 fn spyc_stopped_from_outside_and_handed_back_redraws_and_reads_keys_again() {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
-    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
     let home = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(home.path()).unwrap();
     let project = home.join("project");
@@ -281,7 +287,9 @@ fn debug_log(state: &Path) -> String {
 fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
     const TABS: usize = 3;
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let _ = std::process::Command::new(spyc).arg("--version").output();
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
     let home = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(home.path()).unwrap();
     let project = home.join("project");

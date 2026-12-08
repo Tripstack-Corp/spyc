@@ -12,6 +12,7 @@ use spyc_jar::client::Client;
 use spyc_jar::proto::{Msg, Role};
 
 use super::*;
+use crate::programs::write_program;
 
 // The upgrade step's red tests (`JAR_UPGRADE_BRIEF.md` → "1. Red tests first";
 // `JAR_PROTOCOL.md`, decision L): an upgrade must never cost the program it
@@ -20,9 +21,8 @@ use super::*;
 /// A binary at `dir/name` that runs `cases` (a `case "$1" in` body) and hands
 /// anything else to the real jar.
 pub fn jar_script(dir: &std::path::Path, name: &str, cases: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
-    std::fs::write(
+    write_program(
         &path,
         format!(
             "#!/bin/sh\nREAL={real}\ncase \"$1\" in\n{cases}\nesac\nexec \"$REAL\" \"$@\"\n",
@@ -30,7 +30,6 @@ pub fn jar_script(dir: &std::path::Path, name: &str, cases: &str) -> PathBuf {
         ),
     )
     .expect("write the script");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     path
 }
 

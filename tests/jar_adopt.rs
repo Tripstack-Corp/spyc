@@ -22,6 +22,10 @@ use saved_sessions::{saved_jar_socket, saved_jar_sockets, saved_pids, saved_sess
 #[path = "../src/patience.rs"]
 mod patience;
 
+#[path = "common/programs.rs"]
+mod programs;
+use programs::{Fork, copy_program, forking, write_program, writing};
+
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
 /// Linux), its sender dropped then. A process can exit with what it wrote
 /// still in its PTY, unread (#1493), and Linux's PTY doesn't hold the exit
@@ -60,7 +64,7 @@ fn holding(tty: Option<&Path>) -> String {
         std::process::Command::new("lsof")
             .arg("-t")
             .arg(tty)
-            .output()
+            .fork_output()
             .map_or_default(|o| {
                 String::from_utf8_lossy(&o.stdout)
                     .split_whitespace()
@@ -141,7 +145,7 @@ impl Spyc {
         for (k, v) in extra {
             cmd.env(k, v);
         }
-        let child = pair.slave.spawn_command(cmd).unwrap();
+        let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
@@ -331,7 +335,7 @@ fn warm(binary: &Path) {
             .arg("--version")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
+            .fork_status();
         warmed.push(binary.to_path_buf());
     }
 }
@@ -395,7 +399,7 @@ impl Dirs {
             .arg("--jars")
             .env_clear()
             .envs(self.env())
-            .output()
+            .fork_output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
@@ -628,7 +632,7 @@ impl Proxy {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -792,7 +796,7 @@ fn an_agents_mcp_proxy_follows_its_jar_to_the_spyc_that_takes_it_back() {
                 .map(|(k, v)| (k, v)),
         )
         .stdin(std::process::Stdio::null())
-        .output()
+        .fork_output()
         .unwrap();
     assert!(unnamed.status.success(), "{unnamed:?}");
     let log = std::fs::read_to_string(dirs.state.join("spyc/mcp.log")).unwrap_or_default();
@@ -811,7 +815,7 @@ fn an_agents_mcp_proxy_follows_its_jar_to_the_spyc_that_takes_it_back() {
         .envs(dirs.env())
         .envs(agent_env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
-        .output()
+        .fork_output()
         .unwrap();
     assert!(hook.status.success(), "{hook:?}");
     let log = std::fs::read_to_string(dirs.state.join("spyc/mcp.log")).unwrap_or_default();
@@ -1103,7 +1107,6 @@ fn stayed(first: &mut Spyc, dirs: &Dirs, tab_socket: &Path, agent: i32, refused:
 /// asks while every jar is still held, whatever the machine's timing.
 #[test]
 fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
-    use std::os::unix::fs::PermissionsExt;
     let dirs = dirs();
     let tab = format!(
         "sh -c 'echo $$ >> {}; printf ready-mark; exec cat'",
@@ -1120,13 +1123,13 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
     std::fs::create_dir(&bin).unwrap();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let spyc = bin.join("spyc");
-    std::fs::copy(built, &spyc).unwrap();
+    copy_program(built, &spyc).unwrap();
     let (told, stopped) = (
         dirs.root.path().join("stop-parent"),
         dirs.root.path().join("stopped"),
     );
     let stand_in = bin.join("spyc-jar");
-    std::fs::write(
+    write_program(
         &stand_in,
         format!(
             "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\nif [ -e '{told}' ]; then rm -f '{told}'; echo $PPID > '{stopped}'; kill -STOP $PPID; fi\nexec '{jar}' \"$@\"\n",
@@ -1136,7 +1139,6 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let mut left = Leftovers(Vec::new());
     let mut first = Spyc::start_from(&spyc, &dirs, &[]);
@@ -1233,18 +1235,17 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
 /// ends the wait (#1678).
 #[test]
 fn an_autosave_due_while_the_session_jar_starts_leaves_the_session_to_it() {
-    use std::os::unix::fs::PermissionsExt;
     let dirs = dirs();
     let bin = dirs.root.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let spyc = bin.join("spyc");
-    std::fs::copy(built, &spyc).unwrap();
+    copy_program(built, &spyc).unwrap();
     let told = dirs.root.path().join("told");
     let stopped = dirs.root.path().join("stopped");
     let sessions = dirs.state.join("spyc").join("sessions");
     let stand_in = bin.join("spyc-jar");
-    std::fs::write(
+    write_program(
         &stand_in,
         format!(
             "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\nif [ -e '{told}' ]; then\n rm -f '{told}'\n until grep -qsE '^  \"pid\": [0-9]' '{sessions}'/*.json || grep -qs 'autosave held' '{logs}'/spyc-debug-*.log; do\n  [ -d '{logs}' ] || exit 1; sleep 0.1\n done\n echo $PPID > '{stopped}'; kill -STOP $PPID\nfi\nexec '{jar}' \"$@\"\n",
@@ -1256,7 +1257,6 @@ fn an_autosave_due_while_the_session_jar_starts_leaves_the_session_to_it() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut left = Leftovers(Vec::new());
     let debug = [("SPYC_DEBUG", std::ffi::OsStr::new("1"))];
     let mut first = Spyc::start_from_env(&spyc, &dirs, &[], &debug);
@@ -1364,8 +1364,8 @@ fn upgrade_whose_save_fails_keeps_the_session_in_its_jar() {
     std::fs::create_dir(&bin).unwrap();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let spyc = bin.join("spyc");
-    std::fs::copy(built, &spyc).unwrap();
-    std::fs::copy(built.with_file_name("spyc-jar"), bin.join("spyc-jar")).unwrap();
+    copy_program(built, &spyc).unwrap();
+    copy_program(built.with_file_name("spyc-jar"), bin.join("spyc-jar")).unwrap();
     let mut left = Leftovers(Vec::new());
     let first = Spyc::start_from(&spyc, &dirs, &[]);
     left.0.push(first.pid());
@@ -1397,9 +1397,11 @@ fn upgrade_whose_save_fails_keeps_the_session_in_its_jar() {
 
     let _unwritable = ModeFor::set(&dirs.state.join("spyc").join("sessions"), 0o500);
     let next = bin.join("spyc.new");
-    std::fs::copy(built, &next).unwrap();
+    copy_program(built, &next).unwrap();
     std::fs::rename(&next, &spyc).unwrap();
-    let _ = std::process::Command::new(&spyc).arg("--version").output();
+    let _ = std::process::Command::new(&spyc)
+        .arg("--version")
+        .fork_output();
     let screens = first.screens();
     first.type_keys(b":upgrade\r");
     first.eventually("spyc says why it stays", || {
@@ -1466,7 +1468,7 @@ fn ctrl_d_keeps_a_tabs_last_status_report() {
         .envs(dirs.env())
         .envs(agent_env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
-        .output()
+        .fork_output()
         .unwrap();
     assert!(blocked.status.success(), "{blocked:?}");
     first.type_keys(b":activity dump\r");
@@ -1507,26 +1509,25 @@ fn ctrl_d_with_a_slow_session_jar_keeps_spyc_drawing_and_answering() {
     std::fs::create_dir(&bin).unwrap();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let spyc = bin.join("spyc");
-    std::fs::copy(built, &spyc).unwrap();
+    copy_program(built, &spyc).unwrap();
     // A `spyc-jar` whose start waits for `go`: the store's check passes
     // through, and so does the jar once `go` is made.
     let (waiting, go) = (
         dirs.root.path().join("waiting"),
         dirs.root.path().join("go"),
     );
-    let script = format!(
-        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\necho $$ > '{waiting}'\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] || exit 1; sleep 0.05; done\nexec '{jar}' \"$@\"\n",
-        jar = built.with_file_name("spyc-jar").display(),
-        waiting = waiting.display(),
-        go = go.display(),
-        root = dirs.root.path().display(),
-    );
     let stand_in = bin.join("spyc-jar");
-    std::fs::write(&stand_in, script).unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    write_program(
+        &stand_in,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\necho $$ > '{waiting}'\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] || exit 1; sleep 0.05; done\nexec '{jar}' \"$@\"\n",
+            jar = built.with_file_name("spyc-jar").display(),
+            waiting = waiting.display(),
+            go = go.display(),
+            root = dirs.root.path().display(),
+        ),
+    )
+    .unwrap();
     let mut left = Leftovers(Vec::new());
     let mut first = Spyc::start_from(&spyc, &dirs, &[]);
     left.0.push(first.pid());
@@ -1655,7 +1656,7 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
         .envs(dirs.env())
         .envs(agent_env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
-        .output()
+        .fork_output()
         .unwrap();
     assert!(blocked.status.success(), "{blocked:?}");
 
@@ -2080,8 +2081,8 @@ fn upgrade_in_a_session_jar_runs_the_new_spyc_with_the_same_tabs() {
     std::fs::create_dir(&bin).unwrap();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let spyc = bin.join("spyc");
-    std::fs::copy(built, &spyc).unwrap();
-    std::fs::copy(built.with_file_name("spyc-jar"), bin.join("spyc-jar")).unwrap();
+    copy_program(built, &spyc).unwrap();
+    copy_program(built.with_file_name("spyc-jar"), bin.join("spyc-jar")).unwrap();
     let mut left = Leftovers(Vec::new());
     let first = Spyc::start_from(&spyc, &dirs, &[]);
     left.0.push(first.pid());
@@ -2126,9 +2127,11 @@ fn upgrade_in_a_session_jar_runs_the_new_spyc_with_the_same_tabs() {
 
     // An install: a new file at the path, run once so macOS has scanned it.
     let next = bin.join("spyc.new");
-    std::fs::copy(built, &next).unwrap();
+    copy_program(built, &next).unwrap();
     std::fs::rename(&next, &spyc).unwrap();
-    let _ = std::process::Command::new(&spyc).arg("--version").output();
+    let _ = std::process::Command::new(&spyc)
+        .arg("--version")
+        .fork_output();
     let before = first.seen.lock().unwrap().len();
     let screens = first.screens();
     first.type_keys(b":upgrade\r");
@@ -2179,8 +2182,8 @@ fn spyc_attach_from_a_newer_install_offers_the_upgrade() {
     std::fs::create_dir(&bin).unwrap();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let spyc = bin.join("spyc");
-    std::fs::copy(built, &spyc).unwrap();
-    std::fs::copy(built.with_file_name("spyc-jar"), bin.join("spyc-jar")).unwrap();
+    copy_program(built, &spyc).unwrap();
+    copy_program(built.with_file_name("spyc-jar"), bin.join("spyc-jar")).unwrap();
     let mut left = Leftovers(Vec::new());
     let mut first = Spyc::start_from(&spyc, &dirs, &[]);
     left.0.push(first.pid());
@@ -2214,9 +2217,11 @@ fn spyc_attach_from_a_newer_install_offers_the_upgrade() {
     // seconds, so the install has to come more than a second after it.
     std::thread::sleep(Duration::from_secs(2));
     let next = bin.join("spyc.new");
-    std::fs::copy(built, &next).unwrap();
+    copy_program(built, &next).unwrap();
     std::fs::rename(&next, &spyc).unwrap();
-    let _ = std::process::Command::new(&spyc).arg("--version").output();
+    let _ = std::process::Command::new(&spyc)
+        .arg("--version")
+        .fork_output();
     let second = Spyc::start_from(&spyc, &dirs, &["attach"]);
     second.eventually("the offer", || second.shows("Upgrade it? [Y/n]"));
     second.type_keys(b"y\r");
@@ -2300,7 +2305,7 @@ fn spyc_shutdown_ends_a_detached_session_and_its_tabs() {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         child
             .stdin
@@ -2357,18 +2362,20 @@ fn spyc_upgrades_the_jars_it_takes_back_to_its_own_build() {
     std::fs::create_dir(&bin).unwrap();
     let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let spyc = bin.join("spyc");
-    std::fs::copy(built, &spyc).unwrap();
+    copy_program(built, &spyc).unwrap();
     // Two builds of the jar: bytes past the end change its hash, so its
     // store entry and the build it names, and nothing it does.
     let install_jar = |mark: &[u8]| {
         let next = bin.join("spyc-jar.new");
-        std::fs::copy(built.with_file_name("spyc-jar"), &next).unwrap();
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(&next)
-            .unwrap()
-            .write_all(mark)
-            .unwrap();
+        copy_program(built.with_file_name("spyc-jar"), &next).unwrap();
+        writing(|| {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&next)
+                .unwrap()
+                .write_all(mark)
+                .unwrap();
+        });
         std::fs::rename(&next, bin.join("spyc-jar")).unwrap();
     };
     install_jar(b"build-a");
@@ -2483,13 +2490,13 @@ fn a_flash_is_in_the_sessions_event_log_and_outlives_spyc() {
             .envs(dirs.env());
         cmd
     };
-    let printed = events_cmd(&[&name]).output().unwrap();
+    let printed = events_cmd(&[&name]).fork_output().unwrap();
     let printed = String::from_utf8_lossy(&printed.stdout).into_owned();
     assert!(
         printed.contains("upgrade: no newer spyc is installed") && printed.contains("started, pid"),
         "{printed}"
     );
-    let last = events_cmd(&[&name, "-n", "1"]).output().unwrap();
+    let last = events_cmd(&[&name, "-n", "1"]).fork_output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&last.stdout).lines().count(),
         1,
@@ -2497,7 +2504,7 @@ fn a_flash_is_in_the_sessions_event_log_and_outlives_spyc() {
     );
     let mut follow = events_cmd(&[&name, "-f"])
         .stdout(std::process::Stdio::piped())
-        .spawn()
+        .fork_spawn()
         .unwrap();
     left.0.push(i32::try_from(follow.id()).unwrap());
     let mut out = follow.stdout.take().unwrap();
@@ -2798,7 +2805,7 @@ fn a_spyc_with_no_spyc_jar_beside_it_offers_to_run_tabs_without_jars() {
     let alone = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let binary = alone.path().join("spyc");
     if std::fs::hard_link(env!("CARGO_BIN_EXE_spyc"), &binary).is_err() {
-        std::fs::copy(env!("CARGO_BIN_EXE_spyc"), &binary).unwrap();
+        copy_program(env!("CARGO_BIN_EXE_spyc"), &binary).unwrap();
     }
     let mut left = Leftovers(Vec::new());
     let spyc = Spyc::start_from(&binary, &dirs, &[]);

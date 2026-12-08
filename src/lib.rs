@@ -728,6 +728,9 @@ mod size_guard;
 mod style_guard;
 
 #[cfg(test)]
+mod test_programs_guard;
+
+#[cfg(test)]
 mod version_guard;
 
 #[cfg(test)]

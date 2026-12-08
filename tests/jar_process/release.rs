@@ -1,6 +1,7 @@
 //! An owner's going, as the jar reports it while it happens.
 
 use super::*;
+use crate::programs::Fork;
 
 /// Issue #1398: an owner going is never reported half-gone. While the jar
 /// releases an owner (paused at `owner-released`), a lookup's `describe`
@@ -117,7 +118,10 @@ fn a_detached_owner_is_gone_once_its_connection_ends() {
 fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo").arg(&asks).status().expect("mkfifo");
+    let made = Command::new("mkfifo")
+        .arg(&asks)
+        .fork_status()
+        .expect("mkfifo");
     assert!(made.success(), "mkfifo asks");
     // Read and written here, so neither end waits for the other to open.
     let mut ask = std::fs::OpenOptions::new()
@@ -181,7 +185,10 @@ fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
 fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo").arg(&asks).status().expect("mkfifo");
+    let made = Command::new("mkfifo")
+        .arg(&asks)
+        .fork_status()
+        .expect("mkfifo");
     assert!(made.success(), "mkfifo asks");
     // Read and written here, so neither end waits for the other to open.
     let mut ask = std::fs::OpenOptions::new()
@@ -260,7 +267,10 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
 fn a_detached_owners_connection_is_read_no_more() {
     let files = socket_dir();
     let asks = files.path().join("asks");
-    let made = Command::new("mkfifo").arg(&asks).status().expect("mkfifo");
+    let made = Command::new("mkfifo")
+        .arg(&asks)
+        .fork_status()
+        .expect("mkfifo");
     assert!(made.success(), "mkfifo asks");
     // Read and written here, so neither end waits for the other to open.
     let mut ask = std::fs::OpenOptions::new()

@@ -7,6 +7,7 @@
 //! a reset. A partial frame at the end is dropped.
 
 use super::*;
+use crate::programs::Fork;
 
 /// How the owner ends its connection.
 #[derive(Clone, Copy, Debug)]
@@ -119,7 +120,10 @@ fn said_until_the_writer_stops(pause: &Pause, say: &impl Fn(&str)) -> std::fs::F
 fn an_owners_last_frames_are_acted_on(end: End) {
     let files = socket_dir();
     let (said, out) = (files.path().join("say"), files.path().join("out"));
-    let made = Command::new("mkfifo").arg(&said).status().expect("mkfifo");
+    let made = Command::new("mkfifo")
+        .arg(&said)
+        .fork_status()
+        .expect("mkfifo");
     assert!(made.success(), "mkfifo say");
     // The program prints each line the test says, and writes its input to
     // a file.
@@ -355,7 +359,10 @@ fn an_owner_whose_outbox_fills_keeps_its_connection() {
 fn an_owner_that_takes_nothing_more_keeps_its_connection() {
     let files = socket_dir();
     let (said, out) = (files.path().join("say"), files.path().join("out"));
-    let made = Command::new("mkfifo").arg(&said).status().expect("mkfifo");
+    let made = Command::new("mkfifo")
+        .arg(&said)
+        .fork_status()
+        .expect("mkfifo");
     assert!(made.success(), "mkfifo say");
     // The program prints each line the test says, and writes its input to
     // a file.
