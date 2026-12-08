@@ -581,3 +581,28 @@ fn a_take_over_after_another_spyc_took_the_session_is_refused() {
         );
     });
 }
+
+/// Taking a session over writes the taker's pid and start into its record
+/// at the take, before any save of the session the take restores.
+#[test]
+fn a_take_over_writes_the_takers_pid_and_start_at_the_take() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (mut first, _) = two_spycs_and_a_session_saved_elsewhere(&dir);
+        first.show_session_picker();
+        press(&mut first, KeyCode::Enter);
+        press(&mut first, KeyCode::Char('t'));
+        assert!(restored(&first), "premise: it took the session over");
+        let record = crate::state::sessions::load_manifests()
+            .into_iter()
+            .find(|m| m.id == 1)
+            .expect("its record");
+        assert_eq!(record.pid, Some(std::process::id()), "the taker's pid");
+        assert_eq!(
+            record.process_started,
+            crate::proc_group::own_start_secs(),
+            "the taker's start"
+        );
+    });
+}
