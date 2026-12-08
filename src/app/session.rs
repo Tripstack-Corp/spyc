@@ -1859,6 +1859,22 @@ mod tests {
         });
     }
 
+    /// #1868: a session's name and what its row says of its projects come off
+    /// disk, so the row shows their control and format characters escaped.
+    #[test]
+    #[ignore = "red: the -r picker row shows a session's name raw (#1868)"]
+    fn a_picker_row_shows_its_names_escaped() {
+        use crate::state::sessions::Manifest;
+        let one = Manifest::one_project(1, 0, "A\u{202e}B\u{e0041}", "/w/s\u{200d}py", Vec::new());
+        let row = super::picker_row(0, &one, false, false);
+        assert!(row.contains(r"A\u{202e}B\u{e0041}"), "{row}");
+        assert!(row.contains(r"/w/s\u{200d}py"), "{row}");
+        assert!(
+            !row.contains(['\u{202e}', '\u{e0041}', '\u{200d}']),
+            "{row:?}"
+        );
+    }
+
     /// A one-project row reads as a session's row always has; several projects
     /// take the path's place; the running column appears only when asked for,
     /// and keeps the rows aligned when it does.
