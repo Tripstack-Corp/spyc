@@ -251,13 +251,17 @@ pub(super) fn build_info(binary: &Path) -> anyhow::Result<(String, String)> {
     // A file, never a pipe: a pipe's end could wait on a child another
     // thread spawned (`crate::child_io`).
     let (mut said, theirs) = crate::child_io::output().context("a file for build-info")?;
-    let mut child = std::process::Command::new(binary)
-        .arg("build-info")
-        .stdin(std::process::Stdio::null())
-        .stdout(theirs)
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .with_context(|| format!("run {}", binary.display()))?;
+    // A copy just written into the store can be busy a moment (#1891).
+    let mut child = crate::child_io::retry_text_busy(|| {
+        std::process::Command::new(binary)
+            .arg("build-info")
+            .stdin(std::process::Stdio::null())
+            .stdout(theirs.try_clone()?)
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    })
+    .with_context(|| format!("run {}", binary.display()))?;
+    drop(theirs);
     let until = std::time::Instant::now() + BUILD_INFO_WAIT;
     let status = loop {
         if let Some(s) = child.try_wait()? {

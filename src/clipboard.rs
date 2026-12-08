@@ -718,6 +718,7 @@ fn spawn_and_pipe(prog: &str, args: &[&str], text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::child_io::retry_text_busy;
     use std::fs;
 
     /// Generous budget for tests that must observe the helper's exit status or
@@ -801,30 +802,6 @@ mod tests {
             start.elapsed()
         );
         assert_eq!(err.kind(), io::ErrorKind::TimedOut, "got {err:?}");
-    }
-
-    /// Run `f`, retrying only while the OS reports `ETXTBSY` ("Text file busy").
-    ///
-    /// These tests write a stub script and execute it microseconds later. If another
-    /// test thread forks in that window — the suite runs in parallel and plenty of
-    /// tests spawn processes — the child inherits the still-open writable fd and
-    /// holds a dup across its own exec, so ours is refused
-    /// (rust-lang/rust#74253). Nothing under test is racy: the *fixture* is, and the
-    /// window is microseconds, so a bounded retry beats serializing the suite.
-    /// Every other outcome, success or failure, is returned untouched — the tests
-    /// that assert a specific error still see it on the first attempt.
-    #[cfg(unix)]
-    fn retry_text_busy<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-        let busy = rustix::io::Errno::TXTBSY.raw_os_error();
-        for _ in 0..50 {
-            match f() {
-                Err(e) if e.raw_os_error() == Some(busy) => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                other => return other,
-            }
-        }
-        f()
     }
 
     #[cfg(unix)]
