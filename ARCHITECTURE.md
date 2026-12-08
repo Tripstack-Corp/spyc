@@ -889,12 +889,15 @@ table's before restoring it as it was. The take is one step only one spyc
 wins (`sessions::claim`): a `link(2)` to a name the record's generation
 gives, exclusive on a local filesystem and on NFS, so two spycs at the
 question, or one asked before another took the session, can't both take it.
-A taker that stops before it writes the record leaves its claim: one whose
-spyc this table judges gone is passed over to the next slot of the same
-generation, by the same `link`. One another table made can't be judged:
-the question shows it, by host and when, and `t` passes only the claims
-the person was shown (`claim::Shown`), each as it was read, so a claim made
-since asks again, and with no person asked it is refused. A container with
+A generation's claims are numbered slots, its holder the highest, every
+slot read; a take links the slot one past the holder, never a free one
+below it. A taker that stops before it writes the record leaves its claim,
+and one whose spyc this table judges gone is claimed past, never removed.
+A holder another table made can't be judged: the question shows it, by
+host and when, and `t` passes only the holder the person was shown
+(`claim::Shown`), as it was read, so a claim made since asks again, and
+with no person asked it is refused. Only a failed take giving its claim up
+leaves a free slot below the holder, and it counts for nothing. A container with
 no machine id reads
 its own earlier boot as another table, and that choice is how it gets its
 session back. A jar token records the table of the spyc that wrote it

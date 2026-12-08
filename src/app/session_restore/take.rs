@@ -30,9 +30,9 @@ impl App {
         Vec::new()
     }
 
-    /// Ask what to do with `session`, saved on another table, showing the
-    /// newest claim of another table's spyc on it, those `shown`, by its host
-    /// and when: `again` when one was made since the person was last asked.
+    /// Ask what to do with `session`, saved on another table, showing its
+    /// holder when that is another table's spyc (`shown`), by its host and
+    /// when: `again` when it claimed since the person was last asked.
     fn ask_to_take(&mut self, session: Manifest, shown: Shown, again: bool) {
         let name = shown_name(&session);
         let saved = session.saved_where().unwrap_or_default();
