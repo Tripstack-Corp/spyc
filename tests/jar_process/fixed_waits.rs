@@ -562,9 +562,12 @@ fn compares(s: &str, what: &str) -> bool {
     false
 }
 
-/// Every site of the three shapes in `src`: (function, shape, line text,
-/// line number), and how many sleeps it read.
-fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
+/// A site: its function, its shape, its line's text, which of the
+/// function's lines with that text it is (from 1), and its line number.
+type Site = (String, Shape, String, usize, usize);
+
+/// Every site of the shapes in `src`, and how many sleeps it read.
+fn sites(src: &Source) -> (Vec<Site>, usize) {
     let lines: Vec<&str> = src.text.lines().collect();
     let mut found = Vec::new();
     let mut sleeps = 0;
@@ -574,6 +577,7 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
         }
         let t = line.trim();
         let (start, function) = function_at(&lines, i);
+        let nth = lines[start..=i].iter().filter(|l| l.trim() == t).count();
         if is_sleep(t) {
             sleeps += 1;
             let mut depth = indent(line);
@@ -607,6 +611,7 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
                             function.clone(),
                             Shape::SleepThenAssert,
                             t.to_string(),
+                            nth,
                             i + 1,
                         ));
                     }
@@ -653,14 +658,20 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
                 || s.contains(">= Duration::")
                 || clocks.iter().any(|v| !v.is_empty() && compares(&s, v))
             {
-                found.push((function.clone(), Shape::ClockVerdict, t.to_string(), i + 1));
+                found.push((
+                    function.clone(),
+                    Shape::ClockVerdict,
+                    t.to_string(),
+                    nth,
+                    i + 1,
+                ));
             }
         }
         if src.path.starts_with("tests/jar_process")
             && !t.starts_with("const WAIT")
             && (has_word(t, "WAIT") || (t.contains("Instant::now() +") && !t.contains("_AT_MOST")))
         {
-            found.push((function.clone(), Shape::Deadline, t.to_string(), i + 1));
+            found.push((function.clone(), Shape::Deadline, t.to_string(), nth, i + 1));
         }
         if let Some(rest) = t.strip_prefix("while Instant::now() < ")
             && let Some(w) = rest.strip_suffix(" {")
@@ -681,7 +692,7 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
                         || l.contains("=> return")
                 });
             if set && !leaves {
-                found.push((function, Shape::FixedWindow, t.to_string(), i + 1));
+                found.push((function, Shape::FixedWindow, t.to_string(), nth, i + 1));
             }
         }
     }
@@ -697,18 +708,14 @@ fn check(sources: &[Source], kept: &[Kept]) -> (Vec<String>, Vec<String>, usize)
     for src in sources {
         let (found, n) = sites(src);
         sleeps += n;
-        for (i, (function, shape, text, line)) in found.iter().enumerate() {
+        for (function, shape, text, nth, line) in &found {
             let (function, shape, text) = (function.as_str(), *shape, text.as_str());
-            let count = found[..=i]
-                .iter()
-                .filter(|(f, s, t, _)| f == function && *s == shape && t == text)
-                .count();
             match kept.iter().position(|k| {
                 k.path == src.path
                     && k.function == function
                     && k.shape == shape
                     && k.line == text
-                    && k.nth == count
+                    && k.nth == *nth
             }) {
                 Some(k) => kept_seen[k] = true,
                 None => offenders.push(format!(
