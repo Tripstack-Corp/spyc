@@ -351,3 +351,71 @@ fn the_send_pass_waits_on_every_jar_under_one_deadline() {
         });
     }
 }
+
+/// Run in a process of its own by the test below, as `JAR_TEST_SAY` names:
+/// a quit or a detach with the capture's jar gone, spyc's queue for it
+/// unread, so the pass has a line to say on the process's standard error.
+#[test]
+#[ignore = "run in a process of its own: its standard error is read"]
+fn a_lost_queue_is_said_alone() {
+    let Ok(how) = std::env::var("JAR_TEST_SAY") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = tmp.path().join("w");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::test_app(dir);
+        let mut jar = capture_in_fake_jar(&mut app);
+        let (_signals, _reading) = queue_behind_a_held_jar(&app, &mut jar);
+        jar.vanish();
+        match how.as_str() {
+            "quit" => {
+                app.quit_now();
+                app.run_teardown();
+            }
+            "detach" => {
+                let saved = app
+                    .save_released(crate::handover_fault::Point::DetachSaved)
+                    .expect("the session saved as released");
+                app.release_jars(saved, crate::handover_fault::Point::DetachReleased);
+            }
+            other => panic!("no hand-off {other:?} here"),
+        }
+    });
+}
+
+/// A quit and a detach say what a jar never took on spyc's standard error,
+/// the run's log: each hands the pass the process's own, which only a
+/// process of its own can read.
+#[test]
+fn a_quit_and_a_detach_say_on_standard_error_what_a_jar_never_took() {
+    for how in ["quit", "detach"] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "app::harness_tests::jar_queue::a_lost_queue_is_said_alone",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("JAR_TEST_SAY", how);
+        let out = crate::test_jars::in_this_slot(&mut child).output().unwrap();
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        assert!(
+            stdout.contains("1 passed"),
+            "premise: the {how} ran in a process of its own: {stdout}{stderr}"
+        );
+        assert!(
+            stderr
+                .lines()
+                .any(|l| l.starts_with("spyc: the capture's jar never took")
+                    && l.contains("not sent")),
+            "a {how} didn't say on standard error what the jar never took: {stderr:?}"
+        );
+    }
+}
