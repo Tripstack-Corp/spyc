@@ -321,6 +321,13 @@ fn sweep_listing(layout: Layout, sizes: &[(u16, u16)], names: &[&str]) -> (usize
                     "{layout:?} at {h}x{w} (rows x cols), {n} files: {why}"
                 ));
             }
+            // Ends its programs as spyc does at exit: a dropped pane's program
+            // is never reaped, and a sweep's thousands would fill the process
+            // table. The overlay's isn't a tab's, so it is ended here.
+            if let Some(mut overlay) = app.runtime.project_mut().top_overlay.take() {
+                overlay.shutdown_reporting(std::time::Duration::from_millis(250), || {});
+            }
+            app.run_teardown();
         }
         (drawn, failures)
     })
@@ -501,6 +508,7 @@ fn what_an_agent_opens_below_the_floor_is_there_once_it_grows() {
             }));
             let Ok(reply) = acted else {
                 failures.push(format!("{size:?}: panicked"));
+                app.run_teardown();
                 continue;
             };
             let right = app
@@ -522,6 +530,7 @@ fn what_an_agent_opens_below_the_floor_is_there_once_it_grows() {
                     "{size:?}: column b at {right:?}, {tabs} tabs, MCP said {reply:?}"
                 ));
             }
+            app.run_teardown();
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         assert_eq!(
