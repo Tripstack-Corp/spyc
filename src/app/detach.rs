@@ -495,21 +495,15 @@ impl App {
             // after it, which must end a debug build here.
             let _ = crate::state::sessions::save_session_durably(&self.build_manifest());
         }
-        self.send_each_jar_its_queue(&mut std::io::stderr());
-        for (_, tabs) in self.runtime.every_tab_set() {
-            for entry in tabs.tabs() {
-                entry.pane.host.sever_jar();
-                handover_fault::reached(released);
-            }
-        }
-        for task in &self.runtime.background_tasks.tasks {
-            task.host.sever_jar();
-            handover_fault::reached(released);
-        }
-        // A capture's jar goes with the others, and the session's spyc takes
-        // it back as a background task (#1424, the owner's word).
-        if let Some(capture) = &self.runtime.pending_capture {
-            capture.host.sever_jar();
+        // One jar at a time, its queue sent and its connection ended before
+        // the next's, under one deadline: each `released` point has let one
+        // more jar go. A capture's jar goes with the others, and the
+        // session's spyc takes it back as a background task (#1424, the
+        // owner's word).
+        let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
+        for (what, host) in self.jar_hosts() {
+            super::run::send_its_queue(&what, host, until, &mut std::io::stderr());
+            host.sever_jar();
             handover_fault::reached(released);
         }
         for path in self.view.context_paths() {

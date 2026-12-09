@@ -311,32 +311,43 @@ fn the_send_pass_says_what_a_gone_jar_never_took() {
 }
 
 /// One deadline bounds the send pass, not one per jar: each jar's close is
-/// handed the same instant.
+/// handed the same instant, by a quit's pass and by a detach's.
 #[test]
 fn the_send_pass_waits_on_every_jar_under_one_deadline() {
-    let tmp = tempfile::tempdir().unwrap();
-    crate::state::with_state_root(&tmp.path().join("state"), || {
-        let dir = tmp.path().join("w");
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        let _task_jar = capture_in_fake_jar(&mut app);
-        app.background_capture();
-        let _capture_jar = capture_in_fake_jar(&mut app);
-        let task = (app.runtime.background_tasks.tasks.first())
-            .and_then(|t| t.host.jar_signals())
-            .expect("premise: a task runs in a jar");
-        let capture = (app.runtime.pending_capture.as_ref())
-            .and_then(|c| c.host.jar_signals())
-            .expect("premise: the capture runs in a jar");
-        app.send_each_jar_its_queue(&mut std::io::sink());
-        let (task, capture) = (task.closed_until(), capture.closed_until());
-        assert!(
-            task.is_some() && capture.is_some(),
-            "premise: each jar's connection was closed: {task:?}, {capture:?}"
-        );
-        assert_eq!(
-            task, capture,
-            "each jar was handed a deadline of its own, so the pass can wait a stall per jar"
-        );
-    });
+    for detach in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = tmp.path().join("w");
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut app = App::test_app(dir);
+            let _task_jar = capture_in_fake_jar(&mut app);
+            app.background_capture();
+            let _capture_jar = capture_in_fake_jar(&mut app);
+            let task = (app.runtime.background_tasks.tasks.first())
+                .and_then(|t| t.host.jar_signals())
+                .expect("premise: a task runs in a jar");
+            let capture = (app.runtime.pending_capture.as_ref())
+                .and_then(|c| c.host.jar_signals())
+                .expect("premise: the capture runs in a jar");
+            if detach {
+                let saved = app
+                    .save_released(crate::handover_fault::Point::DetachSaved)
+                    .expect("the session saved as released");
+                app.release_jars(saved, crate::handover_fault::Point::DetachReleased);
+            } else {
+                app.send_each_jar_its_queue(&mut std::io::sink());
+            }
+            let (task, capture) = (task.closed_until(), capture.closed_until());
+            assert!(
+                task.is_some() && capture.is_some(),
+                "premise: each jar's connection was closed (detach: {detach}): \
+                 {task:?}, {capture:?}"
+            );
+            assert_eq!(
+                task, capture,
+                "each jar was handed a deadline of its own (detach: {detach}), so the pass can \
+                 wait a stall per jar"
+            );
+        });
+    }
 }

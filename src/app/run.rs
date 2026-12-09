@@ -602,6 +602,16 @@ impl App {
     /// outside a test, by kind.
     pub(super) fn send_each_jar_its_queue(&self, say: &mut dyn std::io::Write) {
         let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
+        for (what, host) in self.jar_hosts() {
+            send_its_queue(&what, host, until, say);
+        }
+    }
+
+    /// Every host whose program may run in a jar, named for a line about
+    /// it: each tab's, each background task's, then the capture's.
+    pub(super) fn jar_hosts(
+        &self,
+    ) -> impl Iterator<Item = (String, &crate::pane::pty_host::PtyHost)> {
         let tabs = self.runtime.every_tab_set().flat_map(|(_, tabs)| {
             tabs.tabs()
                 .iter()
@@ -611,13 +621,7 @@ impl App {
             .map(|t| (format!("task {}", t.title), &t.host));
         let capture =
             (self.runtime.pending_capture.iter()).map(|c| ("the capture".to_string(), &c.host));
-        for (what, host) in tabs.chain(tasks).chain(capture) {
-            if let Some(unsent) = host.close_jar_and_wait(until)
-                && !unsent.is_empty()
-            {
-                let _ = writeln!(say, "spyc: {what}'s jar never took {unsent}");
-            }
-        }
+        tabs.chain(tasks).chain(capture)
     }
 
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {
@@ -895,5 +899,20 @@ impl App {
         }
         self.view.last_term_title = Some(title.clone());
         Some(Effect::SetTerminalTitle { title })
+    }
+}
+
+/// Close `host`'s jar connection once what spyc queued for it is written, or
+/// at `until`, and say on `say` what `what`'s jar never took, by kind.
+pub(super) fn send_its_queue(
+    what: &str,
+    host: &crate::pane::pty_host::PtyHost,
+    until: std::time::Instant,
+    say: &mut dyn std::io::Write,
+) {
+    if let Some(unsent) = host.close_jar_and_wait(until)
+        && !unsent.is_empty()
+    {
+        let _ = writeln!(say, "spyc: {what}'s jar never took {unsent}");
     }
 }
