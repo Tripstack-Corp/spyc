@@ -1058,7 +1058,9 @@ guards it and names the exceptions.
 A jar outlives every spyc, so no client may be able to stop it: not one that
 has stopped reading, nor a program that has. Only a connection's writer
 thread writes to its socket, with a write timeout, and anything else to be
-sent waits in the connection's outbox. Three writes are bounded otherwise: a
+sent waits in the connection's outbox. A client that leaves waits for its
+outbox to be written, up to its write stall, and logs what wasn't sent
+(`Outbox::close_and_wait`). Three writes are bounded otherwise: a
 lookup's answer and a refusal, under the write timeout the jar sets as it
 accepts, and an upgrade's flush, its writers parked, under `FLUSH_DEADLINE`.
 A socket is shut down through the

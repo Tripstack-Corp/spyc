@@ -2,6 +2,7 @@
 //! pattern out of `crates/spyc-jar/src`, every site of it, and fails closed
 //! when it finds nothing to check.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Issue #1343, every site: a signal the jar sends to a process group goes
@@ -311,5 +312,221 @@ fn the_protocol_names_every_key_a_jar_describes() {
     assert!(
         unnamed.is_empty(),
         "a key a version-1 jar describes that the protocol doesn't name: {unnamed:?}"
+    );
+}
+
+/// Every time constant in the `spyc-jar` crate, by what running out costs: a
+/// new timer fails this until it is classified. A running jar keeps its
+/// compiled-in timers for its whole life, so each is sized for its kind
+/// before it ships. A parked one is part of `limits::PARKED_AT_MOST`, which
+/// clients outwait (SPYC-TRAP `jar-outwait`).
+#[test]
+fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Kind {
+        /// Before an upgrade's `exec`, the program served: nothing is lost,
+        /// so a long backstop.
+        Served,
+        /// Before the `exec`, the program parked: the jar unparks and reports
+        /// busy, so short.
+        Parked,
+        /// After the `exec`: running out loses something, so it ends on an
+        /// event, and the clock is only a backstop.
+        AfterExec,
+        /// A peer's deadline: running out ends a lease or a connection, so
+        /// sized for a starved but live peer.
+        Peer,
+        /// Running out fails a jar's start; nothing running is lost.
+        Start,
+        /// Running out ends a program that is being ended anyway.
+        Ending,
+        /// How often something is looked at, not a wait.
+        Poll,
+        /// A limit published for clients, made from the others.
+        Limit,
+        /// Never runs out: what it keeps ends on an event (a capture's exit
+        /// collected by its owner).
+        Unbounded,
+        /// A command-line client's own wait (`attach`, `upgrade`, a lookup):
+        /// running out ends that command with an error; nothing in a jar is lost.
+        Command,
+        /// A floor that keeps a computed wait from being zero, which a socket
+        /// takes as none, waiting for ever.
+        Floor,
+        /// How long a jar keeps something for an owner that isn't there:
+        /// running out drops it.
+        Keep,
+        /// A debug build's stretch of a deadline, for a test that tells "at
+        /// once" from "at the deadline"; a release build has none.
+        DebugStretch,
+        /// A test's wait (`patience`, behind `test-support`): running out
+        /// fails a hung test; no build that ships has it.
+        TestWait,
+    }
+    use Kind::{
+        AfterExec, Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served,
+        Start, TestWait, Unbounded,
+    };
+    const TIMERS: [(&str, Kind); 52] = [
+        ("ATTACH_WAIT", Command),
+        ("ATTACH_PING", Poll),
+        ("SIZE_POLL", Poll),
+        ("WRITE_STALL", Peer),
+        ("RECONNECT_RETRY", Poll),
+        ("HOLD_LOOK", Poll),
+        ("SHORTEST_WAIT", Floor),
+        ("PARK_POLL", Poll),
+        ("VALIDATOR_POLL", Poll),
+        ("CONNECT_RETRY", Poll),
+        ("DESCRIBE_WAIT", Command),
+        ("DESCRIBE_PATIENCE", Command),
+        ("DESCRIBE_POLL", Poll),
+        ("ACCEPT_RETRY", Poll),
+        ("LOCK_RETRY", Poll),
+        ("EXIT_LINGER", Keep),
+        ("COMMAND_WAIT", Command),
+        ("UPGRADE_ANSWER_WAIT", Command),
+        ("PROGRAM_EVENTS_TICK", Poll),
+        ("END_GRACE", Ending),
+        ("END_POLL", Poll),
+        ("FIRST_VALIDATION", Served),
+        ("FIRST_START", Served),
+        ("UNTIL_READ", Unbounded),
+        ("PARK_DEADLINE", Parked),
+        ("FLUSH_DEADLINE", Parked),
+        ("PARKED_VALIDATION", Parked),
+        ("OUTPUT_GRACE", Parked),
+        ("HOLDER_ANSWER", Parked),
+        ("HOLD_BACKSTOP", AfterExec),
+        ("BLOB_WAIT", AfterExec),
+        ("OWNER_DEADLINE", Peer),
+        ("FIRST_OWNER_GRACE", Peer),
+        ("FRAME_DEADLINE", Peer),
+        ("LOOKUP_DEADLINE", Peer),
+        ("WELCOME_WAIT", Peer),
+        ("REST_OF_FRAME", Peer),
+        ("WAIT", Peer),
+        ("READER_GRACE", Start),
+        ("START_NOTICE_AFTER", Start),
+        ("HANGUP_GRACE", Ending),
+        ("PARENT_CHECK", Poll),
+        ("HOLDER_POLL", Poll),
+        ("TICK", Poll),
+        ("SOCKET_CHECK", Poll),
+        ("SOCKET_RETRY", Poll),
+        ("GAP_POLL", Poll),
+        ("PARKED_AT_MOST", Limit),
+        ("UPGRADE_AT_MOST", Limit),
+        ("STRETCHED", DebugStretch),
+        ("HANG_GUARD", TestWait),
+        ("SAY_EVERY", TestWait),
+    ];
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    // Each timer's name, and the files it is in.
+    let mut found = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for line in crate::guard_support::production_half(&text).lines() {
+                let Some((head, rest)) = line.split_once(": ") else {
+                    continue;
+                };
+                if let Some(name) = head.trim_start().split("const ").nth(1)
+                    && rest.contains("Duration =")
+                {
+                    let file = path.strip_prefix(&src).unwrap().display().to_string();
+                    found.entry(name.to_string()).or_default().insert(file);
+                }
+            }
+        }
+    }
+    assert!(
+        found.contains_key("FIRST_VALIDATION"),
+        "premise: the scan finds timers"
+    );
+    let listed: BTreeSet<String> = TIMERS.iter().map(|(n, _)| (*n).to_string()).collect();
+    assert_eq!(
+        found.keys().cloned().collect::<BTreeSet<_>>(),
+        listed,
+        "every time constant in spyc-jar is classified by what running out costs"
+    );
+    let test_waits: Vec<&str> = (TIMERS.iter())
+        .filter(|(_, kind)| *kind == TestWait)
+        .map(|(name, _)| *name)
+        .collect();
+    let elsewhere = test_waits_elsewhere(&test_waits, &found);
+    assert!(
+        elsewhere.is_empty(),
+        "a test's wait is in no build that ships, so it is only {TEST_WAIT_FILE}'s: {elsewhere:?}"
+    );
+    let limits = std::fs::read_to_string(src.join("limits.rs")).unwrap();
+    let parked_at_most = crate::guard_support::production_half(&limits)
+        .split("pub const PARKED_AT_MOST")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .map(str::to_string)
+        .expect("PARKED_AT_MOST's definition");
+    for (name, kind) in TIMERS {
+        if kind == Parked {
+            assert!(
+                parked_at_most.contains(name),
+                "{name} parks the jar, so it is part of PARKED_AT_MOST"
+            );
+        }
+    }
+}
+
+/// The one file a timer classified as a test's wait may be in: the tests'
+/// patience, behind `test-support`, which no build that ships has.
+const TEST_WAIT_FILE: &str = "patience.rs";
+
+/// Each of `test_waits` found in a file but [`TEST_WAIT_FILE`], and where:
+/// `found` names the files each timer is in.
+fn test_waits_elsewhere(
+    test_waits: &[&str],
+    found: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<String> {
+    (test_waits.iter())
+        .filter_map(|name| {
+            let files = found.get(*name)?;
+            (files.iter().any(|f| f != TEST_WAIT_FILE)).then(|| format!("{name} in {files:?}"))
+        })
+        .collect()
+}
+
+/// A timer classified as a test's wait fails the timer guard anywhere but in
+/// the tests' patience: a production timer filed as one would ship with
+/// nothing said of what its running out costs.
+#[test]
+fn a_test_wait_outside_patience_fails_the_timer_guard() {
+    let in_files =
+        |files: &[&str]| -> BTreeSet<String> { files.iter().map(|f| (*f).to_string()).collect() };
+    let found = BTreeMap::from([
+        ("HANG_GUARD".to_string(), in_files(&["patience.rs"])),
+        ("OWNER_DEADLINE".to_string(), in_files(&["limits.rs"])),
+        (
+            "SAY_EVERY".to_string(),
+            in_files(&["jar/mod.rs", "patience.rs"]),
+        ),
+    ]);
+    assert_eq!(
+        test_waits_elsewhere(&["HANG_GUARD"], &found),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        test_waits_elsewhere(&["HANG_GUARD", "OWNER_DEADLINE", "SAY_EVERY"], &found),
+        [
+            r#"OWNER_DEADLINE in {"limits.rs"}"#,
+            r#"SAY_EVERY in {"jar/mod.rs", "patience.rs"}"#,
+        ]
     );
 }

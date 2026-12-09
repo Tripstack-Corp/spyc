@@ -23,6 +23,9 @@ path = "src/lib.rs"
 # and handover-blob version 2, and a frame version 1 doesn't know
 # (`tests/jar_differ.rs`, `make test-jar-differ`).
 differ = []
+# The tests' wait for a state (`patience`), for spyc's tests: its
+# dev-dependency on this crate turns it on, and no build that ships does.
+test-support = []
 
 [dependencies]
 anyhow = "1"
