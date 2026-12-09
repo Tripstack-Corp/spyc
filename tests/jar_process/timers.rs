@@ -343,7 +343,9 @@ fn a_binary_that_refuses_is_rejected_for_what_it_did() {
 #[test]
 fn an_owner_that_cant_take_its_last_frames_keeps_its_connection() {
     let (mut jar, pause, hold) = holding_its_writers(
-        &["--deadline-ms", "60000"],
+        // The owner is silent from its pings to the answer, the stand-in's
+        // slow validation included: its lease outlasts every wait here.
+        &["--deadline-ms", "600000"],
         // No newline: a PTY prints each as `\r\n`, more than the program
         // wrote, and the owner reads to the end of exactly what it printed.
         &sh(
