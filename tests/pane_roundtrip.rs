@@ -33,8 +33,7 @@ fn cat_roundtrip_echoes_the_line_crlf_translated() {
         })
         .expect("openpty");
 
-    let mut child =
-        spawn_on(&*pair.slave, CommandBuilder::new("cat")).expect("spawn cat");
+    let mut child = spawn_on(&*pair.slave, CommandBuilder::new("cat")).expect("spawn cat");
     drop(pair.slave);
 
     let mut writer = pair.master.take_writer().expect("take_writer");

@@ -677,12 +677,12 @@ fn a_captured_dot_slash_percent_runs_the_selected_script() {
         let marker = root.join("ran");
         let script = dir.join("run.sh");
         crate::fork_lock::write_file(
-                &script,
-                format!(
-                    "#!/bin/sh\ntouch {}\n",
-                    crate::shell::shell_quote(&marker.to_string_lossy())
-                ),
-            )
+            &script,
+            format!(
+                "#!/bin/sh\ntouch {}\n",
+                crate::shell::shell_quote(&marker.to_string_lossy())
+            ),
+        )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 

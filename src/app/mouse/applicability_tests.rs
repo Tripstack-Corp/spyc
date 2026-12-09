@@ -223,8 +223,7 @@ fn fake_agent(base: &Path, name: &str) -> String {
     let bin = base.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let exe = bin.join(name);
-    crate::fork_lock::write_file(&exe, "#!/bin/sh\nexec tail -f /dev/null\n")
-        .unwrap();
+    crate::fork_lock::write_file(&exe, "#!/bin/sh\nexec tail -f /dev/null\n").unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     exe.display().to_string()
 }

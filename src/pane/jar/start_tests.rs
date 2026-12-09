@@ -62,9 +62,9 @@ mod checks {
         );
         let gated = dir.path().join("gated-jar");
         crate::fork_lock::write_file(
-                &gated,
-                crate::test_programs::gated_jar(Some(&began), &go, &jar),
-            )
+            &gated,
+            crate::test_programs::gated_jar(Some(&began), &go, &jar),
+        )
         .unwrap();
         {
             use std::os::unix::fs::PermissionsExt;

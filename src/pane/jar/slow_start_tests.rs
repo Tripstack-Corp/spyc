@@ -90,13 +90,13 @@ mod checks {
             let held_jar = jar_held_at_program_spawn(dir.path());
             let wrapper = dir.path().join("pid-jar");
             crate::fork_lock::write_file(
-                    &wrapper,
-                    format!(
-                        "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
-                        dir.path().join("jarpid").display(),
-                        held_jar.display()
-                    ),
-                )
+                &wrapper,
+                format!(
+                    "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
+                    dir.path().join("jarpid").display(),
+                    held_jar.display()
+                ),
+            )
             .unwrap();
             std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
             let place = place_in(dir.path(), wrapper);
@@ -160,9 +160,9 @@ mod checks {
         use std::os::unix::fs::PermissionsExt;
         let slow = dir.join("slow-jar");
         crate::fork_lock::write_file(
-                &slow,
-                crate::test_programs::gated_jar(None, &dir.join("go"), &built_jar()),
-            )
+            &slow,
+            crate::test_programs::gated_jar(None, &dir.join("go"), &built_jar()),
+        )
         .unwrap();
         std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
         slow
@@ -210,13 +210,13 @@ mod checks {
         let held_jar = jar_held_at_program_spawn(dir.path());
         let wrapper = dir.path().join("pid-jar");
         crate::fork_lock::write_file(
-                &wrapper,
-                format!(
-                    "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
-                    dir.path().join("jarpid").display(),
-                    held_jar.display()
-                ),
-            )
+            &wrapper,
+            format!(
+                "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
+                dir.path().join("jarpid").display(),
+                held_jar.display()
+            ),
+        )
         .unwrap();
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
         let place = place_in(dir.path(), wrapper);

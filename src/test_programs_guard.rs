@@ -153,7 +153,12 @@ impl Checker<'_> {
     }
 
     /// A call of the lock itself, `which` (`forking` or `writing`).
-    fn lock(&mut self, which: &str, at: proc_macro2::Span, args: &Punctuated<syn::Expr, syn::Token![,]>) {
+    fn lock(
+        &mut self,
+        which: &str,
+        at: proc_macro2::Span,
+        args: &Punctuated<syn::Expr, syn::Token![,]>,
+    ) {
         if self.active() {
             return self.refuse(
                 at,
@@ -166,14 +171,22 @@ impl Checker<'_> {
         self.production += 1;
         let closure = match args.iter().collect::<Vec<_>>()[..] {
             [syn::Expr::Closure(c)] if c.inputs.is_empty() => c,
-            _ => return self.refuse(at, &format!("`{which}` is handed one closure with no arguments")),
+            _ => {
+                return self.refuse(
+                    at,
+                    &format!("`{which}` is handed one closure with no arguments"),
+                );
+            }
         };
         if which == "forking" {
             let built = matches!(&*closure.body, syn::Expr::MethodCall(m)
                 if m.method == "spawn" && m.args.is_empty()
                     && matches!(&*m.receiver, syn::Expr::Path(p) if p.path.get_ident().is_some()));
             if !built {
-                self.refuse(at, "`forking` runs `|| command.spawn()` alone: build the command before it");
+                self.refuse(
+                    at,
+                    "`forking` runs `|| command.spawn()` alone: build the command before it",
+                );
             }
             return;
         }
@@ -184,7 +197,10 @@ impl Checker<'_> {
         names.visit_expr(&closure.body);
         for name in names.0 {
             if !allowed.contains(&name.as_str()) {
-                self.refuse(at, &format!("`writing` calls `{name}`, which `PRODUCTION_WRITES` doesn't list"));
+                self.refuse(
+                    at,
+                    &format!("`writing` calls `{name}`, which `PRODUCTION_WRITES` doesn't list"),
+                );
             }
         }
     }
@@ -205,7 +221,8 @@ impl<'ast> Visit<'ast> for Names {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        self.0.extend(mac.path.segments.last().map(|s| s.ident.to_string()));
+        self.0
+            .extend(mac.path.segments.last().map(|s| s.ident.to_string()));
         let parser = Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
         if let Ok(args) = mac.parse_body_with(parser) {
             for arg in &args {
@@ -304,7 +321,9 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 );
             }
             "fork_spawn" | "fork_status" | "fork_output" => self.count(),
-            "spawn_command" => self.refuse_in_test(at, "`spawn_command` forks without the lock: `spawn_on`"),
+            "spawn_command" => {
+                self.refuse_in_test(at, "`spawn_command` forks without the lock: `spawn_on`");
+            }
             "write_all" => {
                 self.visit_expr(&call.receiver);
                 return self.writes(&call.args);
@@ -337,7 +356,10 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             }
             Some("spawn_on") => self.count(),
             Some("copy") if parent("fs") && self.reading.strict => {
-                self.refuse_in_test(at, "`fs::copy` forks' programs open for writing: `copy_program`");
+                self.refuse_in_test(
+                    at,
+                    "`fs::copy` forks' programs open for writing: `copy_program`",
+                );
             }
             Some("write") if parent("fs") => return self.writes(&call.args),
             _ => {}
@@ -518,7 +540,12 @@ fn the_librarys_reading_reads_test_code_and_a_script_where_it_is_written() {
         r"use crate::fork_lock::forking;",
     ];
     for src in bad {
-        assert_eq!(refused("src/t.rs", src).len(), 1, "{src}: {:?}", refused("src/t.rs", src));
+        assert_eq!(
+            refused("src/t.rs", src).len(),
+            1,
+            "{src}: {:?}",
+            refused("src/t.rs", src)
+        );
     }
     assert_eq!(
         refused(
@@ -538,13 +565,15 @@ fn the_librarys_reading_reads_test_code_and_a_script_where_it_is_written() {
         r"fn spyc() { crate::fork_lock::forking(|| command.spawn()) }",
     ];
     for src in good {
-        assert!(refused("src/t.rs", src).is_empty(), "{src}: {:?}", refused("src/t.rs", src));
+        assert!(
+            refused("src/t.rs", src).is_empty(),
+            "{src}: {:?}",
+            refused("src/t.rs", src)
+        );
     }
-    assert!(
-        refused(
-            "src/pane/jar/store.rs",
-            r"fn put() { crate::fork_lock::writing(|| { let h = copy_hashing(a, b)?; to.sync_all()?; Ok(h) }) }"
-        )
-        .is_empty()
+    let store = refused(
+        "src/pane/jar/store.rs",
+        r"fn put() { crate::fork_lock::writing(|| { let h = copy_hashing(a, b)?; to.sync_all()?; Ok(h) }) }",
     );
+    assert!(store.is_empty(), "{store:?}");
 }
