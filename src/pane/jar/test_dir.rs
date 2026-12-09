@@ -244,6 +244,25 @@ mod tests {
     }
 }
 
+/// A stand-in for this build's `spyc-jar` at `path`: a script that runs
+/// it with `env` set (`NAME=value …`).
+pub fn jar_stand_in(path: &Path, env: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    crate::fork_lock::writing(|| {
+        std::fs::write(
+            path,
+            format!(
+                "#!/bin/sh\n{env} exec '{}' \"$@\"\n",
+                built_jar().display()
+            ),
+        )
+    })
+    .expect("write a stand-in jar");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .expect("make the stand-in jar runnable");
+    path.to_path_buf()
+}
+
 #[cfg(test)]
 mod checks {
     use std::os::unix::fs::PermissionsExt;

@@ -99,4 +99,53 @@ mod checks {
             missed.join("\n")
         );
     }
+
+    /// #1891: a stand-in jar written while another thread warms a copy of the
+    /// jar is written, and the copy warmed. Warming takes a lock of its own and
+    /// starts the copy while it holds it; writing a stand-in names this build's
+    /// jar, which warms it. Neither may wait on the other for ever, whichever
+    /// takes its lock first.
+    #[test]
+    fn a_stand_in_written_while_another_thread_warms_a_copy_never_waits_for_ever() {
+        use std::sync::mpsc;
+        const ROUNDS: usize = 40;
+        let dir = TestDir::new("jsw");
+        let (copies, stand_ins) = (dir.path().join("copies"), dir.path().join("stand-ins"));
+        std::fs::create_dir(&copies).expect("a directory for copies");
+        std::fs::create_dir(&stand_ins).expect("a directory for stand-ins");
+        let source = super::super::test_dir::built_jar();
+        let warmer = std::thread::spawn(move || {
+            for round in 0..ROUNDS {
+                let copy = copies.join(format!("jar-{round}"));
+                crate::fork_lock::copy_program(&source, &copy).expect("copy the jar");
+                super::super::warmed(copy);
+            }
+        });
+        let writer = std::thread::spawn(move || {
+            for round in 0..ROUNDS {
+                super::super::test_dir::jar_stand_in(
+                    &stand_ins.join(format!("stand-in-{round}")),
+                    "SPYC_JAR_SOCKET_CHECK_MS=100",
+                );
+            }
+        });
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let warmed = warmer.join().is_ok();
+            let written = writer.join().is_ok();
+            let _ = done.send(warmed && written);
+        });
+        let mut patience = crate::patience::Patience::new(
+            "every stand-in written and every copy warmed: a wait past the hang guard is two \
+             locks taken in opposite orders",
+        );
+        let both = loop {
+            match finished.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(both) => break both,
+                Err(mpsc::RecvTimeoutError::Timeout) => patience.tick(String::new),
+                Err(mpsc::RecvTimeoutError::Disconnected) => panic!("the waiting thread ended"),
+            }
+        };
+        assert!(both, "the warming or the writing thread panicked");
+    }
 }
