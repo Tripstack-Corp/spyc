@@ -28,7 +28,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, copy_program, forking, write_program, writing};
+use fork_lock::{Fork, append_file, copy_program, spawn_on, write_program};
 
 /// Wait for a terminal's reader to read its PTY to the end (EOF, or EIO on
 /// Linux), its sender dropped then. A process can exit with what it wrote
@@ -150,7 +150,7 @@ impl Spyc {
         for (k, v) in extra {
             cmd.env(k, v);
         }
-        let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+        let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
@@ -2378,14 +2378,7 @@ fn spyc_upgrades_the_jars_it_takes_back_to_its_own_build() {
     let install_jar = |mark: &[u8]| {
         let next = bin.join("spyc-jar.new");
         copy_program(built.with_file_name("spyc-jar"), &next).unwrap();
-        writing(|| {
-            std::fs::OpenOptions::new()
-                .append(true)
-                .open(&next)
-                .unwrap()
-                .write_all(mark)
-                .unwrap();
-        });
+        append_file(&next, mark).unwrap();
         std::fs::rename(&next, bin.join("spyc-jar")).unwrap();
     };
     install_jar(b"build-a");

@@ -430,12 +430,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let fake = dir.path().join("fake-spyc");
-        crate::fork_lock::writing(|| {
-            std::fs::write(
+        crate::fork_lock::write_file(
                 &fake,
                 "#!/bin/sh\nprintf 'spyc[%s][%s][%s]' \"$1\" \"$2\" \"$3\"\nexec sh -c \"$3\"\n",
             )
-        })
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let original = "printf 'out:'; cat";
@@ -461,9 +459,7 @@ mod tests {
         assert_eq!(absent, "out:{\"x\":1}");
         // A spyc from before `--statusline` fails before reading its input.
         let old = dir.path().join("old-spyc");
-        crate::fork_lock::writing(|| {
-            std::fs::write(&old, "#!/bin/sh\necho 'unexpected argument' >&2\nexit 2\n")
-        })
+        crate::fork_lock::write_file(&old, "#!/bin/sh\necho 'unexpected argument' >&2\nexit 2\n")
         .unwrap();
         std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(

@@ -543,7 +543,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let f = tmp.path().join("spyc");
-        crate::fork_lock::writing(|| std::fs::write(&f, b"#!/bin/sh\n")).unwrap();
+        crate::fork_lock::write_file(&f, b"#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&f, Permissions::from_mode(0o644)).unwrap();
         assert!(!is_executable_file(&f), "a non-exec file must not resolve");
         std::fs::set_permissions(&f, Permissions::from_mode(0o755)).unwrap();

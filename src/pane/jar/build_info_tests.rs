@@ -17,14 +17,14 @@ mod checks {
         use std::os::unix::fs::PermissionsExt;
         let dir = TestDir::new("jbi");
         let source = dir.path().join("spyc-jar");
-        crate::fork_lock::writing(|| std::fs::write(
+        crate::fork_lock::write_file(
             &source,
             format!(
                 "#!/bin/sh\ncase \"$0\" in */jar-bin/*) exec sleep 3600;; esac\nprintf '%s\\n%s\\n' '{}' '{}'\n",
                 store::OURS.commit,
                 store::OURS.built
             ),
-        ))
+        )
         .unwrap();
         std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
         let outcome = store::install(&dir.path().join("jar-bin"), &source, store::OURS);
@@ -45,7 +45,7 @@ mod checks {
             .openpty(PtySize::default())
             .expect("open a PTY");
         let mut child =
-            crate::fork_lock::forking(|| pair.slave.spawn_command(CommandBuilder::new("true")))
+            crate::fork_lock::spawn_on(&*pair.slave, CommandBuilder::new("true"))
                 .expect("start true");
         drop(pair.slave);
         let _ = child.wait();

@@ -61,12 +61,10 @@ mod checks {
                 .expect("a built spyc-jar: make test builds it"),
         );
         let gated = dir.path().join("gated-jar");
-        crate::fork_lock::writing(|| {
-            std::fs::write(
+        crate::fork_lock::write_file(
                 &gated,
                 crate::test_programs::gated_jar(Some(&began), &go, &jar),
             )
-        })
         .unwrap();
         {
             use std::os::unix::fs::PermissionsExt;

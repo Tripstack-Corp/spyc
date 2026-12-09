@@ -23,7 +23,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, forking};
+use fork_lock::{Fork, spawn_on};
 
 const TOKEN: &[u8] = b"attach-test-token-0123456789";
 
@@ -161,7 +161,7 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
     cmd.args(["attach"]);
     cmd.arg(&jar.socket);
     cmd.arg(&token_file);
-    let mut client = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+    let mut client = spawn_on(&*pair.slave, cmd).unwrap();
     drop(pair.slave);
     let seen = Arc::new(Mutex::new(Vec::new()));
     {
@@ -273,7 +273,7 @@ impl Attached {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let client = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+        let client = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -928,7 +928,7 @@ fn attached_through(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+    let child = spawn_on(&*pair.slave, cmd).unwrap();
     drop(pair.slave);
     let seen = Arc::new(Mutex::new(Vec::new()));
     {

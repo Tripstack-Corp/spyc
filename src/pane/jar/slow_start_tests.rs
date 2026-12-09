@@ -21,14 +21,14 @@ mod checks {
                 .success()
         );
         let held = dir.join("held-jar");
-        crate::fork_lock::writing(|| std::fs::write(
+        crate::fork_lock::write_file(
             &held,
             format!(
                 "#!/bin/sh\nSPYC_JAR_PAUSE=program-spawn SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
                 dir.display(),
                 built_jar().display()
             ),
-        ))
+        )
         .unwrap();
         std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o755)).unwrap();
         held
@@ -90,8 +90,7 @@ mod checks {
             let dir = short_dir();
             let held_jar = jar_held_at_program_spawn(dir.path());
             let wrapper = dir.path().join("pid-jar");
-            crate::fork_lock::writing(|| {
-                std::fs::write(
+            crate::fork_lock::write_file(
                     &wrapper,
                     format!(
                         "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
@@ -99,7 +98,6 @@ mod checks {
                         held_jar.display()
                     ),
                 )
-            })
             .unwrap();
             std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
             let place = place_in(dir.path(), wrapper);
@@ -163,12 +161,10 @@ mod checks {
     fn jar_slow_to_start(dir: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let slow = dir.join("slow-jar");
-        crate::fork_lock::writing(|| {
-            std::fs::write(
+        crate::fork_lock::write_file(
                 &slow,
                 crate::test_programs::gated_jar(None, &dir.join("go"), &built_jar()),
             )
-        })
         .unwrap();
         std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
         slow
@@ -215,8 +211,7 @@ mod checks {
         let dir = short_dir();
         let held_jar = jar_held_at_program_spawn(dir.path());
         let wrapper = dir.path().join("pid-jar");
-        crate::fork_lock::writing(|| {
-            std::fs::write(
+        crate::fork_lock::write_file(
                 &wrapper,
                 format!(
                     "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
@@ -224,7 +219,6 @@ mod checks {
                     held_jar.display()
                 ),
             )
-        })
         .unwrap();
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
         let place = place_in(dir.path(), wrapper);

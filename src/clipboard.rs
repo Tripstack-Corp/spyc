@@ -790,7 +790,7 @@ mod tests {
         let stub = tmp.path().join("stub-wedged.sh");
         // Never writes, never exits — the shape of a helper waiting on a
         // selection transfer that will not come.
-        crate::fork_lock::writing(|| fs::write(&stub, "#!/bin/sh\nsleep 30\n"))
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\nsleep 30\n")
             .expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
@@ -814,9 +814,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let stub = tmp.path().join("stub-clip.sh");
         let sidecar = tmp.path().join("captured.txt");
-        crate::fork_lock::writing(|| {
-            fs::write(&stub, format!("#!/bin/sh\ncat > {}\n", sidecar.display()))
-        })
+        crate::fork_lock::write_file(&stub, format!("#!/bin/sh\ncat > {}\n", sidecar.display()))
         .expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
@@ -849,7 +847,7 @@ mod tests {
         // Drain stdin so spyc's `write_all` doesn't fail with EPIPE
         // before the helper exits — we want to exercise the
         // *exit-status* path, not the stdin-broken-pipe path.
-        crate::fork_lock::writing(|| fs::write(&stub, "#!/bin/sh\ncat > /dev/null\nexit 1\n"))
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\ncat > /dev/null\nexit 1\n")
             .expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
@@ -893,7 +891,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let stub = tmp.path().join("stub-wedged.sh");
         // Never reads stdin, never exits within any budget under test.
-        crate::fork_lock::writing(|| fs::write(&stub, "#!/bin/sh\nsleep 30\n"))
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\nsleep 30\n")
             .expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
@@ -929,7 +927,7 @@ mod tests {
         // buffer then overflows, and our `write_all` hits EPIPE once the reader
         // is gone. The fix must still reap the child (no zombie), must not hang,
         // and must surface the write failure rather than flash a false "yanked".
-        crate::fork_lock::writing(|| fs::write(&stub, "#!/bin/sh\nexit 0\n")).expect("write stub");
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\nexit 0\n").expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -1069,8 +1067,7 @@ mod tests {
         // — the shape of an X11 helper still serving the selection. `exec`s the
         // sleep so the pid it published stays the only process there is, and
         // killing it at the end leaves nothing orphaned.
-        crate::fork_lock::writing(|| {
-            fs::write(
+        crate::fork_lock::write_file(
                 &stub,
                 format!(
                     "#!/bin/sh\necho $$ > {}\ncat > /dev/null\nexec sleep {}\n",
@@ -1078,7 +1075,6 @@ mod tests {
                     STUB_LIFETIME.as_secs()
                 ),
             )
-        })
         .expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);

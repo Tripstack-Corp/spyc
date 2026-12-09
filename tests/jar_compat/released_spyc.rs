@@ -21,7 +21,7 @@ use super::{OLD_SPYC, OldJar, patience};
 
 #[path = "../common/saved_sessions.rs"]
 mod saved_sessions;
-use crate::fork_lock::{Fork, forking};
+use crate::fork_lock::{Fork, spawn_on};
 
 /// How long one look for an event waits before the wait's patience is told.
 const POLL: Duration = Duration::from_millis(50);
@@ -82,7 +82,7 @@ impl Spyc {
         for (k, v) in extra {
             cmd.env(k, v);
         }
-        let child = forking(|| pair.slave.spawn_command(cmd)).expect("start spyc");
+        let child = spawn_on(&*pair.slave, cmd).expect("start spyc");
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(
             pair.master.take_writer().expect("the PTY's writer"),

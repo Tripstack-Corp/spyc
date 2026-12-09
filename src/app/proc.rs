@@ -654,7 +654,7 @@ mod foreground_path_tests {
     fn tool(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        crate::fork_lock::writing(|| std::fs::write(&path, "#!/bin/sh\n")).unwrap();
+        crate::fork_lock::write_file(&path, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     }

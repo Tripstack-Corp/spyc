@@ -6,16 +6,23 @@
 //! and running the copy, meets the refusal when another test's thread forks
 //! in that moment.
 //!
-//! In tests [`writing`] holds one lock for writing while a program is
-//! written ([`copy_program`], [`write_program`]), and [`forking`] holds it
-//! for reading while a process is started ([`Fork`]'s methods), at every
-//! start spyc makes and every one its tests make, so no fork holds a program
-//! open for writing. Outside tests both run what they are given and nothing
-//! else. A thread that holds the lock already, a start whose arguments start
-//! another (a test's jar checked as it is named) or a write whose text is
-//! made by one, goes through without taking it again: std's `RwLock` makes a
-//! new reader wait behind a waiting writer, so taking it twice can wait for
-//! ever. `test_programs_guard` keeps every test's writes and starts to these.
+//! In tests one lock is held for writing while a program is written, and for
+//! reading while a process is started, at every start spyc makes and every
+//! one its tests make, so no fork holds a program open for writing. Outside
+//! tests nothing is held.
+//!
+//! Nothing but the write or the start runs while the lock is held, so no
+//! lock order can invert: a holder waits on nothing in this process. A test
+//! hands its path, bytes or built command to [`write_file`],
+//! [`append_file`], [`write_program`], [`copy_program`], [`spawn_on`] or a
+//! [`Fork`] method, each argument made before the lock is taken; never a
+//! closure. [`writing`] and [`forking`] take one for spyc's own code alone, a
+//! closure that does the write or the start and nothing more (#1891: a
+//! closure that named this build's jar took another lock, held by a thread
+//! waiting to fork). A thread that takes the lock while it holds it panics:
+//! std's `RwLock` makes a new reader wait behind a waiting writer, so it
+//! would wait for ever. `test_programs_guard` keeps every write and start to
+//! these.
 //!
 //! One file for every test crate, as `crate::patience` is: the library
 //! reaches it as `crate::fork_lock`, an integration test includes it with
@@ -25,6 +32,11 @@
     reason = "each test crate that includes this file uses only part of it"
 )]
 
+#[cfg(test)]
+use std::io;
+#[cfg(test)]
+use std::path::Path;
+
 /// Held for writing while a test's program is open for writing, and for
 /// reading while a process is started.
 #[cfg(test)]
@@ -32,31 +44,34 @@ static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 #[cfg(test)]
 thread_local! {
-    /// How deep this thread is in [`writing`] and [`forking`].
-    static HELD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Whether this thread holds [`PROGRAMS`].
+    static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Run `f` holding [`PROGRAMS`] as `take` takes it, unless this thread
-/// holds it already.
+/// Run `f` holding [`PROGRAMS`] as `take` takes it.
 #[cfg(test)]
 fn held<G, T>(take: impl FnOnce() -> G, f: impl FnOnce() -> T) -> T {
-    struct Depth;
-    impl Drop for Depth {
+    struct Mark;
+    impl Drop for Mark {
         fn drop(&mut self) {
-            HELD.with(|h| h.set(h.get() - 1));
+            HELD.with(|h| h.set(false));
         }
     }
-    let guard = (HELD.with(std::cell::Cell::get) == 0).then(take);
-    HELD.with(|h| h.set(h.get() + 1));
-    let depth = Depth;
+    assert!(
+        !HELD.with(std::cell::Cell::get),
+        "the fork lock taken again by the thread that holds it: it would wait for ever (#1891)"
+    );
+    let guard = take();
+    HELD.with(|h| h.set(true));
+    let mark = Mark;
     let out = f();
-    drop(depth);
+    drop(mark);
     drop(guard);
     out
 }
 
-/// Run `write`, which writes a program that is started later: in tests,
-/// while no process forks.
+/// Run `write`, which writes a program that is started later and does
+/// nothing else: in tests, while no process forks. spyc's own code only.
 #[cfg(test)]
 pub fn writing<T>(write: impl FnOnce() -> T) -> T {
     held(
@@ -75,8 +90,8 @@ pub fn writing<T>(write: impl FnOnce() -> T) -> T {
     write()
 }
 
-/// Run `start`, which forks: in tests, while no program is open for
-/// writing.
+/// Run `start`, which starts a process and does nothing else: in tests,
+/// while no program is open for writing. spyc's own code only.
 #[cfg(test)]
 pub fn forking<T>(start: impl FnOnce() -> T) -> T {
     held(
@@ -95,21 +110,35 @@ pub fn forking<T>(start: impl FnOnce() -> T) -> T {
     start()
 }
 
-/// Copy the program at `from` to `to`, through [`writing`].
+/// Write `contents` to `path`, a program or a file a program is made from,
+/// while no process forks.
 #[cfg(test)]
-pub fn copy_program(
-    from: impl AsRef<std::path::Path>,
-    to: impl AsRef<std::path::Path>,
-) -> std::io::Result<u64> {
+pub fn write_file(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    writing(|| std::fs::write(path, contents))
+}
+
+/// Add `contents` to the end of `path`, a program, while no process forks.
+#[cfg(test)]
+pub fn append_file(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    use std::io::Write;
+    writing(|| {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)?
+            .write_all(contents.as_ref())
+    })
+}
+
+/// Copy the program at `from` to `to`, while no process forks.
+#[cfg(test)]
+pub fn copy_program(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
     writing(|| std::fs::copy(from, to))
 }
 
-/// Write `contents` to `path` and make it executable, through [`writing`].
+/// Write `contents` to `path` and make it executable, while no process
+/// forks.
 #[cfg(test)]
-pub fn write_program(
-    path: impl AsRef<std::path::Path>,
-    contents: impl AsRef<[u8]>,
-) -> std::io::Result<()> {
+pub fn write_program(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     writing(|| {
         std::fs::write(&path, contents)?;
@@ -117,27 +146,46 @@ pub fn write_program(
     })
 }
 
-/// std's `spawn`, `status` and `output`, each through [`forking`].
+/// portable-pty's start of `command` on the PTY whose slave is `slave`,
+/// while no program is open for writing.
+#[cfg(test)]
+pub fn spawn_on(
+    slave: &dyn portable_pty::SlavePty,
+    command: portable_pty::CommandBuilder,
+) -> anyhow::Result<Box<dyn portable_pty::Child + Send + Sync>> {
+    forking(|| slave.spawn_command(command))
+}
+
+/// std's `spawn`, `status` and `output`, each started while no program is
+/// open for writing.
 #[cfg(test)]
 pub trait Fork {
-    fn fork_spawn(&mut self) -> std::io::Result<std::process::Child>;
-    fn fork_status(&mut self) -> std::io::Result<std::process::ExitStatus>;
-    fn fork_output(&mut self) -> std::io::Result<std::process::Output>;
+    fn fork_spawn(&mut self) -> io::Result<std::process::Child>;
+    fn fork_status(&mut self) -> io::Result<std::process::ExitStatus>;
+    fn fork_output(&mut self) -> io::Result<std::process::Output>;
 }
 
 #[cfg(test)]
 impl Fork for std::process::Command {
-    fn fork_spawn(&mut self) -> std::io::Result<std::process::Child> {
+    fn fork_spawn(&mut self) -> io::Result<std::process::Child> {
         forking(|| self.spawn())
     }
 
     /// Only the start holds the lock: std's `status` is a `spawn` and a
     /// wait, with the same streams.
-    fn fork_status(&mut self) -> std::io::Result<std::process::ExitStatus> {
+    fn fork_status(&mut self) -> io::Result<std::process::ExitStatus> {
         forking(|| self.spawn())?.wait()
     }
 
-    fn fork_output(&mut self) -> std::io::Result<std::process::Output> {
-        forking(|| self.output())
+    /// Only the start holds the lock, so no writer waits for the child to
+    /// end. The streams are std's `output` defaults, set here: stdin empty,
+    /// stdout and stderr read back. A test that wants others uses
+    /// [`Fork::fork_spawn`].
+    fn fork_output(&mut self) -> io::Result<std::process::Output> {
+        use std::process::Stdio;
+        self.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        forking(|| self.spawn())?.wait_with_output()
     }
 }
