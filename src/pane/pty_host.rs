@@ -33,6 +33,7 @@ mod inherit_tests;
 mod input_writer;
 mod jarred;
 mod native;
+mod reap;
 #[cfg(test)]
 mod reap_tests;
 #[cfg(test)]
@@ -755,8 +756,15 @@ impl Drop for PtyHost {
         } else {
             let _ = self.child.kill();
         }
-        // Non-blocking reap; kernel handles it if already gone.
-        let _ = self.child.try_wait();
+        // A jarred program is its jar's child, and the jar reaps it. A program
+        // of spyc's own that the kill hasn't ended yet is waited for beside
+        // the UI thread, never on it.
+        if self.jar.is_none() && matches!(self.child.try_wait(), Ok(None)) {
+            reap::reap_beside(std::mem::replace(
+                &mut self.child,
+                Box::new(reap::HandedOff),
+            ));
+        }
     }
 }
 
