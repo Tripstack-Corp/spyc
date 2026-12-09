@@ -88,11 +88,12 @@ use verdicts::verdicts;
 const SHAPES: &[&str] = &["Instant::now()", ".elapsed()"];
 
 /// Files left out: the hang guard itself, and the guards that name the
-/// shapes (this one and `jar_process`'s `fixed_waits`).
+/// shapes (this one, `jar_clock_guard` and `jar_process`'s `fixed_waits`).
 const EXEMPT: &[&str] = &[
     "crates/spyc-jar/src/patience.rs",
     "src/deadline_guard.rs",
     "src/deadline_guard/verdicts.rs",
+    "src/jar_clock_guard.rs",
     "tests/jar_process/fixed_waits.rs",
 ];
 

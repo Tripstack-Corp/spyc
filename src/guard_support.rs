@@ -222,6 +222,26 @@ pub fn string_literals(src: &str) -> Vec<(usize, String)> {
     found
 }
 
+/// Every `//` line comment in `src`, outside strings, raw strings and `/* … */`
+/// block comments: the 1-based line it sits on, and the text after its opening
+/// `//`.
+pub fn line_comments(src: &str) -> Vec<(usize, String)> {
+    let chars: Vec<char> = src.chars().collect();
+    let (mut line, mut counted) = (1, 0);
+    let mut found = Vec::new();
+    for span in spans(&chars) {
+        line += chars[counted..span.from]
+            .iter()
+            .filter(|c| **c == '\n')
+            .count();
+        counted = span.from;
+        if span.inner.is_none() && chars[span.from..span.to].starts_with(&['/', '/']) {
+            found.push((line, chars[span.from + 2..span.to].iter().collect()));
+        }
+    }
+    found
+}
+
 /// Whether a line's `#[cfg(…)]` (or a file's `#![cfg(…)]`) compiles its item
 /// only under test: `test`, or an `all(…)` with `test` among its terms. An
 /// `any(…)` with `test` in it compiles outside tests too, so it isn't one.
@@ -305,6 +325,7 @@ pub fn test_spans(src: &str) -> Vec<std::ops::Range<usize>> {
 /// to the end of the file.
 fn item_end(lines: &[&str], first: usize) -> Option<usize> {
     let mut depth = 0i32;
+    let mut parens = 0i32;
     let mut opened = false;
     for (k, line) in lines.iter().enumerate().skip(first) {
         for c in line.chars() {
@@ -314,6 +335,8 @@ fn item_end(lines: &[&str], first: usize) -> Option<usize> {
                     opened = true;
                 }
                 '}' => depth -= 1,
+                '(' => parens += 1,
+                ')' => parens -= 1,
                 ';' if !opened => return None,
                 _ => {}
             }
@@ -324,7 +347,7 @@ fn item_end(lines: &[&str], first: usize) -> Option<usize> {
         if opened && depth <= 0 {
             return Some(k + 1);
         }
-        if !opened && line.trim_end().ends_with(',') {
+        if !opened && parens <= 0 && line.trim_end().ends_with(',') {
             return None;
         }
     }
@@ -932,5 +955,20 @@ mod tests {
         std::os::unix::fs::symlink(root.join("gone"), root.join(".git")).unwrap();
         std::fs::write(root.join("a.md"), "x\n").unwrap();
         tracked_files(root);
+    }
+
+    #[test]
+    fn line_comments_skips_strings_raw_strings_and_block_comments() {
+        let src = "let a = \"unix://jar\\n// fake in string\"; // real after url\n\
+                   let b = r#\"// fake in raw\"#;\n\
+                   /* multi\n// fake in block\n*/\n\
+                   let sep = '—'; // real after utf8\n";
+        assert_eq!(
+            super::line_comments(src),
+            vec![
+                (1, " real after url".to_string()),
+                (6, " real after utf8".to_string()),
+            ]
+        );
     }
 }
