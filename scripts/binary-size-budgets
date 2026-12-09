@@ -7,9 +7,11 @@
 #   spyc-macos-aarch64 52198144, spyc-jar-macos-aarch64 1738272,
 #   spyc-linux-x86_64 29386728, spyc-jar-linux-x86_64 952608,
 #   spyc-linux-aarch64 25515784, spyc-jar-linux-aarch64 883912.
+# spyc-jar raised to 2 MiB on every platform 2026-12-09 (the owner's ruling): the
+# upgrade work of #1721 took the Linux x86_64 jar to 1.06 MiB, over its 1.05.
 spyc-macos-aarch64        57500000
-spyc-jar-macos-aarch64      2000000
+spyc-jar-macos-aarch64      2097152
 spyc-linux-x86_64         32400000
-spyc-jar-linux-x86_64      1100000
+spyc-jar-linux-x86_64      2097152
 spyc-linux-aarch64        28100000
-spyc-jar-linux-aarch64     1000000
+spyc-jar-linux-aarch64     2097152
