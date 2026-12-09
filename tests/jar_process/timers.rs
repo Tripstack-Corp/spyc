@@ -336,6 +336,10 @@ fn a_binary_that_refuses_is_rejected_for_what_it_did() {
 /// a starved test thread can miss (#1368). The hold goes once every thread
 /// has parked (the jar's `upgrade-parked` pause); the flush that follows is
 /// the owner's to take, and it takes nothing until the upgrade is answered.
+///
+/// The new image's stand-in validates slowly, past the first validation's
+/// 30 s backstop, as a loaded machine's first run of a new file can: the
+/// answer is still about the owner's last frames.
 #[test]
 fn an_owner_that_cant_take_its_last_frames_keeps_its_connection() {
     let (mut jar, pause, hold) = holding_its_writers(
@@ -422,7 +426,7 @@ fn an_owner_that_cant_take_its_last_frames_keeps_its_connection() {
             }
         })
     };
-    let next = jar_script(jar.dir.path(), "jar-next", "");
+    let next = jar_script(jar.dir.path(), "jar-next", "validate-handover) sleep 31;;");
     // Twice the owner's wait for the park: one that ends unparked lets go of
     // the hold, and a refusal the hold kept back still comes.
     let (answer, _) = upgrade_answer(&mut requester, &mut seen, &next, 2 * UPGRADE_AT_MOST);
