@@ -27,7 +27,7 @@ mod test_jars;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, forking};
+use fork_lock::{Fork, spawn_on};
 
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
@@ -75,7 +75,7 @@ impl Shell {
         cmd.env("TERM", "xterm-256color");
         cmd.env("SHELL", "/bin/sh");
         cmd.env("PS1", "PROMPT> ");
-        let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+        let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));

@@ -19,7 +19,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::forking;
+use fork_lock::spawn_on;
 
 #[test]
 fn cat_roundtrip_echoes_the_line_crlf_translated() {
@@ -34,7 +34,7 @@ fn cat_roundtrip_echoes_the_line_crlf_translated() {
         .expect("openpty");
 
     let mut child =
-        forking(|| pair.slave.spawn_command(CommandBuilder::new("cat"))).expect("spawn cat");
+        spawn_on(&*pair.slave, CommandBuilder::new("cat")).expect("spawn cat");
     drop(pair.slave);
 
     let mut writer = pair.master.take_writer().expect("take_writer");

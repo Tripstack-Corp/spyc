@@ -15,8 +15,7 @@ mod checks {
     fn paused_jar(dir: &Path, points: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let jar = dir.join("paused-jar");
-        crate::fork_lock::writing(|| {
-            std::fs::write(
+        crate::fork_lock::write_file(
                 &jar,
                 format!(
                     "#!/bin/sh\nSPYC_JAR_PAUSE={points} SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
@@ -24,7 +23,6 @@ mod checks {
                     built_jar().display()
                 ),
             )
-        })
         .unwrap();
         std::fs::set_permissions(&jar, std::fs::Permissions::from_mode(0o755)).unwrap();
         jar

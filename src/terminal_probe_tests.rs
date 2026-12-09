@@ -180,7 +180,7 @@ fn run_on_a_fake_terminal(test: &str, answers: Answers) -> Report {
         cmd.env_remove(var);
     }
     cmd.cwd(dir.path());
-    let mut child = crate::fork_lock::forking(|| pair.slave.spawn_command(cmd)).unwrap();
+    let mut child = crate::fork_lock::spawn_on(&*pair.slave, cmd).unwrap();
     drop(pair.slave);
 
     let writer = Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
