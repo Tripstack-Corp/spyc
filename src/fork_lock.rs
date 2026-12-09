@@ -189,3 +189,14 @@ impl Fork for std::process::Command {
         forking(|| self.spawn())?.wait_with_output()
     }
 }
+
+#[cfg(test)]
+mod nesting_tests {
+    /// A thread that holds the lock and takes it again would wait for ever on
+    /// itself, or, made reentrant, hide user code under the lock (#1891).
+    #[test]
+    #[should_panic(expected = "taken again")]
+    fn the_lock_taken_again_by_its_holder_panics_rather_than_waits() {
+        super::writing(|| super::forking(|| ()));
+    }
+}
