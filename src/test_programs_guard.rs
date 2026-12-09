@@ -532,7 +532,7 @@ fn the_librarys_reading_reads_test_code_and_a_script_where_it_is_written() {
         r##"#[test] fn t() { writeln!(f, "#!/bin/sh").unwrap(); }"##,
         r##"#[test] fn t() { f.write_all(format!("#!/bin/sh {x}").as_bytes()).unwrap(); }"##,
         r"impl S { #[cfg(test)] fn t() { c.output(); } }",
-        r"#[test] fn t() { crate::fork_lock::forking(|| c.spawn()).unwrap(); }",
+        r"#[test] fn t() { crate::fork_lock::forking(start).unwrap(); }",
         r"fn spyc() { crate::fork_lock::forking(|| tied(c).spawn()) }",
         r"fn spyc() { crate::fork_lock::forking(|| { warm(); c.spawn() }) }",
         r"fn spyc() { crate::fork_lock::forking(start) }",

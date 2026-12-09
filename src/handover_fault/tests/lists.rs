@@ -602,6 +602,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a test's program written, in its own directory: test code only",
     ),
     (
+        "src/fork_lock.rs",
+        "write_file",
+        "a test's file written, in its own directory: test code only",
+    ),
+    (
+        "src/fork_lock.rs",
+        "append_file",
+        "a test's program added to, in its own directory: test code only",
+    ),
+    (
         "src/fs/atomic.rs",
         "write_atomic_inner",
         "the write helper itself: a call to it counts as a write wherever it is",
