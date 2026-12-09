@@ -1,8 +1,6 @@
 //! #1708's tests: a saved process's exact identity, as the kernel keeps it,
 //! tells it from a later process with its pid where seconds can't.
 
-use crate::fork_lock::Fork;
-
 use crate::pane::jar::{JarProcess, runs};
 
 /// The exact identity of live process `pid` as a record's fields, read
@@ -253,6 +251,7 @@ fn records_with_and_without_exact_fields_load_both_ways() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_program_of_another_boot_left_nothing_here() {
+    use crate::fork_lock::Fork;
     use std::io::BufRead;
     use std::os::unix::process::CommandExt;
     let mut leader = std::process::Command::new("sh")

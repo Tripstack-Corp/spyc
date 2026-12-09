@@ -19,7 +19,7 @@ pub(super) const KEPT: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/session.rs",
-        ".spawn()",
+        "let mut jar = crate::fork_lock::forking(|| command.spawn())",
         "the session's jar started: its point is its caller's \
          (`detach.jar-started`, `move.jar-started`), once `start` returns \
          with the jar live; until then `start_in` only waits for it",

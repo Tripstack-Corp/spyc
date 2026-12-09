@@ -20,7 +20,7 @@ mod test_jars;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, forking};
+use fork_lock::{Fork, spawn_on};
 
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
@@ -78,7 +78,7 @@ impl Spyc {
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", profile);
         }
-        let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+        let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));

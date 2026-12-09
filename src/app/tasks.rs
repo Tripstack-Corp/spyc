@@ -907,7 +907,7 @@ pub(super) mod menu_action_tests {
         let dir = tmp.join("work");
         std::fs::create_dir(&dir).unwrap();
         let file = dir.join(name);
-        crate::fork_lock::writing(|| std::fs::write(&file, "#!/bin/sh\necho hello\n")).unwrap();
+        crate::fork_lock::write_file(&file, "#!/bin/sh\necho hello\n").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
         let mut app = App::test_app(dir);
         app.state.refresh_listing();

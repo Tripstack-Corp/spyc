@@ -30,7 +30,7 @@ pub(super) fn built_jar() -> PathBuf {
 pub(super) fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
-    crate::fork_lock::writing(|| std::fs::write(&path, format!("#!/bin/sh\n{body}"))).unwrap();
+    crate::fork_lock::write_file(&path, format!("#!/bin/sh\n{body}")).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
@@ -44,7 +44,7 @@ pub(super) fn gated_jar(dir: &Path) -> PathBuf {
     let path = dir.join("gated-jar");
     let body =
         crate::test_programs::gated_jar(Some(&dir.join("began")), &dir.join("go"), &built_jar());
-    crate::fork_lock::writing(|| std::fs::write(&path, body)).unwrap();
+    crate::fork_lock::write_file(&path, body).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
