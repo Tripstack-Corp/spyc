@@ -15,6 +15,11 @@ impl App {
     /// Wrap callers in `crate::state::with_state_root(tmp, || …)` so the
     /// history / pager-position / inventory state dir is an isolated temp.
     pub(crate) fn test_app(cwd: std::path::PathBuf) -> Self {
+        // The test slot is taken here, on the test's own thread, so a wait
+        // for another run's slot comes before any of the test's guarded
+        // waits: a pane start that took it first would spend the wait inside
+        // one, and fail the test after its bound (#1911).
+        crate::test_jars::take_slot();
         // No MCP server / git worker is spawned. The harness never drives
         // `run()`'s drain loop, and `apply` / `handle_key` don't read these
         // receivers, so both `mcp_cmd_rx` and `git_worker.results` are `None`
