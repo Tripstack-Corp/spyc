@@ -346,7 +346,7 @@ impl App {
                         // effects; `run_effects` is the sole executor
                         // (the ForegroundExec arm carries the former
                         // inline spawn + its after-work).
-                        let effects = self.handle_key(key)?;
+                        let effects = self.handle_input(Event::Key(key))?;
                         self.run_effects(effects, terminal, foreground_exec);
                         // An executor's flash (e.g. `SignalGroup`'s "task #N
                         // paused") lands after the handler, so re-home it here
@@ -356,7 +356,7 @@ impl App {
                         }
                     }
                     Event::Paste(text) => {
-                        let effects = self.handle_paste(text);
+                        let effects = self.handle_input(Event::Paste(text))?;
                         self.run_effects(effects, terminal, foreground_exec);
                     }
                     Event::Resize(cols, rows) => self.handle_resize(cols, rows),
@@ -364,7 +364,7 @@ impl App {
                     // terminal sends DEC 1007 arrow keys instead. The decision is
                     // pure and lives in `mouse.rs`; this arm is the wire.
                     Event::Mouse(m) => {
-                        let effects = self.handle_mouse(m);
+                        let effects = self.handle_input(Event::Mouse(m))?;
                         self.run_effects(effects, terminal, foreground_exec);
                     }
                     _ => {}

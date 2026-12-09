@@ -580,6 +580,7 @@ mod startup_commands;
 mod tab_completion;
 mod tab_cwd;
 mod thinking_history;
+mod tiny_terminal_input;
 mod transcript_mermaid;
 mod upgrade_answers;
 mod view_chords;
