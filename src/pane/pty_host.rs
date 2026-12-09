@@ -34,6 +34,8 @@ mod input_writer;
 mod jarred;
 mod native;
 #[cfg(test)]
+mod reap_tests;
+#[cfg(test)]
 mod stray_tests;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
