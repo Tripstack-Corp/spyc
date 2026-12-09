@@ -516,12 +516,12 @@ fn a_restored_tab_whose_jar_lost_its_socket_file_is_not_started_again() {
     // build takes this often rather than once a minute.
     let checking = dir.path().join("checking-jar");
     crate::fork_lock::write_file(
-            &checking,
-            format!(
-                "#!/bin/sh\nSPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
-                built_jar().display()
-            ),
-        )
+        &checking,
+        format!(
+            "#!/bin/sh\nSPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
+            built_jar().display()
+        ),
+    )
     .unwrap();
     std::fs::set_permissions(&checking, std::fs::Permissions::from_mode(0o755)).unwrap();
     crate::state::with_state_root(dir.path(), || {
@@ -567,12 +567,12 @@ fn restarting_a_tab_whose_jar_lost_its_socket_file_waits_for_it_to_come_back() {
     // which a debug build takes this often rather than once a minute.
     let checking = dir.path().join("checking-jar");
     crate::fork_lock::write_file(
-            &checking,
-            format!(
-                "#!/bin/sh\nSPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
-                built_jar().display()
-            ),
-        )
+        &checking,
+        format!(
+            "#!/bin/sh\nSPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
+            built_jar().display()
+        ),
+    )
     .unwrap();
     std::fs::set_permissions(&checking, std::fs::Permissions::from_mode(0o755)).unwrap();
     crate::state::with_state_root(dir.path(), || {

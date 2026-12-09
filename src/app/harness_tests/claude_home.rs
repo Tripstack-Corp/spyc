@@ -54,12 +54,12 @@ pub(super) fn with_rc_home<T>(dir: &Path, home: &str, body: impl FnOnce() -> T) 
     use std::os::unix::fs::PermissionsExt;
     let shell = dir.join("rc-shell");
     crate::fork_lock::write_file(
-            &shell,
-            format!(
-                "#!/bin/sh\nexport CLAUDE_CONFIG_DIR={}\nexec /bin/sh \"$@\"\n",
-                crate::shell::shell_quote(home)
-            ),
-        )
+        &shell,
+        format!(
+            "#!/bin/sh\nexport CLAUDE_CONFIG_DIR={}\nexec /bin/sh \"$@\"\n",
+            crate::shell::shell_quote(home)
+        ),
+    )
     .unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
     crate::shell::with_test_shell(shell.to_str().unwrap(), body)

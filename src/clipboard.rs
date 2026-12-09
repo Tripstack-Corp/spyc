@@ -790,8 +790,7 @@ mod tests {
         let stub = tmp.path().join("stub-wedged.sh");
         // Never writes, never exits — the shape of a helper waiting on a
         // selection transfer that will not come.
-        crate::fork_lock::write_file(&stub, "#!/bin/sh\nsleep 30\n")
-            .expect("write stub");
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\nsleep 30\n").expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -815,7 +814,7 @@ mod tests {
         let stub = tmp.path().join("stub-clip.sh");
         let sidecar = tmp.path().join("captured.txt");
         crate::fork_lock::write_file(&stub, format!("#!/bin/sh\ncat > {}\n", sidecar.display()))
-        .expect("write stub");
+            .expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -891,8 +890,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let stub = tmp.path().join("stub-wedged.sh");
         // Never reads stdin, never exits within any budget under test.
-        crate::fork_lock::write_file(&stub, "#!/bin/sh\nsleep 30\n")
-            .expect("write stub");
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\nsleep 30\n").expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -1068,13 +1066,13 @@ mod tests {
         // sleep so the pid it published stays the only process there is, and
         // killing it at the end leaves nothing orphaned.
         crate::fork_lock::write_file(
-                &stub,
-                format!(
-                    "#!/bin/sh\necho $$ > {}\ncat > /dev/null\nexec sleep {}\n",
-                    pidfile.display(),
-                    STUB_LIFETIME.as_secs()
-                ),
-            )
+            &stub,
+            format!(
+                "#!/bin/sh\necho $$ > {}\ncat > /dev/null\nexec sleep {}\n",
+                pidfile.display(),
+                STUB_LIFETIME.as_secs()
+            ),
+        )
         .expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
