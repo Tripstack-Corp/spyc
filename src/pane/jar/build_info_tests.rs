@@ -134,17 +134,10 @@ mod checks {
             let written = writer.join().is_ok();
             let _ = done.send(warmed && written);
         });
-        let mut patience = crate::patience::Patience::new(
-            "every stand-in written and every copy warmed: a wait past the hang guard is two \
-             locks taken in opposite orders",
+        let both = finished.recv_timeout(crate::patience::HANG_GUARD).expect(
+            "hang guard, not a verdict: every stand-in written and every copy warmed; a wait \
+             past it is two locks taken in opposite orders",
         );
-        let both = loop {
-            match finished.recv_timeout(std::time::Duration::from_millis(200)) {
-                Ok(both) => break both,
-                Err(mpsc::RecvTimeoutError::Timeout) => patience.tick(String::new),
-                Err(mpsc::RecvTimeoutError::Disconnected) => panic!("the waiting thread ended"),
-            }
-        };
         assert!(both, "the warming or the writing thread panicked");
     }
 }
