@@ -38,6 +38,7 @@
 //! (SPYC-TRAP `jar-never-twice`).
 
 pub mod attach;
+mod closing;
 mod ending;
 mod kitty_owner;
 mod link;
@@ -556,24 +557,6 @@ impl Signals {
         self.0.signal(signal)
     }
 
-    /// The bytes queued for the jar and not yet written.
-    #[cfg(test)]
-    pub fn queued(&self) -> usize {
-        self.0.out.queued()
-    }
-
-    /// The kind of each frame queued for the jar and not yet written.
-    #[cfg(test)]
-    pub fn queued_kinds(&self) -> Vec<u8> {
-        self.0.out.queued_kinds()
-    }
-
-    /// Whether the connection has been told to end, written out or not.
-    #[cfg(test)]
-    pub fn closing(&self) -> bool {
-        self.0.out.closing()
-    }
-
     /// The jar offset just past the last byte this connection handed over.
     pub fn reached(&self) -> u64 {
         self.0
@@ -604,32 +587,6 @@ impl Signals {
     /// is said without waiting for other news of the tab.
     pub fn notify(&self, wake: crate::pane::PaneWake) {
         *self.0.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
-    }
-
-    /// End the connection once what spyc queued for the jar is written, or
-    /// at `until`, a jar that stopped reading; what wasn't, by kind.
-    pub fn close_and_wait(&self, until: Instant) -> spyc_jar::client::Unsent {
-        #[cfg(test)]
-        {
-            *self
-                .0
-                .closed_until
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(until);
-        }
-        self.0
-            .out
-            .close_and_wait(until.saturating_duration_since(Instant::now()))
-    }
-
-    /// The deadline [`Self::close_and_wait`] was last handed.
-    #[cfg(test)]
-    pub fn closed_until(&self) -> Option<Instant> {
-        *self
-            .0
-            .closed_until
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// End the connection now, as a crash would, signalling nothing: what is
