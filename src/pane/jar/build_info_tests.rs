@@ -134,10 +134,19 @@ mod checks {
             let written = writer.join().is_ok();
             let _ = done.send(warmed && written);
         });
-        let both = finished.recv_timeout(crate::patience::HANG_GUARD).expect(
-            "hang guard, not a verdict: every stand-in written and every copy warmed; a wait \
-             past it is two locks taken in opposite orders",
+        let mut both = None;
+        crate::patience::until(
+            "every stand-in written and every copy warmed: a wait past the hang guard is two \
+             locks taken in opposite orders",
+            std::time::Duration::from_millis(50),
+            || {
+                if let Ok(b) = finished.try_recv() {
+                    both = Some(b);
+                }
+                both.is_some()
+            },
         );
+        let both = both.unwrap_or_default();
         assert!(both, "the warming or the writing thread panicked");
     }
 }
