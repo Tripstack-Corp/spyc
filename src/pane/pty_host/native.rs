@@ -315,8 +315,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("dir")).expect("a directory");
         for (name, mode) in [("plain", 0o644), ("run", 0o755)] {
             let path = dir.path().join(name);
-            crate::fork_lock::write_file(&path, "#!/bin/sh\n")
-                .expect("write a program");
+            crate::fork_lock::write_file(&path, "#!/bin/sh\n").expect("write a program");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
                 .expect("set its mode");
         }

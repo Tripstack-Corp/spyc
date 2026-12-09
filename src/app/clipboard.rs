@@ -714,7 +714,7 @@ mod copy_tests {
         use std::os::unix::fs::PermissionsExt;
         let stub = dir.join("stub-persist.sh");
         crate::fork_lock::write_file(&stub, "#!/bin/sh\ncat > /dev/null\nsleep 10\n")
-        .expect("write stub");
+            .expect("write stub");
         let mut perms = std::fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&stub, perms).unwrap();
@@ -735,7 +735,7 @@ mod copy_tests {
         crate::state::with_state_root(tmp.path(), || {
             let stub = tmp.path().join("stub-fail.sh");
             crate::fork_lock::write_file(&stub, "#!/bin/sh\ncat > /dev/null\nexit 3\n")
-            .expect("write stub");
+                .expect("write stub");
             let mut perms = std::fs::metadata(&stub).unwrap().permissions();
             perms.set_mode(0o755);
             std::fs::set_permissions(&stub, perms).unwrap();

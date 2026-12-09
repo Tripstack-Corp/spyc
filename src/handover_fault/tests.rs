@@ -1274,7 +1274,11 @@ fn thread_starts(func: &Func) -> Vec<String> {
                     func.lines[at..i]
                         .iter()
                         .take_while(|(_, _, b, _)| !b.ends_with(';'))
-                        .chain(func.lines[at..i].iter().find(|(_, _, b, _)| b.ends_with(';')))
+                        .chain(
+                            func.lines[at..i]
+                                .iter()
+                                .find(|(_, _, b, _)| b.ends_with(';')),
+                        )
                         .any(|(_, _, b, _)| b.contains("spyc_jar::spawn::Spawn::new("))
                 });
         if !command {

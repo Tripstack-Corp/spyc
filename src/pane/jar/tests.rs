@@ -947,12 +947,12 @@ fn an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on() {
     let dir = short_dir();
     let held = dir.path().join("held-jar");
     crate::fork_lock::write_file(
-            &held,
-            format!(
-                "#!/bin/sh\nSPYC_JAR_END_GAP=1 SPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
-                built_jar().display()
-            ),
-        )
+        &held,
+        format!(
+            "#!/bin/sh\nSPYC_JAR_END_GAP=1 SPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
+            built_jar().display()
+        ),
+    )
     .unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1708,12 +1708,12 @@ fn a_store_copy_that_cant_be_used_falls_back_to_the_binary_beside_spyc() {
     let build = built_jars_build();
     std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755)).unwrap();
     crate::fork_lock::write_file(
-            &entry,
-            format!(
-                "#!/bin/sh\necho '{}'\necho '{}'\n",
-                build.commit, build.built
-            ),
-        )
+        &entry,
+        format!(
+            "#!/bin/sh\necho '{}'\necho '{}'\n",
+            build.commit, build.built
+        ),
+    )
     .unwrap();
     let got = store::install(&root, &source, built_jars_build());
     assert!(matches!(got, store::Binary::Beside(..)), "{got:?}");
@@ -1734,12 +1734,12 @@ fn a_spyc_jar_slow_to_answer_its_first_run_is_still_this_sessions_jar() {
     };
     let slow = dir.path().join("spyc-jar");
     crate::fork_lock::write_file(
-            &slow,
-            format!(
-                "#!/bin/sh\nsleep 15\necho '{}'\necho '{}'\n",
-                build.commit, build.built
-            ),
-        )
+        &slow,
+        format!(
+            "#!/bin/sh\nsleep 15\necho '{}'\necho '{}'\n",
+            build.commit, build.built
+        ),
+    )
     .unwrap();
     std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
     let got = store::install(&dir.path().join("jar-bin"), &slow, build);
@@ -1868,13 +1868,13 @@ fn a_panes_jar_holds_its_program_for_its_first_owner() {
     let dir = short_dir();
     let (copy, wrapper) = (dir.path().join("start"), dir.path().join("jar"));
     crate::fork_lock::write_file(
-            &wrapper,
-            format!(
-                "#!/bin/sh\ntee {} | exec {} \"$@\"\n",
-                copy.display(),
-                built_jar().display()
-            ),
-        )
+        &wrapper,
+        format!(
+            "#!/bin/sh\ntee {} | exec {} \"$@\"\n",
+            copy.display(),
+            built_jar().display()
+        ),
+    )
     .unwrap();
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     let place = place_in(dir.path(), wrapper);
@@ -2011,12 +2011,12 @@ fn a_tab_whose_jar_is_slow_to_start_opens_with_its_program_run_once() {
     let dir = short_dir();
     let slow = dir.path().join("slow-jar");
     crate::fork_lock::write_file(
-            &slow,
-            format!(
-                "#!/bin/sh\nsleep 6\nexec '{}' \"$@\"\n",
-                built_jar().display()
-            ),
-        )
+        &slow,
+        format!(
+            "#!/bin/sh\nsleep 6\nexec '{}' \"$@\"\n",
+            built_jar().display()
+        ),
+    )
     .unwrap();
     std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
     let place = place_in(dir.path(), slow);

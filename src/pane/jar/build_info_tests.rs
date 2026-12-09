@@ -44,9 +44,8 @@ mod checks {
         let pair = native_pty_system()
             .openpty(PtySize::default())
             .expect("open a PTY");
-        let mut child =
-            crate::fork_lock::spawn_on(&*pair.slave, CommandBuilder::new("true"))
-                .expect("start true");
+        let mut child = crate::fork_lock::spawn_on(&*pair.slave, CommandBuilder::new("true"))
+            .expect("start true");
         drop(pair.slave);
         let _ = child.wait();
     }

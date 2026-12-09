@@ -445,7 +445,6 @@ fn walk_size_inner(p: &Path, count: &mut u64, bytes: &mut u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
     use tempfile::tempdir;
 
     fn fresh_root() -> tempfile::TempDir {
