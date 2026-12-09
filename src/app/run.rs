@@ -575,7 +575,7 @@ impl App {
             }
         }
         if ends_jars {
-            self.send_each_jar_its_queue();
+            self.send_each_jar_its_queue(&mut std::io::stderr());
         }
         // Released jars no quit let go: a loop that ended another way.
         self.let_released_jars_go();
@@ -593,22 +593,14 @@ impl App {
         Some(Ok(()))
     }
 
-    /// Once `spyc/release` has answered: send each jar its queue and let it
-    /// go, the session saved before the answer; nothing once done.
-    fn let_released_jars_go(&mut self) {
-        if let Some(saved) = self.runtime.release_on_quit.take() {
-            self.release_jars(saved, crate::handover_fault::Point::ReleaseReleased);
-        }
-    }
-
     /// Send each jar what spyc queued for it, then end its connection: at a
     /// quit and a handover, before the process goes and its outboxes with
     /// it. One wait of a write's stall
     /// ([`WRITE_STALL`](crate::pane::jar::WRITE_STALL)) bounds them all,
-    /// every writer working meanwhile. What a jar never took is said on
-    /// standard error, by kind, and returned as said.
-    pub(super) fn send_each_jar_its_queue(&self) -> Vec<String> {
-        let mut said = Vec::new();
+    /// every writer working meanwhile: each close is handed the same
+    /// deadline. What a jar never took is said on `say`, standard error
+    /// outside a test, by kind.
+    pub(super) fn send_each_jar_its_queue(&self, say: &mut dyn std::io::Write) {
         let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
         let tabs = self.runtime.every_tab_set().flat_map(|(_, tabs)| {
             tabs.tabs()
@@ -620,16 +612,12 @@ impl App {
         let capture =
             (self.runtime.pending_capture.iter()).map(|c| ("the capture".to_string(), &c.host));
         for (what, host) in tabs.chain(tasks).chain(capture) {
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            if let Some(unsent) = host.close_jar_and_wait(left)
+            if let Some(unsent) = host.close_jar_and_wait(until)
                 && !unsent.is_empty()
             {
-                let line = format!("spyc: {what}'s jar never took {unsent}");
-                eprintln!("{line}");
-                said.push(line);
+                let _ = writeln!(say, "spyc: {what}'s jar never took {unsent}");
             }
         }
-        said
     }
 
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {

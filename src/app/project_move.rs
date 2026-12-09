@@ -864,6 +864,14 @@ impl App {
         }
     }
 
+    /// Once `spyc/release` has answered: send each jar its queue and let it
+    /// go, the session saved before the answer; nothing once done.
+    pub(super) fn let_released_jars_go(&mut self) {
+        if let Some(saved) = self.runtime.release_on_quit.take() {
+            self.release_jars(saved, Point::ReleaseReleased);
+        }
+    }
+
     /// What would end, or not come along, if this spyc let its session go.
     fn what_cant_be_released(&mut self) -> Option<String> {
         if let Some(what) = self.unjarred() {

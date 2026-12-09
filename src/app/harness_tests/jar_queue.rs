@@ -298,12 +298,45 @@ fn the_send_pass_says_what_a_gone_jar_never_took() {
         let mut jar = capture_in_fake_jar(&mut app);
         let (_signals, _reading) = queue_behind_a_held_jar(&app, &mut jar);
         jar.vanish();
-        let said = app.send_each_jar_its_queue();
+        let mut said = Vec::new();
+        app.send_each_jar_its_queue(&mut said);
+        let said = String::from_utf8(said).expect("what is said is text");
         assert!(
-            said.iter()
+            said.lines()
                 .any(|l| l.starts_with("spyc: the capture's jar never took")
                     && l.contains("not sent")),
             "nothing said of what the jar never took: {said:?}"
+        );
+    });
+}
+
+/// One deadline bounds the send pass, not one per jar: each jar's close is
+/// handed the same instant.
+#[test]
+fn the_send_pass_waits_on_every_jar_under_one_deadline() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = tmp.path().join("w");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::test_app(dir);
+        let _task_jar = capture_in_fake_jar(&mut app);
+        app.background_capture();
+        let _capture_jar = capture_in_fake_jar(&mut app);
+        let task = (app.runtime.background_tasks.tasks.first())
+            .and_then(|t| t.host.jar_signals())
+            .expect("premise: a task runs in a jar");
+        let capture = (app.runtime.pending_capture.as_ref())
+            .and_then(|c| c.host.jar_signals())
+            .expect("premise: the capture runs in a jar");
+        app.send_each_jar_its_queue(&mut std::io::sink());
+        let (task, capture) = (task.closed_until(), capture.closed_until());
+        assert!(
+            task.is_some() && capture.is_some(),
+            "premise: each jar's connection was closed: {task:?}, {capture:?}"
+        );
+        assert_eq!(
+            task, capture,
+            "each jar was handed a deadline of its own, so the pass can wait a stall per jar"
         );
     });
 }

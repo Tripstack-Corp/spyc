@@ -495,7 +495,7 @@ impl App {
             // after it, which must end a debug build here.
             let _ = crate::state::sessions::save_session_durably(&self.build_manifest());
         }
-        self.send_each_jar_its_queue();
+        self.send_each_jar_its_queue(&mut std::io::stderr());
         for (_, tabs) in self.runtime.every_tab_set() {
             for entry in tabs.tabs() {
                 entry.pane.host.sever_jar();

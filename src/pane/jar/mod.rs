@@ -607,9 +607,29 @@ impl Signals {
     }
 
     /// End the connection once what spyc queued for the jar is written, or
-    /// at `bound`, a jar that stopped reading; what wasn't, by kind.
-    pub fn close_and_wait(&self, bound: Duration) -> spyc_jar::client::Unsent {
-        self.0.out.close_and_wait(bound)
+    /// at `until`, a jar that stopped reading; what wasn't, by kind.
+    pub fn close_and_wait(&self, until: Instant) -> spyc_jar::client::Unsent {
+        #[cfg(test)]
+        {
+            *self
+                .0
+                .closed_until
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(until);
+        }
+        self.0
+            .out
+            .close_and_wait(until.saturating_duration_since(Instant::now()))
+    }
+
+    /// The deadline [`Self::close_and_wait`] was last handed.
+    #[cfg(test)]
+    pub fn closed_until(&self) -> Option<Instant> {
+        *self
+            .0
+            .closed_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// End the connection now, as a crash would, signalling nothing: what is
@@ -996,6 +1016,8 @@ fn connect(
         notice: Mutex::new(None),
         silent: std::sync::atomic::AtomicBool::new(false),
         silence_changed: std::sync::atomic::AtomicBool::new(false),
+        #[cfg(test)]
+        closed_until: Mutex::new(None),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {
