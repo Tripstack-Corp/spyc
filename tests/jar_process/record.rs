@@ -250,6 +250,48 @@ fn a_jar_that_didnt_start_beside_a_live_one_leaves_no_failure_in_its_record() {
     );
 }
 
+/// #1792: a jar started where another jar answers at the socket and holds no
+/// lock there, as a jar from before the lock does, doesn't start, and writes
+/// nothing into the record beside that socket, which is the answering jar's.
+/// It says why on its standard error and exits with code 1, as it always has.
+#[test]
+fn a_jar_that_didnt_start_beside_an_answering_one_writes_nothing_in_its_record() {
+    use std::os::unix::net::UnixListener;
+    let dir = socket_dir();
+    let socket = dir.path().join("j.sock");
+    // A jar from before the lock: it answers at the socket and holds no lock.
+    let _answering = UnixListener::bind(&socket).expect("listen at the socket");
+    let record = spyc_jar::record::path(&socket);
+    let before = std::fs::read_to_string(&record).unwrap_or_default();
+    let mut jar = Jar::spawn_placed(
+        Placed {
+            socket: Some(socket.clone()),
+            cwd: None,
+        },
+        (None, &[]),
+        None,
+        &[],
+        &["/bin/cat"],
+        None,
+    );
+    assert!(
+        jar.ended(),
+        "premise: a jar where another jar answers doesn't start"
+    );
+    let status = jar.process.wait().expect("the jar's status");
+    assert_eq!(status.code(), Some(1), "the jar's exit: {status:?}");
+    assert_eq!(
+        std::fs::read_to_string(jar.stderr.path()).expect("the jar's stderr"),
+        format!(
+            "Error: a jar is already listening on {}\n",
+            socket.display()
+        ),
+        "the jar's standard error"
+    );
+    let after = std::fs::read_to_string(&record).unwrap_or_default();
+    assert_eq!(after, before, "it wrote into the answering jar's record");
+}
+
 /// #1792: a jar whose starter left `SIGCHLD` ignored still collects its
 /// program's exit, and its record says the code the program exited with.
 #[test]
