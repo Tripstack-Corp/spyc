@@ -642,3 +642,135 @@ fn below_the_floor_a_key_mapped_to_detach_passes_through_a_prompt() {
         );
     });
 }
+
+/// Whether each form of detach, typed below the floor with `open` up,
+/// detaches: `^d`, `Space d` and a key mapped to detach. Nothing draws
+/// what is open there, so it takes none of them (#1874). `is_open` is the
+/// premise that it is still open once the terminal is squeezed.
+fn detach_below_the_floor_over(
+    what: &str,
+    open: fn(&mut App, &Path),
+    is_open: fn(&App) -> bool,
+) -> Vec<String> {
+    let forms: [(&str, Vec<KeyEvent>); 3] = [
+        ("^d", vec![ctrl('d')]),
+        ("Space d", vec![key(' '), key('d')]),
+        ("F8, mapped to detach", vec![press_key(KeyCode::F(8))]),
+    ];
+    let mut kept = Vec::new();
+    for (name, keys) in &forms {
+        listing(|app, work| {
+            app.state.session_name = Some("session".to_string());
+            bind(
+                app,
+                "<F8>",
+                crate::keymap::BoundAction::Plain(Action::Detach),
+            );
+            open(app, work);
+            drawn(app);
+            app.handle_resize(9, 2);
+            drawn(app);
+            assert!(
+                is_open(app),
+                "premise: {what} is still open below the floor"
+            );
+            for k in keys {
+                input_key(app, *k);
+            }
+            if !app.runtime.handover_asked {
+                kept.push(format!("{name} over {what}"));
+            }
+        });
+    }
+    kept
+}
+
+/// Below the floor detach answers with a pager open, the modal one `?`
+/// opens and one mounted in place of the list as `D` mounts it (#1874).
+#[test]
+fn below_the_floor_detach_answers_over_a_pager() {
+    let mut kept = detach_below_the_floor_over(
+        "help",
+        |app, _| {
+            app.apply(&Action::Help).expect("? opens help");
+        },
+        |app| app.view.project().pager.is_some(),
+    );
+    kept.extend(detach_below_the_floor_over(
+        "a pager in place of the list",
+        |app, _| {
+            let mut page =
+                PagerView::new_plain("page", (0..40).map(|i| format!("line {i}")).collect());
+            page.mount = crate::ui::pager::Mount::TopPane;
+            app.set_pager(page);
+        },
+        |app| app.view.project().pager.is_some(),
+    ));
+    assert!(kept.is_empty(), "did not detach: {kept:?}");
+}
+
+/// Below the floor detach answers with an object's menu open (#1874).
+#[test]
+fn below_the_floor_detach_answers_over_a_menu() {
+    let kept = detach_below_the_floor_over(
+        "the object menu",
+        |app, _| {
+            app.state.learned.menu_seen = true;
+            app.apply(&Action::ContextMenu)
+                .expect("the object menu opens");
+        },
+        App::menu_is_open,
+    );
+    assert!(kept.is_empty(), "did not detach: {kept:?}");
+}
+
+/// Below the floor detach answers with an overlay open: the harpoon menu and
+/// the image gallery, each of which takes every key above the floor (#1874).
+#[test]
+fn below_the_floor_detach_answers_over_an_overlay() {
+    let mut kept = detach_below_the_floor_over(
+        "the harpoon menu",
+        |app, work| {
+            let mut harpoon = crate::state::Harpoon::load(work);
+            let _ = harpoon.append(work.join("alpha.txt"));
+            app.state.cur_mut().harpoon = Some(harpoon);
+            app.harpoon_open_menu();
+        },
+        |app| app.view.harpoon_menu.is_some(),
+    );
+    kept.extend(detach_below_the_floor_over(
+        "the image gallery",
+        |app, _| {
+            app.view.image_gallery = Some(crate::app::ImageGallery {
+                tab_id: String::new(),
+                request_id: 0,
+                received: Vec::new(),
+                transcript_path: None,
+                cursor: 0,
+                loading: true,
+            });
+        },
+        |app| app.view.image_gallery.is_some(),
+    ));
+    assert!(kept.is_empty(), "did not detach: {kept:?}");
+}
+
+/// A chord begun below the floor over an open menu ends when the terminal
+/// grows back, and the menu stays open: the next key is the menu's, not the
+/// chord's end.
+#[test]
+fn growing_back_ends_a_chord_begun_over_a_menu() {
+    listing(|app, work| {
+        arrange(app, work, Showing::ObjectMenu);
+        app.handle_resize(9, 2);
+        drawn(app);
+        input_key(app, key(' '));
+        app.handle_resize(100, 24);
+        drawn(app);
+        assert!(
+            !app.state.resolver.is_pending(),
+            "Space typed below the floor is still pending above it"
+        );
+        assert!(app.menu_is_open(), "growing back closed the menu");
+    });
+}
