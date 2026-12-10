@@ -1428,6 +1428,68 @@ fn a_client_whose_jar_closed_before_its_start_up_after_known_frames_ends_on_the_
     );
 }
 
+/// How long the attach client waits for what its jar sends before it takes
+/// the silence as its answer: `attach.rs`'s `ATTACH_PING`.
+const ATTACH_PING: Duration = Duration::from_secs(2);
+
+/// #1935, on a jar that stays open: a client whose set-up fails while its
+/// jar is still connected and sends nothing after its `welcome` reads for
+/// `ATTACH_PING`, meets nothing, and ends on the set-up's own error. The
+/// failure is its outbox's thread refused (a debug build's
+/// `SPYC_JAR_THREAD_FAULT`), with `SPYC_JAR_TIMEOUT_FAULT` on as in the tests
+/// above: this jar never closes before the verdict, so the client's
+/// timeouts are never refused. The client is held at `attach-welcomed` until
+/// the jar has sent its `welcome`, then has `ATTACH_PING` and a margin to
+/// end. The jar stays open and silent until then, so the time is a verdict:
+/// a client still reading at the bound meets the jar's close there, and ends
+/// on the connection's end instead.
+#[test]
+fn a_client_whose_set_up_fails_on_an_open_silent_jar_ends_on_its_error_after_a_ping() {
+    const MARGIN: Duration = Duration::from_secs(4);
+    const LOOK: Duration = Duration::from_millis(20);
+    let pauses = Pauses::new(&["attach-welcomed"]);
+    let jar = LaterJar::start(Some(vec![("pid".into(), "4242".into())]));
+    let client = jar.attach_env(&[
+        ("SPYC_JAR_PAUSE", "attach-welcomed"),
+        ("SPYC_JAR_PAUSE_DIR", pauses.dir.path().to_str().unwrap()),
+        ("SPYC_JAR_TIMEOUT_FAULT", "peer-closed"),
+        ("SPYC_JAR_THREAD_FAULT", "jar-outbox"),
+    ]);
+    let mut conn = jar.next_owner_of(&client);
+    conn.write_all(&spyc_jar::proto::encode(&later_welcome()))
+        .unwrap();
+    let shown = || String::from_utf8_lossy(&client.0.lock().unwrap()).into_owned();
+    let welcomed = pauses.reached_unless_ended("attach-welcomed", &client);
+    assert!(
+        welcomed.is_some(),
+        "the client ended before its set-up: {}",
+        shown()
+    );
+    drop(welcomed);
+    let looks = (ATTACH_PING + MARGIN).as_millis() / LOOK.as_millis();
+    for _ in 0..looks {
+        if shown().contains("CLIENT-ENDED:") {
+            break;
+        }
+        std::thread::sleep(LOOK);
+    }
+    closed_while_none_forks(conn);
+    let shown = ended(client);
+    assert!(
+        !shown.contains("the connection to the jar ended"),
+        "the client was still reading its open, silent jar {:?} after its set-up failed: {shown}",
+        ATTACH_PING + MARGIN
+    );
+    assert!(
+        shown.contains("the jar-outbox thread refused"),
+        "the client didn't end on its set-up's error: {shown}"
+    );
+    assert!(
+        !shown.contains("CLIENT-ENDED:0"),
+        "the client ended well, where its set-up failed: {shown}"
+    );
+}
+
 /// #1796, the client rule, on macOS: a jar that sends a critical kind the
 /// attach client doesn't know after the client has read its `welcome`, and
 /// closes. The kind waits unread in the client's socket while the outbox's
