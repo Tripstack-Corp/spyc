@@ -14,7 +14,7 @@ mod checks {
     use std::time::Duration;
 
     use super::super::place::Place;
-    use super::super::session::{NameTaken, StartNotes, socket_in, start_noting};
+    use super::super::session::{NameTaken, StartNotes, clear_for, socket_in, start_noting};
     use super::super::test_dir::{TestDir, built_jar};
     use crate::fork_lock::Fork as _;
     use spyc_jar::lock::Holder;
@@ -777,6 +777,127 @@ mod checks {
                 .is_ok_and(|m| m.file_type().is_symlink())
                 && elsewhere.symlink_metadata().is_ok(),
             "the link, or the socket it leads to, was removed"
+        );
+    }
+
+    /// The owner's ruling of 2026-12-10 (later): spyc's own check before a
+    /// start ([`clear_for`]) removes nothing at the name, whatever its lock
+    /// says; only the jar holding the name's lock removes a socket there.
+    /// Here the name's lock file is there and nothing holds it: `NAME`'s
+    /// socket path in a sessions directory made in `dir`.
+    fn at_a_free_lock(dir: &Path) -> PathBuf {
+        let place = place(dir, dir, PathBuf::new(), Duration::from_secs(60));
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+        socket
+    }
+
+    /// A link at the name, its lock free: spyc's check leaves the link, and
+    /// the socket it leads to.
+    #[test]
+    fn spycs_check_leaves_a_link_at_the_name_and_what_it_leads_to() {
+        use std::os::unix::fs::FileTypeExt;
+        let dir = TestDir::new("cl");
+        let socket = at_a_free_lock(dir.path());
+        let elsewhere = dir.path().join("elsewhere.sock");
+        dead_socket(&elsewhere);
+        std::os::unix::fs::symlink(&elsewhere, &socket).unwrap();
+        assert_eq!(
+            spyc_jar::lock::holder(&socket),
+            Holder::Free,
+            "premise: the name's lock is free"
+        );
+        let said = clear_for(&socket, NAME);
+        assert!(
+            socket
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink()),
+            "spyc's check removed the link at the name ({said:?})"
+        );
+        assert!(
+            elsewhere
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_socket()),
+            "spyc's check removed the socket the link at the name leads to ({said:?})"
+        );
+    }
+
+    /// A file at the name that isn't a socket, its lock free: spyc's check
+    /// leaves it as it was.
+    #[test]
+    fn spycs_check_leaves_a_file_at_the_name_that_isnt_a_socket() {
+        let dir = TestDir::new("cf");
+        let socket = at_a_free_lock(dir.path());
+        std::fs::write(&socket, b"no jar's").unwrap();
+        assert_eq!(
+            spyc_jar::lock::holder(&socket),
+            Holder::Free,
+            "premise: the name's lock is free"
+        );
+        let said = clear_for(&socket, NAME);
+        assert_eq!(
+            std::fs::read(&socket).ok().as_deref(),
+            Some(&b"no jar's"[..]),
+            "spyc's check removed a file at the name that isn't a socket ({said:?})"
+        );
+    }
+
+    /// A dead socket at the name, its lock free, in a directory that fails
+    /// the ownership check (open to others): spyc's check leaves it.
+    #[test]
+    fn spycs_check_leaves_a_socket_in_a_directory_that_fails_the_ownership_check() {
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+        let dir = TestDir::new("cu");
+        let socket = at_a_free_lock(dir.path());
+        dead_socket(&socket);
+        let sessions = socket.parent().unwrap();
+        std::fs::set_permissions(sessions, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            super::super::place::trusted_dir(sessions).is_err(),
+            "premise: the sessions directory fails the ownership check"
+        );
+        assert_eq!(
+            spyc_jar::lock::holder(&socket),
+            Holder::Free,
+            "premise: the name's lock is free"
+        );
+        let said = clear_for(&socket, NAME);
+        assert!(
+            socket
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_socket()),
+            "spyc's check removed a socket in a directory that fails the ownership check ({said:?})"
+        );
+    }
+
+    /// A start's jar takes the name's lock and binds; another spyc's check
+    /// for the name then leaves its socket, which still answers.
+    #[test]
+    fn spycs_check_leaves_a_started_jars_socket_answering() {
+        use std::os::unix::fs::MetadataExt;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("cj");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        let bound = socket.symlink_metadata().map(|m| m.ino()).ok();
+        let said = clear_for(&socket, NAME);
+        let after = socket.symlink_metadata().map(|m| m.ino()).ok();
+        let answers = spyc_jar::client::answers_now(&socket);
+        end_jar_at(&socket, None);
+        assert!(ended.is_ok(), "premise: the start started: {ended:?}");
+        assert!(
+            bound.is_some() && after == bound,
+            "another spyc's check removed a started jar's socket ({said:?})"
+        );
+        assert!(
+            answers,
+            "a started jar's socket doesn't answer after another spyc's check ({said:?})"
         );
     }
 }

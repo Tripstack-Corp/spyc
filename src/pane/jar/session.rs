@@ -588,7 +588,7 @@ pub(super) fn start_in(
 /// 2026-12-10). One that answers is a jar's from before the lock: taken. Any
 /// other answer, or a lock whose holder can't be read, can't be told:
 /// neither another session's nor free.
-fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
+pub(super) fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
     use super::place::Reach;
     use spyc_jar::lock::Holder;
     let there = socket.symlink_metadata().is_ok();
