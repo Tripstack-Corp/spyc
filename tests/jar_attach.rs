@@ -528,17 +528,47 @@ impl Pauses {
     /// Wait until a process is at `name`; it stays there until the returned
     /// end is dropped.
     fn reached(&self, name: &str) -> std::fs::File {
+        self.reached_unless(name, None)
+            .expect("a wait no client ends returns only at the pause")
+    }
+
+    /// [`Self::reached`], unless the attach client `client` ends first:
+    /// `None` then, and the test goes on to what the client showed.
+    fn reached_unless_ended(&self, name: &str, client: &Panicking) -> Option<std::fs::File> {
+        self.reached_unless(name, Some(client))
+    }
+
+    fn reached_unless(&self, name: &str, client: Option<&Panicking>) -> Option<std::fs::File> {
         let fifo = self.dir.path().join(name);
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
-        });
+        {
+            let fifo = fifo.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+            });
+        }
+        let shown = || client.map(|c| String::from_utf8_lossy(&c.0.lock().unwrap()).into_owned());
         let mut patience =
             patience::Patience::new(format!("a process to reach its pause at {name}"));
         loop {
             match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(opened) => return opened.unwrap(),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => patience.tick(String::new),
+                Ok(opened) => return Some(opened.unwrap()),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let now = shown();
+                    if now.as_deref().is_some_and(|s| s.contains("CLIENT-ENDED:")) {
+                        // The opener waits for a reader, which this is.
+                        let _reader = std::fs::OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(&fifo)
+                            .unwrap();
+                        drop(rx.recv());
+                        return None;
+                    }
+                    patience.tick(|| {
+                        now.map_or_else(String::new, |s| format!("the client showed {s:?}"))
+                    });
+                }
                 Err(e) => panic!("the pause's opener ended: {e}"),
             }
         }
@@ -1233,7 +1263,8 @@ fn a_client_asking_why_names_the_unknown_critical_kind_it_met() {
 /// names the kind, attaching no more and asking no lookup. The client is held
 /// at `attach-starting`, its terminal sent and its replay not, until its
 /// outbox's writer has met the close and ended (`outbox-ended`), so its next
-/// send fails every time: unheld, that comes 1 run in 20 under load.
+/// send fails every time: unheld, that comes 1 run in 20 under load. A
+/// client that ends before it reaches a pause is judged on what it showed.
 #[test]
 fn a_client_whose_jar_sends_an_unknown_critical_kind_and_closes_at_once_names_it() {
     let pauses = Pauses::new(&["attach-starting", "outbox-ended"]);
@@ -1248,8 +1279,8 @@ fn a_client_whose_jar_sends_an_unknown_critical_kind_and_closes_at_once_names_it
     sent.extend(later_critical_frame());
     conn.write_all(&sent).unwrap();
     drop(conn);
-    let starting = pauses.reached("attach-starting");
-    drop(pauses.reached("outbox-ended"));
+    let starting = pauses.reached_unless_ended("attach-starting", &client);
+    drop(pauses.reached_unless_ended("outbox-ended", &client));
     drop(starting);
     let shown = ended(client);
     assert!(
