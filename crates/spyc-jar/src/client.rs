@@ -780,10 +780,12 @@ mod tests {
     fn a_critical_kind_the_client_does_not_know_closes_its_connection_and_is_named() {
         use std::io::{Read as _, Write as _};
         let (mut client, mut jar) = pair();
+        // Set while the client is open: macOS refuses a timeout on a socket
+        // whose peer has closed.
+        jar.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         jar.write_all(&[0, 0, 0, 2, 250, proto::CRITICAL]).unwrap();
         let e = client.recv(Duration::from_secs(5)).unwrap_err();
         assert!(format!("{e:#}").contains("kind 250"), "{e:#}");
-        jar.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut buf = [0u8; 64];
         assert!(
             matches!(jar.read(&mut buf), Ok(0)),
@@ -853,6 +855,9 @@ mod tests {
             Some(Msg::Describe),
             "premise: the describe"
         );
+        // Set while the lookup is open: macOS refuses a timeout on a socket
+        // whose peer has closed.
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         conn.write_all(&frame(251, proto::CRITICAL, b"a later order"))
             .unwrap();
         let _ = proto::write_msg(
@@ -871,7 +876,6 @@ mod tests {
             e.contains("kind 251"),
             "the lookup didn't name the kind: {e}"
         );
-        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut buf = [0u8; 64];
         // A client that closes with the answer unread reads, on Linux, as a
         // reset: the end of its connection too.
