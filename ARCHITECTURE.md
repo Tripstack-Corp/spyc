@@ -1460,15 +1460,18 @@ meanwhile goes to the log it had, and the tried name's log goes. Read back
 from a shared log, the session's own lines came twice, and its try's lines
 stayed in a log no session went by. Who holds a name's lock is asked as a
 reader would ask (`F_RDLCK`), so a process only reading it (`lock::state`,
-as every spyc's launch reads every session's) is never taken for a jar. A
-socket at the name with no lock file beside it (a crash's, whose lock file a
-cleaner of `$TMPDIR` took, or a jar's from before the lock) that refuses a
-connection (`ECONNREFUSED`) is a dead jar's: the start goes on and removes
-nothing, and its jar removes the socket once it holds the name's lock, only
-a socket, never through a link, in its own private directory, and without
+as every spyc's launch reads every session's) is never taken for a jar.
+spyc's own check before a start removes nothing at the name, whether the
+name's lock is free or its lock file is missing (a crash's, whose lock file a
+cleaner of `$TMPDIR` took, or a jar's from before the lock). A socket there
+that refuses a connection (`ECONNREFUSED`) is a dead jar's: the start goes
+on, and its jar removes the socket once it holds the name's lock, only a
+socket, never through a link, in its own private directory, and without
 opening the lock file again, since closing any descriptor of it lets go of
-an `fcntl` lock. Any other answer can't be told, and the refusal names the
-socket. macOS refuses a full backlog too, so there a jar from before the
+an `fcntl` lock. Only the lock's holder removes, so another spyc's check
+never removes a socket a jar has bound, nor anything a link at the name
+leads to. Any other answer (a link, a file that isn't a socket, a directory
+open to others) can't be told, and the refusal names the path. macOS refuses a full backlog too, so there a jar from before the
 lock that isn't accepting reads as dead; every jar since R32b has its lock
 file, kept fresh while it lives. The spyc a `^d` starts restores the save that `^d` made, by its id
 (`--handed-over-session`), not the newest under the name, which the other

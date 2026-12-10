@@ -8,12 +8,6 @@
 pub(super) const KEPT: &[(&str, &str, &str)] = &[
     (
         "src/pane/jar/session.rs",
-        "clear_for(&socket, name)?;",
-        "a stale socket, its jar's lock free: the jar that bound it has ended, and it \
-         says where nothing runs",
-    ),
-    (
-        "src/pane/jar/session.rs",
         "let _starting = starting(&sessions, place.hold.saturating_mul(2), &mut notes)?;",
         "the start lock's empty file, which no later spyc reads to find or take a \
          session",
@@ -1058,12 +1052,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "forget_name",
         "removes the name an ended session went by: in `session::start` before a new jar binds \
          its address (in KEPT), and in the sweep, never inside a step of a handover",
-    ),
-    (
-        "src/pane/jar/session.rs",
-        "clear_for",
-        "removes a stale socket, its jar's lock free, in `session::start` before a new jar \
-         binds its address (in KEPT): the jar that bound it has ended",
     ),
     (
         "src/pane/jar/place.rs",

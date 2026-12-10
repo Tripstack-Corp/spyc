@@ -580,42 +580,43 @@ pub(super) fn start_in(
     waited.map(|()| socket)
 }
 
-/// Make the name at `socket` ready for this start's jar, or say whose it is
-/// (#1742): a live process holding its jar's lock has it; with the lock
-/// free, a socket there is stale and removed. A socket with no lock beside
-/// it that refuses a connection is a dead jar's, left for this start's jar
-/// to remove once it holds the name's lock (the owner's ruling of
-/// 2026-12-10). One that answers is a jar's from before the lock: taken. Any
-/// other answer, or a lock whose holder can't be read, can't be told:
-/// neither another session's nor free.
+/// Whether the name at `socket` is free for this start's jar, or whose it
+/// is (#1742). spyc removes nothing here, whatever the name's lock says (the
+/// owner's rulings of 2026-12-10): only the jar holding the name's lock
+/// removes a dead socket at it, and only a socket of its own directory,
+/// never through a link. A live process holding the name's lock has it.
+/// Otherwise a file at the name is asked: a trusted socket that refuses a
+/// connection (`ECONNREFUSED`) is a dead jar's, left for this start's jar,
+/// and one that answers is a jar's from before the lock: taken. Any other
+/// answer (a link, a file that isn't a socket, a directory that fails the
+/// ownership check), or a lock whose holder can't be read, can't be told:
+/// neither another session's nor free, and the refusal names the path.
 pub(super) fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
     use super::place::Reach;
     use spyc_jar::lock::Holder;
-    let there = socket.symlink_metadata().is_ok();
-    match spyc_jar::lock::holder(socket) {
+    let lock = match spyc_jar::lock::holder(socket) {
         Holder::Held(pid) if crate::proc_group::start_of(pid) != crate::proc_group::Start::Gone => {
             return Err(NameTaken(name.to_string()).into());
         }
         Holder::Unreadable => return Err(CantTell::error(name, "its jar's lock can't be read")),
-        Holder::Missing if there => {
-            return match super::place::reach(socket) {
-                Reach::Answers => Err(NameTaken(name.to_string()).into()),
-                Reach::Refused => Ok(()),
-                Reach::Unknown(why) => Err(CantTell::error(
-                    name,
-                    &format!(
-                        "{} is there with no lock beside it, and a connection to it says nothing ({why})",
-                        socket.display()
-                    ),
-                )),
-            };
-        }
-        Holder::Held(_) | Holder::Free | Holder::Missing => {}
+        Holder::Missing => "no lock beside it",
+        Holder::Held(_) => "its lock's holder gone",
+        Holder::Free => "its lock free",
+    };
+    if socket.symlink_metadata().is_err() {
+        return Ok(());
     }
-    if there {
-        std::fs::remove_file(socket).with_context(|| format!("remove {}", socket.display()))?;
+    match super::place::reach(socket) {
+        Reach::Answers => Err(NameTaken(name.to_string()).into()),
+        Reach::Refused => Ok(()),
+        Reach::Unknown(why) => Err(CantTell::error(
+            name,
+            &format!(
+                "{} is there with {lock}, and a connection to it says nothing ({why})",
+                socket.display()
+            ),
+        )),
     }
-    Ok(())
 }
 
 /// The jar a start spawned: its pid and its start, which tell it from a
