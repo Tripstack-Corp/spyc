@@ -11,7 +11,11 @@ The steps from today's `main` to the `v3.0.0` tag. The owner's rule: no `v3.0.0-
 1. It touches the permanent surface of any process of ours that keeps running across a spyc upgrade and can't be replaced while the user's program runs. That's the jar (anything under "What freezes for good" in [`docs/JAR_PROTOCOL.md`](../JAR_PROTOCOL.md), and what a version-1 jar's own image does: its upgrade, how it starts its program, its lock, its store, its describe keys, its limits), the MCP proxy in a jarred agent, the attach client, and any other such process. For the MCP proxy and the attach client, the permanent surface is what each speaks and to whom, as the inventory below lists it.
 2. It gets more expensive after the tag for another reason: a saved format, the first crates.io publish.
 3. It can lose or duplicate a user's work.
-4. A test fails under load. It blocks rc.1 until it passes the loaded series. Its cause is shown first, wherever it lies, and a cause in the test itself is fixed, never excluded. A loaded window in which it doesn't fail closes nothing: the issue stays open, and a fresh agent reads the original failure's log to find the cause in the code or to name the merged PR that removed it.
+4. A test fails, and its cause isn't shown:
+   - in a test of the jar, the handover, the MCP proxy or the attach client, it blocks rc.1 until its cause is shown and it passes the loaded series;
+   - in any other test, it goes to milestone 3.0.0 final, with its cause still owed before the tag.
+
+   A failure whose cause is shown and lies in the test alone goes to 3.0.1. A failure that stops trains blocks rc.1 whatever its test. A cause in the test itself is fixed, never excluded. A loaded window in which it doesn't fail closes nothing: the issue stays open, and a fresh agent reads the original failure's log to find the cause in the code or to name the merged PR that removed it.
 
 Otherwise it goes to milestone 3.0.1 and doesn't block rc.1. 3.1 is for features and the removal of running without jars only. No known gap is accepted under clause 1 without the owner's explicit ruling.
 
@@ -20,7 +24,7 @@ Otherwise it goes to milestone 3.0.1 and doesn't block rc.1. 3.1 is for features
 ## Before rc.1
 
 - [ ] **Every 3.0.x fix merged.** Each slice's stack is cleared by its refuter and merged one PR per red-and-fix pair. The milestone shows no open issue that isn't on the "Known gaps" list below.
-- [ ] **No flaky test left.** A test that fails only under load is an rc.1 blocker, fixed at its cause. A clock may bound a wait; it may not conclude a fact.
+- [ ] **No flaky test left that clause 4 holds for rc.1.** An unexplained failure in a test of the jar, the handover, the MCP proxy or the attach client, or one that stops trains, is fixed at its cause. A clock may bound a wait; it may not conclude a fact.
 - [ ] **20 loaded runs in a row on macOS.** A run excused as macOS's exec security (the `EXEC-STALL-EVIDENCE:` line, with its proof kept) neither counts nor resets the streak.
 - [ ] **20 loaded runs in a row on Linux.**
 - [ ] **The remediation ledger** ([`review-3.0/REMEDIATION.md`](review-3.0/REMEDIATION.md)) names each 3.0.x fix's PR and its issue.
