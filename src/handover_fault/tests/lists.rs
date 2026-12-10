@@ -415,6 +415,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "a program's input writer: carries its keys",
     ),
     (
+        "src/pane/pty_host/reap.rs",
+        "reap_beside",
+        false,
+        "waits for a killed program of spyc's own, to reap it: it writes nothing",
+    ),
+    (
         "src/pane/tabs.rs",
         "refresh_live_cwd",
         false,
@@ -547,6 +553,13 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "with_replies",
         "replies",
         "the jar's reply end: takes the answers to the program's queries",
+    ),
+    (
+        "src/pane/pty_host/reap.rs",
+        "reap_beside",
+        "program",
+        "a dropped host's program of spyc's own (a `Child`): the thread only \
+         calls its `wait`, which reaps it",
     ),
     (
         "src/state/event_log.rs",
