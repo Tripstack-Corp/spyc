@@ -98,6 +98,14 @@ pub(crate) fn take(socket: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether this process holds a jar's lock, taken by [`take`] or made
+/// again: only then is the record beside its socket this process's to write.
+pub(crate) fn taken() -> bool {
+    HELD.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some()
+}
+
 /// Make and take the lock again when its file has gone, as a cleaner of
 /// `$TMPDIR` may delete it; the copy that was deleted is let go. Says
 /// whether a file is at the lock's path once it has tried.
