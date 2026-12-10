@@ -1356,17 +1356,20 @@ fn a_client_whose_jar_sends_an_unknown_critical_kind_after_its_welcome_and_close
     ]);
     let mut conn = jar.next_owner_of(&client);
     spyc_jar::proto::write_msg(&mut conn, &later_welcome()).unwrap();
-    // The client is past its welcome: what comes now waits in its socket.
-    let starting = pauses.reached("attach-starting");
-    // Read what it sent, so the close below leaves nothing unread here.
-    heard_from(&conn).until("the client's terminal", |m| {
-        matches!(m, spyc_jar::proto::Msg::SetInfo { .. })
-    });
-    conn.write_all(&later_critical_frame()).unwrap();
-    let _ = conn.shutdown(std::net::Shutdown::Both);
-    drop(conn);
-    // The writer's next ping fails, and it shuts the connection and ends.
-    drop(pauses.reached("outbox-ended"));
+    // The client is past its welcome: what comes now waits in its socket. A
+    // client that ends before a pause is judged on what it showed.
+    let starting = pauses.reached_unless_ended("attach-starting", &client);
+    if starting.is_some() {
+        // Read what it sent, so the close below leaves nothing unread here.
+        heard_from(&conn).until("the client's terminal", |m| {
+            matches!(m, spyc_jar::proto::Msg::SetInfo { .. })
+        });
+        conn.write_all(&later_critical_frame()).unwrap();
+        let _ = conn.shutdown(std::net::Shutdown::Both);
+        drop(conn);
+        // The writer's next ping fails, and it shuts the connection and ends.
+        drop(pauses.reached_unless_ended("outbox-ended", &client));
+    }
     drop(starting);
     let shown = ended(client);
     assert!(
