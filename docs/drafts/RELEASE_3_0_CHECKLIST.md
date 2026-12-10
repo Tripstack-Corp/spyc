@@ -15,7 +15,9 @@ The steps from today's `main` to the `v3.0.0` tag. The owner's rule: no `v3.0.0-
    - in a test of the jar, the handover, the MCP proxy or the attach client, it blocks rc.1 until its cause is shown and it passes the loaded series;
    - in any other test, it goes to milestone 3.0.0 final, with its cause still owed before the tag.
 
-   A failure whose cause is shown and lies in the test alone goes to 3.0.1. A failure that stops trains blocks rc.1 whatever its test. A cause in the test itself is fixed, never excluded. A loaded window in which it doesn't fail closes nothing: the issue stays open, and a fresh agent reads the original failure's log to find the cause in the code or to name the merged PR that removed it.
+   A failure whose cause is shown and lies in the test alone goes to 3.0.1.
+
+4a. **The rc.2 test, for the jar's own items** (owner, 2026-12-10): could rc.2's jar fix it in a running jar without its program ending? A jar behaviour issue blocks rc.1 only if it touches version 1's bytes, the handover, the upgrade path or the MCP proxy, or if its known effect is a lost or doubled program; otherwise it goes to 3.0.0 final. An unexplained load failure blocks rc.1 only if the failing test is of the upgrade, the handover or the proxy; otherwise it goes to 3.0.0 final, its cause still owed. A load failure whose signature matches a cause fixed since, and whose test then runs clean in a stress run on current `main`, is closed with that run. A failure that stops trains blocks rc.1 whatever its test. A cause in the test itself is fixed, never excluded. A loaded window in which it doesn't fail closes nothing: the issue stays open, and a fresh agent reads the original failure's log to find the cause in the code or to name the merged PR that removed it.
 
 Otherwise it goes to milestone 3.0.1 and doesn't block rc.1. 3.1 is for features and the removal of running without jars only. No known gap is accepted under clause 1 without the owner's explicit ruling.
 
