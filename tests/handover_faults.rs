@@ -132,6 +132,9 @@ struct World {
     pausing: Option<&'static str>,
     /// The spycs' pause point (`SPYC_PAUSE_AT`), with its FIFO.
     spyc_pausing: Option<std::ffi::OsString>,
+    /// How long a spyc that answered `spyc/release` waits for the word that
+    /// its answer was written (`SPYC_RELEASE_ANSWER_WAIT_MS`).
+    release_wait_ms: Option<&'static str>,
     _dir: tempfile::TempDir,
 }
 
@@ -156,6 +159,7 @@ impl World {
             root,
             pausing: None,
             spyc_pausing: None,
+            release_wait_ms: None,
             _dir: dir,
         }
     }
@@ -275,6 +279,7 @@ impl World {
             env.push(("SPYC_JAR_PAUSE_DIR", at("p")));
         }
         env.extend(self.spyc_pausing.clone().map(|p| ("SPYC_PAUSE_AT", p)));
+        env.extend((self.release_wait_ms).map(|ms| ("SPYC_RELEASE_ANSWER_WAIT_MS", ms.into())));
         env
     }
 
@@ -1158,6 +1163,10 @@ enum Handover {
     DetachTab,
     /// `:attach project`, the fault in the spyc that gives its session up.
     AttachProjectGiver,
+    /// `:attach project`, the giving spyc's answer never written within its
+    /// wait (its socket thread held at `release.answer`, the wait cut to a
+    /// second), so it keeps its session; the fault in it.
+    AttachProjectUnconfirmed,
     /// `:attach project`, the fault in the spyc that takes it.
     AttachProjectTaker,
     /// `:attach tab`, the fault in the spyc that takes it.
@@ -1251,7 +1260,14 @@ impl Drop for Turn {
 /// jar was lost, no program started twice, and the session comes back.
 fn run(case: &Case) {
     let _turn = Turn::take();
-    let world = World::new();
+    let world = if matches!(case.handover, Handover::AttachProjectUnconfirmed) {
+        // The FIFO is never opened: the answer stays unwritten.
+        let (mut world, _never) = World::pausing_spyc_at("release.answer");
+        world.release_wait_ms = Some("1000");
+        world
+    } else {
+        World::new()
+    };
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     // macOS scans a new executable on its first run: not inside the waits.
@@ -1262,9 +1278,10 @@ fn run(case: &Case) {
         Handover::Detach | Handover::DetachRefused => crash_detach(&world, case),
         Handover::Upgrade => crash_upgrade(&world, case),
         Handover::DetachProject | Handover::DetachTab => crash_move(&world, case),
-        Handover::AttachProjectGiver | Handover::AttachProjectTaker | Handover::AttachTabTaker => {
-            crash_attach(&world, case)
-        }
+        Handover::AttachProjectGiver
+        | Handover::AttachProjectUnconfirmed
+        | Handover::AttachProjectTaker
+        | Handover::AttachTabTaker => crash_attach(&world, case),
     };
     let when = case.fault().unwrap_or("the end of the handover");
     no_check_fired(&world, when);
@@ -1505,7 +1522,10 @@ fn crash_move(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
 /// The spycs that still run.
 fn crash_attach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let giver = matches!(case.handover, Handover::AttachProjectGiver);
+    let giver = matches!(
+        case.handover,
+        Handover::AttachProjectGiver | Handover::AttachProjectUnconfirmed
+    );
     let (mut b, _) = plain(
         world,
         spyc,
@@ -1685,26 +1705,21 @@ fn an_attach_takes_back_tabs_whose_jars_still_name_the_giver() {
     wait_owned(&world, &jars, a.pid());
 }
 
-/// #1943: a spyc giving its session up (`spyc/release`) lets no jar go
-/// before its answer has been sent to the spyc that asked. Here its socket
-/// thread holds the answer (`release.answer`), and it is killed as it lets
-/// its first jar go (`release.released:1`). Had it let that jar go with the
-/// answer unsent, it would die with it unsent: the taker, never answered,
-/// would take back none of the jars it gave up, and they would be left to
-/// no one.
-#[test]
-fn a_release_lets_no_jar_go_before_its_answer_is_sent() {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let _turn = Turn::take();
-    let (world, fifo) = World::pausing_spyc_at("release.answer");
-    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+/// A session `^d` detached from a plain spyc running [`TABS`] tabs, whose
+/// spyc in the session's jar has `fault` (`SPYC_HANDOVER_FAULT`), and a
+/// plain spyc running [`TABS`] tabs of its own to ask for it: the asking
+/// spyc, the giving spyc's pid, the session's name, the jars it would give
+/// up, and every jar that runs.
+fn giver_and_asker(
+    world: &World,
+    fault: Option<&str>,
+) -> (Spyc, i32, String, Vec<PathBuf>, Before) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let _ = std::process::Command::new(spyc)
         .arg("--version")
         .fork_output();
-    let fault = Some("release.released:1");
-    let (mut b, _) = plain(&world, spyc, ("hb", "beta"), Runs::Tabs, fault);
-    let theirs = running(&world, &[(b.pid(), TABS)]);
+    let (mut b, _) = plain(world, spyc, ("hb", "beta"), Runs::Tabs, fault);
+    let theirs = running(world, &[(b.pid(), TABS)]);
     b.type_keys(b"\x04");
     assert!(b.exit().success(), "the ^d failed: {}", b.tail());
     eventually(
@@ -1716,13 +1731,44 @@ fn a_release_lets_no_jar_go_before_its_answer_is_sent() {
     let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
     let giver = answered_pid(&socket, "program_pid");
     let gave: Vec<PathBuf> = theirs.jars.keys().cloned().collect();
-    wait_owned(&world, &gave, giver);
+    wait_owned(world, &gave, giver);
+    let (a, _) = plain(world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(world, &[(giver, TABS), (a.pid(), TABS)]);
+    (a, giver, name, gave, before)
+}
 
-    let (a, _) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
-    let before = running(&world, &[(giver, TABS), (a.pid(), TABS)]);
+/// What spyc `pid` has said on its standard error while it drew.
+fn log_of(world: &World, pid: i32) -> String {
+    std::fs::read_to_string(world.state().join(format!("spyc/stderr/{pid}.log")))
+        .unwrap_or_default()
+}
+
+/// Open `fifo` to write without waiting: `Some` once a spyc stands at its
+/// pause point, reading it.
+fn opened_to_write(fifo: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+        .open(fifo)
+        .ok()
+}
+
+/// #1943: a spyc giving its session up (`spyc/release`) lets no jar go
+/// before the write of its answer to the spyc that asked has returned. Here
+/// its socket thread stands just after that write (`release.written`), and
+/// it is killed as it lets its first jar go (`release.released:1`). Had it
+/// let that jar go before then, with the answer unsent, it could die with it
+/// unsent: the taker, never answered, would take back none of the jars it
+/// gave up, and they would be left to no one.
+#[test]
+fn a_release_lets_no_jar_go_before_its_answer_is_sent() {
+    let _turn = Turn::take();
+    let (world, fifo) = World::pausing_spyc_at("release.written");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, Some("release.released:1"));
     a.type_keys(format!(":attach project {name}\r").as_bytes());
-    let log = world.state().join(format!("spyc/stderr/{giver}.log"));
-    let said = || std::fs::read_to_string(&log).unwrap_or_default();
+    let said = || log_of(&world, giver);
     let seen = || {
         format!(
             "the giver {}, its log {:?}; {}",
@@ -1731,20 +1777,14 @@ fn a_release_lets_no_jar_go_before_its_answer_is_sent() {
             a.tail()
         )
     };
-    // The giver has answered, and its socket thread holds the answer unsent;
+    // The giver has answered, and its socket thread stands past the write;
     // one that lets its jars go meanwhile dies at the fault, perhaps before
     // the FIFO is seen open.
     let mut gate = None;
     eventually(
-        "the giving spyc holds its answer at release.answer, or dies",
+        "the giving spyc stands at release.written, or dies",
         || {
-            gate = gate.take().or_else(|| {
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
-                    .open(&fifo)
-                    .ok()
-            });
+            gate = gate.take().or_else(|| opened_to_write(&fifo));
             gate.is_some() || !alive(giver)
         },
         seen,
@@ -1767,11 +1807,16 @@ fn a_release_lets_no_jar_go_before_its_answer_is_sent() {
         .collect();
     assert!(
         alive(giver),
-        "the giving spyc let a jar go with its answer to spyc/release unsent, and died at \
-         release.released:1 without sending it: the taking spyc never heard it, and the jars \
-         given up are left to no one: owners {owners:?}; its log {:?}; {}",
+        "the giving spyc let a jar go before the write of its answer to spyc/release had \
+         returned, and died at release.released:1: owners {owners:?}; its log {:?}; {}",
         said(),
         a.tail()
+    );
+    assert!(
+        gave.iter().all(|s| pid_of(s, "owner_pid") == Some(giver)),
+        "the giving spyc let a jar go before the write of its answer to spyc/release had \
+         returned: owners {owners:?}; its log {:?}",
+        said()
     );
     drop(gate);
     eventually(
@@ -1785,6 +1830,98 @@ fn a_release_lets_no_jar_go_before_its_answer_is_sent() {
     );
     let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
     wait_owned(&world, &all, a.pid());
+    no_check_fired(&world, "after the release");
+}
+
+/// The giving spyc `giver`, asked for its session by `a`, has kept it: it
+/// runs, says the handover wasn't confirmed, holds every jar it was to give
+/// up, connected, and has saved the session `name` as its own again; the
+/// asking spyc has said it took nothing, and holds only its own jars.
+fn kept(world: &World, a: &Spyc, (giver, name): (i32, &str), gave: &[PathBuf], before: &Before) {
+    let said = || log_of(world, giver);
+    let owners = || -> Vec<_> {
+        (before.jars.keys())
+            .map(|s| (s.clone(), described(s, "owner"), pid_of(s, "owner_pid")))
+            .collect()
+    };
+    eventually(
+        "the giving spyc says the handover wasn't confirmed, or quits",
+        || said().contains("wasn't confirmed") || !alive(giver),
+        || format!("its log {:?}; {}", said(), a.tail()),
+    );
+    assert!(
+        alive(giver),
+        "the giving spyc quit with its answer unconfirmed: owners {:?}; its log {:?}; {}",
+        owners(),
+        said(),
+        a.tail()
+    );
+    eventually(
+        "the asking spyc says what became of its attach",
+        || squeezed(&a.text()).contains(&format!("attachproject{name}:")),
+        || a.tail(),
+    );
+    let owners = owners();
+    for (jar, owner, pid) in &owners {
+        let theirs = if gave.contains(jar) { giver } else { a.pid() };
+        assert!(
+            *pid == Some(theirs) && owner.as_deref().is_some_and(|o| o.starts_with("connected")),
+            "a jar left its spyc {theirs} with the handover unconfirmed: owners {owners:?}; \
+             the giver's log {:?}",
+            said()
+        );
+    }
+    let saved = world.saved();
+    assert!(
+        saved.iter().any(|m| m.name == name && m.pid == Some(giver)),
+        "the giving spyc didn't save {name} as its own again: {saved:?}"
+    );
+}
+
+/// The owner's ruling on #1943: a spyc whose answer to `spyc/release` isn't
+/// written within its wait (its socket thread held before the write, the
+/// wait cut to a second) closes the asking connection and keeps its
+/// session: every jar its own, connected, the spyc running, saying the
+/// handover wasn't confirmed. The asking spyc takes nothing; when it asks
+/// again, the answer written, it takes the session whole.
+#[test]
+fn a_release_whose_answer_isnt_written_in_time_keeps_the_session() {
+    let _turn = Turn::take();
+    let (mut world, fifo) = World::pausing_spyc_at("release.answer");
+    world.release_wait_ms = Some("1000");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, None);
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let mut gate = None;
+    eventually(
+        "the giving spyc stands at release.answer, or quits",
+        || {
+            gate = gate.take().or_else(|| opened_to_write(&fifo));
+            gate.is_some() || !alive(giver)
+        },
+        || format!("its log {:?}; {}", log_of(&world, giver), a.tail()),
+    );
+    kept(&world, &a, (giver, &name), &gave, &before);
+    // Let the write go on: the connection is closed, and it fails.
+    drop(gate);
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &all, a.pid());
+    eventually("the giving spyc quits", || !alive(giver), || a.tail());
+    no_check_fired(&world, "after the release");
+}
+
+/// The owner's ruling on #1943: a spyc whose answer to `spyc/release` fails
+/// to be written (`probe.release-unwritten`) keeps its session as above,
+/// and the asking spyc takes nothing.
+#[test]
+fn a_release_whose_answer_fails_to_be_written_keeps_the_session() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, Some("probe.release-unwritten"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    kept(&world, &a, (giver, &name), &gave, &before);
     no_check_fired(&world, "after the release");
 }
 
@@ -2018,6 +2155,7 @@ cases! {
     release_token_forgotten: AttachProjectGiver, "release.token-forgotten", Restore, Tabs;
     release_first_released: AttachProjectGiver, "release.released:1", Restore, Tabs;
     release_last_released: AttachProjectGiver, "release.released:2", Restore, Tabs;
+    release_kept: AttachProjectUnconfirmed, "release.kept", Restore, Tabs;
     take_saved: AttachProjectTaker, "take.saved", Restore, Tabs;
     take_removed: AttachProjectTaker, "take.removed", Restore, Tabs;
     take_tabs_saved: AttachTabTaker, "take-tabs.saved", Restore, Tabs;

@@ -97,6 +97,9 @@ pub(super) fn request(
             Ok(answer) => send_result(w, id, answer),
             Err(why) => send_error(w, id.clone(), -32000, &why),
         };
+        if method == RELEASE_METHOD {
+            spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseWritten);
+        }
         drop(sent);
         return written;
     }
