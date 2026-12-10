@@ -66,6 +66,7 @@ fn quiet_jar() -> (PathBuf, tempfile::TempDir, mpsc::Sender<()>) {
 /// Connect as the owner, under the hang guard alone: reaching the jar and its
 /// welcome each get half of it (#1594).
 fn connect(socket: &std::path::Path) -> Client {
+    spyc_jar::patience::install_hang_sampler();
     Client::connect(socket, Role::Owner, patience::HANG_GUARD / 2, b"token")
         .unwrap_or_else(|e| {
             panic!(
@@ -109,6 +110,7 @@ fn a_read_a_handled_signal_interrupts_goes_on_waiting() {
         "premise: a signal was handled"
     );
     tell.send(()).unwrap();
+    spyc_jar::patience::install_hang_sampler();
     let read = reader.join().unwrap();
     assert_ne!(
         read,
@@ -146,6 +148,7 @@ fn a_read_through_a_stop_and_continue_goes_on_waiting() {
         assert!(status.success(), "premise: stopped and continued");
     }
     tell.send(()).unwrap();
+    spyc_jar::patience::install_hang_sampler();
     let read = reader.join().unwrap();
     assert_ne!(
         read,

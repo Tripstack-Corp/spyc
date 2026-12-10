@@ -126,6 +126,7 @@ mod checks {
         })
         .unwrap();
         let rx = host.event_rx.take().unwrap();
+        spyc_jar::patience::install_hang_sampler();
         loop {
             match rx.recv_timeout(crate::patience::HANG_GUARD) {
                 Ok(PtyEvent::Closed) => break,

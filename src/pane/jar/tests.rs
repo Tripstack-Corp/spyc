@@ -441,6 +441,7 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
                 );
             });
         }
+        spyc_jar::patience::install_hang_sampler();
         let (e, unusable) = failed
             .recv_timeout(HANG_GUARD)
             .unwrap_or_else(|_| {

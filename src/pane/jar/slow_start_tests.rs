@@ -51,6 +51,7 @@ mod checks {
         std::thread::spawn(move || {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
         });
+        spyc_jar::patience::install_hang_sampler();
         let held = rx
             .recv_timeout(crate::patience::HANG_GUARD)
             .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
@@ -106,6 +107,7 @@ mod checks {
             std::thread::spawn(move || {
                 let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
             });
+            spyc_jar::patience::install_hang_sampler();
             let held = rx
                 .recv_timeout(HANG_GUARD)
                 .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
@@ -235,6 +237,7 @@ mod checks {
         std::thread::spawn(move || {
             let _ = htx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
         });
+        spyc_jar::patience::install_hang_sampler();
         let held = hrx
             .recv_timeout(HANG_GUARD)
             .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
@@ -248,6 +251,7 @@ mod checks {
             rustix::process::Signal::KILL,
         )
         .unwrap();
+        spyc_jar::patience::install_hang_sampler();
         let got = rx
             .recv_timeout(HANG_GUARD)
             .expect("hang guard, not a verdict: the tab still waits on a jar that died");
