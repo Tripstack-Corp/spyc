@@ -2080,6 +2080,67 @@ fn a_release_taken_up_after_its_socket_thread_gave_up_keeps_the_session() {
     no_check_fired(&world, "after the release");
 }
 
+/// #1947: the end of a giving spyc's wait for its answer to `spyc/release`
+/// to be written cancels only a write that hasn't begun. Here its socket
+/// thread stands just after the write returned (`release.written`), the wait
+/// cut to a second, so the write had begun when the wait ended, and it
+/// decides: the giving spyc doesn't keep the session the asking spyc took,
+/// but lets every jar go once it hears the write went, and quits. The asking
+/// spyc takes every jar back, and no program starts again.
+#[test]
+fn a_release_whose_write_began_before_its_wait_ended_goes_as_written() {
+    let _turn = Turn::take();
+    let (mut world, fifo) = World::pausing_spyc_at("release.written");
+    world.release_wait_ms = Some("1000");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, None);
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    let mut gate = None;
+    eventually(
+        "the giving spyc stands at release.written, or quits",
+        || {
+            gate = gate.take().or_else(|| opened_to_write(&fifo));
+            gate.is_some() || !alive(giver)
+        },
+        || format!("its log {:?}; {}", said(), a.tail()),
+    );
+    eventually(
+        "the giving spyc's wait ends: the write decides, or it keeps",
+        || {
+            said().contains("the write decides")
+                || said().contains("wasn't confirmed")
+                || !alive(giver)
+        },
+        said,
+    );
+    assert!(
+        alive(giver) && !said().contains("wasn't confirmed"),
+        "the giving spyc kept a session whose answer it had written: its log {:?}; owners {:?}; {}",
+        said(),
+        (gave.iter())
+            .map(|s| (described(s, "owner"), described(s, "owner_pid")))
+            .collect::<Vec<_>>(),
+        a.tail()
+    );
+    eventually(
+        "the asking spyc says it attached",
+        || squeezed(&a.text()).contains(&format!("attached{name}")),
+        || a.tail(),
+    );
+    assert!(
+        gave.iter().all(|s| pid_of(s, "owner_pid") == Some(giver)),
+        "the giving spyc let a jar go before it heard how the write went: its log {:?}",
+        said()
+    );
+    drop(gate);
+    eventually("the giving spyc quits", || !alive(giver), said);
+    let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &all, a.pid());
+    nothing_lost(&world, &before, "after the release");
+    no_check_fired(&world, "after the release");
+}
+
 /// #1423 (the refuter's fourth round): the run-time check. A write in a
 /// handover with no fault point after it, however it is spelled, ends a
 /// debug build's spyc there and says which write and where.
