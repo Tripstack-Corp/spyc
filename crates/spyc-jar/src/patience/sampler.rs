@@ -102,9 +102,7 @@ fn hook(before: Hook, sample: fn(&str, &str)) -> Hook {
 /// that thread, where one in the hook's own would abort the process.
 fn sample_apart(sample: fn(&str, &str), label: String, message: &str) {
     let message = message.to_owned();
-    let sampler = std::thread::Builder::new()
-        .name("hang-sampler".to_owned())
-        .spawn(move || sample(&label, &message));
+    let sampler = crate::threads::start("hang-sampler", move || sample(&label, &message));
     let said = match sampler.map(std::thread::JoinHandle::join) {
         Ok(Ok(())) => return,
         Ok(Err(_)) => "the sampler panicked, ignored".to_owned(),
