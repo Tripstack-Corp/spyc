@@ -213,6 +213,7 @@ fn start(
     written: &Arc<AtomicU64>,
     ended: &mpsc::Sender<Ended>,
 ) -> anyhow::Result<Outbox> {
+    crate::pause::at("attach-welcomed");
     let (mut rx, tx) = client.split_queued(ATTACH_PING, WRITE_STALL)?;
     if let Err(e) = send_start(&tx, written) {
         return Err(met_before_end(&mut rx).map_or_else(|| e.into(), anyhow::Error::from));

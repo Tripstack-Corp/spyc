@@ -18,6 +18,10 @@
 //!
 //! Every point is also a fault point: `SPYC_JAR_PANIC_AT` names one where a
 //! debug build panics, once per process.
+//!
+//! A fault of another kind is macOS's on Linux: while `SPYC_JAR_TIMEOUT_FAULT`
+//! is `peer-closed`, a debug build's client is refused a timeout on a socket
+//! whose peer has closed ([`refuses_timeout`]).
 
 /// The FIFOs of points that can't open theirs when they are reached.
 #[cfg(debug_assertions)]
@@ -149,3 +153,25 @@ pub fn at_once_ready(name: &'static str) {
 
 #[cfg(not(debug_assertions))]
 pub const fn at_once_ready(_: &'static str) {}
+
+/// Whether a timeout set on `sock` is refused here as macOS refuses it, with
+/// `EINVAL`, where Linux takes it: in a debug build whose
+/// `SPYC_JAR_TIMEOUT_FAULT` is `peer-closed`, once `sock`'s peer has closed.
+#[cfg(debug_assertions)]
+pub fn refuses_timeout(sock: &std::os::unix::net::UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    if std::env::var("SPYC_JAR_TIMEOUT_FAULT").as_deref() != Ok("peer-closed") {
+        return false;
+    }
+    let mut fds = [PollFd::new(sock, PollFlags::IN)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut fds, Some(&now)).is_ok_and(|n| n > 0) && fds[0].revents().contains(PollFlags::HUP)
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn refuses_timeout(_: &std::os::unix::net::UnixStream) -> bool {
+    false
+}
