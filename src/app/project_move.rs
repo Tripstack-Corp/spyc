@@ -785,7 +785,6 @@ mod tests {
     /// stopped. The jar here is held at `lock-taken`, so it never answers.
     #[test]
     fn a_detached_sessions_jar_that_hasnt_answered_is_stopped_by_detach_again() {
-        use crate::fork_lock::Fork as _;
         let tmp = tempfile::Builder::new()
             .prefix("ms")
             .tempdir_in("/tmp")
@@ -793,30 +792,7 @@ mod tests {
         let dir = tmp.path();
         crate::state::with_state_root(&dir.join("state"), || {
             let mut app = App::test_app(dir.to_path_buf());
-            assert!(
-                std::process::Command::new("mkfifo")
-                    .arg(dir.join("lock-taken"))
-                    .fork_status()
-                    .unwrap()
-                    .success()
-            );
-            let held = dir.join("held-jar");
-            crate::fork_lock::write_program(
-                &held,
-                format!(
-                    "#!/bin/sh\necho $$ > '{d}/jar-pid'\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{d}' exec '{jar}' \"$@\"\n",
-                    d = dir.display(),
-                    jar = crate::pane::jar::test_dir::built_jar().display()
-                ),
-            )
-            .unwrap();
-            app.runtime.jar_place = Some(crate::pane::jar::Place {
-                binary: held,
-                dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
-                tokens: dir.join("tokens"),
-                hold: Duration::from_secs(1),
-                repaint_hold: Duration::from_secs(1),
-            });
+            app.runtime.jar_place = Some(held_jar_place(dir));
             app.start_moved_session("ANISE".into(), "MOVE_NAME".into(), dir.to_path_buf());
             let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
             assert!(
@@ -840,6 +816,81 @@ mod tests {
                 "the detached session's jar {jar} runs on after the stop"
             );
         });
+    }
+
+    /// A place for jars in `dir` whose jar stops at its `lock-taken` pause
+    /// point, its lock taken and its socket unbound, until a test opens and
+    /// closes the FIFO there, which none here does: it never answers. Its
+    /// pid goes to `dir/jar-pid`.
+    fn held_jar_place(dir: &std::path::Path) -> crate::pane::jar::Place {
+        use crate::fork_lock::Fork as _;
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(dir.join("lock-taken"))
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        let held = dir.join("held-jar");
+        crate::fork_lock::write_program(
+            &held,
+            format!(
+                "#!/bin/sh\necho $$ > '{d}/jar-pid'\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{d}' exec '{jar}' \"$@\"\n",
+                d = dir.display(),
+                jar = crate::pane::jar::test_dir::built_jar().display()
+            ),
+        )
+        .unwrap();
+        crate::pane::jar::Place {
+            binary: held,
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
+            hold: Duration::from_secs(1),
+            repaint_hold: Duration::from_secs(1),
+        }
+    }
+
+    /// The owner's ruling of 2026-12-10, at `:detach project`: the detached
+    /// session's name holds a crash's leftovers, a socket nothing listens at,
+    /// with a lock file nothing holds or with none. Its jar starts there;
+    /// held at `lock-taken`, it then hasn't answered, and `:detach` again
+    /// stops it.
+    fn detach_project_at_a_dead_socket(lock_file: bool) {
+        let tmp = tempfile::Builder::new()
+            .prefix("md")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let dir = tmp.path();
+        crate::state::with_state_root(&dir.join("state"), || {
+            let mut app = App::test_app(dir.to_path_buf());
+            let place = held_jar_place(dir);
+            let socket = place.prepare_sessions().unwrap().join("MOVE_NAME.sock");
+            drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+            if lock_file {
+                std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+            }
+            app.runtime.jar_place = Some(place);
+            app.start_moved_session("ANISE".into(), "MOVE_NAME".into(), dir.to_path_buf());
+            let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
+            if shown.contains("hasn't answered") {
+                super::cmd_detach(&mut app, "project");
+                let _ = shown_once(&mut app, &["didn't start", "runs on as"]);
+            }
+            assert!(
+                shown.contains("MOVE_NAME's jar hasn't answered"),
+                "a :detach project at a dead socket (its lock file there: {lock_file}) didn't start its jar: {shown:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_detached_project_at_a_dead_socket_with_no_lock_file_starts_its_jar() {
+        detach_project_at_a_dead_socket(false);
+    }
+
+    #[test]
+    fn a_detached_project_at_a_dead_socket_whose_lock_is_free_starts_its_jar() {
+        detach_project_at_a_dead_socket(true);
     }
 
     /// The status line once it shows any of `said`, as the detached

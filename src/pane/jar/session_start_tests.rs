@@ -17,6 +17,7 @@ mod checks {
     use super::super::session::{NameTaken, StartNotes, socket_in, start_noting};
     use super::super::test_dir::{TestDir, built_jar};
     use crate::fork_lock::Fork as _;
+    use spyc_jar::lock::Holder;
 
     const NAME: &str = "CORIANDER_CLOVE";
 
@@ -37,19 +38,28 @@ mod checks {
     /// A jar in `dir` that stops at the pause point `point` (its FIFO
     /// made there), its pid written to `dir/jar-pid`.
     fn held_at(dir: &Path, point: &str) -> PathBuf {
-        assert!(
-            std::process::Command::new("mkfifo")
-                .arg(dir.join(point))
-                .fork_status()
-                .unwrap()
-                .success()
-        );
-        let held = dir.join(format!("held-at-{point}"));
+        held_at_each(dir, &[point])
+    }
+
+    /// A jar in `dir` that stops at each pause point of `points` it
+    /// reaches (their FIFOs made there), its pid written to `dir/jar-pid`.
+    fn held_at_each(dir: &Path, points: &[&str]) -> PathBuf {
+        for point in points {
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(dir.join(point))
+                    .fork_status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let held = dir.join(format!("held-at-{}", points.join("-")));
         crate::fork_lock::write_program(
             &held,
             format!(
-                "#!/bin/sh\necho $$ > '{dir}/jar-pid'\nSPYC_JAR_PAUSE={point} SPYC_JAR_PAUSE_DIR='{dir}' exec '{jar}' \"$@\"\n",
+                "#!/bin/sh\necho $$ > '{dir}/jar-pid'\nSPYC_JAR_PAUSE={points} SPYC_JAR_PAUSE_DIR='{dir}' exec '{jar}' \"$@\"\n",
                 dir = dir.display(),
+                points = points.join(","),
                 jar = built_jar().display()
             ),
         )
@@ -114,6 +124,14 @@ mod checks {
                 .map_err(|e| (e.downcast_ref::<NameTaken>().is_some(), format!("{e:#}")))
             })
         })
+    }
+
+    /// How a start on a thread of its own ended, waited for through
+    /// `patience`: a start waits for its jar with no time limit, and a test
+    /// fails at the hang guard rather than wait as long.
+    fn wait_for(started: std::thread::JoinHandle<Ended>) -> Ended {
+        crate::patience::until("the start to end", LOOK, || started.is_finished());
+        started.join().unwrap()
     }
 
     /// Notes that tell the test the jar is slow, and stop once it says so.
@@ -228,11 +246,14 @@ mod checks {
         );
     }
 
-    /// Owner's ruling 1: a start that can't read who holds its name (a
-    /// socket there with no lock file beside it, which no jar answers at)
-    /// says so and refuses; it isn't taken, so it takes no other name.
+    /// Owner's rulings: a start that can't tell who holds its name refuses,
+    /// naming the socket, and isn't taken, so it takes no other name. Here a
+    /// socket with no lock file beside it, something listening there, turns
+    /// a connection away with `EACCES` (its mode lets no one connect): only
+    /// a refusal (`ECONNREFUSED`) says nothing listens.
     #[test]
     fn a_start_that_cant_tell_who_holds_its_name_refuses_without_taking_another() {
+        use std::os::unix::fs::PermissionsExt;
         let state = tempfile::tempdir().unwrap();
         let dir = TestDir::new("sc");
         let place = place(
@@ -242,14 +263,21 @@ mod checks {
             Duration::from_secs(60),
         );
         let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
-        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
-        let ended = start_on(place, state.path(), dir.path(), || {})
-            .join()
-            .unwrap();
+        let _listening = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
         let (taken, why) = ended.expect_err("no start where the holder can't be read");
         assert!(
             !taken && why.contains("can't tell"),
             "a start that couldn't read its name's holder read it as taken: {why}"
+        );
+        assert!(
+            why.contains(&socket.display().to_string()),
+            "a start that can't tell who holds its name didn't name the socket: {why}"
+        );
+        assert!(
+            socket.symlink_metadata().is_ok(),
+            "a socket the start couldn't tell about was removed"
         );
     }
 
@@ -372,6 +400,383 @@ mod checks {
         assert!(
             decoy_alive,
             "a process going by the jar's name was ended too"
+        );
+    }
+
+    /// A socket bound at `socket` and closed: what a killed jar leaves,
+    /// nothing listening there.
+    fn dead_socket(socket: &Path) {
+        drop(std::os::unix::net::UnixListener::bind(socket).unwrap());
+    }
+
+    /// End the jar holding the name's lock at `socket`, by the pid holding
+    /// it, and wait for its lock to go; `reader`, a process reading the lock,
+    /// is no jar. The start doesn't reap its jar, so its pid stays until the
+    /// test process ends.
+    fn end_jar_at(socket: &Path, reader: Option<u32>) {
+        let mut jar = None;
+        crate::patience::until("the name's lock to read as a jar's, or free", LOOK, || {
+            match spyc_jar::lock::holder(socket) {
+                Holder::Held(pid) if Some(pid) == reader => false,
+                Holder::Held(pid) => {
+                    jar = Some(pid);
+                    true
+                }
+                _ => true,
+            }
+        });
+        if let Some(pid) = jar {
+            kill(pid);
+            crate::patience::until("the ended jar's lock to go", LOOK, || {
+                spyc_jar::lock::holder(socket) != Holder::Held(pid)
+            });
+        }
+    }
+
+    /// The writer's end of the pause point FIFO `fifo`, opened once the jar
+    /// is there (the open succeeds only while the jar has it open to read)
+    /// and held: the jar goes on once it is dropped. `None` when the start
+    /// ended first.
+    fn at_pause(fifo: &Path, started: &std::thread::JoinHandle<Ended>) -> Option<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut opened = None;
+        crate::patience::until(
+            "the jar at its pause point, or the start to end",
+            LOOK,
+            || {
+                opened = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(fifo)
+                    .ok();
+                opened.is_some() || started.is_finished()
+            },
+        );
+        opened
+    }
+
+    /// The owner's ruling of 2026-12-10: a crash's leftovers at the name, a
+    /// socket nothing listens at, with its lock file and nothing holding it,
+    /// or with no lock file (a cleaner of the runtime directory took it, or a
+    /// jar from before the lock left the socket), are no one's. The start
+    /// starts there, its jar taking the name's lock and then the socket's
+    /// place.
+    fn starts_at_a_dead_socket(tag: &str, lock_file: bool) {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new(tag);
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        dead_socket(&socket);
+        if lock_file {
+            std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+        }
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        let answers = spyc_jar::client::answers_now(&socket);
+        end_jar_at(&socket, None);
+        assert!(
+            ended.is_ok(),
+            "a start at a dead socket (its lock file there: {lock_file}) didn't start: {ended:?}"
+        );
+        assert!(answers, "the start's jar doesn't answer at the name");
+    }
+
+    #[test]
+    fn a_start_at_a_dead_socket_with_no_lock_file_starts() {
+        starts_at_a_dead_socket("d0", false);
+    }
+
+    #[test]
+    fn a_start_at_a_dead_socket_whose_lock_is_free_starts() {
+        starts_at_a_dead_socket("d1", true);
+    }
+
+    /// The owner's ruling of 2026-12-10: two starts at one dead socket with
+    /// no lock file; exactly one starts, and the other finds the winner's
+    /// jar holding the name: taken.
+    #[test]
+    fn two_starts_at_a_dead_socket_with_no_lock_file_one_starts_and_one_is_taken() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("d2");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        dead_socket(&socket);
+        let starts = [
+            start_on(place.clone(), state.path(), dir.path(), || {}),
+            start_on(place, state.path(), dir.path(), || {}),
+        ];
+        let ended: Vec<Ended> = starts.into_iter().map(wait_for).collect();
+        end_jar_at(&socket, None);
+        let started = ended.iter().filter(|e| e.is_ok()).count();
+        let taken = ended.iter().filter(|e| matches!(e, Err((true, _)))).count();
+        assert!(
+            started == 1 && taken == 1,
+            "two starts at a dead socket with no lock file: {ended:?}"
+        );
+    }
+
+    /// The owner's ruling of 2026-12-10: only the jar holding the name's lock
+    /// removes a dead socket there, and removing it lets go of nothing. While
+    /// the jar holds its lock (`lock-taken`) the dead socket is still there,
+    /// so the start removed nothing; once the jar has removed it
+    /// (`stale-removed`), its lock still reads held by it from another
+    /// process. An `fcntl` lock is the process's: had the jar opened the
+    /// lock file again and closed it, it would hold the lock no more.
+    #[test]
+    fn a_jar_holds_the_names_lock_after_it_removes_a_dead_socket() {
+        use std::os::unix::fs::MetadataExt;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("dr");
+        let held = held_at_each(dir.path(), &["lock-taken", "stale-removed"]);
+        let place = place(dir.path(), state.path(), held, Duration::from_secs(3600));
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        dead_socket(&socket);
+        let dead = socket.symlink_metadata().unwrap().ino();
+        let started = start_on(place, state.path(), dir.path(), || {});
+        let Some(locked) = at_pause(&dir.path().join("lock-taken"), &started) else {
+            panic!(
+                "the start ended before its jar held the name's lock: {:?}",
+                started.join().unwrap()
+            );
+        };
+        let jar = jar_pid(dir.path()).expect("the held jar wrote its pid");
+        assert_eq!(
+            spyc_jar::lock::holder(&socket),
+            Holder::Held(jar),
+            "premise: the jar holds the name's lock at lock-taken"
+        );
+        assert_eq!(
+            socket.symlink_metadata().map(|m| m.ino()).ok(),
+            Some(dead),
+            "the dead socket went before the jar held the name's lock"
+        );
+        drop(locked);
+        let Some(removed) = at_pause(&dir.path().join("stale-removed"), &started) else {
+            panic!(
+                "the start ended before its jar removed the dead socket: {:?}",
+                started.join().unwrap()
+            );
+        };
+        let gone = socket.symlink_metadata().is_err();
+        let holder = spyc_jar::lock::holder(&socket);
+        drop(removed);
+        if holder != Holder::Held(jar) {
+            // Its start waits on for a jar holding the lock, with no time
+            // limit: ended, the jar ends it.
+            kill(jar);
+        }
+        crate::patience::until("the start to end", LOOK, || started.is_finished());
+        let ended = started.join().unwrap();
+        let after = spyc_jar::lock::holder(&socket);
+        if after == Holder::Held(jar) {
+            kill(jar);
+        }
+        assert!(gone, "the jar at stale-removed left the dead socket there");
+        assert_eq!(
+            holder,
+            Holder::Held(jar),
+            "the jar let go of the name's lock as it removed the dead socket"
+        );
+        assert!(ended.is_ok(), "the start didn't start: {ended:?}");
+        assert_eq!(
+            after,
+            Holder::Held(jar),
+            "the started jar doesn't hold its lock"
+        );
+    }
+
+    /// What [`a_lock_reader`] reads: how, the socket whose lock it reads,
+    /// and the directory it says it is ready in.
+    const READ_HOW: &str = "SPYC_TEST_LOCK_READ_HOW";
+    const READ_SOCKET: &str = "SPYC_TEST_LOCK_READ_SOCKET";
+    const READ_DIR: &str = "SPYC_TEST_LOCK_READ_DIR";
+
+    /// Another process of this test binary reading the lock at a socket
+    /// ([`a_lock_reader`]), stopped and reaped when dropped, a panic's
+    /// unwinding included.
+    struct Reader {
+        child: std::process::Child,
+        stop: PathBuf,
+    }
+
+    impl Reader {
+        /// A reader of the lock at `socket`, as `how` says, its files in
+        /// `dir`; started once it says so there.
+        fn start(how: &str, socket: &Path, dir: &Path) -> Self {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "pane::jar::session_start_tests::checks::a_lock_reader",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                    "-q",
+                ])
+                .env(READ_HOW, how)
+                .env(READ_SOCKET, socket)
+                .env(READ_DIR, dir)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null());
+            let reader = Self {
+                child: crate::test_jars::in_this_slot(&mut command)
+                    .fork_spawn()
+                    .unwrap(),
+                stop: dir.join("stop"),
+            };
+            crate::patience::until("the reader to start reading", LOOK, || {
+                dir.join("reading").exists()
+            });
+            reader
+        }
+    }
+
+    impl Drop for Reader {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.stop, b"");
+            drop(self.child.stdin.take());
+            let _ = self.child.wait();
+        }
+    }
+
+    /// Run by the reader tests in a process of their own: a reader of a
+    /// jar's lock, as every spyc is. `hold` takes a read lock, as
+    /// `lock::state` does for its moment, and keeps it until its input ends;
+    /// `loop` calls `lock::state` again and again until `stop` is there or
+    /// the test that started it has gone.
+    #[test]
+    #[ignore = "a process the lock reader tests start"]
+    fn a_lock_reader() {
+        use std::io::Read as _;
+        let (Some(how), Some(socket), Some(dir)) = (
+            std::env::var_os(READ_HOW),
+            std::env::var_os(READ_SOCKET).map(PathBuf::from),
+            std::env::var_os(READ_DIR).map(PathBuf::from),
+        ) else {
+            return;
+        };
+        if how == "hold" {
+            let file = std::fs::File::open(spyc_jar::lock::path(&socket)).unwrap();
+            rustix::fs::fcntl_lock(&file, rustix::fs::FlockOperation::LockShared).unwrap();
+            std::fs::write(dir.join("reading"), b"").unwrap();
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        } else {
+            let parent = rustix::process::getppid();
+            std::fs::write(dir.join("reading"), b"").unwrap();
+            while !dir.join("stop").exists() && rustix::process::getppid() == parent {
+                for _ in 0..256 {
+                    let _ = spyc_jar::lock::state(&socket);
+                }
+            }
+        }
+    }
+
+    /// The refuter's round 2, break 1: a process that only reads the name's
+    /// lock (`lock::state` takes a read lock for its moment, and every
+    /// spyc's launch reads every session's) holds no jar there. Beside a
+    /// killed jar's leftovers, its socket and its lock file with nothing
+    /// holding it, a reader holding a read lock is no holder, and a start
+    /// isn't taken.
+    #[test]
+    fn a_reader_of_the_names_lock_is_not_another_sessions_jar() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("rh");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        dead_socket(&socket);
+        std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+        let reader = Reader::start("hold", &socket, dir.path());
+        let read = spyc_jar::lock::holder(&socket);
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        drop(reader);
+        end_jar_at(&socket, None);
+        assert_eq!(
+            read,
+            Holder::Free,
+            "a process reading the name's lock was read as its holder"
+        );
+        assert!(
+            !matches!(ended, Err((true, _))),
+            "a process reading the name's lock, no jar, was read as another session's jar: {ended:?}"
+        );
+    }
+
+    /// The same with spyc's own reader: another process calls `lock::state`
+    /// again and again, as another spyc's launch does, while the name is
+    /// started again and again, each start's jar killed to leave its socket
+    /// and lock file. No start is taken: no other jar is ever there.
+    #[test]
+    fn starts_beside_a_reader_of_the_names_lock_are_never_taken() {
+        const STARTS: usize = 40;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("rl");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let reader = Reader::start("loop", &socket, dir.path());
+        let mut taken = Vec::new();
+        for _ in 0..STARTS {
+            match wait_for(start_on(place.clone(), state.path(), dir.path(), || {})) {
+                Ok(_) => end_jar_at(&socket, Some(reader.child.id())),
+                Err((true, why)) => taken.push(why),
+                Err((false, _)) => {}
+            }
+        }
+        drop(reader);
+        assert!(
+            taken.is_empty(),
+            "{} of {STARTS} starts were refused as taken with only a reader of the lock there: {:?}",
+            taken.len(),
+            taken.first()
+        );
+    }
+
+    /// The refuter's round 2: a link planted at the name, to a socket that
+    /// answers elsewhere, is no trusted jar's. The start can't tell, isn't
+    /// taken, and removes nothing.
+    #[test]
+    fn a_link_at_the_name_to_a_live_socket_is_not_taken() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("dl");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let elsewhere = dir.path().join("elsewhere.sock");
+        let _live = std::os::unix::net::UnixListener::bind(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &socket).unwrap();
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        assert!(
+            matches!(&ended, Err((false, why)) if why.contains("can't tell")),
+            "a link planted at the name: {ended:?}"
+        );
+        assert!(
+            socket
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+                && elsewhere.symlink_metadata().is_ok(),
+            "the link, or the socket it leads to, was removed"
         );
     }
 }

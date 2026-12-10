@@ -1741,4 +1741,196 @@ mod tests {
             assert_eq!(app.state.session_name.as_deref(), Some("GENERAL_WORK"));
         });
     }
+
+    /// A place for jars in `dir` whose jar stops at its `lock-taken` pause
+    /// point, its lock taken and its socket unbound, which nothing here lets
+    /// it pass: it never answers. Its pid goes to `dir/jar-pid`. The
+    /// sessions' directory.
+    fn held_jars_in(app: &mut App, dir: &std::path::Path) -> std::path::PathBuf {
+        use crate::fork_lock::Fork as _;
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(dir.join("lock-taken"))
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        let held = dir.join("held-jar");
+        crate::fork_lock::write_program(
+            &held,
+            format!(
+                "#!/bin/sh\necho $$ > '{d}/jar-pid'\nSPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{d}' exec '{jar}' \"$@\"\n",
+                d = dir.display(),
+                jar = crate::pane::jar::test_dir::built_jar().display()
+            ),
+        )
+        .unwrap();
+        let place = crate::pane::jar::Place {
+            binary: held,
+            dirs: vec![dir.join("spyc"), dir.join("spyc").join("jars")],
+            tokens: dir.join("tokens"),
+            hold: std::time::Duration::from_secs(1),
+            repaint_hold: std::time::Duration::from_secs(1),
+        };
+        let sessions = place.prepare_sessions().unwrap();
+        app.runtime.jar_place = Some(place);
+        sessions
+    }
+
+    /// Land `^d`'s start until it ends, or until `slow` and it has said
+    /// its jar hasn't answered.
+    fn land_starts(app: &mut App, slow: bool) {
+        let mut patience = crate::patience::Patience::new("the ^d's start to land");
+        while app.runtime.handover_state.starting && !(slow && app.runtime.handover_state.slow) {
+            app.apply_handover_starts();
+            patience.tick(String::new);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// `^d` pressed while `^d`'s start runs.
+    fn ctrl_d_again(app: &mut App) {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        assert!(app.input_held_for_handover(Some(&ctrl_d)));
+    }
+
+    /// The owner's ruling of 2026-12-10, at `^d`: the session's name holds a
+    /// crash's leftovers, a socket nothing listens at, with a lock file
+    /// nothing holds or with none. `^d` starts its jar there, never refusing
+    /// as can't tell; held at `lock-taken`, that jar then hasn't answered,
+    /// and `^d` again stops it.
+    fn detach_at_a_dead_socket(lock_file: bool) {
+        let tmp = tempfile::Builder::new()
+            .prefix("dd")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let socket = held_jars_in(&mut app, tmp.path()).join("CRASH_NAME.sock");
+            drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+            if lock_file {
+                std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+            }
+            app.state.session_name = Some("CRASH_NAME".into());
+            app.prepare_handover();
+            assert!(
+                app.runtime.handover_state.starting,
+                "no start: {:?}",
+                app.flash_text()
+            );
+            land_starts(&mut app, true);
+            let started = app.runtime.handover_state.starting;
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            if started {
+                ctrl_d_again(&mut app);
+                land_starts(&mut app, false);
+            }
+            assert!(
+                started && shown.contains("CRASH_NAME's jar hasn't answered"),
+                "a ^d at a dead socket (its lock file there: {lock_file}) didn't start its jar: {shown:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_detach_at_a_dead_socket_with_no_lock_file_starts_its_jar() {
+        detach_at_a_dead_socket(false);
+    }
+
+    #[test]
+    fn a_detach_at_a_dead_socket_whose_lock_is_free_starts_its_jar() {
+        detach_at_a_dead_socket(true);
+    }
+
+    /// The owner's rulings, at `^d`: a `^d` that can't tell who holds its
+    /// session's name stays under that name and says so, naming the socket;
+    /// it takes no other name, which only another session's jar there
+    /// does. Here a socket with no lock file beside it, something listening
+    /// there, turns a connection away with `EACCES`.
+    #[test]
+    fn a_detach_that_cant_tell_who_holds_its_name_stays_under_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::Builder::new()
+            .prefix("dc")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let socket = held_jars_in(&mut app, tmp.path()).join("UNSURE_NAME.sock");
+            let _listening = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+            app.state.session_name = Some("UNSURE_NAME".into());
+            app.prepare_handover();
+            land_starts(&mut app, true);
+            if app.runtime.handover_state.starting {
+                ctrl_d_again(&mut app);
+                land_starts(&mut app, false);
+            }
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                shown.contains("can't tell who holds UNSURE_NAME")
+                    && shown.contains(&socket.display().to_string()),
+                "a ^d that couldn't tell who holds its name didn't say so, naming the socket: {shown:?}"
+            );
+            assert_eq!(
+                app.state.session_name.as_deref(),
+                Some("UNSURE_NAME"),
+                "a ^d that couldn't tell who holds its name took another"
+            );
+            assert!(!app.state.should_quit, "a ^d that couldn't tell left");
+        });
+    }
+
+    /// The owner's ruling, at `^d`, its start's own worker and notes: the
+    /// jar never answers; the status line says so and how to stop; `^d`
+    /// again stops the wait, the worker ends that jar by its pid, and the
+    /// `^d` stays, saying so. The stop an earlier `^d` left set stops
+    /// nothing.
+    #[test]
+    fn a_detach_whose_jar_never_answers_is_stopped_by_ctrl_d_again() {
+        let tmp = tempfile::Builder::new()
+            .prefix("dw")
+            .tempdir_in("/tmp")
+            .unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            held_jars_in(&mut app, tmp.path());
+            app.state.session_name = Some("SLOW_NAME".into());
+            app.runtime.handover_state.stop =
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+            app.prepare_handover();
+            assert!(
+                app.runtime.handover_state.starting,
+                "no start: {:?}",
+                app.flash_text()
+            );
+            land_starts(&mut app, true);
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                app.runtime.handover_state.starting && app.runtime.handover_state.slow,
+                "the start ended before it said its jar hadn't answered: {shown:?}"
+            );
+            assert!(shown.contains("^d again stops waiting"), "{shown:?}");
+            let jar: u32 = std::fs::read_to_string(tmp.path().join("jar-pid"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            ctrl_d_again(&mut app);
+            land_starts(&mut app, false);
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                shown.contains("stopped waiting for SLOW_NAME's jar")
+                    && shown.contains(&format!("pid {jar}")),
+                "the ^d didn't say it stopped, and which jar: {shown:?}"
+            );
+            assert!(
+                !crate::proc_group::alive(jar),
+                "the ^d's jar {jar} runs on after the stop"
+            );
+            assert!(!app.state.should_quit, "a stopped ^d left");
+            assert_eq!(app.state.session_name.as_deref(), Some("SLOW_NAME"));
+        });
+    }
 }
