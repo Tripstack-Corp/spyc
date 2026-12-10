@@ -412,6 +412,28 @@ mod tests {
         );
     }
 
+    /// The owner's ruling on the record's kinds (#1792): a record set aside
+    /// that holds only notes, or lines spyc doesn't know, is listed as a
+    /// record an earlier jar left, never as a failure.
+    #[test]
+    fn a_set_aside_record_of_notes_or_unknown_lines_isnt_listed_as_failed() {
+        let dir = super::super::test_dir::TestDir::new("jan");
+        let aside = dir.path().join("j.sock.1.log");
+        // A note, a later jar's kind, and an unmarked line.
+        for text in [
+            "1 spyc-jar 3.0.0 pid 7 note: an upgrade gave up waiting on a copy\n",
+            "2 spyc-jar 3.1.0 pid 7 something-new: what a later jar says\n",
+            "a line with no marker\n",
+        ] {
+            std::fs::write(&aside, text).unwrap();
+            let said = aside_line(&aside);
+            assert!(
+                !said.contains("failed") && said.contains("left a record"),
+                "{text:?}: {said}"
+            );
+        }
+    }
+
     /// #1792: what a record set aside quotes, on its tab's screen as the next
     /// jar starts or in `spyc --jars` on a terminal, is shown as a client
     /// shows a refusal's text: no escape sequence, no control character,

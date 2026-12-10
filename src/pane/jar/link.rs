@@ -1107,6 +1107,29 @@ mod tests {
         );
     }
 
+    /// The owner's ruling on the record's kinds (#1792): as a tab's next jar
+    /// starts, a record set aside that holds only notes, or lines spyc
+    /// doesn't know, is said to be a record the last jar left, never a
+    /// failure.
+    #[test]
+    fn a_set_aside_record_of_notes_or_unknown_lines_doesnt_read_failed() {
+        let dir = TestDir::new("jla");
+        let aside = dir.path().join("j.sock.1.log");
+        // A note, a later jar's kind, and an unmarked line.
+        for text in [
+            "1 spyc-jar 3.0.0 pid 7 note: an upgrade gave up waiting on a copy\n",
+            "2 spyc-jar 3.1.0 pid 7 something-new: what a later jar says\n",
+            "a line with no marker\n",
+        ] {
+            std::fs::write(&aside, text).unwrap();
+            let note = super::aside_note(&aside);
+            assert!(
+                !note.contains("failed") && note.contains("left a record"),
+                "{text:?}: {note}"
+            );
+        }
+    }
+
     /// #1792, the refuter's round on the reader: a line is read as a kind
     /// only when its whole header is one a jar writes (its time in seconds,
     /// `spyc-jar`, a version, `pid` and a number, then the marker). Bytes
