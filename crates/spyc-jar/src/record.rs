@@ -11,8 +11,10 @@
 //! the program's output. It is bounded: a line's text holds at most
 //! [`LINE_AT_MOST`] bytes, and once the record holds [`CAP`] bytes, its
 //! older half goes, whole lines at a time. A line a writer cut short is
-//! ended before the next is added. A jar that ends well, its
-//! program's exit collected or its linger run out, removes it. Each line is
+//! ended before the next is added. Only the jar that holds its socket's lock
+//! writes it: a jar that didn't start beside a live one writes nothing
+//! there. A jar that ends well, its program's exit collected or its linger
+//! run out, removes it. Each line is
 //! marked with its [`Kind`], and a reader decides by the marker alone: a
 //! line it doesn't know is shown and decides nothing ([`read`]), as does a
 //! note, which says something happened and the jar ran on. What a whole
