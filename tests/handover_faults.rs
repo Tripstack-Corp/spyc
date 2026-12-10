@@ -1933,6 +1933,38 @@ fn a_release_whose_answer_fails_to_be_written_keeps_the_session() {
     no_check_fired(&world, "after the release");
 }
 
+/// #1947: a write of the answer to `spyc/release` that fails part-way
+/// (`probe.release-part-written`) closes the asking connection: the asking
+/// spyc reads its end inside the answer and takes nothing, and the giving
+/// spyc keeps its session as above.
+#[test]
+fn a_release_whose_answer_is_written_part_way_keeps_the_session() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) =
+        giver_and_asker(&world, Some("probe.release-part-written"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    kept(&world, &a, (giver, &name), &gave, &before);
+    let said = log_of(&world, giver);
+    assert!(
+        said.contains("part-way"),
+        "not the part-way write: {said:?}"
+    );
+    let shown = squeezed(&a.text());
+    assert!(
+        !shown.contains(&format!("attached{name}")) && shown.contains("fillwholebuffer"),
+        "the asking spyc didn't read the end of the connection inside the answer: {}",
+        a.tail()
+    );
+    let saved = world.saved();
+    assert!(
+        !(saved.iter()).any(|m| m.pid == Some(a.pid()) && gave.iter().any(|j| m.jars.contains(j))),
+        "the asking spyc saved a jar of the session its giver kept: {saved:?}"
+    );
+    no_check_fired(&world, "after the release");
+}
+
 /// The owner's ruling on #1943, on a write that really fails: the asking
 /// spyc is killed while the giving spyc's socket thread stands before the
 /// write of its answer to `spyc/release` (`release.answer`), so the write

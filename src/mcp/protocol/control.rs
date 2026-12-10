@@ -114,27 +114,33 @@ const fn loop_wait() -> Duration {
 /// `spyc/release`, authorized: the loop's answer written on `w`, then the
 /// loop told whether it was (#1943). The loop lets no jar go before that
 /// word, and none unless its answer was written: an error written in its
-/// place (the loop answered too late) is no answer.
+/// place (the loop answered too late) is no answer. The write begins only
+/// if the loop's wait for the word hasn't ended first (#1947).
 fn release(
     w: &mut impl Write,
     id: &Value,
     tx: &Sender<McpRequest>,
     conn: Option<std::os::unix::net::UnixStream>,
 ) -> io::Result<()> {
-    let (say, answer) = ReleaseAnswer::new(conn);
+    let (writer, answer) = ReleaseAnswer::new(conn);
     let asked = ask_within(tx, McpCommand::Release { answer }, loop_wait());
     spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseAnswer);
     let (written, word) = match asked {
-        Ok(_) if crate::handover_fault::probe("release-unwritten") => {
-            let failed = io::Error::other("not written, as SPYC_HANDOVER_FAULT asked");
-            let word = Err(format!("its write failed: {failed:#}"));
-            (Err(failed), word)
-        }
         Ok(answer) => {
-            let written = send_result(w, id, answer);
+            if !writer.begin() {
+                // The loop kept its session and closed the connection.
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "spyc kept its session before its answer to spyc/release was written",
+                ));
+            }
+            let written = write_answer(w, id, answer);
             let word = match &written {
                 Ok(()) => Ok(()),
-                Err(e) => Err(format!("its write failed: {e:#}")),
+                Err(e) => {
+                    writer.failed();
+                    Err(format!("its write failed: {e:#}"))
+                }
             };
             (written, word)
         }
@@ -144,6 +150,28 @@ fn release(
         }
     };
     spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseWritten);
-    let _ = say.send(word);
+    writer.say(word);
     written
+}
+
+/// The loop's answer to `spyc/release`, written on `w`. In a debug build
+/// `SPYC_HANDOVER_FAULT`'s `probe.release-unwritten` writes none of it and
+/// `probe.release-part-written` writes part, each then failing as a write
+/// does.
+fn write_answer(w: &mut impl Write, id: &Value, answer: Value) -> io::Result<()> {
+    if crate::handover_fault::probe("release-unwritten") {
+        return Err(io::Error::other(
+            "not written, as SPYC_HANDOVER_FAULT asked",
+        ));
+    }
+    if crate::handover_fault::probe("release-part-written") {
+        let body = json!({ "jsonrpc": "2.0", "id": id, "result": answer }).to_string();
+        write!(w, "Content-Length: {}\r\n\r\n", body.len())?;
+        w.write_all(&body.as_bytes()[..body.len() / 2])?;
+        w.flush()?;
+        return Err(io::Error::other(
+            "written part-way, as SPYC_HANDOVER_FAULT asked",
+        ));
+    }
+    send_result(w, id, answer)
 }

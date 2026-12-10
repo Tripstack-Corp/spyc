@@ -334,8 +334,7 @@ fn a_release_whose_answer_wasnt_written_keeps_the_session() {
         let crate::mcp_cmd::McpResponse::Ok { .. } = app.release_session(answer) else {
             panic!("refused");
         };
-        say.send(Err("its write failed: Broken pipe".into()))
-            .unwrap();
+        say.say(Err("its write failed: Broken pipe".into()));
         assert!(!app.let_released_jars_go(), "spyc went on to quit");
         assert!(!app.state.should_quit, "spyc quits");
         assert!(!app.runtime.released, "the session is still given away");
@@ -366,11 +365,9 @@ fn a_release_whose_answer_wasnt_written_keeps_the_session() {
 fn a_release_the_asker_gave_up_on_is_refused_and_saves_nothing() {
     with_two(|app, _, _, state| {
         let (say, answer) = crate::mcp_cmd::ReleaseAnswer::new(None);
-        say.send(Err(
+        say.say(Err(
             "the spyc that asked was told: spyc didn't answer".into()
-        ))
-        .unwrap();
-        drop(say);
+        ));
         let told = app.release_session(answer);
         assert!(
             matches!(&told, crate::mcp_cmd::McpResponse::Error { .. }),

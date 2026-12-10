@@ -300,8 +300,9 @@ impl App {
     /// the answer: forget the session jar's token, then send each jar its
     /// queue and let it go, the session saved before the answer. With no such
     /// word, keep everything ([`Self::keep_released`]): a clock bounds the
-    /// wait but never says the answer went. Whether spyc goes on to quit;
-    /// `true` with no release.
+    /// wait, and at its end cancels only a write that hasn't begun, but never
+    /// says the answer went (#1947). Whether spyc goes on to quit; `true` with
+    /// no release.
     pub(super) fn let_released_jars_go(&mut self) -> bool {
         let _step = crate::handover_fault::step();
         let Some((saved, answer)) = self.runtime.release_on_quit.take() else {
@@ -309,7 +310,7 @@ impl App {
         };
         let cap = crate::mcp::release_answer_wait();
         if let Err(why) = answer.written_within(cap, &mut std::io::stderr()) {
-            self.keep_released(&answer, &why);
+            self.keep_released(&why);
             return false;
         }
         drop(answer);
@@ -324,13 +325,12 @@ impl App {
     }
 
     /// `spyc/release` answered, with no word that the answer was written
-    /// (#1943): close the asking connection, so no answer arrives after, and
-    /// keep the session. It is saved as this spyc's again, its token kept,
+    /// (#1943): keep the session, its write cancelled or failed, the asking
+    /// connection closed. It is saved as this spyc's again, its token kept,
     /// every jar still its own and sent nothing, and the loop runs on, so a
     /// later quit or save is this spyc's own.
-    fn keep_released(&mut self, answer: &crate::mcp_cmd::ReleaseAnswer, why: &str) {
+    fn keep_released(&mut self, why: &str) {
         let _step = crate::handover_fault::step();
-        answer.hang_up();
         self.runtime.released = false;
         self.state.should_quit = false;
         let saved = self.autosave_session();
