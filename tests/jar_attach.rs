@@ -1338,6 +1338,13 @@ fn a_client_whose_jar_sends_only_known_frames_and_closes_at_once_names_no_kind()
     );
 }
 
+/// Close the fake jar's `conn` while no process forks: a child another test
+/// forks meanwhile holds a copy of it until it execs, and the client would
+/// meet the close only then.
+fn closed_while_none_forks(conn: std::os::unix::net::UnixStream) {
+    programs::writing(|| drop(conn));
+}
+
 /// #1935: the jar of the test above but one that sends its kind with its
 /// `welcome` and closes, on a socket that refuses a timeout once its peer has
 /// closed, as macOS's does (a debug build's `SPYC_JAR_TIMEOUT_FAULT`). The
@@ -1359,7 +1366,7 @@ fn a_client_whose_jar_closed_before_its_start_up_names_the_unknown_critical_kind
     sent.extend(later_critical_frame());
     conn.write_all(&sent).unwrap();
     let welcomed = pauses.reached_unless_ended("attach-welcomed", &client);
-    drop(conn);
+    closed_while_none_forks(conn);
     drop(welcomed);
     let shown = ended(client);
     assert!(
@@ -1399,7 +1406,7 @@ fn a_client_whose_jar_closed_before_its_start_up_after_known_frames_ends_on_the_
     }));
     conn.write_all(&sent).unwrap();
     let welcomed = pauses.reached_unless_ended("attach-welcomed", &client);
-    drop(conn);
+    closed_while_none_forks(conn);
     drop(welcomed);
     let shown = ended(client);
     assert!(
