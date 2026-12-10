@@ -577,19 +577,20 @@ impl App {
         if ends_jars {
             self.send_each_jar_its_queue(&mut std::io::stderr());
         }
-        // Released jars no quit let go: a loop that ended another way.
-        self.let_released_jars_go();
+        // Released jars no quit let go: a loop that ended another way. With
+        // no word that the answer was written, they stay this session's.
+        let _ = self.let_released_jars_go();
         self.close_event_log();
     }
 
     /// How the loop ends on a quit, `None` without one. A quit after
     /// `spyc/release` lets the released jars go here, while the run's
-    /// standard error is still its log.
+    /// standard error is still its log, or keeps them and runs on when the
+    /// answer wasn't written (#1943).
     fn quit_ending(&mut self) -> Option<Result<()>> {
-        if !self.state.should_quit {
+        if !self.state.should_quit || !self.let_released_jars_go() {
             return None;
         }
-        self.let_released_jars_go();
         Some(Ok(()))
     }
 

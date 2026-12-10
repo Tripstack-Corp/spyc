@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::super::framing::{send_error, send_result};
 use super::{RELEASE_METHOD, RELEASE_WAIT, UPGRADE_METHOD, ask_within, tell};
-use crate::mcp_cmd::{McpCommand, McpRequest};
+use crate::mcp_cmd::{McpCommand, McpRequest, ReleaseAnswer};
 
 /// How long the socket thread waits for the loop's word on a token.
 const AUTHORIZE_WAIT: Duration = Duration::from_secs(5);
@@ -66,13 +66,14 @@ fn authorized(tx: &Sender<McpRequest>, method: &str, params: &Value) -> Result<(
 /// `spyc/shutdown`, `spyc/release` or `spyc/upgrade`, answered on `w`:
 /// refused, with why, unless authorized; an upgrade is answered
 /// `{"upgrading": true}` once the loop has checked what it needs, else why
-/// not.
+/// not. `conn` is the asking connection, which a release hands the loop.
 pub(super) fn request(
     w: &mut impl Write,
     id: &Value,
     method: &str,
     params: &Value,
     cmd_tx: Option<&Sender<McpRequest>>,
+    conn: Option<std::os::unix::net::UnixStream>,
 ) -> io::Result<()> {
     let Some(tx) = cmd_tx else {
         return send_error(w, id.clone(), -32000, "spyc didn't answer");
@@ -80,17 +81,69 @@ pub(super) fn request(
     if let Err(why) = authorized(tx, method, params) {
         return send_error(w, id.clone(), -32000, &why);
     }
-    let asked = match method {
-        RELEASE_METHOD => Some((McpCommand::Release, RELEASE_WAIT)),
-        UPGRADE_METHOD => Some((McpCommand::Upgrade, UPGRADE_ANSWER_WAIT)),
-        _ => None,
-    };
-    if let Some((command, wait)) = asked {
-        return match ask_within(tx, command, wait) {
+    match method {
+        RELEASE_METHOD => release(w, id, tx, conn),
+        UPGRADE_METHOD => match ask_within(tx, McpCommand::Upgrade, UPGRADE_ANSWER_WAIT) {
             Ok(answer) => send_result(w, id, answer),
             Err(why) => send_error(w, id.clone(), -32000, &why),
-        };
+        },
+        _ => {
+            tell(tx, McpCommand::Shutdown);
+            send_result(w, id, json!({}))
+        }
     }
-    tell(tx, McpCommand::Shutdown);
-    send_result(w, id, json!({}))
+}
+
+/// How long the socket thread waits for the loop to take up `spyc/release`:
+/// `RELEASE_WAIT`, or in a debug build `SPYC_RELEASE_LOOP_WAIT_MS`, for a
+/// test of a loop that answers past it (#1945). A release build reads no
+/// environment for it.
+#[cfg(debug_assertions)]
+fn loop_wait() -> Duration {
+    std::env::var("SPYC_RELEASE_LOOP_WAIT_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(RELEASE_WAIT, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+const fn loop_wait() -> Duration {
+    RELEASE_WAIT
+}
+
+/// `spyc/release`, authorized: the loop's answer written on `w`, then the
+/// loop told whether it was (#1943). The loop lets no jar go before that
+/// word, and none unless its answer was written: an error written in its
+/// place (the loop answered too late) is no answer.
+fn release(
+    w: &mut impl Write,
+    id: &Value,
+    tx: &Sender<McpRequest>,
+    conn: Option<std::os::unix::net::UnixStream>,
+) -> io::Result<()> {
+    let (say, answer) = ReleaseAnswer::new(conn);
+    let asked = ask_within(tx, McpCommand::Release { answer }, loop_wait());
+    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseAnswer);
+    let (written, word) = match asked {
+        Ok(_) if crate::handover_fault::probe("release-unwritten") => {
+            let failed = io::Error::other("not written, as SPYC_HANDOVER_FAULT asked");
+            let word = Err(format!("its write failed: {failed:#}"));
+            (Err(failed), word)
+        }
+        Ok(answer) => {
+            let written = send_result(w, id, answer);
+            let word = match &written {
+                Ok(()) => Ok(()),
+                Err(e) => Err(format!("its write failed: {e:#}")),
+            };
+            (written, word)
+        }
+        Err(why) => {
+            let word = Err(format!("the spyc that asked was told: {why}"));
+            (send_error(w, id.clone(), -32000, &why), word)
+        }
+    };
+    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseWritten);
+    let _ = say.send(word);
+    written
 }
