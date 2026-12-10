@@ -1338,6 +1338,89 @@ fn a_client_whose_jar_sends_only_known_frames_and_closes_at_once_names_no_kind()
     );
 }
 
+/// #1935: the jar of the test above but one that sends its kind with its
+/// `welcome` and closes, on a socket that refuses a timeout once its peer has
+/// closed, as macOS's does (a debug build's `SPYC_JAR_TIMEOUT_FAULT`). The
+/// client is held at `attach-welcomed`, before it starts, until the jar has
+/// closed, so every timeout it sets from then on is refused. It still reads
+/// what the jar sent and names the kind, attaching no more and asking no
+/// lookup.
+#[test]
+fn a_client_whose_jar_closed_before_its_start_up_names_the_unknown_critical_kind() {
+    let pauses = Pauses::new(&["attach-welcomed"]);
+    let jar = LaterJar::start(Some(vec![("pid".into(), "4242".into())]));
+    let client = jar.attach_env(&[
+        ("SPYC_JAR_PAUSE", "attach-welcomed"),
+        ("SPYC_JAR_PAUSE_DIR", pauses.dir.path().to_str().unwrap()),
+        ("SPYC_JAR_TIMEOUT_FAULT", "peer-closed"),
+    ]);
+    let mut conn = jar.next_owner_of(&client);
+    let mut sent = spyc_jar::proto::encode(&later_welcome());
+    sent.extend(later_critical_frame());
+    conn.write_all(&sent).unwrap();
+    let welcomed = pauses.reached_unless_ended("attach-welcomed", &client);
+    drop(conn);
+    drop(welcomed);
+    let shown = ended(client);
+    assert!(
+        shown.contains(&format!("kind {LATER_KIND}")),
+        "the client didn't say which kind ended it: {shown}"
+    );
+    assert!(
+        jar.owners.try_recv().is_err(),
+        "the client attached again after a kind it doesn't know"
+    );
+    assert_eq!(
+        jar.lookups(),
+        0,
+        "the client asked its jar why after a kind it doesn't know"
+    );
+}
+
+/// #1935, its other side: the jar sends its `welcome` and one ordinary frame,
+/// an `output`, and closes before the client starts, on a socket that refuses
+/// a timeout once its peer has closed, as macOS's does. The client reads what
+/// the jar sent to its end, meets no critical kind, and ends on the
+/// connection's end, naming no kind.
+#[test]
+fn a_client_whose_jar_closed_before_its_start_up_after_known_frames_ends_on_the_close() {
+    let pauses = Pauses::new(&["attach-welcomed"]);
+    let jar = LaterJar::start(Some(vec![("pid".into(), "4242".into())]));
+    let client = jar.attach_env(&[
+        ("SPYC_JAR_PAUSE", "attach-welcomed"),
+        ("SPYC_JAR_PAUSE_DIR", pauses.dir.path().to_str().unwrap()),
+        ("SPYC_JAR_TIMEOUT_FAULT", "peer-closed"),
+    ]);
+    let mut conn = jar.next_owner_of(&client);
+    let mut sent = spyc_jar::proto::encode(&later_welcome());
+    sent.extend(spyc_jar::proto::encode(&spyc_jar::proto::Msg::Output {
+        offset: 0,
+        bytes: b"known-line\r\n".to_vec(),
+    }));
+    conn.write_all(&sent).unwrap();
+    let welcomed = pauses.reached_unless_ended("attach-welcomed", &client);
+    drop(conn);
+    drop(welcomed);
+    let shown = ended(client);
+    assert!(
+        !shown.contains("critical frame"),
+        "the client said its jar sent a critical frame, which it didn't: {shown}"
+    );
+    let named = (0..=u8::MAX).find(|k| shown.contains(&format!("kind {k}")));
+    assert_eq!(
+        named, None,
+        "the client named a kind its jar never sent: {shown}"
+    );
+    assert!(
+        shown.contains("the connection to the jar ended"),
+        "the client didn't end on its connection's end: {shown}"
+    );
+    assert!(
+        !shown.contains("CLIENT-ENDED:0"),
+        "the client ended well, where its jar closed before it started: {shown}"
+    );
+}
+
 /// #1796, the client rule, on macOS: a jar that sends a critical kind the
 /// attach client doesn't know after the client has read its `welcome`, and
 /// closes. The kind waits unread in the client's socket while the outbox's

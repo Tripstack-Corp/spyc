@@ -91,6 +91,11 @@ pub struct Client {
     write: Arc<Mutex<UnixStream>>,
 }
 
+/// macOS's answer to a timeout set on a socket whose peer has closed.
+fn refused() -> io::Error {
+    io::Error::from_raw_os_error(rustix::io::Errno::INVAL.raw_os_error())
+}
+
 /// How long the rest of a frame may take once its first byte is in, however
 /// short the caller's wait: a jar mid-frame is writing, and only one gone
 /// silent that long is given up on.
@@ -300,6 +305,9 @@ impl Client {
 
     fn read_timeout(&mut self, wait: Duration) -> io::Result<()> {
         if self.timeout != Some(wait) {
+            if crate::pause::refuses_timeout(self.read.get_ref()) {
+                return Err(refused());
+            }
             self.read.get_ref().set_read_timeout(Some(wait))?;
             self.timeout = Some(wait);
         }
@@ -330,6 +338,9 @@ impl Client {
                 .unwrap_or_else(PoisonError::into_inner)
                 .try_clone()?,
         );
+        if crate::pause::refuses_timeout(&sock) {
+            return Err(refused());
+        }
         sock.set_write_timeout(Some(stall))?;
         let (queue, frames) = mpsc::channel();
         let queued = Arc::new(AtomicUsize::new(0));
