@@ -143,10 +143,12 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     let start = read_start()?;
     let socket =
         std::env::current_dir().map_or_else(|_| start.socket.clone(), |d| d.join(&start.socket));
-    // A start that fails once its socket is known is written beside it, in
-    // a directory that is this user's alone.
+    // A start that fails once this process holds its socket's lock is
+    // written beside the socket, in a directory that is this user's alone.
+    // Only the lock's holder writes that record: a start that failed before,
+    // as at a live jar's socket, would write into that jar's.
     start_jar(cfg, start).inspect_err(|e| {
-        if socket.parent().is_some_and(|d| private_dir(d).is_ok()) {
+        if crate::lock::taken() && socket.parent().is_some_and(|d| private_dir(d).is_ok()) {
             crate::record::note(
                 &socket,
                 crate::record::Kind::Failure,
@@ -199,16 +201,6 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
     if let Some(linger) = start.exit_linger {
         cfg.linger_after_exit = linger;
     }
-    // Leave the session that started us, so closing that terminal or the end of
-    // the spyc that spawned us reaches neither the jar nor its program.
-    // A jar that can't leave its session would die with that terminal, which
-    // is the one thing it exists not to do, so it refuses to start rather than
-    // run in an indeterminate state. (`setsid` fails for a process group
-    // leader, such as a job a shell started with `&`.)
-    rustix::process::setsid().context(
-        "spyc-jar: can't start its own session (started as a process group leader?); refusing to run",
-    )?;
-
     if let Some(dir) = cfg.socket.parent() {
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -218,6 +210,21 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
     }
     // Before the socket: a jar whose lock is taken is a jar from then on.
     crate::lock::take(&cfg.socket)?;
+    // Taking the lock and leaving the starter's session come one right after
+    // the other: nothing between them blocks or writes to the terminal, and
+    // work that can do either comes before the lock. So a jar that can't
+    // leave its session holds the lock, and its record says why it didn't
+    // start.
+    //
+    // Leave the session that started us, so closing that terminal or the end of
+    // the spyc that spawned us reaches neither the jar nor its program.
+    // A jar that can't leave its session would die with that terminal, which
+    // is the one thing it exists not to do, so it refuses to start rather than
+    // run in an indeterminate state. (`setsid` fails for a process group
+    // leader, such as a job a shell started with `&`.)
+    rustix::process::setsid().context(
+        "spyc-jar: can't start its own session (started as a process group leader?); refusing to run",
+    )?;
     if cfg.socket.exists() {
         if UnixStream::connect(&cfg.socket).is_ok() {
             bail!("a jar is already listening on {}", cfg.socket.display());
