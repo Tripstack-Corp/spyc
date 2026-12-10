@@ -358,6 +358,39 @@ fn a_release_whose_answer_wasnt_written_keeps_the_session() {
     });
 }
 
+/// A release the asking spyc has already given up on when the loop takes it
+/// (the socket thread stopped waiting for the loop, told the asker so, and
+/// ended): no answer can reach the asker, so spyc refuses it before it saves
+/// anything, keeps the session, runs on, and says why.
+#[test]
+fn a_release_the_asker_gave_up_on_is_refused_and_saves_nothing() {
+    with_two(|app, _, _, state| {
+        let (say, answer) = crate::mcp_cmd::ReleaseAnswer::new(None);
+        say.send(Err(
+            "the spyc that asked was told: spyc didn't answer".into()
+        ))
+        .unwrap();
+        drop(say);
+        let told = app.release_session(answer);
+        assert!(
+            matches!(&told, crate::mcp_cmd::McpResponse::Error { .. }),
+            "a release no one waits for was taken: {told:?}"
+        );
+        let (say, answer) = crate::mcp_cmd::ReleaseAnswer::new(None);
+        drop(say);
+        let told = app.release_session(answer);
+        assert!(
+            matches!(&told, crate::mcp_cmd::McpResponse::Error { .. }),
+            "a release whose socket thread ended was taken: {told:?}"
+        );
+        assert!(!app.state.should_quit, "spyc quits");
+        assert!(!app.runtime.released, "the session is given away");
+        assert_eq!(saved_files(state), 0, "the session was saved as released");
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(flash.contains("wasn't confirmed"), "{flash}");
+    });
+}
+
 /// A spyc that let its session go ends no program on its way out: they're
 /// the other spyc's now.
 #[test]

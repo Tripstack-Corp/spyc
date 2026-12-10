@@ -135,6 +135,9 @@ struct World {
     /// How long a spyc that answered `spyc/release` waits for the word that
     /// its answer was written (`SPYC_RELEASE_ANSWER_WAIT_MS`).
     release_wait_ms: Option<&'static str>,
+    /// How long a spyc's socket thread waits for its loop to take up
+    /// `spyc/release` (`SPYC_RELEASE_LOOP_WAIT_MS`).
+    release_loop_wait_ms: Option<&'static str>,
     _dir: tempfile::TempDir,
 }
 
@@ -160,6 +163,7 @@ impl World {
             pausing: None,
             spyc_pausing: None,
             release_wait_ms: None,
+            release_loop_wait_ms: None,
             _dir: dir,
         }
     }
@@ -280,6 +284,7 @@ impl World {
         }
         env.extend(self.spyc_pausing.clone().map(|p| ("SPYC_PAUSE_AT", p)));
         env.extend((self.release_wait_ms).map(|ms| ("SPYC_RELEASE_ANSWER_WAIT_MS", ms.into())));
+        env.extend((self.release_loop_wait_ms).map(|ms| ("SPYC_RELEASE_LOOP_WAIT_MS", ms.into())));
         env
     }
 
@@ -1921,6 +1926,23 @@ fn a_release_whose_answer_fails_to_be_written_keeps_the_session() {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let (a, giver, name, gave, before) = giver_and_asker(&world, Some("probe.release-unwritten"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    kept(&world, &a, (giver, &name), &gave, &before);
+    no_check_fired(&world, "after the release");
+}
+
+/// #1945: a spyc whose socket thread stops waiting for its loop to take up
+/// `spyc/release` (here at once) tells the asking spyc it didn't answer;
+/// the loop, taking the release up after, keeps its session: every jar its
+/// own, connected, the spyc running, saying the handover wasn't confirmed.
+/// The asking spyc takes nothing.
+#[test]
+fn a_release_taken_up_after_its_socket_thread_gave_up_keeps_the_session() {
+    let _turn = Turn::take();
+    let mut world = World::new();
+    world.release_loop_wait_ms = Some("0");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, None);
     a.type_keys(format!(":attach project {name}\r").as_bytes());
     kept(&world, &a, (giver, &name), &gave, &before);
     no_check_fired(&world, "after the release");

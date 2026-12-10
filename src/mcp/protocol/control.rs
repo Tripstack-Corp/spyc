@@ -94,6 +94,23 @@ pub(super) fn request(
     }
 }
 
+/// How long the socket thread waits for the loop to take up `spyc/release`:
+/// `RELEASE_WAIT`, or in a debug build `SPYC_RELEASE_LOOP_WAIT_MS`, for a
+/// test of a loop that answers past it (#1945). A release build reads no
+/// environment for it.
+#[cfg(debug_assertions)]
+fn loop_wait() -> Duration {
+    std::env::var("SPYC_RELEASE_LOOP_WAIT_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(RELEASE_WAIT, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+const fn loop_wait() -> Duration {
+    RELEASE_WAIT
+}
+
 /// `spyc/release`, authorized: the loop's answer written on `w`, then the
 /// loop told whether it was (#1943). The loop lets no jar go before that
 /// word, and none unless its answer was written: an error written in its
@@ -105,7 +122,7 @@ fn release(
     conn: Option<std::os::unix::net::UnixStream>,
 ) -> io::Result<()> {
     let (say, answer) = ReleaseAnswer::new(conn);
-    let asked = ask_within(tx, McpCommand::Release { answer }, RELEASE_WAIT);
+    let asked = ask_within(tx, McpCommand::Release { answer }, loop_wait());
     spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseAnswer);
     let (written, word) = match asked {
         Ok(_) if crate::handover_fault::probe("release-unwritten") => {
