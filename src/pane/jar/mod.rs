@@ -48,6 +48,7 @@ pub mod listing;
 mod offsets;
 pub mod orphans;
 pub mod place;
+mod ps_name;
 mod repaint;
 pub mod session;
 pub mod shutdown;
@@ -130,6 +131,7 @@ use welcome::{closed_after_hello, jar_ended};
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
 use place::{SocketState, socket_state};
+use ps_name::jar_name;
 
 /// No `spyc-jar` this session can start: none beside spyc, one that can't
 /// run, or another build's. Jars on, a tab fails with it, and spyc offers to
@@ -845,36 +847,6 @@ struct Resume {
     replay: u64,
     offsets: offsets::Offsets,
     gate: ReplayGate,
-}
-
-/// The jar's name in `ps`: `spyc-jar` and the program the tab runs, `command`'s
-/// first word or, for a tab with none, `shell`, without its directory.
-fn jar_name(command: &str, shell: &str) -> String {
-    let words = shlex::split(command)
-        .unwrap_or_else(|| command.split_whitespace().map(String::from).collect());
-    let assignment = |w: &str| {
-        w.split_once('=').is_some_and(|(k, _)| {
-            !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        })
-    };
-    let word = words
-        .iter()
-        .map(String::as_str)
-        .find(|w| !matches!(*w, "exec" | "env" | "command") && !assignment(w))
-        .unwrap_or(shell);
-    let program: String = word
-        .rsplit('/')
-        .next()
-        .unwrap_or(word)
-        .chars()
-        .filter(|c| !c.is_control() && !c.is_whitespace())
-        .take(32)
-        .collect();
-    if program.is_empty() {
-        "spyc-jar".into()
-    } else {
-        format!("spyc-jar {program}")
-    }
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
