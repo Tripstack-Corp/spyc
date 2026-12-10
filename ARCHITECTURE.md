@@ -1470,8 +1470,12 @@ socket, never through a link, in its own private directory, and without
 opening the lock file again, since closing any descriptor of it lets go of
 an `fcntl` lock. Only the lock's holder removes, so another spyc's check
 never removes a socket a jar has bound, nor anything a link at the name
-leads to. Any other answer (a link, a file that isn't a socket, a directory
-open to others) can't be told, and the refusal names the path. macOS refuses a full backlog too, so there a jar from before the
+leads to. With the lock free, spyc's check doesn't connect: a jar ending
+lets go of its lock a moment before its socket closes, so a dead jar's
+socket may still answer then, and a start right after it was refused as
+taken. Anything else at the name (a link, a file that isn't a socket, a
+directory open to others, with no lock file any answer but a refusal) can't
+be told, and the refusal names the path. macOS refuses a full backlog too, so there a jar from before the
 lock that isn't accepting reads as dead; every jar since R32b has its lock
 file, kept fresh while it lives. The spyc a `^d` starts restores the save that `^d` made, by its id
 (`--handed-over-session`), not the newest under the name, which the other
