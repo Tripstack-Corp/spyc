@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
+use crate::fork_lock::Fork;
 use crate::pane::jar::Signals;
 use crate::pane::jar::fake::{FakeJar, Reading, host_in_fake_jar};
 use spyc_jar::proto::Msg;
@@ -401,7 +402,9 @@ fn a_quit_and_a_detach_say_on_standard_error_what_a_jar_never_took() {
                 "--test-threads=1",
             ])
             .env("JAR_TEST_SAY", how);
-        let out = crate::test_jars::in_this_slot(&mut child).output().unwrap();
+        let out = crate::test_jars::in_this_slot(&mut child)
+            .fork_output()
+            .unwrap();
         let (stdout, stderr) = (
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),
