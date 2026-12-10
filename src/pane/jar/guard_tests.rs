@@ -268,55 +268,180 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
 /// Issue #1935, every site: the jar's client sets a timeout on a jar's
 /// socket only through `client.rs`'s `set_timeout`, where a refused one
 /// (macOS's `EINVAL` once the peer has closed, which Linux never answers)
-/// is met, and which a debug build's `SPYC_JAR_TIMEOUT_FAULT` reaches. Found
-/// by `grep -rn "set_read_timeout\|set_write_timeout"` over
-/// `crates/spyc-jar/src/client.rs`, `client/` and `attach.rs`.
+/// is met, and which a debug build's `SPYC_JAR_TIMEOUT_FAULT` reaches. The
+/// scan reads every file of `crates/spyc-jar/src` for the bare names that
+/// set a socket's timeout, called or not, so a function pointer or a helper
+/// in another file is a site too. Each site found must be one of `SITES`,
+/// the jar's own included, and each of `SITES` must be found: a site added,
+/// moved or gone fails it. Found by `grep -rnw
+/// "set_read_timeout\|set_write_timeout" crates/spyc-jar/src`.
 #[test]
 fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
+    const NAMES: [&str; 5] = [
+        "set_read_timeout",
+        "set_write_timeout",
+        "set_socket_timeout",
+        "SO_RCVTIMEO",
+        "SO_SNDTIMEO",
+    ];
+    // (file, function, name, why it may set one there)
+    const SITES: [(&str, &str, &str, &str); 11] = [
+        (
+            "client.rs",
+            "set_timeout",
+            "set_read_timeout",
+            "the client's one place",
+        ),
+        (
+            "client.rs",
+            "set_timeout",
+            "set_write_timeout",
+            "the client's one place",
+        ),
+        (
+            "held.rs",
+            "carried",
+            "set_read_timeout",
+            "a held jar, on a connection that crossed",
+        ),
+        (
+            "held.rs",
+            "carried",
+            "set_write_timeout",
+            "a held jar, on a connection that crossed",
+        ),
+        (
+            "held.rs",
+            "lookup",
+            "set_read_timeout",
+            "a held jar, on a lookup",
+        ),
+        (
+            "held.rs",
+            "lookup",
+            "set_write_timeout",
+            "a held jar, on a lookup",
+        ),
+        (
+            "jar/accept.rs",
+            "register",
+            "set_write_timeout",
+            "the jar, on a lookup",
+        ),
+        (
+            "jar/accept.rs",
+            "serve",
+            "set_write_timeout",
+            "the jar, on a new connection",
+        ),
+        (
+            "jar/accept.rs",
+            "serve",
+            "set_write_timeout",
+            "the jar, its welcome sent",
+        ),
+        (
+            "jar/conn.rs",
+            "stream_log",
+            "set_write_timeout",
+            "the jar's writer to a connection",
+        ),
+        (
+            "upgrade.rs",
+            "hold",
+            "set_read_timeout",
+            "the jar, on its holder's socket",
+        ),
+    ];
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
-    let mut files = vec![src.join("client.rs"), src.join("attach.rs")];
-    for entry in std::fs::read_dir(src.join("client")).unwrap() {
-        files.push(entry.unwrap().path());
-    }
-    let mut sets = Vec::new();
-    for path in &files {
-        let file = path.strip_prefix(&src).unwrap().display().to_string();
-        let text = std::fs::read_to_string(path).unwrap();
-        let mut function = String::new();
-        for line in crate::guard_support::production_half(&text).lines() {
-            let t = line.trim_start();
-            if t.starts_with("//") {
+    let mut files = 0;
+    let mut found = Vec::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
                 continue;
             }
-            if let Some((head, rest)) = t.split_once("fn ")
-                && !head.contains('"')
-                && !head.contains('.')
-            {
-                function = rest
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .next()
-                    .unwrap_or_default()
-                    .to_string();
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
             }
-            if t.contains("set_read_timeout(") || t.contains("set_write_timeout(") {
-                sets.push((file.clone(), function.clone(), t.to_string()));
+            files += 1;
+            let file = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut function = String::new();
+            for line in crate::guard_support::production_half(&text).lines() {
+                let t = line.trim_start();
+                if t.starts_with("//") {
+                    continue;
+                }
+                if let Some(rest) = t
+                    .split_once("fn ")
+                    .filter(|(head, _)| !head.contains('"') && !head.contains('.'))
+                    .map(|(_, rest)| rest)
+                {
+                    function = rest
+                        .split(|c: char| !ident(c))
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                for name in NAMES {
+                    for (at, _) in t.match_indices(name) {
+                        let before = t[..at].chars().next_back();
+                        let after = t[at + name.len()..].chars().next();
+                        if !before.is_some_and(ident) && !after.is_some_and(ident) {
+                            found.push((file.clone(), function.clone(), name.to_string()));
+                        }
+                    }
+                }
             }
         }
     }
     assert!(
-        sets.iter()
+        files >= 20,
+        "premise: the scan reads the jar crate's files ({files} read)"
+    );
+    assert!(
+        found
+            .iter()
             .filter(|(file, function, _)| file == "client.rs" && function == "set_timeout")
             .count()
             >= 2,
-        "premise: the scan finds the client's timeouts, both in `set_timeout` ({sets:?})"
+        "premise: the scan finds the client's timeouts, both in `set_timeout` ({found:?})"
     );
-    let stray: Vec<_> = sets
+    let mut missing: Vec<_> = SITES
         .iter()
-        .filter(|(file, function, _)| !(file == "client.rs" && function == "set_timeout"))
+        .map(|(file, function, name, _)| {
+            (
+                (*file).to_string(),
+                (*function).to_string(),
+                (*name).to_string(),
+            )
+        })
         .collect();
+    let mut stray = Vec::new();
+    for site in found {
+        match missing.iter().position(|s| *s == site) {
+            Some(i) => {
+                missing.swap_remove(i);
+            }
+            None => stray.push(site),
+        }
+    }
     assert!(
         stray.is_empty(),
-        "a timeout set on a jar's socket outside `set_timeout` is refused on macOS once the jar has closed, where no test on Linux sees it: {stray:#?}"
+        "a timeout set on a socket outside `SITES` is, on the client's side, refused on macOS once the jar has closed, where no test on Linux sees it: {stray:#?}"
+    );
+    assert!(
+        missing.is_empty(),
+        "a site of `SITES` is gone or has moved; its entry goes with it: {missing:#?}"
     );
 }
 
