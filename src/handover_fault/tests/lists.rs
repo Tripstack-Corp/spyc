@@ -1029,7 +1029,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the store of spyc-jar binaries",
     ),
     (
-        "src/pane/mod.rs",
+        "src/pane/scroll.rs",
         "save_to_file",
         "a scratch or chosen file for viewing or saving what is shown",
     ),
