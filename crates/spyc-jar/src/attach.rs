@@ -164,7 +164,10 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
     relay_input(&link, ended_tx.clone())?;
     relay_size(&link)?;
     for n in 0.. {
-        let tx = start(client, n, &written, &ended_tx)?;
+        let tx = match start(client, n, &written, &ended_tx) {
+            Ok(tx) => tx,
+            Err(e) => return met_in(&e).map(|met| met.to_string().into()).ok_or(e),
+        };
         {
             let mut current = lock(&link);
             // What waits in the terminal's input was typed while this client
@@ -201,14 +204,25 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
 }
 
 /// Begin connection `n`: name the terminal, replay what it hasn't shown, give
-/// its size, and relay the output on a thread of its own.
+/// its size, and relay the output on a thread of its own. A jar that closed
+/// before these went out may have sent a critical kind this client doesn't
+/// know first: the error is then that kind's (the client rule).
 fn start(
     client: Client,
     n: u64,
     written: &Arc<AtomicU64>,
     ended: &mpsc::Sender<Ended>,
 ) -> anyhow::Result<Outbox> {
-    let (rx, tx) = client.split_queued(ATTACH_PING, WRITE_STALL)?;
+    let (mut rx, tx) = client.split_queued(ATTACH_PING, WRITE_STALL)?;
+    if let Err(e) = send_start(&tx, written) {
+        return Err(met_before_end(&mut rx).map_or_else(|| e.into(), anyhow::Error::from));
+    }
+    relay_output(rx, tx.clone(), n, Arc::clone(written), ended.clone())?;
+    Ok(tx)
+}
+
+/// What a connection starts with: the terminal, the replay and the size.
+fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<()> {
     // What kind of terminal this is, sent before any input: the program reads
     // it once a terminal attaches (spyc routes OSC 52 and 9 by it).
     tx.send(&Msg::SetInfo {
@@ -221,9 +235,19 @@ fn start(
     })?;
     // The jar tells its program this owner attached (`attached`), and the
     // program repaints for it; this terminal's size is all it needs from here.
-    tx.send(&resize(size()))?;
-    relay_output(rx, tx.clone(), n, Arc::clone(written), ended.clone())?;
-    Ok(tx)
+    tx.send(&resize(size()))
+}
+
+/// The critical kind this client doesn't know among what the jar sent
+/// before `rx`'s connection ended, if it sent one.
+fn met_before_end(rx: &mut Receiver) -> Option<UnknownKind> {
+    loop {
+        match rx.recv(ATTACH_PING) {
+            Ok(Some(_)) => {}
+            Ok(None) => return None,
+            Err(e) => return met_in(&e),
+        }
+    }
 }
 
 /// Output to the terminal, acknowledged once written; what ends connection
