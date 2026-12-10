@@ -1,16 +1,19 @@
 //! Input on a terminal below the size a frame is laid out in (#1874). The
 //! frame there is one line of notice, so a key or a click would act on a
 //! screen nobody can see: only detach answers, as `^d`, `Space d` or, from
-//! the pane, `^a Space d`, or as a key bound to detach (`map … detach`). A
-//! key bound to a script starts nothing, and a script already running carries
-//! on. The floor applies in one place, [`App::handle_input`], where the
+//! the pane, `^a Space d`, or as a key bound to detach (`map … detach`),
+//! whatever pager, menu or overlay was open when the terminal shrank. A key
+//! bound to a script starts nothing, and a script already running carries on.
+//! The floor applies in one place, [`App::handle_input`], where the
 //! terminal's keys, pastes and clicks are dispatched; a guard below keeps it
 //! there.
 
 use anyhow::Result;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
-use super::super::{App, Effect, route};
+use super::super::modal::Modal;
+use super::super::route::{self, RouteSnapshot};
+use super::super::{App, Effect};
 use crate::keymap::{Action, BoundAction, Resolver, ResolverOutcome, UserKeymap};
 
 impl App {
@@ -37,11 +40,12 @@ impl App {
     /// `key` below the floor. A key that ends a detach chord detaches, and one
     /// that begins or continues a chord arms it, if the chord can still end in
     /// detach. Any other key is dropped and cancels the chord it would have
-    /// ended, so nothing it began can finish. A key bound for a pager, a menu
-    /// or the pane's program is dropped too, and a prompt takes only detach:
-    /// none of them is drawn. A key bound to a script starts nothing.
+    /// ended, so nothing it began can finish. A pager, a menu or an overlay
+    /// is not drawn, so it takes no key: the key routes as if it were closed
+    /// ([`under_the_undrawn`]). A key for the pane's program is dropped, and
+    /// a prompt takes only detach. A key bound to a script starts nothing.
     fn key_below_the_floor(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
-        let snap = self.route_snapshot();
+        let snap = under_the_undrawn(self.route_snapshot());
         match route::route_input(snap, route::InputKind::Key(key)) {
             route::InputSink::Resolver => {}
             route::InputSink::Prompt => return self.detach_through_prompt(key),
@@ -91,18 +95,31 @@ impl App {
 
     /// The terminal grew back above the floor: a chord still pending was typed
     /// where nothing showed it, so it ends here rather than taking the next key
-    /// as its end. An open menu keeps its own state.
+    /// as its end. An open menu stays open.
     pub(super) fn end_blind_chord(&mut self) {
-        if self
+        self.state.resolver.cancel();
+        let menu_open = self
             .view
             .chord_hint
             .as_ref()
-            .is_some_and(|hint| hint.menu.is_some())
-        {
-            return;
+            .is_some_and(|hint| hint.menu.is_some());
+        if !menu_open {
+            self.clear_chord_hint();
         }
-        self.state.resolver.cancel();
-        self.clear_chord_hint();
+    }
+}
+
+/// `snap` with what nothing draws below the floor closed: a pager, an
+/// object's menu and every overlay but a running capture. A key then routes to
+/// the region beneath, where detach resolves as on a bare list, and the pane's
+/// program, an editor and a capture still own the keys that are theirs.
+fn under_the_undrawn(snap: RouteSnapshot) -> RouteSnapshot {
+    RouteSnapshot {
+        modal: snap.modal.filter(|modal| *modal == Modal::Capture),
+        menu_open: false,
+        pager_mount: None,
+        right_preview_focused: false,
+        ..snap
     }
 }
 
