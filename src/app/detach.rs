@@ -343,9 +343,15 @@ impl App {
         } else {
             "; its session wasn't saved again"
         };
+        self.say_release_unconfirmed(why, unsaved);
+    }
+
+    /// Say that `spyc/release`'s handover wasn't confirmed, and why, with
+    /// `more` after it: on standard error, in the event log and as a flash.
+    pub(super) fn say_release_unconfirmed(&mut self, why: &str, more: &str) {
         let said = format!(
             "attach: the handover to the spyc that asked wasn't confirmed ({why}): \
-             spyc keeps its tabs{unsaved}"
+             spyc keeps its tabs{more}"
         );
         eprintln!("spyc: {said}");
         self.state.note_event(&said);

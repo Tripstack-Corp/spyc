@@ -1189,7 +1189,8 @@ its socket thread says it wrote the answer (#1943): without that word (the
 write failed, or none came within the asker's own wait) it closes the asking
 connection and keeps the session, saved as its own again, its token kept and
 every jar still its own, so a later quit or save is its own and hands nothing
-over.
+over. A release the socket thread has already given up on when the loop takes
+it (it stopped waiting for the loop) is refused before anything is saved.
 
 <!-- SPYC-TRAP: handover-ready-before-release -->
 `^d` in a plain spyc and `:upgrade` (`src/app/detach.rs`) do the same before

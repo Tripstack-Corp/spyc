@@ -77,6 +77,8 @@ pub struct ReleaseAnswer {
     /// the answer was written: an answer still under way then never arrives
     /// whole.
     conn: Option<std::os::unix::net::UnixStream>,
+    /// A word [`Self::gave_up`] read before the loop waited for it.
+    early: Option<Result<(), String>>,
 }
 
 /// How long the loop waits for [`ReleaseAnswer`]'s word before it says it
@@ -90,7 +92,15 @@ impl ReleaseAnswer {
         conn: Option<std::os::unix::net::UnixStream>,
     ) -> (mpsc::Sender<Result<(), String>>, Self) {
         let (said, written) = mpsc::channel();
-        (said, Self { written, conn })
+        let early = None;
+        (
+            said,
+            Self {
+                written,
+                conn,
+                early,
+            },
+        )
     }
 
     /// One whose answer has been written, for a test that drives the loop
@@ -111,6 +121,9 @@ impl ReleaseAnswer {
         say: &mut dyn std::io::Write,
     ) -> Result<(), String> {
         use mpsc::RecvTimeoutError::{Disconnected, Timeout};
+        if let Some(word) = &self.early {
+            return word.clone();
+        }
         let first = cap.min(ANSWER_WRITTEN_SAY);
         let word = match self.written.recv_timeout(first) {
             Err(Timeout) if cap > first => {
@@ -126,6 +139,24 @@ impl ReleaseAnswer {
             Ok(written) => written,
             Err(Timeout) => Err(format!("no word that it was written within {cap:?}")),
             Err(Disconnected) => Err("the socket thread ended without a word".into()),
+        }
+    }
+
+    /// Why no answer can reach the spyc that asked any more, when its socket
+    /// thread has already given up: it wrote an error in the answer's place
+    /// (it stopped waiting for the loop), or ended without a word. `None`
+    /// while it waits for the loop's answer.
+    pub fn gave_up(&mut self) -> Option<String> {
+        match self.written.try_recv() {
+            Ok(Ok(())) => {
+                self.early = Some(Ok(()));
+                None
+            }
+            Ok(Err(why)) => Some(why),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some("the socket thread ended without a word".into())
+            }
         }
     }
 

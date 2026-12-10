@@ -832,10 +832,18 @@ impl App {
     /// something would end with this spyc.
     pub(super) fn release_session(
         &mut self,
-        answer: crate::mcp_cmd::ReleaseAnswer,
+        mut answer: crate::mcp_cmd::ReleaseAnswer,
     ) -> crate::mcp_cmd::McpResponse {
         let _step = crate::handover_fault::step();
         use crate::mcp_cmd::McpResponse;
+        // Taken up after the socket thread stopped waiting: no answer can
+        // reach the spyc that asked, so nothing is saved or let go.
+        if let Some(why) = answer.gave_up() {
+            self.say_release_unconfirmed(&why, "");
+            return McpResponse::Error {
+                message: format!("the spyc that asked has stopped waiting ({why}), so it stays"),
+            };
+        }
         if let Some(what) = self.what_cant_be_released() {
             return McpResponse::Error {
                 message: format!("{what}, so it stays"),
