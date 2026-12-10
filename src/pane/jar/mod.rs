@@ -955,7 +955,9 @@ fn connect(
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
     let program = process_of(from.pid);
-    let (rx, out) = client.split_queued(PING_EVERY, WRITE_STALL)?;
+    let (rx, out) = client
+        .split_queued(PING_EVERY, WRITE_STALL)
+        .map_err(|unsplit| unsplit.error)?;
     out.send(&Msg::Replay { from: from.replay })?;
     // R30a: the jar names its owner's MCP socket to the pane's proxy and hooks,
     // which follow it to this spyc after a crash, a handover or an upgrade.

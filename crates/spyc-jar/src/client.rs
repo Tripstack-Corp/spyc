@@ -91,9 +91,44 @@ pub struct Client {
     write: Arc<Mutex<UnixStream>>,
 }
 
-/// macOS's answer to a timeout set on a socket whose peer has closed.
-fn refused() -> io::Error {
-    io::Error::from_raw_os_error(rustix::io::Errno::INVAL.raw_os_error())
+/// Which of a socket's timeouts [`set_timeout`] sets.
+#[derive(Clone, Copy)]
+enum Timeout {
+    Read,
+    Write,
+}
+
+/// Set a timeout on a jar's socket: every one this client sets goes through
+/// here (spyc's `the_client_sets_a_jar_sockets_timeouts_in_one_place`).
+/// macOS refuses one with `EINVAL` once the socket's peer has closed, where
+/// Linux takes it, and so does a debug build asked to
+/// ([`crate::pause::refuses_timeout`]).
+fn set_timeout(sock: &UnixStream, which: Timeout, wait: Duration) -> io::Result<()> {
+    if crate::pause::refuses_timeout(sock) {
+        return Err(io::Error::from_raw_os_error(
+            rustix::io::Errno::INVAL.raw_os_error(),
+        ));
+    }
+    match which {
+        Timeout::Read => sock.set_read_timeout(Some(wait)),
+        Timeout::Write => sock.set_write_timeout(Some(wait)),
+    }
+}
+
+/// A [`Client::split_queued`] that failed: its error, and the connection's
+/// receiving half, from which what the jar sent before the failure is still
+/// read.
+pub struct Unsplit {
+    pub rx: Receiver,
+    pub error: io::Error,
+}
+
+impl std::fmt::Debug for Unsplit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Unsplit")
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How long the rest of a frame may take once its first byte is in, however
@@ -305,10 +340,7 @@ impl Client {
 
     fn read_timeout(&mut self, wait: Duration) -> io::Result<()> {
         if self.timeout != Some(wait) {
-            if crate::pause::refuses_timeout(self.read.get_ref()) {
-                return Err(refused());
-            }
-            self.read.get_ref().set_read_timeout(Some(wait))?;
+            set_timeout(self.read.get_ref(), Timeout::Read, wait)?;
             self.timeout = Some(wait);
         }
         Ok(())
@@ -330,29 +362,44 @@ impl Client {
 impl Client {
     /// Split into the receiving half and an [`Outbox`] whose writer pings
     /// after `idle` with nothing to send, and gives up on a jar whose socket
-    /// takes no bytes for `stall`.
-    pub fn split_queued(self, idle: Duration, stall: Duration) -> io::Result<(Receiver, Outbox)> {
-        let sock = Arc::new(
-            self.write
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .try_clone()?,
-        );
-        if crate::pause::refuses_timeout(&sock) {
-            return Err(refused());
-        }
-        sock.set_write_timeout(Some(stall))?;
+    /// takes no bytes for `stall`. A failure gives the receiving half back
+    /// with its error ([`Unsplit`]).
+    pub fn split_queued(
+        self,
+        idle: Duration,
+        stall: Duration,
+    ) -> Result<(Receiver, Outbox), Unsplit> {
+        let cloned = self
+            .write
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .try_clone();
+        let sock = match cloned.and_then(|s| set_timeout(&s, Timeout::Write, stall).map(|()| s)) {
+            Ok(s) => Arc::new(s),
+            Err(error) => {
+                return Err(Unsplit {
+                    rx: Receiver(self),
+                    error,
+                });
+            }
+        };
         let (queue, frames) = mpsc::channel();
         let queued = Arc::new(AtomicUsize::new(0));
         let writing = Arc::new(Writing::default());
         let writer = (Arc::clone(&sock), Arc::clone(&queued), Arc::clone(&writing));
-        crate::threads::start("jar-outbox", move || {
+        let started = crate::threads::start("jar-outbox", move || {
             let _ended = WriterEnded(&writer.2);
             write_queued(&writer.0, &frames, &writer.1, &writer.2, idle);
             // Gone before the pause, so a send after it fails.
             drop(frames);
             crate::pause::at("outbox-ended");
-        })?;
+        });
+        if let Err(error) = started {
+            return Err(Unsplit {
+                rx: Receiver(self),
+                error,
+            });
+        }
         Ok((
             Receiver(self),
             Outbox {

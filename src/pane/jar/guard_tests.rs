@@ -265,6 +265,61 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
     );
 }
 
+/// Issue #1935, every site: the jar's client sets a timeout on a jar's
+/// socket only through `client.rs`'s `set_timeout`, where a refused one
+/// (macOS's `EINVAL` once the peer has closed, which Linux never answers)
+/// is met, and which a debug build's `SPYC_JAR_TIMEOUT_FAULT` reaches. Found
+/// by `grep -rn "set_read_timeout\|set_write_timeout"` over
+/// `crates/spyc-jar/src/client.rs`, `client/` and `attach.rs`.
+#[test]
+fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let mut files = vec![src.join("client.rs"), src.join("attach.rs")];
+    for entry in std::fs::read_dir(src.join("client")).unwrap() {
+        files.push(entry.unwrap().path());
+    }
+    let mut sets = Vec::new();
+    for path in &files {
+        let file = path.strip_prefix(&src).unwrap().display().to_string();
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut function = String::new();
+        for line in crate::guard_support::production_half(&text).lines() {
+            let t = line.trim_start();
+            if t.starts_with("//") {
+                continue;
+            }
+            if let Some((head, rest)) = t.split_once("fn ")
+                && !head.contains('"')
+                && !head.contains('.')
+            {
+                function = rest
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+            }
+            if t.contains("set_read_timeout(") || t.contains("set_write_timeout(") {
+                sets.push((file.clone(), function.clone(), t.to_string()));
+            }
+        }
+    }
+    assert!(
+        sets.iter()
+            .filter(|(file, function, _)| file == "client.rs" && function == "set_timeout")
+            .count()
+            >= 2,
+        "premise: the scan finds the client's timeouts, both in `set_timeout` ({sets:?})"
+    );
+    let stray: Vec<_> = sets
+        .iter()
+        .filter(|(file, function, _)| !(file == "client.rs" && function == "set_timeout"))
+        .collect();
+    assert!(
+        stray.is_empty(),
+        "a timeout set on a jar's socket outside `set_timeout` is refused on macOS once the jar has closed, where no test on Linux sees it: {stray:#?}"
+    );
+}
+
 /// The v1 inventory's F2: `JAR_PROTOCOL.md`'s version-1 text names every key
 /// a version-1 jar's description carries, a held jar's included, so a
 /// client knows what it may read. The keys are the `("key", …)` pairs

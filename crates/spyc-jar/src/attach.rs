@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use rustix::termios::{self, OptionalActions};
 
-use crate::client::{Client, Outbox, Receiver, Refusal, UnknownKind, met_in};
+use crate::client::{Client, Outbox, Receiver, Refusal, UnknownKind, Unsplit, met_in};
 use crate::proto::{Msg, Role, reason};
 use crate::state::{OWNER_LEFT, OwnerLeft};
 
@@ -204,9 +204,9 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
 }
 
 /// Begin connection `n`: name the terminal, replay what it hasn't shown, give
-/// its size, and relay the output on a thread of its own. A jar that closed
-/// before these went out may have sent a critical kind this client doesn't
-/// know first: the error is then that kind's (the client rule).
+/// its size, and relay the output on a thread of its own. A failure on the way
+/// is told by what the jar sent before the connection ended
+/// ([`set_up_failed`]).
 fn start(
     client: Client,
     n: u64,
@@ -214,9 +214,12 @@ fn start(
     ended: &mpsc::Sender<Ended>,
 ) -> anyhow::Result<Outbox> {
     crate::pause::at("attach-welcomed");
-    let (mut rx, tx) = client.split_queued(ATTACH_PING, WRITE_STALL)?;
+    let (mut rx, tx) = match client.split_queued(ATTACH_PING, WRITE_STALL) {
+        Ok(halves) => halves,
+        Err(Unsplit { mut rx, error }) => return Err(set_up_failed(&mut rx, error)),
+    };
     if let Err(e) = send_start(&tx, written) {
-        return Err(met_before_end(&mut rx).map_or_else(|| e.into(), anyhow::Error::from));
+        return Err(set_up_failed(&mut rx, e));
     }
     relay_output(rx, tx.clone(), n, Arc::clone(written), ended.clone())?;
     Ok(tx)
@@ -239,14 +242,18 @@ fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<()> {
     tx.send(&resize(size()))
 }
 
-/// The critical kind this client doesn't know among what the jar sent
-/// before `rx`'s connection ended, if it sent one.
-fn met_before_end(rx: &mut Receiver) -> Option<UnknownKind> {
+/// Why setting up `rx`'s connection failed, read from what the jar sent
+/// before the connection ended, never from the failure `e`: the critical
+/// kind this client doesn't know, if the jar sent one (the client rule), or
+/// else the connection's end. `e` is the answer only when the connection is
+/// still open with nothing more to read.
+fn set_up_failed(rx: &mut Receiver, e: std::io::Error) -> anyhow::Error {
     loop {
         match rx.recv(ATTACH_PING) {
             Ok(Some(_)) => {}
-            Ok(None) => return None,
-            Err(e) => return met_in(&e),
+            Ok(None) => return e.into(),
+            Err(end) if met_in(&end).is_some() => return end,
+            Err(end) => return end.context("the connection to the jar ended"),
         }
     }
 }
