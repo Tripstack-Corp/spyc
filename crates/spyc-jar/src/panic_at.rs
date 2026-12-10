@@ -18,6 +18,8 @@
 //! opened for writing and closed: a test acts while spyc stands at that
 //! point, and lets it go on when it is done, with no clock deciding either.
 //! - `app.new`: just before `App::new`, the terminal already taken (G8i).
+//! - `release.answer`: spyc's socket thread, holding the loop's answer to
+//!   `spyc/release` before it writes it to the spyc that asked (#1943).
 //!
 //! `app::mod_tests`' `every_panic_point_is_placed_and_tested` holds each point
 //! to one place in the code and a test that names it.
@@ -29,15 +31,17 @@ pub enum Point {
     AttachOutput,
     TuiInput,
     AppNew,
+    ReleaseAnswer,
 }
 
 impl Point {
     /// Every point.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::AttachRelay,
         Self::AttachOutput,
         Self::TuiInput,
         Self::AppNew,
+        Self::ReleaseAnswer,
     ];
 
     /// The name `SPYC_PANIC_AT` gives it.
@@ -47,6 +51,7 @@ impl Point {
             Self::AttachOutput => "attach.output",
             Self::TuiInput => "tui.input",
             Self::AppNew => "app.new",
+            Self::ReleaseAnswer => "release.answer",
         }
     }
 }

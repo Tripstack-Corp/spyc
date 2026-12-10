@@ -86,7 +86,11 @@ pub(super) fn request(
         _ => None,
     };
     if let Some((command, wait)) = asked {
-        return match ask_within(tx, command, wait) {
+        let answer = ask_within(tx, command, wait);
+        if method == RELEASE_METHOD {
+            spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseAnswer);
+        }
+        return match answer {
             Ok(answer) => send_result(w, id, answer),
             Err(why) => send_error(w, id.clone(), -32000, &why),
         };

@@ -130,6 +130,8 @@ struct World {
     /// The jars' pause point every process here is started with
     /// (`SPYC_JAR_PAUSE`), its FIFO in `p/`.
     pausing: Option<&'static str>,
+    /// The spycs' pause point (`SPYC_PAUSE_AT`), with its FIFO.
+    spyc_pausing: Option<std::ffi::OsString>,
     _dir: tempfile::TempDir,
 }
 
@@ -153,8 +155,24 @@ impl World {
         Self {
             root,
             pausing: None,
+            spyc_pausing: None,
             _dir: dir,
         }
+    }
+
+    /// A world whose spycs stop at `point` (`SPYC_PAUSE_AT`), and the FIFO
+    /// that lets one go on: one stands there once the FIFO can be opened to
+    /// write, and goes on as it closes.
+    fn pausing_spyc_at(point: &str) -> (Self, PathBuf) {
+        let mut world = Self::new();
+        let fifo = world.root.join("go");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {}", fifo.display());
+        world.spyc_pausing = Some(format!("{point}:{}", fifo.display()).into());
+        (world, fifo)
     }
 
     /// A world whose jars stop at `point` once the test makes its FIFO
@@ -256,6 +274,7 @@ impl World {
             env.push(("SPYC_JAR_PAUSE", point.into()));
             env.push(("SPYC_JAR_PAUSE_DIR", at("p")));
         }
+        env.extend(self.spyc_pausing.clone().map(|p| ("SPYC_PAUSE_AT", p)));
         env
     }
 
@@ -1664,6 +1683,109 @@ fn an_attach_takes_back_tabs_whose_jars_still_name_the_giver() {
     std::fs::remove_file(&fifo).unwrap();
     drop(go);
     wait_owned(&world, &jars, a.pid());
+}
+
+/// #1943: a spyc giving its session up (`spyc/release`) lets no jar go
+/// before its answer has been sent to the spyc that asked. Here its socket
+/// thread holds the answer (`release.answer`), and it is killed as it lets
+/// its first jar go (`release.released:1`). Had it let that jar go with the
+/// answer unsent, it would die with it unsent: the taker, never answered,
+/// would take back none of the jars it gave up, and they would be left to
+/// no one.
+#[test]
+fn a_release_lets_no_jar_go_before_its_answer_is_sent() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let _turn = Turn::take();
+    let (world, fifo) = World::pausing_spyc_at("release.answer");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let fault = Some("release.released:1");
+    let (mut b, _) = plain(&world, spyc, ("hb", "beta"), Runs::Tabs, fault);
+    let theirs = running(&world, &[(b.pid(), TABS)]);
+    b.type_keys(b"\x04");
+    assert!(b.exit().success(), "the ^d failed: {}", b.tail());
+    eventually(
+        "the session's jar runs",
+        || world.sessions().len() == 1,
+        String::new,
+    );
+    let socket = world.sessions().remove(0);
+    let name = socket.file_stem().unwrap().to_string_lossy().into_owned();
+    let giver = answered_pid(&socket, "program_pid");
+    let gave: Vec<PathBuf> = theirs.jars.keys().cloned().collect();
+    wait_owned(&world, &gave, giver);
+
+    let (a, _) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(&world, &[(giver, TABS), (a.pid(), TABS)]);
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let log = world.state().join(format!("spyc/stderr/{giver}.log"));
+    let said = || std::fs::read_to_string(&log).unwrap_or_default();
+    let seen = || {
+        format!(
+            "the giver {}, its log {:?}; {}",
+            if alive(giver) { "runs" } else { "has died" },
+            said(),
+            a.tail()
+        )
+    };
+    // The giver has answered, and its socket thread holds the answer unsent;
+    // one that lets its jars go meanwhile dies at the fault, perhaps before
+    // the FIFO is seen open.
+    let mut gate = None;
+    eventually(
+        "the giving spyc holds its answer at release.answer, or dies",
+        || {
+            gate = gate.take().or_else(|| {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+                    .open(&fifo)
+                    .ok()
+            });
+            gate.is_some() || !alive(giver)
+        },
+        seen,
+    );
+    eventually(
+        "the giving spyc waits for its answer to be sent, or dies",
+        || said().contains("waiting for its answer to spyc/release to be sent") || !alive(giver),
+        seen,
+    );
+    if !alive(giver) {
+        eventually(
+            "the jars it gave up hear it go",
+            || gave.iter().all(|s| pid_of(s, "owner_pid") != Some(giver)),
+            String::new,
+        );
+    }
+    let owners: Vec<_> = gave
+        .iter()
+        .map(|s| (described(s, "owner"), described(s, "owner_pid")))
+        .collect();
+    assert!(
+        alive(giver),
+        "the giving spyc let a jar go with its answer to spyc/release unsent, and died at \
+         release.released:1 without sending it: the taking spyc never heard it, and the jars \
+         given up are left to no one: owners {owners:?}; its log {:?}; {}",
+        said(),
+        a.tail()
+    );
+    drop(gate);
+    eventually(
+        "the giving spyc dies at release.released:1",
+        || !alive(giver),
+        || a.tail(),
+    );
+    assert!(
+        world.fault_said(giver, "release.released:1", ""),
+        "the giving spyc died, but not at release.released:1"
+    );
+    let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &all, a.pid());
+    no_check_fired(&world, "after the release");
 }
 
 /// #1423 (the refuter's fourth round): the run-time check. A write in a
