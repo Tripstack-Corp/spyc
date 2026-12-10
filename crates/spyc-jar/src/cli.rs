@@ -146,9 +146,13 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     // A start that fails once this process holds its socket's lock is
     // written beside the socket, in a directory that is this user's alone.
     // Only the lock's holder writes that record: a start that failed before,
-    // as at a live jar's socket, would write into that jar's.
+    // as at a live jar's socket, would write into that jar's. A start that
+    // found another jar answering there writes nothing either (`Answered`).
     start_jar(cfg, start).inspect_err(|e| {
-        if crate::lock::taken() && socket.parent().is_some_and(|d| private_dir(d).is_ok()) {
+        if crate::lock::taken()
+            && !e.is::<Answered>()
+            && socket.parent().is_some_and(|d| private_dir(d).is_ok())
+        {
             crate::record::note(
                 &socket,
                 crate::record::Kind::Failure,
@@ -157,6 +161,21 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
         }
     })
 }
+
+/// A start that found another jar answering at its socket. Only a jar that
+/// holds no lock there can answer, as a jar from before the lock: this start
+/// took the lock, but the record beside the socket is the answering jar's,
+/// and this start writes nothing into it.
+#[derive(Debug)]
+struct Answered(PathBuf);
+
+impl std::fmt::Display for Answered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a jar is already listening on {}", self.0.display())
+    }
+}
+
+impl std::error::Error for Answered {}
 
 /// Catch `SIGCHLD`, which the jar's starter may have left ignored: then the
 /// kernel reaps the jar's program itself, and the program's exit, which the
@@ -227,7 +246,7 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
     )?;
     if cfg.socket.exists() {
         if UnixStream::connect(&cfg.socket).is_ok() {
-            bail!("a jar is already listening on {}", cfg.socket.display());
+            return Err(Answered(cfg.socket.clone()).into());
         }
         std::fs::remove_file(&cfg.socket)?;
     }
