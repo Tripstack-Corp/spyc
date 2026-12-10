@@ -1137,8 +1137,13 @@ impl LaterJar {
 
     /// `spyc-jar attach` to this jar, saying how it ended.
     fn attach(&self) -> Panicking {
+        self.attach_env(&[])
+    }
+
+    /// [`Self::attach`], with `env` set.
+    fn attach_env(&self, env: &[(&str, &str)]) -> Panicking {
         let script = r#""$0" attach "$1" "$2"; echo "CLIENT-ENDED:$?""#;
-        attached_through(&self.socket, self.dir.path(), script, &[])
+        attached_through(&self.socket, self.dir.path(), script, env)
     }
 }
 
@@ -1219,6 +1224,46 @@ fn a_client_asking_why_names_the_unknown_critical_kind_it_met() {
         jar.lookups(),
         1,
         "the client asked again after a kind it doesn't know"
+    );
+}
+
+/// #1796, the client rule: a jar that sends a critical kind the attach
+/// client doesn't know right after its `welcome`, and closes at once. The
+/// close fails the sends the client makes as it starts, and the client still
+/// names the kind, attaching no more and asking no lookup. The client is held
+/// at `attach-starting`, its terminal sent and its replay not, until its
+/// outbox's writer has met the close and ended (`outbox-ended`), so its next
+/// send fails every time: unheld, that comes 1 run in 20 under load.
+#[test]
+fn a_client_whose_jar_sends_an_unknown_critical_kind_and_closes_at_once_names_it() {
+    let pauses = Pauses::new(&["attach-starting", "outbox-ended"]);
+    let jar = LaterJar::start(Some(vec![("pid".into(), "4242".into())]));
+    let client = jar.attach_env(&[
+        ("SPYC_JAR_PAUSE", "attach-starting,outbox-ended"),
+        ("SPYC_JAR_PAUSE_DIR", pauses.dir.path().to_str().unwrap()),
+    ]);
+    let mut conn = jar.next_owner_of(&client);
+    // One write, so the client reads the kind with its welcome.
+    let mut sent = spyc_jar::proto::encode(&later_welcome());
+    sent.extend(later_critical_frame());
+    conn.write_all(&sent).unwrap();
+    drop(conn);
+    let starting = pauses.reached("attach-starting");
+    drop(pauses.reached("outbox-ended"));
+    drop(starting);
+    let shown = ended(client);
+    assert!(
+        shown.contains(&format!("kind {LATER_KIND}")),
+        "the client didn't say which kind ended it: {shown}"
+    );
+    assert!(
+        jar.owners.try_recv().is_err(),
+        "the client attached again after a kind it doesn't know"
+    );
+    assert_eq!(
+        jar.lookups(),
+        0,
+        "the client asked its jar why after a kind it doesn't know"
     );
 }
 

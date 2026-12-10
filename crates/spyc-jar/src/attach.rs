@@ -215,6 +215,7 @@ fn start(
         key: TERMINAL_KEY.into(),
         value: terminal_kind(std::env::var_os("SSH_CONNECTION").is_some()).into(),
     })?;
+    crate::pause::at("attach-starting");
     tx.send(&Msg::Replay {
         from: written.load(Ordering::SeqCst),
     })?;
