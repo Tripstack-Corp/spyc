@@ -1931,6 +1931,136 @@ fn a_release_whose_answer_fails_to_be_written_keeps_the_session() {
     no_check_fired(&world, "after the release");
 }
 
+/// The owner's ruling on #1943, on a write that really fails: the asking
+/// spyc is killed while the giving spyc's socket thread stands before the
+/// write of its answer to `spyc/release` (`release.answer`), so the write
+/// meets a closed connection. The giving spyc keeps its session: every jar
+/// its own, connected, the spyc running, saying the write failed, and the
+/// session saved as its own, never as released.
+#[test]
+fn a_release_whose_asker_is_gone_when_its_answer_is_written_keeps_the_session() {
+    let _turn = Turn::take();
+    let (mut world, fifo) = World::pausing_spyc_at("release.answer");
+    // Past what the test holds the write for, so the write decides, not the
+    // wait.
+    world.release_wait_ms = Some("60000");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (mut a, giver, name, gave, _) = giver_and_asker(&world, None);
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    let mut gate = None;
+    eventually(
+        "the giving spyc stands at release.answer, or quits",
+        || {
+            gate = gate.take().or_else(|| opened_to_write(&fifo));
+            gate.is_some() || !alive(giver)
+        },
+        || format!("its log {:?}; {}", said(), a.tail()),
+    );
+    assert!(
+        alive(giver),
+        "the giving spyc quit before it wrote its answer: its log {:?}",
+        said()
+    );
+    let asker = rustix::process::Pid::from_raw(a.pid()).unwrap();
+    rustix::process::kill_process(asker, rustix::process::Signal::KILL).unwrap();
+    let _ = a.exit();
+    drop(gate);
+    eventually(
+        "the giving spyc says the handover wasn't confirmed, or quits",
+        || said().contains("wasn't confirmed") || !alive(giver),
+        said,
+    );
+    let owners: Vec<_> = (gave.iter())
+        .map(|s| (s.clone(), described(s, "owner"), pid_of(s, "owner_pid")))
+        .collect();
+    assert!(
+        alive(giver),
+        "the giving spyc quit after its answer failed to be written: owners {owners:?}; \
+         its log {:?}",
+        said()
+    );
+    assert!(
+        said().contains("its write failed"),
+        "the giving spyc kept its session, but not for its failed write: its log {:?}",
+        said()
+    );
+    for (_, owner, pid) in &owners {
+        assert!(
+            *pid == Some(giver) && owner.as_deref().is_some_and(|o| o.starts_with("connected")),
+            "a jar left the giving spyc {giver} after its answer failed to be written: \
+             owners {owners:?}; its log {:?}",
+            said()
+        );
+    }
+    let saved = world.saved();
+    assert!(
+        saved.iter().any(|m| m.name == name && m.pid == Some(giver)),
+        "the giving spyc didn't save {name} as its own again: {saved:?}"
+    );
+    assert!(
+        !saved.iter().any(|m| m.name == name && m.pid.is_none()),
+        "the giving spyc saved {name} as released: {saved:?}"
+    );
+    no_check_fired(&world, "after the release");
+}
+
+/// The owner's ruling on #1943, at the end of the wait: a spyc that keeps its
+/// session because its answer to `spyc/release` wasn't written in time (its
+/// socket thread held at `release.answer`, the wait cut to a second) closes
+/// the asking connection, so the answer, written after while the asking
+/// spyc still waits, never reaches it. The asking spyc takes nothing, and
+/// saves none of the kept session's jars as its own.
+#[test]
+fn an_answer_written_after_its_release_was_kept_is_taken_by_no_one() {
+    let _turn = Turn::take();
+    let (mut world, fifo) = World::pausing_spyc_at("release.answer");
+    world.release_wait_ms = Some("1000");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, None);
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    let mut gate = None;
+    eventually(
+        "the giving spyc stands at release.answer, or quits",
+        || {
+            gate = gate.take().or_else(|| opened_to_write(&fifo));
+            gate.is_some() || !alive(giver)
+        },
+        || format!("its log {:?}; {}", said(), a.tail()),
+    );
+    eventually(
+        "the giving spyc says the handover wasn't confirmed, or quits",
+        || said().contains("wasn't confirmed") || !alive(giver),
+        said,
+    );
+    // The asking spyc's own wait (30 s) runs on: the write goes now.
+    drop(gate);
+    let attached = format!("attached{name}");
+    let refused = format!("attachproject{name}:");
+    eventually(
+        "the asking spyc says what became of its attach",
+        || {
+            let shown = squeezed(&a.text());
+            shown.contains(&attached) || shown.contains(&refused)
+        },
+        || a.tail(),
+    );
+    assert!(
+        !squeezed(&a.text()).contains(&attached),
+        "the asking spyc took a session its giver kept: the giver's log {:?}; {}",
+        said(),
+        a.tail()
+    );
+    kept(&world, &a, (giver, &name), &gave, &before);
+    let saved = world.saved();
+    assert!(
+        !(saved.iter()).any(|m| m.pid == Some(a.pid()) && gave.iter().any(|j| m.jars.contains(j))),
+        "the asking spyc saved a jar of the session its giver kept: {saved:?}"
+    );
+    no_check_fired(&world, "after the release");
+}
+
 /// #1945: a spyc whose socket thread stops waiting for its loop to take up
 /// `spyc/release` (here at once) tells the asking spyc it didn't answer;
 /// the loop, taking the release up after, keeps its session: every jar its
