@@ -334,8 +334,13 @@ mod tests {
         let mcp = PathBuf::from("/tmp/spyc-later/mcp.sock");
         let critical = frame(LATER_JAR_KIND, CRITICAL, b"a later order");
         let jar = later_lookup(dir.path(), critical, later_fields(&mcp));
+        // The stand-in spyc goes once the proxy's first request reaches it,
+        // as a spyc that goes mid-run does: the proxy has set up its first
+        // connection, and meets the end in its exchange. macOS refuses a
+        // timeout on a socket whose peer has already closed.
         let (gone, server_side) = UnixStream::pair().unwrap();
-        drop(server_side);
+        let stand_in =
+            std::thread::spawn(move || read_lsp_message(&mut BufReader::new(server_side)).is_ok());
         let stdin = [
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
             r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}"#,
@@ -354,6 +359,12 @@ mod tests {
             )
         })
         .unwrap();
+        // The proxy has ended, and its end of the pair with it.
+        let reached = stand_in.join().expect("the stand-in spyc ends");
+        assert!(
+            reached,
+            "premise: the proxy's first request reached the stand-in spyc"
+        );
         let log = std::fs::read_to_string(dir.path().join("mcp.log")).unwrap_or_default();
         let named = format!("kind {LATER_JAR_KIND}");
         assert_eq!(
