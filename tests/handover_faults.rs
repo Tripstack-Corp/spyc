@@ -38,6 +38,7 @@ const READ_POLL: Duration = Duration::from_millis(200);
 /// Reaching it and its welcome each get half of `HANG_GUARD`, so the whole
 /// wait is the hang guard's. A refusal is the jar's answer, and fails at once.
 fn connect_jar(socket: &Path, role: Role, token: &[u8]) -> (Client, Msg) {
+    spyc_jar::patience::install_hang_sampler();
     Client::connect(socket, role, patience::HANG_GUARD / 2, token).unwrap_or_else(|e| {
         let refused = e.downcast_ref::<spyc_jar::client::Refusal>().is_some();
         assert!(!refused, "the jar at {} refused: {e:#}", socket.display());
@@ -1616,6 +1617,7 @@ fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) ->
     );
     let mut stream = stream.expect("connected");
     stream.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
+    spyc_jar::patience::install_hang_sampler();
     let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })
         .to_string();
     write!(stream, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
@@ -1625,7 +1627,7 @@ fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) ->
         let mut line = String::new();
         reader.read_line(&mut line).unwrap_or_else(|e| {
             panic!(
-                "spyc's reply, read under the hang guard ({:?}, not a verdict): {e}",
+                "hang guard, not a verdict: spyc's reply, read under it ({:?}): {e}",
                 patience::HANG_GUARD
             )
         });
@@ -1640,7 +1642,7 @@ fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) ->
     let mut reply = vec![0; len];
     reader.read_exact(&mut reply).unwrap_or_else(|e| {
         panic!(
-            "spyc's reply, read under the hang guard ({:?}, not a verdict): {e}",
+            "hang guard, not a verdict: spyc's reply, read under it ({:?}): {e}",
             patience::HANG_GUARD
         )
     });

@@ -74,6 +74,7 @@ fn readable(s: &UnixStream) -> bool {
 /// Read output on `s` until it holds `needle`: false if the connection
 /// ends first. Its read timeout is the hang guard.
 fn output_until(s: &mut UnixStream, seen: &mut Vec<u8>, needle: &str) -> bool {
+    spyc_jar::patience::install_hang_sampler();
     while !String::from_utf8_lossy(seen).contains(needle) {
         match spyc_jar::proto::read_msg(s) {
             Ok(Some(Msg::Output { bytes, .. })) => seen.extend(bytes),
@@ -275,6 +276,7 @@ fn questions_past_the_outbox() -> Vec<u8> {
 /// Read `s` to the end of what the jar sends it. Its read timeout is the
 /// hang guard.
 fn read_to_the_end(s: &mut UnixStream) {
+    spyc_jar::patience::install_hang_sampler();
     loop {
         match spyc_jar::proto::read_msg(s) {
             Ok(_) => {}
