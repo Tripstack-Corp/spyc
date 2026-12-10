@@ -1267,6 +1267,52 @@ fn a_client_whose_jar_sends_an_unknown_critical_kind_and_closes_at_once_names_it
     );
 }
 
+/// #1796, the client rule, on macOS: a jar that sends a critical kind the
+/// attach client doesn't know after the client has read its `welcome`, and
+/// closes. The kind waits unread in the client's socket while the outbox's
+/// writer meets the close on its next write (a ping) and shuts the
+/// connection. On macOS that shutdown discards what the socket holds unread,
+/// so the client's start-up read finds only the end; on Linux the kind is
+/// still there. The client is held at `attach-starting`, its terminal sent
+/// and its replay not, until the writer has ended (`outbox-ended`).
+#[test]
+fn a_client_whose_jar_sends_an_unknown_critical_kind_after_its_welcome_and_closes_names_it() {
+    let pauses = Pauses::new(&["attach-starting", "outbox-ended"]);
+    let jar = LaterJar::start(Some(vec![("pid".into(), "4242".into())]));
+    let client = jar.attach_env(&[
+        ("SPYC_JAR_PAUSE", "attach-starting,outbox-ended"),
+        ("SPYC_JAR_PAUSE_DIR", pauses.dir.path().to_str().unwrap()),
+    ]);
+    let mut conn = jar.next_owner_of(&client);
+    spyc_jar::proto::write_msg(&mut conn, &later_welcome()).unwrap();
+    // The client is past its welcome: what comes now waits in its socket.
+    let starting = pauses.reached("attach-starting");
+    // Read what it sent, so the close below leaves nothing unread here.
+    heard_from(&conn).until("the client's terminal", |m| {
+        matches!(m, spyc_jar::proto::Msg::SetInfo { .. })
+    });
+    conn.write_all(&later_critical_frame()).unwrap();
+    let _ = conn.shutdown(std::net::Shutdown::Both);
+    drop(conn);
+    // The writer's next ping fails, and it shuts the connection and ends.
+    drop(pauses.reached("outbox-ended"));
+    drop(starting);
+    let shown = ended(client);
+    assert!(
+        shown.contains(&format!("kind {LATER_KIND}")),
+        "the client didn't say which kind ended it: {shown}"
+    );
+    assert!(
+        jar.owners.try_recv().is_err(),
+        "the client attached again after a kind it doesn't know"
+    );
+    assert_eq!(
+        jar.lookups(),
+        0,
+        "the client asked its jar why after a kind it doesn't know"
+    );
+}
+
 /// How long a fake jar waits for a client that says nothing before it goes
 /// back to its accept: the fake's pace, never a verdict.
 const WAIT: Duration = Duration::from_secs(10);
