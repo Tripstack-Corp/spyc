@@ -918,7 +918,9 @@ mod tests {
             let shut = app.execute_mcp_command(McpCommand::Shutdown);
             assert!(matches!(shut, McpResponse::Error { .. }), "{shut:?}");
             assert!(!app.state.should_quit, "spyc shutdown ended the session");
-            let given = app.execute_mcp_command(McpCommand::Release);
+            let given = app.execute_mcp_command(McpCommand::Release {
+                answer_sent: std::sync::mpsc::channel().1,
+            });
             assert!(matches!(given, McpResponse::Error { .. }), "{given:?}");
             assert!(!app.runtime.released, "the session was given away");
         });

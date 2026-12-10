@@ -202,8 +202,10 @@ pub enum McpCommand {
     Behind,
     /// `:attach project` in another spyc asks this one to let its session
     /// go (`spyc/release`): saved as no running spyc's, its jars let go, and
-    /// spyc gone. The answer names the session's file.
-    Release,
+    /// spyc gone. The answer names the session's file. `answer_sent` hangs
+    /// up once the socket thread has sent the answer, or failed to: no jar
+    /// is let go before then (#1943).
+    Release { answer_sent: mpsc::Receiver<()> },
     /// A control request (`spyc/shutdown`, `spyc/release`, `spyc/upgrade`)
     /// asks to be acted on (the 3.0 review, E1). The loop answers the socket
     /// of the session jar this spyc runs in, whose own check of `token` the
@@ -273,7 +275,7 @@ impl McpCommand {
                 | Self::OpenWorktree { .. }
                 | Self::RegisterScope { .. }
                 | Self::ReleaseScope { .. }
-                | Self::Release
+                | Self::Release { .. }
                 | Self::Shutdown
         )
     }

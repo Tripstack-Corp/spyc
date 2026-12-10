@@ -176,7 +176,7 @@ pub fn ask_behind(pid: u32) -> Option<bool> {
 
 /// How long `:attach project` waits for the other spyc to let its session go:
 /// past the socket thread's own wait for its loop.
-const RELEASE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+pub const RELEASE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Have the spyc of `pid` let its session go (`:attach project`): saved as
 /// no running spyc's, its jars let go, and spyc gone, asked with the

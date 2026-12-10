@@ -274,7 +274,7 @@ fn attaching_this_sessions_own_projects_is_refused() {
 fn a_session_with_a_tab_outside_a_jar_isnt_released() {
     with_two(|app, [x, _], homes, state| {
         agent_tab_in(app, x, &homes[0], "claude");
-        let answer = app.release_session();
+        let answer = app.release_session(std::sync::mpsc::channel().1);
         assert!(
             matches!(&answer, crate::mcp_cmd::McpResponse::Error { message } if message.contains("outside a jar")),
             "{answer:?}"
@@ -291,7 +291,8 @@ fn a_released_session_is_saved_once_for_the_spyc_that_takes_it() {
     with_two(|app, _, _, state| {
         app.state.session_name = Some("GIVEN_AWAY".into());
         claim(app, 1, String::new(), "src/x.rs");
-        let crate::mcp_cmd::McpResponse::Ok { message } = app.release_session() else {
+        let answer = app.release_session(std::sync::mpsc::channel().1);
+        let crate::mcp_cmd::McpResponse::Ok { message } = answer else {
             panic!("refused");
         };
         let id = serde_json::from_str::<serde_json::Value>(&message).unwrap()["session"]

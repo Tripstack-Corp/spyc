@@ -328,8 +328,10 @@ pub(super) struct Runtime {
     /// nothing more and signals no tab on its way out.
     pub(super) released: bool,
     /// The released session's save, once `spyc/release` has answered: its
-    /// jars are sent their queues and let go as this spyc quits.
-    pub(super) release_on_quit: Option<super::detach::SavedReleased>,
+    /// jars are sent their queues and let go as this spyc quits, once the
+    /// answer has been sent (the receiver hangs up).
+    pub(super) release_on_quit:
+        Option<(super::detach::SavedReleased, std::sync::mpsc::Receiver<()>)>,
     /// The place every tab's jar starts in: this user's when `None`, a
     /// test's own otherwise.
     pub(super) jar_place: Option<crate::pane::jar::Place>,

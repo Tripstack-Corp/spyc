@@ -902,6 +902,29 @@ impl App {
     }
 }
 
+/// How long a quit after `spyc/release` waits for its answer to be sent
+/// before it says so.
+const ANSWER_SENT_SAY: Duration = Duration::from_millis(250);
+
+/// Wait for the socket thread to have sent `spyc/release`'s answer, or to
+/// have failed to: `answer_sent` hangs up either way. A jar let go before
+/// then could go with a spyc that dies with the answer unsent, and the spyc
+/// that asked, never answered, would take back none (#1943). Past a moment
+/// it says so on `say`; past the asker's own wait it waits no more.
+pub(super) fn wait_answer_sent(
+    answer_sent: &std::sync::mpsc::Receiver<()>,
+    say: &mut dyn std::io::Write,
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    if answer_sent.recv_timeout(ANSWER_SENT_SAY) == Err(RecvTimeoutError::Timeout) {
+        let _ = writeln!(
+            say,
+            "spyc: waiting for its answer to spyc/release to be sent…"
+        );
+        let _ = answer_sent.recv_timeout(crate::mcp::RELEASE_ANSWER_WAIT);
+    }
+}
+
 /// Close `host`'s jar connection once what spyc queued for it is written, or
 /// at `until`, and say on `say` what `what`'s jar never took, by kind.
 pub(super) fn send_its_queue(

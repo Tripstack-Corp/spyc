@@ -80,8 +80,11 @@ pub(super) fn request(
     if let Err(why) = authorized(tx, method, params) {
         return send_error(w, id.clone(), -32000, &why);
     }
+    // The loop lets a released session's jars go once `sent` hangs up, after
+    // the answer is written (#1943).
+    let (sent, answer_sent) = std::sync::mpsc::channel();
     let asked = match method {
-        RELEASE_METHOD => Some((McpCommand::Release, RELEASE_WAIT)),
+        RELEASE_METHOD => Some((McpCommand::Release { answer_sent }, RELEASE_WAIT)),
         UPGRADE_METHOD => Some((McpCommand::Upgrade, UPGRADE_ANSWER_WAIT)),
         _ => None,
     };
@@ -90,10 +93,12 @@ pub(super) fn request(
         if method == RELEASE_METHOD {
             spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseAnswer);
         }
-        return match answer {
+        let written = match answer {
             Ok(answer) => send_result(w, id, answer),
             Err(why) => send_error(w, id.clone(), -32000, &why),
         };
+        drop(sent);
+        return written;
     }
     tell(tx, McpCommand::Shutdown);
     send_result(w, id, json!({}))
