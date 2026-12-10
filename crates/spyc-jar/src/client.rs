@@ -664,17 +664,19 @@ fn self_write(c: &Client) -> Arc<Mutex<UnixStream>> {
 /// is answered for without the hang a blocking connect has on Linux. A
 /// refusal says nothing on its own: macOS refuses a full backlog too.
 pub fn answers_now(socket: &Path) -> bool {
+    reach_now(socket).is_ok()
+}
+
+/// A connection to `socket` tried at once, as [`answers_now`] tries it: why
+/// it failed, when it did. `ConnectionRefused` is `ECONNREFUSED`: nothing
+/// listens there, or (on macOS) its backlog is full.
+pub fn reach_now(socket: &Path) -> io::Result<()> {
     use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
-    let Ok(addr) = SocketAddrUnix::new(socket) else {
-        return false;
-    };
-    let Ok(sock) = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None) else {
-        return false;
-    };
-    if rustix::io::ioctl_fionbio(&sock, true).is_err() {
-        return false;
-    }
-    rustix::net::connect(&sock, &addr).is_ok()
+    let addr = SocketAddrUnix::new(socket)?;
+    let sock = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+    rustix::io::ioctl_fionbio(&sock, true)?;
+    rustix::net::connect(&sock, &addr)?;
+    Ok(())
 }
 
 /// A jar [`Client::connect`] couldn't reach before its wait ran out: no

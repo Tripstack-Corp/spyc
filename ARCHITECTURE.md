@@ -1458,7 +1458,19 @@ them. A `^d` trying another name writes that name's log from what the session
 holds, which the spyc in its jar reads back; when the try fails, what it noted
 meanwhile goes to the log it had, and the tried name's log goes. Read back
 from a shared log, the session's own lines came twice, and its try's lines
-stayed in a log no session went by. The spyc a `^d` starts restores the save that `^d` made, by its id
+stayed in a log no session went by. Who holds a name's lock is asked as a
+reader would ask (`F_RDLCK`), so a process only reading it (`lock::state`,
+as every spyc's launch reads every session's) is never taken for a jar. A
+socket at the name with no lock file beside it (a crash's, whose lock file a
+cleaner of `$TMPDIR` took, or a jar's from before the lock) that refuses a
+connection (`ECONNREFUSED`) is a dead jar's: the start goes on and removes
+nothing, and its jar removes the socket once it holds the name's lock, only
+a socket, never through a link, in its own private directory, and without
+opening the lock file again, since closing any descriptor of it lets go of
+an `fcntl` lock. Any other answer can't be told, and the refusal names the
+socket. macOS refuses a full backlog too, so there a jar from before the
+lock that isn't accepting reads as dead; every jar since R32b has its lock
+file, kept fresh while it lives. The spyc a `^d` starts restores the save that `^d` made, by its id
 (`--handed-over-session`), not the newest under the name, which the other
 `^d` saved under too. Nothing reports a wrong answer here: each spyc
 believes it has detached.

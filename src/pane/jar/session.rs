@@ -583,9 +583,13 @@ pub(super) fn start_in(
 /// Make the name at `socket` ready for this start's jar, or say whose it is
 /// (#1742): a live process holding its jar's lock has it; with the lock
 /// free, a socket there is stale and removed. A socket with no lock beside
-/// it, which nothing answers at, or a lock whose holder can't be read, can't
-/// be told: neither another session's nor free.
+/// it that refuses a connection is a dead jar's, left for this start's jar
+/// to remove once it holds the name's lock (the owner's ruling of
+/// 2026-12-10). One that answers is a jar's from before the lock: taken. Any
+/// other answer, or a lock whose holder can't be read, can't be told:
+/// neither another session's nor free.
 fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
+    use super::place::Reach;
     use spyc_jar::lock::Holder;
     let there = socket.symlink_metadata().is_ok();
     match spyc_jar::lock::holder(socket) {
@@ -593,15 +597,18 @@ fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
             return Err(NameTaken(name.to_string()).into());
         }
         Holder::Unreadable => return Err(CantTell::error(name, "its jar's lock can't be read")),
-        // A jar from before the lock, answering.
-        Holder::Missing if there && super::place::answers(socket) => {
-            return Err(NameTaken(name.to_string()).into());
-        }
         Holder::Missing if there => {
-            return Err(CantTell::error(
-                name,
-                "a socket is there with no lock beside it, and nothing answers at it",
-            ));
+            return match super::place::reach(socket) {
+                Reach::Answers => Err(NameTaken(name.to_string()).into()),
+                Reach::Refused => Ok(()),
+                Reach::Unknown(why) => Err(CantTell::error(
+                    name,
+                    &format!(
+                        "{} is there with no lock beside it, and a connection to it says nothing ({why})",
+                        socket.display()
+                    ),
+                )),
+            };
         }
         Holder::Held(_) | Holder::Free | Holder::Missing => {}
     }

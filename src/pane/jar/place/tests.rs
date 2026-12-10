@@ -269,6 +269,7 @@ fn every_jar_socket_is_reached_through_the_ownership_check() {
         "client::describe(",
         "spyc_jar::attach::run(",
         "answers_now(",
+        "reach_now(",
     ];
     const PLACE: &str = "src/pane/jar/place.rs";
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

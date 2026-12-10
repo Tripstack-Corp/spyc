@@ -291,10 +291,30 @@ pub fn trusted_now(socket: &Path) -> anyhow::Result<()> {
     )
 }
 
-/// Whether a jar answers at `socket` now, once [`trusted`]: one that isn't
-/// answers nothing here.
-pub fn answers(socket: &Path) -> bool {
-    trusted(socket).is_ok() && spyc_jar::client::answers_now(socket)
+/// What a connection to `socket` finds at once, tried only once [`trusted`].
+#[derive(Debug)]
+pub enum Reach {
+    /// Something accepted it.
+    Answers,
+    /// `ECONNREFUSED`: nothing listens there (or, on macOS, its backlog is
+    /// full).
+    Refused,
+    /// Anything else, an untrusted socket included, and why: nothing can be
+    /// told.
+    Unknown(String),
+}
+
+/// [`Reach`] at `socket` now: a socket that isn't [`trusted`] is never
+/// connected to.
+pub fn reach(socket: &Path) -> Reach {
+    if let Err(e) = trusted(socket) {
+        return Reach::Unknown(format!("{e:#}"));
+    }
+    match spyc_jar::client::reach_now(socket) {
+        Ok(()) => Reach::Answers,
+        Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Reach::Refused,
+        Err(e) => Reach::Unknown(e.to_string()),
+    }
 }
 
 /// Connect to the jar at `socket` as `role`, once [`trusted_now`].

@@ -168,7 +168,10 @@ projects are open, their chips take the project's place) and persist across
   a new name and says so. A `^d` that can't start a jar under eight names
   in turn stays, under the name it had. A `^d` whose jar exits before it
   answers stays and says how the jar exited; one that can't tell whose jar
-  holds the name stays and says so, under the same name. A `^d` whose jar
+  holds the name stays and says so, naming the socket it found there,
+  under the same name. A socket left at the name by a session whose jar
+  died, with its lock file or without, holds nothing back: the new jar
+  takes the name's lock, then the socket's place. A `^d` whose jar
   hasn't answered after a few seconds says so on the status line and keeps
   waiting; `^d` again stops waiting, ends that jar, and spyc stays. A
   `:detach project` or `:detach tab` whose session's jar hasn't answered
