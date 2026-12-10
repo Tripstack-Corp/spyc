@@ -13,9 +13,12 @@
 //! It never changes a test's outcome. The panic goes on to the hook that was
 //! there before, with the same message, so it fails the test as it would
 //! have. A sampler that fails says so on standard error and is otherwise
-//! ignored. A panic inside a panic hook aborts the whole process, so nothing
-//! here unwraps, indexes or prints through `eprintln!`; and each process it
-//! starts is waited for at most [`SAMPLER_AT_MOST`], then killed.
+//! ignored. A panic raised while a panic hook runs aborts the whole process,
+//! `catch_unwind` or not, so the sampling runs on a thread of its own, whose
+//! panic `join` hands back as an error; and each process it starts is waited
+//! for at most [`SAMPLER_AT_MOST`], then killed. The table of processes
+//! leaves out the `ps` that read it: that is the test's child as it reads,
+//! and gone before anything is sampled.
 //!
 //! A panic hook, so a guard that fails through `expect` or `assert!` is
 //! sampled too. Each hang guard installs it before its wait
@@ -25,13 +28,14 @@
 use anyhow::Context as _;
 use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write as _;
+use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Once;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// What a hang guard's message says, and what the hook looks for.
@@ -64,22 +68,49 @@ pub fn install_hang_sampler() {
         return;
     }
     ONCE.call_once(|| {
-        let ci = std::env::var_os("GITHUB_ACTIONS");
-        if !wanted(cfg!(target_os = "macos"), ci.as_deref()) {
+        if !wanted(std::env::consts::OS, &|name| std::env::var_os(name)) {
             return;
         }
-        let before = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            let spared = SPARED.try_with(Cell::take).unwrap_or(false);
-            if let Some(message) = info.payload_as_str()
-                && message.contains(SAYS)
-                && !spared
-            {
-                sample_hang(message);
-            }
-            before(info);
-        }));
+        INSTALLED.store(true, Ordering::Relaxed);
+        std::panic::set_hook(hook(std::panic::take_hook(), sample_hang));
     });
+}
+
+/// Whether [`install_hang_sampler`] installed the hook in this process.
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// A panic hook, as `std::panic::set_hook` takes it.
+type Hook = Box<dyn Fn(&PanicHookInfo<'_>) + Sync + Send + 'static>;
+
+/// The hook: a hang guard's panic, unless its thread is spared, is first
+/// handed to `sample` with its label and message, apart from the panicking
+/// thread; then every panic goes on to `before`.
+fn hook(before: Hook, sample: fn(&str, &str)) -> Hook {
+    Box::new(move |info| {
+        let spared = SPARED.try_with(Cell::take).unwrap_or(false);
+        if let Some(message) = info.payload_as_str()
+            && message.contains(SAYS)
+            && !spared
+        {
+            sample_apart(sample, label(), message);
+        }
+        before(info);
+    })
+}
+
+/// Runs `sample` on a thread of its own and waits for it: a panic there ends
+/// that thread, where one in the hook's own would abort the process.
+fn sample_apart(sample: fn(&str, &str), label: String, message: &str) {
+    let message = message.to_owned();
+    let sampler = std::thread::Builder::new()
+        .name("hang-sampler".to_owned())
+        .spawn(move || sample(&label, &message));
+    let said = match sampler.map(std::thread::JoinHandle::join) {
+        Ok(Ok(())) => return,
+        Ok(Err(_)) => "the sampler panicked, ignored".to_owned(),
+        Err(e) => format!("no thread to sample on, ignored: {e}"),
+    };
+    let _ = writeln!(std::io::stderr(), "hang sampler: {said}");
 }
 
 /// Spares this thread's next hang guard: a test of the guard panics on
@@ -88,18 +119,18 @@ pub(super) fn spare_this_thread() {
     let _ = SPARED.try_with(|spared| spared.set(true));
 }
 
-/// Whether to sample: only on macOS, and only on CI.
-fn wanted(macos: bool, github_actions: Option<&OsStr>) -> bool {
-    macos && github_actions.is_some_and(|v| v == "true")
+/// Whether to sample, on the OS `os` (as `std::env::consts::OS` names it)
+/// with the environment `env` reads: only on macOS, and only on CI.
+fn wanted(os: &str, env: &dyn Fn(&str) -> Option<OsString>) -> bool {
+    os == "macos" && env("GITHUB_ACTIONS").is_some_and(|v| v == "true")
 }
 
 /// Samples this process's tree, then says on standard error what it did.
-fn sample_hang(message: &str) {
+fn sample_hang(label: &str, message: &str) {
     let dir = std::env::var_os("RUNNER_TEMP")
         .map_or_else(std::env::temp_dir, PathBuf::from)
         .join("hang-samples");
-    let label = label();
-    let said = match sample_tree(&dir, &label, message) {
+    let said = match sample_tree(&dir, label, message) {
         Ok(n) => format!("{n} sample(s) of {label} in {}", dir.display()),
         Err(e) => format!("no samples of {label}, ignored: {e:#}"),
     };
@@ -132,7 +163,7 @@ fn sample_tree(dir: &Path, label: &str, message: &str) -> anyhow::Result<usize> 
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let file = |what: &str| dir.join(format!("{label}.{what}"));
     std::fs::write(file("message.txt"), message).context("writing the message")?;
-    let table = process_table(&file("table.tmp"))?;
+    let (table, _) = process_table(&file("table.tmp"))?;
     let tree = descendants(&table, std::process::id());
     let pids: Vec<String> = tree.iter().map(u32::to_string).collect();
     let listing = File::create(file("ps.txt")).context("creating the listing")?;
@@ -228,12 +259,14 @@ fn wait_all(mut running: Vec<(u32, Child)>) -> Vec<(u32, Option<ExitStatus>)> {
 }
 
 /// Every process's pid and parent, read through `ps` into `spill`, which
-/// is removed after.
-fn process_table(spill: &Path) -> anyhow::Result<Vec<(u32, u32)>> {
+/// is removed after, and the pid of that `ps`, which the table leaves out.
+fn process_table(spill: &Path) -> anyhow::Result<(Vec<(u32, u32)>, u32)> {
     let out = File::create(spill).context("creating the process table")?;
     let mut ps = Command::new("/bin/ps");
     ps.args(["-axo", "pid=,ppid="]).stdout(out);
-    let ended = wait_all(vec![(0, ps.spawn().context("reading the process table")?)]);
+    let reader = ps.spawn().context("reading the process table")?;
+    let read_by = reader.id();
+    let ended = wait_all(vec![(0, reader)]);
     let text = std::fs::read_to_string(spill);
     let _ = std::fs::remove_file(spill);
     if !ended
@@ -242,7 +275,11 @@ fn process_table(spill: &Path) -> anyhow::Result<Vec<(u32, u32)>> {
     {
         anyhow::bail!("ps failed: {ended:?}");
     }
-    Ok(parse_table(&text.context("reading the process table")?))
+    let table = parse_table(&text.context("reading the process table")?)
+        .into_iter()
+        .filter(|&(pid, _)| pid != read_by)
+        .collect();
+    Ok((table, read_by))
 }
 
 /// `ps -o pid=,ppid=`'s lines as pairs; a line that isn't two numbers is
@@ -283,14 +320,110 @@ fn descendants(table: &[(u32, u32)], root: u32) -> Vec<u32> {
 mod tests {
     use super::*;
 
+    /// An environment that holds `name` set to `value`, and nothing else.
+    fn only(name: &'static str, value: &'static str) -> impl Fn(&str) -> Option<OsString> {
+        move |asked| (asked == name).then(|| OsString::from(value))
+    }
+
     #[test]
     fn it_samples_only_on_a_macos_ci_runner() {
-        let yes = Some(OsStr::new("true"));
-        assert!(wanted(true, yes));
-        assert!(!wanted(false, yes), "not off macOS");
-        assert!(!wanted(true, None), "not on a Mac that isn't CI");
-        assert!(!wanted(true, Some(OsStr::new("false"))));
-        assert!(!wanted(true, Some(OsStr::new(""))));
+        assert!(wanted("macos", &only("GITHUB_ACTIONS", "true")));
+        assert!(
+            !wanted("linux", &only("GITHUB_ACTIONS", "true")),
+            "not off macOS"
+        );
+        assert!(!wanted("macos", &|_| None), "not on a Mac that isn't CI");
+        assert!(!wanted("macos", &only("GITHUB_ACTIONS", "false")));
+        assert!(!wanted("macos", &only("GITHUB_ACTIONS", "")));
+        assert!(
+            !wanted("macos", &only("CI", "true")),
+            "GitHub's own variable, not any CI's"
+        );
+    }
+
+    /// The install itself, not only the rule it asks: on this machine, with
+    /// this environment, the hook is installed only on a macOS CI runner.
+    #[test]
+    fn the_install_decides_by_this_machine_and_its_environment() {
+        install_hang_sampler();
+        let macos_ci = std::env::consts::OS == "macos"
+            && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| v == "true");
+        assert_eq!(
+            INSTALLED.load(Ordering::Relaxed),
+            macos_ci,
+            "installed on {} with GITHUB_ACTIONS {:?}",
+            std::env::consts::OS,
+            std::env::var_os("GITHUB_ACTIONS")
+        );
+    }
+
+    #[test]
+    fn the_table_leaves_out_the_ps_that_read_it() {
+        let spill =
+            std::env::temp_dir().join(format!("spyc-hang-sampler-{}.tmp", std::process::id()));
+        let (table, read_by) = process_table(&spill).expect("this machine's process table");
+        assert!(
+            table.iter().any(|&(pid, _)| pid == std::process::id()),
+            "premise: the table holds this test's process"
+        );
+        assert!(
+            !table.iter().any(|&(pid, _)| pid == read_by),
+            "the ps that read the table ({read_by}) is in it"
+        );
+        assert!(!spill.exists(), "the spill is removed");
+    }
+
+    /// The test below, by its name, for the test after it to run in a
+    /// process of its own; and what tells it it is that process.
+    const PANICKING_SAMPLER: &str =
+        "patience::sampler::tests::a_panicking_sampler_in_a_process_of_its_own";
+    const CHILD: &str = "SPYC_HANG_SAMPLER_CHILD";
+
+    #[test]
+    #[ignore = "run by a_sampler_that_panics_leaves_the_test_its_own_failure, in a process of its own"]
+    fn a_panicking_sampler_in_a_process_of_its_own() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        std::panic::set_hook(hook(std::panic::take_hook(), |_, _| {
+            panic!("a sampler that panics")
+        }));
+        panic!("hang guard, not a verdict: a test that hung");
+    }
+
+    /// A sampler that panics can't take the test binary down: the test fails
+    /// with its own message, as a test fails, and the run goes on to report it.
+    #[test]
+    fn a_sampler_that_panics_leaves_the_test_its_own_failure() {
+        let run = Command::new(std::env::current_exe().expect("this test's binary"))
+            .args([
+                PANICKING_SAMPLER,
+                "--exact",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("running the test in a process of its own");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(
+            run.status.code(),
+            Some(101),
+            "the run ended as a failed test's does, not aborted ({}): {said}",
+            run.status
+        );
+        for part in [
+            "hang sampler: the sampler panicked, ignored",
+            "hang guard, not a verdict: a test that hung",
+            "test result: FAILED. 0 passed; 1 failed",
+        ] {
+            assert!(said.contains(part), "no {part:?} in: {said}");
+        }
     }
 
     #[test]
