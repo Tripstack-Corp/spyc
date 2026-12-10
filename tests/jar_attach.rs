@@ -1298,6 +1298,46 @@ fn a_client_whose_jar_sends_an_unknown_critical_kind_and_closes_at_once_names_it
     );
 }
 
+/// #1796, the client rule, its other side: a jar that sends its `welcome`
+/// and one ordinary frame, an `output`, and closes at once. Under the same
+/// pauses as the test above the client's start-up send fails, and it reads
+/// what the jar sent to its end, meeting no critical kind: it ends on the
+/// send's error and names no kind.
+#[test]
+fn a_client_whose_jar_sends_only_known_frames_and_closes_at_once_names_no_kind() {
+    let pauses = Pauses::new(&["attach-starting", "outbox-ended"]);
+    let jar = LaterJar::start(Some(vec![("pid".into(), "4242".into())]));
+    let client = jar.attach_env(&[
+        ("SPYC_JAR_PAUSE", "attach-starting,outbox-ended"),
+        ("SPYC_JAR_PAUSE_DIR", pauses.dir.path().to_str().unwrap()),
+    ]);
+    let mut conn = jar.next_owner_of(&client);
+    let mut sent = spyc_jar::proto::encode(&later_welcome());
+    sent.extend(spyc_jar::proto::encode(&spyc_jar::proto::Msg::Output {
+        offset: 0,
+        bytes: b"known-line\r\n".to_vec(),
+    }));
+    conn.write_all(&sent).unwrap();
+    drop(conn);
+    let starting = pauses.reached_unless_ended("attach-starting", &client);
+    drop(pauses.reached_unless_ended("outbox-ended", &client));
+    drop(starting);
+    let shown = ended(client);
+    assert!(
+        !shown.contains("critical frame"),
+        "the client said its jar sent a critical frame, which it didn't: {shown}"
+    );
+    let named = (0..=u8::MAX).find(|k| shown.contains(&format!("kind {k}")));
+    assert_eq!(
+        named, None,
+        "the client named a kind its jar never sent: {shown}"
+    );
+    assert!(
+        !shown.contains("CLIENT-ENDED:0"),
+        "the client ended well, where its start-up send failed: {shown}"
+    );
+}
+
 /// #1796, the client rule, on macOS: a jar that sends a critical kind the
 /// attach client doesn't know after the client has read its `welcome`, and
 /// closes. The kind waits unread in the client's socket while the outbox's
