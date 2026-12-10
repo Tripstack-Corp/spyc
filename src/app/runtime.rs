@@ -327,6 +327,9 @@ pub(super) struct Runtime {
     /// This spyc let its session go to another (`spyc/release`): it saves
     /// nothing more and signals no tab on its way out.
     pub(super) released: bool,
+    /// The released session's save, once `spyc/release` has answered: its
+    /// jars are sent their queues and let go as this spyc quits.
+    pub(super) release_on_quit: Option<super::detach::SavedReleased>,
     /// The place every tab's jar starts in: this user's when `None`, a
     /// test's own otherwise.
     pub(super) jar_place: Option<crate::pane::jar::Place>,
@@ -502,6 +505,7 @@ impl Runtime {
             moved_starts: Landing::default(),
             attach_releases: Landing::default(),
             released: false,
+            release_on_quit: None,
             jar_place: None,
             jarless: super::jarless::Jarless::default(),
             jump_default_seq: 0,

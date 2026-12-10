@@ -484,9 +484,9 @@ impl App {
         Ok(SavedReleased { id: manifest.id })
     }
 
-    /// Leave every jar running for the next spyc, its connection ended as a
-    /// crash would, and clear what this spyc kept for itself. Only for a
-    /// session `_saved` as released. `released` is the handover's fault
+    /// Leave every jar running for the next spyc, what spyc queued for it
+    /// sent and its connection then ended, and clear what this spyc kept for
+    /// itself. Only for a session `_saved` as released. `released` is the handover's fault
     /// point after each jar let go (`handover_fault`).
     pub(super) fn release_jars(&mut self, _saved: SavedReleased, released: Point) {
         let _step = crate::handover_fault::step();
@@ -495,20 +495,15 @@ impl App {
             // after it, which must end a debug build here.
             let _ = crate::state::sessions::save_session_durably(&self.build_manifest());
         }
-        for (_, tabs) in self.runtime.every_tab_set() {
-            for entry in tabs.tabs() {
-                entry.pane.host.sever_jar();
-                handover_fault::reached(released);
-            }
-        }
-        for task in &self.runtime.background_tasks.tasks {
-            task.host.sever_jar();
-            handover_fault::reached(released);
-        }
-        // A capture's jar goes with the others, and the session's spyc takes
-        // it back as a background task (#1424, the owner's word).
-        if let Some(capture) = &self.runtime.pending_capture {
-            capture.host.sever_jar();
+        // One jar at a time, its queue sent and its connection ended before
+        // the next's, under one deadline: each `released` point has let one
+        // more jar go. A capture's jar goes with the others, and the
+        // session's spyc takes it back as a background task (#1424, the
+        // owner's word).
+        let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
+        for (what, host) in self.jar_hosts() {
+            super::run::send_its_queue(&what, host, until, &mut std::io::stderr());
+            host.sever_jar();
             handover_fault::reached(released);
         }
         for path in self.view.context_paths() {

@@ -335,6 +335,8 @@ impl Client {
                 sock,
                 queued,
                 writing,
+                #[cfg(any(test, feature = "test-support"))]
+                closing: Arc::default(),
             },
         ))
     }
@@ -353,6 +355,10 @@ pub struct Outbox {
     sock: Arc<UnixStream>,
     queued: Arc<AtomicUsize>,
     writing: Arc<Writing>,
+    /// [`Outbox::close`] or [`Outbox::abort`] has been called: a test's
+    /// to read.
+    #[cfg(any(test, feature = "test-support"))]
+    closing: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What the writer thread has left to write, by kind, and whether it has
@@ -466,8 +472,23 @@ impl Outbox {
         self.queued.load(Ordering::Acquire)
     }
 
+    /// The kind of each frame queued and not yet written, oldest first.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn queued_kinds(&self) -> Vec<u8> {
+        self.writing.lock().kinds.iter().copied().collect()
+    }
+
+    /// Whether the connection has been told to end: [`Self::close`] or
+    /// [`Self::abort`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
+    }
+
     /// End the connection once what is queued has been written.
     pub fn close(&self) {
+        #[cfg(any(test, feature = "test-support"))]
+        self.closing.store(true, Ordering::Release);
         if self.queue.send(Queued::Close).is_err() {
             let _ = self.sock.shutdown(std::net::Shutdown::Both);
         }
@@ -477,6 +498,8 @@ impl Outbox {
     /// written, and the jar sees it close however much was waiting.
     pub fn abort(&self) {
         let _ = self.sock.shutdown(std::net::Shutdown::Both);
+        #[cfg(any(test, feature = "test-support"))]
+        self.closing.store(true, Ordering::Release);
         let _ = self.queue.send(Queued::Close);
     }
 

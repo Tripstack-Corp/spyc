@@ -1,6 +1,7 @@
 //! Source guards of the jar crate from the 3.0.x clean-up: each keeps one
 //! pattern out of `crates/spyc-jar/src`, every site of it, and fails closed
-//! when it finds nothing to check.
+//! when it finds nothing to check. The last keeps test-only state out of a
+//! shipping build, on both sides of a jar's connection.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -528,5 +529,92 @@ fn a_test_wait_outside_patience_fails_the_timer_guard() {
             r#"OWNER_DEADLINE in {"limits.rs"}"#,
             r#"SAY_EVERY in {"jar/mod.rs", "patience.rs"}"#,
         ]
+    );
+}
+
+/// State and readers that only a test uses, each named only where a test
+/// gate holds it: `(file, name)`. Ungated, each still builds and fails
+/// nothing, and every shipping connection carries it.
+const TEST_ONLY: [(&str, &str); 7] = [
+    ("src/pane/jar/link.rs", "closed_until"),
+    ("src/pane/jar/mod.rs", "closed_until"),
+    ("src/pane/jar/closing.rs", "closed_until"),
+    ("src/pane/jar/closing.rs", "queued_kinds"),
+    ("src/pane/jar/closing.rs", "closing"),
+    ("crates/spyc-jar/src/client.rs", "queued_kinds"),
+    ("crates/spyc-jar/src/client.rs", "closing"),
+];
+
+/// Each line of `src` that an item or block gated to tests holds: the item
+/// after a `#[cfg(…)]` that names `test` (other attributes passed over),
+/// one line, or when it opens a brace, every line through the one closing it.
+fn test_gated(src: &str) -> Vec<bool> {
+    let code = crate::guard_support::code_only(src);
+    let lines: Vec<&str> = code.lines().collect();
+    let mut gated = vec![false; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if !(t.starts_with("#[cfg(") && t.contains("test") && !t.contains("not(")) {
+            continue;
+        }
+        let mut k = i + 1;
+        while k < lines.len() && (lines[k].trim().is_empty() || lines[k].trim().starts_with("#[")) {
+            k += 1;
+        }
+        let mut depth = 0usize;
+        while k < lines.len() {
+            gated[k] = true;
+            depth += lines[k].matches('{').count();
+            depth = depth.saturating_sub(lines[k].matches('}').count());
+            k += 1;
+            if depth == 0 {
+                break;
+            }
+        }
+    }
+    gated
+}
+
+/// Whether `line` names `name` as a whole identifier.
+fn names(line: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    line.match_indices(name).any(|(at, _)| {
+        !line[..at].chars().next_back().is_some_and(ident)
+            && !line[at + name.len()..].chars().next().is_some_and(ident)
+    })
+}
+
+/// Every line that names a [`TEST_ONLY`] item sits under a test gate:
+/// `cfg(test)` in spyc, `test-support` in spyc-jar, where spyc's tests
+/// reach it.
+#[test]
+fn test_only_state_is_named_only_under_a_test_gate() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut seen = BTreeMap::new();
+    let mut ungated = Vec::new();
+    for (file, name) in TEST_ONLY {
+        let src = std::fs::read_to_string(root.join(file)).unwrap();
+        let code = crate::guard_support::code_only(&src);
+        let gated = test_gated(&src);
+        for (n, line) in code.lines().enumerate() {
+            if names(line, name) {
+                *seen.entry((file, name)).or_insert(0) += 1;
+                if !gated[n] {
+                    ungated.push(format!("{file}:{}: {}", n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    let unseen: Vec<_> = TEST_ONLY
+        .iter()
+        .filter(|item| !seen.contains_key(&(item.0, item.1)))
+        .collect();
+    assert!(
+        unseen.is_empty(),
+        "premise: each test-only item is named in its file: {unseen:?} found nowhere"
+    );
+    assert!(
+        ungated.is_empty(),
+        "test-only state named outside a test gate, so a shipping build carries it: {ungated:#?}"
     );
 }
