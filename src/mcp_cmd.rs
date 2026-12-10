@@ -65,20 +65,81 @@ pub struct McpRequest {
     pub conn: Option<u64>,
 }
 
+/// Where the write of `spyc/release`'s answer stands (#1947). The socket
+/// thread begins it and the end of the loop's wait cancels it under one
+/// lock, so one of the two wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Writing {
+    NotBegun,
+    Begun,
+    Cancelled,
+}
+
+/// What a [`ReleaseAnswer`] and its [`ReleaseWriter`] share.
+#[derive(Debug)]
+struct Shared {
+    writing: std::sync::Mutex<Writing>,
+    /// The asking connection, closed by a cancel and by a write that fails:
+    /// the spyc that asked then reads the end of it, never part of an answer.
+    conn: Option<std::os::unix::net::UnixStream>,
+}
+
+impl Shared {
+    fn writing(&self) -> std::sync::MutexGuard<'_, Writing> {
+        self.writing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn close(&self) {
+        if let Some(conn) = &self.conn {
+            let _ = conn.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
 /// What the socket thread hands the loop with `spyc/release` (#1943): its
-/// word on writing the loop's answer to the spyc that asked, and that
-/// connection.
+/// word on writing the loop's answer to the spyc that asked.
 #[derive(Debug)]
 pub struct ReleaseAnswer {
     /// `Ok` once the answer is written; why not otherwise. Nothing comes
     /// when the thread ends without a word.
     written: mpsc::Receiver<Result<(), String>>,
-    /// The asking connection, which the loop closes when it gets no word that
-    /// the answer was written: an answer still under way then never arrives
-    /// whole.
-    conn: Option<std::os::unix::net::UnixStream>,
+    shared: std::sync::Arc<Shared>,
     /// A word [`Self::gave_up`] read before the loop waited for it.
     early: Option<Result<(), String>>,
+}
+
+/// The socket thread's half of a [`ReleaseAnswer`]: it begins the write of
+/// the answer, and gives its word on how it went.
+#[derive(Debug)]
+pub struct ReleaseWriter {
+    said: mpsc::Sender<Result<(), String>>,
+    shared: std::sync::Arc<Shared>,
+}
+
+impl ReleaseWriter {
+    /// Begin the write of the answer: `false`, with nothing to write, when
+    /// the loop's wait has ended first and cancelled it.
+    pub fn begin(&self) -> bool {
+        let mut writing = self.shared.writing();
+        if *writing == Writing::Cancelled {
+            return false;
+        }
+        *writing = Writing::Begun;
+        true
+    }
+
+    /// A write that began has failed, perhaps part-way: close the asking
+    /// connection, so the spyc that asked takes nothing from what arrived.
+    pub fn failed(&self) {
+        self.shared.close();
+    }
+
+    /// Give the loop its word: `Ok` when the answer was written.
+    pub fn say(self, word: Result<(), String>) {
+        let _ = self.said.send(word);
+    }
 }
 
 /// How long the loop waits for [`ReleaseAnswer`]'s word before it says it
@@ -86,18 +147,24 @@ pub struct ReleaseAnswer {
 const ANSWER_WRITTEN_SAY: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl ReleaseAnswer {
-    /// One for the connection `conn`, and the sender its socket thread gives
-    /// its word on.
-    pub fn new(
-        conn: Option<std::os::unix::net::UnixStream>,
-    ) -> (mpsc::Sender<Result<(), String>>, Self) {
+    /// One for the connection `conn`, and the writer its socket thread
+    /// begins the write with and gives its word on.
+    pub fn new(conn: Option<std::os::unix::net::UnixStream>) -> (ReleaseWriter, Self) {
         let (said, written) = mpsc::channel();
+        let shared = std::sync::Arc::new(Shared {
+            writing: std::sync::Mutex::new(Writing::NotBegun),
+            conn,
+        });
+        let writer = ReleaseWriter {
+            said,
+            shared: shared.clone(),
+        };
         let early = None;
         (
-            said,
+            writer,
             Self {
                 written,
-                conn,
+                shared,
                 early,
             },
         )
@@ -107,14 +174,18 @@ impl ReleaseAnswer {
     /// without a socket.
     #[cfg(test)]
     pub fn written() -> Self {
-        let (said, answer) = Self::new(None);
-        let _ = said.send(Ok(()));
+        let (writer, answer) = Self::new(None);
+        assert!(writer.begin());
+        writer.say(Ok(()));
         answer
     }
 
     /// Wait up to `cap` for the word that the answer was written: `Ok` with
-    /// it, why not otherwise. A clock bounds the wait but never says the
-    /// answer went. Past a moment it says on `say` that it waits.
+    /// it, why not otherwise. Past a moment it says on `say` that it waits.
+    /// At `cap` it cancels a write that hasn't begun (#1947); one that has
+    /// decides, and the wait goes on for its word, which the write's own
+    /// timeout bounds. A clock bounds the wait but never says the answer
+    /// went, or that it didn't.
     pub fn written_within(
         &self,
         cap: std::time::Duration,
@@ -135,11 +206,38 @@ impl ReleaseAnswer {
             }
             word => word,
         };
+        let word = match word {
+            Err(Timeout) if self.cancel() => {
+                return Err(format!("its write hadn't begun within {cap:?}"));
+            }
+            Err(Timeout) => {
+                let _ = writeln!(
+                    say,
+                    "spyc: its answer to spyc/release was being written when its wait \
+                     ended: the write decides…"
+                );
+                self.written.recv().map_err(|_| Disconnected)
+            }
+            word => word,
+        };
         match word {
             Ok(written) => written,
-            Err(Timeout) => Err(format!("no word that it was written within {cap:?}")),
-            Err(Disconnected) => Err("the socket thread ended without a word".into()),
+            Err(Timeout | Disconnected) => Err("the socket thread ended without a word".into()),
         }
+    }
+
+    /// Cancel a write that hasn't begun, under the lock that begins it, then
+    /// close the asking connection: `false`, with nothing done, when it has
+    /// begun.
+    fn cancel(&self) -> bool {
+        let mut writing = self.shared.writing();
+        if *writing == Writing::Begun {
+            return false;
+        }
+        *writing = Writing::Cancelled;
+        drop(writing);
+        self.shared.close();
+        true
     }
 
     /// Why no answer can reach the spyc that asked any more, when its socket
@@ -157,14 +255,6 @@ impl ReleaseAnswer {
             Err(mpsc::TryRecvError::Disconnected) => {
                 Some("the socket thread ended without a word".into())
             }
-        }
-    }
-
-    /// Close the asking connection: a write still under way fails, and the
-    /// spyc that asked reads the end of it.
-    pub fn hang_up(&self) {
-        if let Some(conn) = &self.conn {
-            let _ = conn.shutdown(std::net::Shutdown::Both);
         }
     }
 }
@@ -447,7 +537,7 @@ mod tests {
 
     /// #1943: only the socket thread's word that it wrote the answer lets a
     /// release's jars go; a failed write, a thread gone without a word, and
-    /// no word within the cap each keep them, and say why.
+    /// a write not begun within the cap each keep them, and say why.
     #[test]
     fn a_release_goes_on_only_with_the_word_that_its_answer_was_written() {
         let cap = Duration::from_millis(300);
@@ -457,8 +547,7 @@ mod tests {
             Ok(())
         );
         let (say, answer) = ReleaseAnswer::new(None);
-        say.send(Err("its write failed: Broken pipe".into()))
-            .unwrap();
+        say.say(Err("its write failed: Broken pipe".into()));
         let failed = answer.written_within(cap, &mut said);
         assert!(failed.is_err_and(|why| why.contains("Broken pipe")));
         let (say, answer) = ReleaseAnswer::new(None);
@@ -471,5 +560,72 @@ mod tests {
         assert!(late.is_err_and(|why| why.contains("within")));
         let said = String::from_utf8(said).unwrap();
         assert!(said.contains("waiting for its answer"), "{said:?}");
+    }
+
+    /// Whether the far end of a connection has been closed: it reads the end
+    /// of it, where an open one has nothing to read yet.
+    fn closed(theirs: &std::os::unix::net::UnixStream) -> bool {
+        use std::io::Read as _;
+        theirs.set_nonblocking(true).unwrap();
+        matches!((&*theirs).read(&mut [0; 1]), Ok(0))
+    }
+
+    /// #1947: the end of the wait cancels a write that hasn't begun, and
+    /// closes the asking connection, so the write never begins.
+    #[test]
+    fn the_end_of_the_wait_cancels_a_write_that_hasnt_begun() {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (writer, answer) = ReleaseAnswer::new(Some(ours));
+        let late = answer.written_within(Duration::ZERO, &mut Vec::new());
+        assert!(late.is_err_and(|why| why.contains("hadn't begun")));
+        assert!(!writer.begin(), "a cancelled write began");
+        assert!(closed(&theirs), "the asking connection is still open");
+    }
+
+    /// #1947: a write that had begun when the wait ended decides, past the
+    /// end of the wait: here it goes, and the connection stays open.
+    #[test]
+    fn a_write_begun_before_the_end_of_the_wait_decides() {
+        /// Says on `tx` what the wait says.
+        struct Told(std::sync::mpsc::Sender<String>);
+        impl std::io::Write for Told {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                let _ = self.0.send(String::from_utf8_lossy(buf).into_owned());
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (writer, answer) = ReleaseAnswer::new(Some(ours));
+        assert!(writer.begin(), "the write didn't begin");
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let word = std::thread::scope(|s| {
+            s.spawn(move || {
+                let mut heard = String::new();
+                while !heard.contains("the write decides") {
+                    heard.push_str(&rx.recv().unwrap());
+                }
+                writer.say(Ok(()));
+            });
+            answer.written_within(Duration::ZERO, &mut Told(tx))
+        });
+        assert_eq!(word, Ok(()), "a write that had begun was cancelled");
+        assert!(!closed(&theirs), "the asking connection was closed");
+    }
+
+    /// #1947: a write that fails, perhaps part-way, closes the asking
+    /// connection, so the spyc that asked takes nothing from what arrived.
+    #[test]
+    fn a_failed_write_closes_the_asking_connection() {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (writer, answer) = ReleaseAnswer::new(Some(ours));
+        assert!(writer.begin());
+        writer.failed();
+        writer.say(Err("its write failed: written part-way".into()));
+        let word = answer.written_within(Duration::ZERO, &mut Vec::new());
+        assert!(word.is_err_and(|why| why.contains("part-way")));
+        assert!(closed(&theirs), "the asking connection is still open");
     }
 }
