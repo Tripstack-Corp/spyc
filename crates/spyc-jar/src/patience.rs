@@ -57,14 +57,11 @@ impl Patience {
     /// for the hang guard's message; it is called only then.
     pub fn tick(&mut self, seen: impl FnOnce() -> String) {
         let waited = self.since.elapsed();
-        if waited >= self.guard {
-            // A guard of a test's own is that test's subject, not a hang.
-            if self.guard == HANG_GUARD {
-                install_hang_sampler();
-            } else {
-                sampler::spare_this_thread();
-            }
+        // A guard of a test's own is that test's subject, not a hang.
+        if waited >= self.guard && self.guard != HANG_GUARD {
+            sampler::spare_this_thread();
         }
+        install_hang_sampler();
         assert!(
             waited < self.guard,
             "hang guard, not a verdict: still waiting for {} after {:?}; {}",

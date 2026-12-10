@@ -1572,6 +1572,7 @@ fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) ->
     );
     let mut stream = stream.expect("connected");
     stream.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
+    spyc_jar::patience::install_hang_sampler();
     let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })
         .to_string();
     write!(stream, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
@@ -1581,7 +1582,7 @@ fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) ->
         let mut line = String::new();
         reader.read_line(&mut line).unwrap_or_else(|e| {
             panic!(
-                "spyc's reply, read under the hang guard ({:?}, not a verdict): {e}",
+                "hang guard, not a verdict: spyc's reply, read under it ({:?}): {e}",
                 patience::HANG_GUARD
             )
         });
@@ -1596,7 +1597,7 @@ fn ask_spyc(world: &World, pid: i32, method: &str, params: serde_json::Value) ->
     let mut reply = vec![0; len];
     reader.read_exact(&mut reply).unwrap_or_else(|e| {
         panic!(
-            "spyc's reply, read under the hang guard ({:?}, not a verdict): {e}",
+            "hang guard, not a verdict: spyc's reply, read under it ({:?}): {e}",
             patience::HANG_GUARD
         )
     });

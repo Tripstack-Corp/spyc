@@ -1516,6 +1516,7 @@ fn ask_spyc(
     });
     let mut stream = stream.expect("connected");
     stream.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
+    spyc_jar::patience::install_hang_sampler();
     let mut msg = serde_json::json!({ "jsonrpc": "2.0", "method": method, "params": params });
     if request {
         msg["id"] = serde_json::json!(1);
@@ -1531,7 +1532,7 @@ fn ask_spyc(
         let mut line = String::new();
         reader.read_line(&mut line).unwrap_or_else(|e| {
             panic!(
-                "spyc's reply, read under the hang guard ({:?}, not a verdict): {e}",
+                "hang guard, not a verdict: spyc's reply, read under it ({:?}): {e}",
                 patience::HANG_GUARD
             )
         });
@@ -1546,7 +1547,7 @@ fn ask_spyc(
     let mut reply = vec![0; len];
     reader.read_exact(&mut reply).unwrap_or_else(|e| {
         panic!(
-            "spyc's reply, read under the hang guard ({:?}, not a verdict): {e}",
+            "hang guard, not a verdict: spyc's reply, read under it ({:?}): {e}",
             patience::HANG_GUARD
         )
     });
