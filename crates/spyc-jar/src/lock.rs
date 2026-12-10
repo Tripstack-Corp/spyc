@@ -124,9 +124,12 @@ pub enum Holder {
     Unreadable,
 }
 
-/// Who holds the lock of the jar at `socket`: `F_GETLK`, which names the
-/// holder without taking the lock, so a jar starting meanwhile isn't held
-/// up.
+/// Who holds the lock of the jar at `socket`, as `F_GETLK` names it.
+///
+/// `F_GETLK` names the holder without taking the lock, so a jar starting
+/// meanwhile isn't held up. It asks as a reader would (`F_RDLCK`), so only
+/// a jar's exclusive lock is named: a reader's (`state`'s, for its moment)
+/// holds no jar.
 ///
 /// Never from a jar's own process: closing any descriptor of the file lets
 /// go of the process's lock on it.
@@ -139,7 +142,7 @@ pub fn holder(socket: &Path) -> Holder {
         Err(_) => return Holder::Unreadable,
     };
     let mut asked = libc::flock {
-        l_type: libc::F_WRLCK as libc::c_short,
+        l_type: libc::F_RDLCK as libc::c_short,
         l_whence: libc::SEEK_SET as libc::c_short,
         l_start: 0,
         l_len: 0,
