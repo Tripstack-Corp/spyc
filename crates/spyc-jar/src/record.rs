@@ -268,6 +268,27 @@ mod tests {
         assert_eq!(said(&text), Said::Failed(""), "{text:?}");
     }
 
+    /// #1792, the refuter's round 2: a header's version is printing ASCII
+    /// only. A line whose version holds a control character, a delete or a
+    /// character past ASCII isn't a jar's line, and decides nothing.
+    #[test]
+    fn a_line_whose_version_isnt_printing_ascii_decides_nothing() {
+        for version in [
+            "3.0.0\u{7}",
+            "3.0\t0",
+            "3.0.0\u{7f}",
+            "3.0.\u{e9}",
+            "\u{1b}[2J",
+        ] {
+            let line = format!("1 spyc-jar {version} pid 7 failure: x");
+            assert_eq!(read(&line), None, "{line:?}");
+        }
+        assert_eq!(
+            read("1 spyc-jar 3.0.0 pid 7 failure: x"),
+            Some((Kind::Failure, "x"))
+        );
+    }
+
     /// #1792, the refuter's probe: a line a writer cut short (a jar killed
     /// mid-write, a full disk) doesn't swallow the next one: a failure noted
     /// after it reads as one.
