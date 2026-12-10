@@ -48,6 +48,7 @@ mod checks {
         std::thread::spawn(move || {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
         });
+        spyc_jar::patience::install_hang_sampler();
         rx.recv_timeout(HANG_GUARD)
             .expect("hang guard, not a verdict: the jar never reached its pause point")
             .unwrap()

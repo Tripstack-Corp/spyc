@@ -10,6 +10,13 @@
 //! `crate::patience`, and spyc's through `src/patience.rs`, which spyc's
 //! dev-dependency on this crate turns it on for. `deadline_guard` keeps new
 //! fixed-deadline verdicts out of the tests.
+//!
+//! On a macOS CI runner a hang guard samples the test's stacks before it
+//! fails ([`install_hang_sampler`], in `sampler.rs`).
+
+mod sampler;
+
+pub use sampler::install_hang_sampler;
 
 use std::time::{Duration, Instant};
 
@@ -50,6 +57,14 @@ impl Patience {
     /// for the hang guard's message; it is called only then.
     pub fn tick(&mut self, seen: impl FnOnce() -> String) {
         let waited = self.since.elapsed();
+        if waited >= self.guard {
+            // A guard of a test's own is that test's subject, not a hang.
+            if self.guard == HANG_GUARD {
+                install_hang_sampler();
+            } else {
+                sampler::spare_this_thread();
+            }
+        }
         assert!(
             waited < self.guard,
             "hang guard, not a verdict: still waiting for {} after {:?}; {}",

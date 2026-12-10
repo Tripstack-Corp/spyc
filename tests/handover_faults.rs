@@ -38,6 +38,7 @@ const READ_POLL: Duration = Duration::from_millis(200);
 /// Reaching it and its welcome each get half of `HANG_GUARD`, so the whole
 /// wait is the hang guard's. A refusal is the jar's answer, and fails at once.
 fn connect_jar(socket: &Path, role: Role, token: &[u8]) -> (Client, Msg) {
+    spyc_jar::patience::install_hang_sampler();
     Client::connect(socket, role, patience::HANG_GUARD / 2, token).unwrap_or_else(|e| {
         let refused = e.downcast_ref::<spyc_jar::client::Refusal>().is_some();
         assert!(!refused, "the jar at {} refused: {e:#}", socket.display());

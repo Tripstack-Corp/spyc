@@ -36,6 +36,7 @@ fn connect_jar(
     role: spyc_jar::proto::Role,
     token: &[u8],
 ) -> (spyc_jar::client::Client, spyc_jar::proto::Msg) {
+    spyc_jar::patience::install_hang_sampler();
     spyc_jar::client::Client::connect(socket, role, patience::HANG_GUARD / 2, token).unwrap_or_else(
         |e| {
             let refused = e.downcast_ref::<spyc_jar::client::Refusal>().is_some();

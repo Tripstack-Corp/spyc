@@ -379,6 +379,7 @@ impl<'a> Patience<'a> {
     /// Once each time round the wait; `seen` says what it has seen, for the
     /// hang guard's message.
     fn tick(&mut self, seen: impl FnOnce() -> String) {
+        spyc_jar::patience::install_hang_sampler();
         assert!(
             !self.over(),
             "hang guard, not a verdict: still waiting for {} after {SETTLE_GUARD:?}; {}",

@@ -903,6 +903,7 @@ fn a_tab_whose_program_is_slow_to_start_says_so_and_keeps_waiting() {
     std::thread::spawn(move || {
         let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
     });
+    spyc_jar::patience::install_hang_sampler();
     let holding = rx
         .recv_timeout(crate::patience::HANG_GUARD)
         .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");

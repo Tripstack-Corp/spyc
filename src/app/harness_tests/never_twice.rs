@@ -764,6 +764,7 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
         std::thread::spawn(move || {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&opening));
         });
+        spyc_jar::patience::install_hang_sampler();
         let holding = rx
             .recv_timeout(crate::patience::HANG_GUARD)
             .expect("hang guard, not a verdict: the jar never ended")

@@ -714,6 +714,9 @@ mod cwd_file_option_tests {
 mod deadline_guard;
 
 #[cfg(test)]
+mod hang_sampler_guard;
+
+#[cfg(test)]
 mod fn_size_guard;
 
 #[cfg(test)]
