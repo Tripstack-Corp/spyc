@@ -205,6 +205,51 @@ fn a_jar_that_didnt_start_records_it_as_a_failure() {
     );
 }
 
+/// #1792: a jar started at a live jar's socket doesn't start, and writes
+/// nothing into the record there, which is the live jar's: once that jar is
+/// lost, its record doesn't read as a failure. The jar that didn't start says
+/// why on its standard error and exits with code 1, as it always has.
+#[test]
+fn a_jar_that_didnt_start_beside_a_live_one_leaves_no_failure_in_its_record() {
+    let mut live = Jar::start(&[], &["/bin/cat"]);
+    let owner = live.connect(Role::Owner);
+    let mut second = Jar::spawn_placed(
+        Placed {
+            socket: Some(live.socket.clone()),
+            cwd: None,
+        },
+        (None, &[]),
+        None,
+        &[],
+        &["/bin/cat"],
+        None,
+    );
+    assert!(
+        second.ended(),
+        "premise: a second jar at a live jar's socket doesn't start"
+    );
+    let status = second.process.wait().expect("the second jar's status");
+    assert_eq!(status.code(), Some(1), "the second jar's exit: {status:?}");
+    assert_eq!(
+        std::fs::read_to_string(second.stderr.path()).expect("the second jar's stderr"),
+        format!("Error: a jar already runs at {}\n", live.socket.display()),
+        "the second jar's standard error"
+    );
+    let record = spyc_jar::record::path(&live.socket);
+    drop(owner);
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(live.process.id()).expect("a pid"));
+    nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).expect("kill the live jar");
+    assert!(live.ended());
+    let text = std::fs::read_to_string(&record).unwrap_or_default();
+    assert!(
+        !matches!(
+            spyc_jar::record::said(&text),
+            spyc_jar::record::Said::Failed(_)
+        ),
+        "the live jar's record reads as its failure once another jar didn't start at its socket: {text:?}"
+    );
+}
+
 /// #1792: a jar whose starter left `SIGCHLD` ignored still collects its
 /// program's exit, and its record says the code the program exited with.
 #[test]
