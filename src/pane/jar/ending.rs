@@ -23,6 +23,9 @@ enum Said {
     Ended,
     /// Nothing: the jar didn't answer.
     Nothing,
+    /// A critical kind spyc doesn't know, which ends the asking (SPYC-TRAP
+    /// `jar-client-rule`).
+    Met(spyc_jar::client::UnknownKind),
 }
 
 /// Clear the way for a tab's start at `socket`: its last jar gone, its
@@ -37,6 +40,11 @@ pub(super) fn clear_for_start(
         (SocketState::Live, Said::Runs) => anyhow::bail!(
             "this tab's jar still runs at {}; its program wasn't started twice",
             socket.display()
+        ),
+        (SocketState::Live, Said::Met(met)) => anyhow::bail!(
+            "this tab's last jar at {} sent a message this spyc doesn't know (kind {}); its program wasn't started twice",
+            socket.display(),
+            met.kind
         ),
         (SocketState::Live, Said::Ended) => anyhow::bail!(
             "this tab's last jar at {} says its program has ended, but it didn't go; its program wasn't started again",
@@ -72,8 +80,9 @@ fn ended_on_evidence(socket: &Path, watch: Option<&Watch>) -> (SocketState, Said
         }
         if said == Said::Nothing {
             match described_exit(socket, left) {
-                Some(false) => return (state, Said::Runs),
-                Some(true) => {
+                Some(Ok(false)) => return (state, Said::Runs),
+                Some(Err(met)) => return (state, Said::Met(met)),
+                Some(Ok(true)) => {
                     said = Said::Ended;
                     if let Some(w) = watch {
                         w.say(
@@ -94,10 +103,15 @@ fn ended_on_evidence(socket: &Path, watch: Option<&Watch>) -> (SocketState, Said
 }
 
 /// Whether the jar at `socket` says, within `wait`, that its program has
-/// ended; `None` when it doesn't answer.
-fn described_exit(socket: &Path, wait: Duration) -> Option<bool> {
+/// ended; `None` when it doesn't answer, and the kind when it sent one spyc
+/// doesn't know.
+fn described_exit(
+    socket: &Path,
+    wait: Duration,
+) -> Option<Result<bool, spyc_jar::client::UnknownKind>> {
     place::trusted(socket).ok()?;
-    spyc_jar::client::describe_within(socket, wait)
-        .ok()
-        .map(|fields| fields.iter().any(|(k, _)| k == "exit"))
+    match spyc_jar::client::describe_within(socket, wait) {
+        Ok(fields) => Some(Ok(fields.iter().any(|(k, _)| k == "exit"))),
+        Err(e) => spyc_jar::client::met_in(&e).map(Err),
+    }
 }

@@ -402,7 +402,13 @@ pub fn state_after_end(socket: &Path) -> SocketState {
     judge_end(
         || socket_state(socket),
         || spyc_jar::lock::state(socket),
-        || describe_within(socket, ENDING_LOOK).is_ok() || std::time::Instant::now() >= until,
+        // A jar that sends a kind spyc doesn't know answered, as only a live
+        // one can, and the client rule doesn't ask it again.
+        || {
+            describe_within(socket, ENDING_LOOK)
+                .map_or_else(|e| spyc_jar::client::met_in(&e).is_some(), |_| true)
+                || std::time::Instant::now() >= until
+        },
         || std::thread::sleep(super::ENDING_POLL),
     )
 }

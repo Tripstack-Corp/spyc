@@ -58,6 +58,8 @@ mod welcome;
 #[cfg(test)]
 mod build_info_tests;
 #[cfg(test)]
+mod client_rule_tests;
+#[cfg(test)]
 mod connect_refusal_tests;
 #[cfg(test)]
 mod end_held_tests;
@@ -478,11 +480,16 @@ const OWNER_MCP: &str = "owner_mcp";
 /// lookup, which needs no token, of a socket of this user's in a directory
 /// that is this user's alone (finding 14, the 3.0 review's E2).
 pub fn owner_mcp(socket: &Path) -> Option<std::path::PathBuf> {
-    place::describe(socket)
-        .ok()?
+    owner_mcp_answered(socket).ok().flatten()
+}
+
+/// [`owner_mcp`], or why the jar didn't answer, in which a proxy reads the
+/// client rule's verdict.
+pub fn owner_mcp_answered(socket: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
+    Ok(place::describe(socket)?
         .into_iter()
         .find(|(k, v)| k == OWNER_MCP && !v.is_empty())
-        .map(|(_, v)| std::path::PathBuf::from(v))
+        .map(|(_, v)| std::path::PathBuf::from(v)))
 }
 
 /// How long spyc waits for a jar's answer to an upgrade: past the longest
@@ -578,6 +585,12 @@ impl Signals {
             .swap(false, std::sync::atomic::Ordering::AcqRel)
     }
 
+    /// The critical kind the jar sent that spyc doesn't know, once the client
+    /// rule closed the connection on it: the tab's fact.
+    pub fn met(&self) -> Option<spyc_jar::client::UnknownKind> {
+        self.0.met.get().copied()
+    }
+
     /// What the jar refused of this connection since last asked (C4).
     pub fn take_notes(&self) -> Vec<String> {
         std::mem::take(&mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
@@ -590,7 +603,8 @@ impl Signals {
     }
 
     /// End the connection now, as a crash would, signalling nothing: what is
-    /// still queued is never written, and the jar sees it close at once.
+    /// still queued is never written. The jar reads what was already sent,
+    /// then the end, and the lease goes as at any close.
     #[track_caller]
     pub fn sever(&self) {
         self.0.out.abort();
@@ -941,7 +955,9 @@ fn connect(
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
     let program = process_of(from.pid);
-    let (rx, out) = client.split_queued(PING_EVERY, WRITE_STALL)?;
+    let (rx, out) = client
+        .split_queued(PING_EVERY, WRITE_STALL)
+        .map_err(|unsplit| unsplit.error)?;
     out.send(&Msg::Replay { from: from.replay })?;
     // R30a: the jar names its owner's MCP socket to the pane's proxy and hooks,
     // which follow it to this spyc after a crash, a handover or an upgrade.
@@ -975,6 +991,7 @@ fn connect(
         silence_changed: std::sync::atomic::AtomicBool::new(false),
         #[cfg(test)]
         closed_until: Mutex::new(None),
+        met: std::sync::OnceLock::new(),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

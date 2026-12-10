@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 
 use crate::proto::{self, Msg, Role};
 
+mod rule;
+pub use rule::{UnknownKind, met_in};
+
 /// A jar's refusal of a `hello`: its reason (`proto::reason`) and text. A
 /// caller tells "another spyc owns it" from "this token is stale" by the
 /// reason, through `anyhow::Error::downcast_ref`.
@@ -86,6 +89,46 @@ pub struct Client {
     read: std::io::BufReader<UnixStream>,
     timeout: Option<Duration>,
     write: Arc<Mutex<UnixStream>>,
+}
+
+/// Which of a socket's timeouts [`set_timeout`] sets.
+#[derive(Clone, Copy)]
+enum Timeout {
+    Read,
+    Write,
+}
+
+/// Set a timeout on a jar's socket: every one this client sets goes through
+/// here (spyc's `the_client_sets_a_jar_sockets_timeouts_in_one_place`).
+/// macOS refuses one with `EINVAL` once the socket's peer has closed, where
+/// Linux takes it, and so does a debug build asked to
+/// ([`crate::pause::refuses_timeout`]).
+fn set_timeout(sock: &UnixStream, which: Timeout, wait: Duration) -> io::Result<()> {
+    if crate::pause::refuses_timeout(sock) {
+        return Err(io::Error::from_raw_os_error(
+            rustix::io::Errno::INVAL.raw_os_error(),
+        ));
+    }
+    match which {
+        Timeout::Read => sock.set_read_timeout(Some(wait)),
+        Timeout::Write => sock.set_write_timeout(Some(wait)),
+    }
+}
+
+/// A [`Client::split_queued`] that failed: its error, and the connection's
+/// receiving half, from which what the jar sent before the failure is still
+/// read.
+pub struct Unsplit {
+    pub rx: Receiver,
+    pub error: io::Error,
+}
+
+impl std::fmt::Debug for Unsplit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Unsplit")
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How long the rest of a frame may take once its first byte is in, however
@@ -222,7 +265,9 @@ impl Client {
 
     /// The next frame, or `None` when `wait` passes before one begins. Once
     /// a frame's first byte is in, the rest is read under [`REST_OF_FRAME`]:
-    /// a wait that ran out partway through would lose what was read of it.
+    /// a wait that ran out partway through would lose what was read of it. A
+    /// critical kind this client doesn't know closes the connection, every
+    /// half of it, and is an [`UnknownKind`] (the client rule).
     pub fn recv(&mut self, wait: Duration) -> anyhow::Result<Option<Msg>> {
         use std::io::BufRead as _;
         let until = Instant::now() + wait;
@@ -270,6 +315,12 @@ impl Client {
             match proto::read_msg(&mut self.read) {
                 Ok(Some(m)) => return Ok(Some(m)),
                 Ok(None) => left = wait,
+                // SPYC-TRAP(jar-client-rule): every client meets a critical kind
+                // it doesn't know here; the rule closes the connection and names
+                // the kind, and its holder connects again only when asked.
+                Err(proto::ReadError::UnknownCritical(kind)) => {
+                    return Err(rule::closed(self.read.get_ref(), kind).into());
+                }
                 Err(e) => return Err(e.into()),
             }
         }
@@ -289,7 +340,7 @@ impl Client {
 
     fn read_timeout(&mut self, wait: Duration) -> io::Result<()> {
         if self.timeout != Some(wait) {
-            self.read.get_ref().set_read_timeout(Some(wait))?;
+            set_timeout(self.read.get_ref(), Timeout::Read, wait)?;
             self.timeout = Some(wait);
         }
         Ok(())
@@ -311,23 +362,44 @@ impl Client {
 impl Client {
     /// Split into the receiving half and an [`Outbox`] whose writer pings
     /// after `idle` with nothing to send, and gives up on a jar whose socket
-    /// takes no bytes for `stall`.
-    pub fn split_queued(self, idle: Duration, stall: Duration) -> io::Result<(Receiver, Outbox)> {
-        let sock = Arc::new(
-            self.write
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .try_clone()?,
-        );
-        sock.set_write_timeout(Some(stall))?;
+    /// takes no bytes for `stall`. A failure gives the receiving half back
+    /// with its error ([`Unsplit`]).
+    pub fn split_queued(
+        self,
+        idle: Duration,
+        stall: Duration,
+    ) -> Result<(Receiver, Outbox), Unsplit> {
+        let cloned = self
+            .write
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .try_clone();
+        let sock = match cloned.and_then(|s| set_timeout(&s, Timeout::Write, stall).map(|()| s)) {
+            Ok(s) => Arc::new(s),
+            Err(error) => {
+                return Err(Unsplit {
+                    rx: Receiver(self),
+                    error,
+                });
+            }
+        };
         let (queue, frames) = mpsc::channel();
         let queued = Arc::new(AtomicUsize::new(0));
         let writing = Arc::new(Writing::default());
         let writer = (Arc::clone(&sock), Arc::clone(&queued), Arc::clone(&writing));
-        crate::threads::start("jar-outbox", move || {
+        let started = crate::threads::start("jar-outbox", move || {
             let _ended = WriterEnded(&writer.2);
             write_queued(&writer.0, &frames, &writer.1, &writer.2, idle);
-        })?;
+            // Gone before the pause, so a send after it fails.
+            drop(frames);
+            crate::pause::at("outbox-ended");
+        });
+        if let Err(error) = started {
+            return Err(Unsplit {
+                rx: Receiver(self),
+                error,
+            });
+        }
         Ok((
             Receiver(self),
             Outbox {
@@ -495,7 +567,8 @@ impl Outbox {
     }
 
     /// End the connection now, as a crash would: nothing still queued is
-    /// written, and the jar sees it close however much was waiting.
+    /// written, however much was waiting. The jar reads what was already
+    /// sent, then the end.
     pub fn abort(&self) {
         let _ = self.sock.shutdown(std::net::Shutdown::Both);
         #[cfg(any(test, feature = "test-support"))]
@@ -698,6 +771,120 @@ mod tests {
     fn next(jar: &mut UnixStream) -> Option<Msg> {
         jar.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         proto::read_msg(jar).unwrap_or_default()
+    }
+
+    /// The client rule: a client that meets a critical kind it doesn't know
+    /// closes its connection, every half of it, so the jar sees it end and an
+    /// owner's lease goes, and says which kind it met.
+    #[test]
+    fn a_critical_kind_the_client_does_not_know_closes_its_connection_and_is_named() {
+        use std::io::{Read as _, Write as _};
+        let (mut client, mut jar) = pair();
+        // Set while the client is open: macOS refuses a timeout on a socket
+        // whose peer has closed.
+        jar.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        jar.write_all(&[0, 0, 0, 2, 250, proto::CRITICAL]).unwrap();
+        let e = client.recv(Duration::from_secs(5)).unwrap_err();
+        assert!(format!("{e:#}").contains("kind 250"), "{e:#}");
+        let mut buf = [0u8; 64];
+        assert!(
+            matches!(jar.read(&mut buf), Ok(0)),
+            "the client kept a connection it stopped reading"
+        );
+    }
+
+    /// A frame as a later side would build it.
+    fn frame(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
+        let len = u32::try_from(payload.len() + 2).expect("a small frame");
+        let mut f = len.to_be_bytes().to_vec();
+        f.extend([kind, flags]);
+        f.extend(payload);
+        f
+    }
+
+    /// A later jar's `welcome`: an ancillary frame of a kind version 1
+    /// doesn't know before it and after it, and its payload grown at its end.
+    fn later_welcome(conn: &mut UnixStream) {
+        use std::io::Write as _;
+        let mut welcome = proto::encode(&Msg::Welcome {
+            version: 1,
+            child_pid: 4242,
+            head: 0,
+            base: 0,
+            rows: 24,
+            cols: 80,
+        });
+        welcome.extend(b"\x00\x03\x01later-field");
+        let len = u32::try_from(welcome.len() - 4).expect("a small frame");
+        welcome[..4].copy_from_slice(&len.to_be_bytes());
+        conn.write_all(&frame(251, 0, b"before the welcome"))
+            .unwrap();
+        conn.write_all(&welcome).unwrap();
+        conn.write_all(&frame(251, 0, b"after the welcome"))
+            .unwrap();
+    }
+
+    /// A lookup that meets a critical kind it doesn't know before its answer
+    /// keeps the client rule: it ends, naming the kind, and closes its
+    /// connection, so the jar reads its end; it never hangs, and never reads
+    /// on past the kind to the answer.
+    #[test]
+    fn a_lookup_meeting_an_unknown_critical_kind_ends_naming_it_and_closes() {
+        use std::io::{Read as _, Write as _};
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("jar-later-lookup-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("l.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(describe(&socket).map_err(|e| format!("{e:#}")));
+        });
+        let (mut conn, _) = listener.accept().unwrap();
+        drop(listener);
+        assert!(
+            matches!(next(&mut conn), Some(Msg::Hello { .. })),
+            "premise: the lookup's hello"
+        );
+        later_welcome(&mut conn);
+        assert_eq!(
+            next(&mut conn),
+            Some(Msg::Describe),
+            "premise: the describe"
+        );
+        // Set while the lookup is open: macOS refuses a timeout on a socket
+        // whose peer has closed.
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        conn.write_all(&frame(251, proto::CRITICAL, b"a later order"))
+            .unwrap();
+        let _ = proto::write_msg(
+            &mut conn,
+            &Msg::Description {
+                fields: vec![("pid".into(), "4242".into())],
+            },
+        );
+        // The lookup's own wait bounds it: a lookup that read on past the
+        // kind answers that it got no description.
+        let asked = rx
+            .recv()
+            .expect("the lookup's thread ended without an answer");
+        let e = asked.expect_err("the lookup read on past a critical kind it doesn't know");
+        assert!(
+            e.contains("kind 251"),
+            "the lookup didn't name the kind: {e}"
+        );
+        let mut buf = [0u8; 64];
+        // A client that closes with the answer unread reads, on Linux, as a
+        // reset: the end of its connection too.
+        let ended = match conn.read(&mut buf) {
+            Ok(n) => n == 0,
+            Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+        };
+        assert!(ended, "the lookup kept a connection it stopped reading");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A refused connect to a jar whose lock is free gives up then: no jar
