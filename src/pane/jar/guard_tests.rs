@@ -727,6 +727,79 @@ fn a_test_wait_outside_patience_fails_the_timer_guard() {
     );
 }
 
+/// The file a `#[path]` attribute on `line` names, if it has one: `#[path =
+/// "…"]`, or a `path = "…"` inside a `#[cfg_attr(…)]`.
+fn path_attribute(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    if !line.starts_with("#[") {
+        return None;
+    }
+    let at = line.find("path")?;
+    let rest = line[at + "path".len()..].trim_start().strip_prefix('=')?;
+    let rest = rest.trim_start().strip_prefix('"')?;
+    rest.split('"').next()
+}
+
+/// Whether a `#[path]` names a file of the tests' patience: one under a
+/// `patience/` directory, or a `patience.rs`.
+fn pulls_in_patience(target: &str) -> bool {
+    target.contains("patience/") || target.ends_with("patience.rs")
+}
+
+/// No code that ships pulls a file of the tests' patience in by `#[path]`:
+/// one would ship its timers, which [`test_waits_elsewhere`] lets through as
+/// test waits by their file. Production code of every crate is read (its
+/// `production_half`), and each crate's tests, where patience is behind
+/// `test-support` anyway, are not; nor `patience.rs`, whose child modules
+/// are behind the same feature.
+#[test]
+fn no_shipping_module_pulls_in_patience_by_path() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources = crate::size_guard::rust_sources(repo);
+    let mut read = 0;
+    let mut pulled = Vec::new();
+    for (file, src) in &sources {
+        if file.starts_with("tests/")
+            || crate::size_guard::is_test_module(file)
+            || file == "crates/spyc-jar/src/patience.rs"
+        {
+            continue;
+        }
+        read += 1;
+        for line in crate::guard_support::production_half(src).lines() {
+            if path_attribute(line).is_some_and(pulls_in_patience) {
+                pulled.push(format!("{file}: {}", line.trim()));
+            }
+        }
+    }
+    assert!(
+        read > 300
+            && sources
+                .iter()
+                .any(|(f, _)| f == "crates/spyc-jar/src/lib.rs"),
+        "premise: the scan reads the production code, the jar's lib.rs among it ({read} files)"
+    );
+    assert!(
+        pulled.is_empty(),
+        "a module that ships pulls in the tests' patience, timers and all: {pulled:#?}"
+    );
+}
+
+/// What the scan above takes for a `#[path]` into the tests' patience.
+#[test]
+fn a_path_into_patience_is_seen_in_each_form() {
+    let pulls = |line: &str| path_attribute(line).is_some_and(pulls_in_patience);
+    assert!(pulls(r#"#[path = "patience/shipped.rs"] pub mod shipped;"#));
+    assert!(pulls(
+        r#"    #[path="../crates/spyc-jar/src/patience/sampler.rs"]"#
+    ));
+    assert!(pulls(r#"#[path = "../src/patience.rs"]"#));
+    assert!(pulls(r#"#[cfg_attr(unix, path = "patience/x.rs")]"#));
+    assert!(!pulls(r#"#[path = "jar/shipped.rs"]"#));
+    assert!(!pulls(r#"// #[path = "patience/x.rs"]"#));
+    assert!(!pulls(r#"let path = "patience/x.rs";"#));
+}
+
 /// State and readers that only a test uses, each named only where a test
 /// gate holds it: `(file, name)`. Ungated, each still builds and fails
 /// nothing, and every shipping connection carries it.
