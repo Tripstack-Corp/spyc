@@ -338,6 +338,9 @@ impl Client {
         crate::threads::start("jar-outbox", move || {
             let _ended = WriterEnded(&writer.2);
             write_queued(&writer.0, &frames, &writer.1, &writer.2, idle);
+            // Gone before the pause, so a send after it fails.
+            drop(frames);
+            crate::pause::at("outbox-ended");
         })?;
         Ok((
             Receiver(self),
