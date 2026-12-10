@@ -577,19 +577,20 @@ impl App {
         if ends_jars {
             self.send_each_jar_its_queue(&mut std::io::stderr());
         }
-        // Released jars no quit let go: a loop that ended another way.
-        self.let_released_jars_go();
+        // Released jars no quit let go: a loop that ended another way. With
+        // no word that the answer was written, they stay this session's.
+        let _ = self.let_released_jars_go();
         self.close_event_log();
     }
 
     /// How the loop ends on a quit, `None` without one. A quit after
     /// `spyc/release` lets the released jars go here, while the run's
-    /// standard error is still its log.
+    /// standard error is still its log, or keeps them and runs on when the
+    /// answer wasn't written (#1943).
     fn quit_ending(&mut self) -> Option<Result<()>> {
-        if !self.state.should_quit {
+        if !self.state.should_quit || !self.let_released_jars_go() {
             return None;
         }
-        self.let_released_jars_go();
         Some(Ok(()))
     }
 
@@ -899,29 +900,6 @@ impl App {
         }
         self.view.last_term_title = Some(title.clone());
         Some(Effect::SetTerminalTitle { title })
-    }
-}
-
-/// How long a quit after `spyc/release` waits for its answer to be sent
-/// before it says so.
-const ANSWER_SENT_SAY: Duration = Duration::from_millis(250);
-
-/// Wait for the socket thread to have sent `spyc/release`'s answer, or to
-/// have failed to: `answer_sent` hangs up either way. A jar let go before
-/// then could go with a spyc that dies with the answer unsent, and the spyc
-/// that asked, never answered, would take back none (#1943). Past a moment
-/// it says so on `say`; past the asker's own wait it waits no more.
-pub(super) fn wait_answer_sent(
-    answer_sent: &std::sync::mpsc::Receiver<()>,
-    say: &mut dyn std::io::Write,
-) {
-    use std::sync::mpsc::RecvTimeoutError;
-    if answer_sent.recv_timeout(ANSWER_SENT_SAY) == Err(RecvTimeoutError::Timeout) {
-        let _ = writeln!(
-            say,
-            "spyc: waiting for its answer to spyc/release to be sent…"
-        );
-        let _ = answer_sent.recv_timeout(crate::mcp::RELEASE_ANSWER_WAIT);
     }
 }
 

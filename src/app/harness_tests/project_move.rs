@@ -274,7 +274,7 @@ fn attaching_this_sessions_own_projects_is_refused() {
 fn a_session_with_a_tab_outside_a_jar_isnt_released() {
     with_two(|app, [x, _], homes, state| {
         agent_tab_in(app, x, &homes[0], "claude");
-        let answer = app.release_session(std::sync::mpsc::channel().1);
+        let answer = app.release_session(crate::mcp_cmd::ReleaseAnswer::written());
         assert!(
             matches!(&answer, crate::mcp_cmd::McpResponse::Error { message } if message.contains("outside a jar")),
             "{answer:?}"
@@ -291,7 +291,7 @@ fn a_released_session_is_saved_once_for_the_spyc_that_takes_it() {
     with_two(|app, _, _, state| {
         app.state.session_name = Some("GIVEN_AWAY".into());
         claim(app, 1, String::new(), "src/x.rs");
-        let answer = app.release_session(std::sync::mpsc::channel().1);
+        let answer = app.release_session(crate::mcp_cmd::ReleaseAnswer::written());
         let crate::mcp_cmd::McpResponse::Ok { message } = answer else {
             panic!("refused");
         };
@@ -320,6 +320,41 @@ fn a_released_session_is_saved_once_for_the_spyc_that_takes_it() {
             "saved over"
         );
         assert_eq!(saved_files(state), 1);
+    });
+}
+
+/// #1943: a release with no word that its answer was written keeps the
+/// session: spyc runs on, owning it, saved as its own again, and a later
+/// quit hands nothing over.
+#[test]
+fn a_release_whose_answer_wasnt_written_keeps_the_session() {
+    with_two(|app, _, _, _| {
+        app.state.session_id = Some(1943);
+        let (say, answer) = crate::mcp_cmd::ReleaseAnswer::new(None);
+        let crate::mcp_cmd::McpResponse::Ok { .. } = app.release_session(answer) else {
+            panic!("refused");
+        };
+        say.send(Err("its write failed: Broken pipe".into()))
+            .unwrap();
+        assert!(!app.let_released_jars_go(), "spyc went on to quit");
+        assert!(!app.state.should_quit, "spyc quits");
+        assert!(!app.runtime.released, "the session is still given away");
+        assert!(
+            app.runtime.release_on_quit.is_none(),
+            "a quit hands it over"
+        );
+        let saved = crate::state::sessions::load_manifests();
+        let [manifest] = saved.as_slice() else {
+            panic!("{saved:?}");
+        };
+        assert_eq!(
+            manifest.pid,
+            Some(std::process::id()),
+            "the session isn't saved as this spyc's again"
+        );
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(flash.contains("wasn't confirmed"), "{flash}");
+        assert!(app.let_released_jars_go(), "a later quit is held");
     });
 }
 

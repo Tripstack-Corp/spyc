@@ -1203,12 +1203,13 @@ impl Case {
         Some(self.point).filter(|p| !p.is_empty())
     }
 
-    /// Whether the giving spyc dies after it has answered `spyc/release`: the
-    /// taking spyc has the session by then, and takes back every jar as each
-    /// is let go, by the giver or by its death.
+    /// Whether the giving spyc dies after its answer to `spyc/release` is
+    /// written: the taking spyc has the session by then, and takes back every
+    /// jar as each is let go, by the giver or by its death.
     fn after_the_answer(&self) -> bool {
         matches!(self.handover, Handover::AttachProjectGiver)
-            && self.point.starts_with("release.released")
+            && (self.point.starts_with("release.released")
+                || self.point == "release.token-forgotten")
     }
 
     /// Wait for the crashed spyc to die at the point, or, with none, for the

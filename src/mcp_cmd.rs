@@ -65,6 +65,79 @@ pub struct McpRequest {
     pub conn: Option<u64>,
 }
 
+/// What the socket thread hands the loop with `spyc/release` (#1943): its
+/// word on writing the loop's answer to the spyc that asked, and that
+/// connection.
+#[derive(Debug)]
+pub struct ReleaseAnswer {
+    /// `Ok` once the answer is written; why not otherwise. Nothing comes
+    /// when the thread ends without a word.
+    written: mpsc::Receiver<Result<(), String>>,
+    /// The asking connection, which the loop closes when it gets no word that
+    /// the answer was written: an answer still under way then never arrives
+    /// whole.
+    conn: Option<std::os::unix::net::UnixStream>,
+}
+
+/// How long the loop waits for [`ReleaseAnswer`]'s word before it says it
+/// waits.
+const ANSWER_WRITTEN_SAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+impl ReleaseAnswer {
+    /// One for the connection `conn`, and the sender its socket thread gives
+    /// its word on.
+    pub fn new(
+        conn: Option<std::os::unix::net::UnixStream>,
+    ) -> (mpsc::Sender<Result<(), String>>, Self) {
+        let (said, written) = mpsc::channel();
+        (said, Self { written, conn })
+    }
+
+    /// One whose answer has been written, for a test that drives the loop
+    /// without a socket.
+    #[cfg(test)]
+    pub fn written() -> Self {
+        let (said, answer) = Self::new(None);
+        let _ = said.send(Ok(()));
+        answer
+    }
+
+    /// Wait up to `cap` for the word that the answer was written: `Ok` with
+    /// it, why not otherwise. A clock bounds the wait but never says the
+    /// answer went. Past a moment it says on `say` that it waits.
+    pub fn written_within(
+        &self,
+        cap: std::time::Duration,
+        say: &mut dyn std::io::Write,
+    ) -> Result<(), String> {
+        use mpsc::RecvTimeoutError::{Disconnected, Timeout};
+        let first = cap.min(ANSWER_WRITTEN_SAY);
+        let word = match self.written.recv_timeout(first) {
+            Err(Timeout) if cap > first => {
+                let _ = writeln!(
+                    say,
+                    "spyc: waiting for its answer to spyc/release to be sent…"
+                );
+                self.written.recv_timeout(cap.saturating_sub(first))
+            }
+            word => word,
+        };
+        match word {
+            Ok(written) => written,
+            Err(Timeout) => Err(format!("no word that it was written within {cap:?}")),
+            Err(Disconnected) => Err("the socket thread ended without a word".into()),
+        }
+    }
+
+    /// Close the asking connection: a write still under way fails, and the
+    /// spyc that asked reads the end of it.
+    pub fn hang_up(&self) {
+        if let Some(conn) = &self.conn {
+            let _ = conn.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
 /// Commands that Claude can send to mutate the TUI workspace.
 #[derive(Debug)]
 pub enum McpCommand {
@@ -202,10 +275,10 @@ pub enum McpCommand {
     Behind,
     /// `:attach project` in another spyc asks this one to let its session
     /// go (`spyc/release`): saved as no running spyc's, its jars let go, and
-    /// spyc gone. The answer names the session's file. `answer_sent` hangs
-    /// up once the socket thread has sent the answer, or failed to: no jar
-    /// is let go before then (#1943).
-    Release { answer_sent: mpsc::Receiver<()> },
+    /// spyc gone. The answer names the session's file. `answer` carries the
+    /// socket thread's word on writing it: no jar is let go before the write
+    /// has returned, and none at all unless it wrote the answer (#1943).
+    Release { answer: ReleaseAnswer },
     /// A control request (`spyc/shutdown`, `spyc/release`, `spyc/upgrade`)
     /// asks to be acted on (the 3.0 review, E1). The loop answers the socket
     /// of the session jar this spyc runs in, whose own check of `token` the
@@ -306,7 +379,8 @@ pub enum McpResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::{REPORT_NOTE_CHARS, report_note};
+    use super::{REPORT_NOTE_CHARS, ReleaseAnswer, report_note};
+    use std::time::Duration;
 
     /// A note is drawn in the pane divider's diagnostics and the agent HUD, so
     /// nothing in it may move the cursor, colour the terminal or reorder text.
@@ -338,5 +412,33 @@ mod tests {
         let cut = report_note(&"é".repeat(REPORT_NOTE_CHARS + 1)).unwrap();
         assert_eq!(cut.chars().count(), REPORT_NOTE_CHARS);
         assert!(cut.ends_with("é…"), "{cut}");
+    }
+
+    /// #1943: only the socket thread's word that it wrote the answer lets a
+    /// release's jars go; a failed write, a thread gone without a word, and
+    /// no word within the cap each keep them, and say why.
+    #[test]
+    fn a_release_goes_on_only_with_the_word_that_its_answer_was_written() {
+        let cap = Duration::from_millis(300);
+        let mut said = Vec::new();
+        assert_eq!(
+            ReleaseAnswer::written().written_within(cap, &mut said),
+            Ok(())
+        );
+        let (say, answer) = ReleaseAnswer::new(None);
+        say.send(Err("its write failed: Broken pipe".into()))
+            .unwrap();
+        let failed = answer.written_within(cap, &mut said);
+        assert!(failed.is_err_and(|why| why.contains("Broken pipe")));
+        let (say, answer) = ReleaseAnswer::new(None);
+        drop(say);
+        let gone = answer.written_within(cap, &mut said);
+        assert!(gone.is_err_and(|why| why.contains("without a word")));
+        assert!(said.is_empty(), "said it waited: {said:?}");
+        let (_say, answer) = ReleaseAnswer::new(None);
+        let late = answer.written_within(cap, &mut said);
+        assert!(late.is_err_and(|why| why.contains("within")));
+        let said = String::from_utf8(said).unwrap();
+        assert!(said.contains("waiting for its answer"), "{said:?}");
     }
 }

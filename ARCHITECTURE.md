@@ -1183,7 +1183,13 @@ the project's jars; `:detach tab` does the same for its one tab, and
 them. The jars run on either way, but only that file says where
 they are and whose they are now: the spike let them go first, so a spyc that
 died between the two left every jar running for no spyc to find (finding 6). A
-save that fails stops the move with nothing let go.
+save that fails stops the move with nothing let go. `spyc/release` saves the
+session it gives up the same way before it answers, and lets no jar go until
+its socket thread says it wrote the answer (#1943): without that word (the
+write failed, or none came within the asker's own wait) it closes the asking
+connection and keeps the session, saved as its own again, its token kept and
+every jar still its own, so a later quit or save is its own and hands nothing
+over.
 
 <!-- SPYC-TRAP: handover-ready-before-release -->
 `^d` in a plain spyc and `:upgrade` (`src/app/detach.rs`) do the same before

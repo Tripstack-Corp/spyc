@@ -329,9 +329,9 @@ pub(super) struct Runtime {
     pub(super) released: bool,
     /// The released session's save, once `spyc/release` has answered: its
     /// jars are sent their queues and let go as this spyc quits, once the
-    /// answer has been sent (the receiver hangs up).
+    /// socket thread says it wrote the answer, and kept without that word.
     pub(super) release_on_quit:
-        Option<(super::detach::SavedReleased, std::sync::mpsc::Receiver<()>)>,
+        Option<(super::detach::SavedReleased, crate::mcp_cmd::ReleaseAnswer)>,
     /// The place every tab's jar starts in: this user's when `None`, a
     /// test's own otherwise.
     pub(super) jar_place: Option<crate::pane::jar::Place>,

@@ -178,6 +178,23 @@ pub fn ask_behind(pid: u32) -> Option<bool> {
 /// past the socket thread's own wait for its loop.
 pub const RELEASE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long a spyc that answered `spyc/release` waits for the word that its
+/// answer was written: [`RELEASE_ANSWER_WAIT`], the asker's own wait, or in
+/// a debug build `SPYC_RELEASE_ANSWER_WAIT_MS`, for a test that holds the
+/// write. A release build reads no environment for it.
+#[cfg(debug_assertions)]
+pub fn release_answer_wait() -> std::time::Duration {
+    std::env::var("SPYC_RELEASE_ANSWER_WAIT_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(RELEASE_ANSWER_WAIT, std::time::Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn release_answer_wait() -> std::time::Duration {
+    RELEASE_ANSWER_WAIT
+}
+
 /// Have the spyc of `pid` let its session go (`:attach project`): saved as
 /// no running spyc's, its jars let go, and spyc gone, asked with the
 /// session's `token`. The saved file's id.

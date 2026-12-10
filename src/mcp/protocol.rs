@@ -87,6 +87,9 @@ pub(super) struct Caller {
     /// Whether it has sent `initialize`, which is what makes it an agent's
     /// session rather than the status hook's one-shot call.
     initialized: bool,
+    /// Its socket, which `spyc/release` hands the loop to close; `None` off
+    /// a socket.
+    socket: Option<std::os::unix::net::UnixStream>,
 }
 
 impl Caller {
@@ -111,9 +114,10 @@ impl Caller {
         }
     }
 
-    pub(super) fn connection(conn: u64) -> Self {
+    pub(super) fn connection(conn: u64, socket: Option<std::os::unix::net::UnixStream>) -> Self {
         Self {
             conn: Some(conn),
+            socket,
             ..Self::default()
         }
     }
@@ -515,7 +519,8 @@ pub(super) fn dispatch_for(
             None => send_error(w, id, -32000, "spyc didn't answer"),
         },
         RELEASE_METHOD | SHUTDOWN_METHOD | UPGRADE_METHOD => {
-            control::request(w, &id, method, &parsed["params"], cmd_tx)
+            let conn = (caller.socket.as_ref()).and_then(|s| s.try_clone().ok());
+            control::request(w, &id, method, &parsed["params"], cmd_tx, conn)
         }
         _ => send_error(w, id, -32601, &format!("Method not found: {method}")),
     }

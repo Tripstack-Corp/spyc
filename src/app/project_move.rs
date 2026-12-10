@@ -827,12 +827,12 @@ impl App {
     /// `spyc/release`, from `:attach project` in another spyc: save the
     /// session as no running spyc's, synced, answer, and quit without saving
     /// again or signalling a program, letting every jar go on the way out
-    /// (`run_teardown`) once `answer_sent` says the answer has gone: sending
-    /// a jar its queue can take the asker's whole wait. Refused while
+    /// (`let_released_jars_go`) once `answer` says the answer was written:
+    /// sending a jar its queue can take the asker's whole wait. Refused while
     /// something would end with this spyc.
     pub(super) fn release_session(
         &mut self,
-        answer_sent: std::sync::mpsc::Receiver<()>,
+        answer: crate::mcp_cmd::ReleaseAnswer,
     ) -> crate::mcp_cmd::McpResponse {
         let _step = crate::handover_fault::step();
         use crate::mcp_cmd::McpResponse;
@@ -851,29 +851,14 @@ impl App {
                 };
             }
         };
-        // Its own jar ends as this spyc quits: the token opens nothing any
-        // more. The spyc that takes the session takes its tabs' jars only.
-        if let Some(jar) = &self.runtime.own_jar {
-            jar.forget_token();
-        }
-        handover_fault::reached(Point::ReleaseTokenForgotten);
         self.runtime.released = true;
         let id = saved.id();
-        self.runtime.release_on_quit = Some((saved, answer_sent));
+        self.runtime.release_on_quit = Some((saved, answer));
         self.state
             .note_event("released: another spyc takes this session's projects");
         self.state.should_quit = true;
         McpResponse::Ok {
             message: serde_json::json!({ "session": id }).to_string(),
-        }
-    }
-
-    /// Once `spyc/release`'s answer has been sent: send each jar its queue
-    /// and let it go, the session saved before the answer; nothing once done.
-    pub(super) fn let_released_jars_go(&mut self) {
-        if let Some((saved, answer_sent)) = self.runtime.release_on_quit.take() {
-            super::run::wait_answer_sent(&answer_sent, &mut std::io::stderr());
-            self.release_jars(saved, Point::ReleaseReleased);
         }
     }
 
