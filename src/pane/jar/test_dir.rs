@@ -6,6 +6,23 @@
 
 use std::path::{Path, PathBuf};
 
+/// A socket bound at `path` that never listens: what a killed jar leaves,
+/// refusing every connection. A listener bound and closed instead can
+/// still answer for a moment, held by a child another test's thread forked
+/// meanwhile until that child execs.
+pub fn dead_socket(path: &Path) {
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+    let socket = rustix::net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC,
+        None,
+    )
+    .expect("a socket");
+    let at = SocketAddrUnix::new(path).expect("a socket's path");
+    rustix::net::bind(&socket, &at).expect("a socket bound at its path");
+}
+
 /// The `spyc-jar` this build made, in the profile's directory, which holds
 /// the test binary at some depth.
 pub fn built_jar() -> PathBuf {

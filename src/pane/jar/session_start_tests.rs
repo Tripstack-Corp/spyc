@@ -15,7 +15,7 @@ mod checks {
 
     use super::super::place::Place;
     use super::super::session::{NameTaken, StartNotes, clear_for, socket_in, start_noting};
-    use super::super::test_dir::{TestDir, built_jar};
+    use super::super::test_dir::{TestDir, built_jar, dead_socket};
     use crate::fork_lock::Fork as _;
     use spyc_jar::lock::Holder;
 
@@ -401,12 +401,6 @@ mod checks {
             decoy_alive,
             "a process going by the jar's name was ended too"
         );
-    }
-
-    /// A socket bound at `socket` and closed: what a killed jar leaves,
-    /// nothing listening there.
-    fn dead_socket(socket: &Path) {
-        drop(std::os::unix::net::UnixListener::bind(socket).unwrap());
     }
 
     /// End the jar holding the name's lock at `socket`, by the pid holding

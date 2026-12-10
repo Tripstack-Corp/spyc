@@ -1808,7 +1808,7 @@ mod tests {
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let mut app = App::test_app(tmp.path().to_path_buf());
             let socket = held_jars_in(&mut app, tmp.path()).join("CRASH_NAME.sock");
-            drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+            crate::pane::jar::test_dir::dead_socket(&socket);
             if lock_file {
                 std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
             }

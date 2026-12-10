@@ -865,7 +865,7 @@ mod tests {
             let mut app = App::test_app(dir.to_path_buf());
             let place = held_jar_place(dir);
             let socket = place.prepare_sessions().unwrap().join("MOVE_NAME.sock");
-            drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+            crate::pane::jar::test_dir::dead_socket(&socket);
             if lock_file {
                 std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
             }
