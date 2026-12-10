@@ -1175,6 +1175,14 @@ impl Case {
         Some(self.point).filter(|p| !p.is_empty())
     }
 
+    /// Whether the giving spyc dies after it has answered `spyc/release`: the
+    /// taking spyc has the session by then, and takes back every jar as each
+    /// is let go, by the giver or by its death.
+    fn after_the_answer(&self) -> bool {
+        matches!(self.handover, Handover::AttachProjectGiver)
+            && self.point.starts_with("release.released")
+    }
+
     /// Wait for the crashed spyc to die at the point, or, with none, for the
     /// handover to have run.
     fn ends(&self, world: &World, a: &mut Spyc) {
@@ -1533,7 +1541,12 @@ fn crash_attach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
             "the giving spyc died, but not at {}",
             case.point
         );
-        // The taking spyc runs on, owning its own tabs' jars.
+        // The taking spyc runs on, owning its own tabs' jars, and every jar
+        // once the giver had answered.
+        if case.after_the_answer() {
+            let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
+            wait_owned(world, &all, a.pid());
+        }
         before.owners.push(a.pid());
         (before, vec![a])
     } else {

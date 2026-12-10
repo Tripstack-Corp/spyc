@@ -54,6 +54,9 @@ pub(super) struct Link {
     pub silent: AtomicBool,
     /// `silent` changed since the tab last looked.
     pub silence_changed: AtomicBool,
+    /// The deadline the connection's close was last handed.
+    #[cfg(test)]
+    pub closed_until: Mutex<Option<std::time::Instant>>,
 }
 
 impl Link {

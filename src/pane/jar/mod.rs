@@ -38,6 +38,7 @@
 //! (SPYC-TRAP `jar-never-twice`).
 
 pub mod attach;
+mod closing;
 mod ending;
 mod kitty_owner;
 mod link;
@@ -651,7 +652,7 @@ const PING_EVERY: Duration = Duration::from_secs(2);
 /// A jar whose socket takes no bytes for this long has stopped, and its
 /// connection is ended: past the longest it reads nothing, parked for an
 /// upgrade.
-const WRITE_STALL: Duration = Duration::from_secs(20);
+pub const WRITE_STALL: Duration = Duration::from_secs(20);
 
 /// Whether a wait on a jar outlasts the longest it can be silent, so a busy
 /// jar is never taken for a gone one (finding 7).
@@ -973,6 +974,8 @@ fn connect(
         notice: Mutex::new(None),
         silent: std::sync::atomic::AtomicBool::new(false),
         silence_changed: std::sync::atomic::AtomicBool::new(false),
+        #[cfg(test)]
+        closed_until: Mutex::new(None),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

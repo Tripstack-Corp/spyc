@@ -723,13 +723,23 @@ const TRICKLE_PINGS: u64 = 100_000;
 /// debug jar's `SPYC_JAR_HOLD_WRITERS`) until an upgrade parks them, and
 /// which stops at its `upgrade-parked` pause once every thread has parked:
 /// the jar, its pause and `hold`. A parked jar answers nothing, so the pause
-/// is the one sign a client can wait on that the park is done.
+/// is the one sign a client can wait on that the park is done. Its first
+/// validation of a new binary has an hour (a debug build's
+/// `SPYC_JAR_STRETCH`), so a new image a loaded machine is slow to run
+/// still leads to the park, rather than to a refusal that its deadline
+/// decided.
 pub fn holding_its_writers(extra: &[&str], argv: &[&str]) -> (Jar, Pause, PathBuf) {
     let pause = Pause::new(&["upgrade-parked"]);
     let hold = pause.dir.path().join("hold");
     let [paused, dir] = pause.env();
+    let stretch: &std::path::Path = "validation".as_ref();
     let jar = Jar::start_env(
-        &[paused, dir, ("SPYC_JAR_HOLD_WRITERS", hold.as_path())],
+        &[
+            paused,
+            dir,
+            ("SPYC_JAR_HOLD_WRITERS", hold.as_path()),
+            ("SPYC_JAR_STRETCH", stretch),
+        ],
         extra,
         argv,
     );

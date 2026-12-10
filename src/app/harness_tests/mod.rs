@@ -536,6 +536,7 @@ mod jar_kitty_owner;
 mod jar_lapse;
 mod jar_lost_restart;
 mod jar_orphans;
+mod jar_queue;
 mod jar_signals;
 mod jar_silence;
 mod jar_start;

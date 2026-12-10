@@ -825,9 +825,10 @@ impl App {
     }
 
     /// `spyc/release`, from `:attach project` in another spyc: save the
-    /// session as no running spyc's, synced, let every jar go, and quit
-    /// without saving again or signalling a program. Refused while something
-    /// would end with this spyc.
+    /// session as no running spyc's, synced, answer, and quit without saving
+    /// again or signalling a program, letting every jar go on the way out
+    /// (`run_teardown`): sending a jar its queue can take the asker's whole
+    /// wait. Refused while something would end with this spyc.
     pub(super) fn release_session(&mut self) -> crate::mcp_cmd::McpResponse {
         let _step = crate::handover_fault::step();
         use crate::mcp_cmd::McpResponse;
@@ -854,12 +855,20 @@ impl App {
         handover_fault::reached(Point::ReleaseTokenForgotten);
         self.runtime.released = true;
         let id = saved.id();
-        self.release_jars(saved, Point::ReleaseReleased);
+        self.runtime.release_on_quit = Some(saved);
         self.state
             .note_event("released: another spyc takes this session's projects");
         self.state.should_quit = true;
         McpResponse::Ok {
             message: serde_json::json!({ "session": id }).to_string(),
+        }
+    }
+
+    /// Once `spyc/release` has answered: send each jar its queue and let it
+    /// go, the session saved before the answer; nothing once done.
+    pub(super) fn let_released_jars_go(&mut self) {
+        if let Some(saved) = self.runtime.release_on_quit.take() {
+            self.release_jars(saved, Point::ReleaseReleased);
         }
     }
 

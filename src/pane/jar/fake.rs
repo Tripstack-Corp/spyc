@@ -6,7 +6,7 @@
 //! or sent one to the number (SPYC-TRAP `jar-signals-through-the-jar`).
 
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use spyc_jar::client::Client;
@@ -22,6 +22,7 @@ pub const WAIT: Duration = Duration::from_secs(5);
 pub struct FakeJar {
     frames: mpsc::Receiver<Msg>,
     to_owner: UnixStream,
+    reading: Reading,
     /// Listening, so the jar counts as running. Dropped before the
     /// directory, whose sweep then finds no jar to end.
     _listener: UnixListener,
@@ -51,6 +52,63 @@ impl FakeJar {
     pub fn send(&mut self, msg: &Msg) {
         proto::write_msg(&mut self.to_owner, msg).expect("the owner is connected");
     }
+
+    /// The jar goes, its connection shut under the owner, as when the jar
+    /// is killed with what the owner sent unread.
+    pub fn vanish(&self) {
+        let _ = self.to_owner.shutdown(std::net::Shutdown::Both);
+    }
+
+    /// Stop reading once the frame being read is in, as a jar that reads
+    /// slowly: what the owner sends then waits in its socket, and past what
+    /// that holds, in its outbox. [`Reading::go_on`] reads again.
+    pub fn hold(&self) -> Reading {
+        self.reading.set(true);
+        self.reading.clone()
+    }
+
+    /// Every frame still to come, pings aside, until the connection ends:
+    /// waited for under the hang guard.
+    pub fn rest(&self) -> Vec<Msg> {
+        let mut got = Vec::new();
+        let mut patience = crate::patience::Patience::new("the fake jar's connection to end");
+        loop {
+            match self.frames.recv_timeout(WAIT) {
+                Ok(Msg::Ping { .. }) => {}
+                Ok(m) => got.push(m),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return got,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    patience.tick(|| format!("{} frames came", got.len()));
+                }
+            }
+        }
+    }
+}
+
+/// Whether a [`FakeJar`] reads: held, it reads nothing more.
+#[derive(Clone, Default)]
+pub struct Reading(Arc<(Mutex<bool>, Condvar)>);
+
+impl Reading {
+    /// Read again, and go on reading.
+    pub fn go_on(&self) {
+        self.set(false);
+    }
+
+    fn set(&self, held: bool) {
+        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = held;
+        self.0.1.notify_all();
+    }
+
+    fn wait_while_held(&self) {
+        let held = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.0
+                .1
+                .wait_while(held, |h| *h)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
 }
 
 /// A host whose program runs in a fake jar that names `pid` as its program.
@@ -67,6 +125,8 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
     let accepting = listener.try_clone().expect("clone the listener");
     let (tx, frames) = mpsc::channel();
     let (conn_tx, conn_rx) = mpsc::channel();
+    let reading = Reading::default();
+    let held = reading.clone();
     std::thread::spawn(move || {
         let Ok((mut conn, _)) = accepting.accept() else {
             return;
@@ -95,7 +155,11 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
         {
             return;
         }
-        while let Ok(Some(m)) = proto::read_msg(&mut conn) {
+        loop {
+            held.wait_while_held();
+            let Ok(Some(m)) = proto::read_msg(&mut conn) else {
+                break;
+            };
             if let Msg::Signal { signal } = m
                 && let Some(JarSignal::Kill | JarSignal::Terminate) = JarSignal::from_wire(signal)
             {
@@ -142,6 +206,7 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
     let jar = FakeJar {
         frames,
         to_owner,
+        reading,
         _listener: listener,
         _dir: dir,
     };
