@@ -306,3 +306,93 @@ fn a_restart_of_a_tab_restored_from_a_save_before_its_welcome_refuses() {
         );
     });
 }
+
+/// A landing from a tab's start before a crash never lands on the tab a
+/// restore puts in its place under the same id (#1792, the storm's run 14
+/// of this test's neighbour above). A test's crash forgets its tabs, but
+/// their starts run on in the same spyc: here the earlier start's landing,
+/// its jar killed, is held until the restore's start is in flight, itself
+/// held before it does anything, and lands first. The restored tab still
+/// says what its own start found.
+#[test]
+fn a_landing_from_before_a_crash_never_lands_on_the_restored_tab() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let began = dir.path().join("began");
+        let jar = crate::app::harness_tests::jar_start::script(
+            dir.path(),
+            "unwelcoming-jar",
+            &format!(
+                "echo $$ >> '{began}'\n{program} &\nexec tail -f /dev/null\n",
+                began = began.display(),
+                program = hup_ignoring(dir.path()),
+            ),
+        );
+        let jars = || -> Vec<i32> {
+            std::fs::read_to_string(&began)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .collect()
+        };
+        let mut app = jar_app(dir.path(), jar, Duration::from_secs(3));
+        assert!(app.open_pane_tab_in("sh -c 'exec cat'", dir.path()));
+        eventually("the jar and its program began", || {
+            !jars().is_empty() && !starts(dir.path()).is_empty()
+        });
+        let _jars = Ends(jars());
+        let first = starts(dir.path())[0];
+        let _ends = Ends(vec![first]);
+        assert!(
+            tabs(&mut app).active().starting(),
+            "premise: no welcome yet"
+        );
+        let saved = saved_now(&mut app);
+        // A crash: the tab goes with spyc, the jar dies, its program runs on.
+        std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+        let pid = rustix::process::Pid::from_raw(jars()[0]).unwrap();
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+        assert!(alive(first), "premise: the program outlived its jar");
+        // The earlier start's landing, kept for the next drain.
+        let mut patience = crate::patience::Patience::new("the earlier start's landing");
+        while !app.runtime.pane_starts.wait(Duration::from_millis(50)) {
+            patience.tick(|| "nothing has landed".to_string());
+        }
+        // The restore's start, held before it does anything.
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        let hold = move || {
+            let _ = held.recv();
+        };
+        crate::app::pane_starts::BEFORE_LAUNCH
+            .lock()
+            .unwrap()
+            .push((saved.pane_id.clone(), Box::new(hold)));
+        assert!(app.spawn_pane_tab(
+            &saved.command,
+            dir.path(),
+            TabSlot::Append,
+            None,
+            Some(&saved),
+            None
+        ));
+        assert!(
+            tabs(&mut app).active().starting(),
+            "premise: the restore's start is in flight"
+        );
+        app.apply_pane_starts();
+        drop(go);
+        eventually("the restored tab to say what was found", || {
+            app.apply_pane_starts();
+            let shown = held_text(&mut app).replace('\n', "");
+            starts(dir.path()).len() > 1
+                || shown.contains("nothing was started")
+                || shown.contains("starts it again")
+        });
+        let shown = held_text(&mut app).replace('\n', "");
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        let _later_jars = Ends(jars());
+        assert_eq!(all, vec![first], "the restore started unchecked: {shown}");
+        assert!(shown.contains("nothing was started"), "{shown}");
+    });
+}

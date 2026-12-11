@@ -597,6 +597,7 @@ impl App {
         spawn_worker(
             results,
             move || {
+                before_launch(&tab);
                 let pane = launch.run(&tab, place, &taking, program, &watch, wake);
                 PaneStart {
                     project,
@@ -755,6 +756,32 @@ impl App {
         }
     }
 }
+
+/// What a test holds the start of the tab it names on, once: the start's
+/// worker runs it before anything else, so a landing from an earlier start
+/// meets this one in flight (#1792).
+#[cfg(test)]
+pub(super) static BEFORE_LAUNCH: std::sync::Mutex<Vec<(String, super::pane_tabs::Between)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Run what a test listed for the tab `tab`, once.
+#[cfg(test)]
+fn before_launch(tab: &str) {
+    let listed = {
+        let mut at = BEFORE_LAUNCH
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        at.iter()
+            .position(|(t, _)| t == tab)
+            .map(|i| at.remove(i).1)
+    };
+    if let Some(run) = listed {
+        run();
+    }
+}
+
+#[cfg(not(test))]
+const fn before_launch(_: &str) {}
 
 /// How long `^a R` waits for a jar to say who owns it before it asks: a bound
 /// only, since the restart's worker asks again when it gets no answer.
