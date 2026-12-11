@@ -1355,4 +1355,51 @@ mod checks {
             "spyc's start removed a dead socket in a directory that fails the ownership check"
         );
     }
+
+    /// A FIFO at the name's lock path. spyc's check before a start opens the
+    /// lock file to read who holds the name, and an open of a FIFO to read
+    /// waits for a writer: the start doesn't wait there, and refuses as
+    /// can't tell, naming the lock file. Past its hang guard the test opens a
+    /// writer, which lets a start waiting there go on.
+    #[test]
+    fn a_fifo_at_the_names_lock_path_doesnt_hold_spycs_check() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("cq");
+        let place = place(
+            dir.path(),
+            state.path(),
+            dir.path().join("no-jar"),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let lock = spyc_jar::lock::path(&socket);
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&lock)
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        let started = start_on(place, state.path(), dir.path(), || {});
+        crate::patience::until_seen(
+            "the start at a FIFO at the name's lock path to end",
+            LOOK,
+            || started.is_finished(),
+            || {
+                let writer = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&lock);
+                format!(
+                    "spyc's check waits at the FIFO; a writer there to let it go on: {writer:?}"
+                )
+            },
+        );
+        let ended = started.join().unwrap();
+        assert!(
+            cant_tell_naming(&ended, &lock),
+            "a start at a FIFO at the name's lock path wasn't refused as can't tell naming it: {ended:?}"
+        );
+    }
 }
