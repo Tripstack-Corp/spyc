@@ -629,4 +629,72 @@ mod tests {
         assert!(word.is_err_and(|why| why.contains("part-way")));
         assert!(closed(&theirs), "the asking connection is still open");
     }
+
+    /// The begin and the cancel race, both ways, many times, on a real
+    /// socket: the loop's word is Ok exactly when the asker read the whole
+    /// answer.
+    #[test]
+    fn r1947_begin_and_cancel_race_one_wins() {
+        use std::io::{Read as _, Write as _};
+        const MSG: &[u8] = &[b'x'; 64];
+        let (mut went, mut kept) = (0u32, 0u32);
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for i in 0..20_000u32 {
+            let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+            let mut w = ours.try_clone().unwrap();
+            let (writer, answer) = ReleaseAnswer::new(Some(ours));
+            let (s1, s2) = (next() % 3000, next() % 3000);
+            let go = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let go2 = go.clone();
+            let t = std::thread::spawn(move || {
+                go2.wait();
+                for _ in 0..s1 {
+                    std::hint::spin_loop();
+                }
+                if !writer.begin() {
+                    return;
+                }
+                let r = w.write_all(MSG);
+                if r.is_err() {
+                    writer.failed();
+                }
+                writer.say(r.map_err(|e| e.to_string()));
+            });
+            go.wait();
+            for _ in 0..s2 {
+                std::hint::spin_loop();
+            }
+            let word = answer.written_within(Duration::ZERO, &mut Vec::new());
+            t.join().unwrap();
+            drop(answer);
+            let mut got = Vec::new();
+            theirs
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let _ = (&theirs).read_to_end(&mut got);
+            assert_eq!(
+                word.is_ok(),
+                got.len() == MSG.len(),
+                "iteration {i}: the loop's word {word:?}, the asker read {} of {} bytes",
+                got.len(),
+                MSG.len()
+            );
+            if word.is_ok() {
+                went += 1;
+            } else {
+                kept += 1;
+            }
+        }
+        eprintln!("r1947 race: {went} went, {kept} kept");
+        assert!(
+            went > 100 && kept > 100,
+            "the race went one way: {went} went, {kept} kept"
+        );
+    }
 }
