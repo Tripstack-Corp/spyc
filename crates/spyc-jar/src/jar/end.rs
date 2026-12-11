@@ -43,6 +43,8 @@ pub(super) fn address() -> Address {
         Err(TryLockError::Poisoned(held)) => held.into_inner(),
         Err(TryLockError::WouldBlock) => {
             held_at_address();
+            // Found the address held, about to wait for it.
+            crate::pause::at("address-waits");
             ADDRESS.lock().unwrap_or_else(PoisonError::into_inner)
         }
     };
@@ -76,6 +78,8 @@ pub fn leave(socket: &Path) -> Option<MutexGuard<'static, ()>> {
     let address =
         (!HOLDS_ADDRESS.get()).then(|| ADDRESS.lock().unwrap_or_else(PoisonError::into_inner));
     let _ = std::fs::remove_file(socket);
+    // Its socket gone under the address, its lock file not yet.
+    crate::pause::at("socket-gone");
     gap();
     crate::lock::forget(socket);
     address
