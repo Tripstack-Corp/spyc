@@ -727,6 +727,9 @@ fn hold(
             e.context(format!("{} didn't hold the handover", binary.display())),
         )
     })?;
+    // The holder started, the sockets not yet sent: a debug build's pause
+    // point.
+    crate::pause::at("holder-started");
     let given = (|| -> anyhow::Result<()> {
         let mut space =
             vec![std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(held.len()))];
