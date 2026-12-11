@@ -341,6 +341,36 @@ fn a_validator_that_never_starts_is_busy() {
     a_step_that_never_finishes_is_busy("validator-starting", "a validator that never starts");
 }
 
+/// #1780: a validator that doesn't start in time is the check run late: busy,
+/// saying the check didn't finish in time, that the jar runs on and that the
+/// upgrade can be tried again, and naming no binary.
+#[test]
+fn a_validator_that_never_starts_says_the_check_was_late() {
+    let point = "validator-starting";
+    let pause = Pause::new(&[point]);
+    let (mut jar, mut owner, mut seen) = counting_paused(&pause);
+    let held = holding(&pause, point);
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    let Some(Msg::Refused { reason, why }) = &answer else {
+        panic!("a validator that never starts: refused: {answer:?}");
+    };
+    assert_eq!(*reason, reason::UPGRADE_BUSY, "busy: {why}");
+    let dir = jar.dir.path().display().to_string();
+    assert!(
+        !why.contains(&dir) && !why.contains("validate-handover"),
+        "names no binary: {why}"
+    );
+    assert!(
+        ["didn't finish in time", "runs on", "tried again"]
+            .iter()
+            .all(|said| why.contains(said)),
+        "the check didn't finish in time, the jar runs on, and the upgrade can be tried again: {why}"
+    );
+    drop(held);
+    assert_program_survives(&mut jar, owner, "a validator that never starts");
+}
+
 /// The holder's start is inside its deadline to answer.
 #[test]
 fn a_holder_that_never_starts_is_busy() {
