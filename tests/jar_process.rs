@@ -36,6 +36,20 @@ struct Jar {
     stderr: tempfile::NamedTempFile,
 }
 
+/// The deadline every test's jar stretches to an hour (a debug build's
+/// `SPYC_JAR_STRETCH`), unless the test sets `SPYC_JAR_STRETCH` itself:
+/// the first validation of a new binary, whose 30 s a loaded machine can
+/// outrun with a good binary (#1780, #1748), so an upgrade asked once is
+/// never refused as busy by that clock. A test of that limit keeps it
+/// ([`first_validation_limit`]).
+const STRETCHED: &str = "validation";
+
+/// The environment for a jar that keeps the first validation's own limit,
+/// for a test of it.
+fn first_validation_limit() -> (&'static str, &'static std::path::Path) {
+    ("SPYC_JAR_STRETCH", std::path::Path::new(""))
+}
+
 /// A start for a jar at `socket` running `argv` at 24×80, held for its
 /// first owner for `hold` milliseconds.
 fn start(socket: &std::path::Path, hold: Option<u64>, argv: &[&str]) -> spyc_jar::cli::Start {
@@ -221,6 +235,7 @@ impl Jar {
         };
         test_jars::tie(&mut command);
         let process = command
+            .env("SPYC_JAR_STRETCH", STRETCHED)
             .envs(env.iter().copied())
             .args(["--wire", "1"])
             .args(extra)

@@ -291,12 +291,11 @@ fn a_validator_that_prints_no_proof_is_refused() {
 /// refusal comes while the child still holds it, so the jar never waited for
 /// that standard error's end, and the program runs on. The child holds it
 /// until the test lets it go, after the answer; the validation's deadline
-/// is an hour (a debug build's `SPYC_JAR_STRETCH`), so a refusal that waits
-/// on the child until that deadline never comes inside the wait.
+/// is an hour, as for every test's jar (`STRETCHED`), so a refusal that
+/// waits on the child until that deadline never comes inside the wait.
 #[test]
 fn a_validators_child_holding_its_stderr_cannot_hold_the_jar() {
-    let stretch: &std::path::Path = "validation".as_ref();
-    let mut jar = Jar::start_env(&[("SPYC_JAR_STRETCH", stretch)], &[], &counter());
+    let mut jar = Jar::start(&[], &counter());
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let mut seen = read_while_it_comes(&mut owner, true, |s| {
@@ -318,11 +317,12 @@ fn a_validators_child_holding_its_stderr_cannot_hold_the_jar() {
 }
 
 /// A validator that outruns its deadline (here the first validation's long
-/// backstop) is ended with everything it started, its whole process group
-/// and not only the direct child, and the upgrade is busy.
+/// backstop, which this jar keeps) is ended with everything it started, its
+/// whole process group and not only the direct child, and the upgrade is
+/// busy.
 #[test]
 fn a_validator_past_its_deadline_is_ended_with_its_children() {
-    let mut jar = Jar::start(&[], &counter());
+    let mut jar = Jar::start_env(&[first_validation_limit()], &[], &counter());
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let mut seen = read_while_it_comes(&mut owner, true, |s| {
@@ -724,22 +724,15 @@ const TRICKLE_PINGS: u64 = 100_000;
 /// which stops at its `upgrade-parked` pause once every thread has parked:
 /// the jar, its pause and `hold`. A parked jar answers nothing, so the pause
 /// is the one sign a client can wait on that the park is done. Its first
-/// validation of a new binary has an hour (a debug build's
-/// `SPYC_JAR_STRETCH`), so a new image a loaded machine is slow to run
-/// still leads to the park, rather than to a refusal that its deadline
-/// decided.
+/// validation of a new binary has an hour, as every test's jar's has
+/// (`STRETCHED`), so a new image a loaded machine is slow to run still
+/// leads to the park, rather than to a refusal that its deadline decided.
 pub fn holding_its_writers(extra: &[&str], argv: &[&str]) -> (Jar, Pause, PathBuf) {
     let pause = Pause::new(&["upgrade-parked"]);
     let hold = pause.dir.path().join("hold");
     let [paused, dir] = pause.env();
-    let stretch: &std::path::Path = "validation".as_ref();
     let jar = Jar::start_env(
-        &[
-            paused,
-            dir,
-            ("SPYC_JAR_HOLD_WRITERS", hold.as_path()),
-            ("SPYC_JAR_STRETCH", stretch),
-        ],
+        &[paused, dir, ("SPYC_JAR_HOLD_WRITERS", hold.as_path())],
         extra,
         argv,
     );

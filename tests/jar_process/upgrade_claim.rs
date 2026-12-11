@@ -38,7 +38,7 @@ use std::path::Path;
 use spyc_jar::proto::reason;
 
 use super::pause_points::Pause;
-use super::timers::{counting, on_call};
+use super::timers::{counting, counting_in, on_call};
 use super::upgrade::{assert_program_survives, count_on, jar_script, upgrade_answer};
 use super::*;
 
@@ -119,13 +119,14 @@ fn assert_busy(answer: Option<&Msg>, what: &str) {
 }
 
 /// S9, the first validation: a validator that leaves the process group the
-/// jar ends, and runs on past the deadline, is ended all the same, and the
-/// upgrade is busy. The jar ended only the group and then waited on the
+/// jar ends, and runs on past the deadline (this jar keeps it), is ended all
+/// the same, and the upgrade is busy. The jar ended only the group and then waited on the
 /// validator with no limit, its upgrade claimed for good: every later
 /// request heard "already under way" for the jar's life.
 #[test]
 fn s09_a_validator_that_leaves_its_group_cannot_keep_the_upgrade_claimed() {
-    let (mut jar, mut owner, mut seen) = counting();
+    let (mut jar, mut owner, mut seen) =
+        counting_in(Jar::start_env(&[first_validation_limit()], &[], &counter()));
     let pid = jar.dir.path().join("validator.pid");
     let left = jar.dir.path().join("validator.left");
     let _strays = Strays(vec![pid.clone()]);
