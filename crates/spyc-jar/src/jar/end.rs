@@ -167,6 +167,10 @@ fn gap() {
         return;
     }
     let next = BEGUN.load(SeqCst) + 1;
+    if DONE.load(SeqCst) < next && WAITING.load(SeqCst) == 0 {
+        // Holding the end: no socket check begun since has run, none waits.
+        crate::pause::at("gap-holds");
+    }
     while DONE.load(SeqCst) < next && WAITING.load(SeqCst) == 0 {
         std::thread::sleep(GAP_POLL);
     }

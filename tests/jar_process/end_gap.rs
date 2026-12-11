@@ -80,3 +80,65 @@ fn a_jar_ends_while_its_socket_check_waits_for_its_address() {
     assert!(!jar.socket.exists(), "the jar left its socket");
     assert!(!lock.exists(), "the jar left its lock file");
 }
+
+/// #1970: a debug build's end gap holds an end, its socket gone and its lock
+/// file not yet, while no socket check has run or waits; the trap test
+/// (`an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on`) leans on
+/// it. The test holds the jar's acceptor at the start of a socket check
+/// (`socket-check`) and lets its end past its socket's going: the end must
+/// stop in its gap (`gap-holds`), alive and its lock file there, and end
+/// once the check is let go.
+#[test]
+fn a_jars_end_gap_holds_its_end_until_a_socket_check_comes() {
+    let pause = Pause::new(&["socket-check", "socket-gone", "gap-holds"]);
+    let files = socket_dir();
+    let quit = files.path().join("quit");
+    let made = Command::new("mkfifo")
+        .arg(&quit)
+        .fork_status()
+        .expect("mkfifo");
+    assert!(made.success(), "mkfifo quit");
+    let mut env = pause.env().to_vec();
+    env.push(("SPYC_JAR_END_GAP", Path::new("1")));
+    env.push(("SPYC_JAR_SOCKET_CHECK_MS", Path::new("100")));
+    let program = format!("exec cat '{}'", quit.display());
+    let mut jar = Jar::start_env(&env, &["--linger-ms", "0"], &sh(&program));
+    let lock = spyc_jar::lock::path(&jar.socket);
+
+    let checking = pause.reached("socket-check");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(quit));
+    });
+    drop(received(&rx, "the program's open of quit").expect("open quit"));
+    drop(pause.reached("socket-gone"));
+
+    let pid = jar.process.id();
+    let mut patience = Patience::new("the jar's end to stop in its gap");
+    let holding = loop {
+        if let Some(at) = pause.at_now("gap-holds") {
+            break at;
+        }
+        let ended = jar.process.try_wait().ok().flatten();
+        assert!(
+            ended.is_none(),
+            "the jar ended ({ended:?}) with no socket check run: its end gap held nothing"
+        );
+        patience.tick(|| format!("the jar's threads:\n{}", thread_waits(pid)));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(!jar.socket.exists(), "the jar's socket outlived its going");
+    assert!(
+        lock.exists(),
+        "the jar's lock file went before its gap ended"
+    );
+    drop(holding);
+    drop(checking);
+
+    let mut patience = Patience::new("the jar to end, its socket check let go");
+    while jar.process.try_wait().ok().flatten().is_none() {
+        patience.tick(|| format!("the jar's threads:\n{}", thread_waits(pid)));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!lock.exists(), "the jar left its lock file");
+}
