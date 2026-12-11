@@ -547,16 +547,20 @@ pub(super) fn start_in(
     // input, never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).
     let input = crate::child_io::input(&start.encode()).context("hand the jar its start")?;
-    // Only its start, of spyc's descriptors (#1614).
     // Under the state root, run through its held handle, and only this
     // user's own file no one else can write (`state::private::run_path`).
     let binary = crate::state::private::run_path(&place.binary)
         .with_context(|| format!("start {}", place.binary.display()))?;
+    // Its standard error, where a jar that refuses to run says why: a file
+    // with no name, never a pipe, since a jar that runs outlives this start.
+    let errors = crate::state::private::nameless_file().context("make the jar's error file")?;
+    // Only its start and that file, of spyc's descriptors (#1614).
     let command = tied(
         spyc_jar::spawn::Spawn::new(&binary)
             .arg0(format!("spyc-jar {name}"))
             .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
-            .stdin(input),
+            .stdin(input)
+            .stderr(errors.try_clone().context("hand the jar its error file")?),
     );
     let mut jar = crate::fork_lock::forking(|| command.spawn())
         .with_context(|| format!("start {}", place.binary.display()))?;
@@ -566,6 +570,7 @@ pub(super) fn start_in(
     let own = Own {
         pid: jar.id(),
         start: crate::proc_group::read_of(jar.id()),
+        errors,
     };
     let waited = await_own(place, &socket, name, &mut jar, &own, &mut notes);
     if waited.is_err() {
@@ -635,17 +640,65 @@ pub(super) fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
 }
 
 /// The jar a start spawned: its pid and its start, which tell it from a
-/// process that took the pid after it.
+/// process that took the pid after it, and its standard error.
 struct Own {
     pid: u32,
     start: crate::proc_group::Read,
+    errors: std::fs::File,
 }
+
+/// The most of a jar's standard error a start reads, from its end.
+const SAID_READ: u64 = 4096;
 
 impl Own {
     /// Whether `pid` is this jar.
     fn is(&self, pid: u32) -> bool {
         pid == self.pid && crate::proc_group::read_of(pid) == self.start
     }
+
+    /// Why the jar refused to run, as its standard error last says
+    /// ([`jar_said`]), shown as a client shows a refusal.
+    fn said(&self) -> Option<String> {
+        use std::os::unix::fs::FileExt;
+        let len = self.errors.metadata().ok()?.len();
+        let from = len.saturating_sub(SAID_READ);
+        let mut tail = vec![0; usize::try_from(len - from).ok()?];
+        self.errors.read_exact_at(&mut tail, from).ok()?;
+        jar_said(&String::from_utf8_lossy(&tail))
+            .map(|said| spyc_jar::clean::shown(&said, spyc_jar::client::SHOWN_AT_MOST))
+    }
+}
+
+/// The last report in `errors`, a jar's standard error, on one line: from
+/// its last `Error: ` line, which a `main` that fails writes with the
+/// error's outermost context (the one naming a path), its causes after it
+/// joined on as `{:#}` joins them; else its last line.
+fn jar_said(errors: &str) -> Option<String> {
+    let lines: Vec<&str> = errors.lines().map(str::trim).collect();
+    let Some(at) = lines.iter().rposition(|l| l.starts_with("Error: ")) else {
+        return lines
+            .iter()
+            .rev()
+            .find(|l| !l.is_empty())
+            .map(|l| (*l).to_string());
+    };
+    let causes = lines[at + 1..]
+        .iter()
+        .take_while(|l| **l != "Stack backtrace:")
+        .filter(|l| !l.is_empty() && **l != "Caused by:")
+        // Two causes or more are numbered.
+        .map(|l| {
+            l.split_once(": ")
+                .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .map_or(*l, |(_, cause)| cause)
+        });
+    let error = lines[at].strip_prefix("Error: ").unwrap_or(lines[at]);
+    Some(
+        std::iter::once(error)
+            .chain(causes)
+            .collect::<Vec<_>>()
+            .join(": "),
+    )
 }
 
 /// When a start says its jar hasn't answered: once, past `after`.
@@ -693,7 +746,7 @@ fn await_own(
     let mut slow = Slow::after(place);
     loop {
         if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
-            return Err(didnt_start(name, status));
+            return Err(didnt_start(name, status, own.said()));
         }
         if notes.stopped() {
             return Err(stop_own(jar, name));
@@ -767,9 +820,14 @@ fn welcome(
     })
 }
 
-/// A start whose own jar exited, as `status` says.
-fn didnt_start(name: &str, status: std::process::ExitStatus) -> anyhow::Error {
-    anyhow::anyhow!("{name}'s jar didn't start: it exited ({status})")
+/// A start whose own jar exited, as `status` says, and why, as `said`.
+fn didnt_start(
+    name: &str,
+    status: std::process::ExitStatus,
+    said: Option<String>,
+) -> anyhow::Error {
+    let why = said.map_or_else(String::new, |said| format!(": {said}"));
+    anyhow::anyhow!("{name}'s jar didn't start: it exited ({status}){why}")
 }
 
 /// End this start's own jar, by the pid it was spawned with, and reap it.

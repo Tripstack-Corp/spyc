@@ -1053,6 +1053,56 @@ mod checks {
         );
     }
 
+    /// Refuter round 4's q8: a session jar's standard error, where it says
+    /// why it refused to run, is a file with no name that only this user
+    /// can read, `0600` at whatever umask this process has
+    /// (`state::private_tests` runs it at each), where a plain create at the
+    /// usual umask 022 is `0644`. Read through the jar's `/proc` entry while
+    /// it waits at `lock-taken`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_session_jars_error_file_is_this_users_alone() {
+        use std::os::unix::fs::MetadataExt as _;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("fq");
+        let held = held_at(dir.path(), "lock-taken");
+        let place = place(dir.path(), state.path(), held, Duration::from_secs(3600));
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let started = start_on(place, state.path(), dir.path(), || {});
+        let Some(locked) = at_pause(&dir.path().join("lock-taken"), &started) else {
+            panic!(
+                "the start ended before its jar held the name's lock: {:?}",
+                started.join().unwrap()
+            );
+        };
+        let jar = jar_pid(dir.path()).expect("the held jar wrote its pid");
+        let errors = format!("/proc/{jar}/fd/2");
+        let named = std::fs::read_link(&errors);
+        let errors = std::fs::metadata(&errors);
+        drop(locked);
+        let ended = wait_for(started);
+        end_jar_at(&socket, None);
+        assert!(ended.is_ok(), "premise: the held jar started: {ended:?}");
+        let errors = errors.expect("the jar's standard error");
+        assert!(
+            errors.nlink() == 0
+                && named
+                    .as_ref()
+                    .is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)")),
+            "the jar's error file has a name: {named:?}"
+        );
+        assert_eq!(
+            errors.mode() & 0o777,
+            0o600,
+            "the jar's error file is open to other users"
+        );
+        assert_eq!(
+            errors.uid(),
+            rustix::process::getuid().as_raw(),
+            "the jar's error file isn't this user's"
+        );
+    }
+
     /// The name's lock file there and free, of a mode that lets the jar read
     /// it but not take it (0400): the jar refuses to run, and the start says
     /// why as the jar does, the lock file it couldn't open and the cause.
