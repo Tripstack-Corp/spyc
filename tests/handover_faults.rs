@@ -1965,6 +1965,67 @@ fn a_release_whose_answer_is_written_part_way_keeps_the_session() {
     no_check_fired(&world, "after the release");
 }
 
+/// #1947: a write of the answer to `spyc/release` that fails part-way
+/// closes the asking connection itself, rather than leaving its end to
+/// whenever the giving spyc drops its copies of it. Here the giving spyc's
+/// socket thread stands just after the failed write (`release.written`),
+/// before its word and before anything is dropped: the asking spyc reads the
+/// connection's end inside the answer, not its own read timeout, and takes
+/// nothing; once the giving spyc goes on, it keeps its session.
+#[test]
+fn a_release_written_part_way_closes_the_asking_connection_itself() {
+    let _turn = Turn::take();
+    let (world, fifo) = World::pausing_spyc_at("release.written");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) =
+        giver_and_asker(&world, Some("probe.release-part-written"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    let mut gate = None;
+    eventually(
+        "the giving spyc stands at release.written, or quits",
+        || {
+            gate = gate.take().or_else(|| opened_to_write(&fifo));
+            gate.is_some() || !alive(giver)
+        },
+        || format!("its log {:?}; {}", said(), a.tail()),
+    );
+    eventually(
+        "the asking spyc says what became of its attach",
+        || squeezed(&a.text()).contains(&format!("attachproject{name}:")),
+        || a.tail(),
+    );
+    assert!(
+        alive(giver) && !said().contains("wasn't confirmed"),
+        "the giving spyc didn't stand at release.written: its log {:?}",
+        said()
+    );
+    let shown = squeezed(&a.text());
+    let refused = format!("attachproject{name}:");
+    let answer: String =
+        (shown.rfind(&refused)).map_or_default(|at| shown[at..].chars().take(200).collect());
+    assert!(
+        !shown.contains(&format!("attached{name}")) && answer.contains("fillwholebuffer"),
+        "the asking spyc didn't read the end of the connection while the giving spyc stood \
+         after its part-way write: it said {answer:?}; {}",
+        a.tail()
+    );
+    drop(gate);
+    kept(&world, &a, (giver, &name), &gave, &before);
+    assert!(
+        said().contains("part-way"),
+        "not the part-way write: {:?}",
+        said()
+    );
+    let saved = world.saved();
+    assert!(
+        !(saved.iter()).any(|m| m.pid == Some(a.pid()) && gave.iter().any(|j| m.jars.contains(j))),
+        "the asking spyc saved a jar of the session its giver kept: {saved:?}"
+    );
+    nothing_lost(&world, &before, "after the part-way write");
+    no_check_fired(&world, "after the release");
+}
+
 /// The owner's ruling on #1943, on a write that really fails: the asking
 /// spyc is killed while the giving spyc's socket thread stands before the
 /// write of its answer to `spyc/release` (`release.answer`), so the write
