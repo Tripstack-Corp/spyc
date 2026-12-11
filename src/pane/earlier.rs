@@ -317,7 +317,7 @@ impl super::Pane {
     /// The program this tab had, as a start in its place looks for it, as
     /// the tab knows it now.
     pub fn earlier(&self) -> Earlier {
-        let facts = self.host.jar_facts;
+        let facts = self.host.jar_facts();
         let told = facts.told_to_end || self.restart_told_to_end().is_some();
         // What the start in flight started, if anything, nothing names yet;
         // the program it replaces is the start's own to look for.
@@ -332,7 +332,7 @@ impl super::Pane {
             return Earlier::Ended;
         }
         let jarred = self.host.jarred() || self.jar_socket().is_some() || lost.is_some();
-        if let Some(program) = facts.program {
+        if let Some(program) = facts.program() {
             return Earlier::Ran {
                 program,
                 told,

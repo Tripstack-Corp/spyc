@@ -874,7 +874,10 @@ impl PaneTabs {
             // jar it ends first (#1792); it names no program.
             let was = &self.tabs[idx].pane;
             if entry.pane.starting() && entry.pane.jar_socket() == was.jar_socket() {
-                entry.pane.host.jar_facts.told_to_end = was.host.jar_facts.told_to_end;
+                entry
+                    .pane
+                    .host
+                    .set_told_to_end(was.host.jar_facts().told_to_end);
             }
             let old = std::mem::replace(&mut self.tabs[idx], entry);
             old.pane

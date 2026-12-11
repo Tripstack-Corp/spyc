@@ -21,7 +21,7 @@ impl App {
         idx: usize,
     ) -> Option<(PathBuf, Option<jar::JarProcess>)> {
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
-        let process = entry.pane.host.jar_facts.process;
+        let process = entry.pane.host.jar_facts().process;
         jar::held(entry.pane.jar_socket(), process).map(|s| (s.to_path_buf(), process))
     }
 
@@ -31,7 +31,7 @@ impl App {
     /// (#1582, #1792).
     pub(in crate::app) fn lost_jar_of(&self, idx: usize) -> Option<(PathBuf, jar::JarFacts)> {
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
-        let facts = entry.pane.host.jar_facts;
+        let facts = entry.pane.host.jar_facts();
         let socket = entry.pane.jar_socket()?;
         let unseen = facts.told_to_end
             || entry.pane.detached()
@@ -80,7 +80,7 @@ impl App {
             .tabs()
             .iter()
             .find(|entry| entry.pane.jar_socket() == Some(socket))
-            .map(|entry| entry.pane.host.jar_facts)
+            .map(|entry| entry.pane.host.jar_facts())
     }
 
     /// `^a R` on the active tab whose jar may still hold its program, with
@@ -97,8 +97,8 @@ impl App {
         }
         let pane = tabs.active();
         let live = !pane.is_closed() && pane.exit_status().is_none() && !pane.detached();
-        let process = pane.host.jar_facts.process;
-        let told = pane.host.jar_facts.told_to_end;
+        let process = pane.host.jar_facts().process;
+        let told = pane.host.jar_facts().told_to_end;
         if live || jar::held(pane.jar_socket(), process).is_none() {
             return false;
         }
@@ -110,7 +110,7 @@ impl App {
             self.state.flash_error(why);
             return true;
         }
-        if pane.host.jar_facts.unreached {
+        if pane.host.jar_facts().unreached {
             // R4-1: its jar answers again; the restore's take-back is tried
             // again, its program untouched.
             let tab = tabs.active_info().id.clone();
@@ -146,7 +146,7 @@ impl App {
     /// (`left_of`), and a restart then refuses with nothing of the program left.
     fn left_by_a_lost_jar(&self, idx: usize) -> Option<String> {
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
-        let facts = entry.pane.host.jar_facts;
+        let facts = entry.pane.host.jar_facts();
         let away = entry.pane.detached()
             || entry
                 .pane
@@ -158,7 +158,7 @@ impl App {
             return None;
         }
         unseen_refusal(
-            facts.program,
+            facts.program(),
             facts.told_to_end,
             entry.pane.jar_socket(),
             false,
@@ -227,11 +227,12 @@ impl App {
             return false;
         };
         let away = entry.pane.detached() || entry.pane.is_closed();
-        if !away || jar::held(entry.pane.jar_socket(), entry.pane.host.jar_facts.process).is_none()
+        if !away
+            || jar::held(entry.pane.jar_socket(), entry.pane.host.jar_facts().process).is_none()
         {
             return false;
         }
-        let held = if entry.pane.host.jar_facts.told_to_end {
+        let held = if entry.pane.host.jar_facts().told_to_end {
             held_program(true)
         } else {
             "program still runs in its jar without this spyc"

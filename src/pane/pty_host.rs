@@ -156,8 +156,10 @@ pub struct PtyHost {
     snapshots: Option<super::jar::SnapshotSink>,
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
-    /// That jar as a process, and whether it couldn't be reached (R4-1).
-    pub jar_facts: super::jar::JarFacts,
+    /// That jar as a process, whether it couldn't be reached (R4-1), and the
+    /// program it runs, which only a welcome or a spawn's pid names (#1792):
+    /// read through `jar_facts()`, never written outside this module.
+    jar_facts: super::jar::JarFacts,
     /// Whether a start in the tab's place ran (`super::earlier::Forget`).
     pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
@@ -287,7 +289,7 @@ impl PtyHost {
         } else {
             // What a start in this tab's place looks for: the program itself,
             // by pid and start.
-            host.jar_facts.program = host.child.process_id().and_then(super::jar::process_of);
+            host.jar_facts = super::jar::JarFacts::spawned(host.child.process_id());
         }
         if spec.nudge_winch {
             // Send SIGWINCH so rc-file shells re-query the pty size
@@ -849,6 +851,7 @@ struct JarFields {
 
 /// A jarred program's stand-ins, as a host holds them.
 fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawned)> {
+    let facts = super::jar::JarFacts::welcomed(&j);
     let reader = j.master.try_clone_reader()?;
     let input = InputWriter::with_replies(j.master.take_writer()?, Some(j.replies))?;
     let fields = JarFields {
@@ -856,12 +859,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         snapshots: j.snapshots,
         socket: j.socket,
         adoption: j.adoption,
-        facts: super::jar::JarFacts {
-            process: j.process,
-            unreached: j.unreached,
-            program: j.program,
-            told_to_end: false,
-        },
+        facts,
     };
     Ok((Some(fields), (j.master, reader, input, j.child)))
 }

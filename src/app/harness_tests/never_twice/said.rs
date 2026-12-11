@@ -125,7 +125,7 @@ fn a_lost_jars_tab_refused_before_any_start_starts_once_what_outlived_has_ended(
 fn told_save(app: &mut App, dir: &Path) -> (i32, PathBuf, crate::state::sessions::SavedTab) {
     let (first, socket) = marked_tab(app, dir);
     let mut saved = saved_tab(app, dir, &socket);
-    saved.jar_program = tabs(app).active().host.jar_facts.program;
+    saved.jar_program = tabs(app).active().host.jar_facts().program();
     saved.program_state = crate::state::sessions::SavedProgramState::ToldToEnd;
     assert!(
         saved.jar_program.is_some(),

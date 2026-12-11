@@ -50,7 +50,7 @@ fn a_restart_whose_jar_dies_after_its_read_starts_no_second_copy() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, socket, jar) = hup_tab(&mut app, dir.path());
         let _ends = Ends(vec![first]);
-        let process = tabs(&mut app).active().host.jar_facts.process;
+        let process = tabs(&mut app).active().host.jar_facts().process;
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
         between(&socket, goes(socket.clone(), jar, process));
@@ -74,7 +74,7 @@ fn a_hooks_restart_whose_jar_dies_after_its_read_starts_no_second_copy() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, socket, jar) = hup_tab(&mut app, dir.path());
         let _ends = Ends(vec![first]);
-        let process = tabs(&mut app).active().host.jar_facts.process;
+        let process = tabs(&mut app).active().host.jar_facts().process;
         let idx = tabs(&mut app).active_index();
         assert!(
             !app.refuses_restart_beside_its_jar(idx),
@@ -102,7 +102,7 @@ fn a_hooks_restart_whose_jar_dies_after_its_read_starts_no_second_copy() {
 fn jars_off_detached(app: &mut App, dir: &Path) -> (i32, PathBuf, rustix::process::Pid) {
     let (first, socket, jar) = hup_tab(app, dir);
     let mut saved = saved_tab(app, dir, &socket);
-    saved.jar_program = tabs(app).active().host.jar_facts.program;
+    saved.jar_program = tabs(app).active().host.jar_facts().program();
     assert!(
         saved.jar_program.is_some(),
         "premise: the save names the program"
@@ -154,7 +154,7 @@ fn a_jars_off_restart_whose_jar_dies_after_its_read_starts_no_second_copy() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, socket, jar) = jars_off_detached(&mut app, dir.path());
         let _ends = Ends(vec![first]);
-        let process = tabs(&mut app).active().host.jar_facts.process;
+        let process = tabs(&mut app).active().host.jar_facts().process;
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
         between(&socket, goes(socket.clone(), jar, process));

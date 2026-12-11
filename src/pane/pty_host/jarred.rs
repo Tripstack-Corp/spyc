@@ -7,6 +7,17 @@ use std::path::Path;
 use super::PtyHost;
 
 impl PtyHost {
+    /// That jar as a process, whether it couldn't be reached, the program it
+    /// runs as a welcome or a spawn's pid named it, and a kill gone to that.
+    pub const fn jar_facts(&self) -> crate::pane::jar::JarFacts {
+        self.jar_facts
+    }
+
+    /// Whether a kill went to the tab's program, its end unseen (#1792).
+    pub const fn set_told_to_end(&mut self, told: bool) {
+        self.jar_facts.told_to_end = told;
+    }
+
     /// The jar's socket, when the program runs in one (or did, for a
     /// detached tab).
     pub fn jar_socket(&self) -> Option<&Path> {

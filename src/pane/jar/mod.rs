@@ -42,6 +42,7 @@ mod closing;
 mod confirmed;
 mod end_held;
 mod ending;
+mod facts;
 mod kitty_owner;
 mod link;
 pub mod listing;
@@ -118,6 +119,7 @@ use attach::TAKEOVER_WAIT;
 #[cfg(test)]
 pub use end_held::STOPS_ONCE_TOLD;
 pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
+pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
 pub use link::{EXIT_UNKNOWN, Lost, Watch};
 pub use place::Place;
@@ -397,30 +399,9 @@ pub struct Jarred {
     pub unreached: bool,
     /// The program the jar runs, as a process: what a restart looks for once
     /// the jar is lost, since a program that ignores the hangup outlives it
-    /// (#1582).
-    pub program: Option<JarProcess>,
-}
-
-/// What a pane knows of its jar as a process (R4-1): which it is, and
-/// whether the tab is detached because it runs but couldn't be reached, so
-/// `^a R` takes it back once it can be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct JarFacts {
-    pub process: Option<JarProcess>,
-    pub unreached: bool,
-    pub program: Option<JarProcess>,
-    /// A restart told the program to end, and its end wasn't seen (#1792).
-    pub told_to_end: bool,
-}
-
-impl JarFacts {
-    /// Nothing known.
-    pub const NONE: Self = Self {
-        process: None,
-        unreached: false,
-        program: None,
-        told_to_end: false,
-    };
+    /// (#1582). Named only by the jar's welcome (`connect`), and carried to
+    /// the tab by [`JarFacts::welcomed`] (#1792).
+    program: Option<JarProcess>,
 }
 
 impl Jarred {

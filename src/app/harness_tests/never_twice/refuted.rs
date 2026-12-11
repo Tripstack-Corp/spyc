@@ -17,7 +17,7 @@ fn live(all: &[i32]) -> Vec<i32> {
 fn jars_off_detached_marking(app: &mut App, dir: &Path) -> i32 {
     let (first, socket) = marked_tab(app, dir);
     let mut saved = saved_tab(app, dir, &socket);
-    saved.jar_program = tabs(app).active().host.jar_facts.program;
+    saved.jar_program = tabs(app).active().host.jar_facts().program();
     saved.program_state = crate::state::sessions::SavedProgramState::Running;
     assert!(
         saved.jar_program.is_some(),

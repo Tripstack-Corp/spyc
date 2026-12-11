@@ -390,7 +390,7 @@ impl App {
         let taking = match (jarred, held, record) {
             (false, None, _) => {
                 if let Record::Lost(socket, facts) = record
-                    && let Err(e) = left_unseen(facts.program, facts.told_to_end, Some(socket))
+                    && let Err(e) = left_unseen(facts.program(), facts.told_to_end, Some(socket))
                 {
                     return refused_beside(&e, socket, facts, size, wake);
                 }
@@ -417,7 +417,7 @@ impl App {
                 let why = self.left_in_its_jar(jars, &socket, record.told());
                 let left = jar::detached(&socket, &why, size).or_process(record.process());
                 let mut pane = Pane::standing_in(left, false, size, wake)?;
-                pane.host.jar_facts.told_to_end = record.told();
+                pane.host.set_told_to_end(record.told());
                 return Ok(pane);
             }
             (false, Some(socket), Record::Replacing(_, process)) => {
@@ -515,7 +515,7 @@ impl App {
             project_env: Vec::new(),
             ssh_agent: None,
         };
-        let taking = Taking::Retake(socket, entry.pane.host.jar_facts.process);
+        let taking = Taking::Retake(socket, entry.pane.host.jar_facts().process);
         let wake = self.make_pane_wake();
         let Ok(stand_in) = self.start_jarred_pane(project, launch, tab, taking, wake) else {
             return;
@@ -586,7 +586,7 @@ impl App {
             // written: the start's own to look for.
             _ => match launch.earlier {
                 Earlier::Ran { program, .. } => Some(program),
-                _ => replaced.and_then(|f| f.program),
+                _ => replaced.and_then(|f| f.program()),
             },
         };
         if let Some(s) = socket
@@ -605,7 +605,7 @@ impl App {
         } = &taking
             && Record::Restoring(saved).told()
         {
-            stand_in.host.jar_facts.told_to_end = true;
+            stand_in.host.set_told_to_end(true);
             watch.told_before();
         }
         // The replaced tab's connection is the start's from here: its pane,
@@ -706,9 +706,10 @@ impl App {
         let mut pane = match pane {
             // A tab left detached runs nothing here: what its start started,
             // nothing named.
-            Ok(mut pane) if pane.detached() && pane.host.jar_facts.program.is_none() => {
+            Ok(mut pane) if pane.detached() && pane.host.jar_facts().program().is_none() => {
                 pane.host.forget = entry.pane.host.forget.clone();
-                pane.host.jar_facts.told_to_end = entry.pane.host.jar_facts.told_to_end;
+                pane.host
+                    .set_told_to_end(entry.pane.host.jar_facts().told_to_end);
                 pane
             }
             Ok(pane) => pane,

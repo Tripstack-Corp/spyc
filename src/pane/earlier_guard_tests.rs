@@ -1,8 +1,15 @@
 //! Guard (#1792, the owner's option 1): only a start's welcome, or its
-//! spawn's pid, names a tab's program. Each write of a `JarFacts` or a
-//! `Jarred` program in production code, or of a whole `jar_facts`, is one of
-//! those; a write of `None` names nothing and isn't counted. Read with `syn`
-//! from `guard_support::production_half`'s copy of each file.
+//! spawn's pid, names a tab's program. The type closes it first: a
+//! `JarFacts`'s program and a `PtyHost`'s `jar_facts` are private, so no
+//! code outside `crate::pane` writes either, by any means (an assignment,
+//! `clone_from`, `Option::replace`, `mem::replace`, a write through a
+//! `&mut`), and a program comes only from `JarFacts::welcomed` or
+//! `JarFacts::spawned`. This scan reads the rest: each write of a
+//! `JarFacts` or a `Jarred` program in production code, or of a whole
+//! `jar_facts`, and each call of those two constructors, is one of the
+//! welcome's or the spawn's; a write of `None` names nothing and isn't
+//! counted. Read with `syn` from `guard_support::production_half`'s copy
+//! of each file.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -19,6 +26,9 @@ struct Writes {
     in_err_arm: usize,
     found: BTreeSet<(String, String)>,
     ran_nothing: Vec<(String, String, bool)>,
+    /// Each call of a constructor that names a program, by file, function
+    /// and constructor.
+    named_by: BTreeSet<(String, String, String)>,
 }
 
 impl Writes {
@@ -88,6 +98,25 @@ impl<'ast> Visit<'ast> for Writes {
         self.in_err_arm -= usize::from(err);
     }
 
+    fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(p) = &*c.func {
+            let names: Vec<String> = p
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect();
+            if let [.., ty, f] = names.as_slice()
+                && ty == "JarFacts"
+                && matches!(f.as_str(), "welcomed" | "spawned")
+            {
+                let func = self.func.last().cloned().unwrap_or_default();
+                self.named_by.insert((self.file.clone(), func, f.clone()));
+            }
+        }
+        syn::visit::visit_expr_call(self, c);
+    }
+
     fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
         if m.method == "nothing_ran" {
             let func = self.func.last().cloned().unwrap_or_default();
@@ -136,13 +165,15 @@ impl<'ast> Visit<'ast> for Writes {
 }
 
 /// Only a welcome (`jar::connect`, a take-back's `take` carrying it, its
-/// facts carried by `jar_parts` and `set_jar`) or a spawn's pid
-/// (`PtyHost::spawn`) names a tab's program.
+/// facts made by `JarFacts::welcomed` in `jar_parts` and carried by
+/// `set_jar`) or a spawn's pid (`JarFacts::spawned` in `PtyHost::spawn`)
+/// names a tab's program.
 #[test]
 fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = BTreeSet::new();
     let mut ran_nothing = Vec::new();
+    let mut named_by = BTreeSet::new();
     let mut files = 0;
     let mut dirs = vec![root.clone()];
     while let Some(dir) = dirs.pop() {
@@ -176,17 +207,20 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
                 in_err_arm: 0,
                 found: BTreeSet::new(),
                 ran_nothing: Vec::new(),
+                named_by: BTreeSet::new(),
             };
             writes.visit_file(&file);
             found.extend(writes.found);
             ran_nothing.extend(writes.ran_nothing);
+            named_by.extend(writes.named_by);
         }
     }
     assert!(files > 100, "premise: the sources were read ({files})");
     let expected: BTreeSet<(String, String)> = [
+        ("pane/jar/facts.rs", "spawned"),
+        ("pane/jar/facts.rs", "welcomed"),
         ("pane/jar/mod.rs", "connect"),
         ("pane/jar/take.rs", "take"),
-        ("pane/pty_host.rs", "jar_parts"),
         ("pane/pty_host.rs", "set_jar"),
         ("pane/pty_host.rs", "spawn"),
     ]
@@ -196,6 +230,17 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     assert_eq!(
         found, expected,
         "what writes a tab's program, by file and function: only a welcome or a spawn's pid"
+    );
+    let constructed: BTreeSet<(String, String, String)> = [
+        ("pane/pty_host.rs", "jar_parts", "welcomed"),
+        ("pane/pty_host.rs", "spawn", "spawned"),
+    ]
+    .into_iter()
+    .map(|(f, n, c)| (f.to_string(), n.to_string(), c.to_string()))
+    .collect();
+    assert_eq!(
+        named_by, constructed,
+        "what makes a tab's facts name a program: a welcome's stand-ins, or a spawn's pid"
     );
     // "Nothing ran" (the owner's (B)): written once, at the spawn's own error.
     assert_eq!(

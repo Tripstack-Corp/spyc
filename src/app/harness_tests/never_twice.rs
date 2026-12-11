@@ -822,7 +822,7 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
         let restarted = tabs(&mut app)
             .active()
             .host
-            .jar_facts
+            .jar_facts()
             .process
             .expect("the restarted tab's jar is known");
         end(&mut app);
@@ -1182,7 +1182,7 @@ fn a_restart_that_has_sent_its_kill_waits_for_its_program_to_end() {
             starts(dir.path()).len() == 2
         });
         assert!(!alive(scene.first), "its program ran twice");
-        let restarted = tabs(&mut app).active().host.jar_facts.process;
+        let restarted = tabs(&mut app).active().host.jar_facts().process;
         end(&mut app);
         if let Some(restarted) = restarted {
             eventually("the restarted tab's jar to go with the test", || {
@@ -1611,7 +1611,7 @@ fn detached_running_saved(
     let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
     let mut saved = saved_tab(app, dir, &socket);
     if naming {
-        saved.jar_program = tabs(app).active().host.jar_facts.program;
+        saved.jar_program = tabs(app).active().host.jar_facts().program();
         assert!(saved.jar_program.is_some(), "premise: its program is known");
     }
     let token = token_of(app, &socket);
@@ -1858,7 +1858,7 @@ fn a_restart_over_its_tabs_own_connection_starts_once_its_jar_has_gone() {
             starts(dir.path()).len() == 2
         });
         assert!(!alive(scene.first), "its program ran twice");
-        let restarted = tabs(&mut app).active().host.jar_facts.process;
+        let restarted = tabs(&mut app).active().host.jar_facts().process;
         end(&mut app);
         if let Some(restarted) = restarted {
             eventually("the restarted tab's jar to go with the test", || {
@@ -2488,7 +2488,7 @@ fn a_restart_whose_worker_stops_once_its_kill_went_keeps_the_kill() {
         let label = tab
             .exit_status()
             .and_then(|s| s.signal().map(str::to_string));
-        let told = tab.host.jar_facts.told_to_end;
+        let told = tab.host.jar_facts().told_to_end;
         assert_eq!(
             starts(dir.path()),
             vec![scene.first],

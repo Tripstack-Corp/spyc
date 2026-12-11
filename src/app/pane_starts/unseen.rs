@@ -154,7 +154,7 @@ pub(super) fn refused_at(
     let jarred = not_started(e, socket, None, false, forget.forgot(), told, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
     pane.host.forget = forget.clone();
-    pane.host.jar_facts.told_to_end = told;
+    pane.host.set_told_to_end(told);
     Ok(pane)
 }
 
@@ -170,7 +170,7 @@ pub(super) fn refused_beside(
 ) -> anyhow::Result<Pane> {
     let jarred = not_started(e, Some(socket), None, false, false, facts.told_to_end, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
-    pane.host.jar_facts.told_to_end = facts.told_to_end;
+    pane.host.set_told_to_end(facts.told_to_end);
     Ok(pane)
 }
 
@@ -289,7 +289,7 @@ pub(super) fn failed_start(
     size: (u16, u16),
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
-    let facts = stand_in.host.jar_facts;
+    let facts = stand_in.host.jar_facts();
     let e = match stand_in.restart_told_to_end() {
         Some(at)
             if e.downcast_ref::<jar::ToldToEnd>().is_none()
@@ -310,7 +310,7 @@ pub(super) fn failed_start(
         wake,
     )?;
     pane.host.forget = stand_in.host.forget.clone();
-    pane.host.jar_facts.told_to_end = told;
+    pane.host.set_told_to_end(told);
     Ok(pane)
 }
 
