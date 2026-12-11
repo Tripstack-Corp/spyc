@@ -390,6 +390,7 @@ fn a_lost_queue_is_said_alone() {
 /// process of its own can read.
 #[test]
 fn a_quit_and_a_detach_say_on_standard_error_what_a_jar_never_took() {
+    use crate::fork_lock::Fork as _;
     for how in ["quit", "detach"] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child
@@ -401,7 +402,9 @@ fn a_quit_and_a_detach_say_on_standard_error_what_a_jar_never_took() {
                 "--test-threads=1",
             ])
             .env("JAR_TEST_SAY", how);
-        let out = crate::test_jars::in_this_slot(&mut child).output().unwrap();
+        let out = crate::test_jars::in_this_slot(&mut child)
+            .fork_output()
+            .unwrap();
         let (stdout, stderr) = (
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),

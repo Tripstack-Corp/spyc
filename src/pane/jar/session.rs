@@ -617,6 +617,7 @@ mod tests {
     /// attached, and spyc's standard error names the kind.
     #[test]
     fn a_session_jar_link_meeting_an_unknown_critical_kind_ends_visibly() {
+        use crate::fork_lock::Fork as _;
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -626,7 +627,7 @@ mod tests {
                 "--test-threads=1",
             ])
             .env(ALONE, "1")
-            .output()
+            .fork_output()
             .unwrap();
         let said = format!(
             "{}{}",

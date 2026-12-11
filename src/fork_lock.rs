@@ -14,7 +14,8 @@
 //! Nothing but the write or the start runs while the lock is held, so no
 //! lock order can invert: a holder waits on nothing in this process. A test
 //! hands its path, bytes or built command to [`write_file`],
-//! [`append_file`], [`write_program`], [`copy_program`], [`spawn_on`] or a
+//! [`append_file`], [`write_program`], [`copy_program`], [`close_unforked`],
+//! [`spawn_on`] or a
 //! [`Fork`] method, each argument made before the lock is taken; never a
 //! closure. [`writing`] and [`forking`] take one for spyc's own code alone, a
 //! closure that does the write or the start and nothing more (#1891: a
@@ -144,6 +145,13 @@ pub fn write_program(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
         std::fs::write(&path, contents)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
     })
+}
+
+/// Close `held`, a descriptor a process forked meanwhile would keep open
+/// until it execs, while no process forks.
+#[cfg(test)]
+pub fn close_unforked<T>(held: T) {
+    writing(|| drop(held));
 }
 
 /// portable-pty's start of `command` on the PTY whose slave is `slave`,

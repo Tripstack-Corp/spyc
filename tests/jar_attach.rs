@@ -1343,7 +1343,7 @@ fn a_client_whose_jar_sends_only_known_frames_and_closes_at_once_names_no_kind()
 /// forks meanwhile holds a copy of it until it execs, and the client would
 /// meet the close only then.
 fn closed_while_none_forks(conn: std::os::unix::net::UnixStream) {
-    fork_lock::writing(|| drop(conn));
+    fork_lock::close_unforked(conn);
 }
 
 /// #1935: the jar of the test above but one that sends its kind with its

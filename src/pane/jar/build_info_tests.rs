@@ -136,8 +136,8 @@ mod checks {
         });
         let mut both = None;
         crate::patience::until(
-            "every stand-in written and every copy warmed: a wait past the hang guard is two \
-             locks taken in opposite orders",
+            "every stand-in written and every copy warmed: a wait this long is two locks \
+             taken in opposite orders",
             std::time::Duration::from_millis(50),
             || {
                 if let Ok(b) = finished.try_recv() {
