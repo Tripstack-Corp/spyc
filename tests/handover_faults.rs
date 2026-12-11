@@ -2212,6 +2212,34 @@ fn a_release_whose_socket_thread_panics_after_its_answer_goes_as_written() {
     no_check_fired(&world, "after the release");
 }
 
+/// #1947: the giving spyc's socket thread panics part-way through its
+/// answer to `spyc/release` (`probe.release-panic-part`). The answer didn't
+/// go, so the panic is a failed write: the giving spyc keeps its session and
+/// closes the asking connection, and the asking spyc reads its end inside
+/// the answer and takes nothing.
+#[test]
+fn a_release_whose_socket_thread_panics_part_way_keeps_the_session() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, Some("probe.release-panic-part"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    kept(&world, &a, (giver, &name), &gave, &before);
+    let said = log_of(&world, giver);
+    assert!(
+        said.contains("its write failed: it panicked with"),
+        "the panic wasn't read as a failed write: {said:?}"
+    );
+    let shown = squeezed(&a.text());
+    assert!(
+        !shown.contains(&format!("attached{name}")) && shown.contains("fillwholebuffer"),
+        "the asking spyc didn't read the end of the connection inside the answer: {}",
+        a.tail()
+    );
+    nothing_lost(&world, &before, "after the panic");
+    no_check_fired(&world, "after the release");
+}
+
 /// #1423 (the refuter's fourth round): the run-time check. A write in a
 /// handover with no fault point after it, however it is spelled, ends a
 /// debug build's spyc there and says which write and where.

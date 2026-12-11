@@ -183,9 +183,10 @@ impl ReleaseAnswer {
     /// Wait up to `cap` for the word that the answer was written: `Ok` with
     /// it, why not otherwise. Past a moment it says on `say` that it waits.
     /// At `cap` it cancels a write that hasn't begun (#1947); one that has
-    /// decides, and the wait goes on for its word, which the write's own
-    /// timeout bounds. A clock bounds the wait but never says the answer
-    /// went, or that it didn't.
+    /// decides, and the wait goes on for its word. No clock of the loop's
+    /// bounds that: the socket's 20 s write timeout bounds each write call
+    /// that makes no progress, not the whole write. A clock bounds the wait
+    /// but never says the answer went, or that it didn't.
     pub fn written_within(
         &self,
         cap: std::time::Duration,
