@@ -391,10 +391,7 @@ impl App {
                     (Some(tabs), TabSlot::Append) => tabs.push(entry),
                     (None, _) => self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry)),
                 }
-                let origin = Some(self.tab_origin(&pane_id));
-                self.noting_from(origin, |app| {
-                    app.state.note_tab_started(cmd, restoring);
-                });
+                self.note_tab_start(&pane_id, cmd, restoring);
                 // The first launch of an agent asks whether to wire it. After
                 // the tab exists, so the prompt doesn't cover a missing pane.
                 self.offer_wiring(kind);
@@ -831,11 +828,15 @@ impl App {
             .and_then(|tabs| tabs.tabs().get(idx))
             .map(|entry| entry.info.id.clone())
             .map(|id| self.tab_origin(&id));
-        self.noting_from(origin, |app| {
-            let shown =
-                spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(&cmd));
-            app.state.flash_info(restart.note(&shown));
-        });
+        let shown = spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(&cmd));
+        let note = restart.note(&shown);
+        let entry = self.runtime.project_mut().pane_tabs.as_mut();
+        match entry.and_then(|tabs| tabs.tabs_mut().get_mut(idx)) {
+            // A stand-in's restart is said once it has started its program.
+            Some(e) if e.pane.starting() => e.info.when_started.push((note, true)),
+            Some(e) if e.pane.process_id().is_none() => {}
+            _ => self.noting_from(origin, |app| app.state.flash_info(note)),
+        }
     }
 
     /// ^W j / ^W k — set keyboard focus directionally (no wrap).

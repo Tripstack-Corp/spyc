@@ -51,6 +51,74 @@ fn a_kill_line_beside_a_lost_jar_says_it_leaves_the_tab_unstartable() {
     });
 }
 
+/// `^a R` on a `[jar lost]` tab whose program, ignoring the hangup,
+/// outlived its jar refuses before any start in its place, giving the kill
+/// that ends what still runs, and the tab still names its program: once
+/// that has ended, `^a R` starts the tab, one copy (#1582). Its kill line
+/// says nothing of the tab staying unstartable, since it doesn't.
+#[test]
+fn a_lost_jars_tab_refused_before_any_start_starts_once_what_outlived_has_ended() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        killed(&socket, jar);
+        // As the loop does: a connection that ended before the jar's lock
+        // let go reads as a lapsed lease, which a retake finds gone.
+        eventually("the tab reads [jar lost]", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            app.retake_lapsed_tabs();
+            app.apply_pane_starts();
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .ends_with("[jar lost]")
+        });
+        // A jar killed can close its connection before it has gone.
+        eventually("the jar to have gone", || !runs(jar.as_raw_nonzero().get()));
+        assert!(runs(first), "premise: the program outlived its jar");
+        app.state.flash = None;
+        app.restart_active_tab();
+        let refused = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            !restart_asked(&app) && refused.contains(&format!("kill {first}")),
+            "premise: ^a R refuses before any start, giving the kill: {refused}"
+        );
+        assert!(
+            !refused.contains("doesn't make this tab startable"),
+            "a kill line said the tab stays unstartable, though it starts once that has ended: {refused}"
+        );
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(first).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        eventually("the first copy to have gone", || !runs(first));
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        eventually("^a R to start the tab or refuse", || {
+            app.apply_pane_starts();
+            starts(dir.path()).len() > 1
+                || held_text(&mut app)
+                    .replace('\n', "")
+                    .contains("nothing was started")
+        });
+        let _started = Ends(starts(dir.path()));
+        assert_eq!(
+            starts(dir.path()).len(),
+            2,
+            "once what outlived its jar had ended, ^a R didn't start the tab: {} | {}",
+            held_text(&mut app).replace('\n', ""),
+            app.flash_text().unwrap_or_default()
+        );
+    });
+}
+
 /// A live jarred tab running [`marking`], saved as told to end (a restart's
 /// kill went, its end unseen), its save naming its program: the program's
 /// pid, the jar's socket and the save.

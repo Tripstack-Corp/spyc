@@ -56,13 +56,22 @@ impl std::error::Error for UnseenEnd {}
 /// Why a start in the place of a tab whose jar has gone, the program's end
 /// unseen, starts nothing: what `program` left still runs (#1582), or, no
 /// program known, nothing can tell (#1792, D7). `None` to go ahead.
+/// `lasts` once the start has run, the tab no longer naming its program: a
+/// kill of what still runs then doesn't make the tab startable.
 pub(super) fn unseen_refusal(
     program: Option<jar::JarProcess>,
     told: bool,
     jar: Option<&Path>,
+    lasts: bool,
 ) -> Option<String> {
     match program {
-        Some(program) => survivors(program).map(|left| refusal(&left)),
+        Some(program) => survivors(program).map(|left| {
+            if lasts {
+                refusal(&left)
+            } else {
+                refusal_before_start(&left)
+            }
+        }),
         None if told => Some(naming(UNSEEN_GONE, jar)),
         None => Some(naming(UNSEEN_LOST, jar)),
     }
@@ -84,7 +93,8 @@ pub(super) fn left_unseen(
     told: bool,
     jar: Option<&Path>,
 ) -> anyhow::Result<()> {
-    unseen_refusal(program, told, jar).map_or(Ok(()), |why| Err(UnseenEnd { why, told }.into()))
+    unseen_refusal(program, told, jar, true)
+        .map_or(Ok(()), |why| Err(UnseenEnd { why, told }.into()))
 }
 
 /// A start `start_program` refused, said as a restart says one: beside what
@@ -99,7 +109,7 @@ pub(super) fn said(e: anyhow::Error, jar: Option<&Path>) -> anyhow::Error {
     } else if refused.saved {
         naming(UNSEEN_SAVED, jar)
     } else if refused.left.is_empty() {
-        unseen_refusal(None, refused.told, jar).unwrap_or_default()
+        unseen_refusal(None, refused.told, jar, true).unwrap_or_default()
     } else if refused.jarred {
         refusal(&say_survivors(refused.left.clone()))
     } else {
@@ -213,10 +223,12 @@ fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     Survivors { named, pids }
 }
 
-/// The flash of a restart refused beside `left` (#1582): one row, clipped,
-/// so the `kill` that ends what still runs comes first, and what still
-/// runs, named as it names itself, comes after all spyc says (#1868).
-fn refusal(left: &Survivors) -> String {
+/// The flash of a restart refused beside `left` (#1582) before any start
+/// in the tab's place: one row, clipped, so the `kill` that ends what still
+/// runs comes first, and what still runs, named as it names itself, comes
+/// after all spyc says (#1868). The tab still names its program, so once
+/// that has ended `^a R` starts it.
+fn refusal_before_start(left: &Survivors) -> String {
     let Survivors { named, pids } = left;
     format!(
         "restart: nothing was started; what outlived this tab's lost jar ends with: kill {pids} \
@@ -233,6 +245,20 @@ fn detached_note(left: &Survivors) -> String {
         "This tab's program outlived its jar and still runs, so it wasn't started again.\n\
          ^a R starts it once that has ended; ^a x closes the tab and leaves it running.\n\
          What outlived it ends with:\n\n    kill {pids}\n\nStill running: {named}"
+    )
+}
+
+/// The refusal of a start beside `left` once the start has made the tab
+/// forget its program (option 1): the `kill` first, as
+/// [`refusal_before_start`] gives it, then that it doesn't make the tab
+/// startable, since nothing names the program now, and `^a x` (#1792); what
+/// still runs, named as it names itself, last (#1868).
+fn refusal(left: &Survivors) -> String {
+    let Survivors { named, pids } = left;
+    format!(
+        "restart: nothing was started; what outlived this tab's lost jar ends with: kill {pids} \
+         — but that doesn't make this tab startable: it can't be restarted, and ^a x closes it, \
+         leaving that running. Still running: {named}"
     )
 }
 

@@ -706,6 +706,9 @@ impl App {
             }
         };
         let _ = pane.resize(size.0, size.1);
+        // What the tab's start says once it has started the program.
+        let ran = started && !pane.detached() && !pane.adopted();
+        let notes = std::mem::take(&mut entry.info.when_started);
         if pane.adopted() {
             self.state.note_event(&format!(
                 "{}: taken back from its jar, still running",
@@ -721,6 +724,13 @@ impl App {
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT);
         self.view.needs_full_repaint = true;
+        for (note, flash) in notes.into_iter().filter(|_| ran) {
+            if flash {
+                self.state.flash_info(note);
+            } else {
+                self.state.note_event(&note);
+            }
+        }
         if let Some(why) = unusable
             && !retake
         {
@@ -786,6 +796,35 @@ fn settle_landed_tab(info: &mut crate::pane::tabs::TabInfo, pane: &Pane, started
 }
 
 impl App {
+    /// Note in the session's log that the active project's tab `tab`
+    /// started `cmd`, once it has: a stand-in's start keeps the note until
+    /// it lands having started the program ([`TabInfo::when_started`]), and
+    /// a stand-in that refused started nothing. A restored tab is noted as
+    /// it's taken back or started, so not here.
+    ///
+    /// [`TabInfo::when_started`]: crate::pane::tabs::TabInfo::when_started
+    pub(super) fn note_tab_start(&mut self, tab: &str, cmd: &str, restoring: bool) {
+        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+        let Some(entry) = tabs.and_then(|t| t.tabs_mut().iter_mut().find(|e| e.info.id == tab))
+        else {
+            return;
+        };
+        if restoring {
+            return;
+        }
+        if entry.pane.starting() {
+            let shown =
+                spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(cmd));
+            entry
+                .info
+                .when_started
+                .push((format!("tab started: {shown}"), false));
+        } else if entry.pane.process_id().is_some() {
+            let origin = Some(self.tab_origin(tab));
+            self.noting_from(origin, |app| app.state.note_tab_started(cmd, false));
+        }
+    }
+
     /// A tab running `cmd`, a restored one taking back the jar `restoring`
     /// names while it runs.
     pub(super) fn spawn_pane_tab(

@@ -364,10 +364,13 @@ program that ignores the hangup can outlive its jar: `^a R` on that
 `[jar lost]` tab then starts nothing and says so in one line: first the
 `kill` that ends what still runs, listing every pid, then up to three of
 them with their commands and "and N more" for the rest, for you to end or
-keep (closing the tab keeps them). Ending them doesn't make that tab
-startable again: `^a x` closes it, and a new tab starts the program.
-`spyc -r` leaves such a tab `[detached]` with a note naming them the same
-way, its `kill` on a line of its own. A
+keep (closing the tab keeps them); once they have ended, `^a R` starts the
+tab. A restart whose jar is lost while it waits to end the program starts
+nothing either and gives the same `kill`, but that tab can't be restarted,
+and says so: ending what still runs doesn't make it startable, `^a x`
+closes it, and a new tab starts the program. Nothing says a tab started or
+restarted until its program has. `spyc -r` leaves such a tab `[detached]`
+with a note naming them the same way, its `kill` on a line of its own. A
 command is shown as the process gives it, so wherever spyc names a
 process, a tab or a program it didn't name itself, a control or invisible
 character in it (a bidi override, a zero-width space) is shown escaped,

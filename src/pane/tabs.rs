@@ -288,6 +288,10 @@ pub struct TabInfo {
     /// report landed with one in front: once the shell is back, what the job
     /// reported has ended, as at a new prompt.
     pub fg_job: bool,
+    /// What the session's log says once this tab's start has started its
+    /// program, each flashed too when its flag is set: a stand-in's start may
+    /// start nothing (`app::pane_starts`).
+    pub when_started: Vec<(String, bool)>,
 }
 
 impl TabInfo {
@@ -481,6 +485,7 @@ impl TabInfo {
             fg_check_due: None,
             fg_checked_at: None,
             fg_job: false,
+            when_started: Vec::new(),
         }
     }
 
