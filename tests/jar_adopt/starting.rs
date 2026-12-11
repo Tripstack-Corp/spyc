@@ -384,6 +384,47 @@ fn a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar() 
     starting.crash();
 }
 
+/// The owner's condition on spyc's pause points (#1793): `SPYC_PAUSE` and
+/// `SPYC_PAUSE_DIR` are a spyc's own, passed on to nothing it starts. A spyc
+/// started with both runs a tab whose program writes its environment to a
+/// file, once in a jar and once without one: neither environment has them.
+#[test]
+fn a_spycs_pause_variables_reach_nothing_it_starts() {
+    for jars in [true, false] {
+        let dirs = dirs();
+        let seen = dirs.root.path().join("env");
+        std::fs::write(
+            dirs.home.join(".spycrc.toml"),
+            format!(
+                "[pane]\njars = {jars}\ntabs = [\"sh -c 'env > {0}.new; mv {0}.new {0}; exec cat'\"]\n",
+                seen.display()
+            ),
+        )
+        .unwrap();
+        let pauses = pause_dir(&dirs, &[]);
+        let env = [
+            ("SPYC_PAUSE", "jar-spawned,orphans-between-reads".as_ref()),
+            ("SPYC_PAUSE_DIR", pauses.as_os_str()),
+        ];
+        let mut left = Leftovers(Vec::new());
+        let spyc = Spyc::start_env(&dirs, &[], &env);
+        left.0.push(spyc.pid());
+        spyc.eventually("the tab's program writes its environment", || seen.exists());
+        let got = std::fs::read_to_string(&seen).unwrap();
+        assert!(
+            got.lines().any(|l| l.starts_with("HOME=")),
+            "premise: the program's environment is read: {got}"
+        );
+        for var in ["SPYC_PAUSE=", "SPYC_PAUSE_DIR="] {
+            assert!(
+                !got.lines().any(|l| l.starts_with(var)),
+                "with jars = {jars}, spyc passed {var}… on to its tab's program: {got}"
+            );
+        }
+        spyc.crash();
+    }
+}
+
 /// What a spyc's debug log says when its look found no jar no spyc owns.
 const NONE_FOUND: &str = "orphans: none found";
 
