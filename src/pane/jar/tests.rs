@@ -1,3 +1,5 @@
+use crate::fork_lock::Fork;
+
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -191,7 +193,7 @@ fn bystander() -> std::process::Child {
     std::process::Command::new("sleep")
         .arg("30")
         .process_group(0)
-        .spawn()
+        .fork_spawn()
         .unwrap()
 }
 
@@ -419,7 +421,7 @@ fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
     use std::os::unix::fs::PermissionsExt;
     let dir = short_dir();
     let refusing = dir.path().join("old-spyc-jar");
-    std::fs::write(&refusing, "#!/bin/sh\nexit 75\n").unwrap();
+    crate::fork_lock::write_file(&refusing, "#!/bin/sh\nexit 75\n").unwrap();
     std::fs::set_permissions(&refusing, std::fs::Permissions::from_mode(0o755)).unwrap();
     for (binary, why) in [
         (refusing, "doesn't speak wire version"),
@@ -472,7 +474,7 @@ fn a_tab_whose_jar_ends_without_answering_fails_and_says_so() {
     use std::os::unix::fs::PermissionsExt;
     let dir = short_dir();
     let silent = dir.path().join("silent-jar");
-    std::fs::write(&silent, "#!/bin/sh\nexec sleep 1\n").unwrap();
+    crate::fork_lock::write_file(&silent, "#!/bin/sh\nexec sleep 1\n").unwrap();
     std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755)).unwrap();
     let place = place_in(dir.path(), silent);
     let mark = dir.path().join("ran");
@@ -733,7 +735,7 @@ fn a_jars_command_line_names_its_program_and_nothing_else() {
     let pid = describe_field(&socket, "pid");
     let out = std::process::Command::new("ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
-        .output()
+        .fork_output()
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
@@ -945,7 +947,7 @@ fn a_jar_ends_only_through_its_end() {
 fn an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on() {
     let dir = short_dir();
     let held = dir.path().join("held-jar");
-    std::fs::write(
+    crate::fork_lock::write_file(
         &held,
         format!(
             "#!/bin/sh\nSPYC_JAR_END_GAP=1 SPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
@@ -1095,7 +1097,7 @@ fn reader_threads() -> String {
         let _ = std::process::Command::new("sample")
             .args([pid.as_str(), "1", "-file"])
             .arg(&report)
-            .output();
+            .fork_output();
         let out = std::fs::read_to_string(&report).unwrap_or_default();
         let _ = std::fs::remove_file(&report);
         // Each reader's stack to the next thread's, its lines cut short.
@@ -1609,7 +1611,7 @@ fn sha256_of(file: &Path) -> String {
 fn built_jars_build() -> store::Build<'static> {
     let out = std::process::Command::new(built_jar())
         .arg("build-info")
-        .output()
+        .fork_output()
         .unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     let mut lines = text
@@ -1706,7 +1708,7 @@ fn a_store_copy_that_cant_be_used_falls_back_to_the_binary_beside_spyc() {
     // would: only its hash gives it away.
     let build = built_jars_build();
     std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::write(
+    crate::fork_lock::write_file(
         &entry,
         format!(
             "#!/bin/sh\necho '{}'\necho '{}'\n",
@@ -1732,7 +1734,7 @@ fn a_spyc_jar_slow_to_answer_its_first_run_is_still_this_sessions_jar() {
         built: "a slow first run",
     };
     let slow = dir.path().join("spyc-jar");
-    std::fs::write(
+    crate::fork_lock::write_file(
         &slow,
         format!(
             "#!/bin/sh\nsleep 15\necho '{}'\necho '{}'\n",
@@ -1866,7 +1868,7 @@ fn a_panes_jar_holds_its_program_for_its_first_owner() {
     use std::os::unix::fs::PermissionsExt;
     let dir = short_dir();
     let (copy, wrapper) = (dir.path().join("start"), dir.path().join("jar"));
-    std::fs::write(
+    crate::fork_lock::write_file(
         &wrapper,
         format!(
             "#!/bin/sh\ntee {} | exec {} \"$@\"\n",
@@ -2009,7 +2011,7 @@ fn a_tab_whose_jar_is_slow_to_start_opens_with_its_program_run_once() {
     use std::os::unix::fs::PermissionsExt;
     let dir = short_dir();
     let slow = dir.path().join("slow-jar");
-    std::fs::write(
+    crate::fork_lock::write_file(
         &slow,
         format!(
             "#!/bin/sh\nsleep 6\nexec '{}' \"$@\"\n",

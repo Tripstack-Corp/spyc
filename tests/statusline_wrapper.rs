@@ -17,9 +17,9 @@ mod patience;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::Fork;
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::Fork;
 
 /// macOS scans a new executable on its first run; spend that outside any wait.
 fn warm_binary() {

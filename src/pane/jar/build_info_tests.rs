@@ -17,7 +17,7 @@ mod checks {
         use std::os::unix::fs::PermissionsExt;
         let dir = TestDir::new("jbi");
         let source = dir.path().join("spyc-jar");
-        std::fs::write(
+        crate::fork_lock::write_file(
             &source,
             format!(
                 "#!/bin/sh\ncase \"$0\" in */jar-bin/*) exec sleep 3600;; esac\nprintf '%s\\n%s\\n' '{}' '{}'\n",
@@ -36,5 +36,117 @@ mod checks {
             why.contains("within 60 s") && why.contains("slow"),
             "the fallback's reason: {why}"
         );
+    }
+    /// One start of `true` on a PTY of its own, reaped, as other tests start
+    /// their programs.
+    fn start_on_a_pty() {
+        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+        let pair = native_pty_system()
+            .openpty(PtySize::default())
+            .expect("open a PTY");
+        let mut child = crate::fork_lock::spawn_on(&*pair.slave, CommandBuilder::new("true"))
+            .expect("start true");
+        drop(pair.slave);
+        let _ = child.wait();
+    }
+
+    /// #1891: the store's copy of the jar runs when `install` checks it,
+    /// while other threads start programs. A process forked while the copy is
+    /// open for writing holds it open too, and Linux refuses to `exec` a file
+    /// open for writing (`ETXTBSY`): `install` then made no entry, and fell
+    /// back to the `spyc-jar` beside spyc.
+    #[test]
+    fn an_entry_installed_while_other_threads_start_programs_is_made() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const ROUNDS: usize = 100;
+        const STARTERS: usize = 6;
+        let source = super::super::test_dir::built_jar();
+        let (commit, built) = store::build_info(&source).expect("the built jar's build");
+        let build = store::Build {
+            commit: &commit,
+            built: &built,
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let starters: Vec<_> = (0..STARTERS)
+            .map(|_| {
+                let stop = Arc::clone(&stop);
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        start_on_a_pty();
+                    }
+                })
+            })
+            .collect();
+        let missed: Vec<String> = (0..ROUNDS)
+            .filter_map(|round| {
+                let dir = TestDir::new("jbr");
+                match store::install(&dir.path().join("jar-bin"), &source, build) {
+                    store::Binary::Entry(_) => None,
+                    other => Some(format!("install {round}: {other:?}")),
+                }
+            })
+            .collect();
+        stop.store(true, Ordering::Relaxed);
+        for starter in starters {
+            starter.join().expect("a starter thread");
+        }
+        assert!(
+            missed.is_empty(),
+            "{} of {ROUNDS} installs made no entry:\n{}",
+            missed.len(),
+            missed.join("\n")
+        );
+    }
+
+    /// #1891: a stand-in jar written while another thread warms a copy of the
+    /// jar is written, and the copy warmed. Warming takes a lock of its own and
+    /// starts the copy while it holds it; writing a stand-in names this build's
+    /// jar, which warms it. Neither may wait on the other for ever, whichever
+    /// takes its lock first.
+    #[test]
+    fn a_stand_in_written_while_another_thread_warms_a_copy_never_waits_for_ever() {
+        use std::sync::mpsc;
+        const ROUNDS: usize = 40;
+        let dir = TestDir::new("jsw");
+        let (copies, stand_ins) = (dir.path().join("copies"), dir.path().join("stand-ins"));
+        std::fs::create_dir(&copies).expect("a directory for copies");
+        std::fs::create_dir(&stand_ins).expect("a directory for stand-ins");
+        let source = super::super::test_dir::built_jar();
+        let warmer = std::thread::spawn(move || {
+            for round in 0..ROUNDS {
+                let copy = copies.join(format!("jar-{round}"));
+                crate::fork_lock::copy_program(&source, &copy).expect("copy the jar");
+                super::super::warmed(copy);
+            }
+        });
+        let writer = std::thread::spawn(move || {
+            for round in 0..ROUNDS {
+                super::super::test_dir::jar_stand_in(
+                    &stand_ins.join(format!("stand-in-{round}")),
+                    "SPYC_JAR_SOCKET_CHECK_MS=100",
+                );
+            }
+        });
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let warmed = warmer.join().is_ok();
+            let written = writer.join().is_ok();
+            let _ = done.send(warmed && written);
+        });
+        let mut both = None;
+        crate::patience::until(
+            "every stand-in written and every copy warmed: a wait this long is two locks \
+             taken in opposite orders",
+            std::time::Duration::from_millis(50),
+            || {
+                if let Ok(b) = finished.try_recv() {
+                    both = Some(b);
+                }
+                both.is_some()
+            },
+        );
+        let both = both.unwrap_or_default();
+        assert!(both, "the warming or the writing thread panicked");
     }
 }

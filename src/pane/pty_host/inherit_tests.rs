@@ -3,6 +3,8 @@
 //! their defaults, however spyc had them. Each case runs in a process of its
 //! own, so it changes nothing another test's processes see.
 
+use crate::fork_lock::Fork;
+
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::process::Command;
@@ -30,7 +32,7 @@ fn run_alone(case: &str, prelude: &str) {
             "--test-threads=1",
         ])
         .env(ALONE, "1")
-        .output()
+        .fork_output()
         .expect("run the case in a process of its own");
     let said = format!(
         "{}{}",
@@ -76,7 +78,7 @@ fn descriptors_spyc_left_inheritable() {
     let check = crate::test_programs::says_which_it_holds(fds);
     let plain = Command::new("/bin/sh")
         .args(["-c", &check])
-        .output()
+        .fork_output()
         .expect("run the check without a PTY");
     let plain = String::from_utf8_lossy(&plain.stdout);
     for fd in fds {

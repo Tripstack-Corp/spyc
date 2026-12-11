@@ -1,6 +1,8 @@
 //! The checks and sweeps of [`super`]: where this user's jars and sessions
 //! are trusted, and which of their sockets and tokens are swept.
 
+use crate::fork_lock::Fork;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -386,10 +388,10 @@ fn a_gone_sessions_token_is_forgotten_though_its_jar_left_nothing() {
         let token = super::super::tokens::new().unwrap();
         let mut live = std::process::Command::new("sleep")
             .arg("30")
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let started = crate::proc_group::started_epoch_secs(live.id()).expect("its start time");
-        let mut ended = std::process::Command::new("true").spawn().unwrap();
+        let mut ended = std::process::Command::new("true").fork_spawn().unwrap();
         ended.wait().unwrap();
         // A start time far from now and from 0, which sysinfo gives for a
         // process it can't read (launchd, on macOS).

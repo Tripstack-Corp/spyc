@@ -6,6 +6,8 @@
 //! while it starts a tab's jar. Linux makes each descriptor close-on-exec as
 //! it makes it, so there's no such moment there.
 
+use crate::fork_lock::Fork;
+
 use super::jar_start::{built_jar, end, jar_app, jar_says, live_tab, short_dir, tabs};
 use std::path::Path;
 
@@ -13,7 +15,7 @@ use std::path::Path;
 fn holds(pid: i32, path: &Path) -> bool {
     let out = std::process::Command::new("lsof")
         .args(["-a", "-p", &pid.to_string(), "-Fn"])
-        .output()
+        .fork_output()
         .expect("lsof runs");
     String::from_utf8_lossy(&out.stdout)
         .lines()

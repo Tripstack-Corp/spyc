@@ -13,9 +13,9 @@ use spyc_jar::client::Client;
 use spyc_jar::limits::UPGRADE_AT_MOST;
 use spyc_jar::proto::{Msg, Role, SNAPSHOT_VT, Snapshot};
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, copy_program, write_program};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, copy_program, write_program};
 
 const WAIT: Duration = Duration::from_secs(10);
 /// How long a jar may take to bind its socket before the test reports it hung:

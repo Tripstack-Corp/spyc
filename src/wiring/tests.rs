@@ -31,7 +31,7 @@ impl Sandbox {
         std::fs::create_dir_all(&home).unwrap();
         let cli = root.join("bin/claude");
         std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
-        std::fs::write(&cli, FAKE_CLAUDE).unwrap();
+        crate::fork_lock::write_file(&cli, FAKE_CLAUDE).unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
         let env = Env {
             codex_home: home.join(".codex"),
@@ -760,7 +760,7 @@ fn codex_home_moves_both_files() {
 fn spyc_is_named_bare_when_one_is_on_path() {
     let bin = tempfile::tempdir().unwrap();
     let spyc = bin.path().join("spyc");
-    std::fs::write(&spyc, "#!/bin/sh\n").unwrap();
+    crate::fork_lock::write_file(&spyc, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&spyc, std::fs::Permissions::from_mode(0o755)).unwrap();
     let named =
         crate::mcp::with_search_path(bin.path(), || Env::from_process().map(|env| env.spyc));

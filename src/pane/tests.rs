@@ -531,6 +531,7 @@ mod recovery_tests {
 #[cfg(test)]
 mod kitty_route_tests {
     use super::super::kitty::{KittyRoute, group_alive, kitty_route};
+    use crate::fork_lock::Fork;
 
     const ALIVE: fn(u32) -> bool = |_| true;
     const GONE: fn(u32) -> bool = |_| false;
@@ -586,7 +587,7 @@ mod kitty_route_tests {
         let mut child = std::process::Command::new("sleep")
             .arg("30")
             .process_group(0)
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let pgid = child.id();
         assert!(group_alive(pgid));
@@ -597,6 +598,7 @@ mod kitty_route_tests {
 }
 
 mod kitty_answer_tests {
+    use crate::fork_lock::Fork;
     use std::time::Duration;
 
     use spyc_jar::proto::Msg;
@@ -736,7 +738,7 @@ mod kitty_answer_tests {
     #[test]
     fn shift_enter_held_for_the_answer_reaches_a_shell_the_legacy_way() {
         let shell = own_group();
-        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        let mut gone = std::process::Command::new("true").fork_spawn().unwrap();
         let job = gone.id();
         gone.wait().unwrap();
         let (jar, mut pane, answer) = awaiting(shell);

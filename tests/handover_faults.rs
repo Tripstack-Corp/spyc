@@ -26,9 +26,9 @@ mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, copy_program, forking, write_program};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, copy_program, spawn_on, write_program};
 
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
@@ -506,7 +506,7 @@ impl Spyc {
         if let Some(point) = fault {
             cmd.env("SPYC_HANDOVER_FAULT", point);
         }
-        let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+        let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));

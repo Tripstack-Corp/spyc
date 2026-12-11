@@ -559,14 +559,14 @@ pub(super) fn start_in(
     // (`crate::child_io`).
     let input = crate::child_io::input(&start.encode()).context("hand the jar its start")?;
     // Only its start, of spyc's descriptors (#1614).
-    let mut jar = tied(
+    let command = tied(
         spyc_jar::spawn::Spawn::new(&place.binary)
             .arg0(format!("spyc-jar {name}"))
             .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
             .stdin(input),
-    )
-    .spawn()
-    .with_context(|| format!("start {}", place.binary.display()))?;
+    );
+    let mut jar = crate::fork_lock::forking(|| command.spawn())
+        .with_context(|| format!("start {}", place.binary.display()))?;
     // Its point is the caller's (`detach.jar-started`, `move.jar-started`),
     // once this returns with the jar live.
     crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionJar);
@@ -617,6 +617,7 @@ mod tests {
     /// attached, and spyc's standard error names the kind.
     #[test]
     fn a_session_jar_link_meeting_an_unknown_critical_kind_ends_visibly() {
+        use crate::fork_lock::Fork as _;
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -626,7 +627,7 @@ mod tests {
                 "--test-threads=1",
             ])
             .env(ALONE, "1")
-            .output()
+            .fork_output()
             .unwrap();
         let said = format!(
             "{}{}",

@@ -5,6 +5,8 @@
 //! jar runs ends the program there before anything starts, or refuses when
 //! another spyc owns it; and a detached tab says why on its screen.
 
+use crate::fork_lock::Fork;
+
 use super::jar_start::{built_jar, eventually, jar_app, jar_says, land, short_dir, tabs};
 use super::*;
 use std::io::{BufRead, Read};
@@ -140,7 +142,7 @@ impl OtherSpyc {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let out = std::io::BufReader::new(child.stdout.take().unwrap());
         let owning = out
@@ -513,7 +515,7 @@ fn a_restored_tab_whose_jar_lost_its_socket_file_is_not_started_again() {
     // The jar binds its socket again at its next look at it, which a debug
     // build takes this often rather than once a minute.
     let checking = dir.path().join("checking-jar");
-    std::fs::write(
+    crate::fork_lock::write_file(
         &checking,
         format!(
             "#!/bin/sh\nSPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
@@ -564,7 +566,7 @@ fn restarting_a_tab_whose_jar_lost_its_socket_file_waits_for_it_to_come_back() {
     // Once the jar runs again, it binds its socket at its next look at it,
     // which a debug build takes this often rather than once a minute.
     let checking = dir.path().join("checking-jar");
-    std::fs::write(
+    crate::fork_lock::write_file(
         &checking,
         format!(
             "#!/bin/sh\nSPYC_JAR_SOCKET_CHECK_MS=100 exec '{}' \"$@\"\n",
@@ -736,7 +738,7 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
     assert!(
         std::process::Command::new("mkfifo")
             .arg(&fifo)
-            .status()
+            .fork_status()
             .unwrap()
             .success()
     );

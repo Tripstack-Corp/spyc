@@ -983,6 +983,7 @@ mod tests {
 #[cfg(test)]
 mod confirmed_tests {
     use super::confirmed;
+    use crate::fork_lock::Fork;
     use crate::pane::jar::JarProcess;
     use crate::proc_group::exact_tests::record;
 
@@ -1005,7 +1006,7 @@ mod confirmed_tests {
         crate::proc_group::READ_FAILS.set(None);
         assert_eq!(unread, Some(older), "an unconfirmed jar recorded afresh");
         let mut gone = std::process::Command::new("true")
-            .spawn()
+            .fork_spawn()
             .expect("spawn true");
         let gone_pid = gone.id();
         let _ = gone.wait();

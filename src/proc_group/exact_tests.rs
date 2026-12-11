@@ -251,6 +251,7 @@ fn records_with_and_without_exact_fields_load_both_ways() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_program_of_another_boot_left_nothing_here() {
+    use crate::fork_lock::Fork;
     use std::io::BufRead;
     use std::os::unix::process::CommandExt;
     let mut leader = std::process::Command::new("sh")
@@ -258,7 +259,7 @@ fn a_program_of_another_boot_left_nothing_here() {
         .process_group(0)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .spawn()
+        .fork_spawn()
         .expect("a leader starts");
     let pgid = leader.id();
     let program = crate::pane::jar::process_of(pgid).expect("premise: the leader's start reads");

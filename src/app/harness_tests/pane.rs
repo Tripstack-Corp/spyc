@@ -676,7 +676,7 @@ fn a_captured_dot_slash_percent_runs_the_selected_script() {
         std::fs::create_dir(&dir).unwrap();
         let marker = root.join("ran");
         let script = dir.join("run.sh");
-        std::fs::write(
+        crate::fork_lock::write_file(
             &script,
             format!(
                 "#!/bin/sh\ntouch {}\n",
@@ -1951,7 +1951,7 @@ fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
             // renamed: `>` creates the file before `printf` fills it, and the wait
             // below ends as soon as the file exists.
             let claude = bin.join("claude");
-            std::fs::write(
+            crate::fork_lock::write_file(
             &claude,
             format!(
                 "#!/usr/bin/env bash\nread -r q\nprintf '%s' \"$q\" > {got}.tmp && mv {got}.tmp {got}\nexec tail -f /dev/null\n",

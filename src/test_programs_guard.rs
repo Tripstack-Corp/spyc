@@ -1,91 +1,249 @@
-//! Guard: an integration test writes a program it starts, and starts a
-//! process, only through `tests/common/programs.rs` (#1883).
+//! Guard: a test writes a program it starts, and starts a process, only
+//! through the lock in `src/fork_lock.rs`, which the library's tests reach as
+//! `crate::fork_lock` and an integration test includes (#1883, #1891); and
+//! nothing but the write or the start runs while the lock is held.
 //!
-//! That file's lock keeps a fork from holding a program open for writing,
-//! which Linux then refuses to `exec` (`ETXTBSY`). Read with syn, in every
-//! file under `tests/` but that one:
+//! The lock keeps a fork from holding a program open for writing, which
+//! Linux then refuses to `exec` (`ETXTBSY`). A holder that runs anything
+//! else can wait on another lock whose holder waits to fork, for ever
+//! (#1891). Read with syn, in every file under `tests/`, and in the library:
+//! its test code is a test module's whole file (`size_guard::is_test_module`,
+//! or a file declared under a test cfg), and elsewhere each item under
+//! `#[cfg(test)]` or `#[test]`.
+//!
+//! In test code:
 //!
 //! - std's `spawn()`, `status()` and `output()` with no arguments are
 //!   refused: `Fork`'s `fork_spawn`, `fork_status` and `fork_output` take
 //!   the lock;
-//! - portable-pty's `spawn_command` runs inside `forking(…)`;
-//! - `fs::copy`, and a string that opens with `#!` (a script's first line),
-//!   are inside `writing(…)`, `copy_program(…)` or `write_program(…)`: a
-//!   script's text is made in the call that writes it;
-//! - nothing that forks or writes is inside `forking(…)` or `writing(…)`:
-//!   std's `RwLock` makes a new reader wait behind a waiting writer, so a
-//!   nested one can wait for ever.
+//! - portable-pty's `spawn_command` is refused: `spawn_on`;
+//! - `fork_lock::writing` and `fork_lock::forking`, called or imported, are
+//!   refused: a test hands its path, bytes or command to the lock's helpers,
+//!   never a closure, so what it computes runs before the lock is taken;
+//! - under `tests/`, `fs::copy` is refused (`copy_program`), and a string
+//!   that opens with `#!` (a script's first line) stands in the arguments of
+//!   `write_file`, `append_file` or `write_program`: a script's text is made in
+//!   the call that writes it, and one kept in a constant or a `let` and written
+//!   later is refused;
+//! - in the library, where test code holds scripts in constants and compares
+//!   them, only a `#!` string an `fs::write(…)`, `write!`, `writeln!` or
+//!   `.write_all(…)` writes is refused, and `fs::copy` isn't read.
+//!
+//! In spyc's own code, under `src/`, each `fork_lock::forking` is handed
+//! `|| x.spawn()`, a built command and nothing more, and a
+//! `fork_lock::writing` stands only in a file [`PRODUCTION_WRITES`] names,
+//! calling only what it lists. Neither is imported, so every call names the
+//! lock's path. A holder that takes the lock again panics at run time.
 //!
 //! A macro's arguments are read when they parse as expressions separated by
-//! commas, as `format!`'s and `assert!`'s do. A string is judged where it
-//! stands: a script kept in a constant or a `let` and written later is
-//! refused, even through `write_program`.
+//! commas, as `format!`'s and `assert!`'s do.
 //!
 //! What it doesn't see:
 //!
-//! - a program written as bytes with no `#!` line and then made executable
-//!   (`tests/jar_process/rewritten.rs` and `answers.rs` write theirs in
-//!   `writing(…)` and `write_program(…)` by hand), a script as a byte string
-//!   (`b"#!…"`), and one made by `concat!`;
-//! - a call written as a path (`Command::spawn(c)`), and a copy under
-//!   another name (`use std::fs::copy; copy(a, b)`, or `std::io::copy` into
-//!   a new file);
+//! - a program written as bytes with no `#!` line and then made executable,
+//!   a script as a byte string (`b"#!…"`), and one made by `concat!`; in the
+//!   library, a script kept in a constant and written later;
+//! - a call written as a path (`Command::spawn(c)`), a copy under another name
+//!   (`use std::fs::copy; copy(a, b)`, or `std::io::copy` into a new file),
+//!   and a lock function reached through an alias;
 //! - a macro body that doesn't parse as expressions separated by commas
 //!   (`assert!(matches!(c.status(), Ok(s) if s.success()))`: a pattern isn't
 //!   an expression);
-//! - a fork or write inside a helper called from inside `forking(…)` or
-//!   `writing(…)`, so a nesting through a helper;
-//! - a process started another way (`CommandExt::exec`, libc).
+//! - what a helper a listed production write calls does;
+//! - a process started another way (`CommandExt::exec`, libc), and a test
+//!   item gated another way (`#[cfg(not(not(test)))]`).
 
 use std::path::Path;
 
 use syn::punctuated::Punctuated;
 use syn::visit::Visit;
 
-/// The one file that writes and forks on its own terms: the lock's.
-const HOME: &str = "tests/common/programs.rs";
+/// The file that writes and forks on its own terms: the lock's.
+const HOMES: &[&str] = &["src/fork_lock.rs"];
 
-/// Which of the lock's calls an expression is inside.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Inside {
-    Nothing,
-    Forking,
-    Writing,
+/// The files of spyc's own code that hold the lock for writing, and every
+/// call each such closure may make: a file write and nothing else.
+const PRODUCTION_WRITES: &[(&str, &[&str])] = &[(
+    // A jar copied into the store, hashed as it is copied.
+    "src/pane/jar/store.rs",
+    &[
+        "open",
+        "new",
+        "write",
+        "create_new",
+        "mode",
+        "with_context",
+        "format",
+        "display",
+        "copy_hashing",
+        "sync_all",
+        "Ok",
+    ],
+)];
+
+/// The lock's helpers that write what they are handed.
+const WRITERS: &[&str] = &["write_file", "append_file", "write_program", "copy_program"];
+
+/// How a file is read.
+#[derive(Clone, Copy)]
+struct Reading {
+    /// Every `#!` string, not only one a write writes: `tests/`.
+    strict: bool,
+    /// The whole file is test code; else only its test items are.
+    whole: bool,
 }
 
 /// What one file breaks, and how much it was seen to do.
 struct Checker<'a> {
     path: &'a str,
-    inside: Inside,
+    reading: Reading,
+    /// Inside the arguments of one of [`WRITERS`].
+    in_writer: bool,
+    /// How many test items the visit is in, for a file not wholly a test's.
+    in_test: usize,
+    /// Inside the arguments of a write.
+    in_write: bool,
     refused: Vec<String>,
-    /// Starts and writes seen, so a reading that finds nothing fails.
+    /// Starts and writes seen in test code, so a reading that finds nothing
+    /// fails.
     seen: usize,
+    /// The lock taken in spyc's own code.
+    production: usize,
 }
 
 impl Checker<'_> {
+    /// Whether the visit is in test code.
+    fn active(&self) -> bool {
+        self.reading.whole || self.in_test > 0
+    }
+
     fn refuse(&mut self, at: proc_macro2::Span, why: &str) {
         self.refused
             .push(format!("{}:{}: {why}", self.path, at.start().line));
     }
 
-    /// Visit `args` as inside `inside`, refusing a nested call.
-    fn within<'ast>(
-        &mut self,
-        inside: Inside,
-        at: proc_macro2::Span,
-        args: impl IntoIterator<Item = &'ast syn::Expr>,
-    ) {
-        self.seen += 1;
-        if self.inside != Inside::Nothing {
-            self.refuse(at, "a fork or write nested in `forking(…)` or `writing(…)`");
+    fn refuse_in_test(&mut self, at: proc_macro2::Span, why: &str) {
+        if self.active() {
+            self.refuse(at, why);
         }
-        let was = self.inside;
-        self.inside = inside;
+    }
+
+    fn count(&mut self) {
+        if self.active() {
+            self.seen += 1;
+        }
+    }
+
+    /// Visit `args` as what a write writes.
+    fn writes<'ast>(&mut self, args: impl IntoIterator<Item = &'ast syn::Expr>) {
+        let was = self.in_write;
+        self.in_write = true;
         for arg in args {
             self.visit_expr(arg);
         }
-        self.inside = was;
+        self.in_write = was;
     }
+
+    /// Run `visit` as inside a test item when `attrs` make it one.
+    fn item(&mut self, attrs: &[syn::Attribute], visit: impl FnOnce(&mut Self)) {
+        let test = is_test(attrs);
+        self.in_test += usize::from(test);
+        visit(self);
+        self.in_test -= usize::from(test);
+    }
+
+    /// A call of the lock itself, `which` (`forking` or `writing`).
+    fn lock(
+        &mut self,
+        which: &str,
+        at: proc_macro2::Span,
+        args: &Punctuated<syn::Expr, syn::Token![,]>,
+    ) {
+        if self.active() {
+            return self.refuse(
+                at,
+                &format!(
+                    "`fork_lock::{which}` in a test: hand the path, bytes or command to \
+                     `write_file`, `write_program`, `copy_program`, `spawn_on` or a `Fork` method"
+                ),
+            );
+        }
+        self.production += 1;
+        let closure = match args.iter().collect::<Vec<_>>()[..] {
+            [syn::Expr::Closure(c)] if c.inputs.is_empty() => c,
+            _ => {
+                return self.refuse(
+                    at,
+                    &format!("`{which}` is handed one closure with no arguments"),
+                );
+            }
+        };
+        if which == "forking" {
+            let built = matches!(&*closure.body, syn::Expr::MethodCall(m)
+                if m.method == "spawn" && m.args.is_empty()
+                    && matches!(&*m.receiver, syn::Expr::Path(p) if p.path.get_ident().is_some()));
+            if !built {
+                self.refuse(
+                    at,
+                    "`forking` runs `|| command.spawn()` alone: build the command before it",
+                );
+            }
+            return;
+        }
+        let Some((_, allowed)) = PRODUCTION_WRITES.iter().find(|(p, _)| *p == self.path) else {
+            return self.refuse(at, "`writing` in a file `PRODUCTION_WRITES` doesn't name");
+        };
+        let mut names = Names(Vec::new());
+        names.visit_expr(&closure.body);
+        for name in names.0 {
+            if !allowed.contains(&name.as_str()) {
+                self.refuse(
+                    at,
+                    &format!("`writing` calls `{name}`, which `PRODUCTION_WRITES` doesn't list"),
+                );
+            }
+        }
+    }
+}
+
+/// Every name a closure's body calls: functions, methods and macros.
+struct Names(Vec<String>);
+
+impl<'ast> Visit<'ast> for Names {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        self.0.extend(callee(&call.func).last().cloned());
+        syn::visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.0.push(call.method.to_string());
+        syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.0
+            .extend(mac.path.segments.last().map(|s| s.ident.to_string()));
+        let parser = Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+        if let Ok(args) = mac.parse_body_with(parser) {
+            for arg in &args {
+                self.visit_expr(arg);
+            }
+        }
+    }
+}
+
+/// Whether `attrs` make an item test code: `#[test]`, or a `cfg` naming
+/// `test` and no `not`.
+fn is_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("test")
+            || (attr.path().is_ident("cfg")
+                && matches!(&attr.meta, syn::Meta::List(list) if {
+                    let tokens = list.tokens.to_string();
+                    tokens.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "test")
+                        && !tokens.contains("not")
+                }))
+    })
 }
 
 /// The path a call calls, as its segments' names.
@@ -101,25 +259,74 @@ fn callee(func: &syn::Expr) -> Vec<String> {
     }
 }
 
+/// Every name a `use` brings in from a `fork_lock` module, `*` for a glob.
+fn lock_imports(tree: &syn::UseTree, under_lock: bool, out: &mut Vec<(String, proc_macro2::Span)>) {
+    match tree {
+        syn::UseTree::Path(p) => lock_imports(&p.tree, under_lock || p.ident == "fork_lock", out),
+        syn::UseTree::Name(n) if under_lock => out.push((n.ident.to_string(), n.ident.span())),
+        syn::UseTree::Rename(r) if under_lock => out.push((r.ident.to_string(), r.ident.span())),
+        syn::UseTree::Glob(g) if under_lock => out.push(("*".to_string(), g.star_token.span)),
+        syn::UseTree::Group(g) => {
+            for t in &g.items {
+                lock_imports(t, under_lock, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl<'ast> Visit<'ast> for Checker<'_> {
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        self.item(&item.attrs, |c| syn::visit::visit_item_fn(c, item));
+    }
+
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        self.item(&item.attrs, |c| syn::visit::visit_item_mod(c, item));
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        self.item(&item.attrs, |c| syn::visit::visit_item_impl(c, item));
+    }
+
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        self.item(&item.attrs, |c| syn::visit::visit_item_const(c, item));
+    }
+
+    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+        self.item(&item.attrs, |c| syn::visit::visit_item_static(c, item));
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        self.item(&item.attrs, |c| syn::visit::visit_impl_item_fn(c, item));
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        let mut names = Vec::new();
+        lock_imports(&item.tree, false, &mut names);
+        for (name, at) in names {
+            if matches!(name.as_str(), "forking" | "writing" | "*") {
+                self.refuse(at, &format!("`fork_lock::{name}` imported: name the lock's path, or hand data to its helpers"));
+            }
+        }
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let name = call.method.to_string();
         let at = call.method.span();
         match name.as_str() {
             "spawn" | "status" | "output" if call.args.is_empty() => {
-                self.refuse(
+                self.refuse_in_test(
                     at,
                     &format!("`.{name}()` forks without the lock: `.fork_{name}()`"),
                 );
             }
-            "fork_spawn" | "fork_status" | "fork_output" => {
-                self.seen += 1;
-                if self.inside != Inside::Nothing {
-                    self.refuse(at, "a fork nested in `forking(…)` or `writing(…)`");
-                }
+            "fork_spawn" | "fork_status" | "fork_output" => self.count(),
+            "spawn_command" => {
+                self.refuse_in_test(at, "`spawn_command` forks without the lock: `spawn_on`");
             }
-            "spawn_command" if self.inside != Inside::Forking => {
-                self.refuse(at, "`spawn_command` outside `forking(…)`");
+            "write_all" => {
+                self.visit_expr(&call.receiver);
+                return self.writes(&call.args);
             }
             _ => {}
         }
@@ -133,28 +340,41 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             _ => None,
         }
         .unwrap_or_else(proc_macro2::Span::call_site);
+        let parent = |name: &str| path.len() >= 2 && path[path.len() - 2] == name;
         match path.last().map(String::as_str) {
-            Some("forking") => return self.within(Inside::Forking, at, &call.args),
-            Some("writing" | "copy_program" | "write_program") => {
-                return self.within(Inside::Writing, at, &call.args);
+            Some(which @ ("forking" | "writing")) if parent("fork_lock") => {
+                let which = which.to_string();
+                self.lock(&which, at, &call.args);
             }
-            Some("copy")
-                if path.len() >= 2
-                    && path[path.len() - 2] == "fs"
-                    && self.inside != Inside::Writing =>
-            {
-                self.refuse(at, "`fs::copy` outside `writing(…)`: `copy_program`");
+            Some(name) if WRITERS.contains(&name) => {
+                self.count();
+                let was = self.in_writer;
+                self.in_writer = true;
+                syn::visit::visit_expr_call(self, call);
+                self.in_writer = was;
+                return;
             }
+            Some("spawn_on") => self.count(),
+            Some("copy") if parent("fs") && self.reading.strict => {
+                self.refuse_in_test(
+                    at,
+                    "`fs::copy` forks' programs open for writing: `copy_program`",
+                );
+            }
+            Some("write") if parent("fs") => return self.writes(&call.args),
             _ => {}
         }
         syn::visit::visit_expr_call(self, call);
     }
 
     fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
-        if lit.value().starts_with("#!") && self.inside != Inside::Writing {
-            self.refuse(
+        if lit.value().starts_with("#!")
+            && !self.in_writer
+            && (self.reading.strict || self.in_write)
+        {
+            self.refuse_in_test(
                 lit.span(),
-                "a script written outside `writing(…)`: `write_program`",
+                "a script written outside the lock: `write_program` or `write_file`",
             );
         }
     }
@@ -162,46 +382,74 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         let parser = Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
         if let Ok(args) = mac.parse_body_with(parser) {
-            for arg in &args {
-                self.visit_expr(arg);
+            if mac.path.is_ident("write") || mac.path.is_ident("writeln") {
+                self.writes(&args);
+            } else {
+                for arg in &args {
+                    self.visit_expr(arg);
+                }
             }
         }
     }
 }
 
-/// What `src`, the file at `path`, breaks, and how many starts and writes
-/// it was seen to make.
-fn check(path: &str, src: &str) -> (Vec<String>, usize) {
+/// What `src`, the file at `path`, breaks, how many starts and writes its
+/// test code was seen to make, and how often its own code takes the lock.
+fn check(path: &str, src: &str, reading: Reading) -> (Vec<String>, usize, usize) {
     let file = syn::parse_file(src).unwrap_or_else(|e| panic!("parsing {path}: {e}"));
     let mut checker = Checker {
         path,
-        inside: Inside::Nothing,
+        reading,
+        in_writer: false,
+        in_test: 0,
+        in_write: false,
         refused: Vec::new(),
         seen: 0,
+        production: 0,
     };
     checker.visit_file(&file);
-    (checker.refused, checker.seen)
+    (checker.refused, checker.seen, checker.production)
+}
+
+/// What every file under `root` (`tests` or `src`) breaks, with how many
+/// files were read, how many starts and writes its tests were seen to make,
+/// and how often its own code takes the lock.
+fn check_all(root: &str) -> (Vec<String>, usize, usize, usize) {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources: Vec<(String, String)> = crate::size_guard::rust_sources(repo)
+        .into_iter()
+        .filter(|(p, _)| p.starts_with(&format!("{root}/")))
+        .collect();
+    // An integration test's `#[path]` modules lie outside `tests/`; every
+    // file there is a test's.
+    let test_files = if root == "tests" {
+        std::collections::BTreeSet::new()
+    } else {
+        crate::guard_support::test_module_files(&sources, crate::size_guard::is_test_module)
+    };
+    let sources: Vec<&(String, String)> = sources
+        .iter()
+        .filter(|(p, _)| !HOMES.contains(&p.as_str()))
+        .collect();
+    let (mut refused, mut seen, mut production) = (Vec::new(), 0, 0);
+    for (path, src) in &sources {
+        let reading = Reading {
+            strict: root == "tests",
+            whole: root == "tests"
+                || crate::size_guard::is_test_module(path)
+                || test_files.contains(path),
+        };
+        let (found, saw, took) = check(path, src, reading);
+        refused.extend(found);
+        seen += saw;
+        production += took;
+    }
+    (refused, sources.len(), seen, production)
 }
 
 #[test]
 fn integration_tests_write_and_start_programs_through_the_lock() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let (mut refused, mut seen, mut files) = (Vec::new(), 0, 0);
-    for path in crate::guard_support::tracked_files(repo) {
-        let Ok(name) = path.strip_prefix(repo) else {
-            continue;
-        };
-        let name = name.display().to_string().replace('\\', "/");
-        if !name.starts_with("tests/") || path.extension().is_none_or(|e| e != "rs") || name == HOME
-        {
-            continue;
-        }
-        let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let (found, saw) = check(&name, &src);
-        refused.extend(found);
-        seen += saw;
-        files += 1;
-    }
+    let (refused, files, seen, _) = check_all("tests");
     // A walk or a reading that finds nothing passes everything.
     assert!(
         files >= 20 && seen >= 100,
@@ -209,14 +457,33 @@ fn integration_tests_write_and_start_programs_through_the_lock() {
     );
     assert!(
         refused.is_empty(),
-        "start and write through tests/common/programs.rs (#1883):\n{}",
+        "start and write through src/fork_lock.rs (#1883, #1891):\n{}",
+        refused.join("\n")
+    );
+}
+
+#[test]
+fn the_librarys_tests_write_and_start_programs_through_the_lock() {
+    let (refused, files, seen, production) = check_all("src");
+    assert!(
+        files >= 300 && seen >= 100 && production >= 10,
+        "read {files} files, {seen} starts and writes in tests and {production} takings of \
+         the lock in spyc's code; the walk or the reading is broken"
+    );
+    assert!(
+        refused.is_empty(),
+        "start and write through crate::fork_lock, and hold it for nothing else (#1891):\n{}",
         refused.join("\n")
     );
 }
 
 #[test]
 fn the_reading_refuses_each_shape_and_passes_the_lock() {
-    let refused = |src: &str| check("t.rs", src).0;
+    let strict = Reading {
+        strict: true,
+        whole: true,
+    };
+    let refused = |src: &str| check("t.rs", src, strict).0;
     let bad = [
         r#"fn f() { Command::new("x").status().unwrap(); }"#,
         r"fn f() { let c = cmd.spawn(); }",
@@ -224,8 +491,11 @@ fn the_reading_refuses_each_shape_and_passes_the_lock() {
         r"fn f() { pair.slave.spawn_command(cmd); }",
         r"fn f() { std::fs::copy(a, b).unwrap(); }",
         r##"fn f() { std::fs::write(p, format!("#!/bin/sh\n{x}")).unwrap(); }"##,
-        r"fn f() { forking(|| cmd.fork_status()); }",
-        r"fn f() { writing(|| copy_program(a, b)); }",
+        r"fn f() { fork_lock::forking(|| cmd.fork_status()); }",
+        r"fn f() { crate::fork_lock::writing(|| std::fs::write(p, b)).unwrap(); }",
+        r"use fork_lock::{Fork, writing};",
+        r"use crate::fork_lock::*;",
+        r##"fn f() { let s = "#!/bin/sh\n"; write_program(p, s).unwrap(); }"##,
         r"fn f() { assert!(cmd.status().unwrap().success()); }",
     ];
     for src in bad {
@@ -233,13 +503,77 @@ fn the_reading_refuses_each_shape_and_passes_the_lock() {
     }
     let good = [
         r"fn f() { cmd.fork_status().unwrap(); }",
-        r"fn f() { forking(|| pair.slave.spawn_command(cmd)).unwrap(); }",
+        r"fn f() { spawn_on(&*pair.slave, cmd).unwrap(); }",
         r"fn f() { copy_program(a, b).unwrap(); }",
-        r##"fn f() { write_program(p, format!("#!/bin/sh\n{x}")).unwrap(); }"##,
-        r"fn f() { writing(|| std::fs::copy(a, b)).unwrap(); }",
+        r##"fn f() { write_program(p, format!("#!/bin/sh\n{}", jar().display())).unwrap(); }"##,
+        r##"fn f() { write_file(p, "#!/bin/sh\n").unwrap(); append_file(p, "x").unwrap(); }"##,
+        r"use fork_lock::{Fork, copy_program, spawn_on, write_file};",
         r"fn f() { let s = out.status; child.wait(); thread::Builder::new().spawn(g); }",
     ];
     for src in good {
         assert!(refused(src).is_empty(), "{src}: {:?}", refused(src));
     }
+}
+
+/// The library's reading: only test items of a file that isn't wholly a
+/// test's, a `#!` string only where a write writes it, and spyc's own
+/// takings of the lock by their shape.
+#[test]
+fn the_librarys_reading_reads_test_code_and_a_script_where_it_is_written() {
+    let library = Reading {
+        strict: false,
+        whole: false,
+    };
+    let refused = |path: &str, src: &str| check(path, src, library).0;
+    let bad = [
+        r"#[cfg(test)] mod tests { fn t() { c.status(); } }",
+        r"#[test] fn t() { c.spawn(); }",
+        r##"#[test] fn t() { std::fs::write(p, "#!/bin/sh\n").unwrap(); }"##,
+        r##"#[test] fn t() { writeln!(f, "#!/bin/sh").unwrap(); }"##,
+        r##"#[test] fn t() { f.write_all(format!("#!/bin/sh {x}").as_bytes()).unwrap(); }"##,
+        r"impl S { #[cfg(test)] fn t() { c.output(); } }",
+        r"#[test] fn t() { crate::fork_lock::forking(start).unwrap(); }",
+        r"fn spyc() { crate::fork_lock::forking(|| tied(c).spawn()) }",
+        r"fn spyc() { crate::fork_lock::forking(|| { warm(); c.spawn() }) }",
+        r"fn spyc() { crate::fork_lock::forking(start) }",
+        r"fn spyc() { crate::fork_lock::writing(|| std::fs::write(p, b)) }",
+        r"use crate::fork_lock::forking;",
+    ];
+    for src in bad {
+        assert_eq!(
+            refused("src/t.rs", src).len(),
+            1,
+            "{src}: {:?}",
+            refused("src/t.rs", src)
+        );
+    }
+    assert_eq!(
+        refused(
+            "src/pane/jar/store.rs",
+            r"fn put() { crate::fork_lock::writing(|| { warmed(p); copy_hashing(a, b) }) }"
+        )
+        .len(),
+        1,
+        "a listed write that calls what its list doesn't name"
+    );
+    let good = [
+        r"fn spyc() { c.status(); c.spawn(); }",
+        r"#[cfg(not(test))] fn spyc() { c.output(); }",
+        r##"#[test] fn t() { let s = "#!/bin/sh"; assert!(body.starts_with("#!/bin/sh")); }"##,
+        r##"#[test] fn t() { crate::fork_lock::write_file(p, "#!/bin/sh\n").unwrap(); }"##,
+        r"#[test] fn t() { std::fs::copy(a, b).unwrap(); }",
+        r"fn spyc() { crate::fork_lock::forking(|| command.spawn()) }",
+    ];
+    for src in good {
+        assert!(
+            refused("src/t.rs", src).is_empty(),
+            "{src}: {:?}",
+            refused("src/t.rs", src)
+        );
+    }
+    let store = refused(
+        "src/pane/jar/store.rs",
+        r"fn put() { crate::fork_lock::writing(|| { let h = copy_hashing(a, b)?; to.sync_all()?; Ok(h) }) }",
+    );
+    assert!(store.is_empty(), "{store:?}");
 }

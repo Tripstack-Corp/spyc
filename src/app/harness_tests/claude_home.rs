@@ -53,7 +53,7 @@ pub(super) fn conversation(home: &Path, cwd: &Path, sid: &str, said: &str, runni
 pub(super) fn with_rc_home<T>(dir: &Path, home: &str, body: impl FnOnce() -> T) -> T {
     use std::os::unix::fs::PermissionsExt;
     let shell = dir.join("rc-shell");
-    std::fs::write(
+    crate::fork_lock::write_file(
         &shell,
         format!(
             "#!/bin/sh\nexport CLAUDE_CONFIG_DIR={}\nexec /bin/sh \"$@\"\n",

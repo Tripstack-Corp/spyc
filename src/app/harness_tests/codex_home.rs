@@ -241,7 +241,7 @@ fn codex_home_is_the_environment_after_shell_rc() {
         let after_rc = cwd.join("after-rc");
         std::fs::create_dir(&after_rc).unwrap();
         let shell = cwd.join("rc-shell");
-        std::fs::write(
+        crate::fork_lock::write_file(
             &shell,
             format!(
                 "#!/bin/sh\nexport HOME={}\nexport CODEX_HOME={}\nexec /bin/sh \"$@\"\n",
@@ -283,7 +283,7 @@ fn codex_home_is_the_environment_after_shell_rc() {
             );
             let changed = cwd.join("changed-home");
             std::fs::create_dir(&changed).unwrap();
-            std::fs::write(
+            crate::fork_lock::write_file(
                 &shell,
                 format!(
                     "#!/bin/sh\nexport HOME={}\nexport CODEX_HOME={}\nexec /bin/sh \"$@\"\n",

@@ -42,9 +42,9 @@ mod downgrade;
 #[path = "jar_compat/released_spyc.rs"]
 mod released_spyc;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, copy_program};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, copy_program};
 
 /// How long the test waits for any answer but an upgrade's: the jar's own
 /// deadline for its owner. Out of an upgrade a jar answers well inside it,

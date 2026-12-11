@@ -15,7 +15,7 @@ use std::path::Path;
 
 use super::upgrade::{assert_program_survives, upgrade_answer};
 use super::*;
-use crate::programs::{Fork, copy_program, write_program, writing};
+use crate::fork_lock::{Fork, copy_program, write_file, write_program};
 
 /// How the build at the named path is replaced after it ran.
 #[derive(Clone, Copy, Debug)]
@@ -65,7 +65,7 @@ fn upgrade_after_its_file_is_replaced(how: Replaced) {
         .ino();
     match how {
         Replaced::InPlace => {
-            writing(|| std::fs::write(&named, &next)).expect("rewrite the binary in place");
+            write_file(&named, &next).expect("rewrite the binary in place");
         }
         Replaced::Renamed => {
             let new = dir.join(".jar-b.new");

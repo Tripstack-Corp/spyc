@@ -5,7 +5,8 @@
 //! `std::process::Command` and on portable-pty's `CommandBuilder` alike.
 //! So in test code each `env_clear()` is followed by `LIFELINE` before
 //! the command starts (`.spawn(`, `spawn_command(`, `.output(`,
-//! `.status(`) or, when nothing starts it in that file, before the file
+//! `.status(`, and `crate::fork_lock`'s `.fork_spawn(`, `.fork_status(` and
+//! `.fork_output(`) or, when nothing starts it in that file, before the file
 //! ends. It reads code, not comments or strings, of every test module.
 
 use crate::guard_support::code_only;
@@ -13,7 +14,15 @@ use crate::size_guard::{is_test_module, rust_sources};
 use std::path::Path;
 
 /// What starts a command.
-const STARTS: &[&str] = &[".spawn(", "spawn_command(", ".output(", ".status("];
+const STARTS: &[&str] = &[
+    ".spawn(",
+    "spawn_command(",
+    ".output(",
+    ".status(",
+    ".fork_spawn(",
+    ".fork_status(",
+    ".fork_output(",
+];
 
 /// The lines of `src` where an environment is cleared and no lifeline is
 /// set again before the command starts.

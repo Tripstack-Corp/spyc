@@ -69,7 +69,7 @@ fn fake_agent_script() -> std::path::PathBuf {
                 .join(format!("spyc-fake-agent-{:016x}", hash.finish()));
             if !script.exists() {
                 let tmp = script.with_extension(format!("{}.tmp", std::process::id()));
-                std::fs::write(&tmp, TEXT).unwrap();
+                crate::fork_lock::write_file(&tmp, TEXT).unwrap();
                 std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
                 std::fs::rename(&tmp, &script).unwrap();
             }

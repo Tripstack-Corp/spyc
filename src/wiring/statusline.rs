@@ -225,6 +225,7 @@ fn quote(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     /// claude-hud's own `statusLine.command`, quotes within quotes.
     const HUD: &str = r#"bash -c 'cols=$(stty size </dev/tty 2>/dev/null | awk '"'"'{print $2}'"'"'); export COLUMNS=$(( ${cols:-120} > 4 ? ${cols:-120} - 4 : 1 )); exec "/opt/homebrew/bin/node" "${plugin_dir}dist/index.js"'"#;
@@ -429,7 +430,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let fake = dir.path().join("fake-spyc");
-        std::fs::write(
+        crate::fork_lock::write_file(
             &fake,
             "#!/bin/sh\nprintf 'spyc[%s][%s][%s]' \"$1\" \"$2\" \"$3\"\nexec sh -c \"$3\"\n",
         )
@@ -445,7 +446,7 @@ mod tests {
                 .arg(command)
                 .stdin(crate::child_io::input(b"{\"x\":1}").unwrap())
                 .stdout(theirs)
-                .status()
+                .fork_status()
                 .unwrap();
             String::from_utf8(crate::child_io::written(&mut out, 1 << 20).unwrap()).unwrap()
         };
@@ -458,7 +459,8 @@ mod tests {
         assert_eq!(absent, "out:{\"x\":1}");
         // A spyc from before `--statusline` fails before reading its input.
         let old = dir.path().join("old-spyc");
-        std::fs::write(&old, "#!/bin/sh\necho 'unexpected argument' >&2\nexit 2\n").unwrap();
+        crate::fork_lock::write_file(&old, "#!/bin/sh\necho 'unexpected argument' >&2\nexit 2\n")
+            .unwrap();
         std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(
             run(&wrap(Some(original), old.to_str().unwrap())),
