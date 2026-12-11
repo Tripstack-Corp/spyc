@@ -140,6 +140,10 @@ pub(super) struct Runtime {
     /// at the last successful save, so `settle_autosave` re-saves only on a
     /// genuine change (a clean session arms nothing → idle stays 0 dps).
     pub(super) autosave_last_saved_fp: Option<u64>,
+    /// How many jars this spyc has taken back. A take-back marks its jar until
+    /// a save lists it (#1793), so each is a change the next autosave writes,
+    /// though nothing the session lists has changed.
+    pub(super) jar_takes: u64,
     /// The armed `Deadline::Autosave` fire instant (debounce-window end). `Some`
     /// only while a change awaits its save; cleared on save / when clean. An
     /// OS-ish clock value, correctly in `Runtime` (never the pure Model).
@@ -460,6 +464,7 @@ impl Runtime {
             loop_wake: std::sync::Arc::default(),
             next_sink_id: 0,
             autosave_last_saved_fp: None,
+            jar_takes: 0,
             autosave_due: None,
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
