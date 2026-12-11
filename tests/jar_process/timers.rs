@@ -37,7 +37,7 @@ pub fn counting() -> (Jar, Client, Seen) {
 }
 
 /// [`counting`], in `jar`, which runs [`counter`].
-fn counting_in(mut jar: Jar) -> (Jar, Client, Seen) {
+pub fn counting_in(mut jar: Jar) -> (Jar, Client, Seen) {
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let seen = read_while_it_comes(&mut owner, true, |s| {
@@ -179,17 +179,12 @@ fn fds(pid: u32) -> Vec<String> {
 ///
 /// The first run is held until the test has seen the count go on, which a
 /// loaded machine can stretch past the first validation's 30 s backstop
-/// (#1472), so that backstop is an hour here (a debug build's
-/// `SPYC_JAR_STRETCH`): this tests the first run paid while the program is
+/// (#1472), so that backstop is an hour here, as for every test's jar
+/// (`STRETCHED`): this tests the first run paid while the program is
 /// served, not the backstop.
 #[test]
 fn a_first_run_slower_than_a_parked_validation_still_upgrades() {
-    let stretch: &Path = "validation".as_ref();
-    let (mut jar, mut owner, mut seen) = counting_in(Jar::start_env(
-        &[("SPYC_JAR_STRETCH", stretch)],
-        &[],
-        &counter(),
-    ));
+    let (mut jar, mut owner, mut seen) = counting();
     let calls = jar.dir.path().join("validations");
     let slept = jar.dir.path().join("first-run-slept");
     let go = jar.dir.path().join("go");
@@ -292,6 +287,84 @@ fn a_parked_validator_that_never_answers_is_busy_and_ended_with_its_group() {
         "the validator's child outlived its deadline"
     );
     assert_program_survives(&mut jar, owner, "a hung parked validator");
+}
+
+/// Two checks of a new binary that run past their limit, the parked one's
+/// (5 s), each held until `go` exists: a validator still running, and one
+/// that exited 0 with its proof line not there yet, a child of its holding
+/// its output. Each a binary in `dir` that passes its first check.
+fn late_checks(dir: &Path, go: &Path) -> [(&'static str, PathBuf); 2] {
+    let held = held_until(go);
+    [
+        ("jar-still-checking", held.clone()),
+        ("jar-proof-late", format!("( {held} ) & exit 0")),
+    ]
+    .map(|(name, late)| {
+        let calls = dir.join(format!("{name}.calls"));
+        let step = format!("validate-handover) {};;", on_call(&calls, 2, &late));
+        (name, jar_script(dir, name, &step))
+    })
+}
+
+/// (3b) A check of the new binary that runs past its limit answers busy,
+/// and says so: the check didn't finish in time, the jar runs on, and the
+/// upgrade can be tried again. A loaded machine is slow to run a good
+/// binary, so the answer names neither the binary nor a fault in it
+/// (#1780).
+#[test]
+fn a_check_past_its_limit_says_so_and_blames_no_binary() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let dir = jar.dir.path().to_path_buf();
+    let go = dir.join("go");
+    for (name, binary) in late_checks(&dir, &go) {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &binary, Duration::from_secs(60));
+        let Some(Msg::Refused { reason, why }) = &answer else {
+            panic!("{name}: refused: {answer:?}");
+        };
+        assert_eq!(*reason, reason::UPGRADE_BUSY, "{name}: busy: {why}");
+        let blamed = [
+            &*dir.display().to_string(),
+            name,
+            "rejected",
+            "didn't answer",
+            "didn't prove",
+        ];
+        assert!(
+            !blamed.iter().any(|b| why.contains(b)),
+            "{name}: names neither the binary nor a fault in it: {why}"
+        );
+        assert!(
+            ["didn't finish in time", "runs on", "tried again"]
+                .iter()
+                .all(|said| why.contains(said)),
+            "{name}: the check didn't finish in time, the jar runs on, and the upgrade can be tried again: {why}"
+        );
+    }
+    std::fs::write(&go, "").expect("let the late checks go");
+    assert_program_survives(&mut jar, owner, "two late checks");
+}
+
+/// (3c) A binary whose check ran past its limit isn't held against it: the
+/// same binary, asked for again, upgrades the jar (#1780).
+#[test]
+fn a_binary_whose_check_was_late_upgrades_when_asked_again() {
+    let (mut jar, mut owner, mut seen) = counting();
+    let dir = jar.dir.path().to_path_buf();
+    for (name, binary) in late_checks(&dir, &dir.join("go")) {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &binary, Duration::from_secs(60));
+        assert_eq!(
+            reason_of(answer.as_ref()),
+            Some(reason::UPGRADE_BUSY),
+            "{name}: a late check is busy: {answer:?}"
+        );
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &binary, UPGRADE_AT_MOST);
+        assert!(
+            matches!(answer, Some(Msg::Upgraded { .. })),
+            "{name}: asked again, the same binary upgrades the jar: {answer:?}"
+        );
+    }
+    assert_unbroken(&seen);
+    assert_program_survives(&mut jar, owner, "two late checks, then two upgrades");
 }
 
 /// (4) Positive evidence still rejects, on that evidence and no deadline: a
