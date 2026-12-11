@@ -163,6 +163,13 @@ impl Pane {
         self
     }
 
+    /// Whether this is the stand-in of the start `start` watches, still
+    /// starting: a landing lands only there, never on a later start in its
+    /// tab's place (#1792).
+    pub fn stands_in_for(&self, start: &jar::Watch) -> bool {
+        self.starting && self.start.as_ref().is_some_and(|own| own.same_start(start))
+    }
+
     /// The jar whose program this stand-in's restart has told to end, its
     /// end not yet seen.
     pub fn restart_told_to_end(&self) -> Option<std::path::PathBuf> {

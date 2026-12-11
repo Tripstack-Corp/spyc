@@ -25,7 +25,9 @@
 //! What's typed into a starting tab is dropped: nothing runs to read it, and
 //! keys held back would reach a program that has drawn a prompt they weren't
 //! typed for. A tab closed or restarted while it starts takes nothing: the
-//! pane that lands for it is ended at once.
+//! pane that lands for it is ended at once. A landing lands only on the
+//! stand-in of the start that launched it, never on a later start that took
+//! the tab's id back, as a restore does (#1792).
 
 use std::path::{Path, PathBuf};
 
@@ -53,6 +55,10 @@ pub(super) struct PaneStart {
     project: ProjectId,
     /// The tab's id (`TabInfo::id`): a tab restarted meanwhile has a new one.
     tab: String,
+    /// The start that launched it, as its stand-in's watch: it lands only on
+    /// that stand-in (`Pane::stands_in_for`), never on a later start that
+    /// took its tab's id back (#1792). In memory only, never saved.
+    start: jar::Watch,
     pane: anyhow::Result<Pane>,
     retake: bool,
     /// The jar a restored or lapsed tab takes back.
@@ -620,6 +626,7 @@ impl App {
         let place = self.runtime.jar_place.clone();
         let (tab, again) = (tab.to_string(), tab.to_string());
         let socket_again = socket.clone();
+        let (start, start_again) = (watch.clone(), watch.clone());
         spawn_worker(
             results,
             move || {
@@ -628,6 +635,7 @@ impl App {
                 PaneStart {
                     project,
                     tab,
+                    start,
                     pane,
                     retake,
                     socket,
@@ -637,6 +645,7 @@ impl App {
             move |panic| PaneStart {
                 project,
                 tab: again,
+                start: start_again,
                 pane: Err(anyhow::anyhow!("the tab's start stopped: {panic}")),
                 retake,
                 socket: socket_again,
@@ -672,11 +681,14 @@ impl App {
 
     /// `pane` in the place of the tab `tab`'s stand-in, or, when it never
     /// started its program, a stand-in saying why; one for want of a usable
-    /// jar is offered to run without one (`app::jarless`).
+    /// jar is offered to run without one (`app::jarless`). It lands only on
+    /// the stand-in of the start that launched it: one that finds none, its
+    /// tab closed, restarted or put back by a restore since, is ended.
     fn land_pane_start(&mut self, start: PaneStart) {
         let PaneStart {
             project,
             tab,
+            start,
             pane,
             retake,
             socket,
@@ -689,7 +701,7 @@ impl App {
             .pane_tabs
             .as_mut()
             .and_then(|tabs| tabs.tabs_mut().iter_mut().find(|e| e.info.id == tab))
-            .filter(|e| e.pane.starting())
+            .filter(|e| e.pane.stands_in_for(&start))
         else {
             if let Ok(pane) = pane {
                 pane.shutdown_detached(END_WAIT);

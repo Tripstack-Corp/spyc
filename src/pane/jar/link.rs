@@ -854,6 +854,13 @@ impl Watch {
         self.tab.strong_count() > 0
     }
 
+    /// Whether `other` watches the same start: a stand-in's `Starting` is
+    /// its start's identity, in memory only, so a landing lands only on the
+    /// stand-in of the start that launched it (#1792).
+    pub fn same_start(&self, other: &Self) -> bool {
+        std::sync::Weak::ptr_eq(&self.tab, &other.tab)
+    }
+
     /// The program in the jar at `socket` has been sent a kill: by this
     /// restart, or by one before it whose end wasn't seen (#1792).
     pub fn told_to_end(&self, socket: &std::path::Path) {
