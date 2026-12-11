@@ -406,7 +406,10 @@ fn tab_labels(app: &mut App, id: crate::project_id::ProjectId) -> Vec<String> {
             .pane_tabs
             .as_ref()
             .map_or_else(Vec::new, |tabs| {
-                tabs.tabs().iter().map(|t| t.info.label.as_given().to_owned()).collect()
+                tabs.tabs()
+                    .iter()
+                    .map(|t| t.info.label.as_given().to_owned())
+                    .collect()
             })
     })
 }

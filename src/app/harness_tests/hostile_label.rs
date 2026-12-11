@@ -231,7 +231,11 @@ fn the_tab_bar_shows_a_hostile_label_cleaned_and_cut() {
         for label in [hostile(), hostile_path()] {
             let mut app = relabelled(&dir, &label);
             let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
-            assert_eq!(tabs.active_info().label.as_given(), label, "stored as given");
+            assert_eq!(
+                tabs.active_info().label.as_given(),
+                label,
+                "stored as given"
+            );
             for scrolling in [false, true] {
                 let cell = &crate::app::mouse::tab_hit::tab_layout(tabs, scrolling, 400)[0];
                 let drawn = cell.label_text.trim().to_owned();
@@ -325,7 +329,11 @@ fn a_restore_brings_the_label_back_as_given() {
             back.restore_session(&newest);
             back.apply_pane_starts();
             let tabs = back.runtime.project().pane_tabs.as_ref().expect("restored");
-            assert_eq!(tabs.tabs()[0].info.label.as_given(), label, "restored as given");
+            assert_eq!(
+                tabs.tabs()[0].info.label.as_given(),
+                label,
+                "restored as given"
+            );
             let id = tabs.tabs()[0].info.id.clone();
             let project = back.state.active;
             let answer = back.execute_mcp_command(crate::mcp_cmd::McpCommand::CallerContext {
@@ -347,7 +355,12 @@ fn a_restore_brings_the_label_back_as_given() {
 
 /// When the active tab's report landed.
 fn reported_at(app: &mut App) -> std::time::Instant {
-    tabs(app).active_info().reported.as_ref().expect("a report").at
+    tabs(app)
+        .active_info()
+        .reported
+        .as_ref()
+        .expect("a report")
+        .at
 }
 
 /// A blocked agent's ping names its tab cleaned.

@@ -550,7 +550,11 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
         eventually("the tab ended", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app).active_info().label.as_given().ends_with("[jar lost]")
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given()
+                .ends_with("[jar lost]")
         });
         every_jar_ended(dir.path(), &dir.path().join("pid"));
         assert_eq!(

@@ -499,9 +499,8 @@ impl TabInfo {
 
     pub fn new(command: impl Into<String>, cwd: impl Into<PathBuf>) -> Self {
         let command = command.into();
-        let label = TabLabel::new(
-            crate::shell::assignments::program_word(&command).unwrap_or("???"),
-        );
+        let label =
+            TabLabel::new(crate::shell::assignments::program_word(&command).unwrap_or("???"));
         let cwd = cwd.into();
         let uid = uuid::Uuid::now_v7();
         // Phase seed = the UUID's low 64 bits. v7's high bits are a millisecond

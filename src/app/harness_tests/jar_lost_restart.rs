@@ -90,7 +90,11 @@ fn restart_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
             tabs(&mut app).mark_exited();
             app.retake_lapsed_tabs();
             app.apply_pane_starts();
-            tabs(&mut app).active_info().label.as_given().ends_with("[jar lost]")
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given()
+                .ends_with("[jar lost]")
         });
         assert!(alive(first), "premise: its program outlived its jar");
         app.restart_active_tab();
