@@ -88,3 +88,39 @@ fn a_status_reports_answer_names_the_tab_cleaned() {
         shown_cleaned(&message);
     });
 }
+
+/// A scope claim keeps its tab's label as given, and `:agent registry`
+/// shows it cleaned.
+#[test]
+fn agent_registry_shows_a_claims_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let label = hostile();
+        let mut app = relabelled(&dir, &label);
+        let answer = app.execute_mcp_command(crate::mcp_cmd::McpCommand::RegisterScope {
+            pane_id: None,
+            pane: None,
+            paths: vec!["src/lib.rs".into()],
+            intent: "editing".into(),
+            pr: None,
+            note: None,
+        });
+        assert!(
+            matches!(answer, crate::mcp_cmd::McpResponse::Ok { .. }),
+            "{answer:?}"
+        );
+        assert_eq!(
+            app.state.scope_registry[0].owner_label, label,
+            "stored as given"
+        );
+        let _ = super::super::commands::cmd_agent(&mut app, "registry");
+        let view = app.view.project().pager.as_ref().expect("a pager opened");
+        let lines: Vec<String> = view.lines.iter().map(ToString::to_string).collect();
+        let claim = lines
+            .iter()
+            .find(|l| l.starts_with("[1] "))
+            .unwrap_or_else(|| panic!("no claim listed: {lines:#?}"));
+        shown_cleaned(claim);
+    });
+}
