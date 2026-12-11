@@ -248,11 +248,49 @@ pub(super) fn restored_beside_survivors(record: Record, size: (u16, u16)) -> Opt
     Some(jar::detached(socket, &why, size).or_process(saved.jar_process))
 }
 
+/// The stand-in for a tab whose start failed with `e`, `stand_in` the one
+/// it replaces, the start having asked the jar at `socket` (that jar as
+/// `process`; `retake` for a take-back). A kill gone to the tab's program
+/// outlives a start that failed, as the stand-in's restart saw, whatever
+/// stopped the start since (#1792, P7); what the start started, nothing
+/// named.
+pub(super) fn failed_start(
+    e: anyhow::Error,
+    stand_in: &Pane,
+    (socket, process, retake): (Option<&Path>, Option<jar::JarProcess>, bool),
+    size: (u16, u16),
+    wake: crate::pane::PaneWake,
+) -> anyhow::Result<Pane> {
+    let facts = stand_in.host.jar_facts;
+    let e = match stand_in.restart_told_to_end() {
+        Some(at)
+            if e.downcast_ref::<jar::ToldToEnd>().is_none()
+                && e.downcast_ref::<UnseenEnd>().is_none() =>
+        {
+            jar::ToldToEnd(at).into()
+        }
+        _ => e,
+    };
+    let told = facts.told_to_end
+        || e.downcast_ref::<jar::ToldToEnd>().is_some()
+        || e.downcast_ref::<UnseenEnd>().is_some_and(|u| u.told);
+    let forgot = stand_in.host.forget.forgot();
+    let mut pane = Pane::standing_in(
+        not_started(&e, socket, process, retake, forgot, size),
+        false,
+        size,
+        wake,
+    )?;
+    pane.host.forget = stand_in.host.forget.clone();
+    pane.host.jar_facts.told_to_end = told;
+    Ok(pane)
+}
+
 /// The stand-in for a tab whose start failed with `e`, labelled by what
 /// its jar at `socket` says now: a jar that may still hold the program
 /// leaves the tab `[detached]`, never `[jar lost]` or `[not started]`,
 /// and keeps its record, so a restart asks that jar first (C12).
-pub(super) fn not_started(
+fn not_started(
     e: &anyhow::Error,
     socket: Option<&Path>,
     process: Option<jar::JarProcess>,

@@ -44,8 +44,8 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use unseen::{
-    UnseenEnd, left_unseen, not_started, refused_at, refused_beside, restored_beside_survivors,
-    said, unseen_refusal,
+    failed_start, left_unseen, refused_at, refused_beside, restored_beside_survivors, said,
+    unseen_refusal,
 };
 
 /// A jarred tab's pane, launched on a worker, or why it wasn't.
@@ -690,42 +690,14 @@ impl App {
                     "tab {} didn't start: {e:#}",
                     entry.info.shown_label()
                 ));
-                // A kill gone to the tab's program outlives a start that
-                // failed, as the stand-in's restart saw, whatever stopped the
-                // start since (#1792, P7); what the start started, nothing
-                // named.
-                let facts = entry.pane.host.jar_facts;
-                let told_at = entry.pane.restart_told_to_end();
-                let e = match told_at {
-                    Some(at)
-                        if e.downcast_ref::<jar::ToldToEnd>().is_none()
-                            && e.downcast_ref::<UnseenEnd>().is_none() =>
-                    {
-                        jar::ToldToEnd(at).into()
-                    }
-                    _ => e,
-                };
-                let told = facts.told_to_end
-                    || e.downcast_ref::<jar::ToldToEnd>().is_some()
-                    || e.downcast_ref::<UnseenEnd>().is_some_and(|u| u.told);
-                match Pane::standing_in(
-                    not_started(
-                        &e,
-                        socket.as_deref(),
-                        process,
-                        retake,
-                        entry.pane.host.forget.forgot(),
-                        size,
-                    ),
-                    false,
+                match failed_start(
+                    e,
+                    &entry.pane,
+                    (socket.as_deref(), process, retake),
                     size,
                     wake,
                 ) {
-                    Ok(mut pane) => {
-                        pane.host.forget = entry.pane.host.forget.clone();
-                        pane.host.jar_facts.told_to_end = told;
-                        pane
-                    }
+                    Ok(pane) => pane,
                     Err(e) => {
                         self.state.flash_error(format!("pane: {e:#}"));
                         return;
