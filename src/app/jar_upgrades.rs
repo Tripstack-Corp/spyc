@@ -202,15 +202,15 @@ impl App {
     pub(crate) fn apply_jar_upgrades(&mut self) -> bool {
         let landed = self.runtime.jar_upgrade_results.drain();
         let mut drawn = false;
-        for (id, label, looked) in landed {
+        for (id, shown, looked) in landed {
             self.runtime.jar_upgrades.in_flight = None;
             let origin = (!id.is_empty()).then(|| self.tab_origin(&id));
-            drawn |= self.noting_from(origin, |app| app.land_jar_upgrade(id, &label, looked));
+            drawn |= self.noting_from(origin, |app| app.land_jar_upgrade(id, &shown, looked));
         }
         drawn
     }
 
-    fn land_jar_upgrade(&mut self, id: String, label: &str, looked: Looked) -> bool {
+    fn land_jar_upgrade(&mut self, id: String, shown: &str, looked: Looked) -> bool {
         let ups = &mut self.runtime.jar_upgrades;
         match looked {
             Looked::Current | Looked::Short(UpgradeAnswer::Lost) => {
@@ -222,7 +222,7 @@ impl App {
                 ups.busy.remove(&id);
                 ups.settled.insert(id);
                 self.state
-                    .flash_info(format!("{label}: its jar runs {build} now"));
+                    .flash_info(format!("{shown}: its jar runs {build} now"));
                 true
             }
             Looked::Short(UpgradeAnswer::Busy(why)) => {
@@ -230,7 +230,7 @@ impl App {
                 if let Some(pause) = BUSY_RETRY.get(tries) {
                     ups.busy.insert(id, (tries + 1, Instant::now() + *pause));
                 } else {
-                    crate::spyc_debug!("jar upgrade: {label} stayed busy ({why}); next start");
+                    crate::spyc_debug!("jar upgrade: {shown} stayed busy ({why}); next start");
                     ups.busy.remove(&id);
                     ups.settled.insert(id);
                 }
@@ -246,7 +246,7 @@ impl App {
                 };
                 ups.stopped = Some(why.clone());
                 self.state.flash_error(format!(
-                    "jar upgrade stopped: {label}'s jar: {why}; the other jars run on their build"
+                    "jar upgrade stopped: {shown}'s jar: {why}; the other jars run on their build"
                 ));
                 true
             }

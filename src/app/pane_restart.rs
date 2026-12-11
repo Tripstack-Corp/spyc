@@ -43,25 +43,26 @@ impl Restart {
 }
 
 impl App {
-    /// The confirm for restarting the running active tab, `label`: what `y`
-    /// does to its conversation, and that it loses a turn in progress.
-    pub(super) fn restart_question(&mut self, label: &str) -> String {
+    /// The confirm for restarting the running active tab, `shown` as its
+    /// label shows: what `y` does to its conversation, and that it loses a
+    /// turn in progress.
+    pub(super) fn restart_question(&mut self, shown: &str) -> String {
         let Some((idx, working)) = self.runtime.project().pane_tabs.as_ref().map(|tabs| {
             (
                 tabs.active_index(),
                 tabs.active_info().activity == AgentActivity::Working,
             )
         }) else {
-            return format!("restart running tab '{label}'? [y/N] ");
+            return format!("restart running tab '{shown}'? [y/N] ");
         };
         match self.restart_of(idx) {
             Ok(restart) if restart.resumes && working => {
-                format!("'{label}' is working: restart it and resume its conversation? [y/N] ")
+                format!("'{shown}' is working: restart it and resume its conversation? [y/N] ")
             }
             Ok(restart) if restart.resumes => {
-                format!("restart '{label}' and resume its conversation? [y/N] ")
+                format!("restart '{shown}' and resume its conversation? [y/N] ")
             }
-            _ => format!("restart running tab '{label}'? [y/N] "),
+            _ => format!("restart running tab '{shown}'? [y/N] "),
         }
     }
 

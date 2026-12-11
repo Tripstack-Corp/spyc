@@ -9,11 +9,12 @@
 //!   `TabInfo::shown_label`.
 //! - Every such name is cleaned where it is shown: a tab's label, a tab's, a
 //!   saved tab's or an orphan jar's command, a task's or a capture's title
-//!   (its command), a saved tab's label, an orphan jar's fields, and a
-//!   process's command line ([`SOURCES`]). No text-building call ([`SINKS`]) takes
-//!   one, a local bound from one, or a parameter named for one
-//!   ([`NAMED_PARAMS`]) outside a cleaner's call ([`CLEANERS`]), save the
-//!   calls [`SHOWN_RAW`] names.
+//!   (its command), a saved tab's label, a scope claim's tab, an orphan
+//!   jar's fields, and a process's command line ([`SOURCES`]). No
+//!   text-building call ([`SINKS`]) takes one, a name a `let` (a plain one
+//!   or a tuple) or a `for` loop binds from one, or a parameter or a `for`
+//!   loop's binding named for one ([`NAMED_PARAMS`]) outside a cleaner's
+//!   call ([`CLEANERS`]), save the calls [`SHOWN_RAW`] names.
 //! - A path is cut at its front, through `clean::shown_path`, so its last
 //!   component shows: no end-cutting cleaner takes an argument that reads
 //!   as one ([`PATH_READS`], [`PATH_WORDS`]) or a `let` bound from one,
@@ -29,17 +30,20 @@
 //! - a field naming a path in a word [`PATH_WORDS`] doesn't split out:
 //!   `dirs`, `workdir`, `anchor`, `workDir`;
 //! - a name or path handed to a wrapper function under a parameter of
-//!   another name, or bound by a pattern (`let (s, _) = …`) rather than a
-//!   plain `let`; a name read through a field [`SOURCES`] doesn't list;
+//!   another name, or bound by a pattern other than a name or a tuple
+//!   (`let Some(s) = …`, a closure's `|(_, s)|`); a name read through a
+//!   field [`SOURCES`] doesn't list;
 //! - a path shown with no cleaner at all, a `format!("{}", p.display())`:
 //!   a path isn't among [`SOURCES`], and some 237 sites under `src/app` and
 //!   `src/pane` show one so.
 //!
 //! What it flags wrongly: an identifier with a [`PATH_WORDS`] part that
 //! names no path (`dir_count`, `socket_error`, `path_label`,
-//! `cwd_changed`), and a `use` of anything in `clean`, a constant
+//! `cwd_changed`); a `use` of anything in `clean`, a constant
 //! (`use spyc_jar::clean::NAME_AT_MOST`) or the module itself
-//! (`use spyc_jar::clean::{self}`).
+//! (`use spyc_jar::clean::{self}`); and each name of a tuple bound from a
+//! call that reads such a name (`let (a, b) = f(&info.label)`), though only
+//! one may hold it.
 //!
 //! A wrapper type for text spyc didn't write, which only a cleaner turns into
 //! text to show, is the replacement for this word-matching: B4, staged as an
@@ -78,12 +82,14 @@ const SOURCES: &[&str] = &[
     "info.label",
     "active_info.label",
     "active_info().label",
+    ".owner_label",
     "o.project",
     "proc_group::commands(",
 ];
 
-/// A parameter by one of these names holds such a name.
-const NAMED_PARAMS: &[&str] = &["cmd", "command", "cmd_display", "title"];
+/// A parameter, or a `for` loop's binding, by one of these names holds such
+/// a name.
+const NAMED_PARAMS: &[&str] = &["cmd", "command", "cmd_display", "title", "label"];
 
 /// The calls that clean a name; what is inside one is clean.
 const CLEANERS: &[&str] = &[
@@ -120,6 +126,11 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "src/app/menus.rs",
         "{title} · ? all keys",
         "`title` is the name spyc gives the menu",
+    ),
+    (
+        "src/app/mouse/mod.rs",
+        "{key}  {label}",
+        "`label` is a menu row's or a chord's, spyc's own words",
     ),
     (
         "src/app/render/overlays.rs",
@@ -280,9 +291,209 @@ fn words(code: &[char]) -> Vec<(usize, String)> {
     out
 }
 
+/// Where the statement or expression starting `code` ends: its first `;`
+/// outside brackets, or with `at_brace` its first such `{` too; else where
+/// the block holding it closes, or the end of `code`.
+fn expression_end(code: &[char], at_brace: bool) -> usize {
+    let mut depth = 0usize;
+    for (at, &c) in code.iter().enumerate() {
+        match c {
+            ';' if depth == 0 => return at,
+            '{' if depth == 0 && at_brace => return at,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => match depth.checked_sub(1) {
+                Some(outer) => depth = outer,
+                None => return at,
+            },
+            _ => {}
+        }
+    }
+    code.len()
+}
+
+/// The names `pattern` binds: its identifiers but a keyword, `_` and a
+/// capitalized type or variant.
+fn bound_names(pattern: &[char]) -> Vec<String> {
+    idents(pattern)
+        .into_iter()
+        .filter(|word| {
+            !["mut", "ref", "_"].contains(&word.as_str())
+                && word.starts_with(|c: char| c.is_lowercase() || c == '_')
+        })
+        .collect()
+}
+
+/// The parts of the tuple `code` holds, its brackets around it all; `None`
+/// for anything else.
+fn tuple_parts(code: &[char]) -> Option<Vec<&[char]>> {
+    let start = code.iter().position(|c| !c.is_whitespace())?;
+    let end = code.iter().rposition(|c| !c.is_whitespace())?;
+    if code[start] != '(' || closing(code, start) != Some(end) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let (mut depth, mut from) = (0usize, start + 1);
+    for (at, &c) in code.iter().enumerate().take(end).skip(start + 1) {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&code[from..at]);
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&code[from..end]);
+    parts.retain(|part| part.iter().any(|c| !c.is_whitespace()));
+    Some(parts)
+}
+
+/// Whether `code` reads a name spyc didn't write outside a cleaner's call:
+/// a [`SOURCES`] read, or one of `names`.
+fn reads_a_name(code: &[char], names: &[String]) -> bool {
+    !raw_reads(code).is_empty()
+        || words(code)
+            .iter()
+            .any(|(at, word)| names.contains(word) && !cleaned(code, *at))
+}
+
+/// Whether the `let` at `at` is a condition's (`if let`, `while let`,
+/// `&& let`) rather than a statement.
+fn in_condition(code: &[char], at: usize) -> bool {
+    let end = code[..at]
+        .iter()
+        .rposition(|c| !c.is_whitespace())
+        .map_or(0, |last| last + 1);
+    let start = code[..end]
+        .iter()
+        .rposition(|&c| !ident(c))
+        .map_or(0, |before| before + 1);
+    let word: String = code[start..end].iter().collect();
+    word == "if" || word == "while" || code[..end].ends_with(&['&', '&'])
+}
+
+/// The names the `let` at `at` binds from a name spyc didn't write: a plain
+/// name, or a tuple's names, each matched to its own part of the tuples the
+/// value builds, or all of them when it builds none. A condition's `let`
+/// ends where its block opens.
+fn let_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
+    let rest = &code[at + 4..];
+    let Some(eq) = rest.iter().position(|&c| c == '=' || c == ';') else {
+        return Vec::new();
+    };
+    if rest[eq] != '=' {
+        return Vec::new();
+    }
+    let pattern: String = rest[..eq].iter().collect();
+    let pattern: Vec<char> = pattern
+        .trim_start_matches("mut ")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .collect();
+    let init = &rest[eq + 1..];
+    let init = &init[..expression_end(init, in_condition(code, at))];
+    if !pattern.is_empty() && pattern.iter().all(|&c| ident(c)) {
+        return if reads_a_name(init, names) {
+            vec![pattern.iter().collect()]
+        } else {
+            Vec::new()
+        };
+    }
+    let Some(parts) = tuple_parts(&pattern) else {
+        return Vec::new();
+    };
+    let values = match tuple_parts(init) {
+        Some(whole) if whole.len() == parts.len() => vec![whole],
+        _ => tuples_of(init, parts.len()),
+    };
+    if values.is_empty() {
+        return if reads_a_name(init, names) {
+            bound_names(&pattern)
+        } else {
+            Vec::new()
+        };
+    }
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| values.iter().any(|value| reads_a_name(value[*i], names)))
+        .flat_map(|(_, part)| bound_names(part))
+        .collect()
+}
+
+/// The tuples of `arity` parts `code` builds, as a block's or a branch's
+/// value (`{ …; (a, b) }`, `=> (a, b)`): each bracket not opening a call's
+/// arguments.
+fn tuples_of(code: &[char], arity: usize) -> Vec<Vec<&[char]>> {
+    let mut found = Vec::new();
+    for (at, &c) in code.iter().enumerate() {
+        if c != '(' {
+            continue;
+        }
+        let before = code[..at].iter().rposition(|c| !c.is_whitespace());
+        let builds = before.is_none_or(|p| {
+            "=,;{}([|".contains(code[p]) || (code[p] == '>' && p > 0 && code[p - 1] == '=')
+        });
+        if builds
+            && let Some(close) = closing(code, at)
+            && let Some(parts) = tuple_parts(&code[at..=close])
+            && parts.len() == arity
+        {
+            found.push(parts);
+        }
+    }
+    found
+}
+
+/// The names the `for` loop at `at` binds from a name spyc didn't write:
+/// each its pattern binds when it iterates over such a name, else those
+/// named for one ([`NAMED_PARAMS`]).
+fn for_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
+    let rest = &code[at + 4..];
+    let mut depth = 0usize;
+    let mut split = None;
+    for (i, &c) in rest.iter().enumerate() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => match depth.checked_sub(1) {
+                Some(outer) => depth = outer,
+                None => break,
+            },
+            ';' => break,
+            'i' if depth == 0
+                && i > 0
+                && !ident(rest[i - 1])
+                && rest.get(i + 1) == Some(&'n')
+                && rest.get(i + 2).is_some_and(|&c| !ident(c)) =>
+            {
+                split = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let Some(split) = split else {
+        return Vec::new();
+    };
+    let bound = bound_names(&rest[..split]);
+    let iterated = &rest[split + 2..];
+    if reads_a_name(&iterated[..expression_end(iterated, true)], names) {
+        bound
+    } else {
+        bound
+            .into_iter()
+            .filter(|name| NAMED_PARAMS.contains(&name.as_str()))
+            .collect()
+    }
+}
+
 /// The names in `code` (a function, up to a call) that hold a name spyc
-/// didn't write: its parameters named for one, and each plain `let` bound
-/// from one outside a cleaner's call.
+/// didn't write: its parameters named for one, and each name a `let` or a
+/// `for` loop binds from one, in order.
 fn tainted(code: &[char]) -> Vec<String> {
     let mut names = Vec::new();
     if let Some(open) = code.iter().position(|&c| c == '(')
@@ -299,35 +510,20 @@ fn tainted(code: &[char]) -> Vec<String> {
             }
         }
     }
-    for at in find_all(code, "let ") {
-        if at > 0 && ident(code[at - 1]) {
-            continue;
-        }
-        let rest = &code[at + 4..];
-        let Some(eq) = rest.iter().position(|&c| c == '=' || c == ';') else {
-            continue;
+    let mut binds: Vec<(usize, bool)> = find_all(code, "let ")
+        .into_iter()
+        .map(|at| (at, true))
+        .chain(find_all(code, "for ").into_iter().map(|at| (at, false)))
+        .filter(|&(at, _)| at == 0 || !ident(code[at - 1]))
+        .collect();
+    binds.sort_unstable();
+    for (at, is_let) in binds {
+        let bound = if is_let {
+            let_binds(code, at, &names)
+        } else {
+            for_binds(code, at, &names)
         };
-        let pattern: String = rest[..eq].iter().collect();
-        let name = pattern
-            .trim_start_matches("mut ")
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if rest[eq] != '=' || !name.chars().all(ident) || name.is_empty() {
-            continue;
-        }
-        let init = &rest[eq + 1..];
-        let end = init.iter().position(|&c| c == ';').unwrap_or(init.len());
-        let init = &init[..end];
-        let from_a_name = !raw_reads(init).is_empty()
-            || words(init)
-                .iter()
-                .any(|(at, word)| names.contains(word) && !cleaned(init, *at));
-        if from_a_name {
-            names.push(name);
-        }
+        names.extend(bound);
     }
     names
 }

@@ -67,7 +67,8 @@ pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
 
 /// A detached project's session jar, started or not.
 pub(super) struct MovedStart {
-    label: String,
+    /// What moved, as its flashes name it.
+    shown: String,
     name: String,
     started: Result<(), String>,
 }
@@ -257,14 +258,15 @@ impl App {
     }
 
     /// Start session `name`'s own jar, its spyc running at once in `cwd`, on a
-    /// worker: it waits for the jar's socket.
-    fn start_moved_session(&mut self, label: String, name: String, cwd: PathBuf) {
+    /// worker: it waits for the jar's socket. `shown` is what moved, as its
+    /// flashes name it.
+    fn start_moved_session(&mut self, shown: String, name: String, cwd: PathBuf) {
         let _step = crate::handover_fault::step();
         let exe = match crate::paths::installed_spyc() {
             Ok(exe) => exe,
             Err(e) => {
                 self.state.flash_error(format!(
-                    "{label}'s session {name} didn't start ({e:#}); \
+                    "{shown}'s session {name} didn't start ({e:#}); \
                      its tabs run on in their jars, and `spyc -r` takes them back"
                 ));
                 return;
@@ -275,7 +277,7 @@ impl App {
             .runtime
             .moved_starts
             .sender_waking(self.loop_waker(Wake::PaneStart));
-        let (for_work, named) = (label.clone(), name.clone());
+        let (for_work, named) = (shown.clone(), name.clone());
         let place = self.runtime.jar_place.clone();
         spawn_worker(
             results,
@@ -296,13 +298,13 @@ impl App {
                     }
                 }
                 MovedStart {
-                    label: for_work,
+                    shown: for_work,
                     name: named,
                     started,
                 }
             },
             move |why| MovedStart {
-                label,
+                shown,
                 name,
                 started: Err(why),
             },
@@ -315,17 +317,17 @@ impl App {
         let landed = self.runtime.moved_starts.drain();
         let drawn = !landed.is_empty();
         for MovedStart {
-            label,
+            shown,
             name,
             started,
         } in landed
         {
             match started {
                 Ok(()) => self.state.flash_info(format!(
-                    "{label} runs on as session {name}: `spyc attach {name}` reaches it"
+                    "{shown} runs on as session {name}: `spyc attach {name}` reaches it"
                 )),
                 Err(why) => self.state.flash_error(format!(
-                    "{label}'s session {name} didn't start ({why}); \
+                    "{shown}'s session {name} didn't start ({why}); \
                      its tabs run on in their jars, and `spyc -r` takes them back"
                 )),
             }
