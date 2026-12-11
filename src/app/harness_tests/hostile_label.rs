@@ -124,3 +124,36 @@ fn agent_registry_shows_a_claims_tab_cleaned() {
         shown_cleaned(claim);
     });
 }
+
+/// A tab's end is noted with its label cleaned and cut, and how it ended.
+#[test]
+fn a_tabs_end_is_noted_with_its_label_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = App::test_app(dir.clone());
+        assert!(app.open_pane_tab_in("true", &dir));
+        app.runtime
+            .project_mut()
+            .pane_tabs
+            .as_mut()
+            .unwrap()
+            .active_info_mut()
+            .relabel(&hostile());
+        let ended = |app: &App| {
+            app.state
+                .events
+                .iter()
+                .find(|e| e.text.starts_with("tab ended"))
+                .map(|e| e.text.clone())
+        };
+        super::jar_start::eventually("the tab's end is noted", || {
+            app.drain_pane_output();
+            app.settle_events();
+            ended(&app).is_some()
+        });
+        let noted = ended(&app).expect("noted");
+        shown_cleaned(&noted);
+        assert!(noted.contains(" [exited "), "{noted}");
+    });
+}
