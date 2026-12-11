@@ -1186,10 +1186,22 @@ died between the two left every jar running for no spyc to find (finding 6). A
 save that fails stops the move with nothing let go. `spyc/release` saves the
 session it gives up the same way before it answers, and lets no jar go until
 its socket thread says it wrote the answer (#1943): without that word (the
-write failed, or none came within the asker's own wait) it closes the asking
-connection and keeps the session, saved as its own again, its token kept and
-every jar still its own, so a later quit or save is its own and hands nothing
-over. A release the socket thread has already given up on when the loop takes
+write failed, or hadn't begun within the asker's own wait) it keeps the
+session, saved as its own again, its token kept and every jar still its own,
+so a later quit or save is its own and hands nothing over. The end of that
+wait cancels the write only if it hasn't begun, under the lock the socket
+thread begins it with, so one of the two wins (#1947): a cancel closes the
+asking connection and the write never starts, and a write that has begun
+decides. No clock of the loop's bounds it: the socket's 20 s write timeout
+bounds each write call that makes no progress, not the whole write. Had the
+wait's end kept a session whose answer had gone, both spycs would hold it, and
+the giver's next quit would end programs the asker then starts again. A write
+that fails, part of the answer sent or none, closes the connection too, so the
+asker takes nothing from part of an answer. A panic in the socket thread while
+it writes is caught and judged by the bytes that went: the answer was written
+if its last byte was, and otherwise the write failed, so a panic after the
+whole answer went never leaves the loop without its word and keeping a session
+the asker took. A release the socket thread has already given up on when the loop takes
 it (it stopped waiting for the loop) is refused before anything is saved.
 
 <!-- SPYC-TRAP: handover-ready-before-release -->

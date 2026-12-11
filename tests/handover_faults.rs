@@ -1933,6 +1933,99 @@ fn a_release_whose_answer_fails_to_be_written_keeps_the_session() {
     no_check_fired(&world, "after the release");
 }
 
+/// #1947: a write of the answer to `spyc/release` that fails part-way
+/// (`probe.release-part-written`) closes the asking connection: the asking
+/// spyc reads its end inside the answer and takes nothing, and the giving
+/// spyc keeps its session as above.
+#[test]
+fn a_release_whose_answer_is_written_part_way_keeps_the_session() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) =
+        giver_and_asker(&world, Some("probe.release-part-written"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    kept(&world, &a, (giver, &name), &gave, &before);
+    let said = log_of(&world, giver);
+    assert!(
+        said.contains("part-way"),
+        "not the part-way write: {said:?}"
+    );
+    let shown = squeezed(&a.text());
+    assert!(
+        !shown.contains(&format!("attached{name}")) && shown.contains("fillwholebuffer"),
+        "the asking spyc didn't read the end of the connection inside the answer: {}",
+        a.tail()
+    );
+    let saved = world.saved();
+    assert!(
+        !(saved.iter()).any(|m| m.pid == Some(a.pid()) && gave.iter().any(|j| m.jars.contains(j))),
+        "the asking spyc saved a jar of the session its giver kept: {saved:?}"
+    );
+    no_check_fired(&world, "after the release");
+}
+
+/// #1947: a write of the answer to `spyc/release` that fails part-way
+/// closes the asking connection itself, rather than leaving its end to
+/// whenever the giving spyc drops its copies of it. Here the giving spyc's
+/// socket thread stands just after the failed write (`release.written`),
+/// before its word and before anything is dropped: the asking spyc reads the
+/// connection's end inside the answer, not its own read timeout, and takes
+/// nothing; once the giving spyc goes on, it keeps its session.
+#[test]
+fn a_release_written_part_way_closes_the_asking_connection_itself() {
+    let _turn = Turn::take();
+    let (world, fifo) = World::pausing_spyc_at("release.written");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) =
+        giver_and_asker(&world, Some("probe.release-part-written"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    let mut gate = None;
+    eventually(
+        "the giving spyc stands at release.written, or quits",
+        || {
+            gate = gate.take().or_else(|| opened_to_write(&fifo));
+            gate.is_some() || !alive(giver)
+        },
+        || format!("its log {:?}; {}", said(), a.tail()),
+    );
+    eventually(
+        "the asking spyc says what became of its attach",
+        || squeezed(&a.text()).contains(&format!("attachproject{name}:")),
+        || a.tail(),
+    );
+    assert!(
+        alive(giver) && !said().contains("wasn't confirmed"),
+        "the giving spyc didn't stand at release.written: its log {:?}",
+        said()
+    );
+    let shown = squeezed(&a.text());
+    let refused = format!("attachproject{name}:");
+    let answer: String =
+        (shown.rfind(&refused)).map_or_default(|at| shown[at..].chars().take(200).collect());
+    assert!(
+        !shown.contains(&format!("attached{name}")) && answer.contains("fillwholebuffer"),
+        "the asking spyc didn't read the end of the connection while the giving spyc stood \
+         after its part-way write: it said {answer:?}; {}",
+        a.tail()
+    );
+    drop(gate);
+    kept(&world, &a, (giver, &name), &gave, &before);
+    assert!(
+        said().contains("part-way"),
+        "not the part-way write: {:?}",
+        said()
+    );
+    let saved = world.saved();
+    assert!(
+        !(saved.iter()).any(|m| m.pid == Some(a.pid()) && gave.iter().any(|j| m.jars.contains(j))),
+        "the asking spyc saved a jar of the session its giver kept: {saved:?}"
+    );
+    nothing_lost(&world, &before, "after the part-way write");
+    no_check_fired(&world, "after the release");
+}
+
 /// The owner's ruling on #1943, on a write that really fails: the asking
 /// spyc is killed while the giving spyc's socket thread stands before the
 /// write of its answer to `spyc/release` (`release.answer`), so the write
@@ -2077,6 +2170,134 @@ fn a_release_taken_up_after_its_socket_thread_gave_up_keeps_the_session() {
     let (a, giver, name, gave, before) = giver_and_asker(&world, None);
     a.type_keys(format!(":attach project {name}\r").as_bytes());
     kept(&world, &a, (giver, &name), &gave, &before);
+    no_check_fired(&world, "after the release");
+}
+
+/// #1947: the end of a giving spyc's wait for its answer to `spyc/release`
+/// to be written cancels only a write that hasn't begun. Here its socket
+/// thread stands just after the write returned (`release.written`), the wait
+/// cut to a second, so the write had begun when the wait ended, and it
+/// decides: the giving spyc doesn't keep the session the asking spyc took,
+/// but lets every jar go once it hears the write went, and quits. The asking
+/// spyc takes every jar back, and no program starts again.
+#[test]
+fn a_release_whose_write_began_before_its_wait_ended_goes_as_written() {
+    let _turn = Turn::take();
+    let (mut world, fifo) = World::pausing_spyc_at("release.written");
+    world.release_wait_ms = Some("1000");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, None);
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    let mut gate = None;
+    eventually(
+        "the giving spyc stands at release.written, or quits",
+        || {
+            gate = gate.take().or_else(|| opened_to_write(&fifo));
+            gate.is_some() || !alive(giver)
+        },
+        || format!("its log {:?}; {}", said(), a.tail()),
+    );
+    eventually(
+        "the giving spyc's wait ends: the write decides, or it keeps",
+        || {
+            said().contains("the write decides")
+                || said().contains("wasn't confirmed")
+                || !alive(giver)
+        },
+        said,
+    );
+    assert!(
+        alive(giver) && !said().contains("wasn't confirmed"),
+        "the giving spyc kept a session whose answer it had written: its log {:?}; owners {:?}; {}",
+        said(),
+        (gave.iter())
+            .map(|s| (described(s, "owner"), described(s, "owner_pid")))
+            .collect::<Vec<_>>(),
+        a.tail()
+    );
+    eventually(
+        "the asking spyc says it attached",
+        || squeezed(&a.text()).contains(&format!("attached{name}")),
+        || a.tail(),
+    );
+    assert!(
+        gave.iter().all(|s| pid_of(s, "owner_pid") == Some(giver)),
+        "the giving spyc let a jar go before it heard how the write went: its log {:?}",
+        said()
+    );
+    drop(gate);
+    eventually("the giving spyc quits", || !alive(giver), said);
+    let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &all, a.pid());
+    nothing_lost(&world, &before, "after the release");
+    no_check_fired(&world, "after the release");
+}
+
+/// #1947: the giving spyc's socket thread panics just after the last byte of
+/// its answer to `spyc/release` (`probe.release-panic-written`). The answer
+/// went, so the release goes as written: the giving spyc doesn't keep the
+/// session the asking spyc took, but lets every jar go and quits, and the
+/// asking spyc takes every jar back with no program started again.
+#[test]
+fn a_release_whose_socket_thread_panics_after_its_answer_goes_as_written() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) =
+        giver_and_asker(&world, Some("probe.release-panic-written"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    eventually(
+        "the giving spyc quits, or keeps",
+        || !alive(giver) || said().contains("wasn't confirmed"),
+        said,
+    );
+    assert!(
+        !said().contains("wasn't confirmed"),
+        "the giving spyc kept a session whose answer it had written: its log {:?}; owners {:?}; {}",
+        said(),
+        (gave.iter())
+            .map(|s| (described(s, "owner"), described(s, "owner_pid")))
+            .collect::<Vec<_>>(),
+        a.tail()
+    );
+    eventually(
+        "the asking spyc says it attached",
+        || squeezed(&a.text()).contains(&format!("attached{name}")),
+        || a.tail(),
+    );
+    let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &all, a.pid());
+    nothing_lost(&world, &before, "after the release");
+    no_check_fired(&world, "after the release");
+}
+
+/// #1947: the giving spyc's socket thread panics part-way through its
+/// answer to `spyc/release` (`probe.release-panic-part`). The answer didn't
+/// go, so the panic is a failed write: the giving spyc keeps its session and
+/// closes the asking connection, and the asking spyc reads its end inside
+/// the answer and takes nothing.
+#[test]
+fn a_release_whose_socket_thread_panics_part_way_keeps_the_session() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, Some("probe.release-panic-part"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    kept(&world, &a, (giver, &name), &gave, &before);
+    let said = log_of(&world, giver);
+    assert!(
+        said.contains("its write failed: it panicked with"),
+        "the panic wasn't read as a failed write: {said:?}"
+    );
+    let shown = squeezed(&a.text());
+    assert!(
+        !shown.contains(&format!("attached{name}")) && shown.contains("fillwholebuffer"),
+        "the asking spyc didn't read the end of the connection inside the answer: {}",
+        a.tail()
+    );
+    nothing_lost(&world, &before, "after the panic");
     no_check_fired(&world, "after the release");
 }
 
@@ -2396,4 +2617,81 @@ fn the_picker_number_is_read_off_the_row_that_names_the_session() {
     assert_eq!(picker_number(text, "CUMIN_CLOVE"), Some(b'1'));
     assert_eq!(picker_number(text, "ANISE_MACE"), Some(b'2'));
     assert_eq!(picker_number(text, "NUTMEG"), None);
+}
+
+/// The asking spyc's word on its attach: `Some(true)` attached, `Some(false)`
+/// refused (with what it said), `None` nothing yet.
+fn r1947_asker(a: &Spyc, name: &str) -> (Option<bool>, String) {
+    let s = squeezed(&a.text());
+    if s.contains(&format!("attached{name}")) {
+        return (Some(true), String::new());
+    }
+    let refused = format!("attachproject{name}:");
+    match s.rfind(&refused) {
+        Some(at) => (Some(false), s[at..].chars().take(220).collect()),
+        None => (None, String::new()),
+    }
+}
+
+/// The saved sessions of a running spyc that name a jar in `gave`, by pid.
+fn r1947_claims(world: &World, gave: &[PathBuf]) -> Vec<(Option<i32>, String)> {
+    (world.saved().into_iter())
+        .filter(|m| m.running() && gave.iter().any(|j| m.jars.contains(j)))
+        .map(|m| (m.pid, m.name))
+        .collect()
+}
+
+/// #1947: the write has begun (`probe.release-slow-write` sleeps 3 s after
+/// the begin) when the 1 s wait ends. The write decides: the giver goes, the
+/// asker takes all, exactly one spyc holds the jars.
+#[test]
+fn r1947_a_write_under_way_when_the_wait_ends_decides() {
+    let _turn = Turn::take();
+    let mut world = World::new();
+    world.release_wait_ms = Some("1000");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, Some("probe.release-slow-write"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    eventually(
+        "the giver's wait ends",
+        || {
+            said().contains("the write decides")
+                || said().contains("wasn't confirmed")
+                || !alive(giver)
+        },
+        said,
+    );
+    eprintln!("R1947-A giver log at the wait's end: {:?}", said());
+    assert!(
+        said().contains("the write decides"),
+        "the wait didn't hand the write the outcome: {:?}",
+        said()
+    );
+    eventually(
+        "the asker says",
+        || r1947_asker(&a, &name).0.is_some(),
+        || a.tail(),
+    );
+    eprintln!("R1947-A asker: {:?}", r1947_asker(&a, &name));
+    assert_eq!(r1947_asker(&a, &name).0, Some(true), "{}", a.tail());
+    eventually("the giving spyc quits", || !alive(giver), said);
+    assert!(
+        !said().contains("wasn't confirmed"),
+        "the giver kept: {:?}",
+        said()
+    );
+    let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &all, a.pid());
+    nothing_lost(&world, &before, "after the release");
+    let claims = r1947_claims(&world, &gave);
+    eprintln!(
+        "R1947-A claims on the given jars: {claims:?}; asker {}",
+        a.pid()
+    );
+    assert!(
+        claims.iter().all(|(p, _)| *p == Some(a.pid())),
+        "two claims: {claims:?}"
+    );
+    no_check_fired(&world, "after the release");
 }
