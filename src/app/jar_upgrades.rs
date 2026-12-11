@@ -479,6 +479,36 @@ mod tests {
         );
     }
 
+    /// #1780: a jar whose check of the new binary ran past its limit
+    /// answers busy, and spyc holds it against neither the binary nor the
+    /// jar: upgrades go on, the tab is asked again at its pause, and the
+    /// upgrade that then goes through lands.
+    #[test]
+    fn a_check_past_its_limit_leaves_the_jar_to_be_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        let late = UpgradeAnswer::refused(
+            spyc_jar::proto::reason::UPGRADE_BUSY,
+            "upgrade refused: the check didn't finish in time; the jar runs on, and the upgrade can be tried again".into(),
+        )
+        .expect("an upgrade's answer");
+        app.land_jar_upgrade("a".into(), "a", Looked::Short(late));
+        let ups = &app.runtime.jar_upgrades;
+        assert!(ups.stopped.is_none(), "upgrades go on: {:?}", ups.stopped);
+        assert!(!ups.settled.contains("a"), "the tab isn't given up on");
+        let (_, again) = ups.busy["a"];
+        assert_eq!(
+            choose(&[tab("a")], ups, again),
+            (Some("a"), None),
+            "asked again at its pause"
+        );
+        assert!(app.land_jar_upgrade("a".into(), "a", Looked::Upgraded("next".into())));
+        let ups = &app.runtime.jar_upgrades;
+        assert!(ups.settled.contains("a") && ups.stopped.is_none());
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.contains("its jar runs next now"), "{said}");
+    }
+
     #[test]
     fn a_busy_jar_waits_out_its_pause_and_says_when() {
         let now = Instant::now();
