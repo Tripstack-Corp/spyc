@@ -576,14 +576,14 @@ fn a_panic_after_a_step_given_up_on_lets_upgrades_run_again() {
 /// Refuter round 3: a holder is ended with its group from its start on. A
 /// panic after the sockets are sent to it, before it has answered
 /// (`holder-answering`), ends it: one that never reads its end held the
-/// jar's sockets until it chose to go. The jar is held at `holder-sent`
-/// until the holder has written its pid. A loaded machine can have the
-/// holder write it before the jar is there: here the jar waits at
-/// `holder-started`, the holder running and the sockets not yet sent,
-/// until it has.
+/// jar's sockets until it chose to go. The jar is held at `holder-started`,
+/// the holder running and the sockets not yet sent, until the holder has
+/// written its pid, which it may do before the jar is there: the test lets
+/// go only once its open of the point's FIFO has returned, which says the
+/// jar is there. Let go before, the jar waited at the point for good.
 #[test]
 fn a_panic_before_the_holder_answers_ends_it() {
-    let pause = Pause::new(&["holder-started", "holder-sent"]);
+    let pause = Pause::new(&["holder-started"]);
     let [paused, dir] = pause.env();
     let at: &std::path::Path = "holder-answering".as_ref();
     let mut jar = Jar::start_env(&[paused, dir, ("SPYC_JAR_PANIC_AT", at)], &[], &counter());
@@ -602,14 +602,12 @@ fn a_panic_before_the_holder_answers_ends_it() {
             pids.display()
         ),
     );
-    let held = holding(&pause, "holder-sent");
     let answer = std::thread::scope(|s| {
         let let_go = s.spawn(|| {
             let started = pause.reached("holder-started");
             eventually("the holder's pid", || {
                 std::fs::read_to_string(&pids).is_ok_and(|p| p.ends_with('\n'))
             });
-            drop(held);
             drop(started);
         });
         let (answer, _) = upgrade_answer(&mut owner, &mut seen, &deaf, UPGRADE_AT_MOST);
