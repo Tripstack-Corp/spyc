@@ -557,6 +557,7 @@ pub(super) fn start_in(
     // Its standard error, where a jar that refuses to run says why: a file
     // with no name, never a pipe, since a jar that runs outlives this start.
     let errors = crate::state::private::nameless_file().context("make the jar's error file")?;
+    let found = socket.symlink_metadata().is_ok();
     // Only its start and that file, of spyc's descriptors (#1614).
     let command = tied(
         spyc_jar::spawn::Spawn::new(&binary)
@@ -574,6 +575,7 @@ pub(super) fn start_in(
         pid: jar.id(),
         start: crate::proc_group::read_of(jar.id()),
         errors,
+        found,
     };
     let waited = await_own(place, &socket, name, &mut jar, &own, &mut notes);
     if waited.is_err() {
@@ -643,11 +645,13 @@ pub(super) fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
 }
 
 /// The jar a start spawned: its pid and its start, which tell it from a
-/// process that took the pid after it, and its standard error.
+/// process that took the pid after it, its standard error, and whether a
+/// file was at the name when it started.
 struct Own {
     pid: u32,
     start: crate::proc_group::Read,
     errors: std::fs::File,
+    found: bool,
 }
 
 /// The most of a jar's standard error a start reads, from its end.
@@ -756,9 +760,14 @@ fn await_own(
         }
         match spyc_jar::lock::holder(socket) {
             Holder::Held(pid) if own.is(pid) => {
-                // A jar takes its lock before it binds: its socket there is
-                // its own.
+                // A jar takes its lock before it binds. A socket at the name
+                // is its own unless one was there before it started, which
+                // it refuses to run over or removes: then only once it
+                // answers a connection tried at once, since another's whose
+                // backlog is full takes a blocking connect for ever.
                 if socket.symlink_metadata().is_ok()
+                    && (!own.found
+                        || matches!(super::place::reach(socket), super::place::Reach::Answers))
                     && let Some(welcomed) =
                         welcome(place, (socket, name), jar, own, (notes, &mut slow))
                 {
