@@ -538,7 +538,7 @@ fn agent_registry_lines(app: &App) -> Vec<String> {
         out.push(format!(
             "[{}] {}{named} — {}  (claimed {age}s ago)",
             c.id,
-            c.owner_label,
+            crate::pane::tabs::shown_label(&c.owner_label),
             c.intent.as_str(),
         ));
         out.push(format!("    paths: {}", c.paths.join(", ")));
