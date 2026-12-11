@@ -425,6 +425,161 @@ fn a_spycs_pause_variables_reach_nothing_it_starts() {
     }
 }
 
+/// The owner's run of the take-back's window (#1793): a try that fails lets
+/// its jar go, and its mark with it, so between two tries (`LET_GO_POLL`)
+/// the jar has no owner and no mark. The first try of a spyc that takes back
+/// a jar it was offered goes unanswered, the jar held from taking any
+/// connection (its `accepting` pause point), and the spyc is held between
+/// that try and the next (`take-back-between-tries`). Another spyc looks
+/// meanwhile, and takes the jar back if it is offered it. Then the held
+/// spyc goes on. The window is acceptable only if exactly one spyc owns the
+/// jar, its program was never started again, and the other spyc's screen
+/// says what happened.
+#[test]
+fn a_take_back_held_between_its_tries_while_another_spyc_looks() {
+    use std::io::Write as _;
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    // The jar takes the jar's pause variables from the spyc that starts it.
+    // Its FIFO is made only once the test wants the jar held.
+    let jar_pauses = dirs.root.path().join("jar-pauses");
+    std::fs::create_dir(&jar_pauses).unwrap();
+    let first = Spyc::start_env(
+        &dirs,
+        &[],
+        &[
+            ("SPYC_JAR_PAUSE", "accepting".as_ref()),
+            ("SPYC_JAR_PAUSE_DIR", jar_pauses.as_os_str()),
+        ],
+    );
+    left.0.push(first.pid());
+    first.eventually("the tab's program starts", || {
+        !noted(&dirs.pidfile).is_empty()
+    });
+    let program = noted(&dirs.pidfile)[0];
+    left.0.push(program);
+    let socket = sockets_under(&dirs.runtime.join("spyc").join("jars"))
+        .pop()
+        .expect("the tab's jar");
+    if let Some(jar) = described(&socket, "pid").and_then(|p| p.parse().ok()) {
+        left.0.push(jar);
+    }
+    first.eventually("the jar knows its tab", || {
+        described(&socket, "is").as_deref() == Some("pane")
+    });
+    first.eventually("its start no longer marked", || !marked(&dirs));
+    first.crash();
+    eventually("no spyc its jar's owner", || {
+        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+    });
+
+    // A spyc is offered the jar and takes it back. The jar takes no
+    // connection from now until the test lets it, so the first try goes
+    // unanswered, and the spyc is held before its next.
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    let logs = dirs.state.join("spyc");
+    let pauses = pause_dir(&dirs, &["take-back-between-tries"]);
+    let taking = Spyc::start_env(
+        &dirs,
+        &[],
+        &[
+            ("SPYC_DEBUG", "1".as_ref()),
+            ("SPYC_PAUSE", "take-back-between-tries".as_ref()),
+            ("SPYC_PAUSE_DIR", pauses.as_os_str()),
+        ],
+    );
+    left.0.push(taking.pid());
+    taking.eventually("the offer", || taking.shows("no spyc owns"));
+    let accepting = jar_pauses.join("accepting");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&accepting)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo accepting");
+    taking.answer(&logs, b"r", "jars:takingback", || false);
+    let between = held_at(&taking, &pauses, "take-back-between-tries");
+    // The jar takes connections again, each as it comes.
+    {
+        let mut fifo = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&accepting)
+            .unwrap();
+        std::fs::remove_file(&accepting).unwrap();
+        fifo.write_all(b"!").unwrap();
+    }
+    eventually("the jar answers, no spyc its owner", || {
+        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+    });
+    assert!(
+        !marked(&dirs),
+        "premise: the jar is unmarked between the tries"
+    );
+
+    // Another spyc looks, the take-back held between its tries.
+    let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
+    left.0.push(other.pid());
+    let held_by = format!("spyc {}", taking.pid());
+    other.eventually("the other spyc's look", || {
+        other.shows("no spyc owns") || other.shows(&held_by) || debug_says(&dirs, NONE_FOUND)
+    });
+    let offered = other.shows("no spyc owns");
+    let owner = || described(&socket, "owner_pid");
+    let (a, b) = (taking.pid().to_string(), other.pid().to_string());
+    if offered {
+        other.answer(&logs, b"r", "jars:takingback", || {
+            owner().as_deref() == Some(b.as_str())
+        });
+        other.eventually("the other spyc's take-back", || {
+            owner().as_deref() == Some(b.as_str()) || says(&other, &a)
+        });
+    }
+    drop(between);
+    taking.eventually("the held take-back's end", || {
+        owner().as_deref() == Some(a.as_str()) || says(&taking, &b)
+    });
+    let owner = owner();
+    eprintln!(
+        "the window's run: the jar offered to the other spyc: {offered}; its owner_pid {owner:?} \
+         (the held spyc {a}, the other {b})"
+    );
+    let screens = format!(
+        "offered to the other spyc: {offered}\nthe held spyc's screen: {}\nthe other spyc's \
+         screen: {}",
+        squeezed(&String::from_utf8_lossy(&taking.seen.lock().unwrap())),
+        squeezed(&String::from_utf8_lossy(&other.seen.lock().unwrap())),
+    );
+    assert!(
+        owner.as_deref() == Some(a.as_str()) || owner.as_deref() == Some(b.as_str()),
+        "neither spyc owns the jar (owner_pid {owner:?})\n{screens}"
+    );
+    assert!(alive(program), "the program was ended\n{screens}");
+    assert_eq!(
+        noted(&dirs.pidfile),
+        [program],
+        "the program was started again\n{screens}"
+    );
+    let told = if owner.as_deref() == Some(b.as_str()) {
+        says(&taking, &b)
+    } else if offered {
+        says(&other, &a)
+    } else {
+        other.shows(&held_by)
+    };
+    assert!(
+        told,
+        "the spyc that doesn't own the jar (owner_pid {owner:?}) never said so\n{screens}"
+    );
+    other.crash();
+    taking.crash();
+}
+
+/// Whether `spyc`'s screen says another spyc, by `pid`, has its tab's jar
+/// (`take::owned_elsewhere`).
+fn says(spyc: &Spyc, pid: &str) -> bool {
+    squeezed(&String::from_utf8_lossy(&spyc.seen.lock().unwrap()))
+        .contains(&format!("anotherspyc(pid{pid})"))
+}
+
 /// What a spyc's debug log says when its look found no jar no spyc owns.
 const NONE_FOUND: &str = "orphans: none found";
 

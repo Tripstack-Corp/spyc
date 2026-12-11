@@ -308,6 +308,8 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
     loop {
         if let Some(at) = asked {
             std::thread::sleep(LET_GO_POLL.saturating_sub(at.elapsed()));
+            // A test holds a take-back here, between two tries, its jar unmarked.
+            crate::pause::at("take-back-between-tries");
         }
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),
