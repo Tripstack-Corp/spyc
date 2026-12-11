@@ -425,6 +425,82 @@ fn a_spycs_pause_variables_reach_nothing_it_starts() {
     }
 }
 
+/// The same condition for a `!` capture, and so for a task, which is a
+/// capture sent to the background (`spawn_capture` starts both), and for the
+/// jar that runs it (#1793). A spyc started with `SPYC_PAUSE` and
+/// `SPYC_PAUSE_DIR` runs a capture that writes its environment, in a jar
+/// and without one: the program's environment has neither, and on Linux
+/// neither has the jar's own, read from `/proc`. Elsewhere the program's
+/// stands for its jar's, which it inherits whole.
+#[test]
+fn a_spycs_pause_variables_reach_no_capture_and_no_jar() {
+    for jars in [true, false] {
+        let dirs = dirs();
+        std::fs::write(
+            dirs.home.join(".spycrc.toml"),
+            format!("[pane]\njars = {jars}\n"),
+        )
+        .unwrap();
+        let seen = dirs.root.path().join("env");
+        let capture = format!("!env > {0}.new; mv {0}.new {0}; exec cat", seen.display());
+        let pauses = pause_dir(&dirs, &[]);
+        let env = [
+            (
+                "SPYC_PAUSE",
+                "jar-spawned,orphans-between-reads,take-back-between-tries".as_ref(),
+            ),
+            ("SPYC_PAUSE_DIR", pauses.as_os_str()),
+        ];
+        let mut left = Leftovers(Vec::new());
+        let spyc = Spyc::start_env(&dirs, &["-c", &capture], &env);
+        left.0.push(spyc.pid());
+        spyc.eventually("the capture's program writes its environment", || {
+            seen.exists()
+        });
+        #[cfg(target_os = "linux")]
+        if jars {
+            let mut socket = None;
+            spyc.eventually("the session records the capture's jar", || {
+                socket = saved_task_socket(&dirs.state);
+                socket.is_some()
+            });
+            let jar: i32 = socket
+                .as_deref()
+                .and_then(|s| described(s, "pid"))
+                .and_then(|p| p.parse().ok())
+                .expect("the capture's jar says its pid");
+            left.0.push(jar);
+            let environ = std::fs::read(format!("/proc/{jar}/environ")).unwrap();
+            let vars: Vec<String> = environ
+                .split(|b| *b == 0)
+                .map(|v| String::from_utf8_lossy(v).into_owned())
+                .collect();
+            assert!(
+                vars.iter().any(|v| v.starts_with("HOME=")),
+                "premise: the jar's environment is read: {vars:?}"
+            );
+            for var in ["SPYC_PAUSE=", "SPYC_PAUSE_DIR="] {
+                assert!(
+                    !vars.iter().any(|v| v.starts_with(var)),
+                    "spyc passed {var}… on to its capture's jar: {vars:?}"
+                );
+            }
+        }
+        let got = std::fs::read_to_string(&seen).unwrap();
+        assert!(
+            got.lines().any(|l| l.starts_with("HOME=")),
+            "premise: the program's environment is read: {got}"
+        );
+        for var in ["SPYC_PAUSE=", "SPYC_PAUSE_DIR="] {
+            assert!(
+                !got.lines().any(|l| l.starts_with(var)),
+                "with jars = {jars}, spyc passed {var}… on to its capture's program: {got}"
+            );
+        }
+        spyc.crash();
+    }
+}
+
 /// The owner's run of the take-back's window (#1793): a try that fails lets
 /// its jar go, and its mark with it, so between two tries (`LET_GO_POLL`)
 /// the jar has no owner and no mark. The first try of a spyc that takes back
