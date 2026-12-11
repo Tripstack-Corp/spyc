@@ -647,6 +647,11 @@ mod tests {
         };
         for i in 0..20_000u32 {
             let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+            // Set while `ours` is open: macOS refuses a socket option once
+            // the peer has closed (EINVAL, #1940).
+            theirs
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut w = ours.try_clone().unwrap();
             let (writer, answer) = ReleaseAnswer::new(Some(ours));
             let (s1, s2) = (next() % 3000, next() % 3000);
@@ -674,9 +679,6 @@ mod tests {
             t.join().unwrap();
             drop(answer);
             let mut got = Vec::new();
-            theirs
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
             let _ = (&theirs).read_to_end(&mut got);
             assert_eq!(
                 word.is_ok(),
