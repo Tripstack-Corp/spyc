@@ -129,7 +129,7 @@ pub use snapshots::{SnapshotSink, Snapshotter};
 pub use take::{
     NoToken, OtherSpyc, OwnedElsewhere, held_says, owned_elsewhere_now, took_over_from,
 };
-pub use tokens::take_notes as take_token_notes;
+pub use tokens::{known as token_known, take_notes as take_token_notes};
 pub use upgrade_answer::UpgradeAnswer;
 pub use welcome::Unwelcomed;
 use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
@@ -460,16 +460,6 @@ pub fn detached(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
     link::detached(socket, why, size)
 }
 
-/// Whether this spyc has the token of the jar at `socket`, kept in `place`
-/// (this user's when `None`): without it, it can neither take the jar back
-/// nor end its program.
-pub fn token_known(place: Option<&Place>, socket: &Path) -> bool {
-    match place {
-        Some(place) => tokens::load(place, socket).is_some(),
-        None => place::tokens_dir().is_ok_and(|dir| tokens::load_in(&dir, socket).is_some()),
-    }
-}
-
 /// The screen of a tab whose jar this spyc has no token for; `told` once a
 /// kill went to its program, its end unseen.
 pub fn no_token_screen(socket: &Path, told: bool) -> String {
@@ -761,6 +751,8 @@ pub fn spawn(
             return Err(e.context(why));
         }
     };
+    // A test holds the start here, its jar running and unowned.
+    crate::pause::at("jar-spawned");
     let (client, welcome) = match answer(&mut jar, &socket, &token, place.hold, spec.watch.as_ref())
     {
         Ok(answered) => answered,

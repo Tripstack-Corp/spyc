@@ -46,6 +46,7 @@ mod pane;
 mod paths;
 #[cfg(test)]
 mod patience;
+mod pause;
 mod proc_cwd;
 mod proc_group;
 mod project_id;

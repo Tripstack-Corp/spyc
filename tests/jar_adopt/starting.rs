@@ -3,7 +3,7 @@
 //! stopped (#1793).
 
 use super::*;
-use crate::programs::{copy_program, write_program};
+use crate::programs::{Fork, copy_program, write_program};
 
 /// #1781: a spyc's one look for jars no spyc owns leaves alone a jar that
 /// another running spyc has started and not yet taken: it is that spyc's
@@ -309,6 +309,154 @@ fn a_stopped_spyc_that_dies_leaves_its_jar_to_the_next_spycs_offer() {
         [agent],
         "the program was started again"
     );
+}
+
+/// SPYC-TRAP `jar-start-marked-first`: a spyc held just after its tab's jar
+/// starts, the jar running and not yet taken (the `jar-spawned` pause
+/// point), has marked the start already. Another spyc's look then leaves the
+/// jar to it; a mark written after the jar starts would leave it offered.
+#[test]
+fn a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar() {
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let pauses = pause_dir(&dirs, &["jar-spawned"]);
+    let (starting, socket, held) = held_past_its_jars_spawn(&dirs, &pauses, &mut left);
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
+    left.0.push(other.pid());
+    other.eventually("the look, done", || {
+        other.shows("no spyc owns") || debug_says(&dirs, NONE_FOUND)
+    });
+    assert!(
+        !other.shows("no spyc owns"),
+        "a spyc offered, as a jar no spyc owns, the jar a held start runs"
+    );
+    other.crash();
+    drop(held);
+    starting.eventually("the held start's tab runs", || {
+        described(&socket, "owner_pid") == Some(starting.pid().to_string())
+    });
+    starting.crash();
+}
+
+/// SPYC-TRAP `jar-look-reads-sessions-last`: a look held between its two
+/// reads (the `orphans-between-reads` pause point) while the spyc starting a
+/// jar takes it, saves it and stops past its lease. Having asked the jars
+/// first, the look found the jar marked and leaves it; one that read the
+/// sessions first would find it unmarked, listed nowhere, and offer it.
+#[test]
+fn a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let pauses = pause_dir(&dirs, &["jar-spawned", "orphans-between-reads"]);
+    let (starting, socket, held) = held_past_its_jars_spawn(&dirs, &pauses, &mut left);
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    let env = [
+        ("SPYC_DEBUG", "1".as_ref()),
+        ("SPYC_PAUSE", "orphans-between-reads".as_ref()),
+        ("SPYC_PAUSE_DIR", pauses.as_os_str()),
+    ];
+    let other = Spyc::start_env(&dirs, &[], &env);
+    left.0.push(other.pid());
+    let look = held_at(&other, &pauses, "orphans-between-reads");
+
+    // Meanwhile the start goes on: the spyc takes its jar, a save lists it
+    // and takes the mark, and the spyc stops past its lease.
+    drop(held);
+    starting.eventually("a save lists the jar and takes its mark", || {
+        described(&socket, "owner_pid") == Some(starting.pid().to_string()) && !marked(&dirs)
+    });
+    kill_process(Pid::from_raw(starting.pid()).unwrap(), Signal::STOP).unwrap();
+    eventually("its jar's lease lapsed, no spyc its owner", || {
+        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+    });
+    drop(look);
+    other.eventually("the look, done", || {
+        other.shows("no spyc owns") || other.shows("not answering") || debug_says(&dirs, NONE_FOUND)
+    });
+    assert!(
+        !other.shows("no spyc owns"),
+        "a look held between its reads offered a running spyc's jar as one no spyc owns"
+    );
+    other.crash();
+    kill_process(Pid::from_raw(starting.pid()).unwrap(), Signal::CONT).unwrap();
+    starting.crash();
+}
+
+/// What a spyc's debug log says when its look found no jar no spyc owns.
+const NONE_FOUND: &str = "orphans: none found";
+
+/// A spyc on `dirs` held at the `jar-spawned` pause point (FIFOs in
+/// `pauses`) as its tab's jar starts, once that jar listens with no owner:
+/// the spyc, the jar's socket, and the hold, whose drop lets the spyc go on.
+fn held_past_its_jars_spawn(
+    dirs: &Dirs,
+    pauses: &Path,
+    left: &mut Leftovers,
+) -> (Spyc, PathBuf, std::fs::File) {
+    let env = [
+        ("SPYC_PAUSE", "jar-spawned".as_ref()),
+        ("SPYC_PAUSE_DIR", pauses.as_os_str()),
+    ];
+    let starting = Spyc::start_env(dirs, &[], &env);
+    left.0.push(starting.pid());
+    let held = held_at(&starting, pauses, "jar-spawned");
+    let jars = dirs.runtime.join("spyc").join("jars");
+    let mut socket = None;
+    starting.eventually("its tab's jar listens, no spyc its owner", || {
+        socket = sockets_under(&jars).pop();
+        socket
+            .as_deref()
+            .and_then(|s| described(s, "owner"))
+            .is_some_and(|o| o.starts_with("none"))
+    });
+    let socket = socket.unwrap();
+    if let Some(jar) = described(&socket, "pid").and_then(|p| p.parse().ok()) {
+        left.0.push(jar);
+    }
+    (starting, socket, held)
+}
+
+/// A directory under `dirs` with a FIFO for each pause point in `names`.
+fn pause_dir(dirs: &Dirs, names: &[&str]) -> PathBuf {
+    let dir = dirs.root.path().join("pauses");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in names {
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.join(name))
+            .fork_status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {name}");
+    }
+    dir
+}
+
+/// Wait until `spyc` stops at the pause point `name`: the test's open of its
+/// FIFO to write returns once spyc has opened it to read. Dropping the file
+/// lets spyc go on.
+fn held_at(spyc: &Spyc, pauses: &Path, name: &str) -> std::fs::File {
+    let fifo = pauses.join(name);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+    });
+    let mut held = None;
+    spyc.eventually(&format!("spyc held at {name}"), || {
+        held = rx.try_recv().ok();
+        held.is_some()
+    });
+    held.unwrap().unwrap()
+}
+
+/// Whether a spyc's debug log under `dirs` says `needle`.
+fn debug_says(dirs: &Dirs, needle: &str) -> bool {
+    std::fs::read_dir(dirs.state.join("spyc"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
+        .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|l| l.contains(needle)))
 }
 
 /// Whether any jar's start or take-back is marked under `dirs`.

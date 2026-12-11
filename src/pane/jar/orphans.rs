@@ -61,7 +61,10 @@ pub fn find(place: Option<Place>) -> Vec<Orphan> {
         .into_iter()
         .filter_map(|socket| orphan(&place, socket))
         .collect();
+    // A test holds the look here, between its two reads.
+    crate::pause::at("orphans-between-reads");
     if found.is_empty() {
+        crate::spyc_debug!("orphans: none found");
         return found;
     }
     // SPYC-TRAP(jar-look-reads-sessions-last): read once every jar has said

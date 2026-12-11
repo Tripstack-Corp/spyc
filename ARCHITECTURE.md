@@ -1079,7 +1079,10 @@ mark and the session cover a jar from before it runs for as long as its spyc
 runs, as long as that spyc's saves succeed: a save held back (a session
 handed on) or one that fails leaves the mark, which hides the jar rather
 than naming it. Written after the jar starts, or removed before a save lists
-the jar, the mark would leave a window open again, and nothing would say so.
+the jar, the mark would leave a window open again:
+`a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar` holds a
+start in that window (the `jar-spawned` pause point, `src/pause.rs`) while
+another spyc looks.
 A mark a crashed spyc leaves goes with the jar's token (`tokens::forget`: a
 discard, an ending, the sweep of its stale socket), or when a spyc takes the
 jar back, whose mark takes its place.
@@ -1091,7 +1094,10 @@ only after a save lists the jar, and a jar that says it has no owner belongs
 to a spyc stopped past its lease, which saves nothing more: so a jar found
 ownerless and then unmarked is in its running spyc's session by the time the
 sessions are read. Read in another order, a save made between two reads
-would leave the jar neither marked nor listed, offered as no spyc's.
+would leave the jar neither marked nor listed, offered as no spyc's:
+`a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar`
+holds a look between its reads (`orphans-between-reads`) while the spyc
+starting a jar saves it and stops.
 
 ## A jar's threads never wait on a peer under a lock
 

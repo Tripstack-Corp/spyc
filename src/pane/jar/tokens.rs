@@ -179,6 +179,16 @@ pub fn take_notes() -> Vec<String> {
     )
 }
 
+/// Whether this spyc has the token of the jar at `socket`, kept in `place`
+/// (this user's when `None`): without it, it can neither take the jar back
+/// nor end its program.
+pub fn known(place: Option<&Place>, socket: &Path) -> bool {
+    match place {
+        Some(place) => load(place, socket).is_some(),
+        None => super::place::tokens_dir().is_ok_and(|dir| load_in(&dir, socket).is_some()),
+    }
+}
+
 /// The token saved for the jar at `socket`.
 pub(super) fn load(place: &Place, socket: &Path) -> Option<Vec<u8>> {
     load_in(&place.tokens, socket)
