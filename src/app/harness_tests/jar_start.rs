@@ -721,7 +721,9 @@ pub(super) fn jar_says(socket: &Path, key: &str) -> Option<String> {
 
 /// #1781, #1793: a tab's start stays marked until a save lists its jar, so
 /// no look takes the jar for one no spyc owns while this spyc runs, though it
-/// stops before it saves; the save that lists the jar takes the mark.
+/// stops before it saves; the save that lists the jar takes the mark. Each
+/// save is the loop's own, so a take-back the loop doesn't save leaves its
+/// mark.
 #[test]
 fn a_tabs_start_mark_stays_until_a_save_lists_its_jar() {
     let dir = short_dir();
@@ -747,7 +749,7 @@ fn a_tabs_start_mark_stays_until_a_save_lists_its_jar() {
         // Another start's mark, of a jar no session here lists.
         let other = dir.path().join("tokens").join(".0123456789abcdef.starting");
         std::fs::write(&other, b"{}").unwrap();
-        assert!(app.autosave_session(), "premise: the session saved");
+        saved_by_the_loop(&mut app);
         assert!(
             other.exists(),
             "a save took a mark of a jar it doesn't list"
@@ -770,7 +772,7 @@ fn a_tabs_start_mark_stays_until_a_save_lists_its_jar() {
             2,
             "a take-back left the jar unmarked before a save listed it: {retaken:?}"
         );
-        assert!(app.autosave_session(), "premise: the session saved");
+        saved_by_the_loop(&mut app);
         let resaved = names();
         assert_eq!(
             resaved.iter().filter(|n| n.ends_with(".starting")).count(),
@@ -778,6 +780,15 @@ fn a_tabs_start_mark_stays_until_a_save_lists_its_jar() {
             "the save that lists the jar taken back left its mark: {resaved:?}"
         );
     });
+}
+
+/// The loop's own autosave: the change seen, then its debounce run out, on
+/// instants from the start of the app rather than the clock.
+fn saved_by_the_loop(app: &mut App) {
+    let mut ctx = RunCtx::for_test();
+    let at = app.view.started_at;
+    app.settle_autosave(at, &mut ctx);
+    app.settle_autosave(at + Duration::from_secs(3), &mut ctx);
 }
 
 /// R18: a tab's jar knows what it is, whose tab, in which project, so a
