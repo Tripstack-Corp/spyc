@@ -359,6 +359,50 @@ fn function_start(code: &[char], at: usize) -> usize {
         .unwrap_or(0)
 }
 
+/// A text call that shows a name spyc didn't write uncleaned: the call, its
+/// arguments as written, and the reads and names it shows.
+struct RawShow {
+    sink: &'static str,
+    shown: String,
+    raw: Vec<&'static str>,
+    names: Vec<String>,
+}
+
+/// How many text calls `code` makes (`text` the same with its literals),
+/// and each that shows a name spyc didn't write outside a cleaner's call.
+fn raw_shows(code: &[char], text: &[char]) -> (usize, Vec<RawShow>) {
+    let mut checked = 0;
+    let mut found = Vec::new();
+    for sink in SINKS {
+        for at in find_all(code, sink) {
+            if !sink.starts_with(['.', 'P', 'j']) && at > 0 && ident(code[at - 1]) {
+                continue;
+            }
+            let open = at + sink.chars().count() - 1;
+            let Some(close) = closing(code, open) else {
+                continue;
+            };
+            checked += 1;
+            let args_code = &code[open..=close];
+            let args_text = &text[open..=close];
+            let start = function_start(code, at);
+            let names = tainted(&code[start..at]);
+            let raw = raw_reads(args_code);
+            let names = used(args_code, args_text, &names);
+            if raw.is_empty() && names.is_empty() {
+                continue;
+            }
+            found.push(RawShow {
+                sink,
+                shown: args_text.iter().collect(),
+                raw,
+                names,
+            });
+        }
+    }
+    (checked, found)
+}
+
 #[test]
 fn no_text_spyc_builds_shows_a_name_it_didnt_write_uncleaned() {
     let files = sources();
@@ -366,40 +410,25 @@ fn no_text_spyc_builds_shows_a_name_it_didnt_write_uncleaned() {
     let mut offenders = Vec::new();
     let mut excused = vec![false; SHOWN_RAW.len()];
     for file in &files {
-        for sink in SINKS {
-            for at in find_all(&file.code, sink) {
-                if !sink.starts_with(['.', 'P', 'j']) && at > 0 && ident(file.code[at - 1]) {
-                    continue;
-                }
-                let open = at + sink.chars().count() - 1;
-                let Some(close) = closing(&file.code, open) else {
-                    continue;
-                };
-                checked += 1;
-                let args_code = &file.code[open..=close];
-                let args_text = &file.text[open..=close];
-                let start = function_start(&file.code, at);
-                let names = tainted(&file.code[start..at]);
-                let raw = raw_reads(args_code);
-                let names_used = used(args_code, args_text, &names);
-                if raw.is_empty() && names_used.is_empty() {
-                    continue;
-                }
-                let shown: String = args_text.iter().collect();
-                if let Some(i) = SHOWN_RAW
-                    .iter()
-                    .position(|(path, piece, _)| *path == file.path && shown.contains(piece))
-                {
-                    excused[i] = true;
-                    continue;
-                }
-                let shown: String = shown.split_whitespace().collect::<Vec<_>>().join(" ");
-                offenders.push(format!(
-                    "{}: {sink}{} shows {raw:?} {names_used:?} uncleaned",
-                    file.path,
-                    shown.chars().take(90).collect::<String>()
-                ));
+        let (calls, found) = raw_shows(&file.code, &file.text);
+        checked += calls;
+        for show in found {
+            if let Some(i) = SHOWN_RAW
+                .iter()
+                .position(|(path, piece, _)| *path == file.path && show.shown.contains(piece))
+            {
+                excused[i] = true;
+                continue;
             }
+            let shown: String = show.shown.split_whitespace().collect::<Vec<_>>().join(" ");
+            offenders.push(format!(
+                "{}: {}{} shows {:?} {:?} uncleaned",
+                file.path,
+                show.sink,
+                shown.chars().take(90).collect::<String>(),
+                show.raw,
+                show.names
+            ));
         }
     }
     assert!(
@@ -519,6 +548,38 @@ fn path_cut_offenders(code: &[char]) -> (usize, Vec<String>) {
         }
     }
     (end_cuts, offenders)
+}
+
+/// Rule 2 reads each shape a name takes on its way to a text call.
+#[test]
+fn rule_two_reads_every_shape_of_a_name() {
+    let offenders = |snippet: &str| {
+        let code: Vec<char> = crate::guard_support::code_only(snippet).chars().collect();
+        let text: Vec<char> = snippet.chars().collect();
+        raw_shows(&code, &text).1.len()
+    };
+    for snippet in [
+        "fn f(info: &Info) -> String { let (shown, _n) = (info.label.clone(), 0); format!(\"tab '{shown}'\") }",
+        "fn f(t: &Tabs) -> String { let (label, id) = { let info = t.get(); (info.label.clone(), info.id.clone()) }; format!(\"can't detach tab {label}: {id}\") }",
+        "fn f(label: &str) -> String { format!(\"set for pane ({label})\") }",
+        "fn f(exited: Vec<(String, String)>) { for (_, label) in exited { let _ = format!(\"tab ended: {label}\"); } }",
+        "fn f(tabs: &[Tab]) { for (id, name) in tabs.iter().map(|t| (t.id, t.info.label.clone())) { let _ = format!(\"{id} {name}\"); } }",
+        "fn f(c: &Claim) -> String { format!(\"[{}] {}\", c.id, c.owner_label) }",
+        "fn f(v: &V) -> String { let (name, n) = if v.ok { (v.info.label.clone(), 1) } else { (String::new(), 0) }; format!(\"{name} {n}\") }",
+    ] {
+        assert!(offenders(snippet) > 0, "missed: {snippet}");
+    }
+    for snippet in [
+        "fn f(info: &Info) -> String { let (shown, _n) = (info.shown_label(), 0); format!(\"tab '{shown}'\") }",
+        "fn f(info: &Info) -> String { let (shown, kept) = (info.shown_label(), info.label.clone()); format!(\"tab '{shown}'\") }",
+        "fn f(label: &str) -> String { format!(\"({})\", crate::pane::tabs::shown_label(label)) }",
+        "fn f(exited: Vec<(String, String, String)>) { for (id, label, mark) in exited { let _ = format!(\"{id}: {} [{mark}]\", shown_label(&label)); } }",
+        "fn f(landed: Vec<Moved>) { for Moved { shown, name } in landed { let _ = format!(\"{shown} runs on as {name}\"); } }",
+        "fn f(c: &Claim) -> String { format!(\"{}\", crate::pane::tabs::shown_label(&c.owner_label)) }",
+        "fn f(v: &V) -> String { let (path, n) = if v.ok { (v.path.clone(), 1) } else { let title = v.title.clone(); (v.tmp.clone(), title.len()) }; format!(\"{path} {n}\") }",
+    ] {
+        assert_eq!(offenders(snippet), 0, "read as raw: {snippet}");
+    }
 }
 
 /// Rule 3 reads each shape a path takes on its way to a cleaner.
