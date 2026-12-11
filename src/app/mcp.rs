@@ -819,23 +819,24 @@ impl App {
             entry.info.activity = live.status;
         }
         let pane_id = entry.info.id.clone();
-        let label = entry.info.label.clone();
+        let shown = entry.info.shown_label();
         self.state.agent_hud_status_reported(&pane_id);
-        report_answer(&status, idx + 1, &label, decision.err())
+        report_answer(&status, idx + 1, &shown, decision.err())
     }
 }
 
 /// What a status report answers: set, or recorded with why it wasn't applied.
+/// `shown` is the tab's label as shown.
 fn report_answer(
     status: &str,
     pane: usize,
-    label: &str,
+    shown: &str,
     ignored: Option<&str>,
 ) -> crate::mcp_cmd::McpResponse {
     let message = match ignored {
-        None => format!("status '{status}' set for pane {pane} ({label})"),
+        None => format!("status '{status}' set for pane {pane} ({shown})"),
         Some(reason) => {
-            format!("status '{status}' recorded for pane {pane} ({label}); not applied: {reason}")
+            format!("status '{status}' recorded for pane {pane} ({shown}); not applied: {reason}")
         }
     };
     crate::mcp_cmd::McpResponse::Ok { message }
