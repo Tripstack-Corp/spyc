@@ -319,7 +319,7 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
         }
         match try_once(&spec.place, socket, size, spec.replay_from, &mut known) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
-            Try::NoToken => return Ok(Some(link::detached(socket, &no_token(socket), size))),
+            Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
             Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),
             Try::Refused(why) => return Ok(Some(refused_tab(socket, &why, size))),
             // One try, then no more on spyc's own: `^a R` is the person asking.
@@ -440,14 +440,41 @@ fn owned_elsewhere(pid: Option<u32>) -> String {
     )
 }
 
-/// A detached tab's screen when this spyc has no token for its jar.
-pub(super) fn no_token(socket: &Path) -> String {
+/// A detached tab whose jar this spyc has no token for, as the start `spec`
+/// asks for it: its screen says whether a kill went to its program.
+fn no_token(socket: &Path, spec: &Spec, size: (u16, u16)) -> Jarred {
+    let told = spec.watch.as_ref().is_some_and(Watch::told);
+    link::detached(socket, &no_token_told(socket, told), size)
+}
+
+/// [`no_token`]'s screen; `told` once a kill went to the program, its end
+/// unseen.
+pub(super) fn no_token_told(socket: &Path, told: bool) -> String {
     format!(
-        "This tab's program still runs in its jar at {}, but this spyc has no token for that \
-         jar, so it can't take it back or end it. Nothing was started here, and ^a R won't \
-         start it beside it.\n`spyc --jars` lists the jar and its pid; ^a x closes this tab.",
-        socket.display()
+        "{}, but this spyc has no token for that jar, so it can't take it back or end it. \
+         Nothing was started here, and ^a R won't start it beside it.\n`spyc --jars` lists the \
+         jar and its pid; ^a x closes this tab.",
+        held_says(socket, told)
     )
+}
+
+/// What a tab says of its program in the jar at `socket`, which still holds
+/// it: once a kill has gone to it (`told`), never that it still runs, but
+/// what is known, that the kill went, its end wasn't seen, and the jar is
+/// held (#1792).
+pub fn held_says(socket: &Path, told: bool) -> String {
+    if told {
+        format!(
+            "This tab's program was told to end in its jar at {}, and its end wasn't seen; the \
+             jar is held",
+            socket.display()
+        )
+    } else {
+        format!(
+            "This tab's program still runs in its jar at {}",
+            socket.display()
+        )
+    }
 }
 
 /// A detached tab's screen when nothing can tell whether its jar runs.

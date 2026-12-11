@@ -835,6 +835,8 @@ pub(super) fn stand_in(
 struct Starting {
     /// The jar whose program the restart has sent a kill.
     told_to_end: std::sync::OnceLock<PathBuf>,
+    /// A restore's save says a kill went to the program, its end unseen.
+    told_before: std::sync::atomic::AtomicBool,
 }
 
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
@@ -865,6 +867,26 @@ impl Watch {
         self.tab
             .upgrade()
             .and_then(|tab| tab.told_to_end.get().cloned())
+    }
+
+    /// The restored tab's save says a kill went to its program, its end
+    /// unseen (#1792).
+    pub fn told_before(&self) {
+        if let Some(tab) = self.tab.upgrade() {
+            tab.told_before
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Whether a kill went to the tab's program, its end unseen, as the
+    /// restart or the restored tab's save says: what the start says of the
+    /// program never says it still runs.
+    pub fn told(&self) -> bool {
+        self.told_to_end_at().is_some()
+            || self
+                .tab
+                .upgrade()
+                .is_some_and(|tab| tab.told_before.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// Add `line` to the stand-in's screen.

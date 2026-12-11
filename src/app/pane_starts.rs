@@ -117,6 +117,18 @@ impl<'a> Record<'a> {
             Self::None | Self::Replacing(..) | Self::Lost(..) => None,
         }
     }
+
+    /// Whether the record says a kill went to the program, its end unseen.
+    const fn told(self) -> bool {
+        use crate::state::sessions::SavedProgramState as State;
+        match self {
+            Self::Restoring(saved) => {
+                matches!(saved.program_state, State::ToldToEnd | State::StartingTold)
+            }
+            Self::Lost(_, facts) => facts.told_to_end,
+            Self::None | Self::Replacing(..) => false,
+        }
+    }
 }
 
 /// What a worker does for a tab's jar.
@@ -402,9 +414,11 @@ impl App {
             // C1: with jars off, a restored tab whose jar runs is left to it,
             // keeping what the tab knew of its program (the table's D9).
             (false, Some(socket), Record::Restoring(_) | Record::None | Record::Lost(..)) => {
-                let why = self.left_in_its_jar(jars, &socket);
+                let why = self.left_in_its_jar(jars, &socket, record.told());
                 let left = jar::detached(&socket, &why, size).or_process(record.process());
-                return Pane::standing_in(left, false, size, wake);
+                let mut pane = Pane::standing_in(left, false, size, wake)?;
+                pane.host.jar_facts.told_to_end = record.told();
+                return Ok(pane);
             }
             (false, Some(socket), Record::Replacing(_, process)) => {
                 let own = self.own_link_to(&socket);
@@ -430,18 +444,20 @@ impl App {
     }
 
     /// What a restored tab whose jar at `socket` runs says when this spyc
-    /// runs tabs without jars: why it wasn't started, and what to do.
-    fn left_in_its_jar(&self, jars: bool, socket: &Path) -> String {
+    /// runs tabs without jars: why it wasn't started, and what to do; `told`
+    /// once a kill went to its program, its end unseen (#1792).
+    fn left_in_its_jar(&self, jars: bool, socket: &Path, told: bool) -> String {
         let cause = if jars {
             "this session runs tabs without jars, as you chose"
         } else {
             "`[pane] jars = false` runs tabs without jars"
         };
+        let ends = if told { " if it hasn't ended," } else { "" };
         format!(
-            "This tab's program still runs in its jar at {}, so it wasn't started again here: \
-             {cause}.\n^a R ends it in its jar and starts it here. To take it back instead, \
-             turn jars on (`[pane] jars = true`) and restore the session again (spyc -r).",
-            socket.display()
+            "{}, so it wasn't started again here: {cause}.\n^a R ends it in its jar{ends} and \
+             starts it here. To take it back instead, turn jars on (`[pane] jars = true`) and \
+             restore the session again (spyc -r).",
+            jar::held_says(socket, told)
         )
     }
 
@@ -582,6 +598,16 @@ impl App {
         let mut stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?
             .started_by(watch.clone());
         stand_in.host.forget = launch.forget.clone();
+        // A restore of a save whose kill went keeps it, as the start says it.
+        if let Taking::Start {
+            restoring: Some(saved),
+            ..
+        } = &taking
+            && Record::Restoring(saved).told()
+        {
+            stand_in.host.jar_facts.told_to_end = true;
+            watch.told_before();
+        }
         // The replaced tab's connection is the start's from here: its pane,
         // replaced next, signals nothing through it (#1792).
         taking.hand_over();
@@ -682,6 +708,7 @@ impl App {
             // nothing named.
             Ok(mut pane) if pane.detached() && pane.host.jar_facts.program.is_none() => {
                 pane.host.forget = entry.pane.host.forget.clone();
+                pane.host.jar_facts.told_to_end = entry.pane.host.jar_facts.told_to_end;
                 pane
             }
             Ok(pane) => pane,

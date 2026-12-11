@@ -145,14 +145,16 @@ pub(super) fn refused_at(
     size: (u16, u16),
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
-    let jarred = not_started(e, socket, None, false, forget.forgot(), size);
+    let told = matches!(
+        earlier,
+        Earlier::Ran { told: true, .. }
+            | Earlier::Unknown { told: true, .. }
+            | Earlier::Starting { told: true }
+    );
+    let jarred = not_started(e, socket, None, false, forget.forgot(), told, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
     pane.host.forget = forget.clone();
-    if let Earlier::Ran { told, .. } | Earlier::Unknown { told, .. } | Earlier::Starting { told } =
-        earlier
-    {
-        pane.host.jar_facts.told_to_end = told;
-    }
+    pane.host.jar_facts.told_to_end = told;
     Ok(pane)
 }
 
@@ -166,7 +168,7 @@ pub(super) fn refused_beside(
     size: (u16, u16),
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
-    let jarred = not_started(e, Some(socket), None, false, false, size);
+    let jarred = not_started(e, Some(socket), None, false, false, facts.told_to_end, size);
     let mut pane = Pane::standing_in(jarred, false, size, wake)?;
     pane.host.jar_facts.told_to_end = facts.told_to_end;
     Ok(pane)
@@ -302,7 +304,7 @@ pub(super) fn failed_start(
         || e.downcast_ref::<UnseenEnd>().is_some_and(|u| u.told);
     let forgot = stand_in.host.forget.forgot();
     let mut pane = Pane::standing_in(
-        not_started(&e, socket, process, retake, forgot, size),
+        not_started(&e, socket, process, retake, forgot, told, size),
         false,
         size,
         wake,
@@ -322,18 +324,21 @@ fn not_started(
     process: Option<jar::JarProcess>,
     retake: bool,
     forgot: bool,
+    told: bool,
     size: (u16, u16),
 ) -> jar::Jarred {
-    not_started_at(e, socket, process, retake, forgot, size).or_process(process)
+    not_started_at(e, socket, process, retake, forgot, told, size).or_process(process)
 }
 
-/// [`not_started`]'s stand-in, naming no process.
+/// [`not_started`]'s stand-in, naming no process; `told` once a kill went
+/// to the tab's program, its end unseen, so it never says that still runs.
 fn not_started_at(
     e: &anyhow::Error,
     socket: Option<&Path>,
     process: Option<jar::JarProcess>,
     retake: bool,
     forgot: bool,
+    told: bool,
     size: (u16, u16),
 ) -> jar::Jarred {
     if e.downcast_ref::<UnseenEnd>().is_some() {
@@ -358,7 +363,7 @@ fn not_started_at(
     }
     if let Some(socket) = jar::held(socket, process) {
         if e.downcast_ref::<jar::NoToken>().is_some() {
-            return jar::detached(socket, &jar::no_token_screen(socket), size);
+            return jar::detached(socket, &jar::no_token_screen(socket, told), size);
         }
         if e.downcast_ref::<jar::OwnedElsewhere>().is_some() {
             return jar::detached(
@@ -367,11 +372,14 @@ fn not_started_at(
                 size,
             );
         }
+        let held = if told {
+            "Its program was told to end in its jar, and its end wasn't seen: ^a R ends it there \
+             if it hasn't ended, and starts it again."
+        } else {
+            "Its program still runs in its jar: ^a R ends it there and starts it again."
+        };
         return jar::ended_at(
-            &format!(
-                "spyc: {e:#}\n\nIts program still runs in its jar: ^a R ends it there and starts \
-                 it again.\n"
-            ),
+            &format!("spyc: {e:#}\n\n{held}\n"),
             jar::Lost::Held,
             Some(socket),
             size,

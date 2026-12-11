@@ -123,7 +123,9 @@ pub use link::{EXIT_UNKNOWN, Lost, Watch};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use take::{NoToken, OtherSpyc, OwnedElsewhere, owned_elsewhere_now, took_over_from};
+pub use take::{
+    NoToken, OtherSpyc, OwnedElsewhere, held_says, owned_elsewhere_now, took_over_from,
+};
 pub use tokens::take_notes as take_token_notes;
 pub use upgrade_answer::UpgradeAnswer;
 pub use welcome::Unwelcomed;
@@ -486,9 +488,10 @@ pub fn token_known(place: Option<&Place>, socket: &Path) -> bool {
     }
 }
 
-/// The screen of a tab whose jar this spyc has no token for.
-pub fn no_token_screen(socket: &Path) -> String {
-    take::no_token(socket)
+/// The screen of a tab whose jar this spyc has no token for; `told` once a
+/// kill went to its program, its end unseen.
+pub fn no_token_screen(socket: &Path, told: bool) -> String {
+    take::no_token_told(socket, told)
 }
 
 /// `text`'s lines as a terminal shows them.
