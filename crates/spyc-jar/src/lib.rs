@@ -23,7 +23,8 @@
 //! - [`attach`]: the attach client, a raw relay to a real terminal.
 //! - [`cli`]: the `spyc-jar` command line.
 //! - `threads`: every thread the crate starts, the OS's refusal an error.
-//! - `pause`: a debug build's pause points, for tests.
+//! - [`pause`]: a debug build's pause points, the jar's and spyc's, for
+//!   tests.
 //! - [`panic_at`]: a debug build's panic at a named point, for the tests.
 //! - `patience`: a test's wait for a state, under a hang guard, for this
 //!   crate's tests and, behind the `test-support` feature, spyc's.
@@ -54,7 +55,7 @@ pub mod lock;
 pub mod panic_at;
 #[cfg(any(test, feature = "test-support"))]
 pub mod patience;
-mod pause;
+pub mod pause;
 pub mod process;
 pub mod proto;
 pub mod pty;

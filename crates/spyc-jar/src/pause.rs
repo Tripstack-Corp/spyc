@@ -16,6 +16,10 @@
 //! the test reads, and reads one from `.go`, which the test writes to let it
 //! go.
 //!
+//! spyc's pause points are the same mechanism ([`at_in`]) asked for by
+//! variables of its own ([`SPYC`]), which a spyc passes on to nothing it
+//! starts ([`passed_on`]); the jar's ([`JAR`]) a spyc passes on to its jars.
+//!
 //! Every point is also a fault point: `SPYC_JAR_PANIC_AT` names one where a
 //! debug build panics, once per process: the first time it is reached, or
 //! the `n`th for `<name>#<n>` (the parked validation is `validating#2`).
@@ -31,10 +35,10 @@ static PREPARED: std::sync::Mutex<Vec<(String, std::fs::File, std::fs::File)>> =
 
 /// Open the `.at` and `.go` FIFOs a test made for the points it asks for.
 #[cfg(debug_assertions)]
-pub fn prepare() {
+pub(crate) fn prepare() {
     use std::sync::PoisonError;
-    let asked = std::env::var("SPYC_JAR_PAUSE").unwrap_or_default();
-    let Some(dir) = std::env::var_os("SPYC_JAR_PAUSE_DIR") else {
+    let asked = std::env::var(JAR.points).unwrap_or_default();
+    let Some(dir) = std::env::var_os(JAR.dir) else {
         return;
     };
     let open = |p: std::path::PathBuf| {
@@ -59,7 +63,7 @@ pub fn prepare() {
 }
 
 #[cfg(not(debug_assertions))]
-pub const fn prepare() {}
+pub(crate) const fn prepare() {}
 
 /// Panic at the point `name`, once per process, when a debug build's
 /// `SPYC_JAR_PANIC_AT` names it (`<name>` or `<name>#<n>`, the `n`th time
@@ -80,13 +84,10 @@ fn panic_if_asked(name: &'static str) {
     );
 }
 
-/// Stop at the pause point `name` when a debug build is asked to.
+/// Stop at the jar's pause point `name` when a debug build is asked to.
 #[cfg(debug_assertions)]
-pub fn at(name: &'static str) {
+pub(crate) fn at(name: &'static str) {
     use std::io::{Read, Write};
-    use std::os::unix::fs::FileTypeExt;
-    use std::sync::{Mutex, PoisonError};
-    static PASSED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
     panic_if_asked(name);
     let prepared = {
         let mut all = PREPARED
@@ -101,11 +102,55 @@ pub fn at(name: &'static str) {
         let _ = go.read_exact(&mut [0u8; 1]);
         return;
     }
-    let asked = std::env::var("SPYC_JAR_PAUSE").unwrap_or_default();
+    at_in(&JAR, name);
+}
+
+/// The variables that ask a process for its pause points: the points'
+/// names (comma-separated), and the directory of their FIFOs.
+#[cfg(debug_assertions)]
+pub struct Vars {
+    pub points: &'static str,
+    pub dir: &'static str,
+}
+
+/// The jar's, which a spyc passes on to the jars it starts.
+#[cfg(debug_assertions)]
+pub const JAR: Vars = Vars {
+    points: "SPYC_JAR_PAUSE",
+    dir: "SPYC_JAR_PAUSE_DIR",
+};
+
+/// spyc's own, which it passes on to nothing it starts.
+#[cfg(debug_assertions)]
+pub const SPYC: Vars = Vars {
+    points: "SPYC_PAUSE",
+    dir: "SPYC_PAUSE_DIR",
+};
+
+/// Whether a process passes the variable `key` on to one it starts: never
+/// one of [`SPYC`]'s. A release build holds no pause variable's name.
+#[cfg(debug_assertions)]
+pub fn passed_on(key: &std::ffi::OsStr) -> bool {
+    key != SPYC.points && key != SPYC.dir
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn passed_on(_: &std::ffi::OsStr) -> bool {
+    true
+}
+
+/// Stop at the pause point `name`, once per process, when `vars` ask for
+/// it and the test has made its FIFO.
+#[cfg(debug_assertions)]
+pub fn at_in(vars: &Vars, name: &'static str) {
+    use std::os::unix::fs::FileTypeExt;
+    use std::sync::{Mutex, PoisonError};
+    static PASSED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    let asked = std::env::var(vars.points).unwrap_or_default();
     if !asked.split(',').any(|n| n.trim() == name) {
         return;
     }
-    let Some(dir) = std::env::var_os("SPYC_JAR_PAUSE_DIR") else {
+    let Some(dir) = std::env::var_os(vars.dir) else {
         return;
     };
     {
@@ -125,7 +170,7 @@ pub fn at(name: &'static str) {
 }
 
 #[cfg(not(debug_assertions))]
-pub const fn at(_: &'static str) {}
+pub(crate) const fn at(_: &'static str) {}
 
 /// Stop at the pause point `name` while the test has its FIFO made: a
 /// point the jar passes before the test wants it (an owner leaving at a
@@ -135,14 +180,14 @@ pub const fn at(_: &'static str) {}
 /// that writes several jars' bytes at once can't leave one waiting on an
 /// open it missed.
 #[cfg(debug_assertions)]
-pub fn at_once_ready(name: &'static str) {
+pub(crate) fn at_once_ready(name: &'static str) {
     use std::io::Read;
     use std::os::unix::fs::FileTypeExt;
-    let asked = std::env::var("SPYC_JAR_PAUSE").unwrap_or_default();
+    let asked = std::env::var(JAR.points).unwrap_or_default();
     if !asked.split(',').any(|n| n.trim() == name) {
         return;
     }
-    let Some(dir) = std::env::var_os("SPYC_JAR_PAUSE_DIR") else {
+    let Some(dir) = std::env::var_os(JAR.dir) else {
         return;
     };
     let Ok(mut fifo) = std::fs::OpenOptions::new()
@@ -158,13 +203,13 @@ pub fn at_once_ready(name: &'static str) {
 }
 
 #[cfg(not(debug_assertions))]
-pub const fn at_once_ready(_: &'static str) {}
+pub(crate) const fn at_once_ready(_: &'static str) {}
 
 /// Whether a timeout set on `sock` is refused here as macOS refuses it, with
 /// `EINVAL`, where Linux takes it: in a debug build whose
 /// `SPYC_JAR_TIMEOUT_FAULT` is `peer-closed`, once `sock`'s peer has closed.
 #[cfg(debug_assertions)]
-pub fn refuses_timeout(sock: &std::os::unix::net::UnixStream) -> bool {
+pub(crate) fn refuses_timeout(sock: &std::os::unix::net::UnixStream) -> bool {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     if std::env::var("SPYC_JAR_TIMEOUT_FAULT").as_deref() != Ok("peer-closed") {
         return false;
@@ -178,6 +223,6 @@ pub fn refuses_timeout(sock: &std::os::unix::net::UnixStream) -> bool {
 }
 
 #[cfg(not(debug_assertions))]
-pub const fn refuses_timeout(_: &std::os::unix::net::UnixStream) -> bool {
+pub(crate) const fn refuses_timeout(_: &std::os::unix::net::UnixStream) -> bool {
     false
 }
