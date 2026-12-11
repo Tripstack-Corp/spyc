@@ -2173,6 +2173,45 @@ fn a_release_whose_write_began_before_its_wait_ended_goes_as_written() {
     no_check_fired(&world, "after the release");
 }
 
+/// #1947: the giving spyc's socket thread panics just after the last byte of
+/// its answer to `spyc/release` (`probe.release-panic-written`). The answer
+/// went, so the release goes as written: the giving spyc doesn't keep the
+/// session the asking spyc took, but lets every jar go and quits, and the
+/// asking spyc takes every jar back with no program started again.
+#[test]
+fn a_release_whose_socket_thread_panics_after_its_answer_goes_as_written() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) =
+        giver_and_asker(&world, Some("probe.release-panic-written"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    eventually(
+        "the giving spyc quits, or keeps",
+        || !alive(giver) || said().contains("wasn't confirmed"),
+        said,
+    );
+    assert!(
+        !said().contains("wasn't confirmed"),
+        "the giving spyc kept a session whose answer it had written: its log {:?}; owners {:?}; {}",
+        said(),
+        (gave.iter())
+            .map(|s| (described(s, "owner"), described(s, "owner_pid")))
+            .collect::<Vec<_>>(),
+        a.tail()
+    );
+    eventually(
+        "the asking spyc says it attached",
+        || squeezed(&a.text()).contains(&format!("attached{name}")),
+        || a.tail(),
+    );
+    let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &all, a.pid());
+    nothing_lost(&world, &before, "after the release");
+    no_check_fired(&world, "after the release");
+}
+
 /// #1423 (the refuter's fourth round): the run-time check. A write in a
 /// handover with no fault point after it, however it is spelled, ends a
 /// debug build's spyc there and says which write and where.

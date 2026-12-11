@@ -157,7 +157,7 @@ fn release(
 /// The loop's answer to `spyc/release`, written on `w`. In a debug build
 /// `SPYC_HANDOVER_FAULT`'s `probe.release-unwritten` writes none of it and
 /// `probe.release-part-written` writes part, each then failing as a write
-/// does.
+/// does, and `probe.release-panic-written` panics just after its last byte.
 fn write_answer(w: &mut impl Write, id: &Value, answer: Value) -> io::Result<()> {
     if crate::handover_fault::probe("release-unwritten") {
         return Err(io::Error::other(
@@ -172,6 +172,10 @@ fn write_answer(w: &mut impl Write, id: &Value, answer: Value) -> io::Result<()>
         return Err(io::Error::other(
             "written part-way, as SPYC_HANDOVER_FAULT asked",
         ));
+    }
+    if crate::handover_fault::probe("release-panic-written") {
+        send_result(w, id, answer)?;
+        panic!("after the answer's last byte, as SPYC_HANDOVER_FAULT asked");
     }
     send_result(w, id, answer)
 }
