@@ -310,8 +310,16 @@ fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_refuse
         std::fs::write(&answers, "").unwrap();
         app.restart_active_tab_now();
         land(&mut app);
-        shows(&mut app, "restart: nothing was started");
-        assert!(!ran.exists(), "a restart started a program nothing named");
+        // A verdict either way: the restart starts the program, or refuses.
+        eventually("the restart to start the program or refuse", || {
+            app.drain_pane_output();
+            ran.exists() || screen(&mut app).contains("restart: nothing was started")
+        });
+        assert!(
+            !ran.exists(),
+            "a restart started a program nothing named: {}",
+            screen(&mut app)
+        );
     });
 }
 
