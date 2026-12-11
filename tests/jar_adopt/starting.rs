@@ -255,6 +255,62 @@ fn a_jar_taken_back_then_stopped_again_is_shown_held_by_its_spyc() {
     first.crash();
 }
 
+/// #1793: a stopped spyc's saved session holds its jars only while that spyc
+/// runs. Stopped past its lease, its jar is shown held by it; once it has
+/// died, never resumed, the next spyc's look offers the jar as no spyc's, and
+/// `r` takes it back, the same program, never started again.
+#[test]
+fn a_stopped_spyc_that_dies_leaves_its_jar_to_the_next_spycs_offer() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let (first, agent, socket) = spyc_with_a_jarred_tab(&dirs, &mut left);
+    eventually("its start no longer marked", || !marked(&dirs));
+    kill_process(Pid::from_raw(first.pid()).unwrap(), Signal::STOP).unwrap();
+    eventually("its jar's lease lapsed, no spyc its owner", || {
+        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+    });
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    let held_by = format!("spyc {}", first.pid());
+    let other = Spyc::start(&dirs, &[]);
+    left.0.push(other.pid());
+    let mut shown_held = false;
+    other.eventually("the look while it is stopped", || {
+        shown_held = other.shows(&held_by) && other.shows("not answering");
+        shown_held || other.shows("no spyc owns")
+    });
+    assert!(
+        shown_held,
+        "premise: the jar is shown held by {held_by} while it is stopped"
+    );
+    other.crash();
+
+    // It dies, never resumed: its saved session holds nothing now.
+    first.crash();
+    let next = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
+    left.0.push(next.pid());
+    next.eventually("the look after it died", || {
+        next.shows("no spyc owns") || next.shows("not answering")
+    });
+    assert!(
+        next.shows("no spyc owns"),
+        "a dead spyc's saved session kept its jar from the offer"
+    );
+    assert!(
+        !next.shows(&held_by),
+        "a dead spyc's jar was shown as held by it"
+    );
+    let owns = || described(&socket, "owner_pid") == Some(next.pid().to_string());
+    next.answer(&dirs.state.join("spyc"), b"r", "jars:takingback", owns);
+    next.eventually("the next spyc owns the jar", owns);
+    assert!(alive(agent), "the program was ended");
+    assert_eq!(
+        noted(&dirs.pidfile),
+        [agent],
+        "the program was started again"
+    );
+}
+
 /// Whether any jar's start or take-back is marked under `dirs`.
 fn marked(dirs: &Dirs) -> bool {
     std::fs::read_dir(dirs.state.join("spyc").join("jar-tokens"))
