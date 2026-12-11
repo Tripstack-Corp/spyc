@@ -384,7 +384,7 @@ impl App {
                 };
                 let info = &tabs.tabs()[idx].info;
                 let owner = info.claim_owner.clone();
-                let owner_label = info.label.clone();
+                let owner_label = info.label.as_given().to_owned();
                 // Opaque monotonic-ish id (one past the current max). Reuse after a
                 // full release is harmless — waiters key on paths, not id.
                 let claim_id = self

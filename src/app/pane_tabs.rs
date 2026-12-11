@@ -731,7 +731,7 @@ impl App {
         };
         let cmd = info.command.clone();
         let cwd = info.cwd.clone();
-        let label = info.label.clone();
+        let label = info.label.as_given().to_owned();
         let owner = info.claim_owner.clone();
         let restart = match self.restart_of(idx) {
             Ok(restart) => restart,

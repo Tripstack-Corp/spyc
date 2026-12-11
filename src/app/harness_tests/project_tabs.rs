@@ -95,6 +95,7 @@ fn a_tab_in_the_project_in_view_is_drained_as_before() {
         assert!(drain_until(app, |app| first_tab(app, x, |tab| tab
             .info
             .label
+            .as_given()
             .contains("[exited"))));
     });
 }
@@ -130,6 +131,7 @@ fn a_tab_that_exits_in_another_project_is_marked_exited() {
             drain_until(app, |app| first_tab(app, x, |tab| tab
                 .info
                 .label
+                .as_given()
                 .contains("[exited"))),
             "X's tab exited, and its label never said so"
         );
@@ -176,7 +178,7 @@ fn a_tab_in_another_project_asks_for_no_redraw() {
         every_tab(app, b"hello\n");
         watch(app, &|tab| tab.info.last_output_at.is_some());
         every_tab(app, b"\x04");
-        watch(app, &|tab| tab.info.label.contains("[exited"));
+        watch(app, &|tab| tab.info.label.as_given().contains("[exited"));
         assert!(
             redraws.iter().all(|(draw, _)| !draw),
             "X's tabs asked for a redraw: {redraws:?}"

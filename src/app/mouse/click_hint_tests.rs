@@ -118,7 +118,8 @@ fn click_tab_row(app: &mut App, row: &str) -> Vec<Effect> {
         .expect("a tab")
         .active_info()
         .label
-        .clone();
+        .as_given()
+        .to_owned();
     let at = drawn_row(app, &label, row);
     click(app, at)
 }

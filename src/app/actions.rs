@@ -350,7 +350,7 @@ impl App {
             }
             Action::PaneRenameTab => {
                 if let Some(tabs) = self.runtime.project().pane_tabs.as_ref() {
-                    let current = tabs.active_info().label.clone();
+                    let current = tabs.active_info().label.as_given().to_owned();
                     let mut p = Prompt::shell(PromptKind::PaneRenameTab, "tab name: ");
                     p.buffer.clone_from(&current);
                     if let Some(ed) = p.editor.as_mut() {

@@ -167,6 +167,14 @@ fn agent_registry_shows_a_claims_tab_cleaned() {
     });
 }
 
+/// A tab's label is kept as given and shown only cleaned and cut.
+#[test]
+fn a_tab_label_is_kept_as_given_and_shown_cleaned() {
+    let label = crate::pane::tabs::TabLabel::new(hostile());
+    assert_eq!(label.as_given(), hostile(), "kept as given");
+    shown_cleaned(&label.shown());
+}
+
 /// What a quit says of each jar names its tab cleaned and cut.
 #[test]
 fn a_quit_names_each_jars_tab_cleaned() {
@@ -223,7 +231,7 @@ fn the_tab_bar_shows_a_hostile_label_cleaned_and_cut() {
         for label in [hostile(), hostile_path()] {
             let mut app = relabelled(&dir, &label);
             let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
-            assert_eq!(tabs.active_info().label, label, "stored as given");
+            assert_eq!(tabs.active_info().label.as_given(), label, "stored as given");
             for scrolling in [false, true] {
                 let cell = &crate::app::mouse::tab_hit::tab_layout(tabs, scrolling, 400)[0];
                 let drawn = cell.label_text.trim().to_owned();
@@ -317,7 +325,7 @@ fn a_restore_brings_the_label_back_as_given() {
             back.restore_session(&newest);
             back.apply_pane_starts();
             let tabs = back.runtime.project().pane_tabs.as_ref().expect("restored");
-            assert_eq!(tabs.tabs()[0].info.label, label, "restored as given");
+            assert_eq!(tabs.tabs()[0].info.label.as_given(), label, "restored as given");
             let id = tabs.tabs()[0].info.id.clone();
             let project = back.state.active;
             let answer = back.execute_mcp_command(crate::mcp_cmd::McpCommand::CallerContext {

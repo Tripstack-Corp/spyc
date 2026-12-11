@@ -567,7 +567,7 @@ impl App {
         }
 
         let id = self.runtime.background_tasks.allocate_id();
-        let label = info.label.clone();
+        let label = info.label.as_given().to_owned();
         let task = BackgroundTask {
             id,
             title: label.clone(),

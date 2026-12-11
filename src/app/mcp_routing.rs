@@ -321,7 +321,7 @@ impl App {
         Some(json!({
             "id": pane_id,
             "tab": tab,
-            "label": entry.info.label,
+            "label": entry.info.label.as_given(),
             "cwd": cwd,
             "worktree_root": worktree_root,
             "git_branch": git_branch,

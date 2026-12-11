@@ -258,7 +258,7 @@ fn a_retake_that_meets_this_spycs_old_connection_waits_for_it_to_go() {
         assert!(
             tabs(&mut app).active().adopted(),
             "the tab was taken back once its old connection had gone: {}",
-            tabs(&mut app).active_info().label
+            tabs(&mut app).active_info().label.as_given()
         );
         assert_eq!(
             tabs(&mut app).active().process_id(),
@@ -439,7 +439,7 @@ fn a_retake_closes_the_tabs_old_connection_itself() {
         assert!(
             tabs(&mut app).active().adopted(),
             "the tab was taken back: {}",
-            tabs(&mut app).active_info().label
+            tabs(&mut app).active_info().label.as_given()
         );
         assert_eq!(
             tabs(&mut app).active().process_id(),

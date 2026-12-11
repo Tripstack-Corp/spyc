@@ -131,6 +131,43 @@ pub struct RunningAgent {
     pub on_shared_daemon: bool,
 }
 
+/// A tab's label as it was given: the command's first word, the user's or an
+/// agent's name for the tab, or a restore's. Kept as given for a save, a
+/// restore, a comparison and the MCP calls that read it back; shown only
+/// through [`TabLabel::shown`], which cleans and cuts it. It has no
+/// `Display`, so no format string can show it raw.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TabLabel(String);
+
+impl TabLabel {
+    pub fn new(given: impl Into<String>) -> Self {
+        Self(given.into())
+    }
+
+    /// The label as given, for storing, comparing or handing back to an
+    /// agent; never for the screen.
+    pub fn as_given(&self) -> &str {
+        &self.0
+    }
+
+    /// The label cleaned and cut ([`shown_label`]): the one form it is shown in.
+    pub fn shown(&self) -> String {
+        shown_label(&self.0)
+    }
+}
+
+impl From<String> for TabLabel {
+    fn from(given: String) -> Self {
+        Self(given)
+    }
+}
+
+impl From<&str> for TabLabel {
+    fn from(given: &str) -> Self {
+        Self::new(given)
+    }
+}
+
 /// Per-tab metadata displayed in the status line.
 pub struct TabInfo {
     /// Stable per-tab id (uuid), assigned at construction and unique among
@@ -143,8 +180,9 @@ pub struct TabInfo {
     pub id: String,
     /// Full command string passed to `Pane::spawn`.
     pub command: String,
-    /// Short display name — defaults to first word of command, user can rename.
-    pub label: String,
+    /// Short name: the command's first word, or what the user, an agent or
+    /// a restore named it. Shown only through [`Self::shown_label`].
+    pub label: TabLabel,
     /// Working directory at spawn time.
     pub cwd: PathBuf,
     /// True when a background tab received output since last viewed.
@@ -431,13 +469,13 @@ impl TabInfo {
     /// Label the tab `label`, as given: the label is data other code
     /// compares, so it is cleaned only where it is shown ([`Self::shown_label`]).
     pub fn relabel(&mut self, label: &str) {
-        label.clone_into(&mut self.label);
+        self.label = TabLabel::new(label);
     }
 
     /// The tab's label as the tab bar, a question or a flash shows it
     /// ([`shown_label`]).
     pub fn shown_label(&self) -> String {
-        shown_label(&self.label)
+        self.label.shown()
     }
 
     /// Whether the tab's command wraps its agent: a hint the command doesn't
@@ -461,9 +499,9 @@ impl TabInfo {
 
     pub fn new(command: impl Into<String>, cwd: impl Into<PathBuf>) -> Self {
         let command = command.into();
-        let label = crate::shell::assignments::program_word(&command)
-            .unwrap_or("???")
-            .to_owned();
+        let label = TabLabel::new(
+            crate::shell::assignments::program_word(&command).unwrap_or("???"),
+        );
         let cwd = cwd.into();
         let uid = uuid::Uuid::now_v7();
         // Phase seed = the UUID's low 64 bits. v7's high bits are a millisecond
@@ -855,12 +893,14 @@ impl PaneTabs {
     pub fn mark_exited(&mut self) -> Vec<(String, String)> {
         let mut marked = Vec::new();
         for entry in &mut self.tabs {
-            if entry.pane.is_closed() && strip_exit_suffix(&entry.info.label) == entry.info.label {
+            let given = entry.info.label.as_given();
+            if entry.pane.is_closed() && strip_exit_suffix(given) == given {
                 // Retry exit status harvest if drain_output missed it.
                 entry.pane.try_harvest_exit_status();
                 let suffix = exit_suffix(entry.pane.exit_status());
-                let shown = format!("{} [{suffix}]", shown_label(&entry.info.label));
-                entry.info.label = format!("{} [{suffix}]", entry.info.label);
+                let shown = format!("{} [{suffix}]", entry.info.shown_label());
+                let marked_label = format!("{} [{suffix}]", entry.info.label.as_given());
+                entry.info.label = TabLabel::new(marked_label);
                 marked.push((entry.info.id.clone(), shown));
             }
         }

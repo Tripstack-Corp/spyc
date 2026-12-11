@@ -192,7 +192,7 @@ pub(super) fn saved_tab(
         // saw a tab exit at any point shows the
         // freshly-respawned process tagged with
         // a stale "exited" suffix.
-        label: crate::pane::tabs::strip_exit_suffix(&t.info.label),
+        label: crate::pane::tabs::strip_exit_suffix(t.info.label.as_given()),
         cwd,
         agent_kind: kind,
         agent_session_id,
