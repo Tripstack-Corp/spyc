@@ -1067,7 +1067,8 @@ end it (#1781). So `jar::spawn` writes a mark beside the jar's token
 jar. A start that fails or panics removes it; one that succeeds keeps it until
 a save of that spyc's session lists the jar (#1793), and a spyc that takes a
 jar back marks it the same way: a take-back counts as a change its next
-autosave writes, though nothing the session lists changed. The look skips a jar
+autosave writes, though nothing the session lists changed, and a take that
+fails removes its mark. The look skips a jar
 whose mark names a spyc that still runs, judged as a saved session's spyc is
 (`sessions::another_spyc_runs`, `proc_group::saved_exactly`), so a dead
 spyc's mark names nobody and its jar is offered as before. A jar a running
