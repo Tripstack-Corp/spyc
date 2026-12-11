@@ -181,13 +181,17 @@ fn write_answer(w: &mut impl Write, id: &Value, answer: Value) -> io::Result<()>
 /// `SPYC_HANDOVER_FAULT`'s `probe.release-unwritten` writes none of it and
 /// `probe.release-part-written` writes part, each then failing as a write
 /// does; `probe.release-panic-part` panics part-way and
-/// `probe.release-panic-written` just after its last byte.
+/// `probe.release-panic-written` just after its last byte; and
+/// `probe.release-slow-write` waits 3 s before its first byte.
 fn write_frame(w: &mut impl Write, head: &str, body: &str) -> io::Result<()> {
     use crate::handover_fault::probe;
     if probe("release-unwritten") {
         return Err(io::Error::other(
             "not written, as SPYC_HANDOVER_FAULT asked",
         ));
+    }
+    if probe("release-slow-write") {
+        std::thread::sleep(Duration::from_secs(3));
     }
     w.write_all(head.as_bytes())?;
     let half = &body.as_bytes()[..body.len() / 2];

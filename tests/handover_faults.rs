@@ -2557,3 +2557,80 @@ fn the_picker_number_is_read_off_the_row_that_names_the_session() {
     assert_eq!(picker_number(text, "ANISE_MACE"), Some(b'2'));
     assert_eq!(picker_number(text, "NUTMEG"), None);
 }
+
+/// The asking spyc's word on its attach: `Some(true)` attached, `Some(false)`
+/// refused (with what it said), `None` nothing yet.
+fn r1947_asker(a: &Spyc, name: &str) -> (Option<bool>, String) {
+    let s = squeezed(&a.text());
+    if s.contains(&format!("attached{name}")) {
+        return (Some(true), String::new());
+    }
+    let refused = format!("attachproject{name}:");
+    match s.rfind(&refused) {
+        Some(at) => (Some(false), s[at..].chars().take(220).collect()),
+        None => (None, String::new()),
+    }
+}
+
+/// The saved sessions of a running spyc that name a jar in `gave`, by pid.
+fn r1947_claims(world: &World, gave: &[PathBuf]) -> Vec<(Option<i32>, String)> {
+    (world.saved().into_iter())
+        .filter(|m| m.running() && gave.iter().any(|j| m.jars.contains(j)))
+        .map(|m| (m.pid, m.name))
+        .collect()
+}
+
+/// #1947: the write has begun (`probe.release-slow-write` sleeps 3 s after
+/// the begin) when the 1 s wait ends. The write decides: the giver goes, the
+/// asker takes all, exactly one spyc holds the jars.
+#[test]
+fn r1947_a_write_under_way_when_the_wait_ends_decides() {
+    let _turn = Turn::take();
+    let mut world = World::new();
+    world.release_wait_ms = Some("1000");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (a, giver, name, gave, before) = giver_and_asker(&world, Some("probe.release-slow-write"));
+    a.type_keys(format!(":attach project {name}\r").as_bytes());
+    let said = || log_of(&world, giver);
+    eventually(
+        "the giver's wait ends",
+        || {
+            said().contains("the write decides")
+                || said().contains("wasn't confirmed")
+                || !alive(giver)
+        },
+        said,
+    );
+    eprintln!("R1947-A giver log at the wait's end: {:?}", said());
+    assert!(
+        said().contains("the write decides"),
+        "the wait didn't hand the write the outcome: {:?}",
+        said()
+    );
+    eventually(
+        "the asker says",
+        || r1947_asker(&a, &name).0.is_some(),
+        || a.tail(),
+    );
+    eprintln!("R1947-A asker: {:?}", r1947_asker(&a, &name));
+    assert_eq!(r1947_asker(&a, &name).0, Some(true), "{}", a.tail());
+    eventually("the giving spyc quits", || !alive(giver), said);
+    assert!(
+        !said().contains("wasn't confirmed"),
+        "the giver kept: {:?}",
+        said()
+    );
+    let all: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &all, a.pid());
+    nothing_lost(&world, &before, "after the release");
+    let claims = r1947_claims(&world, &gave);
+    eprintln!(
+        "R1947-A claims on the given jars: {claims:?}; asker {}",
+        a.pid()
+    );
+    assert!(
+        claims.iter().all(|(p, _)| *p == Some(a.pid())),
+        "two claims: {claims:?}"
+    );
+    no_check_fired(&world, "after the release");
+}
