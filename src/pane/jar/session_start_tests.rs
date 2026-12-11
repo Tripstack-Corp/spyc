@@ -1402,4 +1402,70 @@ mod checks {
             "a start at a FIFO at the name's lock path wasn't refused as can't tell naming it: {ended:?}"
         );
     }
+
+    /// The start's own jar holds the name's lock (stopped at `lock-taken`)
+    /// while another's listener whose backlog is full is still at the name,
+    /// which the jar refuses to run over. A start that connected there would
+    /// wait on that backlog for ever: the start keeps asking whether to stop,
+    /// and stops when told. Past its hang guard the test takes the backlog's
+    /// connection, which lets a start waiting there go on.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_start_whose_jar_holds_its_lock_beside_a_full_backlog_still_asks_to_stop() {
+        use std::sync::atomic::AtomicUsize;
+        #[derive(Clone, Default)]
+        struct Asking {
+            asked: Arc<AtomicUsize>,
+            stop: Arc<AtomicBool>,
+        }
+        impl StartNotes for Asking {
+            fn stopped(&mut self) -> bool {
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                self.stop.load(Ordering::SeqCst)
+            }
+        }
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("fw");
+        let held = held_at(dir.path(), "lock-taken");
+        let place = place(dir.path(), state.path(), held, Duration::from_secs(3600));
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let (listener, _filler) = busy_listener(&socket);
+        std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+        let asking = Asking::default();
+        let started = start_on(place, state.path(), dir.path(), asking.clone());
+        let Some(locked) = at_pause(&dir.path().join("lock-taken"), &started) else {
+            panic!(
+                "the start ended before its jar held the name's lock: {:?}",
+                started.join().unwrap()
+            );
+        };
+        let jar = jar_pid(dir.path()).expect("the held jar wrote its pid");
+        assert_eq!(
+            spyc_jar::lock::holder(&socket),
+            Holder::Held(jar),
+            "premise: the jar holds the name's lock at lock-taken"
+        );
+        let from = asking.asked.load(Ordering::SeqCst);
+        crate::patience::until_seen(
+            "the start to ask again whether to stop, its jar holding the name's lock",
+            LOOK,
+            || asking.asked.load(Ordering::SeqCst) >= from + 5,
+            || {
+                asking.stop.store(true, Ordering::SeqCst);
+                let taken = rustix::net::accept(&listener);
+                format!(
+                    "the start stopped asking after {} times: it waits on a connection to the full backlog at its name; the backlog's connection taken: {}",
+                    asking.asked.load(Ordering::SeqCst) - from,
+                    taken.is_ok()
+                )
+            },
+        );
+        asking.stop.store(true, Ordering::SeqCst);
+        let ended = wait_for(started);
+        drop(locked);
+        assert!(
+            matches!(&ended, Err((false, why)) if why.contains("stopped waiting")),
+            "a start told to stop while its jar held the name's lock beside a full backlog: {ended:?}"
+        );
+    }
 }
