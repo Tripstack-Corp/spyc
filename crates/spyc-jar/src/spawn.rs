@@ -35,7 +35,8 @@ pub struct Spawn {
 }
 
 impl Spawn {
-    /// `program`, with this process's environment.
+    /// `program`, with this process's environment but for what it passes
+    /// on to nothing (`pause::passed_on`).
     pub fn new(program: impl AsRef<Path>) -> Self {
         Self {
             program: program.as_ref().to_path_buf(),
@@ -206,6 +207,7 @@ mod imp {
         }
         let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
             .filter(|(k, _)| !spawn.env.iter().any(|(set, _)| set == k))
+            .filter(|(k, _)| crate::pause::passed_on(k))
             .collect();
         env.append(&mut spawn.env);
         let envp = env
@@ -286,6 +288,9 @@ mod imp {
         let mut cmd = Command::new(&spawn.program);
         if let Some(arg0) = &spawn.arg0 {
             cmd.arg0(arg0);
+        }
+        for (kept, _) in std::env::vars_os().filter(|(k, _)| !crate::pause::passed_on(k)) {
+            cmd.env_remove(kept);
         }
         cmd.args(&spawn.args)
             .envs(spawn.env.iter().map(|(k, v)| (k, v)))
