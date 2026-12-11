@@ -426,7 +426,9 @@ mod checks {
                 "crates/spyc-jar/src/upgrade.rs",
                 4,
                 "the jar's handover, slice C's: the blob's pipe, its helper and its one \
-                 call (made, then marked close-on-exec: the same race, filed as #1334), \
+                 call (made, then marked close-on-exec, while no other thread can start \
+                 a process: the held program has started, under the lock the upgrade \
+                 holds, and the validator and holder start on the upgrade's own path), \
                  and `jar::pair` to the new image and to the holder",
             ),
             (
