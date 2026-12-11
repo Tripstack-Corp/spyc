@@ -577,10 +577,13 @@ fn a_panic_after_a_step_given_up_on_lets_upgrades_run_again() {
 /// panic after the sockets are sent to it, before it has answered
 /// (`holder-answering`), ends it: one that never reads its end held the
 /// jar's sockets until it chose to go. The jar is held at `holder-sent`
-/// until the holder has written its pid.
+/// until the holder has written its pid. A loaded machine can have the
+/// holder write it before the jar is there: here the jar waits at
+/// `holder-started`, the holder running and the sockets not yet sent,
+/// until it has.
 #[test]
 fn a_panic_before_the_holder_answers_ends_it() {
-    let pause = Pause::new(&["holder-sent"]);
+    let pause = Pause::new(&["holder-started", "holder-sent"]);
     let [paused, dir] = pause.env();
     let at: &std::path::Path = "holder-answering".as_ref();
     let mut jar = Jar::start_env(&[paused, dir, ("SPYC_JAR_PANIC_AT", at)], &[], &counter());
@@ -600,15 +603,19 @@ fn a_panic_before_the_holder_answers_ends_it() {
         ),
     );
     let held = holding(&pause, "holder-sent");
-    let written = pids.clone();
-    let let_go = std::thread::spawn(move || {
-        eventually("the holder's pid", || {
-            std::fs::read_to_string(&written).is_ok_and(|p| p.ends_with('\n'))
+    let answer = std::thread::scope(|s| {
+        let let_go = s.spawn(|| {
+            let started = pause.reached("holder-started");
+            eventually("the holder's pid", || {
+                std::fs::read_to_string(&pids).is_ok_and(|p| p.ends_with('\n'))
+            });
+            drop(held);
+            drop(started);
         });
-        drop(held);
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &deaf, UPGRADE_AT_MOST);
+        let_go.join().expect("the thread that lets the jar go");
+        answer
     });
-    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &deaf, UPGRADE_AT_MOST);
-    let_go.join().expect("the thread that lets the jar go");
     assert_panicked(answer.as_ref(), "holder-answering");
     let holder = std::fs::read_to_string(&pids).expect("the holder's pid");
     let holder: u32 = holder.trim().parse().expect("a pid");
