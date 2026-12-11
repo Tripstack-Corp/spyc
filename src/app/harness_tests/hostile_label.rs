@@ -32,6 +32,20 @@ fn shown_cleaned(text: &str) {
     );
 }
 
+/// An app with a `cat` tab in `dir`, labelled `label`.
+fn relabelled(dir: &std::path::Path, label: &str) -> App {
+    let mut app = App::test_app(dir.to_path_buf());
+    assert!(app.open_pane_tab_in("cat", dir));
+    app.runtime
+        .project_mut()
+        .pane_tabs
+        .as_mut()
+        .unwrap()
+        .active_info_mut()
+        .relabel(label);
+    app
+}
+
 /// `:detach tab` refused for want of a save names the tab cleaned.
 #[test]
 fn detach_tab_names_the_tab_cleaned() {
@@ -47,5 +61,30 @@ fn detach_tab_names_the_tab_cleaned() {
         let flash = app.flash_text().unwrap_or_default().to_string();
         end(&mut app);
         shown_cleaned(&flash);
+    });
+}
+
+/// A status report's answer names the tab cleaned.
+#[test]
+fn a_status_reports_answer_names_the_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = relabelled(&dir, &hostile());
+        let answer = app.execute_mcp_command(crate::mcp_cmd::McpCommand::ReportStatus {
+            pane_id: None,
+            pane: None,
+            status: "working".into(),
+            ttl_ms: None,
+            note: None,
+            session_id: None,
+            claude_home: None,
+            claude_credential: None,
+            hook_event: None,
+        });
+        let crate::mcp_cmd::McpResponse::Ok { message } = answer else {
+            panic!("{answer:?}");
+        };
+        shown_cleaned(&message);
     });
 }
