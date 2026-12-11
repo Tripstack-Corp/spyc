@@ -197,3 +197,80 @@ fn the_look_shows_a_stopped_spycs_jar_as_held_by_it() {
     kill_process(stopped, Signal::CONT).unwrap();
     first.crash();
 }
+
+/// #1793: a spyc stopped past its lease, then resumed, takes its tab back and
+/// marks the jar as it does; its own save then lists the jar and takes the
+/// mark, though nothing it saves changed. Stopped past its lease again, it
+/// still holds the jar: another spyc's look shows the jar as held by it, not
+/// answering, and never hides it as one that spyc is starting.
+#[test]
+fn a_jar_taken_back_then_stopped_again_is_shown_held_by_its_spyc() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let (first, agent, socket) = spyc_with_a_jarred_tab(&dirs, &mut left);
+    eventually("its start no longer marked", || !marked(&dirs));
+    let lapsed = || described(&socket, "owner").is_some_and(|o| o.starts_with("none"));
+    let stopped = Pid::from_raw(first.pid()).unwrap();
+    kill_process(stopped, Signal::STOP).unwrap();
+    eventually("its jar's lease lapsed, no spyc its owner", lapsed);
+
+    // Resumed, it takes its tab back.
+    kill_process(stopped, Signal::CONT).unwrap();
+    first.eventually("the resumed spyc owns its jar again", || {
+        described(&socket, "owner_pid") == Some(first.pid().to_string())
+    });
+    let before = saved_files(&dirs);
+    first.eventually(
+        "the take-back marked the jar, or a save since took the mark",
+        || marked(&dirs) || saved_files(&dirs) != before,
+    );
+    first.eventually("a save lists the jar taken back and takes its mark", || {
+        !marked(&dirs)
+    });
+
+    // Stopped past its lease again, another spyc looks once.
+    kill_process(stopped, Signal::STOP).unwrap();
+    eventually("its jar's lease lapsed again", lapsed);
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    let other = Spyc::start(&dirs, &[]);
+    left.0.push(other.pid());
+    let held_by = format!("spyc {}", first.pid());
+    let mut shown_held = false;
+    other.eventually("the look, done", || {
+        shown_held = other.shows(&held_by) && other.shows("not answering");
+        shown_held || other.shows("no spyc owns")
+    });
+    assert!(
+        !other.shows("no spyc owns"),
+        "a spyc offered a jar its stopped spyc took back as one no spyc owns"
+    );
+    assert!(
+        shown_held,
+        "the look didn't show the jar taken back as held by {held_by}, not answering"
+    );
+    assert!(alive(agent), "the held jar's program ended");
+    other.crash();
+    kill_process(stopped, Signal::CONT).unwrap();
+    first.crash();
+}
+
+/// Whether any jar's start or take-back is marked under `dirs`.
+fn marked(dirs: &Dirs) -> bool {
+    std::fs::read_dir(dirs.state.join("spyc").join("jar-tokens"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().ends_with(".starting"))
+}
+
+/// Each saved session file as a save leaves it: a save writes a new file in
+/// the old one's place.
+fn saved_files(dirs: &Dirs) -> Vec<(u64, Option<std::time::SystemTime>)> {
+    use std::os::unix::fs::MetadataExt;
+    saved_session_files(&dirs.state)
+        .iter()
+        .filter_map(|f| std::fs::metadata(f).ok())
+        .map(|m| (m.ino(), m.modified().ok()))
+        .collect()
+}
