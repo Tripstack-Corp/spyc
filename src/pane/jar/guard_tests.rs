@@ -884,3 +884,101 @@ fn test_only_state_is_named_only_under_a_test_gate() {
         "test-only state named outside a test gate, so a shipping build carries it: {ungated:#?}"
     );
 }
+
+/// The functions of `lock.rs` that name the jar's lock file: they take it,
+/// make it again, read it from a client, set its times or remove it.
+const LOCK_FILE_FNS: [&str; 7] = [
+    "take", "keep", "remake", "open_lock", "holder", "freshen", "forget",
+];
+
+/// The modules of the jar crate that run only in a client, never in a jar.
+const LOCK_FILE_CLIENTS: [&str; 2] = ["client.rs", "attach.rs"];
+
+/// Whether `line` calls `function` by its bare name, not defining it.
+fn calls(line: &str, function: &str) -> bool {
+    let call = format!("{function}(");
+    line.match_indices(&call).any(|(at, _)| {
+        let before = &line[..at];
+        !before.ends_with("fn ")
+            && !before
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+    })
+}
+
+/// Issue #1742, the refuter's point (f), every site: no code a jar runs opens
+/// its lock file but the lock's own. An `fcntl` lock is the process's, so a
+/// descriptor of the file opened and closed anywhere in the jar lets go of
+/// its lock. `lock::path`, `lock::state` and `lock::holder` are named
+/// only in [`LOCK_FILE_CLIENTS`] and, in `lock.rs`, by
+/// [`LOCK_FILE_FNS`].
+#[test]
+fn only_a_client_and_the_lock_itself_name_a_jars_lock_file() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let (mut clients, mut own, mut named) = (0, BTreeSet::new(), Vec::new());
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let file = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let code =
+                crate::guard_support::code_only(&crate::guard_support::production_half(&text));
+            let mut function = String::new();
+            for line in code.lines() {
+                let t = line.trim();
+                if let Some((head, rest)) = t.split_once("fn ")
+                    && !head.contains('.')
+                {
+                    function = rest
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                let lock_file = ["path", "state", "holder"];
+                let names_it = if file == "lock.rs" {
+                    lock_file.iter().any(|f| calls(t, f))
+                } else {
+                    lock_file.iter().any(|f| {
+                        names(t, &format!("lock::{f}")) || (t.contains("lock::{") && names(t, f))
+                    })
+                };
+                if !names_it {
+                    continue;
+                }
+                if file == "lock.rs" && LOCK_FILE_FNS.contains(&function.as_str()) {
+                    own.insert(function.clone());
+                } else if LOCK_FILE_CLIENTS.contains(&file.as_str()) {
+                    clients += 1;
+                } else {
+                    named.push(format!("{file}: {function}: {t}"));
+                }
+            }
+        }
+    }
+    let unseen: Vec<_> = LOCK_FILE_FNS
+        .iter()
+        .filter(|f| !own.contains(**f))
+        .collect();
+    assert!(
+        clients >= 1 && unseen.is_empty(),
+        "premise: the scan finds the clients' reads of the lock ({clients}) and each of lock.rs's own functions naming its file ({unseen:?} found nowhere)"
+    );
+    assert!(
+        named.is_empty(),
+        "the jar's own code names its lock file, and closing a descriptor of it lets go of the lock: {named:#?}"
+    );
+}
