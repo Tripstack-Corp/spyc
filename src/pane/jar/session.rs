@@ -29,6 +29,9 @@ use spyc_jar::proto::{Msg, Role};
 use spyc_jar::state::{OWNER_LEFT, OwnerLeft};
 
 use super::place::this_users_sessions;
+use super::refused::unreadable_lock;
+
+pub use super::refused::{CantTell, NameTaken};
 
 /// How long spyc waits on its own jar at start before it reads the jar's lock
 /// again: past the longest a jar is silent, parked for an upgrade (asserted
@@ -606,7 +609,7 @@ pub(super) fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
         Holder::Held(pid) if crate::proc_group::start_of(pid) != crate::proc_group::Start::Gone => {
             return Err(NameTaken(name.to_string()).into());
         }
-        Holder::Unreadable => return Err(CantTell::error(name, "its jar's lock can't be read")),
+        Holder::Unreadable => return Err(unreadable_lock(name, socket)),
         // Never a connection here: a jar ending lets go of its lock a moment
         // before its socket closes, so a socket that still answers then is
         // no one's.
@@ -770,7 +773,7 @@ fn await_own(
             }
             Holder::Unreadable => {
                 end_own(jar);
-                return Err(CantTell::error(name, "its jar's lock can't be read"));
+                return Err(unreadable_lock(name, socket));
             }
             Holder::Held(_) | Holder::Free | Holder::Missing => {}
         }
@@ -913,48 +916,6 @@ fn starting(
         }
     }
 }
-
-/// A session jar's start refused because another session's jar is bound at
-/// its name, or may be: a session goes by a name once its socket is bound
-/// there, and another one is bound (#1742).
-#[derive(Debug)]
-pub struct NameTaken(pub String);
-
-impl std::fmt::Display for NameTaken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} already runs in a jar of its own", self.0)
-    }
-}
-
-impl std::error::Error for NameTaken {}
-
-/// A session jar's start that couldn't read who holds its name: refused,
-/// since the name may be another live session's, and not taken, since it
-/// may be no one's (#1742).
-#[derive(Debug)]
-pub struct CantTell {
-    pub name: String,
-    pub why: String,
-}
-
-impl CantTell {
-    /// The refusal, as the start's error.
-    fn error(name: &str, why: &str) -> anyhow::Error {
-        Self {
-            name: name.to_string(),
-            why: why.to_string(),
-        }
-        .into()
-    }
-}
-
-impl std::fmt::Display for CantTell {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "can't tell who holds {}: {}", self.name, self.why)
-    }
-}
-
-impl std::error::Error for CantTell {}
 
 #[cfg(test)]
 mod tests {

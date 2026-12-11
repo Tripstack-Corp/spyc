@@ -887,9 +887,7 @@ fn test_only_state_is_named_only_under_a_test_gate() {
 
 /// The functions of `lock.rs` that name the jar's lock file: they take it,
 /// make it again, read it from a client, set its times or remove it.
-const LOCK_FILE_FNS: [&str; 7] = [
-    "take", "keep", "remake", "open_lock", "holder", "freshen", "forget",
-];
+const LOCK_FILE_FNS: [&str; 6] = ["take", "keep", "remake", "open_lock", "freshen", "forget"];
 
 /// The modules of the jar crate that run only in a client, never in a jar.
 const LOCK_FILE_CLIENTS: [&str; 2] = ["client.rs", "attach.rs"];
