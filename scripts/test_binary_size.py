@@ -63,6 +63,30 @@ class BinarySizeBudget(unittest.TestCase):
         self.assertIn("spyc-x: carries SPYC_JAR_TEST_LIFELINE", r.stdout)
         self.assertNotIn("spyc-y: carries", r.stdout)
 
+    def test_a_binary_carrying_a_pause_points_variable_fails(self):
+        # A pause point reads its FIFOs' directory from SPYC_PAUSE_DIR
+        # (spyc's) or SPYC_JAR_PAUSE_DIR (the jar's): a release binary that
+        # holds either has a pause point compiled in (#1793).
+        for var in (b"SPYC_PAUSE_DIR", b"SPYC_JAR_PAUSE_DIR"):
+            carrying = b"\0" * 100 + var + b"\0" * 100
+            r, _ = run("spyc-x 1000\nspyc-y 1000\n", [("spyc-x", carrying), ("spyc-y", 10)])
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn(f"spyc-x: carries {var.decode()}", r.stdout)
+            self.assertNotIn("spyc-y: carries", r.stdout)
+
+    def test_every_pause_directory_variable_is_one_the_check_looks_for(self):
+        # Fails closed: each set of pause variables crates/spyc-jar/src/pause.rs
+        # defines has its directory's name checked, so a set added or renamed
+        # there can't reach a release binary unseen.
+        pause = (ROOT / "crates/spyc-jar/src/pause.rs").read_text(encoding="utf-8")
+        dirs = re.findall(r'^\s*dir: "([A-Z_]+)",$', pause, re.M)
+        self.assertGreaterEqual(len(dirs), 2, "premise: the jar's and spyc's pause variables")
+        script = SCRIPT.read_text(encoding="utf-8")
+        listed = re.search(r'^debug_only="([^"]*)"$', script, re.M)
+        self.assertIsNotNone(listed, "binary-size.sh names what only a debug build holds")
+        for d in dirs:
+            self.assertIn(d, listed.group(1).split(), f"{d} isn't checked")
+
     def test_every_binary_release_yml_ships_has_a_budget_and_is_checked(self):
         budgets = (ROOT / "scripts/binary-size-budgets").read_text(encoding="utf-8")
         named = {l.split()[0] for l in budgets.splitlines() if l.strip() and not l.startswith("#")}

@@ -153,7 +153,9 @@ release does and holds each to its budget: on a Mac the arm64 pair, on
 Linux the musl pair. `release.yml` checks all six before it publishes, and CI
 checks Linux x86_64 on `main` after each merge. The same check fails a
 binary that carries `SPYC_JAR_TEST_LIFELINE`, the variable a debug build's
-tests tie their jars with: a release build must hold no trace of it.
+tests tie their jars with, or `SPYC_PAUSE_DIR` or `SPYC_JAR_PAUSE_DIR`, which
+spyc's and the jar's pause points read: a release build must hold no trace
+of a test's variable or a pause point.
 
 A budget is a ratchet, like the file-size guards. When a binary outgrows its
 budget, raise that one in a commit of its own that says what grew and why: a
