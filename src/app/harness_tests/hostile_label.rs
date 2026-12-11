@@ -345,6 +345,11 @@ fn a_restore_brings_the_label_back_as_given() {
     }
 }
 
+/// When the active tab's report landed.
+fn reported_at(app: &mut App) -> std::time::Instant {
+    tabs(app).active_info().reported.as_ref().expect("a report").at
+}
+
 /// A blocked agent's ping names its tab cleaned.
 #[test]
 fn a_ping_names_the_tab_cleaned() {
@@ -354,11 +359,12 @@ fn a_ping_names_the_tab_cleaned() {
         tabs(&mut app).active_info_mut().relabel(&hostile());
         let prompt = serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": "p"});
         hook(&mut app, "working", &prompt);
-        let _ = app.settle_agent_activity(std::time::Instant::now(), &mut RunCtx::for_test());
+        let at = reported_at(&mut app);
+        let _ = app.settle_agent_activity(at, &mut RunCtx::for_test());
         let asks = serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash"});
         hook(&mut app, "blocked", &asks);
-        let (_, effects) =
-            app.settle_agent_activity(std::time::Instant::now(), &mut RunCtx::for_test());
+        let at = reported_at(&mut app);
+        let (_, effects) = app.settle_agent_activity(at, &mut RunCtx::for_test());
         let ping = effects
             .iter()
             .find_map(|fx| match fx {
