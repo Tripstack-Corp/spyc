@@ -3,9 +3,9 @@
 //! A jar that ends well takes its log with it; any other end is written
 //! there (`record`), a panic in any of its threads among them.
 //! In a debug build, `SPYC_JAR_END_GAP` holds an end between its socket
-//! going and its lock file going until the socket check that begins next has
-//! run, or waits for the address; a release build reads no environment for
-//! it and counts nothing.
+//! going and its lock file going until a socket check begun after it has
+//! run, or one waits for the address; a release build reads no environment
+//! for it and counts nothing.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -42,10 +42,12 @@ pub(super) fn address() -> Address {
         Ok(held) => held,
         Err(TryLockError::Poisoned(held)) => held.into_inner(),
         Err(TryLockError::WouldBlock) => {
-            held_at_address();
+            waits_for_address();
             // Found the address held, about to wait for it.
             crate::pause::at("address-waits");
-            ADDRESS.lock().unwrap_or_else(PoisonError::into_inner)
+            let held = ADDRESS.lock().unwrap_or_else(PoisonError::into_inner);
+            has_address();
+            held
         }
     };
     HOLDS_ADDRESS.set(true);
@@ -118,14 +120,14 @@ pub(super) fn on_panic(socket: PathBuf) {
     }));
 }
 
-/// The jar's socket checks begun and done, and those that found the
-/// address held.
+/// The jar's socket checks begun and done, and those waiting for the
+/// address now.
 #[cfg(debug_assertions)]
 static BEGUN: AtomicU64 = AtomicU64::new(0);
 #[cfg(debug_assertions)]
 static DONE: AtomicU64 = AtomicU64::new(0);
 #[cfg(debug_assertions)]
-static HELD: AtomicU64 = AtomicU64::new(0);
+static WAITING: AtomicU64 = AtomicU64::new(0);
 
 /// How often a held end looks for the socket check to have run.
 #[cfg(debug_assertions)]
@@ -145,19 +147,27 @@ pub(super) fn check_done() {
 
 /// A socket check found the address held, and waits for it.
 #[cfg(debug_assertions)]
-fn held_at_address() {
-    HELD.fetch_add(1, SeqCst);
+fn waits_for_address() {
+    WAITING.fetch_add(1, SeqCst);
 }
 
-/// With `SPYC_JAR_END_GAP` set, wait until the socket check that begins
-/// after this call has run, or waits for the address.
+/// A socket check that waited for the address has it.
+#[cfg(debug_assertions)]
+fn has_address() {
+    WAITING.fetch_sub(1, SeqCst);
+}
+
+/// With `SPYC_JAR_END_GAP` set, wait until a socket check begun after this
+/// call has run, or one waits for the address. A check that found the
+/// address held before the call is waiting still, and ends the wait too: it
+/// is never waited for as one yet to begin (#1946).
 #[cfg(debug_assertions)]
 fn gap() {
     if std::env::var_os("SPYC_JAR_END_GAP").is_none() {
         return;
     }
-    let (next, held) = (BEGUN.load(SeqCst) + 1, HELD.load(SeqCst));
-    while DONE.load(SeqCst) < next && HELD.load(SeqCst) == held {
+    let next = BEGUN.load(SeqCst) + 1;
+    while DONE.load(SeqCst) < next && WAITING.load(SeqCst) == 0 {
         std::thread::sleep(GAP_POLL);
     }
 }
@@ -169,7 +179,10 @@ pub(super) const fn check_begins() {}
 pub(super) const fn check_done() {}
 
 #[cfg(not(debug_assertions))]
-const fn held_at_address() {}
+const fn waits_for_address() {}
+
+#[cfg(not(debug_assertions))]
+const fn has_address() {}
 
 #[cfg(not(debug_assertions))]
 const fn gap() {}
