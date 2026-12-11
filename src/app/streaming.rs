@@ -532,10 +532,10 @@ impl App {
             }
             exited.extend(marked);
         }
-        for (pane_id, label) in exited {
+        for (pane_id, shown) in exited {
             let origin = Some(self.tab_origin(&pane_id));
             self.noting_from(origin, |app| {
-                app.state.note_event(&format!("tab ended: {label}"));
+                app.state.note_event(&format!("tab ended: {shown}"));
             });
         }
         (needs_draw, draw_reason)

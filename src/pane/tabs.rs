@@ -849,9 +849,9 @@ impl PaneTabs {
         };
     }
 
-    /// Mark each tab whose program has ended `[exited N]`; the pane ids and
-    /// labels of those newly marked. [`strip_exit_suffix`] drops the suffix
-    /// from a label that is saved.
+    /// Mark each tab whose program has ended `[exited N]`; the pane id of
+    /// each newly marked, and its label as shown ([`shown_label`]) with the
+    /// mark. [`strip_exit_suffix`] drops the mark from a label that is saved.
     pub fn mark_exited(&mut self) -> Vec<(String, String)> {
         let mut marked = Vec::new();
         for entry in &mut self.tabs {
@@ -859,8 +859,9 @@ impl PaneTabs {
                 // Retry exit status harvest if drain_output missed it.
                 entry.pane.try_harvest_exit_status();
                 let suffix = exit_suffix(entry.pane.exit_status());
+                let shown = format!("{} [{suffix}]", shown_label(&entry.info.label));
                 entry.info.label = format!("{} [{suffix}]", entry.info.label);
-                marked.push((entry.info.id.clone(), entry.info.label.clone()));
+                marked.push((entry.info.id.clone(), shown));
             }
         }
         marked
