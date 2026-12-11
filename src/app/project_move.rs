@@ -346,7 +346,7 @@ impl App {
             let tabs = self.runtime.project().pane_tabs.as_ref();
             let info = &tabs.expect("tab_to_move found the tab").tabs()[index].info;
             (
-                info.label.clone(),
+                info.shown_label(),
                 info.id.clone(),
                 info.claim_owner.clone(),
             )
