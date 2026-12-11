@@ -125,6 +125,19 @@ fn agent_registry_shows_a_claims_tab_cleaned() {
     });
 }
 
+/// What a quit says of each jar names its tab cleaned and cut.
+#[test]
+fn a_quit_names_each_jars_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let app = relabelled(&dir, &hostile());
+        let named: Vec<String> = app.jar_hosts().map(|(what, _)| what).collect();
+        assert_eq!(named.len(), 1, "{named:?}");
+        shown_cleaned(&named[0]);
+    });
+}
+
 /// A tab's end is noted with its label cleaned and cut, and how it ended.
 #[test]
 fn a_tabs_end_is_noted_with_its_label_cleaned() {
