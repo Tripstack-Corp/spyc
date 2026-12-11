@@ -469,6 +469,7 @@ mod tests {
             (Vec::new(), false, true, false),
             (Vec::new(), true, true, false),
             (Vec::new(), false, true, true),
+            (left.clone(), false, true, false),
             (left, false, false, false),
         ] {
             let kill = !left.is_empty();
