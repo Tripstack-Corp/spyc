@@ -1133,4 +1133,226 @@ mod checks {
             "a start whose jar couldn't take the name's lock didn't say why, naming the lock file: {ended:?}"
         );
     }
+
+    /// The inode at `path`, not following a link: which file is there.
+    fn ino(path: &Path) -> Option<u64> {
+        use std::os::unix::fs::MetadataExt;
+        path.symlink_metadata().map(|m| m.ino()).ok()
+    }
+
+    /// The jar `binary` started alone at `socket`, as any starter runs
+    /// it, its standard error on `/dev/null`, tied to the test.
+    fn jar_alone(binary: &Path, socket: &Path, cwd: &Path) -> std::process::Child {
+        let start = spyc_jar::cli::Start {
+            token: super::super::tokens::new().unwrap(),
+            socket: socket.to_path_buf(),
+            cwd: Some(cwd.to_path_buf()),
+            rows: 24,
+            cols: 80,
+            hold: None,
+            exit_linger: None,
+            argv: vec!["/bin/sh".into()],
+        };
+        std::process::Command::new(binary)
+            .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
+            .env(crate::test_jars::LIFELINE, crate::test_jars::lifeline())
+            .stdin(crate::child_io::input(&start.encode()).unwrap())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .fork_spawn()
+            .unwrap()
+    }
+
+    /// The owner's ruling of 2026-12-10 (later), with the name's lock file
+    /// there and free: spyc's check removes nothing. A dead socket of this
+    /// user's in a trusted directory is still there, the same file, once the
+    /// start's own jar holds the name's lock (`lock-taken`); the jar then
+    /// removes it and starts.
+    #[test]
+    fn spycs_check_leaves_a_dead_socket_at_a_free_lock_for_the_jar() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("cd");
+        let held = held_at(dir.path(), "lock-taken");
+        let place = place(dir.path(), state.path(), held, Duration::from_secs(3600));
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        dead_socket(&socket);
+        std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+        assert_eq!(
+            spyc_jar::lock::holder(&socket),
+            Holder::Free,
+            "premise: the name's lock is free"
+        );
+        let dead = ino(&socket);
+        let started = start_on(place, state.path(), dir.path(), || {});
+        let Some(locked) = at_pause(&dir.path().join("lock-taken"), &started) else {
+            panic!(
+                "the start ended before its jar held the name's lock: {:?}",
+                started.join().unwrap()
+            );
+        };
+        let jar = jar_pid(dir.path()).expect("the held jar wrote its pid");
+        let holder = spyc_jar::lock::holder(&socket);
+        let at_lock = ino(&socket);
+        drop(locked);
+        let ended = wait_for(started);
+        end_jar_at(&socket, None);
+        assert_eq!(
+            holder,
+            Holder::Held(jar),
+            "premise: the jar holds the name's lock at lock-taken"
+        );
+        assert_eq!(
+            at_lock, dead,
+            "spyc's check removed a dead socket at a free lock before the jar held the name's lock"
+        );
+        assert!(ended.is_ok(), "the start didn't start: {ended:?}");
+    }
+
+    /// A lock file of this user's of another mode (0000: no one reads it;
+    /// 0400: read, never taken) beside a dead socket: whatever the start
+    /// says, the socket stays, and the name isn't read as taken.
+    #[test]
+    fn a_lock_file_of_another_mode_leaves_the_socket() {
+        use std::os::unix::fs::PermissionsExt;
+        for mode in [0o000, 0o400] {
+            let state = tempfile::tempdir().unwrap();
+            let dir = TestDir::new("cm");
+            let place = place(
+                dir.path(),
+                state.path(),
+                built_jar(),
+                Duration::from_secs(60),
+            );
+            let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+            dead_socket(&socket);
+            let dead = ino(&socket);
+            let lock = spyc_jar::lock::path(&socket);
+            std::fs::write(&lock, b"").unwrap();
+            std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(mode)).unwrap();
+            let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+            assert_eq!(
+                ino(&socket),
+                dead,
+                "mode {mode:o}: the dead socket was removed ({ended:?})"
+            );
+            assert!(
+                !matches!(ended, Err((true, _))),
+                "mode {mode:o}: read as taken: {ended:?}"
+            );
+        }
+    }
+
+    /// A live jar holds the name's lock and stops at `lock-taken`, a dead
+    /// socket still at the name: spyc's check reads the name taken and
+    /// removes nothing, the dead socket being the holder's to remove.
+    #[test]
+    fn spycs_check_leaves_a_dead_socket_whose_name_a_live_jar_holds() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("ch");
+        let held = held_at(dir.path(), "lock-taken");
+        let place = place(
+            dir.path(),
+            state.path(),
+            held.clone(),
+            Duration::from_secs(3600),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        dead_socket(&socket);
+        let dead = ino(&socket);
+        let mut jar = jar_alone(&held, &socket, dir.path());
+        let fifo = dir.path().join("lock-taken");
+        let mut paused = None;
+        crate::patience::until("the jar at lock-taken, or ended", LOOK, || {
+            paused = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&fifo)
+                .ok();
+            paused.is_some() || jar.try_wait().unwrap().is_some()
+        });
+        let holder = spyc_jar::lock::holder(&socket);
+        let said = clear_for(&socket, NAME);
+        let after = ino(&socket);
+        let _ = jar.kill();
+        let _ = jar.wait();
+        drop(paused);
+        assert_eq!(
+            holder,
+            Holder::Held(jar.id()),
+            "premise: the jar holds the name's lock at lock-taken"
+        );
+        assert!(
+            said.as_ref()
+                .is_err_and(|e| e.downcast_ref::<NameTaken>().is_some()),
+            "spyc's check at a name a live jar holds: {said:?}"
+        );
+        assert_eq!(
+            after, dead,
+            "spyc's check removed a dead socket at a name a live jar holds"
+        );
+    }
+
+    /// The lead's (c): a dead socket with no lock file in a sessions
+    /// directory that fails the ownership check (mode 0755). The jar alone
+    /// refuses to run, takes no lock there and leaves the socket; spyc's
+    /// check can't tell, naming it, and spyc's start refuses and leaves it.
+    #[test]
+    fn a_dead_socket_in_a_directory_that_fails_the_ownership_check_is_left() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("co");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let sessions = place.prepare_sessions().unwrap();
+        let socket = socket_in(&sessions, NAME).unwrap();
+        dead_socket(&socket);
+        let dead = ino(&socket);
+        std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut jar = jar_alone(&built_jar(), &socket, dir.path());
+        crate::patience::until("the jar alone to end", LOOK, || {
+            jar.try_wait().unwrap().is_some()
+        });
+        let status = jar.try_wait().unwrap();
+        let after_jar = ino(&socket);
+        let lock_after_jar = spyc_jar::lock::path(&socket).symlink_metadata().is_ok();
+        let checked = clear_for(&socket, NAME).map_err(|e| format!("{e:#}"));
+        let after_check = ino(&socket);
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        let after_start = ino(&socket);
+        assert!(
+            status.is_some_and(|s| !s.success()),
+            "the jar ran in a directory that fails the ownership check: {status:?}"
+        );
+        assert_eq!(
+            after_jar, dead,
+            "the jar removed a dead socket in a directory that fails the ownership check"
+        );
+        assert!(
+            !lock_after_jar,
+            "the jar made the name's lock file in a directory that fails the ownership check"
+        );
+        assert!(
+            checked.as_ref().is_err_and(
+                |why| why.contains("can't tell") && why.contains(&socket.display().to_string())
+            ),
+            "spyc's check in a directory that fails the ownership check: {checked:?}"
+        );
+        assert_eq!(
+            after_check, dead,
+            "spyc's check removed a dead socket in a directory that fails the ownership check"
+        );
+        assert!(
+            matches!(ended, Err((false, _))),
+            "spyc's start in a directory that fails the ownership check: {ended:?}"
+        );
+        assert_eq!(
+            after_start, dead,
+            "spyc's start removed a dead socket in a directory that fails the ownership check"
+        );
+    }
 }
