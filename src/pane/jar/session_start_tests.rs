@@ -894,4 +894,193 @@ mod checks {
             "a started jar's socket doesn't answer after another spyc's check ({said:?})"
         );
     }
+
+    /// Whether a start ended refused, not taken, as can't tell, naming `path`.
+    fn cant_tell_naming(ended: &Ended, path: &Path) -> bool {
+        matches!(ended, Err((false, why))
+            if why.contains("can't tell") && why.contains(&path.display().to_string()))
+    }
+
+    /// The name's lock file there and free, and at the name a socket that
+    /// turns a connection away with `EACCES`: something listens, and its
+    /// mode lets no one connect. spyc's check leaves it to the jar, which
+    /// can't tell whether a jar listens there and refuses to run; the start
+    /// says so as the jar does, naming the socket, and the socket stays.
+    #[test]
+    fn free_lock_and_a_socket_refusing_with_eacces_is_cant_tell_naming_it() {
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("fe");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let _listening = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+        let reached = spyc_jar::client::reach_now(&socket);
+        assert!(
+            reached
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied),
+            "premise: a connection to the socket is turned away with EACCES: {reached:?}"
+        );
+        assert_eq!(
+            spyc_jar::lock::holder(&socket),
+            Holder::Free,
+            "premise: the name's lock is free"
+        );
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        assert!(
+            socket
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_socket()),
+            "the socket was removed: {ended:?}"
+        );
+        assert!(
+            cant_tell_naming(&ended, &socket),
+            "a free lock and a socket turning a connection away with EACCES wasn't refused as can't tell naming the socket: {ended:?}"
+        );
+    }
+
+    /// A listener at `path` whose backlog is full: on Linux a connection to
+    /// it that doesn't wait fails with `EAGAIN`, not `ECONNREFUSED` (macOS
+    /// refuses it as it does one to a socket nothing listens at).
+    #[cfg(target_os = "linux")]
+    fn busy_listener(path: &Path) -> (rustix::fd::OwnedFd, std::os::unix::net::UnixStream) {
+        use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+        let listener = rustix::net::socket_with(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        rustix::net::bind(&listener, &SocketAddrUnix::new(path).unwrap()).unwrap();
+        rustix::net::listen(&listener, 0).unwrap();
+        let filler = std::os::unix::net::UnixStream::connect(path).unwrap();
+        let reached = spyc_jar::client::reach_now(path);
+        assert!(
+            reached
+                .as_ref()
+                .is_err_and(|e| e.kind() != std::io::ErrorKind::ConnectionRefused),
+            "premise: a full backlog turns a connection away otherwise than refused: {reached:?}"
+        );
+        (listener, filler)
+    }
+
+    /// The name's lock file there and free, and at the name a listener whose
+    /// backlog is full: the jar can't tell whether a jar listens there and
+    /// refuses to run; the start says so as the jar does, naming the socket,
+    /// and the socket stays.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn free_lock_and_a_full_backlog_is_cant_tell_naming_it() {
+        use std::os::unix::fs::FileTypeExt;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("fb");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let _busy = busy_listener(&socket);
+        std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
+        assert_eq!(
+            spyc_jar::lock::holder(&socket),
+            Holder::Free,
+            "premise: the name's lock is free"
+        );
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        assert!(
+            socket
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_socket()),
+            "the socket was removed: {ended:?}"
+        );
+        assert!(
+            cant_tell_naming(&ended, &socket),
+            "a free lock and a socket whose backlog is full wasn't refused as can't tell naming the socket: {ended:?}"
+        );
+    }
+
+    /// A jar whose refusal is hostile: control characters, escape sequences
+    /// and a path longer than a tab shows. The start shows it as a client
+    /// shows a refusal: no control character and so no escape, cut to
+    /// `SHOWN_AT_MOST` characters with the cut marked, and still naming the
+    /// path's start.
+    #[test]
+    fn a_jars_hostile_refusal_is_shown_cleaned_and_bounded() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("fh");
+        let long = format!("/{}", "ROSEMARY_THYME/".repeat(40));
+        let hostile = dir.path().join("hostile-jar");
+        crate::fork_lock::write_program(
+            &hostile,
+            format!(
+                "#!/bin/sh\nprintf 'Error: can\\047t tell whether a jar listens on %s\\033[2J\\033]0;a title\\007\\r\\b; it stays\\n' '{long}' >&2\nexit 1\n"
+            ),
+        )
+        .unwrap();
+        let place = place(dir.path(), state.path(), hostile, Duration::from_secs(60));
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        let Err((false, why)) = &ended else {
+            panic!("a jar that refused to run didn't end its start as refused: {ended:?}");
+        };
+        let said = why.split_once("(exit status: 1): ").map(|(_, said)| said);
+        assert!(
+            said.is_some_and(|said| said.starts_with(
+                "can't tell whether a jar listens on /ROSEMARY_THYME/ROSEMARY_THYME/"
+            )),
+            "the start didn't show the jar's refusal, naming the path's start: {why:?}"
+        );
+        assert!(
+            !why.chars().any(char::is_control),
+            "the start showed a control character of the jar's refusal: {why:?}"
+        );
+        assert!(
+            said.is_some_and(
+                |said| said.chars().count() <= spyc_jar::client::SHOWN_AT_MOST
+                    && said.contains("… (+")
+                    && said.ends_with(" more chars)")
+            ),
+            "the start showed the jar's refusal unbounded, or cut unmarked: {why:?}"
+        );
+    }
+
+    /// The name's lock file there and free, of a mode that lets the jar read
+    /// it but not take it (0400): the jar refuses to run, and the start says
+    /// why as the jar does, the lock file it couldn't open and the cause.
+    #[test]
+    fn a_lock_file_the_jar_cant_take_is_named_with_its_cause() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("fm");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(60),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let lock = spyc_jar::lock::path(&socket);
+        std::fs::write(&lock, b"").unwrap();
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(
+            spyc_jar::lock::holder(&socket),
+            Holder::Free,
+            "premise: the name's lock is free"
+        );
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        assert!(
+            matches!(&ended, Err((false, why))
+                if why.contains(&lock.display().to_string()) && why.contains("Permission denied")),
+            "a start whose jar couldn't take the name's lock didn't say why, naming the lock file: {ended:?}"
+        );
+    }
 }
