@@ -55,11 +55,16 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     let mut seen = read_while_it_comes(&mut owner, true, |s| s.text.len() >= 4096);
     let holder_pid = jar.dir.path().join("holder.pid");
+    let dir = jar.dir.path().display().to_string();
+    // Each start of the script leaves a file named for its subcommand and
+    // pid, first thing: its time says when it ran.
     let faulty = jar_script(
         jar.dir.path(),
         "jar-faulty",
         &format!(
-            "hold-handover) echo $$ > {};;\nresume-handover) export SPYC_JAR_RESUME_FAULT={fault};;",
+            "hold-handover) : > {dir}/ran-hold-handover-$$; echo $$ > {};;\n\
+             validate-handover) : > {dir}/ran-validate-handover-$$;;\n\
+             resume-handover) export SPYC_JAR_RESUME_FAULT={fault};;",
             holder_pid.display()
         ),
     );
@@ -68,18 +73,23 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
     // is asked again while busy, all of it within the one upgrade's bound.
     let frames_before = seen.frames.len();
     let bytes_before = seen.text.len();
+    let asked_at = std::time::SystemTime::now();
     let asked = Instant::now();
     let until = asked + UPGRADE_AT_MOST;
     let mut answer;
-    let mut busy = 0;
     let mut frames = 0;
-    let mut last;
+    let mut answers = Vec::new();
     loop {
         let left = until.saturating_duration_since(Instant::now());
+        let from = asked.elapsed();
         let wait = upgrade_wait(&mut owner, &mut seen, &faulty, left);
         frames += wait.frames;
         answer = wait.answer;
-        last = (wait.took, left, wait.end);
+        answers.push(format!(
+            "asked at {from:?}, waited {:?} of {left:?}, ended {}: {answer:?}",
+            wait.took,
+            ending(&wait.end)
+        ));
         let is_busy = matches!(
             &answer,
             Some(Msg::Refused { reason, .. }) if *reason == reason::UPGRADE_BUSY
@@ -87,7 +97,6 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
         if !is_busy || holder_pid.exists() || Instant::now() >= until {
             break;
         }
-        busy += 1;
     }
     let read = std::fs::read_to_string(&holder_pid);
     let holder = read
@@ -95,21 +104,15 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or_else(|| {
-            let (took, left, end) = &last;
-            let ended = match end {
-                UpgradeEnd::Answered => "with an answer".to_string(),
-                UpgradeEnd::TimedOut => "timed out".to_string(),
-                UpgradeEnd::Failed { kind, error } => {
-                    format!("with the connection's error, kind {kind:?}: {error}")
-                }
-            };
             panic!(
-                "the holder never ran; the upgrade: {answer:?}. Its last wait took {took:?} of the \
-                 {left:?} left and ended {ended}, after {busy} busy answers, {:?} since the first \
-                 ask (UPGRADE_AT_MOST {UPGRADE_AT_MOST:?}). The test read {frames} frames while \
-                 waiting, after {bytes_before} output bytes and {frames_before} other frames, and \
-                 {} output bytes in all; holder.pid: {read:?}",
+                "the holder never ran; the upgrade: {answer:?}. {} asks over {:?} \
+                 (UPGRADE_AT_MOST {UPGRADE_AT_MOST:?}), each as it went: {answers:#?}; the \
+                 script's starts, by time since the first ask: {:#?}. The test read {frames} \
+                 frames while waiting, after {bytes_before} output bytes and {frames_before} \
+                 other frames, and {} output bytes in all; holder.pid: {read:?}",
+                answers.len(),
                 asked.elapsed(),
+                script_starts(jar.dir.path(), asked_at),
                 seen.text.len(),
             )
         });
@@ -122,6 +125,39 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
         stop,
         _marks: marks,
     }
+}
+
+/// How an upgrade's wait ended, in words.
+fn ending(end: &UpgradeEnd) -> String {
+    match end {
+        UpgradeEnd::Answered => "with an answer".to_string(),
+        UpgradeEnd::TimedOut => "timed out".to_string(),
+        UpgradeEnd::Failed { kind, error } => {
+            format!("with the connection's error, kind {kind:?}: {error}")
+        }
+    }
+}
+
+/// The `ran-*` files a test's script left in `dir`, each with its time
+/// since `since`, oldest first: when each start of it ran.
+fn script_starts(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
+    let mut starts: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("ran-"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name())))
+        .collect();
+    starts.sort();
+    starts
+        .into_iter()
+        .map(|(at, name)| {
+            let after = at
+                .duration_since(since)
+                .map_or_else(|e| format!("-{:?}", e.duration()), |d| format!("{d:?}"));
+            format!("{after}: {}", name.to_string_lossy())
+        })
+        .collect()
 }
 
 fn assert_failed(h: &Held, what: &str) {
