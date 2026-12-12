@@ -298,6 +298,7 @@ fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_starts_again() {
             tabs(&mut app)
                 .active_info()
                 .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
                 .ends_with("[not started]")
         });
         assert!(!ran.exists(), "the program never ran");
@@ -549,7 +550,11 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
         eventually("the tab ended", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app).active_info().label.ends_with("[jar lost]")
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .ends_with("[jar lost]")
         });
         every_jar_ended(dir.path(), &dir.path().join("pid"));
         assert_eq!(
@@ -658,6 +663,7 @@ fn with_no_usable_jar_declined_tabs_stay_not_started_and_it_asks_once() {
             tabs(&mut app)
                 .active_info()
                 .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
                 .ends_with("[not started]")
         });
 

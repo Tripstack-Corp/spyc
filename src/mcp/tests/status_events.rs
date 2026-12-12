@@ -203,7 +203,7 @@ fn report_status_accepts_waiting_with_a_cleaned_note() {
     assert_ne!(accepted["result"]["isError"], json!(true), "{accepted}");
     let (status, note) = seen_receiver.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(status, "waiting");
-    assert_eq!(note.as_deref(), Some("CI on #641 [2J"));
+    assert_eq!(note.as_deref(), Some(r"CI on\n#641\u{1b}[2J"));
 
     let refused = call(json!({"status":"unknown"}));
     assert_eq!(refused["result"]["isError"], json!(true), "{refused}");

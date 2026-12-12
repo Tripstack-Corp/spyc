@@ -16,6 +16,7 @@ use serde_json::json;
 use super::App;
 use super::state::ProjectId;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
+use crate::pane::tabs::AsGiven;
 
 impl App {
     /// Run `f` with `id` as the project every handle resolves to, then put the
@@ -321,7 +322,7 @@ impl App {
         Some(json!({
             "id": pane_id,
             "tab": tab,
-            "label": entry.info.label,
+            "label": entry.info.label.as_given(AsGiven::PaneContextAnswer),
             "cwd": cwd,
             "worktree_root": worktree_root,
             "git_branch": git_branch,

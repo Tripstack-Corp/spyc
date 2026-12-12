@@ -62,7 +62,7 @@ fn verdict(e: &TabEntry) -> Vec<String> {
     if !is_agent(info) {
         return vec![format!(
             "\"{}\" is not a known agent, so it has no dot",
-            info.label
+            info.shown_label()
         )];
     }
     let source = if e.pane.is_closed() {
@@ -138,7 +138,7 @@ pub(super) fn activity_dump_lines(app: &App) -> Vec<String> {
             .as_deref()
             .and_then(|id| app.runtime.tab_of_pane(id));
         let who = match (c.pane_id.as_deref(), tab) {
-            (_, Some((n, t))) => format!("tab [{n}] \"{}\"", t.info.label),
+            (_, Some((n, t))) => format!("tab [{n}] \"{}\"", t.info.shown_label()),
             (Some(id), None) => format!("pane {id} (tab closed)"),
             (None, None) => "unattributed (an older proxy, or no live tab had its id)".into(),
         };
@@ -189,7 +189,7 @@ fn tab_report(i: usize, e: &TabEntry, is_active: bool, now: Instant) -> Vec<Stri
         format!(
             "{marker}[{}] \"{}\"  dot={}  agent={}  suspended={}  unseen_done={}",
             i + 1,
-            info.label,
+            info.shown_label(),
             info.activity.name(),
             is_agent(info),
             info.suspended,

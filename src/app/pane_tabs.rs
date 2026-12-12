@@ -8,6 +8,7 @@
 
 use super::pane_starts::Record;
 use super::{App, Effect, Mode, PaneTabs, Prompt, PromptKind, TabEntry, TabInfo, state};
+use crate::pane::tabs::AsGiven;
 
 /// Where a freshly-spawned tab lands. `Replace` keeps the restarted tab's
 /// number: appending after a close is what shifted every later tab left (#151).
@@ -114,7 +115,7 @@ impl App {
             .project()
             .pane_tabs
             .as_ref()
-            .map_or_else(|| "pane".to_string(), |t| t.active_info().label.clone())
+            .map_or_else(|| "pane".to_string(), |t| t.active_info().shown_label())
     }
 
     pub(super) fn active_tab_label(&self) -> String {
@@ -122,7 +123,7 @@ impl App {
             .project()
             .pane_tabs
             .as_ref()
-            .map_or_else(String::new, |t| t.active_info().label.clone())
+            .map_or_else(String::new, |t| t.active_info().shown_label())
     }
 
     /// Go to another tab, `pick` moving the active one, and give it the
@@ -372,8 +373,10 @@ impl App {
                     });
                 }
                 self.state.active_project_mut().focus = state::Focus::Pane;
-                self.state
-                    .flash_hint(format!("pane: {cmd} (^W k for list)"));
+                self.state.flash_hint(format!(
+                    "pane: {} (^W k for list)",
+                    spyc_jar::clean::shown_name(cmd)
+                ));
                 let entry = TabEntry::new(p, info);
                 match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
                     (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry),
@@ -544,7 +547,7 @@ impl App {
             // Currently suspended → this press RESUMES (SIGCONT); else suspends.
             let resume = info.suspended;
             info.suspended = !resume;
-            let label = info.label.clone();
+            let label = info.shown_label();
             if resume {
                 self.state.flash_info(format!("resumed {label}"));
             } else {
@@ -729,7 +732,7 @@ impl App {
         };
         let cmd = info.command.clone();
         let cwd = info.cwd.clone();
-        let label = info.label.clone();
+        let label = info.label.as_given(AsGiven::RestartKeepsName).to_owned();
         let owner = info.claim_owner.clone();
         let restart = match self.restart_of(idx) {
             Ok(restart) => restart,
@@ -768,7 +771,9 @@ impl App {
             // `[exited N]` annotation first — it's runtime display state, and
             // `mark_exited` skips any label already carrying one, so restoring
             // it verbatim leaves a live tab tagged "exited 0" for good.
-            entry.info.label = crate::pane::tabs::strip_exit_suffix(&label);
+            entry
+                .info
+                .relabel(&crate::pane::tabs::strip_exit_suffix(&label));
             if let Some(sid) = restart.claude_resume.clone() {
                 super::pane_restart::hand_back(entry, sid);
             }
@@ -795,7 +800,8 @@ impl App {
             .map(|entry| entry.info.id.clone())
             .map(|id| self.tab_origin(&id));
         self.noting_from(origin, |app| {
-            let shown = crate::shell::assignments::without_values(&cmd);
+            let shown =
+                spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(&cmd));
             app.state.flash_info(restart.note(&shown));
         });
     }

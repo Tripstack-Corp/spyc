@@ -564,7 +564,7 @@ impl App {
         };
         for (_, tabs) in ending {
             for entry in tabs.tabs_mut() {
-                let label = entry.info.label.clone();
+                let label = entry.info.shown_label();
                 let pid = entry.pane.process_id();
                 entry
                     .pane
@@ -616,10 +616,14 @@ impl App {
         let tabs = self.runtime.every_tab_set().flat_map(|(_, tabs)| {
             tabs.tabs()
                 .iter()
-                .map(|e| (e.info.label.clone(), &e.pane.host))
+                .map(|e| (e.info.shown_label(), &e.pane.host))
         });
-        let tasks = (self.runtime.background_tasks.tasks.iter())
-            .map(|t| (format!("task {}", t.title), &t.host));
+        let tasks = (self.runtime.background_tasks.tasks.iter()).map(|t| {
+            (
+                format!("task {}", spyc_jar::clean::shown_name(&t.title)),
+                &t.host,
+            )
+        });
         let capture =
             (self.runtime.pending_capture.iter()).map(|c| ("the capture".to_string(), &c.host));
         tabs.chain(tasks).chain(capture)

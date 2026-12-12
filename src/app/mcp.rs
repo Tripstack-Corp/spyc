@@ -8,6 +8,7 @@
 //! view + writable tools follow the column the user is working in.
 
 use super::App;
+use crate::pane::tabs::AsGiven;
 
 /// A report's backstop expiry: what it asked for, within its status's cap,
 /// which is also the default. Non-blocked reports fall back to output timing
@@ -258,12 +259,13 @@ impl App {
                 }
                 self.state.rebuild_rows();
                 let count = self.state.cur().rows.len();
+                // An agent's pattern, so cleaned before it is flashed (#1868).
                 let label = self
                     .state
                     .cur()
                     .temp_filter
                     .as_deref()
-                    .unwrap_or("(cleared)");
+                    .map_or_else(|| "(cleared)".to_owned(), spyc_jar::clean::shown_name);
                 self.state.flash_info(format!("[mcp] filter: {label}"));
                 self.write_context();
                 McpResponse::Ok {
@@ -383,7 +385,7 @@ impl App {
                 };
                 let info = &tabs.tabs()[idx].info;
                 let owner = info.claim_owner.clone();
-                let owner_label = info.label.clone();
+                let owner_label = info.label.as_given(AsGiven::ScopeClaimOwner).to_owned();
                 // Opaque monotonic-ish id (one past the current max). Reuse after a
                 // full release is harmless — waiters key on paths, not id.
                 let claim_id = self
@@ -818,23 +820,24 @@ impl App {
             entry.info.activity = live.status;
         }
         let pane_id = entry.info.id.clone();
-        let label = entry.info.label.clone();
+        let shown = entry.info.shown_label();
         self.state.agent_hud_status_reported(&pane_id);
-        report_answer(&status, idx + 1, &label, decision.err())
+        report_answer(&status, idx + 1, &shown, decision.err())
     }
 }
 
 /// What a status report answers: set, or recorded with why it wasn't applied.
+/// `shown` is the tab's label as shown.
 fn report_answer(
     status: &str,
     pane: usize,
-    label: &str,
+    shown: &str,
     ignored: Option<&str>,
 ) -> crate::mcp_cmd::McpResponse {
     let message = match ignored {
-        None => format!("status '{status}' set for pane {pane} ({label})"),
+        None => format!("status '{status}' set for pane {pane} ({shown})"),
         Some(reason) => {
-            format!("status '{status}' recorded for pane {pane} ({label}); not applied: {reason}")
+            format!("status '{status}' recorded for pane {pane} ({shown}); not applied: {reason}")
         }
     };
     crate::mcp_cmd::McpResponse::Ok { message }
@@ -905,7 +908,7 @@ fn hold_waiting(
         message: format!(
             "status 'waiting' recorded for pane {} ({}); not applied: {HELD_FOR_TURN_END}",
             idx + 1,
-            info.label
+            info.shown_label()
         ),
     }
 }

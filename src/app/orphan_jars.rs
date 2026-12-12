@@ -322,17 +322,18 @@ impl App {
     }
 }
 
-/// An orphan as the pop-up names it.
+/// An orphan as the pop-up names it: each field as its jar described it,
+/// cleaned (#1868).
 fn described(o: &Orphan) -> String {
-    let name = if o.label.is_empty() {
+    let name = spyc_jar::clean::shown_name(if o.label.is_empty() {
         &o.command
     } else {
         &o.label
-    };
+    });
     match (o.is.as_str(), o.project.is_empty()) {
-        ("task" | "capture", _) => format!("{name} ({})", o.is),
-        (_, true) => name.clone(),
-        (_, false) => format!("{name} (in {})", o.project),
+        ("task" | "capture", _) => format!("{name} ({})", spyc_jar::clean::shown_name(&o.is)),
+        (_, true) => name,
+        (_, false) => format!("{name} (in {})", spyc_jar::clean::shown_name(&o.project)),
     }
 }
 

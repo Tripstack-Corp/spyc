@@ -83,7 +83,8 @@ fn tab_label(app: &App) -> String {
         .expect("a pane tab")
         .active_info()
         .label
-        .clone()
+        .as_given(crate::pane::tabs::AsGiven::ForTest)
+        .to_owned()
 }
 
 /// An App over `work/` with one pane tab running `cmd`, the keyboard in it.

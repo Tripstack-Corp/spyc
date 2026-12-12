@@ -243,7 +243,7 @@ fn app_with_agent_tab(base: &Path, name: &str) -> App {
         "premise: it runs"
     );
     let info = active_info(&mut app);
-    info.label = "agent".to_string();
+    info.label = "agent".into();
     assert_eq!(
         info.agent().name(),
         name,

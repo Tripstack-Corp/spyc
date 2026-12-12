@@ -1,0 +1,469 @@
+//! #1868: a tab's label a program supplied, hostile here: escapes, format
+//! characters and hundreds of columns. It is kept as given, and each place
+//! that shows it shows it escaped and cut.
+
+use super::jar_start::{built_jar, end, jar_app, land, short_dir, tabs};
+use super::*;
+
+/// Escapes, a C1 CSI, a bidi override, a zero-width space, an isolate,
+/// combining marks and wide characters.
+const HOSTILE: &str = "\u{1b}]0;pwn\u{7}\u{1b}[2J\u{9b}31m\u{202e}\u{200b}\u{2066}evil e\u{301}\u{301} \u{6f22}\u{5b57}\u{6f22}\u{5b57}";
+
+/// [`HOSTILE`] and 220 more columns.
+fn hostile() -> String {
+    format!("{HOSTILE}{}", "x".repeat(220))
+}
+
+/// A character shown text never holds as itself.
+fn raw(c: char) -> bool {
+    c.is_control() || spyc_jar::clean::unseen(c)
+}
+
+/// `text` shows [`hostile`] escaped, never as itself, and cut.
+fn shown_cleaned(text: &str) {
+    assert!(!text.chars().any(raw), "the label shows raw: {text:?}");
+    assert!(
+        text.contains(r"\u{1b}]0;pwn"),
+        "the label shows escaped: {text:?}"
+    );
+    assert!(
+        !text.contains(&"x".repeat(80)),
+        "the label shows uncut: {text:?}"
+    );
+}
+
+/// An app with a `cat` tab in `dir`, labelled `label`.
+fn relabelled(dir: &std::path::Path, label: &str) -> App {
+    let mut app = App::test_app(dir.to_path_buf());
+    assert!(app.open_pane_tab_in("cat", dir));
+    app.runtime
+        .project_mut()
+        .pane_tabs
+        .as_mut()
+        .unwrap()
+        .active_info_mut()
+        .relabel(label);
+    app
+}
+
+/// A path holding [`HOSTILE`], hundreds of columns long, ending in its
+/// program's name.
+fn hostile_path() -> String {
+    format!("/tmp/{HOSTILE}/{}/bin/\u{202e}tool", "d".repeat(220))
+}
+
+fn width(text: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(text)
+}
+
+/// The rows of `app` drawn `w` by `h`.
+fn screen(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).expect("a terminal");
+    terminal.draw(|f| app.render(f)).expect("a frame");
+    let buf = terminal.backend().buffer();
+    (0..h)
+        .map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect())
+        .collect()
+}
+
+/// A report from spyc's status hook on Claude's `payload`.
+fn hook(app: &mut App, status: &str, payload: &serde_json::Value) {
+    let kept = crate::agent::status_hook::read_payload(payload.to_string().as_bytes())
+        .expect("a hook payload");
+    let answer = app.execute_mcp_command(crate::mcp_cmd::McpCommand::ReportStatus {
+        pane_id: None,
+        pane: None,
+        status: status.into(),
+        ttl_ms: None,
+        note: None,
+        session_id: Some("session-1".into()),
+        claude_home: None,
+        claude_credential: None,
+        hook_event: crate::agent::status_hook::StatusHookEvent::from_payload(&kept),
+    });
+    assert!(
+        matches!(answer, crate::mcp_cmd::McpResponse::Ok { .. }),
+        "{answer:?}"
+    );
+}
+
+/// `:detach tab` refused for want of a save names the tab cleaned.
+#[test]
+fn detach_tab_names_the_tab_cleaned() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        land(&mut app);
+        tabs(&mut app).active_info_mut().relabel(&hostile());
+        // A file where the sessions directory goes, so the save fails.
+        std::fs::write(dir.path().join("sessions"), "in the way").unwrap();
+        app.detach_tab("");
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        end(&mut app);
+        shown_cleaned(&flash);
+    });
+}
+
+/// A status report's answer names the tab cleaned.
+#[test]
+fn a_status_reports_answer_names_the_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = relabelled(&dir, &hostile());
+        let answer = app.execute_mcp_command(crate::mcp_cmd::McpCommand::ReportStatus {
+            pane_id: None,
+            pane: None,
+            status: "working".into(),
+            ttl_ms: None,
+            note: None,
+            session_id: None,
+            claude_home: None,
+            claude_credential: None,
+            hook_event: None,
+        });
+        let crate::mcp_cmd::McpResponse::Ok { message } = answer else {
+            panic!("{answer:?}");
+        };
+        shown_cleaned(&message);
+    });
+}
+
+/// A scope claim keeps its tab's label as given, and `:agent registry`
+/// shows it cleaned.
+#[test]
+fn agent_registry_shows_a_claims_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let label = hostile();
+        let mut app = relabelled(&dir, &label);
+        let answer = app.execute_mcp_command(crate::mcp_cmd::McpCommand::RegisterScope {
+            pane_id: None,
+            pane: None,
+            paths: vec!["src/lib.rs".into()],
+            intent: "editing".into(),
+            pr: None,
+            note: None,
+        });
+        assert!(
+            matches!(answer, crate::mcp_cmd::McpResponse::Ok { .. }),
+            "{answer:?}"
+        );
+        assert_eq!(
+            app.state.scope_registry[0].owner_label, label,
+            "stored as given"
+        );
+        let _ = super::super::commands::cmd_agent(&mut app, "registry");
+        let view = app.view.project().pager.as_ref().expect("a pager opened");
+        let lines: Vec<String> = view.lines.iter().map(ToString::to_string).collect();
+        let claim = lines
+            .iter()
+            .find(|l| l.starts_with("[1] "))
+            .unwrap_or_else(|| panic!("no claim listed: {lines:#?}"));
+        shown_cleaned(claim);
+    });
+}
+
+/// A tab's label is kept as given and shown only cleaned and cut.
+#[test]
+fn a_tab_label_is_kept_as_given_and_shown_cleaned() {
+    let label = crate::pane::tabs::TabLabel::new(hostile());
+    assert_eq!(
+        label.as_given(crate::pane::tabs::AsGiven::ForTest),
+        hostile(),
+        "kept as given"
+    );
+    shown_cleaned(&label.shown());
+}
+
+/// `^a j` names the tab it gives the keyboard to cleaned and cut.
+#[test]
+fn a_focus_hint_names_the_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = relabelled(&dir, &hostile());
+        app.set_pane_focus(false);
+        app.state.flash = None;
+        app.apply(&crate::keymap::Action::PaneFocusDown)
+            .expect("`^a j` applies");
+        assert!(
+            app.state.pane_focused(),
+            "premise: the pane has the keyboard"
+        );
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(flash.starts_with("focus: "), "premise: {flash:?}");
+        shown_cleaned(&flash);
+    });
+}
+
+/// `^a .` titles the tab's menu with its label cleaned and cut.
+#[test]
+fn a_tabs_menu_is_titled_with_its_label_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = relabelled(&dir, &hostile());
+        app.view.term_size = (200, 50);
+        app.open_tab_menu();
+        let title = app
+            .view
+            .chord_hint
+            .as_ref()
+            .map_or_default(|hint| hint.title.clone());
+        assert!(title.ends_with(" · ? all keys"), "premise: {title:?}");
+        shown_cleaned(&title);
+    });
+}
+
+/// What a quit says of each jar names its tab cleaned and cut.
+#[test]
+fn a_quit_names_each_jars_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let app = relabelled(&dir, &hostile());
+        let named: Vec<String> = app.jar_hosts().map(|(what, _)| what).collect();
+        assert_eq!(named.len(), 1, "{named:?}");
+        shown_cleaned(&named[0]);
+    });
+}
+
+/// A tab's end is noted with its label cleaned and cut, and how it ended.
+#[test]
+fn a_tabs_end_is_noted_with_its_label_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = App::test_app(dir.clone());
+        assert!(app.open_pane_tab_in("true", &dir));
+        app.runtime
+            .project_mut()
+            .pane_tabs
+            .as_mut()
+            .unwrap()
+            .active_info_mut()
+            .relabel(&hostile());
+        let ended = |app: &App| {
+            app.state
+                .events
+                .iter()
+                .find(|e| e.text.starts_with("tab ended"))
+                .map(|e| e.text.clone())
+        };
+        super::jar_start::eventually("the tab's end is noted", || {
+            app.drain_pane_output();
+            app.settle_events();
+            ended(&app).is_some()
+        });
+        let noted = ended(&app).expect("noted");
+        shown_cleaned(&noted);
+        assert!(noted.contains(" [exited "), "{noted}");
+    });
+}
+
+/// The tab bar shows a hostile label, and a path's, escaped and cut to 60
+/// columns, a path keeping its end, in scroll mode's capitals too.
+#[test]
+fn the_tab_bar_shows_a_hostile_label_cleaned_and_cut() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        for label in [hostile(), hostile_path()] {
+            let mut app = relabelled(&dir, &label);
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+            assert_eq!(
+                tabs.active_info()
+                    .label
+                    .as_given(crate::pane::tabs::AsGiven::ForTest),
+                label,
+                "stored as given"
+            );
+            for scrolling in [false, true] {
+                let cell = &crate::app::mouse::tab_hit::tab_layout(tabs, scrolling, 400)[0];
+                let drawn = cell.label_text.trim().to_owned();
+                assert!(!drawn.chars().any(raw), "shown raw: {drawn:?}");
+                assert!(width(&drawn) <= 60, "{} columns: {drawn}", width(&drawn));
+                assert!(
+                    drawn.to_lowercase().contains(r"\u{"),
+                    "not escaped: {drawn}"
+                );
+            }
+            let rows = screen(&mut app, 200, 40);
+            assert!(!rows.concat().chars().any(raw), "drawn raw");
+            let bar = rows
+                .iter()
+                .find(|row| row.contains("[1]"))
+                .expect("the tab bar's row");
+            assert!(bar.contains(r"\u{"), "{bar}");
+            if label.contains('/') {
+                assert!(bar.contains(r"\u{202e}tool"), "a path keeps its end: {bar}");
+            }
+        }
+    });
+}
+
+/// A saved session keeps the label as given, in the manifest and the file,
+/// and the `-r` picker's row shows it cleaned and cut.
+#[test]
+fn a_saved_session_keeps_the_label_and_the_picker_shows_it_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let label = hostile();
+        let mut app = relabelled(&dir, &label);
+        let mut saved = app.build_manifest();
+        saved.pid = None;
+        saved.process_started = None;
+        assert_eq!(saved.projects[0].tabs[0].label, label, "the manifest");
+        crate::state::sessions::save_session(&saved).unwrap();
+        let newest = crate::state::sessions::load_manifests()
+            .into_iter()
+            .max_by_key(|m| m.epoch_secs)
+            .expect("saved");
+        assert_eq!(newest.projects[0].tabs[0].label, label, "the file");
+        let mut viewer = App::test_app(dir);
+        viewer.view.term_size = (200, 40);
+        viewer.show_session_picker();
+        let lines: Vec<String> = viewer
+            .view
+            .project()
+            .pager
+            .as_ref()
+            .expect("the picker")
+            .lines
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let row = lines
+            .iter()
+            .find(|line| line.contains(r"\u{1b}"))
+            .unwrap_or_else(|| panic!("no row shows the label escaped: {lines:#?}"));
+        assert!(!row.contains(&"x".repeat(80)), "shown uncut: {row}");
+        for line in &lines {
+            assert!(!line.chars().any(raw), "shown raw: {line:?}");
+            assert!(width(line) <= 200, "{} columns", width(line));
+        }
+        assert!(!screen(&mut viewer, 200, 40).concat().chars().any(raw));
+    });
+}
+
+/// `spyc -r` brings the label back as given, however long, and
+/// `get_spyc_context` answers it so.
+#[test]
+fn a_restore_brings_the_label_back_as_given() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    for (i, label) in [hostile(), hostile_path(), "x".repeat(5000)]
+        .into_iter()
+        .enumerate()
+    {
+        crate::state::with_state_root(&dir.join(format!("state-{i}")), || {
+            let mut app = relabelled(&dir, &label);
+            let mut saved = app.build_manifest();
+            saved.pid = None;
+            saved.process_started = None;
+            crate::state::sessions::save_session(&saved).unwrap();
+            let newest = crate::state::sessions::load_manifests()
+                .into_iter()
+                .max_by_key(|m| m.epoch_secs)
+                .expect("saved");
+            let mut back = App::test_app(dir.clone());
+            back.restore_session(&newest);
+            back.apply_pane_starts();
+            let tabs = back.runtime.project().pane_tabs.as_ref().expect("restored");
+            assert_eq!(
+                tabs.tabs()[0]
+                    .info
+                    .label
+                    .as_given(crate::pane::tabs::AsGiven::ForTest),
+                label,
+                "restored as given"
+            );
+            let id = tabs.tabs()[0].info.id.clone();
+            let project = back.state.active;
+            let answer = back.execute_mcp_command(crate::mcp_cmd::McpCommand::CallerContext {
+                pane_id: Some(id),
+                project,
+            });
+            let crate::mcp_cmd::McpResponse::Ok { message } = answer else {
+                panic!("{answer:?}");
+            };
+            let context: serde_json::Value = serde_json::from_str(&message).unwrap();
+            assert_eq!(
+                context["pane"]["label"],
+                label.as_str(),
+                "answered as given"
+            );
+        });
+    }
+}
+
+/// When the active tab's report landed.
+fn reported_at(app: &mut App) -> std::time::Instant {
+    tabs(app)
+        .active_info()
+        .reported
+        .as_ref()
+        .expect("a report")
+        .at
+}
+
+/// A blocked agent's ping names its tab cleaned.
+#[test]
+fn a_ping_names_the_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = super::agent_readiness::agent_app(tmp.path(), "claude");
+        tabs(&mut app).active_info_mut().relabel(&hostile());
+        let prompt = serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": "p"});
+        hook(&mut app, "working", &prompt);
+        let at = reported_at(&mut app);
+        let _ = app.settle_agent_activity(at, &mut RunCtx::for_test());
+        let asks = serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash"});
+        hook(&mut app, "blocked", &asks);
+        let at = reported_at(&mut app);
+        let (_, effects) = app.settle_agent_activity(at, &mut RunCtx::for_test());
+        let ping = effects
+            .iter()
+            .find_map(|fx| match fx {
+                Effect::Notify {
+                    system: Some((summary, _)),
+                    ..
+                } => Some(summary.clone()),
+                Effect::Notify {
+                    osc9: Some(line), ..
+                } => Some(line.clone()),
+                _ => None,
+            })
+            .expect("a ping");
+        shown_cleaned(&ping);
+    });
+}
+
+/// An agent's MCP connection is noted with its tab cleaned and cut.
+#[test]
+fn an_mcp_connection_is_noted_with_its_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = relabelled(&dir, &hostile());
+        let id = tabs(&mut app).active_info().id.clone();
+        app.execute_mcp_command(crate::mcp_cmd::McpCommand::ConnectionInitialized {
+            conn: 7,
+            pane_id: Some(id),
+        });
+        app.settle_events();
+        let noted = app
+            .state
+            .events
+            .iter()
+            .find(|e| e.text.starts_with("MCP: "))
+            .map(|e| e.text.clone())
+            .expect("the connection is noted");
+        shown_cleaned(&noted);
+    });
+}

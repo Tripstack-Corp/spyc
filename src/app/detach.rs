@@ -467,14 +467,17 @@ impl App {
                 .iter()
                 .find(|e| !e.pane.is_closed() && !e.pane.host.jarred())
             {
-                return Some(format!("the tab {}", entry.info.label));
+                return Some(format!("the tab {}", entry.info.shown_label()));
             }
         }
         if let Some(capture) = &self.runtime.pending_capture
             && !capture.finished
             && !capture.host.jarred()
         {
-            return Some(format!("the capture {}", capture.title));
+            return Some(format!(
+                "the capture {}",
+                spyc_jar::clean::shown_name(&capture.title)
+            ));
         }
         self.runtime
             .background_tasks

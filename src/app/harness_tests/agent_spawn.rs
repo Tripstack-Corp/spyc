@@ -90,6 +90,49 @@ fn an_env_prefixed_agent_tab_is_that_agents() {
             info.launched_agent().kind(),
             crate::state::sessions::AgentKind::Codex
         );
-        assert_eq!(info.label, exe, "labelled by its program");
+        assert_eq!(
+            info.label.as_given(crate::pane::tabs::AsGiven::ForTest),
+            exe,
+            "labelled by its program"
+        );
+    });
+}
+
+/// #1868: a tab's label is data, the program its command names, however
+/// long, and other code compares it; only the drawn tab cleans and cuts it,
+/// keeping its end. The path is made deep here, so it outruns the cut on
+/// every platform, not only where the temp dir is long.
+#[test]
+fn a_long_program_path_is_the_tabs_label_and_cut_only_where_drawn() {
+    /// The most columns a drawn name takes (`spyc_jar::clean::NAME_AT_MOST`).
+    const DRAWN_AT_MOST: usize = 60;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let mut deep = std::fs::canonicalize(tmp.path()).unwrap();
+        for depth in 0..6 {
+            deep.push(format!("a-directory-at-depth-{depth}"));
+        }
+        let exe = fake_agent(&deep, "codex").display().to_string();
+        assert!(exe.chars().count() > DRAWN_AT_MOST, "premise: {exe}");
+        let mut app = App::test_app(deep.clone());
+        assert!(app.open_pane_tab_in(&exe, &deep));
+        let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+        assert_eq!(
+            tabs.tabs()[0]
+                .info
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest),
+            exe,
+            "the label is its program, uncut"
+        );
+        let drawn = crate::app::mouse::tab_hit::tab_layout(tabs, false, 400)[0]
+            .label_text
+            .trim()
+            .to_owned();
+        assert!(drawn.ends_with("/bin/codex"), "{drawn}");
+        assert!(
+            unicode_width::UnicodeWidthStr::width(drawn.as_str()) <= DRAWN_AT_MOST,
+            "{drawn}"
+        );
     });
 }

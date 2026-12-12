@@ -18,6 +18,8 @@
 //!   relies on.
 //! - [`client`]: the owner's end of the socket, for spyc and the tests, and
 //!   the client rule every client keeps through it (`client/rule.rs`).
+//! - [`clean`]: text neither spyc nor the jar wrote, made fit to show: the
+//!   one cleaner both use (#1868).
 //! - [`attach`]: the attach client, a raw relay to a real terminal.
 //! - [`cli`]: the `spyc-jar` command line.
 //! - `threads`: every thread the crate starts, the OS's refusal an error.
@@ -40,6 +42,7 @@
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod attach;
+pub mod clean;
 pub mod cli;
 pub mod client;
 pub mod handover;

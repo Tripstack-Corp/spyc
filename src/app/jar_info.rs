@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use super::App;
+use crate::pane::tabs::AsGiven;
 use crate::state::sessions::AgentKind;
 
 impl App {
@@ -23,7 +24,9 @@ impl App {
                 continue;
             };
             for entry in tabs.tabs() {
-                let label = crate::pane::tabs::strip_exit_suffix(&entry.info.label);
+                let label = crate::pane::tabs::strip_exit_suffix(
+                    entry.info.label.as_given(AsGiven::JarRecord),
+                );
                 entry.pane.host.tell_jar(&[
                     ("is", "pane"),
                     ("command", &entry.info.command),

@@ -121,6 +121,8 @@ impl MakeMenu {
     }
 
     /// `target`'s row: its `:make` key, its label, and the run it fires.
+    /// The key shows the target's name, the Makefile's own text, cleaned and
+    /// cut (`clean::shown_name`); the run names it as it is.
     fn row(&self, target: &MakeTarget) -> (String, String, HintEntry) {
         let run = MakeRun {
             dir: self.dir.clone(),
@@ -128,7 +130,7 @@ impl MakeMenu {
             args: vec![target.name.clone()],
         };
         (
-            format!(":make {}", target.name),
+            format!(":make {}", spyc_jar::clean::shown_name(&target.name)),
             row_label(target),
             HintEntry::Command(Some(CommandRow::Make(run))),
         )
@@ -317,10 +319,13 @@ impl App {
     }
 
     /// Run `run`'s target as a `!` capture from its directory: what a make
-    /// menu row and `:make <target>` both do.
+    /// menu row and `:make <target>` both do. The pager's title shows the
+    /// command cleaned and cut (`clean::shown_name`): a target's name is the
+    /// Makefile's own text.
     pub(super) fn run_make(&mut self, run: &MakeRun) {
         let command = run.command();
-        self.start_capture_in(&command, &command, &command, &run.dir);
+        let title = spyc_jar::clean::shown_name(&command);
+        self.start_capture_in(&command, &title, &command, &run.dir);
     }
 }
 
@@ -355,16 +360,10 @@ pub(super) fn cmd_make(app: &mut App, args: &str) -> Vec<Effect> {
     Vec::new()
 }
 
-/// A target's row label: its own, the default goal's marked, and nothing a
-/// terminal would read as a control sequence.
+/// A target's row label: its comment, the Makefile's own text, cleaned and
+/// cut (`clean::shown_name`), the default goal's marked.
 fn row_label(target: &MakeTarget) -> String {
-    let label: String = target
-        .label
-        .as_deref()
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
+    let label = spyc_jar::clean::shown_name(target.label.as_deref().unwrap_or_default());
     match (label.is_empty(), target.default) {
         (_, false) => label,
         (true, true) => "(default)".to_string(),

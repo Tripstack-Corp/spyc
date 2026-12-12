@@ -567,7 +567,11 @@ fn taken_tabs_join_the_project_in_view_and_their_file_goes() {
         assert_eq!(app.state.open_projects().count(), 2, "a project opened");
         assert_eq!(app.state.active, x);
         let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
-        let labels: Vec<&str> = tabs.tabs().iter().map(|e| e.info.label.as_str()).collect();
+        let labels: Vec<&str> = tabs
+            .tabs()
+            .iter()
+            .map(|e| e.info.label.as_given(crate::pane::tabs::AsGiven::ForTest))
+            .collect();
         assert_eq!(labels, ["claude", "moved-cat"]);
         assert_eq!(tabs.active_index(), 1);
         assert!(app.state.pane_focused());
