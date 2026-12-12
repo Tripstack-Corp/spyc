@@ -145,7 +145,7 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/tabs.rs",
-        "\"{} [{suffix}]\", entry.info.label",
+        "entry.info.label.as_given(AsGiven::ExitMarkStore)",
         "the label stored with spyc's `[exited N]`, shown through `shown_label`",
     ),
 ];
