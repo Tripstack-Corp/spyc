@@ -749,7 +749,7 @@ fn rule_two_reads_every_shape_of_a_name() {
         let text: Vec<char> = snippet.chars().collect();
         raw_shows(&code, &text).1.len()
     };
-    for snippet in [
+    let missed: Vec<&str> = [
         "fn f(info: &Info) -> String { let (shown, _n) = (info.label.clone(), 0); format!(\"tab '{shown}'\") }",
         "fn f(t: &Tabs) -> String { let (label, id) = { let info = t.get(); (info.label.clone(), info.id.clone()) }; format!(\"can't detach tab {label}: {id}\") }",
         "fn f(label: &str) -> String { format!(\"set for pane ({label})\") }",
@@ -757,9 +757,16 @@ fn rule_two_reads_every_shape_of_a_name() {
         "fn f(tabs: &[Tab]) { for (id, name) in tabs.iter().map(|t| (t.id, t.info.label.clone())) { let _ = format!(\"{id} {name}\"); } }",
         "fn f(c: &Claim) -> String { format!(\"[{}] {}\", c.id, c.owner_label) }",
         "fn f(v: &V) -> String { let (name, n) = if v.ok { (v.info.label.clone(), 1) } else { (String::new(), 0) }; format!(\"{name} {n}\") }",
-    ] {
-        assert!(offenders(snippet) > 0, "missed: {snippet}");
-    }
+        "fn f(info: &Info) -> String { let label = info.label.as_given().to_owned(); let mut shown = String::new(); shown.push_str(&label); format!(\"tab '{shown}'\") }",
+        "fn f(info: &Info) -> String { let tab_info = info; format!(\"{}\", tab_info.label.as_given()) }",
+        "fn f(info: &Info) -> String { let tab_info = info; format!(\"{:?}\", tab_info.label) }",
+        "fn f(info: &Info) -> String { let TabInfo { label, .. } = info; format!(\"{}\", label.as_given()) }",
+        "fn f(info: &Info) -> String { let TabInfo { label, .. } = info; format!(\"{label:?}\") }",
+    ]
+    .into_iter()
+    .filter(|snippet| offenders(snippet) == 0)
+    .collect();
+    assert!(missed.is_empty(), "missed:\n{}", missed.join("\n"));
     for snippet in [
         "fn f(info: &Info) -> String { let (shown, _n) = (info.shown_label(), 0); format!(\"tab '{shown}'\") }",
         "fn f(info: &Info) -> String { let (shown, kept) = (info.shown_label(), info.label.clone()); format!(\"tab '{shown}'\") }",
@@ -768,6 +775,10 @@ fn rule_two_reads_every_shape_of_a_name() {
         "fn f(landed: Vec<Moved>) { for Moved { shown, name } in landed { let _ = format!(\"{shown} runs on as {name}\"); } }",
         "fn f(c: &Claim) -> String { format!(\"{}\", crate::pane::tabs::shown_label(&c.owner_label)) }",
         "fn f(v: &V) -> String { let (path, n) = if v.ok { (v.path.clone(), 1) } else { let title = v.title.clone(); (v.tmp.clone(), title.len()) }; format!(\"{path} {n}\") }",
+        "fn f(info: &Info) -> String { let label = info.label.as_given().to_owned(); let mut shown = String::new(); shown.push_str(&shown_label(&label)); format!(\"tab '{shown}'\") }",
+        "fn f(info: &Info) -> String { let tab_info = info; format!(\"{}\", tab_info.shown_label()) }",
+        "fn f(info: &Info) -> String { let TabInfo { label, .. } = info; format!(\"{}\", shown_label(label.as_given())) }",
+        "fn f(info: &Info) -> String { let Moved { shown, at } = info.moved(); format!(\"{shown} at {at}\") }",
     ] {
         assert_eq!(offenders(snippet), 0, "read as raw: {snippet}");
     }
