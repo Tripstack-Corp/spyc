@@ -4,6 +4,8 @@
 //! `SPYC_JAR_RESUME_FAULT` makes a debug build's resume fail as asked.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use spyc_jar::client::Client;
@@ -351,5 +353,58 @@ fn a_held_jar_bound_again_keeps_one_acceptor() {
     assert!(
         after <= before,
         "the held jar has {after} descriptors open after three rebinds, {before} before"
+    );
+}
+
+/// Longer than the 5 s a held jar's write to a connection once took before
+/// it gave the connection up (#1922).
+const PAST_A_HELD_WRITE: Duration = Duration::from_secs(15);
+
+/// #1922: a held jar counts a connection that crossed gone when it closes,
+/// not when a write to it stalls. The requester stops reading, its
+/// connection open, and pings on until the jar can't write its answers;
+/// held so past the 5 s a held jar's write once took, it reads again, its
+/// last ping is answered, and the program lives.
+#[test]
+fn a_held_jar_keeps_a_connection_that_stops_reading() {
+    let h = held_by("error");
+    assert_failed(&h, "held");
+    let Held { jar, owner, .. } = h;
+    let program = jar.program.expect("the program's pid");
+    let (mut rx, tx) = owner.split();
+    let stop = Arc::new(AtomicBool::new(false));
+    let pinger = {
+        let (tx, stop) = (tx.clone(), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut n = 0;
+            while !stop.load(Ordering::SeqCst) && tx.send(&Msg::Ping { n }).is_ok() {
+                n += 1;
+            }
+        })
+    };
+    std::thread::sleep(PAST_A_HELD_WRITE);
+    stop.store(true, Ordering::SeqCst);
+    let last = u64::MAX;
+    let mut marked = false;
+    let mut patience = Patience::new("the last ping's answer");
+    let answered = loop {
+        match rx.recv(Duration::from_millis(200)) {
+            Ok(Some(Msg::Pong { n })) if n == last => break true,
+            Ok(_) => {}
+            Err(_) => break false,
+        }
+        if !marked && pinger.is_finished() {
+            marked = true;
+            if tx.send(&Msg::Ping { n: last }).is_err() {
+                break false;
+            }
+        }
+        patience.tick(String::new);
+    };
+    let alive = running(program);
+    assert!(
+        answered && alive,
+        "a held jar gave up a connection that only stopped reading: its last ping answered: \
+         {answered}, its program alive: {alive}"
     );
 }
