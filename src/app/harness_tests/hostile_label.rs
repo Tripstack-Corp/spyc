@@ -175,6 +175,44 @@ fn a_tab_label_is_kept_as_given_and_shown_cleaned() {
     shown_cleaned(&label.shown());
 }
 
+/// `^a j` names the tab it gives the keyboard to cleaned and cut.
+#[test]
+fn a_focus_hint_names_the_tab_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = relabelled(&dir, &hostile());
+        app.set_pane_focus(false);
+        app.state.flash = None;
+        app.apply(&crate::keymap::Action::PaneFocusDown)
+            .expect("`^a j` applies");
+        assert!(app.state.pane_focused(), "premise: the pane has the keyboard");
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(flash.starts_with("focus: "), "premise: {flash:?}");
+        shown_cleaned(&flash);
+    });
+}
+
+/// `^a .` titles the tab's menu with its label cleaned and cut.
+#[test]
+fn a_tabs_menu_is_titled_with_its_label_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = relabelled(&dir, &hostile());
+        app.view.term_size = (200, 50);
+        app.open_tab_menu();
+        let title = app
+            .view
+            .chord_hint
+            .as_ref()
+            .map(|hint| hint.title.clone())
+            .unwrap_or_default();
+        assert!(title.ends_with(" · ? all keys"), "premise: {title:?}");
+        shown_cleaned(&title);
+    });
+}
+
 /// What a quit says of each jar names its tab cleaned and cut.
 #[test]
 fn a_quit_names_each_jars_tab_cleaned() {
