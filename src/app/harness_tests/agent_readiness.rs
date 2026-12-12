@@ -1372,3 +1372,43 @@ fn first_codex_consent_explains_restart_and_review_without_authorizing_hooks() {
         });
     });
 }
+
+/// #1449 H11: a status hook from a later install may report a state this
+/// running spyc predates. It counts as `working`, the nearest known state,
+/// so the tab's dot moves rather than staying where it was.
+#[test]
+fn a_report_of_a_state_this_spyc_doesnt_know_counts_as_working() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = agent_app(dir.path(), "claude");
+    let activity = |app: &App| {
+        app.runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .unwrap()
+            .active_info()
+            .activity
+    };
+    report(&mut app, "idle");
+    assert_eq!(
+        activity(&app),
+        AgentActivity::Idle,
+        "premise: idle reported"
+    );
+    let response = app.execute_mcp_command(McpCommand::ReportStatus {
+        pane_id: None,
+        pane: None,
+        status: "a-later-state".into(),
+        ttl_ms: Some(120_000),
+        note: None,
+        session_id: Some("session-1".into()),
+        claude_home: None,
+        claude_credential: None,
+        hook_event: None,
+    });
+    assert!(
+        matches!(response, McpResponse::Ok { .. }),
+        "a state this spyc doesn't know was refused: {response:?}"
+    );
+    assert_eq!(activity(&app), AgentActivity::Working);
+}

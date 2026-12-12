@@ -1010,4 +1010,17 @@ mod tests {
         assert!(info.reported.is_none());
         assert!(info.carried_live.is_none());
     }
+
+    /// #1449 H11 on the move path: a project moved from a later spyc carries
+    /// a state this spyc doesn't know, and it lands as working.
+    #[test]
+    fn a_carried_state_this_spyc_doesnt_know_lands_as_working() {
+        let mut info = carrying("a-later-state");
+        land_carried_status(&mut info, true);
+        assert_eq!(
+            info.activity,
+            AgentActivity::Working,
+            "the carried state was dropped"
+        );
+    }
 }
