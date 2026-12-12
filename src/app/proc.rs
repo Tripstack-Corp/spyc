@@ -294,6 +294,7 @@ fn foreground_command(
         cmd.arg0(program);
     }
     cmd.args(args);
+    spyc_jar::pause::scrub(&mut cmd);
     cmd.envs(place.env.iter().map(|(k, v)| (k, v)));
     if let Some(dir) = place.cwd {
         cmd.current_dir(dir);

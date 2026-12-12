@@ -18,7 +18,7 @@
 //!
 //! spyc's pause points are the same mechanism ([`at_in`]) asked for by
 //! variables of its own ([`SPYC`]), which a spyc passes on to nothing it
-//! starts ([`passed_on`]); the jar's ([`JAR`]) a spyc passes on to its jars.
+//! starts ([`passed_on`], [`scrub`]); the jar's ([`JAR`]) a spyc passes on to its jars.
 //!
 //! Every point is also a fault point: `SPYC_JAR_PANIC_AT` names one where a
 //! debug build panics, once per process: the first time it is reached, or
@@ -138,6 +138,18 @@ pub fn passed_on(key: &std::ffi::OsStr) -> bool {
 pub const fn passed_on(_: &std::ffi::OsStr) -> bool {
     true
 }
+
+/// Take out of `cmd`'s environment each variable of this process's that it
+/// passes on to nothing ([`passed_on`]).
+#[cfg(debug_assertions)]
+pub fn scrub(cmd: &mut std::process::Command) {
+    for (kept, _) in std::env::vars_os().filter(|(k, _)| !passed_on(k)) {
+        cmd.env_remove(kept);
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn scrub(_: &mut std::process::Command) {}
 
 /// Stop at the pause point `name`, once per process, when `vars` ask for
 /// it and the test has made its FIFO.

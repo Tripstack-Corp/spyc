@@ -289,9 +289,7 @@ mod imp {
         if let Some(arg0) = &spawn.arg0 {
             cmd.arg0(arg0);
         }
-        for (kept, _) in std::env::vars_os().filter(|(k, _)| !crate::pause::passed_on(k)) {
-            cmd.env_remove(kept);
-        }
+        crate::pause::scrub(&mut cmd);
         cmd.args(&spawn.args)
             .envs(spawn.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::from(stdin))
