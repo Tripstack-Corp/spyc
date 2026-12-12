@@ -1,4 +1,7 @@
 //! What a jar says about itself (R31), and what saying it costs the jar.
+//! These tests live here, not beside `crates/spyc-jar/tests/wire_v1.rs`:
+//! the jar binary is built by spyc's package, so the `spyc-jar` crate's own
+//! tests can't start one.
 
 use super::*;
 
@@ -104,4 +107,229 @@ exec sleep 1000"#;
         Some(job.to_string()),
         "the job {job} turned the kitty flags on, and its shell {shell} is in front: {fields:?}"
     );
+}
+
+/// The pairs spyc tells a tab's jar (`app/jar_info.rs`) and reads back
+/// from it once the spyc that told them has gone (`pane/jar/orphans.rs`),
+/// with the values told here.
+const TOLD: &[(&str, &str)] = &[
+    ("is", "pane"),
+    ("label", "claude"),
+    ("command", "claude --resume"),
+    ("agent", "claude"),
+    ("project", "spyc"),
+    ("project_home", "/home/someone/spyc"),
+    ("pane_id", "0193a4b2-7c1d-7e8f-9a0b-1c2d3e4f5a6b"),
+];
+
+/// The value of `key` in `fields`, or none where the jar gives none.
+fn pair<'a>(fields: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    fields
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+}
+
+/// Whether `value` is a whole number in decimal, as spyc parses a pid.
+fn is_count(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether `value` is how a jar with no owner says so, `none` or `none for
+/// N s`, whose `none` spyc reads.
+fn says_no_owner(value: &str) -> bool {
+    value == "none"
+        || value
+            .strip_prefix("none for ")
+            .and_then(|rest| rest.strip_suffix(" s"))
+            .is_some_and(is_count)
+}
+
+/// Send `msg`, then a ping, and wait for its pong: the jar reads an owner's
+/// frames in order, so what came before the ping has been taken in.
+fn taken_in(owner: &mut Client, msg: &Msg, n: u64) {
+    owner.send(msg).expect("send to the jar");
+    owner.send(&Msg::Ping { n }).expect("ping the jar");
+    loop {
+        match next_msg(owner) {
+            Ok(Some(Msg::Pong { n: got })) if got == n => return,
+            Ok(Some(_)) => {}
+            other => panic!("the owner's connection ended: {other:?}"),
+        }
+    }
+}
+
+/// #1449 H9: each `describe` key spyc reads from a jar is there, in the
+/// grammar spyc reads it in, from a jar of this build: while an owner is
+/// attached, once its program has exited, and once that owner has gone. A
+/// later spyc reads these from a version-1 jar for as long as it runs, so a
+/// key renamed, or a value spelled another way, is a new version.
+#[test]
+fn every_describe_key_spyc_reads_keeps_its_grammar() {
+    let argv = ["/bin/sh", "-c", "read line; exit 3"];
+    let since_epoch = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_secs()
+    };
+    let before = since_epoch();
+    let mut jar = Jar::spawn_placed(
+        Placed {
+            socket: None,
+            cwd: Some("prog".into()),
+        },
+        (None, &[]),
+        None,
+        &[],
+        &argv,
+        Some(spyc_jar::cli::UNTIL_READ),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    taken_in(&mut owner, &Msg::Replay { from: 0 }, 0);
+    for (n, (key, value)) in (1..).zip(TOLD) {
+        let told = Msg::SetInfo {
+            key: (*key).to_string(),
+            value: (*value).to_string(),
+        };
+        taken_in(&mut owner, &told, n);
+    }
+    // spyc's own socket, which the pane's hooks follow (R30a), and what kind
+    // of terminal an attached client is (R18).
+    let kinds = [
+        ("owner_mcp", "/tmp/spyc/mcp-4242.sock"),
+        ("terminal", "ssh"),
+    ];
+    for (n, (key, value)) in (100..).zip(kinds) {
+        let told = Msg::SetInfo {
+            key: key.to_string(),
+            value: value.to_string(),
+        };
+        taken_in(&mut owner, &told, n);
+    }
+
+    let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
+    let program = jar.program.expect("the welcome names the program");
+    assert_eq!(pair(&fields, "owner"), Some("connected"), "{fields:?}");
+    assert_eq!(
+        pair(&fields, "owner_pid"),
+        Some(std::process::id().to_string().as_str()),
+        "the owner's pid, in decimal: {fields:?}"
+    );
+    assert_eq!(
+        pair(&fields, "program"),
+        Some(argv.join(" ").as_str()),
+        "the program's arguments, joined by single spaces: {fields:?}"
+    );
+    assert_eq!(
+        pair(&fields, "program_pid"),
+        Some(program.to_string().as_str()),
+        "the program's pid, in decimal: {fields:?}"
+    );
+    let cwd = jar.dir.path().join("prog");
+    assert_eq!(
+        pair(&fields, "cwd"),
+        Some(cwd.display().to_string().as_str()),
+        "the program's directory, as started: {fields:?}"
+    );
+    let build = pair(&fields, "build").expect("a build, empty outside a store");
+    assert!(
+        !build.contains('/') && !build.contains(char::is_whitespace),
+        "a build is one store entry's name, or empty: {build:?}"
+    );
+    for (key, value) in TOLD.iter().copied().chain(kinds) {
+        assert_eq!(pair(&fields, key), Some(value), "{key} as told: {fields:?}");
+    }
+    // What `spyc jars` (`pane/jar/listing.rs`) reads: when the jar started,
+    // which it parses, the jar's own pid, and the linger, log and record it
+    // shows as they are.
+    let created = pair(&fields, "created")
+        .and_then(|at| at.parse::<u64>().ok())
+        .expect("when the jar started, in seconds since the epoch, in decimal");
+    assert!(
+        (before.saturating_sub(5)..=since_epoch() + 5).contains(&created),
+        "the jar started at {created} s, between {before} s and now: {fields:?}"
+    );
+    let jar_pid = pair(&fields, "pid").expect("the jar's own pid");
+    assert!(
+        is_count(jar_pid) && Some(jar_pid) != pair(&fields, "program_pid"),
+        "the jar's own pid, in decimal: {fields:?}"
+    );
+    let linger = pair(&fields, "linger").expect("how long the program runs on with no owner");
+    assert!(
+        linger == "until an owner returns" || linger.strip_suffix(" ms").is_some_and(is_count),
+        "a linger is `until an owner returns` or `N ms`: {linger:?}"
+    );
+    assert!(
+        pair(&fields, "log").is_some_and(|log| !log.is_empty()),
+        "what the jar's log holds: {fields:?}"
+    );
+    assert_eq!(
+        pair(&fields, "record"),
+        Some(
+            spyc_jar::record::path(&jar.socket)
+                .display()
+                .to_string()
+                .as_str()
+        ),
+        "the record a failed jar leaves beside its socket: {fields:?}"
+    );
+    for key in ["exit", "owner_left"] {
+        assert_eq!(
+            pair(&fields, key),
+            None,
+            "{key} before it happened: {fields:?}"
+        );
+    }
+
+    owner
+        .send(&Msg::Input {
+            bytes: b"\n".to_vec(),
+        })
+        .expect("let the program end");
+    loop {
+        match next_msg(&mut owner) {
+            Ok(Some(Msg::Exited { .. })) => break,
+            Ok(Some(_)) => {}
+            other => panic!("the owner's connection ended: {other:?}"),
+        }
+    }
+    let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
+    assert_eq!(
+        pair(&fields, "exit"),
+        Some("3"),
+        "an exit is its code in decimal, or `signal N`: {fields:?}"
+    );
+
+    drop(owner);
+    eventually("the jar to say why its owner left", || {
+        let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
+        pair(&fields, "owner_left").is_some()
+    });
+    let fields = spyc_jar::client::describe(&jar.socket).expect("describe");
+    assert_eq!(
+        pair(&fields, "owner_left"),
+        Some("closed"),
+        "why the owner left: `closed`, `detached` or `silent`: {fields:?}"
+    );
+    let no_owner = pair(&fields, "owner").expect("an owner field");
+    assert!(says_no_owner(no_owner), "with no owner: {no_owner:?}");
+    assert_eq!(
+        pair(&fields, "owner_pid"),
+        Some(""),
+        "no owner's pid: {fields:?}"
+    );
+    assert_eq!(
+        pair(&fields, "owner_mcp"),
+        None,
+        "the socket of an owner that has gone: {fields:?}"
+    );
+    for (key, value) in TOLD {
+        assert_eq!(
+            pair(&fields, key),
+            Some(*value),
+            "{key}, kept once its owner went: {fields:?}"
+        );
+    }
+    assert_eq!(pair(&fields, "exit"), Some("3"), "{fields:?}");
 }
