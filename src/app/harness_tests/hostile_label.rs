@@ -186,7 +186,10 @@ fn a_focus_hint_names_the_tab_cleaned() {
         app.state.flash = None;
         app.apply(&crate::keymap::Action::PaneFocusDown)
             .expect("`^a j` applies");
-        assert!(app.state.pane_focused(), "premise: the pane has the keyboard");
+        assert!(
+            app.state.pane_focused(),
+            "premise: the pane has the keyboard"
+        );
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(flash.starts_with("focus: "), "premise: {flash:?}");
         shown_cleaned(&flash);

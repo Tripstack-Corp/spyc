@@ -496,7 +496,12 @@ fn let_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
         return Vec::new();
     }
     let pattern: String = pattern_of(&rest[..eq]).iter().collect();
-    let pattern: Vec<char> = pattern.trim().trim_start_matches("mut ").trim().chars().collect();
+    let pattern: Vec<char> = pattern
+        .trim()
+        .trim_start_matches("mut ")
+        .trim()
+        .chars()
+        .collect();
     let init = &rest[eq + 1..];
     let init = &init[..expression_end(init, in_condition(code, at))];
     if !pattern.is_empty() && pattern.iter().all(|&c| ident(c)) {
@@ -1057,7 +1062,10 @@ fn as_given_callers(code: &[char]) -> Vec<String> {
         .map(|at| {
             let start = function_start(code, at);
             if code[start..].starts_with(&['f', 'n', ' ']) {
-                code[start + 3..].iter().take_while(|&&c| ident(c)).collect()
+                code[start + 3..]
+                    .iter()
+                    .take_while(|&&c| ident(c))
+                    .collect()
             } else {
                 String::new()
             }
@@ -1069,12 +1077,8 @@ fn as_given_callers(code: &[char]) -> Vec<String> {
 /// than [`AS_GIVEN`] lists it, and each entry listed more often than it is
 /// called.
 fn unlisted_as_given(calls: &[(String, String)]) -> (Vec<String>, Vec<String>) {
-    let count = |path: &str, name: &str| {
-        calls
-            .iter()
-            .filter(|(p, n)| p == path && n == name)
-            .count()
-    };
+    let count =
+        |path: &str, name: &str| calls.iter().filter(|(p, n)| p == path && n == name).count();
     let listed = |path: &str, name: &str| {
         AS_GIVEN
             .iter()
