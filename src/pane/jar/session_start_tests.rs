@@ -1537,4 +1537,62 @@ mod checks {
             "a start told to stop while a full backlog bound after it began was at its name: {ended:?}"
         );
     }
+
+    /// The owner's ruling of 2026-12-12: the start's connection to a full
+    /// backlog at its name concludes nothing from a count of tries or a
+    /// clock, and only being told to stop (`^d`) ends it. Each try asks
+    /// whether to stop, and tries are at least `CONNECT_RETRY` (10 ms)
+    /// apart, so the asks seen after the backlog was bound hold the test past
+    /// `TRIES` tries and past 20 s, more than any clock a give-up would
+    /// read (the start's hold, 2 s here, the welcome's 5 s): a hold that an
+    /// event ends, not a verdict. The start is still trying then, and ends
+    /// only once told to stop, saying it stopped.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_start_tries_its_connection_until_told_to_stop_whatever_the_tries_or_the_time() {
+        const TRIES: usize = 2000;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("fr");
+        let held = held_at(dir.path(), "lock-taken");
+        let place = place(dir.path(), state.path(), held, Duration::from_secs(2));
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let asking = Asking::default();
+        let started = start_on(place, state.path(), dir.path(), asking.clone());
+        let Some(locked) = at_pause(&dir.path().join("lock-taken"), &started) else {
+            panic!(
+                "the start ended before its jar held the name's lock: {:?}",
+                started.join().unwrap()
+            );
+        };
+        let (listener, _filler) = busy_listener(&socket);
+        let from = asking.asked.load(Ordering::SeqCst);
+        let asked = || asking.asked.load(Ordering::SeqCst) - from;
+        crate::patience::until_seen(
+            "the start to have tried its connection to a full backlog at its name many times",
+            LOOK,
+            || started.is_finished() || asked() >= TRIES,
+            || {
+                asking.stop.store(true, Ordering::SeqCst);
+                let taken = rustix::net::accept(&listener);
+                format!(
+                    "the start asked whether to stop {} times: it waits on its connection; the backlog's connection taken: {}",
+                    asked(),
+                    taken.is_ok()
+                )
+            },
+        );
+        let gave_up = started.is_finished();
+        let tries = asked();
+        asking.stop.store(true, Ordering::SeqCst);
+        let ended = wait_for(started);
+        drop(locked);
+        assert!(
+            !gave_up,
+            "the start gave its connection up after {tries} tries, untold to stop: {ended:?}"
+        );
+        assert!(
+            matches!(&ended, Err((false, why)) if why.contains("stopped waiting")),
+            "a start told to stop after {tries} tries of its connection didn't say it stopped: {ended:?}"
+        );
+    }
 }
