@@ -1659,4 +1659,30 @@ mod checks {
             "a jar that panicked before it ran ({env}) didn't show its panic: {ended:?}"
         );
     }
+
+    /// A jar that writes a megabyte to its standard error and then refuses
+    /// to run: the start reads the refusal from the end of what it wrote,
+    /// not its start.
+    #[test]
+    fn a_refusal_after_a_megabyte_of_stderr_is_read_from_its_end() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("ft");
+        let verbose = dir.path().join("verbose-jar");
+        crate::fork_lock::write_program(
+            &verbose,
+            "#!/bin/sh\nhead -c 1000000 /dev/zero | tr '\\000' x >&2\nprintf '\\nError: refused at /PARSLEY_SAGE\\n' >&2\nexit 1\n",
+        )
+        .unwrap();
+        let place = place(dir.path(), state.path(), verbose, Duration::from_secs(60));
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        let said = match &ended {
+            Err((false, why)) => why.split_once("(exit status: 1): ").map(|(_, said)| said),
+            _ => None,
+        };
+        assert!(
+            said.is_some_and(|said| said.starts_with("refused at /PARSLEY_SAGE")),
+            "a refusal after a megabyte of the jar's standard error wasn't shown: {:?}",
+            format!("{ended:?}").chars().take(400).collect::<String>()
+        );
+    }
 }
