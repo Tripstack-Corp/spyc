@@ -143,8 +143,13 @@ pub struct SavedProject {
     pub tabs: Vec<SavedTab>,
     #[serde(default)]
     pub active_tab: usize,
-    /// What `:agent hud` chose. `None` leaves the config file's preference.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What `:agent hud` chose. `None` leaves the config file's preference,
+    /// and so does a mode this spyc doesn't know ([`known_hud_mode`]).
+    #[serde(
+        default,
+        deserialize_with = "known_hud_mode",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub agent_hud: Option<AgentHudMode>,
     /// What `:setenv -p` saved here, as plain text; a plain `:setenv` never
     /// reaches the file.
@@ -552,8 +557,23 @@ struct ManifestV1 {
     vsplit: Option<SavedVsplit>,
     #[serde(default)]
     scope_claims: Vec<ScopeClaim>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_hud_mode")]
     agent_hud: Option<AgentHudMode>,
+}
+
+/// A saved `:agent hud` choice, a mode a later spyc added read as none, which
+/// leaves the config file's preference: one value no reader knows would
+/// otherwise lose the whole session (#1438). The config file's own
+/// `agent_hud` stays strict, where a typo is the user's to fix, so every
+/// field a manifest holds a mode in reads through this, which
+/// `every_enum_a_manifest_holds_reads_an_unknown_value` checks. A
+/// non-string is a corrupt file and still errors.
+fn known_hud_mode<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<AgentHudMode>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?
+        .as_deref()
+        .and_then(AgentHudMode::parse))
 }
 
 #[cfg(test)]
