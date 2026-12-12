@@ -501,6 +501,55 @@ fn a_spycs_pause_variables_reach_no_capture_and_no_jar() {
     }
 }
 
+/// The same condition for a program spyc runs in the foreground, handing it
+/// the terminal: the `$` subshell, as an editor is run (#1793). A spyc
+/// started with `SPYC_PAUSE` and `SPYC_PAUSE_DIR` runs `$`, whose `$SHELL`
+/// writes its environment: it has neither.
+#[test]
+fn a_spycs_pause_variables_reach_no_foreground_program() {
+    let dirs = dirs();
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = false\n").unwrap();
+    std::fs::write(dirs.project.join("listed-mark"), "").unwrap();
+    let seen = dirs.root.path().join("env");
+    let shell = dirs.root.path().join("shell");
+    // Asked to run a command (`-c`), it is `sh`; bare, it is the subshell.
+    write_program(
+        &shell,
+        format!(
+            "#!/bin/sh\n[ $# -eq 0 ] || exec /bin/sh \"$@\"\nenv > {0}.new; mv {0}.new {0}\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    let pauses = pause_dir(&dirs, &[]);
+    let env = [
+        ("SHELL", shell.as_os_str()),
+        (
+            "SPYC_PAUSE",
+            "jar-spawned,orphans-between-reads,take-back-between-tries".as_ref(),
+        ),
+        ("SPYC_PAUSE_DIR", pauses.as_os_str()),
+    ];
+    let mut left = Leftovers(Vec::new());
+    let spyc = Spyc::start_env(&dirs, &[], &env);
+    left.0.push(spyc.pid());
+    spyc.eventually("the project listed", || spyc.shows("listed-mark"));
+    spyc.type_keys(b"$");
+    spyc.eventually("the subshell writes its environment", || seen.exists());
+    let got = std::fs::read_to_string(&seen).unwrap();
+    assert!(
+        got.lines().any(|l| l == "SPYC_SUBSHELL=1"),
+        "premise: the environment read is the subshell's: {got}"
+    );
+    for var in ["SPYC_PAUSE=", "SPYC_PAUSE_DIR="] {
+        assert!(
+            !got.lines().any(|l| l.starts_with(var)),
+            "spyc passed {var}… on to its foreground program: {got}"
+        );
+    }
+    spyc.crash();
+}
+
 /// The owner's run of the take-back's window (#1793): a try that fails lets
 /// its jar go, and its mark with it, so between two tries (`LET_GO_POLL`)
 /// the jar has no owner and no mark. The first try of a spyc that takes back
