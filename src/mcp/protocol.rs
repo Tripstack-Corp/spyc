@@ -13,7 +13,7 @@ pub(super) use control::LOOP_DIDNT_ANSWER;
 use super::deadline::{
     READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget, scope_wait_ms,
 };
-use super::framing::{send_error, send_result, send_tool_error, send_tool_result};
+use super::framing::{send_error, send_file_bytes, send_result, send_tool_error, send_tool_result};
 use super::readers::{
     claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
     grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
@@ -579,7 +579,7 @@ fn handle_resources_read(
         return send_error(w, id.clone(), -32602, &format!("Unknown resource: {uri}"));
     }
 
-    let text = read_context_or_empty(ctx_path);
+    let text = super::answer::cleaned(&read_context_or_empty(ctx_path));
     send_result(
         w,
         id,
@@ -675,7 +675,7 @@ fn handle_tools_call(
             });
             if let Some(result) = member {
                 return match result {
-                    Ok(content) => send_tool_result(w, id, &content),
+                    Ok(content) => send_file_bytes(w, id, &content),
                     Err(e) => send_tool_error(w, id, &e),
                 };
             }
@@ -693,7 +693,7 @@ fn handle_tools_call(
                 return send_tool_error(w, id, "path is outside the project root");
             }
             match read_file_content(&canonical) {
-                Ok(content) => send_tool_result(w, id, &content),
+                Ok(content) => send_file_bytes(w, id, &content),
                 Err(e) => send_tool_error(w, id, &e),
             }
         }
@@ -804,7 +804,7 @@ fn handle_tools_call(
             };
             let args = args.clone();
             match call_with_timeout(READ_TOOL_TIMEOUT, move || git_diff_reply(&root, &args)) {
-                Ok(Ok(text)) => send_tool_result(w, id, &text),
+                Ok(Ok(text)) => send_file_bytes(w, id, &text),
                 Ok(Err(e)) => send_tool_error(w, id, &e),
                 Err(msg) => send_tool_error(w, id, &format!("git_diff timed out: {msg}")),
             }

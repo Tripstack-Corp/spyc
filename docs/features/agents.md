@@ -63,6 +63,13 @@ claude side; codex has no equivalent enterprise hook.
 
 Claude can query and control the workspace through these tools:
 
+What a tool answers that spyc didn't write, such as a tab's label, a file,
+branch or worktree name, a commit's subject or another agent's scope claim,
+reaches the agent with its control and format characters escaped
+(`\u{202e}`), and each description says so; spyc keeps the text as given
+everywhere else. A file's own text, from `get_file_content` or `git_diff`,
+comes as it is.
+
 **Read tools:**
 - **`get_spyc_context`** -- returns cwd, cursor file, picks, inventory,
   active filter, git branch, `project_home`, `session_name`, plus the
