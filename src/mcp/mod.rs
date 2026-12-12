@@ -131,6 +131,13 @@ pub fn ask_upgrade(pid: u32, token: &[u8], wait: std::time::Duration) -> anyhow:
     if reply["error"]["code"] == -32601 {
         anyhow::bail!("its spyc predates answering an upgrade: attach, then `:upgrade` in it");
     }
+    if reply["error"]["code"] == protocol::LOOP_DIDNT_ANSWER {
+        let why = reply["error"]["message"]
+            .as_str()
+            .unwrap_or("its loop didn't answer");
+        return Err(anyhow::anyhow!("{why}"))
+            .context(NoAnswer(protocol::UPGRADE_METHOD.to_owned()));
+    }
     if let Some(why) = reply["error"]["message"].as_str() {
         anyhow::bail!("{why}");
     }
@@ -246,8 +253,22 @@ fn request_within(
     framing::send_message(&mut stream, &msg.to_string())
         .with_context(|| format!("send spyc {method}"))?;
     let answer = framing::read_lsp_message(&mut std::io::BufReader::new(stream))
-        .with_context(|| format!("spyc's answer to {method}"))?;
-    serde_json::from_str(&answer).with_context(|| format!("spyc's answer to {method}"))
+        .with_context(|| NoAnswer(method.to_owned()))?;
+    serde_json::from_str(&answer).with_context(|| NoAnswer(method.to_owned()))
+}
+
+/// A request sent whose answer never came, came in a form that can't be
+/// read, or came as its socket thread's word that the loop didn't answer in
+/// time (`protocol::LOOP_DIDNT_ANSWER`): the spyc may have acted on it or
+/// not, and the asker can't tell which. Context on the error a request returns, found with
+/// `downcast_ref`.
+#[derive(Debug)]
+pub struct NoAnswer(String);
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no answer from spyc to {}", self.0)
+    }
 }
 
 /// Ask the spyc at `sock` to shut down, with the session's `token`, and read

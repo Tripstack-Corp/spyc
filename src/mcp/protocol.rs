@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
 mod control;
+pub(super) use control::LOOP_DIDNT_ANSWER;
 
 use super::deadline::{READ_TOOL_TIMEOUT, reply_budget, scope_wait_ms};
 use super::framing::{send_error, send_result, send_tool_error, send_tool_result};
@@ -154,30 +155,6 @@ pub(super) const RELEASE_METHOD: &str = "spyc/release";
 /// How long the socket thread waits for the loop to release its session: a
 /// save, which resolves each agent's conversation from its files.
 const RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
-
-/// The loop's JSON answer to `command`, or its error, within `wait`.
-fn ask_within(
-    tx: &std::sync::mpsc::Sender<McpRequest>,
-    command: McpCommand,
-    wait: std::time::Duration,
-) -> Result<Value, String> {
-    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-    tx.send(McpRequest {
-        command,
-        reply: reply_tx,
-        project: None,
-        pane_id: None,
-        conn: None,
-    })
-    .map_err(|_| "spyc's loop has gone".to_string())?;
-    match reply_rx.recv_timeout(wait) {
-        Ok(McpResponse::Ok { message }) => {
-            serde_json::from_str(&message).map_err(|e| e.to_string())
-        }
-        Ok(McpResponse::Error { message }) => Err(message),
-        Err(_) => Err("spyc didn't answer".into()),
-    }
-}
 
 fn tell(tx: &std::sync::mpsc::Sender<McpRequest>, command: McpCommand) {
     let (reply_tx, _) = std::sync::mpsc::channel();

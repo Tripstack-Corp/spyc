@@ -17,9 +17,10 @@
 //! taken: `spyc attach` asks it (`spyc/behind`) and offers to have it
 //! `:upgrade` first, by a request on its MCP socket, which it answers before
 //! anything starts: a refusal, with why, is said and the terminal attaches
-//! at once. Its start time
-//! can't say, since an upgrade in place keeps the pid; it is only the answer
-//! for a spyc that predates the question.
+//! at once. No answer in time is no refusal: the session may be upgrading,
+//! so `spyc attach` says it got none and leaves without attaching. Its start
+//! time can't say, since an upgrade in place keeps the pid; it is only the
+//! answer for a spyc that predates the question.
 //!
 //! The terminal's SSH agent goes with it: `spyc attach` names it, and the
 //! session's spyc points its tabs there (`pane::ssh_agent`).
@@ -261,12 +262,7 @@ const fn replaced_since(started: u64, installed: u64) -> bool {
 /// The wait for it decides nothing: when it runs out, the terminal attaches,
 /// saying the upgrade was accepted and the new spyc hasn't shown yet.
 /// `answer_wait` bounds the wait for the answer itself.
-fn upgrade_first(
-    name: &str,
-    pid: u32,
-    token: &[u8],
-    answer_wait: Duration,
-) -> anyhow::Result<()> {
+fn upgrade_first(name: &str, pid: u32, token: &[u8], answer_wait: Duration) -> anyhow::Result<()> {
     let socket =
         crate::mcp::socket_path_for(pid).context("no state directory for spyc's socket")?;
     let made = |path: &Path| {
@@ -300,11 +296,21 @@ fn upgrade_first(
 /// `asked` being [`upgrade_first`]'s outcome: `Ok` attaches, and an error
 /// ends `spyc attach` unattached, saying why.
 fn attach_after_asking(name: &str, asked: anyhow::Result<()>) -> anyhow::Result<()> {
-    // A refusal is said, and the terminal attaches to the session as it is.
-    if let Err(e) = asked {
-        eprintln!("spyc: {name} isn't upgrading: {e:#}; attaching as it is");
+    match asked {
+        Ok(()) => Ok(()),
+        // A clock bounds the wait and decides nothing: with no answer, the
+        // session's spyc may be upgrading, and a terminal attached now would
+        // type into it as it restarts (#1492).
+        Err(e) if e.downcast_ref::<crate::mcp::NoAnswer>().is_some() => Err(anyhow::anyhow!(
+            "{e:#}; {name} may be upgrading, so this terminal hasn't attached: \
+             `spyc attach {name}` again in a moment"
+        )),
+        // A refusal is said, and the terminal attaches to the session as it is.
+        Err(e) => {
+            eprintln!("spyc: {name} isn't upgrading: {e:#}; attaching as it is");
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 /// Ask `question` on `output` and read the answer from `input`: yes unless
