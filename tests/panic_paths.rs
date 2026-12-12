@@ -1,8 +1,9 @@
 #![cfg(unix)]
 //! What a panic leaves behind where nothing but a bug could make one, and
 //! what spyc does with keys typed while it starts: each test runs spyc on a
-//! PTY of its own with `SPYC_PANIC_AT` or `SPYC_PAUSE_AT` naming a point
-//! (`spyc_jar::panic_at`, a debug build's seam), every directory the test's.
+//! PTY of its own with `SPYC_PANIC_AT` naming a point to panic at
+//! (`spyc_jar::panic_at`, a debug build's seam) or `SPYC_PAUSE` one to wait at
+//! (spyc's pause points, the jar's mechanism), every directory the test's.
 // Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
@@ -197,16 +198,15 @@ fn an_input_reader_panic_leaves_a_crash_report() {
         spyc.text()
     );
 }
-/// The seam's pause (`SPYC_PAUSE_AT`): spyc waits at `app.new` until its FIFO
-/// is written to and closed, then goes on.
+/// spyc's pause point `app.new`, asked for as every pause point of spyc's
+/// is (`SPYC_PAUSE`, `SPYC_PAUSE_DIR`): spyc waits there until its FIFO is
+/// opened and closed, then goes on.
 #[test]
 fn spyc_waits_at_a_pause_until_let_go() {
     let (_dir, root) = scratch();
-    let fifo = fifo_in(&root);
-    let pause = format!("{APP_NEW}:{}", fifo.display());
-    let spyc = Spyc::start_with(&root, &[("SPYC_PAUSE_AT", &pause)]);
-    // Opening the FIFO to write waits for spyc to stand at the pause.
-    let gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+    let (fifo, dir) = pause_at_app_new(&root);
+    let spyc = Spyc::start_with(&root, &[("SPYC_PAUSE", APP_NEW), ("SPYC_PAUSE_DIR", &dir)]);
+    let gate = standing_at_pause(&spyc, &fifo);
     // Standing there, it has drawn nothing.
     assert!(!spyc.text().contains("\x1b[?2026l"), "{:?}", spyc.text());
     drop(gate);
@@ -220,10 +220,9 @@ fn spyc_waits_at_a_pause_until_let_go() {
 #[test]
 fn keys_typed_while_spyc_starts_reach_it() {
     let (_dir, root) = scratch();
-    let fifo = fifo_in(&root);
-    let pause = format!("{APP_NEW}:{}", fifo.display());
-    let mut spyc = Spyc::start_with(&root, &[("SPYC_PAUSE_AT", &pause)]);
-    let gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+    let (fifo, dir) = pause_at_app_new(&root);
+    let mut spyc = Spyc::start_with(&root, &[("SPYC_PAUSE", APP_NEW), ("SPYC_PAUSE_DIR", &dir)]);
+    let gate = standing_at_pause(&spyc, &fifo);
     spyc.type_keys(b":q\r");
     drop(gate);
     let mut waiting = patience::Patience::new("spyc to quit or show the help");
@@ -251,9 +250,12 @@ const APP_NEW: &str = "app.new";
 /// F12, the key `tui.input` panics the input reader at.
 const F12: &[u8] = b"\x1b[24~";
 
-/// A FIFO in `root`, to let a pause go.
-fn fifo_in(root: &Path) -> PathBuf {
-    let fifo = root.join("go");
+/// The FIFO of the pause point `app.new`, made in a directory of `root`'s,
+/// and that directory, for `SPYC_PAUSE_DIR`.
+fn pause_at_app_new(root: &Path) -> (PathBuf, String) {
+    let dir = root.join("pauses");
+    std::fs::create_dir_all(&dir).unwrap();
+    let fifo = dir.join(APP_NEW);
     assert!(
         std::process::Command::new("mkfifo")
             .arg(&fifo)
@@ -261,5 +263,30 @@ fn fifo_in(root: &Path) -> PathBuf {
             .unwrap()
             .success()
     );
-    fifo
+    (fifo, dir.display().to_string())
+}
+
+/// The FIFO's write end, once spyc stands at its pause: a write end opened
+/// without waiting opens only while spyc has the FIFO open to read. spyc
+/// drawing a frame first went past the point without stopping.
+fn standing_at_pause(spyc: &Spyc, fifo: &Path) -> std::fs::File {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut waiting = patience::Patience::new("spyc to stand at app.new");
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(fifo)
+        {
+            Ok(gate) => return gate,
+            Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO), "{e}"),
+        }
+        assert!(
+            !spyc.text().contains("\x1b[?2026l"),
+            "spyc went past app.new without stopping there: {:?}",
+            spyc.text()
+        );
+        waiting.tick(|| format!("{:?}", spyc.text()));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
