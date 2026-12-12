@@ -114,9 +114,9 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
                  other frames, and {} output bytes in all; holder.pid: {read:?}",
                 answers.len(),
                 asked.elapsed(),
-                answers = bounded(&answers),
                 script_starts(jar.dir.path(), asked_at),
                 seen.text.len(),
+                answers = bounded(&answers),
             )
         });
     Held {
