@@ -209,8 +209,7 @@ fn a_tabs_menu_is_titled_with_its_label_cleaned() {
             .view
             .chord_hint
             .as_ref()
-            .map(|hint| hint.title.clone())
-            .unwrap_or_default();
+            .map_or_default(|hint| hint.title.clone());
         assert!(title.ends_with(" · ? all keys"), "premise: {title:?}");
         shown_cleaned(&title);
     });

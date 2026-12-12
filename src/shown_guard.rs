@@ -931,7 +931,11 @@ fn rule_two_reads_every_shape_of_a_name() {
         "fn f(v: &V) -> String { let (name, n) = if v.ok { (v.info.label.clone(), 1) } else { (String::new(), 0) }; format!(\"{name} {n}\") }",
         "fn f(info: &Info) -> String { let label = info.label.as_given().to_owned(); let mut shown = String::new(); shown.push_str(&label); format!(\"tab '{shown}'\") }",
         "fn f(info: &Info) -> String { let tab_info = info; format!(\"{}\", tab_info.label.as_given()) }",
-        "fn f(info: &Info) -> String { let tab_info = info; format!(\"{:?}\", tab_info.label) }",
+        // Split, so clippy doesn't read the snippet's `{:?}` as a format string.
+        concat!(
+            "fn f(info: &Info) -> String { let tab_info = info; format!(\"{",
+            ":?}\", tab_info.label) }"
+        ),
         "fn f(info: &Info) -> String { let TabInfo { label, .. } = info; format!(\"{}\", label.as_given()) }",
         "fn f(info: &Info) -> String { let TabInfo { label, .. } = info; format!(\"{label:?}\") }",
     ]
