@@ -114,6 +114,7 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
                  other frames, and {} output bytes in all; holder.pid: {read:?}",
                 answers.len(),
                 asked.elapsed(),
+                answers = bounded(&answers),
                 script_starts(jar.dir.path(), asked_at),
                 seen.text.len(),
             )
@@ -127,6 +128,18 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
         stop,
         _marks: marks,
     }
+}
+
+/// `lines`, its middle left out past 20: an ask answered busy at once is
+/// asked again at once, as often as the bound allows.
+fn bounded(lines: &[String]) -> Vec<String> {
+    if lines.len() <= 20 {
+        return lines.to_vec();
+    }
+    let mut kept = lines[..10].to_vec();
+    kept.push(format!("... {} more ...", lines.len() - 20));
+    kept.extend_from_slice(&lines[lines.len() - 10..]);
+    kept
 }
 
 /// How an upgrade's wait ended, in words.
