@@ -100,13 +100,15 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
             &mut std::io::stderr(),
         )?
     {
-        // A refusal is said, and the terminal attaches to the session as it is.
-        if let Err(e) = upgrade_first(&chosen.name, program, &token) {
-            eprintln!(
-                "spyc: {} isn't upgrading: {e:#}; attaching as it is",
-                chosen.name
-            );
-        }
+        attach_after_asking(
+            &chosen.name,
+            upgrade_first(
+                &chosen.name,
+                program,
+                &token,
+                crate::mcp::UPGRADE_ANSWER_WAIT,
+            ),
+        )?;
     }
     crate::terminal::restore_on_signal();
     let spyc = session_spyc(&chosen.socket);
@@ -258,7 +260,13 @@ const fn replaced_since(started: u64, installed: u64) -> bool {
 /// socket newer than the one there now, taking a connection, is the new spyc.
 /// The wait for it decides nothing: when it runs out, the terminal attaches,
 /// saying the upgrade was accepted and the new spyc hasn't shown yet.
-fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
+/// `answer_wait` bounds the wait for the answer itself.
+fn upgrade_first(
+    name: &str,
+    pid: u32,
+    token: &[u8],
+    answer_wait: Duration,
+) -> anyhow::Result<()> {
     let socket =
         crate::mcp::socket_path_for(pid).context("no state directory for spyc's socket")?;
     let made = |path: &Path| {
@@ -268,7 +276,7 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
             .map(|m| (m.ino(), m.ctime(), m.ctime_nsec()))
     };
     let before = made(&socket);
-    crate::mcp::ask_upgrade(pid, token)?;
+    crate::mcp::ask_upgrade(pid, token, answer_wait)?;
     let until = Instant::now() + UPGRADE_WAIT;
     loop {
         let now = made(&socket);
@@ -286,6 +294,17 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
         }
         std::thread::sleep(TAKEOVER_POLL);
     }
+}
+
+/// What `spyc attach` does once it has asked the session's spyc to upgrade,
+/// `asked` being [`upgrade_first`]'s outcome: `Ok` attaches, and an error
+/// ends `spyc attach` unattached, saying why.
+fn attach_after_asking(name: &str, asked: anyhow::Result<()>) -> anyhow::Result<()> {
+    // A refusal is said, and the terminal attaches to the session as it is.
+    if let Err(e) = asked {
+        eprintln!("spyc: {name} isn't upgrading: {e:#}; attaching as it is");
+    }
+    Ok(())
 }
 
 /// Ask `question` on `output` and read the answer from `input`: yes unless
@@ -951,7 +970,7 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32000, "message": "it won't upgrade: no newer spyc is installed" }),
             );
-            let heard = upgrade_first("CUMIN_TEST", pid, b"tok");
+            let heard = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT);
             let heard = heard.map_err(|e| format!("{e:#}"));
             assert!(
                 heard
@@ -974,10 +993,92 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32601, "message": "Method not found: spyc/upgrade" }),
             );
-            let heard = upgrade_first("CUMIN_TEST", pid, b"tok").map_err(|e| format!("{e:#}"));
+            let heard = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT)
+                .map_err(|e| format!("{e:#}"));
             assert!(
                 heard.as_ref().is_err_and(|why| why.contains("predates")),
                 "an old spyc's silence taken for an upgrade: {heard:?}"
+            );
+        });
+    }
+
+    /// A refusal still attaches: `spyc attach` says why, and goes on.
+    #[test]
+    fn a_refused_upgrade_still_attaches() {
+        let dir = super::super::test_dir::TestDir::new("ar");
+        crate::state::with_state_root(dir.path(), || {
+            let pid = 999_003;
+            spyc_answering(
+                dir.path(),
+                pid,
+                serde_json::json!({ "code": -32000, "message": "it won't upgrade: a tab runs outside a jar" }),
+            );
+            let asked = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT);
+            let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
+            assert!(next.is_ok(), "a refusal ended `spyc attach`: {next:?}");
+        });
+    }
+
+    /// A spyc's MCP socket at `<state>/mcp-<pid>.sock` that reads the one
+    /// request it gets and never answers it, holding the connection open
+    /// until the client goes.
+    fn spyc_silent(state: &Path, pid: u32) {
+        use std::io::Read;
+        let listener =
+            std::os::unix::net::UnixListener::bind(state.join(format!("mcp-{pid}.sock"))).unwrap();
+        std::thread::spawn(move || {
+            let Ok((mut conn, _)) = listener.accept() else {
+                return;
+            };
+            let mut buf = [0u8; 4096];
+            while matches!(conn.read(&mut buf), Ok(n) if n > 0) {}
+        });
+    }
+
+    /// #1492: a session's spyc that doesn't answer the upgrade in time may be
+    /// upgrading all the same. `spyc attach` says it got no answer and what
+    /// to do next, and doesn't attach.
+    #[test]
+    fn no_answer_to_the_upgrade_is_said_and_nothing_attaches() {
+        let dir = super::super::test_dir::TestDir::new("an");
+        crate::state::with_state_root(dir.path(), || {
+            let pid = 999_004;
+            spyc_silent(dir.path(), pid);
+            let asked = upgrade_first("CUMIN_TEST", pid, b"tok", Duration::from_millis(300));
+            let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
+            let said = next
+                .as_ref()
+                .expect_err("`spyc attach` attached with no answer to its upgrade");
+            assert!(
+                said.contains("no answer")
+                    && said.contains("may be upgrading")
+                    && said.contains("spyc attach CUMIN_TEST"),
+                "what `spyc attach` said: {said}"
+            );
+        });
+    }
+
+    /// #1492: a session's spyc whose loop didn't answer the upgrade within
+    /// the socket thread's wait answers with -32001, and its loop may yet
+    /// upgrade: `spyc attach` takes that for no answer and doesn't attach.
+    #[test]
+    fn a_loop_that_didnt_answer_the_upgrade_in_time_attaches_nothing() {
+        let dir = super::super::test_dir::TestDir::new("aq");
+        crate::state::with_state_root(dir.path(), || {
+            let pid = 999_005;
+            spyc_answering(
+                dir.path(),
+                pid,
+                serde_json::json!({ "code": -32001, "message": "spyc's loop didn't answer spyc/upgrade in time" }),
+            );
+            let asked = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT);
+            let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
+            let said = next
+                .as_ref()
+                .expect_err("`spyc attach` attached though the loop may yet upgrade");
+            assert!(
+                said.contains("may be upgrading") && said.contains("spyc attach CUMIN_TEST"),
+                "what `spyc attach` said: {said}"
             );
         });
     }
