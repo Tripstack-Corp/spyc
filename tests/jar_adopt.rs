@@ -2961,5 +2961,7 @@ fn discarding_a_jar_no_spyc_owns_asks_first() {
     second.eventually("the program ends", || !alive(program));
 }
 
+#[path = "jar_adopt/knobs.rs"]
+mod knobs;
 #[path = "jar_adopt/starting.rs"]
 mod starting;
