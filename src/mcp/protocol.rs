@@ -10,7 +10,9 @@ use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 mod control;
 pub(super) use control::LOOP_DIDNT_ANSWER;
 
-use super::deadline::{READ_TOOL_TIMEOUT, reply_budget, scope_wait_ms};
+use super::deadline::{
+    READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget, scope_wait_ms,
+};
 use super::framing::{send_error, send_result, send_tool_error, send_tool_result};
 use super::readers::{
     claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
@@ -527,6 +529,9 @@ fn handle_initialize(
         );
         tell_bound(tx, caller);
     }
+    // A 3.0.0 proxy asks for 2024-11-05 when it follows its jar here, and
+    // waits on the budgets in `_meta`: ARCHITECTURE.md → "What a running
+    // proxy relies on from a later spyc".
     send_result(
         w,
         id,
@@ -540,7 +545,8 @@ fn handle_initialize(
                 "name": SERVER_NAME,
                 "version": SERVER_VERSION
             },
-            "instructions": SERVER_INSTRUCTIONS
+            "instructions": SERVER_INSTRUCTIONS,
+            "_meta": { REPLY_BUDGETS_META: published_budgets() }
         }),
     )
 }

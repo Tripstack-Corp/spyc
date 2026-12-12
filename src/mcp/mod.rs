@@ -299,6 +299,7 @@ mod framing;
 mod hooks;
 mod moved;
 mod protocol;
+mod proxy;
 /// Root-based readers (git/fs/file) shared with the Lua engine's live-read API
 /// (`src/lua/api.rs`). Every reader here is root-scoped and thread-safe (reads
 /// fs/gix directly, no `App`), so the off-main-thread Lua worker calls them the

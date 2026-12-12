@@ -337,10 +337,28 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "runs Lua, whose requests the loop applies (and drops during a handover)",
     ),
     (
+        "src/mcp/follow.rs",
+        "listen",
+        false,
+        "reads what a spyc sends an agent's MCP proxy, in `spyc --mcp`, not in spyc",
+    ),
+    (
+        "src/mcp/follow.rs",
+        "write_spyc",
+        false,
+        "writes what an agent's MCP proxy sends a spyc, to its socket, in `spyc --mcp`, not in spyc",
+    ),
+    (
         "src/mcp/protocol.rs",
         "call_with_timeout",
         false,
         "an MCP call's answer, read",
+    ),
+    (
+        "src/mcp/proxy.rs",
+        "read_agent",
+        false,
+        "reads what an agent sends its MCP proxy, in `spyc --mcp`, not in spyc",
     ),
     (
         "src/mcp/server.rs",
@@ -522,6 +540,12 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "one MCP read tool's answer, on its connection's thread: \
          `search_paths`, `search_content`, `list_worktrees`, `git_status`, \
          `git_log` or `git_diff`",
+    ),
+    (
+        "src/mcp/proxy.rs",
+        "read_agent",
+        "stdin",
+        "the agent's standard input, or a test's stand-in for it: read a line at a time",
     ),
     (
         "src/pane/mod.rs",
