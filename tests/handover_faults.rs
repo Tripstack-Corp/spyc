@@ -2583,16 +2583,12 @@ cases! {
     attach_tab_done: AttachTabTaker, "", Restore, Tabs;
 }
 
-/// `:upgrade` in place runs the newer spyc with no argument an older one
-/// would refuse: the binary installed may be any build, and a build that
-/// exits on an argument it doesn't know ends the session it was to take on.
-/// The stand-in installed here takes `-r` and nothing else, as a build that
-/// knows none of this one's own flags would, and says what it was run with
-/// and whether it was told it is the upgrade's image.
-#[test]
-fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
-    let _turn = Turn::take();
-    let world = World::new();
+/// A spyc moved into its session's own jar by `^d`, the binary installed
+/// then replaced by the stand-in `stand_in` writes (given the path to write
+/// it at and the file it is to say how it ran in), and `:upgrade` typed on
+/// an attached terminal: what the stand-in said, and the pid of the spyc in
+/// the session's jar.
+fn upgraded_to(world: &World, stand_in: impl FnOnce(&Path, &Path)) -> (String, i32) {
     let bin = world.root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let installed = bin.join("spyc");
@@ -2601,8 +2597,8 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     let _ = std::process::Command::new(&installed)
         .arg("--version")
         .fork_output();
-    let (mut a, jars) = plain(&world, &installed, ("ha", "alpha"), Runs::Tabs, None);
-    let before = running(&world, &[(a.pid(), jars)]);
+    let (mut a, jars) = plain(world, &installed, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(world, &[(a.pid(), jars)]);
     a.type_keys(b"\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
@@ -2613,16 +2609,12 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     let socket = world.sessions().remove(0);
     let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
-    wait_owned(&world, &jars, own);
+    wait_owned(world, &jars, own);
     let said = world.root.join("stand-in.said");
-    let stand_in = bin.join("spyc.new");
-    write_program(
-        &stand_in,
-        test_programs::spyc_refusing_all_but_restore(&said),
-    )
-    .unwrap();
-    std::fs::rename(&stand_in, &installed).unwrap();
-    let terminal = Terminal::attach(&world, &socket);
+    let new = bin.join("spyc.new");
+    stand_in(&new, &said);
+    std::fs::rename(&new, &installed).unwrap();
+    let terminal = Terminal::attach(world, &socket);
     eventually(
         "spyc draws on the attached terminal",
         || terminal.text().contains("alpha-files.txt"),
@@ -2635,7 +2627,22 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
         || std::fs::read_to_string(&said).is_ok_and(|s| s.ends_with('\n')),
         String::new,
     );
-    let ran = std::fs::read_to_string(&said).unwrap();
+    (std::fs::read_to_string(&said).unwrap(), own)
+}
+
+/// `:upgrade` in place runs the newer spyc with no argument an older one
+/// would refuse: the binary installed may be any build, and a build that
+/// exits on an argument it doesn't know ends the session it was to take on.
+/// The stand-in installed here takes `-r` and nothing else, as a build that
+/// knows none of this one's own flags would, and says what it was run with
+/// and whether it was told it is the upgrade's image.
+#[test]
+fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let (ran, own) = upgraded_to(&world, |path, said| {
+        write_program(path, test_programs::spyc_refusing_all_but_restore(said)).unwrap();
+    });
     assert!(
         ran.starts_with("ran "),
         "the upgrade ran the stand-in with an argument an older spyc refuses: {ran:?}"
@@ -2644,6 +2651,53 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
         ran,
         format!("ran {own} told {own}\n"),
         "the stand-in wasn't told it is the upgrade's image"
+    );
+}
+
+/// `:upgrade` in place hands a debug spyc's knobs to the new binary in its
+/// environment, as a spyc started anew is handed them, and never as the
+/// hidden arguments the spyc in the session's jar was started with
+/// (`spyc_jar::knobs`). Every spyc here has the jar lifeline, a knob, which
+/// the spyc in the session's jar has only as a hidden argument: the jar
+/// passes no knob on to its program. The stand-in writes each argument it
+/// was run with, then its environment.
+#[test]
+fn an_upgrade_hands_the_new_binary_its_knobs_in_its_environment() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let (said, _) = upgraded_to(&world, |path, said| {
+        write_program(
+            path,
+            format!(
+                "#!/bin/sh\n\
+                 printf 'arg %s\\n' \"$@\" > {said}.new\n\
+                 env >> {said}.new\n\
+                 mv {said}.new {said}\n",
+                said = said.display()
+            ),
+        )
+        .unwrap();
+    });
+    assert!(
+        said.lines().any(|l| l.starts_with("HOME=")),
+        "premise: the stand-in's environment is read: {said}"
+    );
+    let hidden: Vec<&str> = said
+        .lines()
+        .filter(|l| l.starts_with("arg --spyc-debug-knob"))
+        .collect();
+    assert!(
+        hidden.is_empty(),
+        "the upgrade handed the new binary its knobs as arguments: {hidden:?}"
+    );
+    let lifeline = format!(
+        "{}={}",
+        test_jars::LIFELINE,
+        test_jars::lifeline().display()
+    );
+    assert!(
+        said.lines().any(|l| l == lifeline),
+        "the upgrade handed the new binary no knob in its environment ({lifeline} missing): {said}"
     );
 }
 
