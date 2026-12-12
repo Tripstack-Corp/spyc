@@ -173,6 +173,29 @@ mod checks {
         );
     }
 
+    /// A start whose jar doesn't speak this wire version (it says so and
+    /// exits 75 before it reads anything) names that in the words a tab's
+    /// start uses, not as a bare exit, with the tab's hint to check spyc's
+    /// installation.
+    #[test]
+    fn a_start_whose_jar_doesnt_speak_this_wire_says_so() {
+        use spyc_jar::cli::WIRE_NOT_SERVED;
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("sw");
+        let binary = dir.path().join("other-wire");
+        let program = format!("#!/bin/sh\necho 'another wire' >&2\nexit {WIRE_NOT_SERVED}\n");
+        crate::fork_lock::write_program(&binary, program).unwrap();
+        let place = place(dir.path(), state.path(), binary, Duration::from_secs(3600));
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        let words = format!("doesn't speak wire version {}", spyc_jar::proto::VERSION);
+        assert!(
+            matches!(&ended, Err((false, why))
+                if why.contains("didn't start") && why.contains(&words)
+                    && why.contains("Check spyc's installation: spyc-jar belongs beside spyc")),
+            "a start whose jar doesn't speak this wire version didn't say so: {ended:?}"
+        );
+    }
+
     /// The refuter's finding 1: the start's own jar binds, takes the start's
     /// connection into its queue (held at `accepting`) and dies before its
     /// welcome. The start didn't start; the name is no one's.
@@ -1593,6 +1616,47 @@ mod checks {
         assert!(
             matches!(&ended, Err((false, why)) if why.contains("stopped waiting")),
             "a start told to stop after {tries} tries of its connection didn't say it stopped: {ended:?}"
+        );
+    }
+
+    /// A jar that panics before it runs (a debug build's fault point at
+    /// `lock-taken`, before the jar sets its own panic hook) writes Rust's
+    /// default report, whose last line is the hint to set `RUST_BACKTRACE`.
+    /// The start shows the panic's message, not the hint.
+    #[test]
+    fn a_jar_that_panics_before_it_runs_shows_the_panic() {
+        panics_before_it_runs("fp", "unset RUST_BACKTRACE RUST_LIB_BACKTRACE");
+    }
+
+    /// The same jar with `RUST_BACKTRACE=full` set (refuter round 4's q7):
+    /// a full backtrace follows the panic's report, longer than the 4 KiB a
+    /// start reads first from the end of the jar's standard error. The start
+    /// shows the panic's message, not a frame.
+    #[test]
+    fn a_jar_that_panics_before_it_runs_shows_the_panic_past_a_full_backtrace() {
+        panics_before_it_runs("fk", "export RUST_BACKTRACE=full");
+    }
+
+    /// A start whose jar panics at `lock-taken`, `env` run in its shell
+    /// first, shows the panic's message and no hint.
+    fn panics_before_it_runs(tag: &str, env: &str) {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new(tag);
+        let panics = dir.path().join("panics-at-lock-taken");
+        crate::fork_lock::write_program(
+            &panics,
+            format!(
+                "#!/bin/sh\n{env}\nSPYC_JAR_PANIC_AT=lock-taken exec '{}' \"$@\"\n",
+                built_jar().display()
+            ),
+        )
+        .unwrap();
+        let place = place(dir.path(), state.path(), panics, Duration::from_secs(60));
+        let ended = wait_for(start_on(place, state.path(), dir.path(), || {}));
+        assert!(
+            matches!(&ended, Err((false, why))
+                if why.contains("a panic at lock-taken") && !why.contains("RUST_BACKTRACE")),
+            "a jar that panicked before it ran ({env}) didn't show its panic: {ended:?}"
         );
     }
 }

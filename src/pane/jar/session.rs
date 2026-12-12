@@ -1567,6 +1567,441 @@ mod tests {
         }
     }
 
+    /// A start's own jar, its standard error holding `errors`.
+    fn own_with(errors: &str) -> Own {
+        use std::io::Write as _;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(errors.as_bytes()).unwrap();
+        let pid = std::process::id();
+        Own {
+            pid,
+            start: crate::proc_group::read_of(pid),
+            errors: file,
+        }
+    }
+
+    /// Rust's report of a panic before the jar runs, then a backtrace as
+    /// `RUST_BACKTRACE=full` writes it, at least `bytes` long in all.
+    fn panic_then_frames(bytes: usize) -> String {
+        use std::fmt::Write as _;
+        let mut errors = String::from(
+            "thread 'main' panicked at crates/spyc-jar/src/pause.rs:40:9:\na panic at lock-taken\nstack backtrace:\n",
+        );
+        let mut frame = 0;
+        while errors.len() < bytes {
+            write!(
+                errors,
+                "  {frame:>3}:     0x55d0c3a1b2c4 - std::rt::lang_start_internal::h0123456789abcdef\n                               at /rustc/0123456789abcdef/library/std/src/rt.rs:195:17\n"
+            )
+            .unwrap();
+            frame += 1;
+        }
+        errors
+    }
+
+    /// Refuter round 4's q7: a panic's report followed by more than
+    /// [`SAID_READ`] bytes of its backtrace's frames is read from further
+    /// back, and the start shows the panic, not a frame.
+    #[test]
+    fn a_panic_whose_backtrace_runs_past_the_first_read_is_shown() {
+        let errors = panic_then_frames(2 * usize::try_from(SAID_READ).unwrap());
+        assert_eq!(
+            own_with(&errors).said().as_deref(),
+            Some("panicked at crates/spyc-jar/src/pause.rs:40:9: a panic at lock-taken"),
+            "a panic before a backtrace longer than the first read isn't what the start shows"
+        );
+    }
+
+    /// A panic whose backtrace runs past even the furthest read shows how
+    /// the jar exited alone: never one of its frames.
+    #[test]
+    fn a_panic_whose_backtrace_runs_past_every_read_shows_no_frame() {
+        let errors = panic_then_frames(1 << 20);
+        assert_eq!(
+            own_with(&errors).said(),
+            None,
+            "a start shows a backtrace's frame as what the jar said"
+        );
+    }
+
+    /// The furthest a start reads back from the end of its jar's standard
+    /// error.
+    const SAID_WIDE: u64 = 64 * 1024;
+
+    /// Backtrace frames as `RUST_BACKTRACE=full` writes them, then a blank
+    /// line: `bytes` long in all.
+    fn frames_of(bytes: usize) -> String {
+        let frame = "  12:     0x55d0c3a1b2c4 - std::rt::lang_start_internal::h0123456789abcdef\n";
+        let mut out = frame.repeat((bytes - 1) / frame.len());
+        out.push_str(&" ".repeat(bytes - 1 - out.len()));
+        out.push('\n');
+        out
+    }
+
+    /// Refuter round 3's s1: a report the furthest read starts inside shows
+    /// whole or not at all, never a fragment of it: a panic's message
+    /// without where it panicked, an assertion's last line, or an error's
+    /// cause without its path.
+    #[test]
+    fn a_report_cut_by_the_furthest_read_shows_no_fragment() {
+        let wide = usize::try_from(SAID_WIDE).unwrap();
+        let reports = [
+            "thread 'main' panicked at crates/spyc-jar/src/pause.rs:40:9:\na panic at lock-taken\nstack backtrace:\n",
+            "thread 'main' panicked at crates/spyc-jar/src/lock.rs:12:5:\nassertion `left == right` failed: the lock's mode\n  left: 420\n right: 384\nstack backtrace:\n",
+            "Error: open /run/spyc/sessions/CORIANDER_CLOVE.lock\n\nCaused by:\n    Permission denied (os error 13)\n\nStack backtrace:\n",
+        ];
+        let mut bad = Vec::new();
+        for report in reports {
+            for k in 0..report.len() + 2 {
+                let errors = format!("{report}{}", frames_of(wide + k - report.len()));
+                assert_eq!(errors.len(), wide + k);
+                let said = own_with(&errors).said();
+                let ok = said
+                    .as_deref()
+                    .is_none_or(|s| s.starts_with("panicked at ") || s.starts_with("open /run"));
+                if !ok {
+                    bad.push(format!("k={k}: {said:?}"));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "a report cut by the furthest read showed a fragment: {bad:?}"
+        );
+    }
+
+    /// Refuter round 3's s2: standard error of only a backtrace's frames, in
+    /// each form Rust writes them, shows nothing of them at any length.
+    #[test]
+    fn stderr_of_only_frames_shows_nothing() {
+        use std::fmt::Write as _;
+        let header = "thread 'main' panicked at crates/spyc-jar/src/pause.rs:40:9:\na panic at lock-taken\nstack backtrace:\n";
+        let mut bad = Vec::new();
+        let sizes = [64, 200, 4095, 4097, 9000, 65535, 65537, 70000, 1 << 20];
+        for n in sizes {
+            let two = panic_then_frames(n + header.len())[header.len()..].to_string();
+            let mut std_bt = String::new();
+            let mut i = 0;
+            while std_bt.len() < n {
+                write!(
+                    std_bt,
+                    "  {i:>2}: anyhow::error::<impl anyhow::Error>::msg\n             at /home/u/.cargo/registry/src/anyhow-1.0.100/src/error.rs:83:36\n"
+                )
+                .unwrap();
+                i += 1;
+            }
+            for (what, errors) in [
+                ("one-line", frames_of(n)),
+                ("two-line", two),
+                ("std::backtrace", std_bt),
+            ] {
+                let said = own_with(&errors).said();
+                if said.is_some() {
+                    bad.push(format!("{what} {n}: {said:?}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "stderr of only frames showed: {bad:#?}");
+    }
+
+    /// Refuter round 3's s3: a character a read cuts at its start is never
+    /// shown broken (U+FFFD).
+    #[test]
+    fn a_character_cut_at_a_reads_start_is_never_shown_broken() {
+        let mut bad = Vec::new();
+        let euros = "€".repeat(30_000);
+        let report = format!("{euros}\nError: refused at /PARSLEY_SAGE\n");
+        let cases = [
+            ("no line end", euros.clone()),
+            ("a report after", report),
+            ("a long report", format!("Error: {euros}\n")),
+            ("a long line after a newline", format!("first\n{euros}")),
+        ];
+        for (what, errors) in cases {
+            let said = own_with(&errors).said();
+            if said.as_deref().is_some_and(|s| s.contains('\u{FFFD}')) {
+                bad.push(format!("{what}: {said:?}"));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "a read that cut a character showed it broken: {bad:?}"
+        );
+    }
+
+    /// A report whose head line starts exactly where the furthest read
+    /// starts is whole in it, and shown.
+    #[test]
+    fn a_report_whose_head_starts_the_furthest_read_is_shown() {
+        let wide = usize::try_from(SAID_WIDE).unwrap();
+        let report = panic_then_frames(wide - 200);
+        let lead = "x".repeat(100);
+        let errors = format!("{lead}\n{report}{}", frames_of(wide - report.len()));
+        let head = errors.len() - wide;
+        assert!(
+            errors[head..].starts_with("thread 'main' panicked at ")
+                && errors[..head].ends_with('\n'),
+            "premise: the furthest read starts at the panic's first line"
+        );
+        assert_eq!(
+            own_with(&errors).said().as_deref(),
+            Some("panicked at crates/spyc-jar/src/pause.rs:40:9: a panic at lock-taken"),
+            "a report whose head line starts the furthest read wasn't shown"
+        );
+    }
+
+    /// The head of Rust's report of a panic at a debug build's fault point.
+    const HEAD: &str = "thread 'main' panicked at crates/spyc-jar/src/pause.rs:40:9:\n";
+
+    /// Rust's hint to set `RUST_BACKTRACE`, the end of its report of a panic
+    /// when it isn't set.
+    const HINT: &str =
+        "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n";
+
+    /// A panic whose message has a line that starts `Error: `, as
+    /// `panic!("Error: {e}")` writes, is shown as the panic: where it
+    /// panicked and its message, never an `Error: ` report with Rust's hint
+    /// or a backtrace's frames after it.
+    #[test]
+    fn an_error_line_in_a_panics_message_is_the_panics() {
+        let ours = "Error: the flags aren't this version's\n";
+        let with_error = |errors: &str| errors.replacen("a panic at lock-taken\n", ours, 1);
+        let shown =
+            "panicked at crates/spyc-jar/src/pause.rs:40:9: Error: the flags aren't this version's";
+        let cases = [
+            ("hint", format!("{HEAD}{ours}{HINT}")),
+            ("full", with_error(&panic_then_frames(4000))),
+            ("wide", with_error(&panic_then_frames(30_000))),
+        ];
+        let mut bad = Vec::new();
+        for (what, errors) in &cases {
+            let said = own_with(errors).said();
+            if said.as_deref() != Some(shown) {
+                bad.push(format!("{what}: {said:?}"));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "a panic whose message starts a line with Error: wasn't shown as the panic: {bad:#?}"
+        );
+    }
+
+    /// An `Error: ` report whose cause starts `Error: ` is shown whole, from
+    /// the error that names the path: `anyhow` indents its causes, and only
+    /// a line's first column opens a report.
+    #[test]
+    fn an_error_cause_that_starts_error_is_its_reports() {
+        let errors = concat!(
+            "Error: open /run/spyc/sessions/CORIANDER_CLOVE.lock\n\n",
+            "Caused by:\n    Error: refused by the validator\n"
+        );
+        assert_eq!(
+            own_with(errors).said().as_deref(),
+            Some("open /run/spyc/sessions/CORIANDER_CLOVE.lock: Error: refused by the validator"),
+            "an Error report whose cause starts with Error: wasn't shown whole"
+        );
+    }
+
+    /// An `Error: ` report's causes lose their numbers only when they are
+    /// `anyhow`'s numbered list, each carrying its index from 0: a lone
+    /// cause that starts with digits keeps them, and so does a list with a
+    /// line at a cause's own indent and no number.
+    #[test]
+    fn a_causes_digits_go_only_with_anyhows_numbered_list() {
+        let cases = [
+            ("    404: not found\n", "outer: 404: not found"),
+            ("    0: a\n    1: b\n", "outer: a: b"),
+            ("    0: a\n    2: b\n", "outer: 0: a: 2: b"),
+            ("    0: a\n    b\n    1: c\n", "outer: 0: a: b: 1: c"),
+        ];
+        let mut bad = Vec::new();
+        for (causes, shown) in cases {
+            let errors = format!("Error: outer\n\nCaused by:\n{causes}");
+            let said = own_with(&errors).said();
+            if said.as_deref() != Some(shown) {
+                bad.push(format!("{causes:?}: {said:?}"));
+            }
+        }
+        assert!(bad.is_empty(), "a report's causes were shown as: {bad:#?}");
+    }
+
+    /// A lone cause is never numbered by `anyhow`, which numbers a list of
+    /// two or more, so one whose own text starts `0: ` keeps it.
+    #[test]
+    fn a_lone_cause_that_starts_0_keeps_it() {
+        let errors = concat!(
+            "spyc-jar: a line before the report\n",
+            "Error: outer\n\nCaused by:\n    0: the first\n"
+        );
+        assert_eq!(
+            own_with(errors).said().as_deref(),
+            Some("outer: 0: the first")
+        );
+    }
+
+    /// A cause of `anyhow`'s numbered list that runs over lines (its later
+    /// lines more indented, with no number) is one cause, its lines joined
+    /// with a space, and the list still loses its numbers.
+    #[test]
+    fn a_numbered_cause_over_lines_is_one_cause() {
+        let errors = concat!(
+            "Error: start the jar\n\nCaused by:\n    0: read /x/config\n",
+            "    1: bad toml at line 3\n         | x =\n         | ^ expected a value\n"
+        );
+        assert_eq!(
+            own_with(errors).said().as_deref(),
+            Some("start the jar: read /x/config: bad toml at line 3 | x = | ^ expected a value")
+        );
+    }
+
+    /// A panic whose message holds an `anyhow` error's `{:?}` (an `.expect`
+    /// on an `anyhow::Result`) shows the same whatever `RUST_BACKTRACE` is:
+    /// with `1` or `full`, `anyhow`'s `Stack backtrace:` and its frames,
+    /// inside the panic's message, are never shown.
+    #[test]
+    fn a_panic_on_an_anyhow_error_never_shows_its_backtrace() {
+        let report = concat!(
+            "spyc-jar: a line before the report\n\n",
+            "thread 'main' (4242) panicked at crates/spyc-jar/src/cli.rs:140:10:\n",
+            "the lock opens: open /run/x.lock\n\nCaused by:\n    Permission denied (os error 13)\n"
+        );
+        let hint = concat!(
+            "note: run with `RUST_BACKTRACE=1` ",
+            "environment variable to display a backtrace\n"
+        );
+        let one = concat!(
+            "\nStack backtrace:\n   0: <anyhow::Error>::new::<core::io::error::Error>\n",
+            "             at /usr/local/cargo/registry/src/anyhow-1.0.105/src/backtrace.rs:10:14\n",
+            "   1: spyc_jar::cli::main\n             at ./crates/spyc-jar/src/cli.rs:140:10\n",
+            "stack backtrace:\n   0: __rustc::rust_begin_unwind\n",
+            "             at /rustc/0ef1bc386/library/std/src/panicking.rs:676:5\n",
+            "note: Some details are omitted, run with `RUST_BACKTRACE=full` ",
+            "for a verbose backtrace.\n"
+        );
+        let full = concat!(
+            "\nStack backtrace:\n   0: std::backtrace_rs::backtrace::libunwind::trace\n",
+            "             at /rustc/0ef1bc386/library/std/src/../../backtrace/src/",
+            "backtrace/libunwind.rs:117:9\n",
+            "   1: spyc_jar::cli::main\n             at ./crates/spyc-jar/src/cli.rs:140:10\n",
+            "stack backtrace:\n",
+            "   0:     0x55d5c0a1b2c3 - std::backtrace_rs::backtrace::libunwind::trace::h0f1e2\n",
+            "   1:     0x55d5c0a1b4d5 - spyc_jar::cli::main::h4b5a6978\n"
+        );
+        let shown = own_with(&format!("{report}{hint}")).said();
+        let at = "panicked at crates/spyc-jar/src/cli.rs:140:10: the lock opens";
+        assert!(
+            shown.as_deref().is_some_and(|s| s.starts_with(at)),
+            "{shown:?}"
+        );
+        for (bt, frames) in [("1", one), ("full", full)] {
+            assert_eq!(
+                own_with(&format!("{report}{frames}")).said(),
+                shown,
+                "RUST_BACKTRACE={bt}: a panic on an anyhow error showed anyhow's backtrace"
+            );
+        }
+    }
+
+    /// A line that only looks like a report's head opens none: an `Error: `
+    /// that isn't at a line's start, `Error:` with no space, a `panicked`
+    /// line without ` at `.
+    #[test]
+    fn a_line_that_only_looks_like_a_head_opens_no_report() {
+        for errors in [
+            "  Error: open /run/x.lock\n",
+            "\tError: open /run/x.lock\n",
+            "spyc-jar: a line\n    Error: open /run/x.lock\n",
+            "Error:open /run/x.lock\n",
+            "thread 'main' panicked\nboom\n",
+            "thread 'main' panicked: boom\n",
+        ] {
+            assert_eq!(own_with(errors).said(), None, "{errors:?}");
+        }
+    }
+
+    /// A blank line in a panic's message is inside the panic: what follows
+    /// it is shown.
+    #[test]
+    fn a_blank_line_in_a_panics_message_is_the_messages() {
+        let errors = concat!(
+            "thread 'main' panicked at crates/spyc-jar/src/cli.rs:142:9:\nfirst\n\nsecond\n",
+            "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+        );
+        assert_eq!(
+            own_with(errors).said().as_deref(),
+            Some("panicked at crates/spyc-jar/src/cli.rs:142:9: first: second")
+        );
+    }
+
+    /// A read that starts inside a line drops it whole, even where the read
+    /// starts at an `Error: ` in it: what follows a cut is no report's head.
+    #[test]
+    fn a_line_a_read_cuts_at_an_error_in_it_shows_nothing() {
+        let wide = usize::try_from(SAID_WIDE).unwrap();
+        let line = "the validator said: Error: open /run/spyc/sessions/CORIANDER_CLOVE.lock\n";
+        let at = line.find("Error: ").unwrap();
+        let errors = format!("{line}{}", frames_of(wide + 1 - (line.len() - at)));
+        assert!(
+            errors[errors.len() - wide - 1..].starts_with("Error: open "),
+            "premise: the furthest read starts at the Error: inside the line"
+        );
+        assert_eq!(
+            own_with(&errors).said(),
+            None,
+            "a read cut at an Error: inside a line showed it as a report"
+        );
+    }
+
+    /// A read with no line end in it that starts past the file's start is
+    /// all cut, even where it starts at an `Error: `.
+    #[test]
+    fn a_read_with_no_line_end_that_starts_at_an_error_shows_nothing() {
+        let wide = usize::try_from(SAID_WIDE).unwrap();
+        let errors = format!("{}Error: {}", "x".repeat(100), "y".repeat(wide + 1 - 7));
+        assert!(
+            errors[errors.len() - wide - 1..].starts_with("Error: "),
+            "premise: the furthest read starts at the Error:"
+        );
+        assert_eq!(
+            own_with(&errors).said(),
+            None,
+            "a read with no line end showed the Error: it starts at"
+        );
+    }
+
+    /// The report that starts last is shown: a panic after an `Error: `
+    /// report is the panic, never one of the error's causes, and an `Error: `
+    /// report after a panic's is the error.
+    #[test]
+    fn the_report_that_starts_last_is_shown() {
+        let panic = format!("{HEAD}a panic at lock-taken\n{HINT}");
+        let panicked = "panicked at crates/spyc-jar/src/pause.rs:40:9: a panic at lock-taken";
+        let cases = [
+            (format!("Error: outer\n{panic}"), panicked),
+            (format!("{panic}Error: outer\n"), "outer"),
+        ];
+        for (errors, shown) in &cases {
+            assert_eq!(
+                own_with(errors).said().as_deref(),
+                Some(*shown),
+                "{errors:?}"
+            );
+        }
+    }
+
+    /// A panic's message runs to Rust's own end of its report alone: a line
+    /// of the message that starts `note:` is the message's.
+    #[test]
+    fn a_note_line_in_a_panics_message_is_the_messages() {
+        let errors = format!("{HEAD}first\nnote: run with care\n{HINT}");
+        let shown = "panicked at crates/spyc-jar/src/pause.rs:40:9: first: note: run with care";
+        assert_eq!(
+            own_with(&errors).said().as_deref(),
+            Some(shown),
+            "a note: line in a panic's message ended it"
+        );
+    }
+
     /// The start lock is opened through `state::private`: a link planted at
     /// its path is refused, and the start with it, never followed to make or
     /// open a file where it leads.
