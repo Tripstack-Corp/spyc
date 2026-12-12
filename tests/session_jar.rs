@@ -557,6 +557,12 @@ struct Attached {
 
 impl Attached {
     fn start(dirs: &Dirs, args: &[&str]) -> Self {
+        Self::start_env(dirs, args, &[])
+    }
+
+    /// [`Self::start`], with `extra` added to spyc's environment, which the
+    /// jars it starts inherit.
+    fn start_env(dirs: &Dirs, args: &[&str], extra: &[(&str, &Path)]) -> Self {
         use portable_pty::{CommandBuilder, PtySize, native_pty_system};
         use std::io::Read;
         let pair = native_pty_system()
@@ -573,6 +579,9 @@ impl Attached {
         cmd.env_clear();
         cmd.env(test_jars::LIFELINE, test_jars::lifeline());
         for (k, v) in dirs.env() {
+            cmd.env(k, v);
+        }
+        for (k, v) in extra {
             cmd.env(k, v);
         }
         let child = spawn_on(&*pair.slave, cmd).unwrap();
@@ -1914,5 +1923,90 @@ fn a_session_left_running_keeps_its_token() {
     assert!(
         token_file(&dirs, NAME).exists(),
         "a running session's token was forgotten"
+    );
+}
+
+/// How long #1923's test holds a session jar at its first description:
+/// past the 20 s spyc once waited to link to its own jar. A lower bound on
+/// the hold, which load only lengthens; what spyc does after decides.
+const PAST_THE_LINK_WAIT: Duration = Duration::from_secs(40);
+
+/// The lines of `path`, a program's record of its starts.
+fn started_times(path: &Path) -> usize {
+    std::fs::read_to_string(path).map_or(0, |t| t.lines().count())
+}
+
+/// #1923: a plain spyc with a startup tab detaches, and the session jar its
+/// `^d` starts is held at its first description, which the spyc there asks
+/// as it links to it, past the 20 s that spyc once waited. Once the jar goes
+/// on, that spyc takes the session's tab back from its jar, and the tab's
+/// program has started once: a spyc that took itself for a plain one started
+/// the startup tab again beside it.
+#[test]
+fn a_session_jar_slow_past_spycs_link_wait_starts_no_program_twice() {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let starts = dirs.root.path().join("starts");
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        format!(
+            "[pane]\njars = true\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
+            starts.display()
+        ),
+    )
+    .unwrap();
+    let pause = dirs.root.path().join("pause");
+    std::fs::create_dir(&pause).unwrap();
+    let mut plain = Attached::start_env(
+        &dirs,
+        &[],
+        &[
+            ("SPYC_JAR_PAUSE", Path::new("describe-reads")),
+            ("SPYC_JAR_PAUSE_DIR", &pause),
+        ],
+    );
+    let mut socket = None;
+    eventually("the session records the tab's jar", || {
+        socket = saved_sessions::saved_jar_socket(&dirs.state);
+        socket.is_some()
+    });
+    let tab = EndTabJar(socket.expect("the wait saw it"));
+    // Described before the pause's FIFO is made, the tab's jar passes its
+    // first description freely: only the session's jar stops there.
+    eventually("the tab's program runs in its jar", || {
+        described(&tab.0, "program_pid").is_some()
+    });
+    eventually("the tab's program has started", || {
+        started_times(&starts) == 1
+    });
+    let fifo = pause.join("describe-reads");
+    let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+    assert!(made.success(), "mkfifo");
+    plain.type_keys(b"\x04");
+    let status = plain.exit();
+    assert!(status.success(), "{:?}", plain.text());
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+    });
+    let mut patience = patience::Patience::new("the session jar at its first description");
+    let held = loop {
+        if let Ok(opened) = rx.recv_timeout(READ_POLL) {
+            break opened.unwrap();
+        }
+        patience.tick(String::new);
+    };
+    std::thread::sleep(PAST_THE_LINK_WAIT);
+    drop(held);
+    let owned = || described(&tab.0, "owner").as_deref() == Some("connected");
+    eventually("the tab taken back, or its program started again", || {
+        owned() || started_times(&starts) > 1
+    });
+    let times = started_times(&starts);
+    assert_eq!(
+        times,
+        1,
+        "the tab's program started {times} times; its jar's owner: {:?}",
+        described(&tab.0, "owner")
     );
 }
