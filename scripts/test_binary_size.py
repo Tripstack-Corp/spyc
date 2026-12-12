@@ -42,6 +42,9 @@ KNOBS_FOUND = (
 )
 
 NAME = re.compile(r"SPYC_[A-Z0-9_]+")
+# The hidden argument that hands a debug spyc its knobs (`spyc_jar::knobs`).
+ARG = "--spyc-debug-knob"
+KEPT = re.compile(r"SPYC_[A-Z0-9_]+|--spyc-debug-knob=?")
 RAW = re.compile(r'r(#*)"')
 CHAR = re.compile(r"'(?:[^'\\\n]|\\.[^'\n]{0,8})'")
 DEBUG_ATTR = re.compile(r"#\[cfg\((?:all\()?debug_assertions[^\]]*\]")
@@ -51,7 +54,8 @@ MOD_DECL = re.compile(r"^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\
 
 def cleaned(text):
     """`text` with comments and char literals dropped and each string emptied,
-    but for a string that is a whole `SPYC_` name; its lines kept."""
+    but for a string that is a whole `SPYC_` name or the hidden argument; its
+    lines kept."""
     out, i, n = [], 0, len(text)
     while i < n:
         c = text[i]
@@ -83,7 +87,7 @@ def cleaned(text):
             while j < n and text[j] != '"':
                 j += 2 if text[j] == "\\" else 1
             body = text[i + 1:j]
-            out.append(f'"{body}"' if NAME.fullmatch(body) else '""' + "\n" * body.count("\n"))
+            out.append(f'"{body}"' if KEPT.fullmatch(body) else '""' + "\n" * body.count("\n"))
             i = j + 1
             continue
         if c == "'":
@@ -135,7 +139,8 @@ def spans(s, attr):
 
 
 def production_names():
-    """Each `"SPYC_…"` string of spyc's and the jar's production code, with
+    """Each `"SPYC_…"` string of spyc's and the jar's production code, and
+    each holding the hidden argument, with
     where it is and whether a debug build alone compiles it: inside an item
     under `#[cfg(debug_assertions)]`, or in a module declared under it.
     Test modules and files are left out."""
@@ -168,7 +173,7 @@ def production_names():
         if under(f, test_mods) or "/tests/" in f or f.endswith("tests.rs"):
             continue
         whole = under(f, debug_mods)
-        for m in re.finditer(r'"(SPYC_[A-Z0-9_]+)"', s):
+        for m in re.finditer(r'"(SPYC_[A-Z0-9_]+|--spyc-debug-knob)=?"', s):
             at = m.start()
             if any(a <= at < b for a, b in tests):
                 continue
@@ -269,6 +274,35 @@ class BinarySizeBudget(unittest.TestCase):
         )
         outside = sorted(f"{name} at {at}" for name, at, debug in names if name in listed and not debug)
         self.assertEqual(outside, [], "a knob a release build compiles")
+
+    def test_a_binary_carrying_the_hidden_argument_fails(self):
+        # A debug spyc started with a knob in its environment execs itself
+        # with the knob handed over as this argument: a release binary that
+        # holds it has that restart compiled in.
+        carrying = b"\0" * 100 + ARG.encode() + b"=SPYC_PAUSE=x" + b"\0" * 100
+        r, _ = run("spyc-x 1000\nspyc-y 1000\n", [("spyc-x", carrying), ("spyc-y", 10)])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"spyc-x: carries {ARG}", r.stdout)
+        self.assertNotIn("spyc-y: carries", r.stdout)
+
+    def test_the_hidden_argument_is_in_debug_only_code_alone(self):
+        # Fails closed: the argument is found where spyc builds and reads it,
+        # in code a debug build alone compiles, and nowhere else.
+        found = [(at, debug) for name, at, debug in production_names() if name == ARG]
+        self.assertTrue(any(debug for _, debug in found), f"premise: {ARG} is found: {found}")
+        self.assertEqual([at for at, debug in found if not debug], [], f"{ARG} in code a release build compiles")
+        self.assertIn(ARG, debug_only(), f"binary-size.sh doesn't look for {ARG}")
+
+    def test_every_knob_the_check_looks_for_is_one_spyc_takes(self):
+        # Fails closed: each knob on the list is one a debug spyc takes out of
+        # its environment (spyc_jar::knobs::NAMES), so a new knob can't reach
+        # what spyc starts, and each one there is on the list.
+        knobs = (ROOT / "crates/spyc-jar/src/knobs.rs").read_text(encoding="utf-8")
+        names = re.search(r"pub const NAMES: \[&str; \d+\] = \[([^\]]*)\];", knobs)
+        self.assertIsNotNone(names, "premise: spyc_jar::knobs::NAMES is found")
+        taken = sorted(re.findall(r'"(SPYC_[A-Z0-9_]+)"', names.group(1)))
+        listed = sorted(n for n in debug_only() if n != ARG)
+        self.assertEqual(taken, listed, "the knobs spyc takes and the ones the check looks for")
 
     def test_every_binary_release_yml_ships_has_a_budget_and_is_checked(self):
         budgets = (ROOT / "scripts/binary-size-budgets").read_text(encoding="utf-8")

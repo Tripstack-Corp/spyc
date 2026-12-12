@@ -155,12 +155,15 @@ checks Linux x86_64 on `main` after each merge. The same check fails a
 binary that carries a debug knob: `SPYC_JAR_TEST_LIFELINE`, the variable a
 debug build's tests tie their jars with, or any variable spyc's and the jar's
 pause points and fault points read (`SPYC_PAUSE`, `SPYC_JAR_PAUSE`,
-`SPYC_PANIC_AT` and the rest, listed in the script). A release build must
-hold no trace of a test's variable, a pause point or a fault point.
+`SPYC_PANIC_AT` and the rest, listed in the script), or the hidden argument
+`--spyc-debug-knob` that hands a debug spyc its knobs once it has taken them
+out of its environment (`spyc_jar::knobs`). A release build must hold no
+trace of a test's variable, a pause point or a fault point.
 `make check-ci` can't build a release binary, so it runs the check's own
 tests, one of which reads the source: each `SPYC_` name in code under
-`#[cfg(debug_assertions)]` must be on the script's list, and no name on the
-list may be in code a release build compiles.
+`#[cfg(debug_assertions)]` must be on the script's list and in
+`spyc_jar::knobs::NAMES`, and no name on the list, the hidden argument
+included, may be in code a release build compiles.
 
 A budget is a ratchet, like the file-size guards. When a binary outgrows its
 budget, raise that one in a commit of its own that says what grew and why: a

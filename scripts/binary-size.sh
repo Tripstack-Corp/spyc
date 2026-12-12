@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Hold each shipped binary to its size budget (#933), and to carrying no debug
 # knob: SPYC_JAR_TEST_LIFELINE, and each variable spyc's and the jar's pause
-# points and fault points read (#1793), are read and set by debug builds only.
+# points and fault points read (#1793), are read and set by debug builds only,
+# as is the hidden argument --spyc-debug-knob that hands a debug spyc its knobs.
 # A pause or fault point compiled into a release build carries its knob's name.
 # scripts/test_binary_size.py holds this list to every name in debug-only code.
 #
@@ -24,7 +25,8 @@ SPYC_PAUSE SPYC_PAUSE_DIR SPYC_PAUSE_AT SPYC_PANIC_AT SPYC_HANDOVER_FAULT
 SPYC_JAR_PAUSE SPYC_JAR_PAUSE_DIR SPYC_JAR_PANIC_AT SPYC_JAR_PANIC
 SPYC_JAR_TIMEOUT_FAULT SPYC_JAR_RESUME_FAULT SPYC_JAR_THREAD_FAULT SPYC_JAR_HOLDER_FAULT
 SPYC_JAR_STRETCH SPYC_JAR_END_GAP SPYC_JAR_HOLD_WRITERS SPYC_JAR_SOCKET_CHECK_MS
-SPYC_JAR_SOCKET_FIRST_CHECK_MS SPYC_JAR_START_NOTICE_MS SPYC_ATTACH_HOLD_INPUT"
+SPYC_JAR_SOCKET_FIRST_CHECK_MS SPYC_JAR_START_NOTICE_MS SPYC_ATTACH_HOLD_INPUT
+--spyc-debug-knob"
 
 mib() { awk -v b="$1" 'BEGIN { printf "%.2f MiB", b / 1048576 }'; }
 
@@ -54,7 +56,7 @@ for pair in "$@"; do
         verdict="$(mib "$room") left"
     fi
     for var in $debug_only; do
-        if LC_ALL=C grep -q -a -F "$var" "$path"; then
+        if LC_ALL=C grep -q -a -F -e "$var" "$path"; then
             echo "$name: carries $var, which only a debug build may"
             verdict="$verdict; carries $var"
             failed=1
