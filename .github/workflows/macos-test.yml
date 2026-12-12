@@ -58,3 +58,12 @@ jobs:
         run: rustc --version && cc --version
       - name: Tests
         run: make test
+      # The stack samples a hang guard took before it failed, of the test
+      # process and what is under it (crates/spyc-jar/src/patience/sampler.rs).
+      - name: Hang samples
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: hang-samples
+          path: ${{ runner.temp }}/hang-samples
+          if-no-files-found: ignore

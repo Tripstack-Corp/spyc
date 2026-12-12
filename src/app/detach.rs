@@ -296,6 +296,68 @@ impl App {
         })
     }
 
+    /// Once `spyc/release` has answered, and its socket thread says it wrote
+    /// the answer: forget the session jar's token, then send each jar its
+    /// queue and let it go, the session saved before the answer. With no such
+    /// word, keep everything ([`Self::keep_released`]): a clock bounds the
+    /// wait, and at its end cancels only a write that hasn't begun, but never
+    /// says the answer went (#1947). Whether spyc goes on to quit; `true` with
+    /// no release.
+    pub(super) fn let_released_jars_go(&mut self) -> bool {
+        let _step = crate::handover_fault::step();
+        let Some((saved, answer)) = self.runtime.release_on_quit.take() else {
+            return true;
+        };
+        let cap = crate::mcp::release_answer_wait();
+        if let Err(why) = answer.written_within(cap, &mut std::io::stderr()) {
+            self.keep_released(&why);
+            return false;
+        }
+        drop(answer);
+        // Its own jar ends as this spyc quits: the token opens nothing any
+        // more. The spyc that takes the session takes its tabs' jars only.
+        if let Some(jar) = &self.runtime.own_jar {
+            jar.forget_token();
+        }
+        handover_fault::reached(Point::ReleaseTokenForgotten);
+        self.release_jars(saved, Point::ReleaseReleased);
+        true
+    }
+
+    /// `spyc/release` answered, with no word that the answer was written
+    /// (#1943): keep the session, its write cancelled or failed, the asking
+    /// connection closed. It is saved as this spyc's again, its token kept,
+    /// every jar still its own and sent nothing, and the loop runs on, so a
+    /// later quit or save is this spyc's own.
+    fn keep_released(&mut self, why: &str) {
+        let _step = crate::handover_fault::step();
+        self.runtime.released = false;
+        self.state.should_quit = false;
+        let saved = self.autosave_session();
+        if saved {
+            self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
+        }
+        handover_fault::reached(Point::ReleaseKept);
+        let unsaved = if saved {
+            ""
+        } else {
+            "; its session wasn't saved again"
+        };
+        self.say_release_unconfirmed(why, unsaved);
+    }
+
+    /// Say that `spyc/release`'s handover wasn't confirmed, and why, with
+    /// `more` after it: on standard error, in the event log and as a flash.
+    pub(super) fn say_release_unconfirmed(&mut self, why: &str, more: &str) {
+        let said = format!(
+            "attach: the handover to the spyc that asked wasn't confirmed ({why}): \
+             spyc keeps its tabs{more}"
+        );
+        eprintln!("spyc: {said}");
+        self.state.note_event(&said);
+        self.state.flash_error(said);
+    }
+
     /// The session saved again as this spyc's, after a handover that stayed.
     fn keep_session(&mut self) {
         let _step = crate::handover_fault::step();
@@ -484,9 +546,9 @@ impl App {
         Ok(SavedReleased { id: manifest.id })
     }
 
-    /// Leave every jar running for the next spyc, its connection ended as a
-    /// crash would, and clear what this spyc kept for itself. Only for a
-    /// session `_saved` as released. `released` is the handover's fault
+    /// Leave every jar running for the next spyc, what spyc queued for it
+    /// sent and its connection then ended, and clear what this spyc kept for
+    /// itself. Only for a session `_saved` as released. `released` is the handover's fault
     /// point after each jar let go (`handover_fault`).
     pub(super) fn release_jars(&mut self, _saved: SavedReleased, released: Point) {
         let _step = crate::handover_fault::step();
@@ -495,20 +557,15 @@ impl App {
             // after it, which must end a debug build here.
             let _ = crate::state::sessions::save_session_durably(&self.build_manifest());
         }
-        for (_, tabs) in self.runtime.every_tab_set() {
-            for entry in tabs.tabs() {
-                entry.pane.host.sever_jar();
-                handover_fault::reached(released);
-            }
-        }
-        for task in &self.runtime.background_tasks.tasks {
-            task.host.sever_jar();
-            handover_fault::reached(released);
-        }
-        // A capture's jar goes with the others, and the session's spyc takes
-        // it back as a background task (#1424, the owner's word).
-        if let Some(capture) = &self.runtime.pending_capture {
-            capture.host.sever_jar();
+        // One jar at a time, its queue sent and its connection ended before
+        // the next's, under one deadline: each `released` point has let one
+        // more jar go. A capture's jar goes with the others, and the
+        // session's spyc takes it back as a background task (#1424, the
+        // owner's word).
+        let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
+        for (what, host) in self.jar_hosts() {
+            super::run::send_its_queue(&what, host, until, &mut std::io::stderr());
+            host.sever_jar();
             handover_fault::reached(released);
         }
         for path in self.view.context_paths() {
@@ -923,7 +980,9 @@ mod tests {
             let shut = app.execute_mcp_command(McpCommand::Shutdown);
             assert!(matches!(shut, McpResponse::Error { .. }), "{shut:?}");
             assert!(!app.state.should_quit, "spyc shutdown ended the session");
-            let given = app.execute_mcp_command(McpCommand::Release);
+            let given = app.execute_mcp_command(McpCommand::Release {
+                answer: crate::mcp_cmd::ReleaseAnswer::written(),
+            });
             assert!(matches!(given, McpResponse::Error { .. }), "{given:?}");
             assert!(!app.runtime.released, "the session was given away");
         });

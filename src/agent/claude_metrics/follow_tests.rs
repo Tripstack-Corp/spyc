@@ -2,6 +2,8 @@
 //! from the bound session's file, and the watch wakes it only when that file
 //! changes.
 
+use crate::fork_lock::Fork;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -188,7 +190,7 @@ fn links_directories_and_fifos_are_refused() {
     assert!(
         std::process::Command::new("mkfifo")
             .arg(&path)
-            .status()
+            .fork_status()
             .unwrap()
             .success()
     );

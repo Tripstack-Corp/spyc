@@ -1060,7 +1060,8 @@ has stopped reading, nor a program that has. Only a connection's writer
 thread writes to its socket, with a write timeout, and anything else to be
 sent waits in the connection's outbox. A client that leaves waits for its
 outbox to be written, up to its write stall, and logs what wasn't sent
-(`Outbox::close_and_wait`). Three writes are bounded otherwise: a
+(`Outbox::close_and_wait`); spyc does so for each jar at a quit, `^d`,
+`:upgrade` and a release to another spyc. Three writes are bounded otherwise: a
 lookup's answer and a refusal, under the write timeout the jar sets as it
 accepts, and an upgrade's flush, its writers parked, under `FLUSH_DEADLINE`.
 A socket is shut down through the
@@ -1182,7 +1183,26 @@ the project's jars; `:detach tab` does the same for its one tab, and
 them. The jars run on either way, but only that file says where
 they are and whose they are now: the spike let them go first, so a spyc that
 died between the two left every jar running for no spyc to find (finding 6). A
-save that fails stops the move with nothing let go.
+save that fails stops the move with nothing let go. `spyc/release` saves the
+session it gives up the same way before it answers, and lets no jar go until
+its socket thread says it wrote the answer (#1943): without that word (the
+write failed, or hadn't begun within the asker's own wait) it keeps the
+session, saved as its own again, its token kept and every jar still its own,
+so a later quit or save is its own and hands nothing over. The end of that
+wait cancels the write only if it hasn't begun, under the lock the socket
+thread begins it with, so one of the two wins (#1947): a cancel closes the
+asking connection and the write never starts, and a write that has begun
+decides. No clock of the loop's bounds it: the socket's 20 s write timeout
+bounds each write call that makes no progress, not the whole write. Had the
+wait's end kept a session whose answer had gone, both spycs would hold it, and
+the giver's next quit would end programs the asker then starts again. A write
+that fails, part of the answer sent or none, closes the connection too, so the
+asker takes nothing from part of an answer. A panic in the socket thread while
+it writes is caught and judged by the bytes that went: the answer was written
+if its last byte was, and otherwise the write failed, so a panic after the
+whole answer went never leaves the loop without its word and keeping a session
+the asker took. A release the socket thread has already given up on when the loop takes
+it (it stopped waiting for the loop) is refused before anything is saved.
 
 <!-- SPYC-TRAP: handover-ready-before-release -->
 `^d` in a plain spyc and `:upgrade` (`src/app/detach.rs`) do the same before
@@ -1364,6 +1384,38 @@ setting alike: nothing decides what a build does by its version
   spycs share: another user's process (`kill(pid, 0)` answers `EPERM`) or
   one whose start this user can't read is no jar of theirs. Such a tab is left `[detached]`, and `^a R` on it tries the
   take-back again once the jar answers.
+<!-- SPYC-TRAP: jar-client-rule -->
+- **A client that meets a critical kind it doesn't know closes its connection,
+  and connects again only when asked** (#1790, #1796, #1797, #1801). A version-1
+  client can't tell what such a frame orders, so it doesn't carry on as if it
+  could; and each caller once met one its own way: a tab taken back met it,
+  was retaken and met it again, every `LET_GO_POLL` (#1790); the attach
+  client said only that the connection closed (#1796); the MCP proxy asked
+  its jar every 250 ms and logged the wrong cause (#1797). Now `Client::recv`
+  hands the kind to `client/rule.rs`, which closes the connection, every half
+  and clone of it, so an owner's lease goes as at any close (the jar acts on
+  every whole frame sent before it, and the lease goes when its reader
+  reaches the end of what was sent) and an outbox's pings stop, and returns
+  an `UnknownKind` that names it. The fact lives on what held the
+  connection, never in a record of the process's, so a new jar is a new
+  fact. The tab's link keeps it (`Link::met`), and `lease_lapsed` is false
+  while it does, so nothing takes the tab back on its own: it stays
+  `[detached]`, naming the kind, its program running on, and `^a R` ends the
+  program in its jar through the never-twice check (`jar::held`, then
+  `end_held`) in one try: a jar that sends the kind again during that end
+  leaves the restart refused, naming it, with nothing started (`end_met`).
+  A take-back that meets one stops there, on its owner's connection
+  (`Try::Met`) or on a lookup of who owns the jar (`Holder::Met`). The MCP
+  proxy (`PaneJar`) asks its jar again only for a request it can't serve
+  without it, once, and logs the kind once a session; the attach client, one
+  connection's life, ends saying it, and `spyc attach`'s takeover ends at
+  the first lookup that meets one, its error naming it. spyc's link to its
+  own session jar ends saying it on standard error, and wakes the loop with
+  no terminal attached. A tab's start that meets one looking at its last jar
+  refuses, naming it (`Said::Met`), and the owner link's look at its jar once
+  its connection ended takes one for the answer of a jar that runs
+  (`state_after_end`). A retry before any welcome isn't covered. Guarded by
+  `every_client_meets_an_unknown_critical_kind_through_the_one_rule`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).
@@ -1376,7 +1428,8 @@ setting alike: nothing decides what a build does by its version
   socket check take one lock, the jar's address, and the end holds it from
   its socket's going to the process's exit. A held jar (`held.rs`) runs
   socket checks too, and ends through the same `jar::leave`. A debug build's
-  `SPYC_JAR_END_GAP` holds an end in that gap until a socket check has run;
+  `SPYC_JAR_END_GAP` holds an end in that gap until a socket check has run,
+  or one waits for the address, one already waiting included (#1946);
   `an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on` uses it.
 <!-- SPYC-TRAP: jar-signal-before-group -->
 - **A signal for the program reaches it in its first instant** (issue
@@ -1513,7 +1566,10 @@ setting alike: nothing decides what a build does by its version
   connection (`Conn::close`), which drops what waits in it and shuts only
   its writing half, so the owner sees the end. The jar never shuts the
   reading half of a connection holding the lease: on macOS that discards
-  what the owner sent and the jar hasn't read. A connection whose writer has
+  what the owner sent and the jar hasn't read. When the lease goes, the
+  program is handed what it takes at once of the input that owner sent, and
+  what it isn't taking goes with the owner, the chunk the input's writer
+  holds included (`Shared::drop_input`). A connection whose writer has
   stopped queues nothing more (`Conn::queue`). The writer once let the lease
   go and closed the connection itself, on a failed write or a hangup it saw
   after a write that landed, and frames its reader still held (a quitting

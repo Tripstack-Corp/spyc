@@ -9,7 +9,7 @@ mod lists;
 use lists::*;
 
 /// Every point, as the enum lists them.
-const ALL: [Point; 21] = [
+const ALL: [Point; 22] = [
     Point::DetachSaved,
     Point::SessionTokenSaved,
     Point::DetachJarStarted,
@@ -27,6 +27,7 @@ const ALL: [Point; 21] = [
     Point::ReleaseSaved,
     Point::ReleaseTokenForgotten,
     Point::ReleaseReleased,
+    Point::ReleaseKept,
     Point::TakeSaved,
     Point::TakeRemoved,
     Point::TakeTabsSaved,
@@ -1251,8 +1252,11 @@ fn starter_calls(func: &Func, me: usize, idx: &Index, starters: &HashSet<usize>)
 
 /// Each line of the step `func` that starts, or may start, a thread other
 /// than through `spawn_worker`: the session jar's process start in
-/// `session::start_in` alone is kept, matched by its receiver, the
-/// `spyc_jar::spawn::Spawn::new` its statement starts with.
+/// `session::start_in` alone is kept, matched by its command, the
+/// `spyc_jar::spawn::Spawn::new` the `let command` before it builds.
+/// The session jar's start in `session::start_in`, as its line reads.
+const SESSION_JAR_START: &str = "let mut jar = crate::fork_lock::forking(|| command.spawn())";
+
 fn thread_starts(func: &Func) -> Vec<String> {
     let start = regex::Regex::new(THREAD_STARTS).unwrap();
     let mut found = Vec::new();
@@ -1262,13 +1266,22 @@ fn thread_starts(func: &Func) -> Vec<String> {
         }
         let command = func.file == "src/pane/jar/session.rs"
             && func.name == "start_in"
-            && bare == ".spawn()"
+            && bare == SESSION_JAR_START
             && KEPT.iter().any(|(f, t, _)| *f == func.file && *t == bare)
             && func.lines[..i]
                 .iter()
-                .rev()
-                .take_while(|(_, _, b, _)| !b.ends_with(';'))
-                .any(|(_, _, b, _)| b.contains("spyc_jar::spawn::Spawn::new("));
+                .position(|(_, _, b, _)| b.starts_with("let command = tied("))
+                .is_some_and(|at| {
+                    func.lines[at..i]
+                        .iter()
+                        .take_while(|(_, _, b, _)| !b.ends_with(';'))
+                        .chain(
+                            func.lines[at..i]
+                                .iter()
+                                .find(|(_, _, b, _)| b.ends_with(';')),
+                        )
+                        .any(|(_, _, b, _)| b.contains("spyc_jar::spawn::Spawn::new("))
+                });
         if !command {
             found.push(format!(
                 "{}:{n}: {line}: a step of a handover starts a thread here, which no \

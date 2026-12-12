@@ -27,6 +27,7 @@ mod context;
 mod crash_report;
 mod debug_log;
 mod envset;
+mod fork_lock;
 mod fs;
 pub mod fuzz;
 mod fuzz_support;
@@ -712,6 +713,9 @@ mod cwd_file_option_tests {
 
 #[cfg(test)]
 mod deadline_guard;
+
+#[cfg(test)]
+mod hang_sampler_guard;
 
 #[cfg(test)]
 mod fn_size_guard;

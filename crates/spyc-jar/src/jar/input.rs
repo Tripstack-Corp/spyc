@@ -5,9 +5,11 @@
 //! write to it waits. Here only this thread waits, on the PTY and the
 //! park's bell, so it can still park for an upgrade, and the owner's
 //! connection goes on being heard: its pings, its signals, its going (review
-//! finding 4). What the program hasn't taken belongs to the owner that sent
-//! it and goes with that owner, as a terminal's unsent keys go when the
-//! terminal closes, the chunk this thread holds included.
+//! finding 4). When an owner goes, the program is handed what it takes at
+//! once of what that owner sent, in order: every line the owner sent before
+//! its end is acted on. What the program isn't taking goes with the owner, as
+//! a terminal's unsent keys go when the terminal closes, the chunk this
+//! thread holds included.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -36,9 +38,9 @@ impl Shared {
     /// Queue `bytes` from owner `id` for the program, while `id` holds the
     /// lease: looked at under the state's lock, which is held while the bytes
     /// are queued, so an owner let go meanwhile by another thread queues
-    /// nothing, and one let go after has its bytes dropped with it
-    /// (`conn::release`). The state's lock, then the inbox's, as `release`
-    /// takes them; nothing takes them the other way.
+    /// nothing, and one let go after has what the program isn't taking
+    /// dropped with it (`conn::release`). The state's lock, then the
+    /// inbox's, as `release` takes them; nothing takes them the other way.
     pub(crate) fn queue_input(&self, id: u64, bytes: &[u8]) -> Queued {
         // An owner's input, not yet in the inbox.
         crate::pause::at("input-queues");
@@ -58,10 +60,13 @@ impl Shared {
         Queued::Yes
     }
 
-    /// Forget what connection `id` sent that the program never took.
+    /// Connection `id` has gone: write what the program takes at once of
+    /// what it sent, then forget the rest. A chunk the input's writer holds
+    /// is written here or dropped, never by that writer.
     pub(crate) fn drop_input(&self, id: u64) {
         let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
         if inbox.from == id && !inbox.bytes.is_empty() {
+            self.write_what_is_taken(&mut inbox);
             inbox.bytes.clear();
             inbox.dropped += 1;
         }
@@ -74,6 +79,13 @@ impl Shared {
     /// to refuse an upgrade while the program reads.
     pub(crate) fn input_left_after_writing(&self) -> bool {
         let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        self.write_what_is_taken(&mut inbox);
+        !inbox.bytes.is_empty()
+    }
+
+    /// Write to the PTY what the program takes at once of `inbox`, held
+    /// under its lock.
+    fn write_what_is_taken(&self, inbox: &mut Inbox) {
         while !inbox.bytes.is_empty() {
             let chunk: Vec<u8> = inbox.bytes.iter().take(CHUNK).copied().collect();
             // The PTY doesn't block: full, it takes nothing.
@@ -86,7 +98,6 @@ impl Shared {
                 _ => break,
             }
         }
-        !inbox.bytes.is_empty()
     }
 }
 

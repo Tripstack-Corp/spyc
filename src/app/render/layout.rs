@@ -4,7 +4,27 @@ use super::{App, FrameLayout};
 use crate::config::StatusPosition;
 use ratatui::layout::Rect;
 
+/// The fewest columns a frame is laid out in. Below this or
+/// [`MIN_FRAME_ROWS`] the frame is one line saying the window is too small.
+pub(super) const MIN_FRAME_COLS: u16 = 10;
+/// The fewest rows a frame is laid out in: the status bar, one list row and
+/// the prompt.
+pub(super) const MIN_FRAME_ROWS: u16 = 3;
+
+/// Whether a terminal of `area` is big enough to lay a frame out in (#1874).
+pub(super) const fn frame_fits(area: Rect) -> bool {
+    area.width >= MIN_FRAME_COLS && area.height >= MIN_FRAME_ROWS
+}
+
 impl App {
+    /// Whether the terminal is below [`frame_fits`]: its frame is one line
+    /// of notice, its panes keep the size they had, and only detach answers a
+    /// key or a click (#1874).
+    pub(in crate::app) const fn frame_too_small(&self) -> bool {
+        let (cols, rows) = self.view.term_size;
+        !frame_fits(Rect::new(0, 0, cols, rows))
+    }
+
     /// Partition the frame into status/list/prompt rects — plus, when
     /// the pane is open, a divider row and the pane rect below it.
     ///

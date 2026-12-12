@@ -1,3 +1,5 @@
+use crate::fork_lock::Fork;
+
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -451,7 +453,7 @@ fn fifo_and_symlink_escape_fail_without_waiting_for_a_writer() {
     assert!(
         std::process::Command::new("mkfifo")
             .arg(&fifo)
-            .status()
+            .fork_status()
             .unwrap()
             .success()
     );

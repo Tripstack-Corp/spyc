@@ -4,9 +4,13 @@
 //! `Terminate` with the program's exit, as a jar whose program died does.
 //! Given a bystander's pid, it shows whether spyc asked the jar for a signal
 //! or sent one to the number (SPYC-TRAP `jar-signals-through-the-jar`).
+//! A [`MetJar`] is a later jar, for the client rule (SPYC-TRAP
+//! `jar-client-rule`).
 
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::mpsc;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use spyc_jar::client::Client;
@@ -22,6 +26,7 @@ pub const WAIT: Duration = Duration::from_secs(5);
 pub struct FakeJar {
     frames: mpsc::Receiver<Msg>,
     to_owner: UnixStream,
+    reading: Reading,
     /// Listening, so the jar counts as running. Dropped before the
     /// directory, whose sweep then finds no jar to end.
     _listener: UnixListener,
@@ -51,6 +56,63 @@ impl FakeJar {
     pub fn send(&mut self, msg: &Msg) {
         proto::write_msg(&mut self.to_owner, msg).expect("the owner is connected");
     }
+
+    /// The jar goes, its connection shut under the owner, as when the jar
+    /// is killed with what the owner sent unread.
+    pub fn vanish(&self) {
+        let _ = self.to_owner.shutdown(std::net::Shutdown::Both);
+    }
+
+    /// Stop reading once the frame being read is in, as a jar that reads
+    /// slowly: what the owner sends then waits in its socket, and past what
+    /// that holds, in its outbox. [`Reading::go_on`] reads again.
+    pub fn hold(&self) -> Reading {
+        self.reading.set(true);
+        self.reading.clone()
+    }
+
+    /// Every frame still to come, pings aside, until the connection ends:
+    /// waited for under the hang guard.
+    pub fn rest(&self) -> Vec<Msg> {
+        let mut got = Vec::new();
+        let mut patience = crate::patience::Patience::new("the fake jar's connection to end");
+        loop {
+            match self.frames.recv_timeout(WAIT) {
+                Ok(Msg::Ping { .. }) => {}
+                Ok(m) => got.push(m),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return got,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    patience.tick(|| format!("{} frames came", got.len()));
+                }
+            }
+        }
+    }
+}
+
+/// Whether a [`FakeJar`] reads: held, it reads nothing more.
+#[derive(Clone, Default)]
+pub struct Reading(Arc<(Mutex<bool>, Condvar)>);
+
+impl Reading {
+    /// Read again, and go on reading.
+    pub fn go_on(&self) {
+        self.set(false);
+    }
+
+    fn set(&self, held: bool) {
+        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = held;
+        self.0.1.notify_all();
+    }
+
+    fn wait_while_held(&self) {
+        let held = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.0
+                .1
+                .wait_while(held, |h| *h)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
 }
 
 /// A host whose program runs in a fake jar that names `pid` as its program.
@@ -67,6 +129,8 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
     let accepting = listener.try_clone().expect("clone the listener");
     let (tx, frames) = mpsc::channel();
     let (conn_tx, conn_rx) = mpsc::channel();
+    let reading = Reading::default();
+    let held = reading.clone();
     std::thread::spawn(move || {
         let Ok((mut conn, _)) = accepting.accept() else {
             return;
@@ -95,7 +159,11 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
         {
             return;
         }
-        while let Ok(Some(m)) = proto::read_msg(&mut conn) {
+        loop {
+            held.wait_while_held();
+            let Ok(Some(m)) = proto::read_msg(&mut conn) else {
+                break;
+            };
             if let Msg::Signal { signal } = m
                 && let Some(JarSignal::Kill | JarSignal::Terminate) = JarSignal::from_wire(signal)
             {
@@ -112,8 +180,31 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
             }
         }
     });
+    let host = host_at(&socket, head);
+    let to_owner = conn_rx
+        .recv_timeout(WAIT)
+        .expect("the fake jar's connection");
+    let jar = FakeJar {
+        frames,
+        to_owner,
+        reading,
+        _listener: listener,
+        _dir: dir,
+    };
+    assert_eq!(
+        jar.next(),
+        Msg::Replay { from: 0 },
+        "premise: the owner asks for its log"
+    );
+    (jar, host)
+}
+
+/// A host whose program runs in the jar at `socket`, taken as its owner
+/// takes a new one: its log asked for from the start. A jar whose head is
+/// `head` replays the bytes before it.
+pub fn host_at(socket: &Path, head: u64) -> PtyHost {
     let (client, welcome) =
-        Client::connect(&socket, Role::Owner, WAIT, b"token").expect("the fake jar answers");
+        Client::connect(socket, Role::Owner, WAIT, b"token").expect("the fake jar answers");
     let Msg::Welcome { child_pid, .. } = welcome else {
         panic!("no welcome: {welcome:?}");
     };
@@ -130,25 +221,151 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
     let jarred = connect(
         client,
         fresh,
-        &socket,
+        socket,
         (24, 80),
         super::repaint::REPAINT_HOLD,
     )
     .expect("take the fake jar");
-    let host = PtyHost::around_jar(jarred, (24, 80)).expect("a host around the fake jar");
-    let to_owner = conn_rx
-        .recv_timeout(WAIT)
-        .expect("the fake jar's connection");
-    let jar = FakeJar {
-        frames,
-        to_owner,
-        _listener: listener,
-        _dir: dir,
-    };
+    PtyHost::around_jar(jarred, (24, 80)).expect("a host around the fake jar")
+}
+
+/// The critical kind a [`MetJar`] sends: in the range kept for kinds no
+/// release knows.
+pub const MET_KIND: u8 = 250;
+
+/// A later jar running a task or a capture (`is`): it welcomes its owner
+/// and, once asked for its log, sends a critical kind no version-1 client
+/// knows. It describes itself to each lookup as a jar does, its owner
+/// `connected` while that owner's connection is open and `none` once the
+/// owner has closed it. It has no lock file, so a look at it asks whether it
+/// answers, on a connection that sends nothing.
+pub struct MetJar {
+    socket: PathBuf,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MetJar {
+    pub fn at(socket: &Path, is: &'static str) -> Self {
+        let listener = UnixListener::bind(socket).expect("bind the later jar's socket");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            let mut owner: Option<UnixStream> = None;
+            for conn in listener.incoming() {
+                if stopped.load(SeqCst) {
+                    break;
+                }
+                let Ok(mut conn) = conn else { continue };
+                let _ = conn.set_read_timeout(Some(WAIT));
+                let Ok(Some(Msg::Hello { role, .. })) = proto::read_msg(&mut conn) else {
+                    continue;
+                };
+                if proto::write_msg(&mut conn, &welcome(4242)).is_err() {
+                    continue;
+                }
+                if role == Role::Owner {
+                    while let Ok(Some(msg)) = proto::read_msg(&mut conn) {
+                        if matches!(msg, Msg::Replay { .. }) {
+                            use std::io::Write as _;
+                            let _ = conn.write_all(&[0, 0, 0, 2, MET_KIND, proto::CRITICAL]);
+                            owner = Some(conn);
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if !matches!(proto::read_msg(&mut conn), Ok(Some(Msg::Describe))) {
+                    continue;
+                }
+                let held = if owner.as_ref().is_some_and(still_open) {
+                    "connected"
+                } else {
+                    "none"
+                };
+                let fields = [
+                    ("is", is),
+                    ("label", "later"),
+                    ("agent", "none"),
+                    ("project", "p"),
+                    ("program_pid", "4242"),
+                    ("pid", "4343"),
+                    ("owner", held),
+                ]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .to_vec();
+                let _ = proto::write_msg(&mut conn, &Msg::Description { fields });
+            }
+        });
+        Self {
+            socket: socket.to_path_buf(),
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for MetJar {
+    fn drop(&mut self) {
+        self.stop.store(true, SeqCst);
+        let _ = UnixStream::connect(&self.socket);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A welcome naming `pid` as the jar's program.
+const fn welcome(pid: u32) -> Msg {
+    Msg::Welcome {
+        version: proto::VERSION,
+        child_pid: pid,
+        head: 0,
+        base: 0,
+        rows: 24,
+        cols: 80,
+    }
+}
+
+/// Whether the client's end of `conn` is still open: what the client sent
+/// is read past, without waiting, to the connection's end or to nothing
+/// more yet.
+fn still_open(conn: &UnixStream) -> bool {
+    use std::io::Read as _;
+    if conn.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let mut reader = conn;
+    let mut buf = [0u8; 4096];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => return false,
+            Ok(_) => {}
+            Err(e) => return e.kind() == std::io::ErrorKind::WouldBlock,
+        }
+    }
+}
+
+/// A host on `jar`, once the client rule has closed its connection on the
+/// kind the jar sent: the task or capture it held ended `[detached]`, its
+/// program running on in the jar. The host is kept, as spyc keeps an ended
+/// task's.
+pub fn host_met_by(jar: &MetJar) -> PtyHost {
+    use crate::pane::pty_host::PtyEvent;
+    let mut host = host_at(&jar.socket, 0);
+    let rx = host.event_rx.take().expect("the host's output");
+    loop {
+        match rx.recv() {
+            Ok(PtyEvent::Closed) => break,
+            Ok(PtyEvent::Bytes(_)) => {}
+            Err(e) => panic!("the host's output ended with no close: {e}"),
+        }
+    }
+    let status = host.child.try_wait().expect("the host's exit");
     assert_eq!(
-        jar.next(),
-        Msg::Replay { from: 0 },
-        "premise: the owner asks for its log"
+        status.as_ref().and_then(portable_pty::ExitStatus::signal),
+        Some(super::Lost::Held.label()),
+        "premise: the host ended [detached]"
     );
-    (jar, host)
+    host
 }

@@ -2,6 +2,8 @@
 //! thread starts while spyc opens one never inherits it, so nothing but the
 //! program holds the program's terminal open.
 
+use crate::fork_lock::Fork;
+
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -74,7 +76,7 @@ fn run_stray(report: &std::fs::File) {
         .stdin(Stdio::null())
         .stdout(report.try_clone().expect("a copy of the report"))
         .stderr(Stdio::null())
-        .status()
+        .fork_status()
         .expect("run a stray");
     assert!(status.success(), "a stray failed: {status}");
 }
@@ -186,7 +188,7 @@ fn no_process_another_thread_starts_holds_a_pty_spyc_opens() {
             "--test-threads=1",
         ])
         .env(ALONE, "1")
-        .output()
+        .fork_output()
         .expect("run the case in a process of its own");
     let said = format!(
         "{}{}",

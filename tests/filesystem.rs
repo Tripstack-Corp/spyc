@@ -9,9 +9,9 @@ use std::path::Path;
 
 use tempfile::tempdir;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::write_program;
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::write_program;
 
 /// Build a temp directory with a known set of files and dirs.
 fn build_tree(root: &Path) {

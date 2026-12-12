@@ -66,11 +66,7 @@ impl super::super::App {
                 }
                 // Any other button mid-drag abandons the selection rather than
                 // interleaving two gestures.
-                MouseEventKind::Down(_) | MouseEventKind::Up(_) => {
-                    self.clear_pane_selection();
-                    self.view.mouse_selection = None;
-                    self.view.project_drag = None;
-                }
+                MouseEventKind::Down(_) | MouseEventKind::Up(_) => self.abandon_drag(),
                 MouseEventKind::ScrollUp
                 | MouseEventKind::ScrollDown
                 | MouseEventKind::ScrollLeft
@@ -85,6 +81,14 @@ impl super::super::App {
 
         None
     }
+
+    /// Drop the drag spyc owns, finishing nothing: no copy, no drop.
+    pub(in crate::app) fn abandon_drag(&mut self) {
+        self.clear_pane_selection();
+        self.view.mouse_selection = None;
+        self.view.project_drag = None;
+    }
+
     /// Anchor a charwise selection where the pointer pressed.
     ///
     /// Claims the drag (`view.mouse_selection`) only if the press actually landed

@@ -13,6 +13,7 @@
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
 mod checks {
+    use crate::fork_lock::Fork;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
@@ -60,7 +61,7 @@ mod checks {
                 .expect("a built spyc-jar: make test builds it"),
         );
         let gated = dir.path().join("gated-jar");
-        std::fs::write(
+        crate::fork_lock::write_file(
             &gated,
             crate::test_programs::gated_jar(Some(&began), &go, &jar),
         )
@@ -137,7 +138,7 @@ mod checks {
                 std::process::Command::new("/bin/sleep")
                     .arg("600")
                     .stdout(writer)
-                    .spawn()
+                    .fork_spawn()
                     .unwrap(),
             );
         }
@@ -184,7 +185,7 @@ mod checks {
                 "--test-threads=1",
             ])
             .env("JAR_TEST_START_LEAK", kind)
-            .output()
+            .fork_output()
             .unwrap();
         let said = format!(
             "{}{}",
@@ -425,7 +426,9 @@ mod checks {
                 "crates/spyc-jar/src/upgrade.rs",
                 4,
                 "the jar's handover, slice C's: the blob's pipe, its helper and its one \
-                 call (made, then marked close-on-exec: the same race, filed as #1334), \
+                 call (made, then marked close-on-exec, while no other thread can start \
+                 a process: the held program has started, under the lock the upgrade \
+                 holds, and the validator and holder start on the upgrade's own path), \
                  and `jar::pair` to the new image and to the holder",
             ),
             (

@@ -402,6 +402,7 @@ mod tests {
                 Err(e) => panic!("the input worker ended on one failed batch: {e}"),
             }
         }
+        spyc_jar::patience::install_hang_sampler();
         assert_eq!(
             written
                 .recv_timeout(crate::patience::HANG_GUARD)

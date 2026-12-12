@@ -99,6 +99,7 @@ pub fn prepare(args: &mut [String], env: &[(&str, &str)]) -> anyhow::Result<Reco
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     /// A complete record is `HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR`, each
     /// ended by a NUL.
@@ -147,7 +148,7 @@ mod tests {
         let _ = std::process::Command::new("/bin/sh")
             .args(args)
             .stderr(std::process::Stdio::null())
-            .status()
+            .fork_status()
             .unwrap();
         assert!(
             !path.exists(),

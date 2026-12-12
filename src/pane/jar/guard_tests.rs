@@ -1,6 +1,7 @@
 //! Source guards of the jar crate from the 3.0.x clean-up: each keeps one
 //! pattern out of `crates/spyc-jar/src`, every site of it, and fails closed
-//! when it finds nothing to check.
+//! when it finds nothing to check. The last keeps test-only state out of a
+//! shipping build, on both sides of a jar's connection.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -264,6 +265,186 @@ fn every_wake_in_the_jar_takes_its_waiters_lock() {
     );
 }
 
+/// Issue #1935, every site: the jar's client sets a timeout on a jar's
+/// socket only through `client.rs`'s `set_timeout`, where a refused one
+/// (macOS's `EINVAL` once the peer has closed, which Linux never answers)
+/// is met, and which a debug build's `SPYC_JAR_TIMEOUT_FAULT` reaches. The
+/// scan reads every file of `crates/spyc-jar/src` for the bare names that
+/// set a socket's timeout, called or not, so a function pointer or a helper
+/// in another file is a site too. Each site found must be one of `SITES`,
+/// the jar's own included, and each of `SITES` must be found: a site added,
+/// moved or gone fails it. Found by `grep -rnw
+/// "set_read_timeout\|set_write_timeout" crates/spyc-jar/src`.
+#[test]
+fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
+    const NAMES: [&str; 5] = [
+        "set_read_timeout",
+        "set_write_timeout",
+        "set_socket_timeout",
+        "SO_RCVTIMEO",
+        "SO_SNDTIMEO",
+    ];
+    // (file, function, name, why it may set one there)
+    const SITES: [(&str, &str, &str, &str); 11] = [
+        (
+            "client.rs",
+            "set_timeout",
+            "set_read_timeout",
+            "the client's one place",
+        ),
+        (
+            "client.rs",
+            "set_timeout",
+            "set_write_timeout",
+            "the client's one place",
+        ),
+        (
+            "held.rs",
+            "carried",
+            "set_read_timeout",
+            "a held jar, on a connection that crossed",
+        ),
+        (
+            "held.rs",
+            "carried",
+            "set_write_timeout",
+            "a held jar, on a connection that crossed",
+        ),
+        (
+            "held.rs",
+            "lookup",
+            "set_read_timeout",
+            "a held jar, on a lookup",
+        ),
+        (
+            "held.rs",
+            "lookup",
+            "set_write_timeout",
+            "a held jar, on a lookup",
+        ),
+        (
+            "jar/accept.rs",
+            "register",
+            "set_write_timeout",
+            "the jar, on a lookup",
+        ),
+        (
+            "jar/accept.rs",
+            "serve",
+            "set_write_timeout",
+            "the jar, on a new connection",
+        ),
+        (
+            "jar/accept.rs",
+            "serve",
+            "set_write_timeout",
+            "the jar, its welcome sent",
+        ),
+        (
+            "jar/conn.rs",
+            "stream_log",
+            "set_write_timeout",
+            "the jar's writer to a connection",
+        ),
+        (
+            "upgrade.rs",
+            "hold",
+            "set_read_timeout",
+            "the jar, on its holder's socket",
+        ),
+    ];
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let mut files = 0;
+    let mut found = Vec::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            files += 1;
+            let file = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut function = String::new();
+            for line in crate::guard_support::production_half(&text).lines() {
+                let t = line.trim_start();
+                if t.starts_with("//") {
+                    continue;
+                }
+                if let Some(rest) = t
+                    .split_once("fn ")
+                    .filter(|(head, _)| !head.contains('"') && !head.contains('.'))
+                    .map(|(_, rest)| rest)
+                {
+                    function = rest
+                        .split(|c: char| !ident(c))
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                for name in NAMES {
+                    for (at, _) in t.match_indices(name) {
+                        let before = t[..at].chars().next_back();
+                        let after = t[at + name.len()..].chars().next();
+                        if !before.is_some_and(ident) && !after.is_some_and(ident) {
+                            found.push((file.clone(), function.clone(), name.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        files >= 20,
+        "premise: the scan reads the jar crate's files ({files} read)"
+    );
+    assert!(
+        found
+            .iter()
+            .filter(|(file, function, _)| file == "client.rs" && function == "set_timeout")
+            .count()
+            >= 2,
+        "premise: the scan finds the client's timeouts, both in `set_timeout` ({found:?})"
+    );
+    let mut missing: Vec<_> = SITES
+        .iter()
+        .map(|(file, function, name, _)| {
+            (
+                (*file).to_string(),
+                (*function).to_string(),
+                (*name).to_string(),
+            )
+        })
+        .collect();
+    let mut stray = Vec::new();
+    for site in found {
+        match missing.iter().position(|s| *s == site) {
+            Some(i) => {
+                missing.swap_remove(i);
+            }
+            None => stray.push(site),
+        }
+    }
+    assert!(
+        stray.is_empty(),
+        "a timeout set on a socket outside `SITES` is, on the client's side, refused on macOS once the jar has closed, where no test on Linux sees it: {stray:#?}"
+    );
+    assert!(
+        missing.is_empty(),
+        "a site of `SITES` is gone or has moved; its entry goes with it: {missing:#?}"
+    );
+}
+
 /// The v1 inventory's F2: `JAR_PROTOCOL.md`'s version-1 text names every key
 /// a version-1 jar's description carries, a held jar's included, so a
 /// client knows what it may read. The keys are the `("key", …)` pairs
@@ -367,7 +548,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         AfterExec, Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served,
         Start, TestWait, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 52] = [
+    const TIMERS: [(&str, Kind); 54] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
@@ -420,6 +601,8 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("STRETCHED", DebugStretch),
         ("HANG_GUARD", TestWait),
         ("SAY_EVERY", TestWait),
+        ("SAMPLER_AT_MOST", TestWait),
+        ("SAMPLER_POLL", TestWait),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
     // Each timer's name, and the files it is in.
@@ -466,7 +649,8 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
     let elsewhere = test_waits_elsewhere(&test_waits, &found);
     assert!(
         elsewhere.is_empty(),
-        "a test's wait is in no build that ships, so it is only {TEST_WAIT_FILE}'s: {elsewhere:?}"
+        "a test's wait is in no build that ships, so it is only {TEST_WAIT_FILE}'s \
+         (or its {TEST_WAIT_DIR} modules'): {elsewhere:?}"
     );
     let limits = std::fs::read_to_string(src.join("limits.rs")).unwrap();
     let parked_at_most = crate::guard_support::production_half(&limits)
@@ -485,9 +669,13 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
     }
 }
 
-/// The one file a timer classified as a test's wait may be in: the tests'
-/// patience, behind `test-support`, which no build that ships has.
+/// The one file a timer classified as a test's wait may be in, with its
+/// child modules in [`TEST_WAIT_DIR`]: the tests' patience, behind
+/// `test-support`, which no build that ships has.
 const TEST_WAIT_FILE: &str = "patience.rs";
+
+/// Where [`TEST_WAIT_FILE`]'s child modules are, behind the same feature.
+const TEST_WAIT_DIR: &str = "patience/";
 
 /// Each of `test_waits` found in a file but [`TEST_WAIT_FILE`], and where:
 /// `found` names the files each timer is in.
@@ -498,7 +686,10 @@ fn test_waits_elsewhere(
     (test_waits.iter())
         .filter_map(|name| {
             let files = found.get(*name)?;
-            (files.iter().any(|f| f != TEST_WAIT_FILE)).then(|| format!("{name} in {files:?}"))
+            (files
+                .iter()
+                .any(|f| f != TEST_WAIT_FILE && !f.starts_with(TEST_WAIT_DIR)))
+            .then(|| format!("{name} in {files:?}"))
         })
         .collect()
 }
@@ -512,6 +703,10 @@ fn a_test_wait_outside_patience_fails_the_timer_guard() {
         |files: &[&str]| -> BTreeSet<String> { files.iter().map(|f| (*f).to_string()).collect() };
     let found = BTreeMap::from([
         ("HANG_GUARD".to_string(), in_files(&["patience.rs"])),
+        (
+            "SAMPLER_AT_MOST".to_string(),
+            in_files(&["patience/sampler.rs"]),
+        ),
         ("OWNER_DEADLINE".to_string(), in_files(&["limits.rs"])),
         (
             "SAY_EVERY".to_string(),
@@ -519,8 +714,9 @@ fn a_test_wait_outside_patience_fails_the_timer_guard() {
         ),
     ]);
     assert_eq!(
-        test_waits_elsewhere(&["HANG_GUARD"], &found),
-        Vec::<String>::new()
+        test_waits_elsewhere(&["HANG_GUARD", "SAMPLER_AT_MOST"], &found),
+        Vec::<String>::new(),
+        "patience's child modules are behind its feature too"
     );
     assert_eq!(
         test_waits_elsewhere(&["HANG_GUARD", "OWNER_DEADLINE", "SAY_EVERY"], &found),
@@ -528,5 +724,165 @@ fn a_test_wait_outside_patience_fails_the_timer_guard() {
             r#"OWNER_DEADLINE in {"limits.rs"}"#,
             r#"SAY_EVERY in {"jar/mod.rs", "patience.rs"}"#,
         ]
+    );
+}
+
+/// The file a `#[path]` attribute on `line` names, if it has one: `#[path =
+/// "…"]`, or a `path = "…"` inside a `#[cfg_attr(…)]`.
+fn path_attribute(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    if !line.starts_with("#[") {
+        return None;
+    }
+    let at = line.find("path")?;
+    let rest = line[at + "path".len()..].trim_start().strip_prefix('=')?;
+    let rest = rest.trim_start().strip_prefix('"')?;
+    rest.split('"').next()
+}
+
+/// Whether a `#[path]` names a file of the tests' patience: one under a
+/// `patience/` directory, or a `patience.rs`.
+fn pulls_in_patience(target: &str) -> bool {
+    target.contains("patience/") || target.ends_with("patience.rs")
+}
+
+/// No code that ships pulls a file of the tests' patience in by `#[path]`:
+/// one would ship its timers, which [`test_waits_elsewhere`] lets through as
+/// test waits by their file. Production code of every crate is read (its
+/// `production_half`), and each crate's tests, where patience is behind
+/// `test-support` anyway, are not; nor `patience.rs`, whose child modules
+/// are behind the same feature.
+#[test]
+fn no_shipping_module_pulls_in_patience_by_path() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources = crate::size_guard::rust_sources(repo);
+    let mut read = 0;
+    let mut pulled = Vec::new();
+    for (file, src) in &sources {
+        if file.starts_with("tests/")
+            || crate::size_guard::is_test_module(file)
+            || file == "crates/spyc-jar/src/patience.rs"
+        {
+            continue;
+        }
+        read += 1;
+        for line in crate::guard_support::production_half(src).lines() {
+            if path_attribute(line).is_some_and(pulls_in_patience) {
+                pulled.push(format!("{file}: {}", line.trim()));
+            }
+        }
+    }
+    assert!(
+        read > 300
+            && sources
+                .iter()
+                .any(|(f, _)| f == "crates/spyc-jar/src/lib.rs"),
+        "premise: the scan reads the production code, the jar's lib.rs among it ({read} files)"
+    );
+    assert!(
+        pulled.is_empty(),
+        "a module that ships pulls in the tests' patience, timers and all: {pulled:#?}"
+    );
+}
+
+/// What the scan above takes for a `#[path]` into the tests' patience.
+#[test]
+fn a_path_into_patience_is_seen_in_each_form() {
+    let pulls = |line: &str| path_attribute(line).is_some_and(pulls_in_patience);
+    assert!(pulls(r#"#[path = "patience/shipped.rs"] pub mod shipped;"#));
+    assert!(pulls(
+        r#"    #[path="../crates/spyc-jar/src/patience/sampler.rs"]"#
+    ));
+    assert!(pulls(r#"#[path = "../src/patience.rs"]"#));
+    assert!(pulls(r#"#[cfg_attr(unix, path = "patience/x.rs")]"#));
+    assert!(!pulls(r#"#[path = "jar/shipped.rs"]"#));
+    assert!(!pulls(r#"// #[path = "patience/x.rs"]"#));
+    assert!(!pulls(r#"let path = "patience/x.rs";"#));
+}
+
+/// State and readers that only a test uses, each named only where a test
+/// gate holds it: `(file, name)`. Ungated, each still builds and fails
+/// nothing, and every shipping connection carries it.
+const TEST_ONLY: [(&str, &str); 7] = [
+    ("src/pane/jar/link.rs", "closed_until"),
+    ("src/pane/jar/mod.rs", "closed_until"),
+    ("src/pane/jar/closing.rs", "closed_until"),
+    ("src/pane/jar/closing.rs", "queued_kinds"),
+    ("src/pane/jar/closing.rs", "closing"),
+    ("crates/spyc-jar/src/client.rs", "queued_kinds"),
+    ("crates/spyc-jar/src/client.rs", "closing"),
+];
+
+/// Each line of `src` that an item or block gated to tests holds: the item
+/// after a `#[cfg(…)]` that names `test` (other attributes passed over),
+/// one line, or when it opens a brace, every line through the one closing it.
+fn test_gated(src: &str) -> Vec<bool> {
+    let code = crate::guard_support::code_only(src);
+    let lines: Vec<&str> = code.lines().collect();
+    let mut gated = vec![false; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if !(t.starts_with("#[cfg(") && t.contains("test") && !t.contains("not(")) {
+            continue;
+        }
+        let mut k = i + 1;
+        while k < lines.len() && (lines[k].trim().is_empty() || lines[k].trim().starts_with("#[")) {
+            k += 1;
+        }
+        let mut depth = 0usize;
+        while k < lines.len() {
+            gated[k] = true;
+            depth += lines[k].matches('{').count();
+            depth = depth.saturating_sub(lines[k].matches('}').count());
+            k += 1;
+            if depth == 0 {
+                break;
+            }
+        }
+    }
+    gated
+}
+
+/// Whether `line` names `name` as a whole identifier.
+fn names(line: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    line.match_indices(name).any(|(at, _)| {
+        !line[..at].chars().next_back().is_some_and(ident)
+            && !line[at + name.len()..].chars().next().is_some_and(ident)
+    })
+}
+
+/// Every line that names a [`TEST_ONLY`] item sits under a test gate:
+/// `cfg(test)` in spyc, `test-support` in spyc-jar, where spyc's tests
+/// reach it.
+#[test]
+fn test_only_state_is_named_only_under_a_test_gate() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut seen = BTreeMap::new();
+    let mut ungated = Vec::new();
+    for (file, name) in TEST_ONLY {
+        let src = std::fs::read_to_string(root.join(file)).unwrap();
+        let code = crate::guard_support::code_only(&src);
+        let gated = test_gated(&src);
+        for (n, line) in code.lines().enumerate() {
+            if names(line, name) {
+                *seen.entry((file, name)).or_insert(0) += 1;
+                if !gated[n] {
+                    ungated.push(format!("{file}:{}: {}", n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    let unseen: Vec<_> = TEST_ONLY
+        .iter()
+        .filter(|item| !seen.contains_key(&(item.0, item.1)))
+        .collect();
+    assert!(
+        unseen.is_empty(),
+        "premise: each test-only item is named in its file: {unseen:?} found nowhere"
+    );
+    assert!(
+        ungated.is_empty(),
+        "test-only state named outside a test gate, so a shipping build carries it: {ungated:#?}"
     );
 }
