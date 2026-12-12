@@ -1124,15 +1124,42 @@ mod tests {
         assert_eq!(close.join().unwrap(), Unsent::default());
     }
 
+    /// The stall a test's outbox counts once its frames are queued.
+    const STALL: Duration = Duration::from_millis(200);
+
+    /// Hold the sending thread between two sends past [`STALL`], as a
+    /// loaded machine may hold it (#1966): it sleeps for [`STALL`], then
+    /// waits until the writer has ended, or its own limit is longer than
+    /// [`STALL`], so it can't have counted one. The sends after it say what
+    /// the hold cost.
+    fn hold_past_the_stall(out: &Outbox) {
+        std::thread::sleep(STALL);
+        crate::patience::until(
+            "the writer to end, or a limit on it past the stall",
+            Duration::from_millis(10),
+            || {
+                out.writing.lock().ended
+                    || out
+                        .sock
+                        .write_timeout()
+                        .ok()
+                        .flatten()
+                        .is_some_and(|limit| limit > STALL)
+            },
+        );
+    }
+
     /// A jar that stops reading: the wait ends with the writer, at its
-    /// stall, and names each frame the jar never read, by kind.
+    /// stall, and names each frame the jar never read, by kind. The sending
+    /// thread is held past the stall between its first two sends.
     #[test]
     fn close_and_wait_names_what_a_stalled_jar_never_read() {
         let (client, _jar) = pair();
-        let (_rx, out) = client
-            .split_queued(Duration::from_secs(60), Duration::from_millis(200))
-            .unwrap();
-        for _ in 0..16 {
+        let (_rx, out) = client.split_queued(Duration::from_secs(60), STALL).unwrap();
+        for i in 0..16 {
+            if i == 1 {
+                hold_past_the_stall(&out);
+            }
             out.send(&Msg::Input {
                 bytes: vec![b'x'; 1 << 20],
             })
