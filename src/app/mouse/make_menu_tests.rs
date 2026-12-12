@@ -739,3 +739,56 @@ a;b: ## A semicolon
         assert!(checked >= 5, "only {checked} rows checked");
     });
 }
+
+/// `text` shows a Makefile comment holding a bidi override and a zero-width
+/// space escaped, never as itself, and cut short of its 300 columns.
+fn comment_shown_cleaned(text: &str) {
+    let raw = |c: char| c.is_control() || spyc_jar::clean::unseen(c);
+    assert!(!text.chars().any(raw), "the comment shows raw: {text:?}");
+    assert!(
+        text.contains(r"\u{202e}evil\u{200b}"),
+        "the comment shows escaped: {text:?}"
+    );
+    assert!(
+        !text.contains(&"x".repeat(80)),
+        "the comment shows uncut: {text:?}"
+    );
+}
+
+/// A target's comment is the Makefile's own text: its row in the menu, and
+/// the flash a click on the row names it in, show it escaped and cut (#1868).
+#[test]
+fn a_targets_comment_shows_escaped_and_cut() {
+    with_mouse(|tmp| {
+        let dir = tmp.join("work");
+        let text = format!(
+            ".PHONY: build\nbuild: ## \u{202e}evil\u{200b} {}\n\t@true\n",
+            "x".repeat(300)
+        );
+        let mut app = app_over(&dir, &[("Makefile", &text)]);
+        let listed = crate::taskfile::discover(&dir, &dir).expect("the fixture reads");
+        assert!(
+            listed.targets[0]
+                .label
+                .as_deref()
+                .is_some_and(|label| label.contains('\u{202e}')),
+            "premise: the comment is read as it is: {listed:?}"
+        );
+        let fx = space_m(&mut app);
+        land_make_menu(&mut app, fx);
+        let row = app
+            .view
+            .chord_hint
+            .as_ref()
+            .and_then(|hint| hint.rows.first().cloned())
+            .unwrap_or_default();
+        assert_eq!(row.0, ":make build", "premise: {row:?}");
+        comment_shown_cleaned(&row.1);
+
+        app.fire_chord_row(0);
+        let named = pager_flash(&app).unwrap_or_default();
+        assert!(named.contains(":make build"), "premise: {named:?}");
+        comment_shown_cleaned(&named);
+        finish_capture(&mut app);
+    });
+}
