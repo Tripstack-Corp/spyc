@@ -30,9 +30,10 @@ use spyc_jar::state::{OWNER_LEFT, OwnerLeft};
 
 use super::place::this_users_sessions;
 
-/// How long spyc waits on its own jar at start: past the longest a jar is
-/// silent, parked for an upgrade (asserted in `super`), so a busy jar isn't
-/// taken for none.
+/// How long spyc waits on its own jar at start before it reads the jar's lock
+/// again: past the longest a jar is silent, parked for an upgrade (asserted
+/// in `super`). A jar whose lock is held is waited for however long it is
+/// silent (#1923).
 pub(super) const LINK_WAIT: Duration = Duration::from_secs(20);
 
 /// spyc's link to its own jar, as its program.
@@ -270,22 +271,27 @@ pub fn link_own() -> Option<OwnJar> {
 /// Connect to the jar at `socket` as its program, and ask whether a terminal
 /// is attached: the jar says `attached` at once to a program that connects
 /// while it has an owner, and its description, asked after, follows that.
+///
+/// A jar slow to answer is waited for while it lives, its lock not free and
+/// the connection open: taken for none, spyc would run as a plain spyc beside
+/// the session its jar holds, and start that session's tabs again (#1923).
 fn link(socket: &Path) -> anyhow::Result<OwnJar> {
-    let (mut client, _) = super::place::connect(socket, Role::Program, LINK_WAIT, b"")?;
+    let alive = || spyc_jar::lock::state(socket) != spyc_jar::lock::LockState::Free;
+    let (mut client, _) =
+        super::place::connect_while(socket, Role::Program, LINK_WAIT, b"", alive)?;
     client.send(&Msg::Describe)?;
-    let until = Instant::now() + LINK_WAIT;
     let mut attached = false;
     loop {
-        let left = until.saturating_duration_since(Instant::now());
-        anyhow::ensure!(!left.is_zero(), "the jar didn't describe itself");
-        match client.recv(left)? {
+        match client.recv(LINK_WAIT)? {
             Some(Msg::Attached) => attached = true,
             Some(Msg::Detached) => attached = false,
             Some(Msg::Description { fields }) => {
                 attached |= fields.iter().any(|(k, v)| k == "owner" && v == "connected");
                 break;
             }
-            _ => {}
+            None if alive() => {}
+            None => anyhow::bail!("the jar didn't describe itself, and its lock is free"),
+            Some(_) => {}
         }
     }
     let address = socket
