@@ -653,6 +653,11 @@ struct Own {
 /// The most of a jar's standard error a start reads, from its end.
 const SAID_READ: u64 = 4096;
 
+/// The most it reads, from its end, when the last [`SAID_READ`] bytes hold
+/// no report: a full backtrace (`RUST_BACKTRACE=full`) after a panic's
+/// report runs past them.
+const SAID_WIDE: u64 = 64 * 1024;
+
 impl Own {
     /// Whether `pid` is this jar.
     fn is(&self, pid: u32) -> bool {
@@ -660,48 +665,38 @@ impl Own {
     }
 
     /// Why the jar refused to run, as its standard error last says
-    /// ([`jar_said`]), shown as a client shows a refusal.
+    /// ([`super::said::jar_said`]), shown as a client shows a refusal: from
+    /// its last [`SAID_READ`] bytes, or its last [`SAID_WIDE`] when those
+    /// hold no report and it wrote more, each read from a line's start
+    /// ([`Own::tail`]).
     fn said(&self) -> Option<String> {
-        use std::os::unix::fs::FileExt;
         let len = self.errors.metadata().ok()?.len();
-        let from = len.saturating_sub(SAID_READ);
-        let mut tail = vec![0; usize::try_from(len - from).ok()?];
-        self.errors.read_exact_at(&mut tail, from).ok()?;
-        jar_said(&String::from_utf8_lossy(&tail))
+        let mut tail = self.tail(len, SAID_READ)?;
+        if len > SAID_READ && super::said::jar_said(&tail).is_none() {
+            tail = self.tail(len, SAID_WIDE)?;
+        }
+        super::said::jar_said(&tail)
             .map(|said| spyc_jar::clean::shown(&said, spyc_jar::client::SHOWN_AT_MOST))
     }
-}
 
-/// The last report in `errors`, a jar's standard error, on one line: from
-/// its last `Error: ` line, which a `main` that fails writes with the
-/// error's outermost context (the one naming a path), its causes after it
-/// joined on as `{:#}` joins them; else its last line.
-fn jar_said(errors: &str) -> Option<String> {
-    let lines: Vec<&str> = errors.lines().map(str::trim).collect();
-    let Some(at) = lines.iter().rposition(|l| l.starts_with("Error: ")) else {
-        return lines
-            .iter()
-            .rev()
-            .find(|l| !l.is_empty())
-            .map(|l| (*l).to_string());
-    };
-    let causes = lines[at + 1..]
-        .iter()
-        .take_while(|l| **l != "Stack backtrace:")
-        .filter(|l| !l.is_empty() && **l != "Caused by:")
-        // Two causes or more are numbered.
-        .map(|l| {
-            l.split_once(": ")
-                .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                .map_or(*l, |(_, cause)| cause)
-        });
-    let error = lines[at].strip_prefix("Error: ").unwrap_or(lines[at]);
-    Some(
-        std::iter::once(error)
-            .chain(causes)
-            .collect::<Vec<_>>()
-            .join(": "),
-    )
+    /// The jar's standard error, `len` long, from a line's start: all of
+    /// it when it is at most one byte over `most`, else what follows the
+    /// first line end in its last `most + 1` bytes, so a line that starts
+    /// the last `most` is whole. What a read cuts at its start, a line or a
+    /// character, is dropped, and a read with no line end in it is all cut:
+    /// a report's middle, or a backtrace frame's end.
+    fn tail(&self, len: u64, most: u64) -> Option<String> {
+        use std::os::unix::fs::FileExt;
+        let from = len.saturating_sub(most.saturating_add(1));
+        let mut tail = vec![0; usize::try_from(len - from).ok()?];
+        self.errors.read_exact_at(&mut tail, from).ok()?;
+        let line_start = match tail.iter().position(|&b| b == b'\n') {
+            _ if from == 0 => 0,
+            Some(newline) => newline + 1,
+            None => tail.len(),
+        };
+        Some(String::from_utf8_lossy(&tail[line_start..]).into_owned())
+    }
 }
 
 /// When a start says its jar hasn't answered: once, past `after`.
@@ -749,7 +744,7 @@ fn await_own(
     let mut slow = Slow::after(place);
     loop {
         if let Some(status) = jar.try_wait().context("wait for spyc-jar")? {
-            return Err(didnt_start(name, status, own.said()));
+            return Err(super::welcome::didnt_start(name, status, own.said()));
         }
         if notes.stopped() {
             return Err(stop_own(jar, name));
@@ -817,16 +812,6 @@ fn welcome(
             ))
         }
     })
-}
-
-/// A start whose own jar exited, as `status` says, and why, as `said`.
-fn didnt_start(
-    name: &str,
-    status: std::process::ExitStatus,
-    said: Option<String>,
-) -> anyhow::Error {
-    let why = said.map_or_else(String::new, |said| format!(": {said}"));
-    anyhow::anyhow!("{name}'s jar didn't start: it exited ({status}){why}")
 }
 
 /// End this start's own jar, by the pid it was spawned with, and reap it.
@@ -1624,10 +1609,6 @@ mod tests {
         );
     }
 
-    /// The furthest a start reads back from the end of its jar's standard
-    /// error.
-    const SAID_WIDE: u64 = 64 * 1024;
-
     /// Backtrace frames as `RUST_BACKTRACE=full` writes them, then a blank
     /// line: `bytes` long in all.
     fn frames_of(bytes: usize) -> String {
@@ -1933,6 +1914,41 @@ mod tests {
         );
     }
 
+    /// `anyhow` numbers ten and more causes right-aligned (`   10: `); every
+    /// number goes.
+    #[test]
+    fn anyhows_ten_and_more_causes_lose_their_numbers() {
+        use std::fmt::Write as _;
+        let mut errors = String::from("Error: level 0\n\nCaused by:\n");
+        for n in 0..10 {
+            writeln!(errors, "{n:>5}: level {}", n + 1).unwrap();
+        }
+        errors.push_str("   10: Permission denied (os error 13)\n");
+        let mut want: Vec<String> = (0..=10).map(|n| format!("level {n}")).collect();
+        want.push("Permission denied (os error 13)".to_string());
+        assert_eq!(own_with(&errors).said(), Some(want.join(": ")));
+    }
+
+    /// A tab's start and a session's name a jar that exits 75 in the same
+    /// words, with this wire version, and give the same hint to check
+    /// spyc's installation.
+    #[test]
+    fn a_tab_and_a_session_say_wire_75_in_the_same_words() {
+        use super::super::welcome::{CHECK_INSTALL, didnt_start, jar_ended, wire_not_spoken};
+        use std::os::unix::process::ExitStatusExt as _;
+        let status = std::process::ExitStatus::from_raw(spyc_jar::cli::WIRE_NOT_SERVED << 8);
+        let tab = format!("{:#}", jar_ended(status));
+        let session = format!("{:#}", didnt_start("CORIANDER_CLOVE", status, None));
+        for words in [wire_not_spoken(), CHECK_INSTALL.to_string()] {
+            assert!(
+                tab.contains(&words) && session.contains(&words),
+                "{words:?}: tab: {tab}; session: {session}"
+            );
+        }
+        let version = spyc_jar::proto::VERSION.to_string();
+        assert!(wire_not_spoken().ends_with(&version));
+    }
+
     /// A read that starts inside a line drops it whole, even where the read
     /// starts at an `Error: ` in it: what follows a cut is no report's head.
     #[test]
@@ -2002,6 +2018,23 @@ mod tests {
         );
     }
 
+    /// An `Error: ` report runs to `anyhow`'s `Stack backtrace:`: its
+    /// backtrace is never shown with it.
+    #[test]
+    fn an_error_reports_backtrace_is_never_shown() {
+        let errors = concat!(
+            "Error: open /run/spyc/sessions/CORIANDER_CLOVE.lock\n\nCaused by:\n",
+            "    Permission denied (os error 13)\n\nStack backtrace:\n",
+            "   0: anyhow::error::<impl anyhow::Error>::msg\n",
+            "             at /home/u/.cargo/registry/src/anyhow-1.0.100/src/error.rs:83:36\n"
+        );
+        assert_eq!(
+            own_with(errors).said().as_deref(),
+            Some("open /run/spyc/sessions/CORIANDER_CLOVE.lock: Permission denied (os error 13)"),
+            "an Error report's backtrace was shown with it"
+        );
+    }
+
     /// The start lock is opened through `state::private`: a link planted at
     /// its path is refused, and the start with it, never followed to make or
     /// open a file where it leads.
@@ -2049,5 +2082,42 @@ mod tests {
                 "the link at the start lock was removed"
             );
         });
+    }
+
+    /// A read that starts inside a line drops what it cut of it: a cut frame
+    /// (`x405a00 - main`) is never shown as what the jar said.
+    #[test]
+    fn a_read_that_starts_inside_a_line_never_shows_what_it_cut() {
+        let cut = "  36:           0x405a00 - main\n";
+        let at = cut.find("x405a00").unwrap();
+        let wide = usize::try_from(SAID_WIDE).unwrap();
+        // The furthest read starts at `at` in `cut`, past a panic's report.
+        let errors = format!(
+            "{}{cut}{}",
+            panic_then_frames(8192),
+            frames_of(wide - (cut.len() - at))
+        );
+        assert!(
+            errors[errors.len() - wide..].starts_with("x405a00 - main\n"),
+            "premise: the furthest read starts inside the cut frame"
+        );
+        assert_eq!(
+            own_with(&errors).said(),
+            None,
+            "a start shows the cut end of the line its read starts inside"
+        );
+    }
+
+    /// A read with no line end in it that starts past the file's start is
+    /// all cut: a last line too long for any read (refuter round 4's q3)
+    /// shows the jar's exit alone.
+    #[test]
+    fn a_read_with_no_line_end_in_it_shows_nothing() {
+        let errors = "x".repeat(2 * usize::try_from(SAID_WIDE).unwrap());
+        assert_eq!(
+            own_with(&errors).said(),
+            None,
+            "a start shows a line too long for any read, cut"
+        );
     }
 }
