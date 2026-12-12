@@ -169,6 +169,7 @@ fn bind(mut up: Upstream, binding: &[String], io_timeout: Duration) -> Option<Up
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use spyc_jar::proto::{self, CRITICAL, Msg};
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt;
@@ -395,6 +396,215 @@ mod tests {
             });
             std::thread::sleep(LOOK_AGAIN);
         }
+    }
+
+    /// The key a stand-in spyc publishes its reply budgets under.
+    const BUDGETS: &str = "io.github.tripstack-corp.spyc/replyBudgetsMs";
+    /// A tool a later spyc offers that no build of the proxy knows.
+    const LATER_TOOL: &str = "a_later_tool";
+    /// How long the later spyc takes over [`LATER_TOOL`]: past the most a
+    /// 3.0.0 proxy waits on its own for a tool it doesn't know (a loop
+    /// command's 5 s and its 5 s margin), and past the first spyc's budget for
+    /// it with that margin.
+    const OUTLASTS: Duration = Duration::from_secs(12);
+
+    /// A stand-in spyc's answer to `initialize`: the version it was asked
+    /// for when it speaks it, else its newest, and `budgets`.
+    fn initialized(asked: &Value, speaks: &[&str], budgets: &Value) -> Value {
+        let version = asked["params"]["protocolVersion"]
+            .as_str()
+            .filter(|v| speaks.contains(v))
+            .unwrap_or(speaks[0]);
+        json!({"jsonrpc": "2.0", "id": asked["id"], "result": {
+            "protocolVersion": version,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "a stand-in spyc", "version": "0"},
+            "_meta": {BUDGETS: budgets},
+        }})
+    }
+
+    /// A stand-in spyc on `conn` that speaks `speaks`, newest first, and
+    /// publishes `budgets`. It answers a call to [`LATER_TOOL`] after
+    /// `slow`, and anything else at once; with `goes`, it goes at the first
+    /// request after `initialize`, as a spyc that goes mid-run does. What it
+    /// heard, in order.
+    fn stand_in(
+        conn: UnixStream,
+        speaks: &'static [&'static str],
+        budgets: Value,
+        slow: Duration,
+        goes: bool,
+    ) -> Vec<Value> {
+        let mut writer = conn.try_clone().expect("the stand-in's writer");
+        let mut reader = BufReader::new(conn);
+        let mut heard = Vec::new();
+        while let Ok(msg) = read_lsp_message(&mut reader) {
+            let msg: Value = serde_json::from_str(&msg).expect("the proxy sends JSON");
+            heard.push(msg.clone());
+            let Some(id) = msg.get("id") else {
+                continue;
+            };
+            let answer = match msg["method"].as_str() {
+                Some("initialize") => initialized(&msg, speaks, &budgets),
+                _ if goes => break,
+                Some("tools/call") if msg["params"]["name"] == LATER_TOOL => {
+                    std::thread::sleep(slow);
+                    json!({"jsonrpc": "2.0", "id": id,
+                           "result": {"content": [{"type": "text", "text": "later"}]}})
+                }
+                _ => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
+            };
+            if send_message(&mut writer, &answer.to_string()).is_err() {
+                break;
+            }
+        }
+        heard
+    }
+
+    /// A later spyc listening at `mcp`, serving one connection as
+    /// [`stand_in`] does.
+    fn later_spyc(
+        mcp: &Path,
+        speaks: &'static [&'static str],
+        budgets: Value,
+        slow: Duration,
+    ) -> std::thread::JoinHandle<Vec<Value>> {
+        let listener = UnixListener::bind(mcp).expect("bind the later spyc's socket");
+        std::thread::spawn(move || {
+            let (conn, _) = listener.accept().expect("the proxy connects");
+            stand_in(conn, speaks, budgets, slow, false)
+        })
+    }
+
+    /// The proxy over `stdin`, starting at a spyc that publishes
+    /// `first_budgets` and goes at the first request after `initialize`, and
+    /// following `jar`: what the agent read, and what the first spyc heard.
+    fn through_a_follow(
+        dir: &Path,
+        jar: &LaterLookup,
+        first_budgets: Value,
+        stdin: &[Value],
+    ) -> (Vec<Value>, Vec<Value>) {
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || {
+            stand_in(
+                server_side,
+                &["2024-11-05"],
+                first_budgets,
+                Duration::ZERO,
+                true,
+            )
+        });
+        let stdin: String = stdin.iter().map(|m| m.to_string() + "\n").collect();
+        let mut stdout = Vec::new();
+        crate::state::with_state_root(dir, || {
+            super::super::server::proxy_following(
+                std::io::Cursor::new(stdin),
+                &mut stdout,
+                first,
+                (None, None, Some(&jar.socket)),
+                Duration::from_millis(200),
+            )
+        })
+        .unwrap();
+        let read = String::from_utf8_lossy(&stdout)
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("the proxy writes JSON"))
+            .collect();
+        (read, first_spyc.join().expect("the first spyc ends"))
+    }
+
+    /// #1440: a proxy that follows its jar to a later spyc waits on the later
+    /// spyc's budget for a tool, which is longer than the first spyc's and
+    /// than the proxy's own table: a call that outlasts the old budget is
+    /// answered. Takes [`OUTLASTS`].
+    #[test]
+    fn after_a_follow_a_call_outlasting_the_old_budget_is_answered_within_the_new_one() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("later-spyc.sock");
+        let later = later_spyc(
+            &mcp,
+            &["2024-11-05"],
+            json!({LATER_TOOL: 60_000, "default": 5_000}),
+            OUTLASTS,
+        );
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (read, _) = through_a_follow(
+            dir.path(),
+            &jar,
+            json!({LATER_TOOL: 1_000}),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": LATER_TOOL, "arguments": {}}}),
+            ],
+        );
+        let answer = read.iter().find(|r| r["id"] == 1);
+        assert_eq!(
+            answer.map(|a| &a["result"]["content"][0]["text"]),
+            Some(&json!("later")),
+            "the call wasn't answered by the later spyc: {read:#?}"
+        );
+        let heard = later.join().expect("the later spyc ends");
+        assert!(
+            heard.iter().any(|m| m["params"]["name"] == LATER_TOOL),
+            "premise: the call reached the later spyc: {heard:#?}"
+        );
+    }
+
+    /// #1440: on a follow, the proxy replays `initialize` asking for the
+    /// protocol version its session negotiated, not the newer one the agent
+    /// first asked for; a later spyc that speaks the newer one too is asked
+    /// for 2024-11-05 and answers it. The replay's reply isn't the agent's.
+    #[test]
+    fn a_follow_asks_for_the_version_the_session_negotiated() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("later-spyc.sock");
+        let later = later_spyc(
+            &mcp,
+            &["2025-06-18", "2024-11-05"],
+            json!({}),
+            Duration::ZERO,
+        );
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (read, first) = through_a_follow(
+            dir.path(),
+            &jar,
+            json!({}),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                       "params": {"protocolVersion": "2025-06-18"}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            ],
+        );
+        assert_eq!(
+            first[0]["params"]["protocolVersion"], "2025-06-18",
+            "premise: the agent asked the first spyc for the newer version"
+        );
+        let heard = later.join().expect("the later spyc ends");
+        let replayed = heard
+            .iter()
+            .find(|m| m["method"] == "initialize")
+            .expect("the follow replays initialize");
+        assert_eq!(
+            replayed["params"]["protocolVersion"], "2024-11-05",
+            "{replayed}"
+        );
+        let replies = |id: i32| read.iter().filter(|r| r["id"] == id).count();
+        assert_eq!(replies(0), 1, "{read:#?}");
+        assert!(
+            read.iter()
+                .any(|r| r["id"] == 1 && r.get("result").is_some()),
+            "the call after the follow wasn't answered: {read:#?}"
+        );
     }
 
     #[test]
