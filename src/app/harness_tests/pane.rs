@@ -1176,7 +1176,11 @@ fn restarting_a_tab_keeps_its_number() {
             .active_info();
         assert_eq!(info.command, "cat", "command survives");
         assert_eq!(info.cwd, dir, "cwd survives");
-        assert_eq!(info.label.as_given(crate::pane::tabs::AsGiven::ForTest), "renamed", "a `^a r` rename survives");
+        assert_eq!(
+            info.label.as_given(crate::pane::tabs::AsGiven::ForTest),
+            "renamed",
+            "a `^a r` rename survives"
+        );
     });
 }
 

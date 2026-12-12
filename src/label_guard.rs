@@ -72,7 +72,9 @@ fn as_given_faults(files: &[&Source], reasons: &[String]) -> Vec<String> {
             .map(|file| word_at(&file.code, &format!("AsGiven::{reason}")).len())
             .sum();
         if named != 1 {
-            faults.push(format!("AsGiven::{reason} is named {named} times, not once"));
+            faults.push(format!(
+                "AsGiven::{reason} is named {named} times, not once"
+            ));
         }
     }
     let mut uses = Vec::new();
@@ -103,7 +105,10 @@ fn each_reason_to_take_a_label_as_given_has_one_call() {
     let reasons = reasons(&given);
     let files = sources_in(&["src"]);
     let files: Vec<&Source> = files.iter().collect();
-    let uses: usize = files.iter().map(|file| as_given_uses(&file.code).len()).sum();
+    let uses: usize = files
+        .iter()
+        .map(|file| as_given_uses(&file.code).len())
+        .sum();
     assert!(
         files.len() > 300 && reasons.len() >= 10 && uses >= 10,
         "premise: the scan found {} files, {} reasons and {uses} uses",

@@ -178,7 +178,12 @@ fn a_tab_in_another_project_asks_for_no_redraw() {
         every_tab(app, b"hello\n");
         watch(app, &|tab| tab.info.last_output_at.is_some());
         every_tab(app, b"\x04");
-        watch(app, &|tab| tab.info.label.as_given(crate::pane::tabs::AsGiven::ForTest).contains("[exited"));
+        watch(app, &|tab| {
+            tab.info
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .contains("[exited")
+        });
         assert!(
             redraws.iter().all(|(draw, _)| !draw),
             "X's tabs asked for a redraw: {redraws:?}"

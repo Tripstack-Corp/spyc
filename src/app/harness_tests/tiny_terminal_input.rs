@@ -65,12 +65,12 @@ fn what_input_could_change(app: &App) -> String {
     let project = app.state.active_project();
     let view = app.view.project();
     let pager = |p: &Option<PagerView>| p.as_ref().map(|p| (p.scroll, p.visual.is_some()));
-    let tab = app
-        .runtime
-        .project()
-        .pane_tabs
-        .as_ref()
-        .map(|t| t.active_info().label.as_given(crate::pane::tabs::AsGiven::ForTest).to_owned());
+    let tab = app.runtime.project().pane_tabs.as_ref().map(|t| {
+        t.active_info()
+            .label
+            .as_given(crate::pane::tabs::AsGiven::ForTest)
+            .to_owned()
+    });
     format!(
         "cwd {:?} cursor {} focus {:?} zoom {:?} hidden {} vsplit {:?} mode {:?} tab {tab:?} \
          pagers {:?} {:?} {:?} {:?} menu {} harpoon {} drag {:?} {} {:?} selections {} {} chord {} quit {} detach {}",

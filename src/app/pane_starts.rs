@@ -729,10 +729,9 @@ const END_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 /// gets no `/resume`; one started now gets it once its banner has settled.
 fn settle_landed_tab(info: &mut crate::pane::tabs::TabInfo, pane: &Pane, started: bool) {
     use crate::pane::tabs::PendingResumeSend;
-    info.label = crate::pane::tabs::strip_exit_suffix(
-        info.label.as_given(AsGiven::LandedTabUnmarked),
-    )
-    .into();
+    info.label =
+        crate::pane::tabs::strip_exit_suffix(info.label.as_given(AsGiven::LandedTabUnmarked))
+            .into();
     if !started || pane.adopted() || pane.detached() {
         info.pending_resume_send = None;
     } else if let Some(PendingResumeSend::Text { after, .. }) = &mut info.pending_resume_send {

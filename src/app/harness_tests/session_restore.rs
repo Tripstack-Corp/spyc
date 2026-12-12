@@ -49,7 +49,13 @@ fn mixed_restore_opens_valid_tabs_and_keeps_active_tab_identity() {
             .expect("supported tabs must restore");
         assert_eq!(tabs.tabs().len(), 2);
         assert_eq!(tabs.active_index(), 0);
-        assert_eq!(tabs.tabs()[0].info.label.as_given(crate::pane::tabs::AsGiven::ForTest), "saved-1");
+        assert_eq!(
+            tabs.tabs()[0]
+                .info
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest),
+            "saved-1"
+        );
         assert_eq!(tabs.tabs()[1].info.claim_owner, "saved-owner-2");
         assert_eq!(app.state.session_id, Some(saved.id));
         assert_eq!(app.state.active_project().pane.pane_height_pct, 75);
@@ -126,7 +132,13 @@ fn partial_restore_preserves_refused_metadata_on_save_and_second_restore() {
         let tabs = again.runtime.project().pane_tabs.as_ref().unwrap();
         assert_eq!(tabs.tabs().len(), 2);
         assert_eq!(tabs.active_index(), 0);
-        assert_eq!(tabs.tabs()[0].info.label.as_given(crate::pane::tabs::AsGiven::ForTest), "saved-1");
+        assert_eq!(
+            tabs.tabs()[0]
+                .info
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest),
+            "saved-1"
+        );
         again.save_session();
         let second_save = read_saved(&state_root, original.id);
         assert_eq!(second_save.projects[0].active_tab, 1);
