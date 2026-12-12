@@ -149,6 +149,11 @@ reports `"terminationReason": "USER_CANCELED"`; either ends the turn. No
 general tool-completion hook clears `blocked`: a concurrent tool finishing is
 not proof that a separate permission/question prompt was answered.
 
+A hook runs the installed spyc, which may be newer than the spyc that owns the
+tab, so a report can name a state that spyc doesn't know. It counts as
+`working`, the nearest known state, so the dot moves rather than staying put.
+An empty state, or `unknown`, is still refused.
+
 agy's `done` needs **agy >= 1.1.10** (earlier versions evaluated `hooks.json`
 after their own termination checks, so the `Stop` handler spyc installs was
 unreachable; when `Stop` never arrives, agy's `working` report yields to output

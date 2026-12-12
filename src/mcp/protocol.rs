@@ -276,16 +276,13 @@ fn report_status_command(
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<McpCommand, String> {
-    let status = args["status"].as_str().unwrap_or("").to_string();
-    if crate::pane::AgentActivity::reportable(&status).is_none()
-        && !matches!(
-            status.as_str(),
-            crate::agent::codex_recovery::QUESTION_START
-                | crate::agent::codex_recovery::QUESTION_END
-        )
-    {
+    // A state this spyc doesn't know, from a later install's hook, goes on
+    // as `working` (#1449 H11).
+    let Some(status) =
+        crate::mcp_cmd::applied_status(args["status"].as_str().unwrap_or("")).map(String::from)
+    else {
         return Err("status must be one of: working, blocked, idle, done, waiting".into());
-    }
+    };
     let (pane_id, pane) = call_target("report_status", args, caller, tx)?;
     // The hook-only fields, which a connection bound to a tab never carries:
     // the status hook reports over a one-shot that never initializes.
