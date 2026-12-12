@@ -739,6 +739,9 @@ mod lifeline_guard;
 mod shown_guard;
 
 #[cfg(test)]
+mod label_guard;
+
+#[cfg(test)]
 mod size_guard;
 
 #[cfg(test)]
