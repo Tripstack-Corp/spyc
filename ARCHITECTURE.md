@@ -1477,7 +1477,12 @@ taken. Anything else at the name (a link, a file that isn't a socket, a
 directory open to others, with no lock file any answer but a refusal) can't
 be told, and the refusal names the path. macOS refuses a full backlog too, so there a jar from before the
 lock that isn't accepting reads as dead; every jar since R32b has its lock
-file, kept fresh while it lives. The spyc a `^d` starts restores the save that `^d` made, by its id
+file, kept fresh while it lives. Once its own jar holds the name's lock, a
+start connects to the socket at the name without waiting, and tries again
+until the connection is made, its jar ends or the person stops the start
+(`^d`): a listener whose backlog is full, bound there by another after the
+start began, takes a blocking connect on Linux for ever. No count of tries
+and no clock gives that connection up; a clock only paces the tries. The spyc a `^d` starts restores the save that `^d` made, by its id
 (`--handed-over-session`), not the newest under the name, which the other
 `^d` saved under too. Nothing reports a wrong answer here: each spyc
 believes it has detached.

@@ -13,8 +13,8 @@
 //! Every client reaches a jar's socket through this one check (the 3.0
 //! review, E2): [`trusted_dir`] before a directory of sockets is read,
 //! [`trusted`] before a socket is reached, and the wrappers [`connect`],
-//! [`connect_while`], [`describe`], [`describe_within`] and [`attach`], the
-//! only places spyc connects to a jar.
+//! [`connect_while`], [`connect_asking`], [`describe`], [`describe_within`]
+//! and [`attach`], the only places spyc connects to a jar.
 //! Spawn, adopt, retake, a session's start, `spyc attach`, `spyc shutdown`,
 //! `spyc --jars`, the orphan finder, the store's sweep and the MCP proxy that
 //! follows `SPYC_JAR_SOCKET` all pass through them, and so does the SSH-agent
@@ -339,6 +339,19 @@ pub fn connect_while(
 ) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
     trusted_now(socket)?;
     spyc_jar::client::Client::connect_while(socket, role, wait, token, waiting)
+}
+
+/// [`connect`], its connection tried without waiting and again while
+/// `waiting` holds, and its welcome waited for while it does (#1742): only
+/// `waiting` gives it up.
+pub fn connect_asking(
+    socket: &Path,
+    role: spyc_jar::proto::Role,
+    token: &[u8],
+    waiting: impl FnMut() -> bool,
+) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
+    trusted_now(socket)?;
+    spyc_jar::client::Client::connect_asking(socket, role, token, waiting)
 }
 
 /// What the jar at `socket` says of itself, asked as a lookup, once
