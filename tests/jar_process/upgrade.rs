@@ -43,6 +43,41 @@ pub fn upgrade_answer(
     binary: &std::path::Path,
     wait: Duration,
 ) -> (Option<Msg>, Duration) {
+    let w = upgrade_wait(owner, seen, binary, wait);
+    (w.answer, w.took)
+}
+
+/// How an [`upgrade_wait`] ended.
+#[derive(Debug)]
+pub enum UpgradeEnd {
+    /// The jar answered `Upgraded` or `Refused`.
+    Answered,
+    /// No answer came within the wait.
+    TimedOut,
+    /// The connection failed: the I/O error's kind, when it is one, and the
+    /// error's whole chain.
+    Failed {
+        kind: Option<std::io::ErrorKind>,
+        error: String,
+    },
+}
+
+/// What an [`upgrade_wait`] saw.
+pub struct UpgradeWait {
+    pub answer: Option<Msg>,
+    pub took: Duration,
+    pub end: UpgradeEnd,
+    /// The frames read while waiting, the answer included.
+    pub frames: usize,
+}
+
+/// [`upgrade_answer`], saying how the wait ended and how many frames it read.
+pub fn upgrade_wait(
+    owner: &mut Client,
+    seen: &mut Seen,
+    binary: &std::path::Path,
+    wait: Duration,
+) -> UpgradeWait {
     let at = Instant::now();
     owner
         .send(&Msg::Upgrade {
@@ -51,6 +86,13 @@ pub fn upgrade_answer(
         .expect("upgrade");
     let mut n = 1 << 40;
     let mut pinged = at;
+    let mut frames = 0;
+    let ended = |answer, end, frames| UpgradeWait {
+        answer,
+        took: at.elapsed(),
+        end,
+        frames,
+    };
     while at.elapsed() < wait {
         // Pinging once a second, as spyc's owner does while it waits: one
         // silent past the jar's deadline loses its lease, and the answer.
@@ -59,9 +101,13 @@ pub fn upgrade_answer(
             let _ = owner.send(&Msg::Ping { n });
             pinged = Instant::now();
         }
-        match owner.recv(Duration::from_millis(200)) {
+        let got = owner.recv(Duration::from_millis(200));
+        if let Ok(Some(_)) = &got {
+            frames += 1;
+        }
+        match got {
             Ok(Some(m @ (Msg::Upgraded { .. } | Msg::Refused { .. }))) => {
-                return (Some(m), at.elapsed());
+                return ended(Some(m), UpgradeEnd::Answered, frames);
             }
             Ok(Some(Msg::Pong { .. }) | None) => {}
             Ok(Some(m)) => {
@@ -70,10 +116,16 @@ pub fn upgrade_answer(
                     let _ = owner.send(&Msg::Ack { offset: next });
                 }
             }
-            Err(_) => return (None, at.elapsed()),
+            Err(e) => {
+                let end = UpgradeEnd::Failed {
+                    kind: e.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
+                    error: format!("{e:#}"),
+                };
+                return ended(None, end, frames);
+            }
         }
     }
-    (None, at.elapsed())
+    ended(None, UpgradeEnd::TimedOut, frames)
 }
 
 pub use super::test_programs::held_until;

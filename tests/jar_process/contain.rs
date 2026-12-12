@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use spyc_jar::client::Client;
 use spyc_jar::proto::{Msg, Role, reason};
 
-use super::upgrade::{jar_script, upgrade_answer};
+use super::upgrade::{UpgradeEnd, jar_script, upgrade_wait};
 use super::*;
 
 /// A jar whose upgrade went to a new image that couldn't resume.
@@ -68,23 +68,53 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
     // Busy is the jar's "ask again": on a loaded machine its owner's writer
     // may not reach a safe point in time, the program printing flat out. It
     // is asked again while busy, all of it within the one upgrade's bound.
-    let until = Instant::now() + UPGRADE_AT_MOST;
+    let frames_before = seen.frames.len();
+    let bytes_before = seen.text.len();
+    let asked = Instant::now();
+    let until = asked + UPGRADE_AT_MOST;
     let mut answer;
+    let mut busy = 0;
+    let mut frames = 0;
+    let mut last;
     loop {
         let left = until.saturating_duration_since(Instant::now());
-        answer = upgrade_answer(&mut owner, &mut seen, &faulty, left).0;
-        let busy = matches!(
+        let wait = upgrade_wait(&mut owner, &mut seen, &faulty, left);
+        frames += wait.frames;
+        answer = wait.answer;
+        last = (wait.took, left, wait.end);
+        let is_busy = matches!(
             &answer,
             Some(Msg::Refused { reason, .. }) if *reason == reason::UPGRADE_BUSY
         );
-        if !busy || holder_pid.exists() || Instant::now() >= until {
+        if !is_busy || holder_pid.exists() || Instant::now() >= until {
             break;
         }
+        busy += 1;
     }
-    let holder = std::fs::read_to_string(&holder_pid)
+    let read = std::fs::read_to_string(&holder_pid);
+    let holder = read
+        .as_ref()
         .ok()
         .and_then(|s| s.trim().parse().ok())
-        .unwrap_or_else(|| panic!("the holder never ran; the upgrade: {answer:?}"));
+        .unwrap_or_else(|| {
+            let (took, left, end) = &last;
+            let ended = match end {
+                UpgradeEnd::Answered => "with an answer".to_string(),
+                UpgradeEnd::TimedOut => "timed out".to_string(),
+                UpgradeEnd::Failed { kind, error } => {
+                    format!("with the connection's error, kind {kind:?}: {error}")
+                }
+            };
+            panic!(
+                "the holder never ran; the upgrade: {answer:?}. Its last wait took {took:?} of the \
+                 {left:?} left and ended {ended}, after {busy} busy answers, {:?} since the first \
+                 ask (UPGRADE_AT_MOST {UPGRADE_AT_MOST:?}). The test read {frames} frames while \
+                 waiting, after {bytes_before} output bytes and {frames_before} other frames, and \
+                 {} output bytes in all; holder.pid: {read:?}",
+                asked.elapsed(),
+                seen.text.len(),
+            )
+        });
     Held {
         jar,
         owner,
