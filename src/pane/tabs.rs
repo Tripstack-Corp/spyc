@@ -8,8 +8,10 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use super::Pane;
 
+mod given;
 mod program_status;
 mod report;
+pub use given::AsGiven;
 pub use program_status::ProgramRecords;
 pub use report::{Away, ReportedStatus, RetiredReason};
 
@@ -145,8 +147,8 @@ impl TabLabel {
     }
 
     /// The label as given, for storing, comparing or handing back to an
-    /// agent; never for the screen.
-    pub fn as_given(&self) -> &str {
+    /// agent, for the reason `_why` names; never for the screen.
+    pub fn as_given(&self, _why: AsGiven) -> &str {
         &self.0
     }
 
@@ -892,13 +894,16 @@ impl PaneTabs {
     pub fn mark_exited(&mut self) -> Vec<(String, String)> {
         let mut marked = Vec::new();
         for entry in &mut self.tabs {
-            let given = entry.info.label.as_given();
+            let given = entry.info.label.as_given(AsGiven::ExitMarkCheck);
             if entry.pane.is_closed() && strip_exit_suffix(given) == given {
                 // Retry exit status harvest if drain_output missed it.
                 entry.pane.try_harvest_exit_status();
                 let suffix = exit_suffix(entry.pane.exit_status());
                 let shown = format!("{} [{suffix}]", entry.info.shown_label());
-                let marked_label = format!("{} [{suffix}]", entry.info.label.as_given());
+                let marked_label = format!(
+                    "{} [{suffix}]",
+                    entry.info.label.as_given(AsGiven::ExitMarkStore)
+                );
                 entry.info.label = TabLabel::new(marked_label);
                 marked.push((entry.info.id.clone(), shown));
             }

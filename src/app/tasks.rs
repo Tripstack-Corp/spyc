@@ -11,6 +11,7 @@
 use anyhow::Result;
 
 use crate::pane::pty_host::PtyHost;
+use crate::pane::tabs::AsGiven;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::ui::pager::PagerView;
 
@@ -567,7 +568,7 @@ impl App {
         }
 
         let id = self.runtime.background_tasks.allocate_id();
-        let label = info.label.as_given().to_owned();
+        let label = info.label.as_given(AsGiven::TaskTitle).to_owned();
         let task = BackgroundTask {
             id,
             title: label.clone(),

@@ -83,7 +83,7 @@ fn tab_label(app: &App) -> String {
         .expect("a pane tab")
         .active_info()
         .label
-        .as_given()
+        .as_given(crate::pane::tabs::AsGiven::ForTest)
         .to_owned()
 }
 

@@ -570,7 +570,7 @@ fn taken_tabs_join_the_project_in_view_and_their_file_goes() {
         let labels: Vec<&str> = tabs
             .tabs()
             .iter()
-            .map(|e| e.info.label.as_given())
+            .map(|e| e.info.label.as_given(crate::pane::tabs::AsGiven::ForTest))
             .collect();
         assert_eq!(labels, ["claude", "moved-cat"]);
         assert_eq!(tabs.active_index(), 1);

@@ -1176,7 +1176,7 @@ fn restarting_a_tab_keeps_its_number() {
             .active_info();
         assert_eq!(info.command, "cat", "command survives");
         assert_eq!(info.cwd, dir, "cwd survives");
-        assert_eq!(info.label.as_given(), "renamed", "a `^a r` rename survives");
+        assert_eq!(info.label.as_given(crate::pane::tabs::AsGiven::ForTest), "renamed", "a `^a r` rename survives");
     });
 }
 
@@ -1213,7 +1213,7 @@ fn restarting_an_exited_tab_drops_the_exit_suffix() {
                 .expect("tabs exist")
                 .active_info()
                 .label
-                .as_given(),
+                .as_given(crate::pane::tabs::AsGiven::ForTest),
             "cat",
             "the live replacement is not labelled exited"
         );
@@ -1248,7 +1248,7 @@ fn restarting_a_renamed_exited_tab_keeps_the_rename() {
                 .expect("tabs exist")
                 .active_info()
                 .label
-                .as_given(),
+                .as_given(crate::pane::tabs::AsGiven::ForTest),
             "matrix",
             "the rename survives, the annotation does not"
         );

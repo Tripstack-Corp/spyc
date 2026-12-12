@@ -8,6 +8,7 @@
 
 use super::pane_starts::Record;
 use super::{App, Effect, Mode, PaneTabs, Prompt, PromptKind, TabEntry, TabInfo, state};
+use crate::pane::tabs::AsGiven;
 
 /// Where a freshly-spawned tab lands. `Replace` keeps the restarted tab's
 /// number: appending after a close is what shifted every later tab left (#151).
@@ -731,7 +732,7 @@ impl App {
         };
         let cmd = info.command.clone();
         let cwd = info.cwd.clone();
-        let label = info.label.as_given().to_owned();
+        let label = info.label.as_given(AsGiven::RestartKeepsName).to_owned();
         let owner = info.claim_owner.clone();
         let restart = match self.restart_of(idx) {
             Ok(restart) => restart,

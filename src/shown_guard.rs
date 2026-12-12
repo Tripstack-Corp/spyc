@@ -2,8 +2,8 @@
 //! line only through the one cleaner, `spyc_jar::clean`, where it is shown,
 //! never where it is stored or compared. Two rules, over the production
 //! half of every `.rs` file under `src/app/` and `src/pane/`; a tab's
-//! label, which is stored as given and leaves its `TabLabel` only where it
-//! is listed, has two more in `label_guard`:
+//! label, which is stored as given and leaves its `TabLabel` only for a
+//! reason `AsGiven` names, has two more in `label_guard`:
 //!
 //! - Every such name is cleaned where it is shown: a tab's label, a tab's, a
 //!   saved tab's or an orphan jar's command, a task's or a capture's title

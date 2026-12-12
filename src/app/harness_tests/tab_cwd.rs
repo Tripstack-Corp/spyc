@@ -62,7 +62,7 @@ fn wait_until_moved(app: &App, to: &Path) {
     for tab in tabs.tabs() {
         let pid = tab.pane.process_id().expect("the tab's process runs");
         while crate::proc_cwd::cwd_for_pid(pid).as_deref() != Some(to) {
-            patience.tick(|| format!("{} never moved", tab.info.label.as_given()));
+            patience.tick(|| format!("{} never moved", tab.info.label.as_given(crate::pane::tabs::AsGiven::ForTest)));
             std::thread::sleep(Duration::from_millis(20));
         }
     }

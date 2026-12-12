@@ -193,7 +193,7 @@ fn said(app: &mut App) -> String {
     let screen = tabs(app)
         .active()
         .with_screen(crate::pane::engine::TerminalScreen::contents);
-    let label = tabs(app).active_info().label.as_given().to_owned();
+    let label = tabs(app).active_info().label.as_given(crate::pane::tabs::AsGiven::ForTest).to_owned();
     let notes = tabs(app).active().take_jar_notes().join(" | ");
     format!("screen {screen:?}, label {label:?}, notes {notes:?}")
 }

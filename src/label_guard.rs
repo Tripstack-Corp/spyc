@@ -5,200 +5,161 @@
 //! - It is stored as given: no write of a `label` field under `src/app/` or
 //!   `src/pane/`, and not `TabInfo::new` or `TabInfo::relabel`, goes through
 //!   the cleaner. It is shown through `TabInfo::shown_label`.
-//! - It leaves its `TabLabel` as given, through `as_given`, only where
-//!   [`AS_GIVEN`] lists the file and function, with why nothing shows it raw
-//!   there. The type has no `Display`; this closes the way round it.
+//! - It leaves its `TabLabel` as given only through `as_given`, which takes
+//!   the reason for the call: an `AsGiven` variant, saying why nothing shows
+//!   the text raw there. Each variant is named by one call, and the word
+//!   `as_given` is used once a variant, so a new use in any shape (a method
+//!   call, a path call, a function value, a macro's argument) needs a reason
+//!   of its own. The type has no `Display`; this closes the way round it.
 
-use crate::shown_guard::{find_all, function_start, ident, sources, sources_in};
+use crate::shown_guard::{Source, find_all, ident, sources, sources_in};
 
-/// Each production call of `TabLabel::as_given`, by its file and function,
-/// one entry a call, and why the text it takes isn't shown raw there. The
-/// type has no `Display`, so a label can't be formatted as it is;
-/// `as_given` is the way round that, so a new call fails
-/// [`every_as_given_caller_is_listed`] until it is listed here with its
-/// reason.
-const AS_GIVEN: &[(&str, &str, &str)] = &[
-    (
-        "src/app/actions.rs",
-        "apply_inner",
-        "`^a r`: the rename prompt's buffer starts as the label stored, the text being edited",
-    ),
-    (
-        "src/app/events.rs",
-        "tab_label_of",
-        "inside `shown_label`: cleaned at the call",
-    ),
-    (
-        "src/app/jar_info.rs",
-        "settle_jar_info",
-        "told to the jar, which stores it",
-    ),
-    (
-        "src/app/mcp.rs",
-        "execute_mcp_command",
-        "a scope claim's `owner_label`, stored; `:agent registry` cleans it where it shows it",
-    ),
-    (
-        "src/app/mcp_routing.rs",
-        "pane_context",
-        "`get_spyc_context`'s `pane.label`, data an agent reads back",
-    ),
-    (
-        "src/app/pane_starts.rs",
-        "land_pane_start",
-        "inside `shown_label`: cleaned at the call",
-    ),
-    (
-        "src/app/pane_starts.rs",
-        "settle_landed_tab",
-        "stored back without its `[exited N]`",
-    ),
-    (
-        "src/app/pane_tabs.rs",
-        "restart_tab_now",
-        "a rename kept across the restart, stored back",
-    ),
-    (
-        "src/app/session.rs",
-        "saved_tab",
-        "the saved tab's label, stored for `-r`",
-    ),
-    (
-        "src/app/tasks.rs",
-        "demote_pane_to_task",
-        "the task's title, stored; the flash naming the tab goes through `shown_label`",
-    ),
-    (
-        "src/pane/tabs.rs",
-        "mark_exited",
-        "compared, to see whether the label is marked already",
-    ),
-    (
-        "src/pane/tabs.rs",
-        "mark_exited",
-        "stored with spyc's `[exited N]` after it",
-    ),
-];
+/// Where `AsGiven` is defined.
+const REASONS: &str = "src/pane/tabs/given.rs";
 
-/// The function holding each `.as_given(` call in `code`.
-fn as_given_callers(code: &[char]) -> Vec<String> {
-    find_all(code, ".as_given(")
+/// Where the whole word `word` starts in `code`.
+fn word_at(code: &[char], word: &str) -> Vec<usize> {
+    let len = word.chars().count();
+    find_all(code, word)
         .into_iter()
-        .map(|at| {
-            let start = function_start(code, at);
-            if code[start..].starts_with(&['f', 'n', ' ']) {
-                code[start + 3..]
-                    .iter()
-                    .take_while(|&&c| ident(c))
-                    .collect()
-            } else {
-                String::new()
-            }
+        .filter(|&at| {
+            (at == 0 || !ident(code[at - 1])) && code.get(at + len).is_none_or(|&c| !ident(c))
         })
         .collect()
 }
 
-/// Each `(file, function)` among `calls` that calls `as_given` more often
-/// than [`AS_GIVEN`] lists it, and each entry listed more often than it is
-/// called.
-fn unlisted_as_given(calls: &[(String, String)]) -> (Vec<String>, Vec<String>) {
-    let count =
-        |path: &str, name: &str| calls.iter().filter(|(p, n)| p == path && n == name).count();
-    let listed = |path: &str, name: &str| {
-        AS_GIVEN
-            .iter()
-            .filter(|(p, n, _)| *p == path && *n == name)
-            .count()
-    };
-    let mut unlisted: Vec<String> = calls
-        .iter()
-        .filter(|(path, name)| count(path, name) > listed(path, name))
-        .map(|(path, name)| {
-            format!(
-                "{path}: {name} calls it {} times, listed {}",
-                count(path, name),
-                listed(path, name)
-            )
-        })
-        .collect();
-    unlisted.sort();
-    unlisted.dedup();
-    let mut stale: Vec<String> = AS_GIVEN
-        .iter()
-        .filter(|(path, name, _)| listed(path, name) > count(path, name))
-        .map(|(path, name, _)| format!("{path}: {name}"))
-        .collect();
-    stale.sort();
-    stale.dedup();
-    (unlisted, stale)
+/// Each use of `as_given` in `code` but its definition: a call in any
+/// shape, a function value, a macro's argument.
+fn as_given_uses(code: &[char]) -> Vec<usize> {
+    word_at(code, "as_given")
+        .into_iter()
+        .filter(|&at| !code[..at].ends_with(&['f', 'n', ' ']))
+        .collect()
 }
 
-/// Every production call of `TabLabel::as_given` is listed with why it
-/// shows nothing raw (#1868): a label handed out as given and shown is the
-/// one way past the type.
-#[test]
-fn every_as_given_caller_is_listed() {
-    let files = sources_in(&["src"]);
-    let mut calls = Vec::new();
-    for file in &files {
-        for name in as_given_callers(&file.code) {
-            calls.push((file.path.clone(), name));
+/// The reasons production code can name: `AsGiven`'s variants in `text`,
+/// but one only tests compile.
+fn reasons(text: &str) -> Vec<String> {
+    let code = crate::guard_support::code_only(text);
+    let body = code
+        .split("pub enum AsGiven {")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .expect("premise: AsGiven is defined in src/pane/tabs/given.rs");
+    let mut out = Vec::new();
+    let mut test_only = false;
+    for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if line == "#[cfg(test)]" {
+            test_only = true;
+        } else if let Some(name) = line.strip_suffix(',') {
+            if !test_only {
+                out.push(name.to_string());
+            }
+            test_only = false;
         }
     }
+    out
+}
+
+/// What is wrong with the uses of `as_given` in `files`: a reason named by
+/// no call or by more than one, or a use with no reason of its own.
+fn as_given_faults(files: &[&Source], reasons: &[String]) -> Vec<String> {
+    let mut faults = Vec::new();
+    for reason in reasons {
+        let named: usize = files
+            .iter()
+            .filter(|file| file.path != REASONS)
+            .map(|file| word_at(&file.code, &format!("AsGiven::{reason}")).len())
+            .sum();
+        if named != 1 {
+            faults.push(format!("AsGiven::{reason} is named {named} times, not once"));
+        }
+    }
+    let mut uses = Vec::new();
+    for file in files {
+        for at in as_given_uses(&file.code) {
+            let line = file.code[..at].iter().filter(|&&c| c == '\n').count() + 1;
+            uses.push(format!("{}:{line}", file.path));
+        }
+    }
+    if uses.len() != reasons.len() {
+        faults.push(format!(
+            "as_given is used {} times for {} reasons: {}",
+            uses.len(),
+            reasons.len(),
+            uses.join(", ")
+        ));
+    }
+    faults
+}
+
+/// A tab's label leaves its type as given only for a reason of its own
+/// (#1868): `as_given` takes an `AsGiven` variant, each variant is named by
+/// one call, and `as_given` is used as many times as there are variants.
+#[test]
+fn each_reason_to_take_a_label_as_given_has_one_call() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let given = std::fs::read_to_string(root.join(REASONS)).expect("read the reasons");
+    let reasons = reasons(&given);
+    let files = sources_in(&["src"]);
+    let files: Vec<&Source> = files.iter().collect();
+    let uses: usize = files.iter().map(|file| as_given_uses(&file.code).len()).sum();
     assert!(
-        files.len() > 300 && calls.len() >= 10,
-        "premise: the scan found {} files and {} calls",
+        files.len() > 300 && reasons.len() >= 10 && uses >= 10,
+        "premise: the scan found {} files, {} reasons and {uses} uses",
         files.len(),
-        calls.len()
+        reasons.len()
     );
-    let (unlisted, stale) = unlisted_as_given(&calls);
+    let faults = as_given_faults(&files, &reasons);
     assert!(
-        stale.is_empty(),
-        "AS_GIVEN lists calls that are gone: {stale:?}"
+        faults.is_empty(),
+        "a tab's label is taken as given without a reason of its own (#1868):\n{}",
+        faults.join("\n")
     );
-    assert!(
-        unlisted.is_empty(),
-        "a tab's label is taken as given where AS_GIVEN doesn't say why (#1868):\n{}",
-        unlisted.join("\n")
-    );
-    let planted: Vec<char> = crate::guard_support::code_only(
-        "fn focus_label(&self) -> String { self.info().label.as_given().to_owned() }",
-    )
-    .chars()
-    .collect();
-    let mut with_planted = calls.clone();
-    with_planted.extend(
-        as_given_callers(&planted)
-            .into_iter()
-            .map(|name| ("src/app/pane_tabs.rs".to_string(), name)),
-    );
-    assert_eq!(
-        unlisted_as_given(&with_planted).0,
-        ["src/app/pane_tabs.rs: focus_label calls it 1 times, listed 0"],
-        "a new caller fails until it is listed"
-    );
-    for (shape, name, planted) in [
+    for (shape, planted) in [
+        (
+            "a method call",
+            "fn focus_label(&self) -> String { self.info().label.as_given(AsGiven::PaneContextAnswer).to_owned() }",
+        ),
         (
             "a path call",
-            "active_tab_label",
             "fn active_tab_label(&self) -> String { crate::pane::tabs::TabLabel::as_given(&t.active_info().label).to_owned() }",
         ),
         (
+            "a path call with a reason",
+            "fn active_tab_label(&self) -> String { crate::pane::tabs::TabLabel::as_given(&t.active_info().label, AsGiven::PaneContextAnswer).to_owned() }",
+        ),
+        (
             "a function path",
-            "focus_label",
             "fn focus_label(&self) -> String { Some(&t.active_info().label).map(crate::pane::tabs::TabLabel::as_given).unwrap_or_default().to_owned() }",
         ),
         (
+            "a closure over a path call",
+            "fn focus_label(&self) -> String { Some(&t.active_info().label).map(|l| crate::pane::tabs::TabLabel::as_given(l, AsGiven::PaneContextAnswer)).unwrap_or_default().to_owned() }",
+        ),
+        (
             "a macro",
-            "tab_target",
             "fn tab_target(&self) -> String { macro_rules! via { ($e:expr, $m:ident) => { $e.$m() }; } via!(info.label, as_given).to_owned() }",
         ),
+        (
+            "a macro with a reason",
+            "fn tab_target(&self) -> String { macro_rules! via { ($e:expr, $m:ident, $w:expr) => { $e.$m($w) }; } via!(info.label, as_given, AsGiven::PaneContextAnswer).to_owned() }",
+        ),
     ] {
-        let planted: Vec<char> = crate::guard_support::code_only(planted).chars().collect();
-        assert_eq!(
-            as_given_callers(&planted),
-            [name],
-            "{shape} takes the label as given"
+        let code: Vec<char> = crate::guard_support::code_only(planted).chars().collect();
+        assert_eq!(as_given_uses(&code).len(), 1, "{shape}: one use");
+        let planted = Source {
+            path: "src/app/pane_tabs.rs".to_string(),
+            text: planted.chars().collect(),
+            code,
+        };
+        let mut with_planted = files.clone();
+        with_planted.push(&planted);
+        let faults = as_given_faults(&with_planted, &reasons);
+        let counted = format!("as_given is used {} times", uses + 1);
+        assert!(
+            faults.iter().any(|fault| fault.starts_with(&counted)),
+            "{shape} is caught: {faults:?}"
         );
     }
 }

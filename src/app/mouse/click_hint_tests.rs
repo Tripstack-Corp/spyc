@@ -118,7 +118,7 @@ fn click_tab_row(app: &mut App, row: &str) -> Vec<Effect> {
         .expect("a tab")
         .active_info()
         .label
-        .as_given()
+        .as_given(crate::pane::tabs::AsGiven::ForTest)
         .to_owned();
     let at = drawn_row(app, &label, row);
     click(app, at)

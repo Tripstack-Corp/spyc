@@ -41,9 +41,9 @@ fn a_jar_that_ends_without_welcoming_spyc_is_said_lost_not_unstarted() {
         land(&mut app);
         eventually("the tab is marked ended", || {
             app.drain_pane_output();
-            tabs(&mut app).active_info().label.as_given().ends_with(']')
+            tabs(&mut app).active_info().label.as_given(crate::pane::tabs::AsGiven::ForTest).ends_with(']')
         });
-        let label = tabs(&mut app).active_info().label.as_given().to_owned();
+        let label = tabs(&mut app).active_info().label.as_given(crate::pane::tabs::AsGiven::ForTest).to_owned();
         assert!(
             label.ends_with("[jar lost]"),
             "a jar that ended unwelcomed reads {label:?}"

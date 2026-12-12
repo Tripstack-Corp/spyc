@@ -13,6 +13,7 @@
 //! `pane_tabs.rs`.
 
 use crate::pane::PaneTabs;
+use crate::pane::tabs::AsGiven;
 use crate::state::History;
 use crate::state::sessions::{ClosedProject, Manifest, SavedProject, SavedTab, SavedVsplit};
 use crate::ui::line_edit::LineEditor;
@@ -192,7 +193,7 @@ pub(super) fn saved_tab(
         // saw a tab exit at any point shows the
         // freshly-respawned process tagged with
         // a stale "exited" suffix.
-        label: crate::pane::tabs::strip_exit_suffix(t.info.label.as_given()),
+        label: crate::pane::tabs::strip_exit_suffix(t.info.label.as_given(AsGiven::SessionSave)),
         cwd,
         agent_kind: kind,
         agent_session_id,

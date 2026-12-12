@@ -171,7 +171,7 @@ fn agent_registry_shows_a_claims_tab_cleaned() {
 #[test]
 fn a_tab_label_is_kept_as_given_and_shown_cleaned() {
     let label = crate::pane::tabs::TabLabel::new(hostile());
-    assert_eq!(label.as_given(), hostile(), "kept as given");
+    assert_eq!(label.as_given(crate::pane::tabs::AsGiven::ForTest), hostile(), "kept as given");
     shown_cleaned(&label.shown());
 }
 
@@ -272,7 +272,7 @@ fn the_tab_bar_shows_a_hostile_label_cleaned_and_cut() {
             let mut app = relabelled(&dir, &label);
             let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
             assert_eq!(
-                tabs.active_info().label.as_given(),
+                tabs.active_info().label.as_given(crate::pane::tabs::AsGiven::ForTest),
                 label,
                 "stored as given"
             );
@@ -370,7 +370,7 @@ fn a_restore_brings_the_label_back_as_given() {
             back.apply_pane_starts();
             let tabs = back.runtime.project().pane_tabs.as_ref().expect("restored");
             assert_eq!(
-                tabs.tabs()[0].info.label.as_given(),
+                tabs.tabs()[0].info.label.as_given(crate::pane::tabs::AsGiven::ForTest),
                 label,
                 "restored as given"
             );

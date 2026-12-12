@@ -19,6 +19,7 @@ use anyhow::Result;
 use crate::fs;
 use crate::keymap::{Action, PanePrefix, Tier};
 use crate::pane::PaneTabs;
+use crate::pane::tabs::AsGiven;
 use crate::spyc_debug;
 use crate::state::Harpoon;
 
@@ -350,7 +351,7 @@ impl App {
             }
             Action::PaneRenameTab => {
                 if let Some(tabs) = self.runtime.project().pane_tabs.as_ref() {
-                    let current = tabs.active_info().label.as_given().to_owned();
+                    let current = tabs.active_info().label.as_given(AsGiven::Edit).to_owned();
                     let mut p = Prompt::shell(PromptKind::PaneRenameTab, "tab name: ");
                     p.buffer.clone_from(&current);
                     if let Some(ed) = p.editor.as_mut() {

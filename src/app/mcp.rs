@@ -8,6 +8,7 @@
 //! view + writable tools follow the column the user is working in.
 
 use super::App;
+use crate::pane::tabs::AsGiven;
 
 /// A report's backstop expiry: what it asked for, within its status's cap,
 /// which is also the default. Non-blocked reports fall back to output timing
@@ -384,7 +385,7 @@ impl App {
                 };
                 let info = &tabs.tabs()[idx].info;
                 let owner = info.claim_owner.clone();
-                let owner_label = info.label.as_given().to_owned();
+                let owner_label = info.label.as_given(AsGiven::ScopeClaimOwner).to_owned();
                 // Opaque monotonic-ish id (one past the current max). Reuse after a
                 // full release is harmless — waiters key on paths, not id.
                 let claim_id = self

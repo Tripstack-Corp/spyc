@@ -90,7 +90,7 @@ fn an_env_prefixed_agent_tab_is_that_agents() {
             info.launched_agent().kind(),
             crate::state::sessions::AgentKind::Codex
         );
-        assert_eq!(info.label.as_given(), exe, "labelled by its program");
+        assert_eq!(info.label.as_given(crate::pane::tabs::AsGiven::ForTest), exe, "labelled by its program");
     });
 }
 
@@ -114,7 +114,7 @@ fn a_long_program_path_is_the_tabs_label_and_cut_only_where_drawn() {
         assert!(app.open_pane_tab_in(&exe, &deep));
         let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
         assert_eq!(
-            tabs.tabs()[0].info.label.as_given(),
+            tabs.tabs()[0].info.label.as_given(crate::pane::tabs::AsGiven::ForTest),
             exe,
             "the label is its program, uncut"
         );

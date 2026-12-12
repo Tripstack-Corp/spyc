@@ -70,7 +70,7 @@ fn what_input_could_change(app: &App) -> String {
         .project()
         .pane_tabs
         .as_ref()
-        .map(|t| t.active_info().label.as_given().to_owned());
+        .map(|t| t.active_info().label.as_given(crate::pane::tabs::AsGiven::ForTest).to_owned());
     format!(
         "cwd {:?} cursor {} focus {:?} zoom {:?} hidden {} vsplit {:?} mode {:?} tab {tab:?} \
          pagers {:?} {:?} {:?} {:?} menu {} harpoon {} drag {:?} {} {:?} selections {} {} chord {} quit {} detach {}",
