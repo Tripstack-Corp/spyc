@@ -84,9 +84,11 @@ Makefile, or `.` on it, offers the same as its menu's first row,
 and the label the Makefile gives it: the `## text` at the end of the rule's
 line (the `make help` idiom), or else the comment line directly above the
 rule. The default goal's label ends in `(default)`, and `.PHONY` targets come
-first. A label is the Makefile's own text, so a long one is cut, with a count
-of what was cut, and a control or invisible character in it shows escaped
-(`\u{202e}`), in the menu and in the prompt row a click names it in.
+first. A label and a target's name are the Makefile's own text, so a long one
+is cut, with a count of what was cut, and a control or invisible character in
+it shows escaped (`\u{202e}`): in the menu, in the prompt row a click names
+it in, and in the title of the capture's pager. The target runs by its name as
+the Makefile gives it.
 
 Click a row, or pick it with the arrows and `Enter`, and the target runs as a
 `!` capture from the Makefile's directory: the live pager, `^C`, `^Z` to the

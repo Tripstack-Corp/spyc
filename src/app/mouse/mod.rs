@@ -908,7 +908,8 @@ impl super::App {
     /// it (`menu_hints`): as the flash when the action said nothing, else in
     /// front of what the action said, so its own message, an error especially,
     /// still shows. `label` is cleaned where it is shown: a make row's is the
-    /// Makefile's comment.
+    /// Makefile's comment. `key` is the row's key as the menu shows it: a make
+    /// row's target name is cleaned where the row is built (`make_menu`).
     fn name_the_key(
         &mut self,
         key: Option<String>,
