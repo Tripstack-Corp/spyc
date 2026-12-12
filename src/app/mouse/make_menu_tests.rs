@@ -792,3 +792,47 @@ fn a_targets_comment_shows_escaped_and_cut() {
         finish_capture(&mut app);
     });
 }
+
+/// `text` shows a target's name holding a bidi override and a zero-width
+/// space escaped, never as itself.
+fn name_shown_escaped(text: &str) {
+    let raw = |c: char| c.is_control() || spyc_jar::clean::unseen(c);
+    assert!(!text.chars().any(raw), "the name shows raw: {text:?}");
+    assert!(
+        text.contains(r"\u{202e}evil\u{200b}y"),
+        "the name shows escaped: {text:?}"
+    );
+}
+
+/// A target's name is the Makefile's own text: the row's key, the flash a
+/// click on the row names it in and the capture's pager title show it
+/// escaped, while the run names the target as it is (#1868).
+#[test]
+fn a_targets_name_shows_escaped_in_its_row_flash_and_title() {
+    with_mouse(|tmp| {
+        let dir = tmp.join("work");
+        let name = "\u{202e}evil\u{200b}y";
+        let text = format!("{name}: ## plain words\n\t@touch ran.out\n");
+        let mut app = app_over(&dir, &[("Makefile", &text)]);
+        let listed = crate::taskfile::discover(&dir, &dir).expect("the fixture reads");
+        assert_eq!(listed.targets[0].name, name, "premise");
+        let fx = space_m(&mut app);
+        land_make_menu(&mut app, fx);
+        let row = app
+            .view
+            .chord_hint
+            .as_ref()
+            .and_then(|hint| hint.rows.first().cloned())
+            .unwrap_or_default();
+        name_shown_escaped(&row.0);
+
+        app.fire_chord_row(0);
+        name_shown_escaped(&pager_flash(&app).unwrap_or_default());
+        name_shown_escaped(&pager_title(&app).unwrap_or_default());
+        finish_capture(&mut app);
+        assert!(
+            dir.join("ran.out").exists(),
+            "the run named the target as it is"
+        );
+    });
+}
