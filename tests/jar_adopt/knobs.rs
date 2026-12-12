@@ -2,10 +2,9 @@
 //! point, a fault point or a shortened wait are spyc's and its jars' alone.
 //! A spyc started with every one of them set starts a program each way it
 //! can that no other test covers: Lua's `os.execute`, a clipboard helper,
-//! the system opener, `spyc-jar build-info`, and a tab's program in its jar.
-//! None of those programs' environments has any knob. `claude mcp`, which
-//! the wiring prompt runs, starts from spyc's environment the same way and
-//! has no test of its own.
+//! the system opener, `claude mcp` from the wiring prompt, `spyc-jar
+//! build-info`, and a tab's program in its jar. None of those programs'
+//! environments has any knob.
 
 use super::*;
 use crate::programs::{copy_program, write_program};
@@ -198,6 +197,46 @@ fn the_system_opener_sees_no_debug_knob() {
         knobs.is_empty(),
         "spyc passed {knobs:?} on to the system opener"
     );
+    spyc.crash();
+}
+
+/// `claude mcp`, which spyc runs once the wiring prompt a claude tab
+/// brings up is answered `y`: a stand-in `claude` first on `PATH`. Linux
+/// only: an organization's `managed-mcp.json` or `managed-settings.json`
+/// can keep spyc from running `claude mcp` at all, and macOS's live under
+/// `/Library`, where a managed Mac has them and no test can move them.
+#[cfg(target_os = "linux")]
+#[test]
+fn claude_mcp_from_the_wiring_prompt_sees_no_debug_knob() {
+    for managed in [
+        "/etc/claude-code/managed-mcp.json",
+        "/etc/claude-code/managed-settings.json",
+    ] {
+        assert!(
+            !Path::new(managed).exists(),
+            "premise: no {managed} decides claude's MCP servers"
+        );
+    }
+    let dirs = dirs_with_agent("printf ready-mark; exec cat");
+    let seen = dirs.root.path().join("env");
+    let bin = dirs.root.path().join("cli");
+    std::fs::create_dir_all(&bin).unwrap();
+    env_writer(&bin.join("claude"), &seen, "");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let mut left = Leftovers(Vec::new());
+    let spyc = start_with_knobs(
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        &dirs,
+        &[("PATH", path.into())],
+    );
+    left.0.push(spyc.pid());
+    spyc.eventually("the agent-wiring question", || {
+        squeezed(&spyc.since_last_screen()).contains("[y]yes[n]no")
+    });
+    spyc.type_keys(b"y");
+    spyc.eventually("claude mcp writes its environment", || seen.exists());
+    let knobs = knobs_seen(&seen);
+    assert!(knobs.is_empty(), "spyc passed {knobs:?} on to claude mcp");
     spyc.crash();
 }
 
