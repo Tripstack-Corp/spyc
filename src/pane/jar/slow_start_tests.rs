@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod checks {
     use super::super::*;
+    use crate::fork_lock::Fork;
 
     /// A `spyc-jar` in `dir` that stops at its program's spawn (a debug
     /// build's `program-spawn` pause point) until a writer opens, then closes,
@@ -15,12 +16,12 @@ mod checks {
         assert!(
             std::process::Command::new("mkfifo")
                 .arg(&fifo)
-                .status()
+                .fork_status()
                 .unwrap()
                 .success()
         );
         let held = dir.join("held-jar");
-        std::fs::write(
+        crate::fork_lock::write_file(
             &held,
             format!(
                 "#!/bin/sh\nSPYC_JAR_PAUSE=program-spawn SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
@@ -51,6 +52,7 @@ mod checks {
         std::thread::spawn(move || {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
         });
+        spyc_jar::patience::install_hang_sampler();
         let held = rx
             .recv_timeout(crate::patience::HANG_GUARD)
             .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
@@ -88,7 +90,7 @@ mod checks {
             let dir = short_dir();
             let held_jar = jar_held_at_program_spawn(dir.path());
             let wrapper = dir.path().join("pid-jar");
-            std::fs::write(
+            crate::fork_lock::write_file(
                 &wrapper,
                 format!(
                     "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
@@ -106,6 +108,7 @@ mod checks {
             std::thread::spawn(move || {
                 let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
             });
+            spyc_jar::patience::install_hang_sampler();
             let held = rx
                 .recv_timeout(HANG_GUARD)
                 .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
@@ -158,7 +161,7 @@ mod checks {
     fn jar_slow_to_start(dir: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let slow = dir.join("slow-jar");
-        std::fs::write(
+        crate::fork_lock::write_file(
             &slow,
             crate::test_programs::gated_jar(None, &dir.join("go"), &built_jar()),
         )
@@ -208,7 +211,7 @@ mod checks {
         let dir = short_dir();
         let held_jar = jar_held_at_program_spawn(dir.path());
         let wrapper = dir.path().join("pid-jar");
-        std::fs::write(
+        crate::fork_lock::write_file(
             &wrapper,
             format!(
                 "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
@@ -235,6 +238,7 @@ mod checks {
         std::thread::spawn(move || {
             let _ = htx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
         });
+        spyc_jar::patience::install_hang_sampler();
         let held = hrx
             .recv_timeout(HANG_GUARD)
             .expect("hang guard, not a verdict: the jar never stopped at its program's spawn");
@@ -248,6 +252,7 @@ mod checks {
             rustix::process::Signal::KILL,
         )
         .unwrap();
+        spyc_jar::patience::install_hang_sampler();
         let got = rx
             .recv_timeout(HANG_GUARD)
             .expect("hang guard, not a verdict: the tab still waits on a jar that died");

@@ -8,13 +8,14 @@
 #[cfg(test)]
 mod checks {
     use super::super::*;
+    use crate::fork_lock::Fork;
 
     /// A `spyc-jar` in `dir` that stops at the debug pause points `points`
     /// (comma-separated) once a FIFO of that name is there.
     fn paused_jar(dir: &Path, points: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let jar = dir.join("paused-jar");
-        std::fs::write(
+        crate::fork_lock::write_file(
             &jar,
             format!(
                 "#!/bin/sh\nSPYC_JAR_PAUSE={points} SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
@@ -33,7 +34,7 @@ mod checks {
         assert!(
             std::process::Command::new("mkfifo")
                 .arg(&fifo)
-                .status()
+                .fork_status()
                 .unwrap()
                 .success()
         );
@@ -48,6 +49,7 @@ mod checks {
         std::thread::spawn(move || {
             let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
         });
+        spyc_jar::patience::install_hang_sampler();
         rx.recv_timeout(HANG_GUARD)
             .expect("hang guard, not a verdict: the jar never reached its pause point")
             .unwrap()
@@ -311,7 +313,7 @@ mod checks {
                 "--test-threads=1",
             ])
             .env("JAR_TEST_EXIT_ACK", case)
-            .output()
+            .fork_output()
             .unwrap();
         let said = format!(
             "{}{}",

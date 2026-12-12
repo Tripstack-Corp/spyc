@@ -2,6 +2,8 @@
 //! what `discover` reads from disk, `include`s and all. Fixtures are written
 //! to a temp dir; spyc's own `Makefile` is read where it is.
 
+use crate::fork_lock::Fork;
+
 use std::path::Path;
 
 use super::make::{MakeTarget, targets};
@@ -327,7 +329,7 @@ fn a_fifo_named_makefile_is_refused_without_blocking() {
     assert!(
         std::process::Command::new("mkfifo")
             .arg(&fifo)
-            .status()
+            .fork_status()
             .unwrap()
             .success()
     );

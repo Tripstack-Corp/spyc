@@ -27,7 +27,7 @@ pub(super) fn app_over_entries(tmp: &Path) -> App {
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("notes.txt"), "x").unwrap();
     let run = dir.join("run.sh");
-    std::fs::write(&run, "#!/bin/sh\necho hi\n").unwrap();
+    crate::fork_lock::write_file(&run, "#!/bin/sh\necho hi\n").unwrap();
     std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::create_dir(dir.join("sub")).unwrap();
     let mut app = App::test_app(dir);

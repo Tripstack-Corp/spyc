@@ -1,3 +1,5 @@
+use crate::fork_lock::Fork;
+
 use super::*;
 use crate::app::RowData;
 use crate::fs::EntryKind;
@@ -265,7 +267,7 @@ fn dual_git_each_column_shows_its_own_repo() {
     let run_git = |dir: &Path, args: &[&str]| {
         let ok = crate::git::test_support::git_command(dir)
             .args(args)
-            .status()
+            .fork_status()
             .expect("spawn git")
             .success();
         assert!(ok, "git {args:?} failed in {dir:?}");
@@ -326,7 +328,7 @@ fn worktree_column_markers_clear_after_a_commit() {
     let run_git = |dir: &Path, args: &[&str]| {
         let ok = crate::git::test_support::git_command(dir)
             .args(args)
-            .status()
+            .fork_status()
             .expect("spawn git")
             .success();
         assert!(ok, "git {args:?} failed in {dir:?}");
@@ -409,7 +411,7 @@ fn why_git_dumps_per_column_refresh_state() {
     let run_git = |dir: &Path, args: &[&str]| {
         crate::git::test_support::git_command(dir)
             .args(args)
-            .status()
+            .fork_status()
             .expect("spawn git");
     };
     crate::state::with_state_root(tmp.path(), || {

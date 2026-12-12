@@ -33,8 +33,10 @@
 //!   `:detach tab`: `move-tab.saved`, `move-tab.released`,
 //!   `move-tab.resaved`, then the same start.
 //! - `:attach project` and `:attach tab`, in the spyc that gives its session
-//!   up (`spyc/release`): `release.saved`, `release.token-forgotten`,
-//!   `release.released` (once per tab and task); in the spyc that takes it:
+//!   up (`spyc/release`): `release.saved`, then, once its answer is
+//!   written, `release.token-forgotten` and `release.released` (once per
+//!   tab and task), or `release.kept` (the session saved again as this
+//!   spyc's when there is no word that it was); in the spyc that takes it:
 //!   `take.saved` and `take.removed` (the giver's file gone), or
 //!   `take-tabs.saved` and `take-tabs.removed`.
 //!
@@ -84,6 +86,7 @@ pub enum Point {
     ReleaseSaved,
     ReleaseTokenForgotten,
     ReleaseReleased,
+    ReleaseKept,
     TakeSaved,
     TakeRemoved,
     TakeTabsSaved,
@@ -112,6 +115,7 @@ impl Point {
             Self::ReleaseSaved => "release.saved",
             Self::ReleaseTokenForgotten => "release.token-forgotten",
             Self::ReleaseReleased => "release.released",
+            Self::ReleaseKept => "release.kept",
             Self::TakeSaved => "take.saved",
             Self::TakeRemoved => "take.removed",
             Self::TakeTabsSaved => "take-tabs.saved",

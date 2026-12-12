@@ -895,10 +895,8 @@ pub(crate) fn start_by(
                 &format!("the start of {} {subcommand}", binary.display()),
                 false,
             );
-            Err((
-                reason::UPGRADE_BUSY,
-                anyhow!("{} {subcommand} didn't start in time", binary.display()),
-            ))
+            let check = subcommand == Start::VALIDATOR.0;
+            Err(crate::validation::start_late(binary, subcommand, check))
         }
         Err(e) => Err((
             reason::UPGRADE_BUSY,

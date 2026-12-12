@@ -25,9 +25,9 @@ mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::Fork;
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::Fork;
 
 const WAIT: Duration = Duration::from_secs(60);
 const TOKEN: &[u8] = b"differ-test-token-0123456789";

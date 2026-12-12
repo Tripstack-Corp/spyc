@@ -344,9 +344,13 @@ fn render_multi_column(
             let sep_style = Style::default()
                 .fg(theme.status_suffix)
                 .add_modifier(Modifier::DIM);
-            for row in 0..content_area.height {
-                let buf = frame.buffer_mut();
-                buf.set_string(sep_x, content_area.y + row, "│", sep_style);
+            // `cell_mut`, not `set_string`: a rule past the buffer's edge is
+            // skipped, where `set_string` panics (#1874).
+            let buf = frame.buffer_mut();
+            for y in content_area.top()..content_area.bottom() {
+                if let Some(cell) = buf.cell_mut((sep_x, y)) {
+                    cell.set_symbol("│").set_style(sep_style);
+                }
             }
         }
     }

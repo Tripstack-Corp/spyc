@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::super::framing::{send_error, send_result};
 use super::{RELEASE_METHOD, RELEASE_WAIT, UPGRADE_METHOD, ask_within, tell};
-use crate::mcp_cmd::{McpCommand, McpRequest};
+use crate::mcp_cmd::{McpCommand, McpRequest, ReleaseAnswer};
 
 /// How long the socket thread waits for the loop's word on a token.
 const AUTHORIZE_WAIT: Duration = Duration::from_secs(5);
@@ -66,13 +66,14 @@ fn authorized(tx: &Sender<McpRequest>, method: &str, params: &Value) -> Result<(
 /// `spyc/shutdown`, `spyc/release` or `spyc/upgrade`, answered on `w`:
 /// refused, with why, unless authorized; an upgrade is answered
 /// `{"upgrading": true}` once the loop has checked what it needs, else why
-/// not.
+/// not. `conn` is the asking connection, which a release hands the loop.
 pub(super) fn request(
     w: &mut impl Write,
     id: &Value,
     method: &str,
     params: &Value,
     cmd_tx: Option<&Sender<McpRequest>>,
+    conn: Option<std::os::unix::net::UnixStream>,
 ) -> io::Result<()> {
     let Some(tx) = cmd_tx else {
         return send_error(w, id.clone(), -32000, "spyc didn't answer");
@@ -80,17 +81,218 @@ pub(super) fn request(
     if let Err(why) = authorized(tx, method, params) {
         return send_error(w, id.clone(), -32000, &why);
     }
-    let asked = match method {
-        RELEASE_METHOD => Some((McpCommand::Release, RELEASE_WAIT)),
-        UPGRADE_METHOD => Some((McpCommand::Upgrade, UPGRADE_ANSWER_WAIT)),
-        _ => None,
-    };
-    if let Some((command, wait)) = asked {
-        return match ask_within(tx, command, wait) {
+    match method {
+        RELEASE_METHOD => release(w, id, tx, conn),
+        UPGRADE_METHOD => match ask_within(tx, McpCommand::Upgrade, UPGRADE_ANSWER_WAIT) {
             Ok(answer) => send_result(w, id, answer),
             Err(why) => send_error(w, id.clone(), -32000, &why),
-        };
+        },
+        _ => {
+            tell(tx, McpCommand::Shutdown);
+            send_result(w, id, json!({}))
+        }
     }
-    tell(tx, McpCommand::Shutdown);
-    send_result(w, id, json!({}))
+}
+
+/// How long the socket thread waits for the loop to take up `spyc/release`:
+/// `RELEASE_WAIT`, or in a debug build `SPYC_RELEASE_LOOP_WAIT_MS`, for a
+/// test of a loop that answers past it (#1945). A release build reads no
+/// environment for it.
+#[cfg(debug_assertions)]
+fn loop_wait() -> Duration {
+    std::env::var("SPYC_RELEASE_LOOP_WAIT_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(RELEASE_WAIT, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+const fn loop_wait() -> Duration {
+    RELEASE_WAIT
+}
+
+/// `spyc/release`, authorized: the loop's answer written on `w`, then the
+/// loop told whether it was (#1943). The loop lets no jar go before that
+/// word, and none unless its answer was written: an error written in its
+/// place (the loop answered too late) is no answer. The write begins only
+/// if the loop's wait for the word hasn't ended first, and a write that fails
+/// closes the asking connection (#1947).
+fn release(
+    w: &mut impl Write,
+    id: &Value,
+    tx: &Sender<McpRequest>,
+    conn: Option<std::os::unix::net::UnixStream>,
+) -> io::Result<()> {
+    let (writer, answer) = ReleaseAnswer::new(conn);
+    let asked = ask_within(tx, McpCommand::Release { answer }, loop_wait());
+    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseAnswer);
+    let (written, word) = match asked {
+        Ok(answer) => {
+            if !writer.begin() {
+                // The loop kept its session and closed the connection.
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "spyc kept its session before its answer to spyc/release was written",
+                ));
+            }
+            let written = write_answer(w, id, answer);
+            let word = match &written {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    writer.failed();
+                    Err(format!("its write failed: {e:#}"))
+                }
+            };
+            (written, word)
+        }
+        Err(why) => {
+            let word = Err(format!("the spyc that asked was told: {why}"));
+            (send_error(w, id.clone(), -32000, &why), word)
+        }
+    };
+    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseWritten);
+    writer.say(word);
+    written
+}
+
+/// The loop's answer to `spyc/release`, written on `w` (#1947). A panic
+/// while it is written is caught and judged by what went: the answer was
+/// written if its last byte was, and otherwise the write failed. Either way
+/// the loop gets its word, so it never keeps a session whose answer went.
+fn write_answer(w: &mut impl Write, id: &Value, answer: Value) -> io::Result<()> {
+    let body = json!({ "jsonrpc": "2.0", "id": id, "result": answer }).to_string();
+    let head = format!("Content-Length: {}\r\n\r\n", body.len());
+    let whole = head.len() + body.len();
+    let mut out = Counted { w, sent: 0 };
+    let wrote = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        write_frame(&mut out, &head, &body)
+    }));
+    match wrote {
+        Ok(written) => written,
+        Err(_) if out.sent == whole => Ok(()),
+        Err(_) => Err(io::Error::other(format!(
+            "it panicked with {} of the answer's {whole} bytes sent",
+            out.sent
+        ))),
+    }
+}
+
+/// The answer's frame, `head` then `body`, written on `w`. In a debug build
+/// `SPYC_HANDOVER_FAULT`'s `probe.release-unwritten` writes none of it and
+/// `probe.release-part-written` writes part, each then failing as a write
+/// does; `probe.release-panic-part` panics part-way and
+/// `probe.release-panic-written` just after its last byte; and
+/// `probe.release-slow-write` waits 3 s before its first byte.
+fn write_frame(w: &mut impl Write, head: &str, body: &str) -> io::Result<()> {
+    use crate::handover_fault::probe;
+    if probe("release-unwritten") {
+        return Err(io::Error::other(
+            "not written, as SPYC_HANDOVER_FAULT asked",
+        ));
+    }
+    if probe("release-slow-write") {
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    w.write_all(head.as_bytes())?;
+    let half = &body.as_bytes()[..body.len() / 2];
+    if probe("release-part-written") {
+        w.write_all(half)?;
+        w.flush()?;
+        return Err(io::Error::other(
+            "written part-way, as SPYC_HANDOVER_FAULT asked",
+        ));
+    }
+    if probe("release-panic-part") {
+        w.write_all(half)?;
+        w.flush()?;
+        panic!("part-way through the answer, as SPYC_HANDOVER_FAULT asked");
+    }
+    w.write_all(body.as_bytes())?;
+    w.flush()?;
+    if !probe("release-panic-written") {
+        return Ok(());
+    }
+    panic!("after the answer's last byte, as SPYC_HANDOVER_FAULT asked");
+}
+
+/// A writer that counts the bytes its inner writer took: on a socket, the
+/// bytes that went.
+struct Counted<'a, W> {
+    w: &'a mut W,
+    sent: usize,
+}
+
+impl<W: Write> Write for Counted<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.w.write(buf)?;
+        self.sent += n;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.w.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A writer that takes `room` bytes, then panics: at the write after
+    /// them, or at a flush once it has taken them all.
+    struct PanicsAfter {
+        took: Vec<u8>,
+        room: usize,
+    }
+
+    impl Write for PanicsAfter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let left = self.room - self.took.len();
+            assert!(left > 0, "a panic after {} bytes", self.took.len());
+            let n = buf.len().min(left);
+            self.took.extend_from_slice(&buf[..n]);
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            assert!(
+                self.took.len() < self.room,
+                "a panic at the flush after the last byte"
+            );
+            Ok(())
+        }
+    }
+
+    fn whole_answer() -> Vec<u8> {
+        let mut whole = Vec::new();
+        write_answer(&mut whole, &json!(7), json!({ "session": "CUMIN" })).unwrap();
+        whole
+    }
+
+    #[test]
+    fn a_panic_after_the_answers_last_byte_leaves_it_written() {
+        let whole = whole_answer();
+        let mut w = PanicsAfter {
+            took: Vec::new(),
+            room: whole.len(),
+        };
+        let written = write_answer(&mut w, &json!(7), json!({ "session": "CUMIN" }));
+        assert!(written.is_ok(), "{written:?}");
+        assert_eq!(w.took, whole);
+    }
+
+    #[test]
+    fn a_panic_before_the_answers_last_byte_is_a_failed_write() {
+        let whole = whole_answer();
+        for room in [1, whole.len() / 2, whole.len() - 1] {
+            let mut w = PanicsAfter {
+                took: Vec::new(),
+                room,
+            };
+            let written = write_answer(&mut w, &json!(7), json!({ "session": "CUMIN" }));
+            let why = written.expect_err("a write cut short by a panic is no answer");
+            let sent = format!("{room} of the answer's {} bytes", whole.len());
+            assert!(why.to_string().contains(&sent), "{why:#}");
+        }
+    }
 }

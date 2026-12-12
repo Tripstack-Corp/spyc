@@ -8,7 +8,7 @@ use spyc_jar::proto::reason;
 use super::timers::{counting, on_call};
 use super::upgrade::{assert_program_survives, count_on, held_until, jar_script, upgrade_answer};
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 
 /// The reason in a refusal, or `None` for anything else.
 fn reason_of(answer: Option<&Msg>) -> Option<u16> {

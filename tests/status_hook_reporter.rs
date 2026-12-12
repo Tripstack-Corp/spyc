@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::Fork;
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::Fork;
 
 fn run_reporter(payload: &str) -> (Value, String) {
     run_reporter_for("blocked", payload)

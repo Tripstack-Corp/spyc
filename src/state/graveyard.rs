@@ -445,7 +445,6 @@ fn walk_size_inner(p: &Path, count: &mut u64, bytes: &mut u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
     use tempfile::tempdir;
 
     fn fresh_root() -> tempfile::TempDir {
@@ -458,10 +457,7 @@ mod tests {
         crate::state::with_state_root(root.path(), || {
             let work = tempdir().unwrap();
             let src = work.path().join("hello.sh");
-            {
-                let mut f = std::fs::File::create(&src).unwrap();
-                writeln!(f, "#!/bin/sh\necho hi").unwrap();
-            }
+            crate::fork_lock::write_file(&src, "#!/bin/sh\necho hi\n").unwrap();
             // Mark executable so we can verify mode-bit preservation.
             #[cfg(unix)]
             {

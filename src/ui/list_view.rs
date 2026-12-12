@@ -404,6 +404,12 @@ pub fn grid_at(rows: &[Row], view_top: usize, area: Rect) -> Grid {
 
 impl Widget for ListView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        // `set_string` panics on a row outside the buffer, and a frame squeezed
+        // to nothing can lay the list out there (#1874).
+        let area = area.intersection(buf.area);
+        if area.is_empty() {
+            return;
+        }
         if self.rows.is_empty() {
             if self.empty_marker {
                 let style = Style::default().fg(self.theme.empty_marker);
@@ -595,6 +601,33 @@ fn git_marker_pair(git: GitFileStatus, theme: &Theme) -> [(char, Style); 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list handed a rect past the buffer's edge draws only what fits
+    /// (#1874): a frame squeezed to 0 rows laid the list out below it.
+    #[test]
+    fn a_list_past_the_buffer_edge_draws_only_what_fits() {
+        let theme = Theme::default();
+        let names: Vec<Row> = ["a", "b", "c"].iter().map(|n| row(n)).collect();
+        for (rows, empty_marker) in [(&names[..], false), (&[][..], true)] {
+            for (buffer_h, list_h) in [(0, 1), (1, 3)] {
+                let mut buf = Buffer::empty(Rect::new(0, 0, 20, buffer_h));
+                ListView {
+                    rows,
+                    cursor: 0,
+                    view_top: 0,
+                    empty_marker,
+                    focused: true,
+                    theme: &theme,
+                    selection: None,
+                }
+                .render(Rect::new(0, 0, 20, list_h), &mut buf);
+                if buffer_h > 0 {
+                    let (x, want) = if empty_marker { (1, "E") } else { (2, "a") };
+                    assert_eq!(buf.cell((x, 0)).map_or(" ", |c| c.symbol()), want);
+                }
+            }
+        }
+    }
 
     fn row(name: &str) -> Row {
         Row {

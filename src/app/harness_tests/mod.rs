@@ -69,7 +69,7 @@ fn fake_agent_script() -> std::path::PathBuf {
                 .join(format!("spyc-fake-agent-{:016x}", hash.finish()));
             if !script.exists() {
                 let tmp = script.with_extension(format!("{}.tmp", std::process::id()));
-                std::fs::write(&tmp, TEXT).unwrap();
+                crate::fork_lock::write_file(&tmp, TEXT).unwrap();
                 std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
                 std::fs::rename(&tmp, &script).unwrap();
             }
@@ -534,8 +534,10 @@ mod jar_fds;
 mod jar_input;
 mod jar_kitty_owner;
 mod jar_lapse;
+mod jar_later_kind;
 mod jar_lost_restart;
 mod jar_orphans;
+mod jar_queue;
 mod jar_signals;
 mod jar_silence;
 mod jar_start;
@@ -580,6 +582,7 @@ mod startup_commands;
 mod tab_completion;
 mod tab_cwd;
 mod thinking_history;
+mod tiny_terminal_input;
 mod transcript_mermaid;
 mod upgrade_answers;
 mod view_chords;

@@ -922,6 +922,7 @@ fn decode_arg_scalar(val: &serde_json::Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     /// The rendered transcript's lines.
     fn render_transcript(
@@ -1879,7 +1880,7 @@ mod tests {
         assert!(
             std::process::Command::new("mkfifo")
                 .arg(&fifo)
-                .status()
+                .fork_status()
                 .unwrap()
                 .success()
         );
@@ -1896,7 +1897,7 @@ mod tests {
         assert!(
             std::process::Command::new("mkfifo")
                 .arg(&full_fifo)
-                .status()
+                .fork_status()
                 .unwrap()
                 .success()
         );

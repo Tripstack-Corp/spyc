@@ -88,7 +88,7 @@ fn a_release_with_a_refused_token_never_reaches_the_loop() {
     let msg = json!({"jsonrpc":"2.0", "id":1, "method":"spyc/release", "params":{"token":"nope"}});
     let got = heard_for(&msg);
     assert!(
-        !got.iter().any(|c| c == "Release"),
+        !got.iter().any(|c| c.starts_with("Release {")),
         "told to release: {got:?}"
     );
 }

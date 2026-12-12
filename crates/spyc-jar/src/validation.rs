@@ -22,6 +22,29 @@ use crate::upgrade::{OUTPUT_GRACE, PROOF};
 /// How often an upgrade looks for the new binary's validation to end.
 const VALIDATOR_POLL: Duration = Duration::from_millis(5);
 
+/// What an upgrade answers when its check of the new binary, the
+/// validator's start included, runs past its limit: busy (reason 5), the
+/// limit kept. It names neither the binary nor a fault in it, since a loaded
+/// machine is slow to run a good binary (#1780).
+const CHECK_LATE: &str =
+    "the check didn't finish in time; the jar runs on, and the upgrade can be tried again";
+
+/// [`CHECK_LATE`], as an upgrade's refusal.
+pub fn check_late() -> (u16, anyhow::Error) {
+    (reason::UPGRADE_BUSY, anyhow!(CHECK_LATE))
+}
+
+/// What an upgrade answers when `binary`'s `subcommand` doesn't start in
+/// time: busy (reason 5), and for the validator, the check's start, the
+/// check run late ([`check_late`]).
+pub fn start_late(binary: &Path, subcommand: &str, check: bool) -> (u16, anyhow::Error) {
+    if check {
+        return check_late();
+    }
+    let e = anyhow!("{} {subcommand} didn't start in time", binary.display());
+    (reason::UPGRADE_BUSY, e)
+}
+
 /// Whether `e`, from copying or starting the new binary, is the binary's
 /// own doing: it isn't there, can't be read or run, or isn't a file at all
 /// (reason 6). Anything else (no descriptor, no process, no room on the
@@ -149,15 +172,12 @@ pub fn validate(
         }
         if left().is_zero() {
             child.end();
-            return Err(busy(anyhow!(
-                "{} didn't answer within {deadline:?}",
-                binary.display()
-            )));
+            return Err(check_late());
         }
         std::thread::sleep(VALIDATOR_POLL);
     };
     let answer = if succeeded {
-        proved(binary, &line_rx, left(), (instance, blob.len()), deadline)
+        proved(binary, &line_rx, left(), (instance, blob.len()))
     } else {
         // Its reason, if it has gone with it: a child of the validator may
         // keep the stream open.
@@ -203,13 +223,12 @@ fn unstarted(binary: &Path, e: std::io::Error) -> (u16, anyhow::Error) {
 /// Whether a validator that exited 0 proved the blob of `(instance, len)`:
 /// its proof line, or the end of its output, read within `left`. A child
 /// of the validator may hold its output open, and a line not there yet is no
-/// line refused: running out of `deadline` is busy.
+/// line refused: running out of time is busy ([`check_late`]).
 fn proved(
     binary: &Path,
     line: &std::sync::mpsc::Receiver<String>,
     left: Duration,
     (instance, len): (u64, usize),
-    deadline: Duration,
 ) -> Result<(), (u16, anyhow::Error)> {
     match line.recv_timeout(left) {
         Ok(line) if proves(&line, instance, len) => Ok(()),
@@ -221,13 +240,7 @@ fn proved(
                 line.trim()
             ),
         )),
-        Err(_) => Err((
-            reason::UPGRADE_BUSY,
-            anyhow!(
-                "{} didn't prove it took the handover within {deadline:?}",
-                binary.display()
-            ),
-        )),
+        Err(_) => Err(check_late()),
     }
 }
 

@@ -151,6 +151,15 @@ pub fn says_lines_from_and_copies_to(said: &Path, out: &Path) -> String {
     ))
 }
 
+/// Prints `READY`, then `line0` to `line{n-1}`, and copies what it reads
+/// to `out`, the terminal raw and silent.
+pub fn says_ready_and_lines_then_copies_to(n: u32, out: &Path) -> String {
+    capped(&format!(
+        "stty raw -echo; echo READY || exit 1; i=0; while [ $i -lt {n} ]; do echo line$i || exit 1; i=$((i+1)); done; exec cat > '{}'",
+        out.display()
+    ))
+}
+
 /// Names the terminals it inherited (each descriptor from 3 to 255 that
 /// `test -t` finds one) on a `held` line, then ends: #1844's stray, its
 /// standard streams no terminal.
@@ -413,6 +422,11 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p(
             "says_lines_from_and_copies_to",
             says_lines_from_and_copies_to(&dir.join("said"), &file),
+            Term,
+        ),
+        p(
+            "says_ready_and_lines_then_copies_to",
+            says_ready_and_lines_then_copies_to(200, &file),
             Term,
         ),
         p(

@@ -13,9 +13,9 @@ use spyc_jar::client::Client;
 use spyc_jar::limits::UPGRADE_AT_MOST;
 use spyc_jar::proto::{Msg, Role, SNAPSHOT_VT, Snapshot};
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, copy_program, write_program};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, copy_program, write_program};
 
 const WAIT: Duration = Duration::from_secs(10);
 /// How long a jar may take to bind its socket before the test reports it hung:
@@ -34,6 +34,20 @@ struct Jar {
     /// Where the jar's standard error goes, apart from its directory, which
     /// a test may delete: printed when the test fails.
     stderr: tempfile::NamedTempFile,
+}
+
+/// The deadline every test's jar stretches to an hour (a debug build's
+/// `SPYC_JAR_STRETCH`), unless the test sets `SPYC_JAR_STRETCH` itself:
+/// the first validation of a new binary, whose 30 s a loaded machine can
+/// outrun with a good binary (#1780, #1748), so an upgrade asked once is
+/// never refused as busy by that clock. A test of that limit keeps it
+/// ([`first_validation_limit`]).
+const STRETCHED: &str = "validation";
+
+/// The environment for a jar that keeps the first validation's own limit,
+/// for a test of it.
+fn first_validation_limit() -> (&'static str, &'static std::path::Path) {
+    ("SPYC_JAR_STRETCH", std::path::Path::new(""))
 }
 
 /// A start for a jar at `socket` running `argv` at 24×80, held for its
@@ -221,6 +235,7 @@ impl Jar {
         };
         test_jars::tie(&mut command);
         let process = command
+            .env("SPYC_JAR_STRETCH", STRETCHED)
             .envs(env.iter().copied())
             .args(["--wire", "1"])
             .args(extra)
@@ -379,6 +394,7 @@ impl<'a> Patience<'a> {
     /// Once each time round the wait; `seen` says what it has seen, for the
     /// hang guard's message.
     fn tick(&mut self, seen: impl FnOnce() -> String) {
+        spyc_jar::patience::install_hang_sampler();
         assert!(
             !self.over(),
             "hang guard, not a verdict: still waiting for {} after {SETTLE_GUARD:?}; {}",
@@ -2090,6 +2106,8 @@ mod leftover;
 
 #[path = "jar_process/cleaner.rs"]
 mod cleaner;
+#[path = "jar_process/end_gap.rs"]
+mod end_gap;
 #[cfg(target_os = "linux")]
 #[path = "jar_process/idle.rs"]
 mod idle;

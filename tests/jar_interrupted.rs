@@ -20,9 +20,9 @@ use spyc_jar::proto::{self, Msg, Role};
 #[path = "../src/patience.rs"]
 mod patience;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::Fork;
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::Fork;
 
 /// How long the read under test may wait: only the hang guard, so a loaded
 /// machine slows the frame it waits for without failing the test (#1594).
@@ -66,6 +66,7 @@ fn quiet_jar() -> (PathBuf, tempfile::TempDir, mpsc::Sender<()>) {
 /// Connect as the owner, under the hang guard alone: reaching the jar and its
 /// welcome each get half of it (#1594).
 fn connect(socket: &std::path::Path) -> Client {
+    spyc_jar::patience::install_hang_sampler();
     Client::connect(socket, Role::Owner, patience::HANG_GUARD / 2, b"token")
         .unwrap_or_else(|e| {
             panic!(
@@ -109,6 +110,7 @@ fn a_read_a_handled_signal_interrupts_goes_on_waiting() {
         "premise: a signal was handled"
     );
     tell.send(()).unwrap();
+    spyc_jar::patience::install_hang_sampler();
     let read = reader.join().unwrap();
     assert_ne!(
         read,
@@ -146,6 +148,7 @@ fn a_read_through_a_stop_and_continue_goes_on_waiting() {
         assert!(status.success(), "premise: stopped and continued");
     }
     tell.send(()).unwrap();
+    spyc_jar::patience::install_hang_sampler();
     let read = reader.join().unwrap();
     assert_ne!(
         read,
