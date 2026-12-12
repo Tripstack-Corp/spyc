@@ -140,7 +140,7 @@ spyc-vt-sys = { version = "0.2.0", path = "crates/spyc-vt-sys" }
 # `cargo install spyc` builds the jar of its own release. `make set-version`
 # moves this line with the two versions.
 spyc-jar = { version = "=2.5.0-CURRENT", path = "crates/spyc-jar" }
-ansi-to-tui = "8"
+ansi-to-tui = "9"
 pretty-hex = "0.4"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
