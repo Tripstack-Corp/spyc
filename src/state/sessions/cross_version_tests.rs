@@ -433,3 +433,209 @@ fn no_type_a_manifest_holds_refuses_a_field_it_doesnt_know() {
          spyc's new field loses the session: {refusing:?}"
     );
 }
+
+/// What a reader of the same version that drops a field runs, given the
+/// file: a field it doesn't know, it drops.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Loss {
+    /// The same programs: what differs is the view, a label, or bookkeeping
+    /// that errs toward starting nothing.
+    Same,
+    /// Other programs: one started afresh beside the jar or program that
+    /// runs it, one left out, or one started with another command,
+    /// directory, environment or conversation. Such a field comes with a
+    /// `MANIFEST_VERSION` an older reader skips.
+    Runs,
+}
+
+use Loss::{Runs, Same};
+
+/// Each field of each struct a manifest holds as version 3 has them, with
+/// what losing it does.
+const AT_3: &[(&str, &[(&str, Loss)])] = &[
+    (
+        "Manifest",
+        &[
+            // Which reader reads the file at all.
+            ("version", Runs),
+            ("id", Same),
+            ("epoch_secs", Same),
+            ("saved_at", Same),
+            // Names the session's jar, whose lock says whether its spyc runs.
+            ("name", Runs),
+            // Whether the spyc that saved it runs, so a restore would put a
+            // second one on its tabs.
+            ("pid", Runs),
+            ("process_started", Runs),
+            // Without it the seconds decide, as before #1708; a pid reused
+            // within them is taken for the spyc, and the session is left.
+            ("process_exact", Same),
+            ("active_project", Same),
+            ("projects", Runs),
+            ("scope_claims", Same),
+            ("closed_projects", Same),
+            // Each task's jar, taken back (#1349).
+            ("tasks", Runs),
+        ],
+    ),
+    (
+        "SavedTab",
+        &[
+            ("command", Runs),
+            ("label", Same),
+            ("cwd", Runs),
+            // Which agent, so which resume.
+            ("agent_kind", Runs),
+            ("agent_session_id", Runs),
+            ("agent_session_name", Same),
+            // `CODEX_HOME` for the tab's codex, and whether it opens at all.
+            ("codex_home", Runs),
+            ("codex_home_unresolved", Runs),
+            // Where spyc reads the tab's Claude Code home; the restore's
+            // resume looks in spyc's own.
+            ("claude_home", Same),
+            ("claim_owner", Same),
+            ("pane_id", Same),
+            // A wrapper relaunched as written.
+            ("agent_hint", Runs),
+            // A record no restore opens.
+            ("unopened", Runs),
+            // The jar a restore takes back, never one started afresh (#1349).
+            ("jar_socket", Runs),
+            // The jar's process, which holds a jar whose files are gone
+            // (#1647), and the program's, which holds what outlived a lost
+            // jar (#1654): without them a restore starts the program again
+            // beside it. Both came after version 3 reached main, before any
+            // release read version 3.
+            ("jar_process", Runs),
+            ("jar_program", Runs),
+            ("live", Same),
+        ],
+    ),
+    (
+        "SavedProject",
+        &[
+            ("id", Same),
+            // Where a tab whose own directory has gone starts.
+            ("home", Runs),
+            ("label", Same),
+            ("start_dir", Runs),
+            ("left_cwd", Same),
+            ("vsplit", Same),
+            ("left_column", Same),
+            ("pane_height_pct", Same),
+            ("pane_focused", Same),
+            ("tabs", Runs),
+            ("active_tab", Same),
+            ("agent_hud", Same),
+            // `:setenv -p`, in each program's environment.
+            ("env", Runs),
+        ],
+    ),
+    // A closed project is reopened by the person, its programs started then.
+    ("ClosedProject", &[("closed_secs", Same), ("project", Same)]),
+    (
+        "SavedTask",
+        &[("title", Same), ("cmd_display", Same), ("jar_socket", Runs)],
+    ),
+    // An exact start (#1708): without it the seconds decide, erring toward
+    // holding what may still run.
+    (
+        "ProcessExact",
+        &[("boot_id", Same), ("start_ticks", Same), ("start_us", Same)],
+    ),
+    (
+        "Exact",
+        &[("boot_id", Same), ("start_ticks", Same), ("start_us", Same)],
+    ),
+    (
+        "JarProcess",
+        &[("pid", Runs), ("started", Runs), ("exact", Same)],
+    ),
+    (
+        "SavedLive",
+        &[
+            ("status", Same),
+            ("note", Same),
+            ("blocked_on", Same),
+            ("left_ms", Same),
+        ],
+    ),
+    (
+        "SavedVsplit",
+        &[
+            ("width_pct", Same),
+            ("full_height", Same),
+            ("focus_right", Same),
+            ("preview_path", Same),
+            ("right_cwd", Same),
+            ("right_column", Same),
+        ],
+    ),
+    (
+        "SavedColumn",
+        &[("cursor", Same), ("picks", Same), ("filter", Same)],
+    ),
+    // Advisory: a claim blocks a wait, never a program.
+    (
+        "ScopeClaim",
+        &[
+            ("id", Same),
+            ("owner", Same),
+            ("owner_label", Same),
+            ("paths", Same),
+            ("intent", Same),
+            ("pr", Same),
+            ("note", Same),
+            ("claimed_at_secs", Same),
+        ],
+    ),
+    ("ProjectId", &[("0", Same)]),
+];
+
+/// Each field added to a struct a manifest holds since version 3, as
+/// `Struct.field`, with what losing it does and the `MANIFEST_VERSION` it
+/// came with. One whose loss [`Runs`] other programs came with a version past
+/// 3, so an older reader skips the file, as #1349 did for `jar_socket` and
+/// `tasks`.
+const ADDED_SINCE_3: &[(&str, Loss, u32)] = &[];
+
+/// #1449's pin, #1438's ruling (b): an unknown field is dropped, so each
+/// field of each struct a manifest holds, found by the walk from
+/// `Manifest`, is listed with whether its loss changes what runs, and one
+/// added anywhere fails this until it is listed in [`ADDED_SINCE_3`].
+#[test]
+fn every_manifest_field_has_a_decision_on_the_version() {
+    let walk = walk(&["Manifest"]);
+    let actual: BTreeSet<String> = (walk.fields.iter())
+        .filter(|walked| walk.structs.contains(&walked.owner))
+        .map(|walked| format!("{}.{}", walked.owner, walked.name))
+        .collect();
+    let listed: BTreeSet<String> = (AT_3.iter())
+        .flat_map(|(owner, fields)| fields.iter().map(move |(f, _)| format!("{owner}.{f}")))
+        .chain(ADDED_SINCE_3.iter().map(|(f, _, _)| (*f).to_string()))
+        .collect();
+    assert!(
+        walk.structs.len() >= 13 && actual.len() >= 70,
+        "premise: the fields read: {actual:?}"
+    );
+    let unlisted: Vec<_> = actual.difference(&listed).collect();
+    let gone: Vec<_> = listed.difference(&actual).collect();
+    assert!(
+        unlisted.is_empty() && gone.is_empty(),
+        "fields with no decision on whether losing them changes what runs, for \
+         ADDED_SINCE_3: {unlisted:?}; listed fields that are gone: {gone:?}"
+    );
+    for (field, loss, version) in ADDED_SINCE_3 {
+        assert!(
+            *version <= super::MANIFEST_VERSION,
+            "{field} came with version {version}, past MANIFEST_VERSION"
+        );
+        if *loss == Runs {
+            assert!(
+                *version > 3,
+                "{field} changes what runs when lost, so MANIFEST_VERSION went past 3 with it"
+            );
+        }
+    }
+}
