@@ -132,12 +132,12 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
     (
         "src/app/menus.rs",
         "{title} · ? all keys",
-        "`title` is the name spyc gives the menu",
+        "a tab's menu is titled by `TabLabel::shown()` (`tab_target`); an entry's by its file's name as it is, older than #1868 and filed as #1976",
     ),
     (
         "src/app/render/overlays.rs",
         "hint.title",
-        "a which-key popup's title, the prefix spyc armed",
+        "a which-key popup's title: the prefix spyc armed, or a menu's, which menus.rs's entry above accounts for",
     ),
     (
         "src/pane/jar/mod.rs",

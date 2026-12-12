@@ -64,7 +64,8 @@ impl App {
         Some((Target::Entry(facts), name))
     }
 
-    /// The active pane tab as a menu target, with its label for the title.
+    /// The active pane tab as a menu target, with its label for the title as
+    /// `TabLabel::shown()` gives it, cleaned and cut.
     fn tab_target(&self) -> Option<(Target, String)> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let info = tabs.active_info();
