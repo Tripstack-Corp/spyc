@@ -2106,6 +2106,8 @@ mod leftover;
 
 #[path = "jar_process/cleaner.rs"]
 mod cleaner;
+#[path = "jar_process/end_gap.rs"]
+mod end_gap;
 #[cfg(target_os = "linux")]
 #[path = "jar_process/idle.rs"]
 mod idle;

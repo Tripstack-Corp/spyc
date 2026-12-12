@@ -1428,7 +1428,8 @@ setting alike: nothing decides what a build does by its version
   socket check take one lock, the jar's address, and the end holds it from
   its socket's going to the process's exit. A held jar (`held.rs`) runs
   socket checks too, and ends through the same `jar::leave`. A debug build's
-  `SPYC_JAR_END_GAP` holds an end in that gap until a socket check has run;
+  `SPYC_JAR_END_GAP` holds an end in that gap until a socket check has run,
+  or one waits for the address, one already waiting included (#1946);
   `an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on` uses it.
 <!-- SPYC-TRAP: jar-signal-before-group -->
 - **A signal for the program reaches it in its first instant** (issue
