@@ -680,7 +680,8 @@ pub(super) fn handle_connection_of(
     // for the next request, which is idle for minutes between agent calls.
     let _ = stream.set_write_timeout(Some(PROXY_IO_TIMEOUT));
     let mut writer = stream;
-    let mut caller = Caller::connection(NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed));
+    let number = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
+    let mut caller = Caller::connection(number, writer.try_clone().ok());
     let served = serve_connection(&mut reader, &mut writer, ctx_path, cmd_tx, &mut caller);
     caller.close(cmd_tx);
     served

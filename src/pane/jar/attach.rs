@@ -644,6 +644,7 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fork_lock::Fork;
 
     /// The start_of refuter's m1: a live spyc whose start can't be read just
     /// now hasn't gone, so `spyc attach` keeps its session's token rather
@@ -836,7 +837,7 @@ mod tests {
     fn a_takeovers_wait_for_the_client_to_go_stops_at_an_unknown_critical_kind() {
         let mut client = std::process::Command::new("sleep")
             .arg("60")
-            .spawn()
+            .fork_spawn()
             .expect("a stand-in for the attached client");
         let attached = vec![
             ("owner".to_string(), "connected".to_string()),
@@ -858,7 +859,7 @@ mod tests {
     fn a_takeovers_second_look_at_the_client_stops_at_an_unknown_critical_kind() {
         let mut client = std::process::Command::new("sleep")
             .arg("60")
-            .spawn()
+            .fork_spawn()
             .expect("a stand-in for the attached client");
         let attached = vec![
             ("owner".to_string(), "connected".to_string()),
@@ -922,7 +923,7 @@ mod tests {
             .arg(&lock)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let mut said = String::new();
         std::io::BufRead::read_line(

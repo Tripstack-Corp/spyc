@@ -6,6 +6,8 @@
 //! it answers. Slowness comes from wrapper binaries held on a file and from
 //! `SIGSTOP`, never from timing.
 
+use crate::fork_lock::Fork;
+
 use super::*;
 use crate::pane::jar::Place;
 use std::path::{Path, PathBuf};
@@ -28,7 +30,7 @@ pub(super) fn built_jar() -> PathBuf {
 pub(super) fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+    crate::fork_lock::write_file(&path, format!("#!/bin/sh\n{body}")).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
@@ -42,7 +44,7 @@ pub(super) fn gated_jar(dir: &Path) -> PathBuf {
     let path = dir.join("gated-jar");
     let body =
         crate::test_programs::gated_jar(Some(&dir.join("began")), &dir.join("go"), &built_jar());
-    std::fs::write(&path, body).unwrap();
+    crate::fork_lock::write_file(&path, body).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
@@ -883,7 +885,7 @@ fn a_tab_whose_program_is_slow_to_start_says_so_and_keeps_waiting() {
     assert!(
         std::process::Command::new("mkfifo")
             .arg(&fifo)
-            .status()
+            .fork_status()
             .unwrap()
             .success()
     );

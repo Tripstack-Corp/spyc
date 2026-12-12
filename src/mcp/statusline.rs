@@ -46,12 +46,9 @@ pub fn run(wrapped: Option<&str>) -> i32 {
 /// The user's statusline command, through `sh` as Claude Code runs it, fed the
 /// same input on a thread so a command that never reads it can't block us.
 fn start(command: &str, input: &[u8]) -> Option<std::process::Child> {
-    let mut child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(command)
-        .stdin(Stdio::piped())
-        .spawn()
-        .ok()?;
+    let mut sh = Command::new("/bin/sh");
+    sh.arg("-c").arg(command).stdin(Stdio::piped());
+    let mut child = crate::fork_lock::forking(|| sh.spawn()).ok()?;
     if let Some(mut stdin) = child.stdin.take() {
         let input = input.to_vec();
         std::thread::spawn(move || {

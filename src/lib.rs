@@ -27,6 +27,7 @@ mod context;
 mod crash_report;
 mod debug_log;
 mod envset;
+mod fork_lock;
 mod fs;
 pub mod fuzz;
 mod fuzz_support;

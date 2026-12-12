@@ -9,7 +9,7 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::programs::Fork;
+use crate::fork_lock::Fork;
 
 /// The pid a program noted in `at`, once it has.
 fn noted(at: &Path) -> u32 {

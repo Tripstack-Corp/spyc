@@ -240,6 +240,7 @@ const fn by_default(unit_test: bool) -> bool {
 /// outlast the wait, and a jar that hasn't run yet makes no socket.
 #[cfg(test)]
 pub fn warmed(binary: PathBuf) -> PathBuf {
+    use crate::fork_lock::Fork;
     static WARMED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     let mut warmed = WARMED
         .lock()
@@ -249,7 +250,7 @@ pub fn warmed(binary: PathBuf) -> PathBuf {
             .arg("build-info")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
+            .fork_status();
         warmed.push(binary.clone());
     }
     binary
@@ -755,7 +756,7 @@ pub fn spawn(
     // A test's jar ends once the test process has (`crate::test_jars`).
     #[cfg(test)]
     let cmd = cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
-    let mut jar = match cmd.spawn() {
+    let mut jar = match crate::fork_lock::forking(|| cmd.spawn()) {
         Ok(jar) => jar,
         Err(e) => {
             tokens::forget(place, &socket);

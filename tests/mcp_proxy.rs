@@ -15,9 +15,9 @@ use serde_json::Value;
 #[path = "../src/patience.rs"]
 mod patience;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::Fork;
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::Fork;
 
 const SHARED_DAEMON: &[&str] = &["codex", "app-server", "--managed-daemon"];
 

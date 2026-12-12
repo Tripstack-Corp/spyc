@@ -21,9 +21,9 @@ mod test_jars;
 #[path = "../src/test_programs.rs"]
 mod test_programs;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::{Fork, forking};
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::{Fork, spawn_on};
 
 const TOKEN: &[u8] = b"attach-test-token-0123456789";
 
@@ -161,7 +161,7 @@ fn keys_typed_before_the_client_attaches_are_dropped() {
     cmd.args(["attach"]);
     cmd.arg(&jar.socket);
     cmd.arg(&token_file);
-    let mut client = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+    let mut client = spawn_on(&*pair.slave, cmd).unwrap();
     drop(pair.slave);
     let seen = Arc::new(Mutex::new(Vec::new()));
     {
@@ -273,7 +273,7 @@ impl Attached {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let client = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+        let client = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -928,7 +928,7 @@ fn attached_through(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let child = forking(|| pair.slave.spawn_command(cmd)).unwrap();
+    let child = spawn_on(&*pair.slave, cmd).unwrap();
     drop(pair.slave);
     let seen = Arc::new(Mutex::new(Vec::new()));
     {
@@ -1343,7 +1343,7 @@ fn a_client_whose_jar_sends_only_known_frames_and_closes_at_once_names_no_kind()
 /// forks meanwhile holds a copy of it until it execs, and the client would
 /// meet the close only then.
 fn closed_while_none_forks(conn: std::os::unix::net::UnixStream) {
-    programs::writing(|| drop(conn));
+    fork_lock::close_unforked(conn);
 }
 
 /// #1935: the jar of the test above but one that sends its kind with its

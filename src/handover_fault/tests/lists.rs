@@ -19,7 +19,7 @@ pub(super) const KEPT: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/session.rs",
-        ".spawn()",
+        "let mut jar = crate::fork_lock::forking(|| command.spawn())",
         "the session's jar started: its point is its caller's \
          (`detach.jar-started`, `move.jar-started`), once `start` returns \
          with the jar live; until then `start_in` only waits for it",
@@ -603,6 +603,26 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/archive/write.rs",
         "verify",
         "an archive's verification, in a throwaway directory",
+    ),
+    (
+        "src/fork_lock.rs",
+        "copy_program",
+        "a test's program copied, in its own directory: test code only",
+    ),
+    (
+        "src/fork_lock.rs",
+        "write_program",
+        "a test's program written, in its own directory: test code only",
+    ),
+    (
+        "src/fork_lock.rs",
+        "write_file",
+        "a test's file written, in its own directory: test code only",
+    ),
+    (
+        "src/fork_lock.rs",
+        "append_file",
+        "a test's program added to, in its own directory: test code only",
     ),
     (
         "src/fs/atomic.rs",

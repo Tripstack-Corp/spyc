@@ -20,9 +20,9 @@ use spyc_jar::proto::{self, Msg, Role};
 #[path = "../src/patience.rs"]
 mod patience;
 
-#[path = "common/programs.rs"]
-mod programs;
-use programs::Fork;
+#[path = "../src/fork_lock.rs"]
+mod fork_lock;
+use fork_lock::Fork;
 
 /// How long the read under test may wait: only the hang guard, so a loaded
 /// machine slows the frame it waits for without failing the test (#1594).

@@ -271,12 +271,13 @@ fn drain_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> std::sync::mpsc::Rec
 /// against a deadline, the same shape [`spawn_and_pipe`] uses for the write.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
-    let mut child = Command::new(prog)
+    let mut command = Command::new(prog);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    let mut child = crate::fork_lock::forking(|| command.spawn())?;
     let stdout = drain_pipe(child.stdout.take());
     let stderr = drain_pipe(child.stderr.take());
 
@@ -619,12 +620,13 @@ fn spawn_and_pipe(prog: &str, args: &[&str], text: &str) -> io::Result<()> {
     // anything a helper prints (xclip usage text, a wl-copy warning) would
     // scribble over the TUI. We surface failures via the exit status below,
     // so we don't need the helper's own stderr.
-    let mut child = Command::new(prog)
+    let mut command = Command::new(prog);
+    command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    let mut child = crate::fork_lock::forking(|| command.spawn())?;
     // Write the payload on its own thread, and drop stdin with it so the helper
     // sees EOF.
     //
@@ -718,6 +720,7 @@ fn spawn_and_pipe(prog: &str, args: &[&str], text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::child_io::retry_text_busy;
     use std::fs;
 
     /// Generous budget for tests that must observe the helper's exit status or
@@ -787,7 +790,7 @@ mod tests {
         let stub = tmp.path().join("stub-wedged.sh");
         // Never writes, never exits — the shape of a helper waiting on a
         // selection transfer that will not come.
-        fs::write(&stub, "#!/bin/sh\nsleep 30\n").expect("write stub");
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\nsleep 30\n").expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -803,30 +806,6 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::TimedOut, "got {err:?}");
     }
 
-    /// Run `f`, retrying only while the OS reports `ETXTBSY` ("Text file busy").
-    ///
-    /// These tests write a stub script and execute it microseconds later. If another
-    /// test thread forks in that window — the suite runs in parallel and plenty of
-    /// tests spawn processes — the child inherits the still-open writable fd and
-    /// holds a dup across its own exec, so ours is refused
-    /// (rust-lang/rust#74253). Nothing under test is racy: the *fixture* is, and the
-    /// window is microseconds, so a bounded retry beats serializing the suite.
-    /// Every other outcome, success or failure, is returned untouched — the tests
-    /// that assert a specific error still see it on the first attempt.
-    #[cfg(unix)]
-    fn retry_text_busy<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-        let busy = rustix::io::Errno::TXTBSY.raw_os_error();
-        for _ in 0..50 {
-            match f() {
-                Err(e) if e.raw_os_error() == Some(busy) => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                other => return other,
-            }
-        }
-        f()
-    }
-
     #[cfg(unix)]
     #[test]
     fn copy_via_override_writes_to_stub() {
@@ -834,7 +813,8 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let stub = tmp.path().join("stub-clip.sh");
         let sidecar = tmp.path().join("captured.txt");
-        fs::write(&stub, format!("#!/bin/sh\ncat > {}\n", sidecar.display())).expect("write stub");
+        crate::fork_lock::write_file(&stub, format!("#!/bin/sh\ncat > {}\n", sidecar.display()))
+            .expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -866,7 +846,8 @@ mod tests {
         // Drain stdin so spyc's `write_all` doesn't fail with EPIPE
         // before the helper exits — we want to exercise the
         // *exit-status* path, not the stdin-broken-pipe path.
-        fs::write(&stub, "#!/bin/sh\ncat > /dev/null\nexit 1\n").expect("write stub");
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\ncat > /dev/null\nexit 1\n")
+            .expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -909,7 +890,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let stub = tmp.path().join("stub-wedged.sh");
         // Never reads stdin, never exits within any budget under test.
-        fs::write(&stub, "#!/bin/sh\nsleep 30\n").expect("write stub");
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\nsleep 30\n").expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -944,7 +925,7 @@ mod tests {
         // buffer then overflows, and our `write_all` hits EPIPE once the reader
         // is gone. The fix must still reap the child (no zombie), must not hang,
         // and must surface the write failure rather than flash a false "yanked".
-        fs::write(&stub, "#!/bin/sh\nexit 0\n").expect("write stub");
+        crate::fork_lock::write_file(&stub, "#!/bin/sh\nexit 0\n").expect("write stub");
         let mut perms = fs::metadata(&stub).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&stub, perms).unwrap();
@@ -1084,7 +1065,7 @@ mod tests {
         // — the shape of an X11 helper still serving the selection. `exec`s the
         // sleep so the pid it published stays the only process there is, and
         // killing it at the end leaves nothing orphaned.
-        fs::write(
+        crate::fork_lock::write_file(
             &stub,
             format!(
                 "#!/bin/sh\necho $$ > {}\ncat > /dev/null\nexec sleep {}\n",

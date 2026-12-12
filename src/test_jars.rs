@@ -12,6 +12,8 @@
 //! `#[path = "../src/test_jars.rs"] mod test_jars;`. Each crate uses only
 //! some of it.
 
+use crate::fork_lock::Fork;
+
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -50,7 +52,7 @@ fn ps_says(args: &[&str]) -> String {
         .stdin(std::process::Stdio::null())
         .stdout(to)
         .stderr(std::process::Stdio::null())
-        .status();
+        .fork_status();
     let mut said = String::new();
     if ran.is_ok() && out.rewind().is_ok() {
         let _ = out.read_to_string(&mut said);
@@ -114,7 +116,7 @@ pub fn lifeline() -> &'static Path {
             let _ = std::fs::remove_file(&path);
             let made = Command::new("mkfifo")
                 .arg(&path)
-                .status()
+                .fork_status()
                 .is_ok_and(|s| s.success());
             // Read and write, so opening it waits for no reader.
             let held = made

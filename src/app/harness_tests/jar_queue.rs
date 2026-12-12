@@ -218,7 +218,7 @@ fn a_release_answers_before_its_jars_are_sent_their_queues_then_sends_them() {
         let mut app = App::test_app(dir);
         let mut jar = capture_in_fake_jar(&mut app);
         let (signals, reading) = queue_behind_a_held_jar(&app, &mut jar);
-        let answer = app.release_session();
+        let answer = app.release_session(crate::mcp_cmd::ReleaseAnswer::written());
         assert!(
             matches!(answer, crate::mcp_cmd::McpResponse::Ok { .. }),
             "premise: the release was taken: {answer:?}"
@@ -262,7 +262,7 @@ fn a_spyc_that_dies_after_answering_a_release_still_lets_its_jars_go() {
             .jar_socket()
             .expect("premise: the tab runs in a jar")
             .to_path_buf();
-        let answer = app.release_session();
+        let answer = app.release_session(crate::mcp_cmd::ReleaseAnswer::written());
         assert!(
             matches!(answer, crate::mcp_cmd::McpResponse::Ok { .. }),
             "premise: the release was taken: {answer:?}"
@@ -390,6 +390,7 @@ fn a_lost_queue_is_said_alone() {
 /// process of its own can read.
 #[test]
 fn a_quit_and_a_detach_say_on_standard_error_what_a_jar_never_took() {
+    use crate::fork_lock::Fork as _;
     for how in ["quit", "detach"] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child
@@ -401,7 +402,9 @@ fn a_quit_and_a_detach_say_on_standard_error_what_a_jar_never_took() {
                 "--test-threads=1",
             ])
             .env("JAR_TEST_SAY", how);
-        let out = crate::test_jars::in_this_slot(&mut child).output().unwrap();
+        let out = crate::test_jars::in_this_slot(&mut child)
+            .fork_output()
+            .unwrap();
         let (stdout, stderr) = (
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),

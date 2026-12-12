@@ -610,7 +610,16 @@ impl App {
     /// and the pagers baked for a width (help, about, a git view) reflow, then
     /// reload the split preview.
     pub(crate) fn handle_resize(&mut self, cols: u16, rows: u16) {
+        let was_too_small = self.frame_too_small();
         self.view.term_size = (cols, rows);
+        // Below the floor nothing is laid out, so every pane keeps the size it
+        // had: the next size that fits lays them out again (#1874).
+        if self.frame_too_small() {
+            return;
+        }
+        if was_too_small {
+            self.end_blind_chord();
+        }
         let area = ratatui::layout::Rect::new(0, 0, cols, rows);
         // A project the user isn't in is laid out again too, each to its own
         // layout, so its children and pagers fit when it is next in view.
@@ -736,6 +745,7 @@ impl App {
     }
 }
 
+mod below_floor;
 mod confirms;
 mod prompts;
 

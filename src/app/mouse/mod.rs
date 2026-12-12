@@ -1769,7 +1769,7 @@ mod tests {
             let fx = app.handle_mouse(at(MouseEventKind::Down(MouseButton::Left), col, row));
 
             assert!(
-                !app.view.mouse_press_forwarded && fx.is_empty(),
+                app.view.mouse_press_forwarded.is_none() && fx.is_empty(),
                 "the press must not reach the child beneath the menu: {fx:?}"
             );
             app.handle_mouse(at(MouseEventKind::Up(MouseButton::Left), col, row));

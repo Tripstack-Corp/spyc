@@ -661,6 +661,7 @@ struct HeldLock(std::process::Child);
 
 impl HeldLock {
     fn of(socket: &Path) -> Self {
+        use crate::fork_lock::Fork as _;
         use std::io::BufRead as _;
         let mut holder = std::process::Command::new("python3")
             .args([
@@ -672,7 +673,7 @@ impl HeldLock {
             .arg(spyc_jar::lock::path(socket))
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .spawn()
+            .fork_spawn()
             .expect("a process to hold the jar's lock");
         let mut said = String::new();
         std::io::BufReader::new(holder.stdout.take().expect("the holder's output"))
