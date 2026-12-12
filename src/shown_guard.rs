@@ -1,7 +1,8 @@
 //! #1868: a name spyc didn't write reaches a question, a flash or a stand-in
 //! line only through the one cleaner, `spyc_jar::clean`, where it is shown,
 //! never where it is stored or compared. Three rules, over the production
-//! half of every `.rs` file under `src/app/` and `src/pane/`:
+//! half of every `.rs` file under `src/app/` and `src/pane/`, and a fourth
+//! over all of `src/`:
 //!
 //! - A tab's label is stored as given: no write of a `label` field, and not
 //!   `TabInfo::new` or `TabInfo::relabel`, goes through the cleaner, since
@@ -13,12 +14,16 @@
 //!   jar's fields, and a process's command line ([`SOURCES`]). No
 //!   text-building call ([`SINKS`]) takes one, a name a `let` (a plain one
 //!   or a tuple) or a `for` loop binds from one, or a parameter or a `for`
-//!   loop's binding named for one ([`NAMED_PARAMS`]) outside a cleaner's
-//!   call ([`CLEANERS`]), save the calls [`SHOWN_RAW`] names.
+//!   loop's binding named for one ([`NAMED_PARAMS`]), or a name such a name
+//!   is appended to ([`APPENDS`]), outside a cleaner's call ([`CLEANERS`]),
+//!   save the calls [`SHOWN_RAW`] names.
 //! - A path is cut at its front, through `clean::shown_path`, so its last
 //!   component shows: no end-cutting cleaner takes an argument that reads
 //!   as one ([`PATH_READS`], [`PATH_WORDS`]) or a `let` bound from one,
 //!   and nothing imports a cleaner by name, so every call reads `clean::`.
+//! - A tab's label leaves its `TabLabel` as given, through `as_given`, only
+//!   where [`AS_GIVEN`] lists the file and function, with why nothing shows
+//!   it raw there.
 //!
 //! It matches words, so a shape it doesn't know passes. What it can't see,
 //! as #1868's round-3 refuter got past it:
@@ -30,9 +35,9 @@
 //! - a field naming a path in a word [`PATH_WORDS`] doesn't split out:
 //!   `dirs`, `workdir`, `anchor`, `workDir`;
 //! - a name or path handed to a wrapper function under a parameter of
-//!   another name, or bound by a pattern other than a name or a tuple
-//!   (`let Some(s) = …`, a closure's `|(_, s)|`); a name read through a
-//!   field [`SOURCES`] doesn't list;
+//!   another name, or returned by one and shown by its caller; a name bound
+//!   by a closure's pattern (`|(_, s)|`); a name read through a field
+//!   [`SOURCES`] doesn't list;
 //! - a path shown with no cleaner at all, a `format!("{}", p.display())`:
 //!   a path isn't among [`SOURCES`], and some 237 sites under `src/app` and
 //!   `src/pane` show one so.
@@ -72,7 +77,8 @@ const SINKS: &[&str] = &[
 ];
 
 /// The reads of a name spyc didn't write. A field ends where an identifier
-/// does, and isn't a method's call.
+/// does, and isn't a method's call; one starts after a `_` too, so a
+/// receiver named `tab_info` reads as `info` does.
 const SOURCES: &[&str] = &[
     ".command",
     ".cmd_display",
@@ -85,6 +91,7 @@ const SOURCES: &[&str] = &[
     ".owner_label",
     "o.project",
     "proc_group::commands(",
+    ".as_given(",
 ];
 
 /// A parameter, or a `for` loop's binding, by one of these names holds such
@@ -144,6 +151,75 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Each production call of `TabLabel::as_given`, by its file and function,
+/// one entry a call, and why the text it takes isn't shown raw there. The
+/// type has no `Display`, so a label can't be formatted as it is;
+/// `as_given` is the way round that, so a new call fails
+/// [`every_as_given_caller_is_listed`] until it is listed here with its
+/// reason.
+const AS_GIVEN: &[(&str, &str, &str)] = &[
+    (
+        "src/app/actions.rs",
+        "apply_inner",
+        "`^a r`: the rename prompt's buffer starts as the label stored, the text being edited",
+    ),
+    (
+        "src/app/events.rs",
+        "tab_label_of",
+        "inside `shown_label`: cleaned at the call",
+    ),
+    (
+        "src/app/jar_info.rs",
+        "settle_jar_info",
+        "told to the jar, which stores it",
+    ),
+    (
+        "src/app/mcp.rs",
+        "execute_mcp_command",
+        "a scope claim's `owner_label`, stored; `:agent registry` cleans it where it shows it",
+    ),
+    (
+        "src/app/mcp_routing.rs",
+        "pane_context",
+        "`get_spyc_context`'s `pane.label`, data an agent reads back",
+    ),
+    (
+        "src/app/pane_starts.rs",
+        "land_pane_start",
+        "inside `shown_label`: cleaned at the call",
+    ),
+    (
+        "src/app/pane_starts.rs",
+        "settle_landed_tab",
+        "stored back without its `[exited N]`",
+    ),
+    (
+        "src/app/pane_tabs.rs",
+        "restart_tab_now",
+        "a rename kept across the restart, stored back",
+    ),
+    (
+        "src/app/session.rs",
+        "saved_tab",
+        "the saved tab's label, stored for `-r`",
+    ),
+    (
+        "src/app/tasks.rs",
+        "demote_pane_to_task",
+        "the task's title, stored; the flash naming the tab goes through `shown_label`",
+    ),
+    (
+        "src/pane/tabs.rs",
+        "mark_exited",
+        "compared, to see whether the label is marked already",
+    ),
+    (
+        "src/pane/tabs.rs",
+        "mark_exited",
+        "stored with spyc's `[exited N]` after it",
+    ),
+];
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("read a source directory") {
         let path = entry.expect("a directory entry").path();
@@ -176,10 +252,17 @@ struct Source {
 }
 
 fn sources() -> Vec<Source> {
+    sources_in(&["src/app", "src/pane"])
+}
+
+/// The production half of every `.rs` file under `dirs`, each a path from
+/// the crate's root.
+fn sources_in(dirs: &[&str]) -> Vec<Source> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    rust_files(&root.join("src/app"), &mut files);
-    rust_files(&root.join("src/pane"), &mut files);
+    for dir in dirs {
+        rust_files(&root.join(dir), &mut files);
+    }
     files.sort();
     files
         .into_iter()
@@ -253,7 +336,10 @@ fn raw_reads(code: &[char]) -> Vec<&'static str> {
             find_all(code, source).into_iter().any(|at| {
                 let end = at + source.chars().count();
                 let field = !source.ends_with('(');
-                let whole_before = source.starts_with('.') || at == 0 || !ident(code[at - 1]);
+                let whole_before = source.starts_with('.')
+                    || at == 0
+                    || !ident(code[at - 1])
+                    || code[at - 1] == '_';
                 let whole_after = !field
                     || code.get(end).is_none_or(|&c| !ident(c))
                         && code[end..].iter().find(|c| !c.is_whitespace()) != Some(&'(');
@@ -306,16 +392,38 @@ fn expression_end(code: &[char], at_brace: bool) -> usize {
     code.len()
 }
 
-/// The names `pattern` binds: its identifiers but a keyword, `_` and a
-/// capitalized type or variant.
+/// The names `pattern` binds: its identifiers but a keyword, `_`, a
+/// capitalized type or variant and a path's segment (`crate::`).
 fn bound_names(pattern: &[char]) -> Vec<String> {
+    let text: String = pattern.iter().collect();
     idents(pattern)
         .into_iter()
         .filter(|word| {
             !["mut", "ref", "_"].contains(&word.as_str())
                 && word.starts_with(|c: char| c.is_lowercase() || c == '_')
+                && !text.contains(&format!("{word}::"))
         })
         .collect()
+}
+
+/// A `let`'s pattern, its type cut off: what comes before its first `:`
+/// outside brackets that isn't half of a `::`.
+fn pattern_of(rest: &[char]) -> &[char] {
+    let mut depth = 0usize;
+    for (at, &c) in rest.iter().enumerate() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ':' if depth == 0
+                && rest.get(at + 1) != Some(&':')
+                && (at == 0 || rest[at - 1] != ':') =>
+            {
+                return &rest[..at];
+            }
+            _ => {}
+        }
+    }
+    rest
 }
 
 /// The parts of the tuple `code` holds, its brackets around it all; `None`
@@ -370,8 +478,10 @@ fn in_condition(code: &[char], at: usize) -> bool {
 
 /// The names the `let` at `at` binds from a name spyc didn't write: a plain
 /// name, or a tuple's names, each matched to its own part of the tuples the
-/// value builds, or all of them when it builds none. A condition's `let`
-/// ends where its block opens.
+/// value builds, or all of them when it builds none; another pattern's
+/// (`TabInfo { label, .. }`, `Some(title)`) all of them, else those named
+/// for one ([`NAMED_PARAMS`]). A condition's `let` ends where its block
+/// opens.
 fn let_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
     let rest = &code[at + 4..];
     let Some(eq) = rest.iter().position(|&c| c == '=' || c == ';') else {
@@ -380,15 +490,8 @@ fn let_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
     if rest[eq] != '=' {
         return Vec::new();
     }
-    let pattern: String = rest[..eq].iter().collect();
-    let pattern: Vec<char> = pattern
-        .trim_start_matches("mut ")
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .collect();
+    let pattern: String = pattern_of(&rest[..eq]).iter().collect();
+    let pattern: Vec<char> = pattern.trim().trim_start_matches("mut ").trim().chars().collect();
     let init = &rest[eq + 1..];
     let init = &init[..expression_end(init, in_condition(code, at))];
     if !pattern.is_empty() && pattern.iter().all(|&c| ident(c)) {
@@ -399,7 +502,15 @@ fn let_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
         };
     }
     let Some(parts) = tuple_parts(&pattern) else {
-        return Vec::new();
+        let bound = bound_names(&pattern);
+        return if reads_a_name(init, names) {
+            bound
+        } else {
+            bound
+                .into_iter()
+                .filter(|name| NAMED_PARAMS.contains(&name.as_str()))
+                .collect()
+        };
     };
     let values = match tuple_parts(init) {
         Some(whole) if whole.len() == parts.len() => vec![whole],
@@ -488,7 +599,7 @@ fn for_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
 
 /// The names in `code` (a function, up to a call) that hold a name spyc
 /// didn't write: its parameters named for one, and each name a `let` or a
-/// `for` loop binds from one, in order.
+/// `for` loop binds from one or one is appended to, in order.
 fn tainted(code: &[char]) -> Vec<String> {
     let mut names = Vec::new();
     if let Some(open) = code.iter().position(|&c| c == '(')
@@ -505,22 +616,71 @@ fn tainted(code: &[char]) -> Vec<String> {
             }
         }
     }
-    let mut binds: Vec<(usize, bool)> = find_all(code, "let ")
+    let mut binds: Vec<(usize, Bind)> = find_all(code, "let ")
         .into_iter()
-        .map(|at| (at, true))
-        .chain(find_all(code, "for ").into_iter().map(|at| (at, false)))
+        .map(|at| (at, Bind::Let))
+        .chain(find_all(code, "for ").into_iter().map(|at| (at, Bind::For)))
         .filter(|&(at, _)| at == 0 || !ident(code[at - 1]))
+        .chain(APPENDS.iter().flat_map(|append| {
+            find_all(code, append)
+                .into_iter()
+                .map(|at| (at, Bind::Append))
+        }))
         .collect();
-    binds.sort_unstable();
-    for (at, is_let) in binds {
-        let bound = if is_let {
-            let_binds(code, at, &names)
-        } else {
-            for_binds(code, at, &names)
+    binds.sort_unstable_by_key(|&(at, _)| at);
+    for (at, bind) in binds {
+        let bound = match bind {
+            Bind::Let => let_binds(code, at, &names),
+            Bind::For => for_binds(code, at, &names),
+            Bind::Append => append_binds(code, at, &names),
         };
         names.extend(bound);
     }
     names
+}
+
+/// How a name comes to hold another: bound by a `let` or a `for` loop, or
+/// appended to ([`APPENDS`]).
+#[derive(Clone, Copy)]
+enum Bind {
+    Let,
+    For,
+    Append,
+}
+
+/// What appends text to the name before it: `shown.push_str(&label)`,
+/// `shown += &label`.
+const APPENDS: &[&str] = &[".push_str(", ".push(", "+="];
+
+/// The name the append at `at` ([`APPENDS`]) gives a name spyc didn't
+/// write: its receiver, when what it appends reads one.
+fn append_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
+    let end = code[..at]
+        .iter()
+        .rposition(|c| !c.is_whitespace())
+        .map_or(0, |last| last + 1);
+    let start = code[..end]
+        .iter()
+        .rposition(|&c| !ident(c))
+        .map_or(0, |before| before + 1);
+    if start == end || (start > 0 && code[start - 1] == '.') {
+        return Vec::new();
+    }
+    let appended = if code[at] == '+' {
+        let rest = &code[at + 2..];
+        &rest[..expression_end(rest, false)]
+    } else {
+        let open = at + code[at..].iter().position(|&c| c == '(').unwrap_or(0);
+        match closing(code, open) {
+            Some(close) => &code[open..=close],
+            None => return Vec::new(),
+        }
+    };
+    if reads_a_name(appended, names) {
+        vec![code[start..end].iter().collect()]
+    } else {
+        Vec::new()
+    }
 }
 
 /// The tainted names `args` uses outside a cleaner's call: a bare word, or
@@ -880,5 +1040,105 @@ fn no_tab_label_is_cleaned_where_it_is_set() {
         offenders.is_empty(),
         "a tab's label is cleaned where it is set, not where it is shown (#1868):\n{}",
         offenders.join("\n")
+    );
+}
+
+/// The function holding each `.as_given(` call in `code`.
+fn as_given_callers(code: &[char]) -> Vec<String> {
+    find_all(code, ".as_given(")
+        .into_iter()
+        .map(|at| {
+            let start = function_start(code, at);
+            if code[start..].starts_with(&['f', 'n', ' ']) {
+                code[start + 3..].iter().take_while(|&&c| ident(c)).collect()
+            } else {
+                String::new()
+            }
+        })
+        .collect()
+}
+
+/// Each `(file, function)` among `calls` that calls `as_given` more often
+/// than [`AS_GIVEN`] lists it, and each entry listed more often than it is
+/// called.
+fn unlisted_as_given(calls: &[(String, String)]) -> (Vec<String>, Vec<String>) {
+    let count = |path: &str, name: &str| {
+        calls
+            .iter()
+            .filter(|(p, n)| p == path && n == name)
+            .count()
+    };
+    let listed = |path: &str, name: &str| {
+        AS_GIVEN
+            .iter()
+            .filter(|(p, n, _)| *p == path && *n == name)
+            .count()
+    };
+    let mut unlisted: Vec<String> = calls
+        .iter()
+        .filter(|(path, name)| count(path, name) > listed(path, name))
+        .map(|(path, name)| {
+            format!(
+                "{path}: {name} calls it {} times, listed {}",
+                count(path, name),
+                listed(path, name)
+            )
+        })
+        .collect();
+    unlisted.sort();
+    unlisted.dedup();
+    let mut stale: Vec<String> = AS_GIVEN
+        .iter()
+        .filter(|(path, name, _)| listed(path, name) > count(path, name))
+        .map(|(path, name, _)| format!("{path}: {name}"))
+        .collect();
+    stale.sort();
+    stale.dedup();
+    (unlisted, stale)
+}
+
+/// Every production call of `TabLabel::as_given` is listed with why it
+/// shows nothing raw (#1868): a label handed out as given and shown is the
+/// one way past the type.
+#[test]
+fn every_as_given_caller_is_listed() {
+    let files = sources_in(&["src"]);
+    let mut calls = Vec::new();
+    for file in &files {
+        for name in as_given_callers(&file.code) {
+            calls.push((file.path.clone(), name));
+        }
+    }
+    assert!(
+        files.len() > 300 && calls.len() >= 10,
+        "premise: the scan found {} files and {} calls",
+        files.len(),
+        calls.len()
+    );
+    let (unlisted, stale) = unlisted_as_given(&calls);
+    assert!(
+        stale.is_empty(),
+        "AS_GIVEN lists calls that are gone: {stale:?}"
+    );
+    assert!(
+        unlisted.is_empty(),
+        "a tab's label is taken as given where AS_GIVEN doesn't say why (#1868):\n{}",
+        unlisted.join("\n")
+    );
+    let planted: Vec<char> = crate::guard_support::code_only(
+        "fn focus_label(&self) -> String { self.info().label.as_given().to_owned() }",
+    )
+    .chars()
+    .collect();
+    let mut with_planted = calls.clone();
+    with_planted.extend(
+        as_given_callers(&planted)
+            .into_iter()
+            .map(|name| ("src/app/pane_tabs.rs".to_string(), name)),
+    );
+    assert_eq!(
+        unlisted_as_given(&with_planted).0,
+        ["src/app/pane_tabs.rs: focus_label calls it 1 times, listed 0"],
+        "a new caller fails until it is listed"
     );
 }
