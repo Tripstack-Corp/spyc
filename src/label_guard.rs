@@ -177,6 +177,30 @@ fn every_as_given_caller_is_listed() {
         ["src/app/pane_tabs.rs: focus_label calls it 1 times, listed 0"],
         "a new caller fails until it is listed"
     );
+    for (shape, name, planted) in [
+        (
+            "a path call",
+            "active_tab_label",
+            "fn active_tab_label(&self) -> String { crate::pane::tabs::TabLabel::as_given(&t.active_info().label).to_owned() }",
+        ),
+        (
+            "a function path",
+            "focus_label",
+            "fn focus_label(&self) -> String { Some(&t.active_info().label).map(crate::pane::tabs::TabLabel::as_given).unwrap_or_default().to_owned() }",
+        ),
+        (
+            "a macro",
+            "tab_target",
+            "fn tab_target(&self) -> String { macro_rules! via { ($e:expr, $m:ident) => { $e.$m() }; } via!(info.label, as_given).to_owned() }",
+        ),
+    ] {
+        let planted: Vec<char> = crate::guard_support::code_only(planted).chars().collect();
+        assert_eq!(
+            as_given_callers(&planted),
+            [name],
+            "{shape} takes the label as given"
+        );
+    }
 }
 
 /// A tab's label is data other code compares: it is stored as given and
