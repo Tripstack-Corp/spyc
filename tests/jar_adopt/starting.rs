@@ -562,83 +562,16 @@ fn a_spycs_pause_variables_reach_no_foreground_program() {
 /// says what happened.
 #[test]
 fn a_take_back_held_between_its_tries_while_another_spyc_looks() {
-    use std::io::Write as _;
     let dirs = dirs();
     let mut left = Leftovers(Vec::new());
-    // The jar takes the jar's pause variables from the spyc that starts it.
-    // Its FIFO is made only once the test wants the jar held.
-    let jar_pauses = dirs.root.path().join("jar-pauses");
-    std::fs::create_dir(&jar_pauses).unwrap();
-    let first = Spyc::start_env(
-        &dirs,
-        &[],
-        &[
-            ("SPYC_JAR_PAUSE", "accepting".as_ref()),
-            ("SPYC_JAR_PAUSE_DIR", jar_pauses.as_os_str()),
-        ],
-    );
-    left.0.push(first.pid());
-    first.eventually("the tab's program starts", || {
-        !noted(&dirs.pidfile).is_empty()
-    });
-    let program = noted(&dirs.pidfile)[0];
-    left.0.push(program);
-    let socket = sockets_under(&dirs.runtime.join("spyc").join("jars"))
-        .pop()
-        .expect("the tab's jar");
-    if let Some(jar) = described(&socket, "pid").and_then(|p| p.parse().ok()) {
-        left.0.push(jar);
-    }
-    first.eventually("the jar knows its tab", || {
-        described(&socket, "is").as_deref() == Some("pane")
-    });
-    first.eventually("its start no longer marked", || !marked(&dirs));
-    first.crash();
-    eventually("no spyc its jar's owner", || {
-        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
-    });
-
-    // A spyc is offered the jar and takes it back. The jar takes no
-    // connection from now until the test lets it, so the first try goes
-    // unanswered, and the spyc is held before its next.
-    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
-    let logs = dirs.state.join("spyc");
-    let pauses = pause_dir(&dirs, &["take-back-between-tries"]);
-    let taking = Spyc::start_env(
-        &dirs,
-        &[],
-        &[
-            ("SPYC_DEBUG", "1".as_ref()),
-            ("SPYC_PAUSE", "take-back-between-tries".as_ref()),
-            ("SPYC_PAUSE_DIR", pauses.as_os_str()),
-        ],
-    );
-    left.0.push(taking.pid());
-    taking.eventually("the offer", || taking.shows("no spyc owns"));
-    let accepting = jar_pauses.join("accepting");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&accepting)
-        .fork_status()
-        .unwrap();
-    assert!(made.success(), "mkfifo accepting");
-    taking.answer(&logs, b"r", "jars:takingback", || false);
-    let between = held_at(&taking, &pauses, "take-back-between-tries");
-    // The jar takes connections again, each as it comes.
-    {
-        let mut fifo = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&accepting)
-            .unwrap();
-        std::fs::remove_file(&accepting).unwrap();
-        fifo.write_all(b"!").unwrap();
-    }
-    eventually("the jar answers, no spyc its owner", || {
-        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
-    });
-    assert!(
-        !marked(&dirs),
-        "premise: the jar is unmarked between the tries"
-    );
+    let BetweenTries {
+        taking,
+        socket,
+        program,
+        logs,
+        between,
+        ..
+    } = held_between_tries(&dirs, &mut left, &[]);
 
     // Another spyc looks, the take-back held between its tries.
     let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
@@ -696,6 +629,206 @@ fn a_take_back_held_between_its_tries_while_another_spyc_looks() {
     );
     other.crash();
     taking.crash();
+}
+
+/// The take-back's window before the spyc taking the jar back has saved
+/// (#1793). Its saves list the tab's jar from the first on, so another
+/// spyc's look can offer the jar only before that first save: a first try
+/// that fails within the save's debounce of `r` leaves the window open then.
+/// The spyc is held at that save (its `autosave` pause point) and between
+/// its tries, and another spyc, offered the jar, takes it back. Then the held
+/// spyc goes on. Exactly one spyc owns the jar, its program was never started
+/// again, and the held spyc's screen says the other has it.
+#[test]
+fn another_spyc_takes_a_jar_whose_take_back_is_held_before_its_first_save() {
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let BetweenTries {
+        taking,
+        socket,
+        program,
+        logs,
+        held,
+        between,
+    } = held_between_tries(&dirs, &mut left, &["autosave"]);
+    let a = taking.pid().to_string();
+    assert!(
+        !saved_pids(&dirs.state).contains(&Some(i64::from(taking.pid()))),
+        "premise: the spyc taking the jar back has saved no session: {:?}",
+        saved_pids(&dirs.state)
+    );
+
+    // Another spyc looks, the take-back held between its tries and before
+    // its first save.
+    let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
+    left.0.push(other.pid());
+    let b = other.pid().to_string();
+    let held_by = format!("spyc {a}");
+    other.eventually("the other spyc's look", || {
+        other.shows("no spyc owns") || other.shows(&held_by) || debug_says(&dirs, NONE_FOUND)
+    });
+    let offered = other.shows("no spyc owns");
+    eprintln!("the window before the first save: the jar offered to the other spyc: {offered}");
+    assert!(
+        offered,
+        "premise: the other spyc is offered the jar\nthe other spyc's screen: {}",
+        squeezed(&String::from_utf8_lossy(&other.seen.lock().unwrap()))
+    );
+    let owner = || described(&socket, "owner_pid");
+    other.answer(&logs, b"r", "jars:takingback", || {
+        owner().as_deref() == Some(b.as_str())
+    });
+    other.eventually("the other spyc's take-back", || {
+        owner().as_deref() == Some(b.as_str()) || says(&other, &a)
+    });
+    let took = owner();
+    // The held spyc goes on: its next try, then its first save.
+    drop(between);
+    drop(held);
+    taking.eventually("the held take-back's end", || {
+        owner().as_deref() == Some(a.as_str()) || says(&taking, &b)
+    });
+    let owner = owner();
+    eprintln!(
+        "the window before the first save's run: the jar offered to the other spyc: {offered}; \
+         its owner_pid {took:?} after the other's take-back, {owner:?} at the end (the held \
+         spyc {a}, the other {b})"
+    );
+    let screens = format!(
+        "the held spyc's screen: {}\nthe other spyc's screen: {}",
+        squeezed(&String::from_utf8_lossy(&taking.seen.lock().unwrap())),
+        squeezed(&String::from_utf8_lossy(&other.seen.lock().unwrap())),
+    );
+    assert!(
+        owner.as_deref() == Some(a.as_str()) || owner.as_deref() == Some(b.as_str()),
+        "neither spyc owns the jar (owner_pid {owner:?})\n{screens}"
+    );
+    assert!(alive(program), "the program was ended\n{screens}");
+    assert_eq!(
+        noted(&dirs.pidfile),
+        [program],
+        "the program was started again\n{screens}"
+    );
+    let told = if owner.as_deref() == Some(b.as_str()) {
+        says(&taking, &b)
+    } else {
+        says(&other, &a)
+    };
+    assert!(
+        told,
+        "the spyc that doesn't own the jar (owner_pid {owner:?}) never said so\n{screens}"
+    );
+    other.crash();
+    taking.crash();
+}
+
+/// A take-back held between its tries (#1793): a tab's jar a crashed spyc
+/// left, and a spyc offered it taking it back, its first try unanswered (the
+/// jar held from taking any connection, its `accepting` pause point) and the
+/// spyc held before its next (`take-back-between-tries`), the jar answering
+/// again with no owner and no mark. The taking spyc is held first at each of
+/// spyc's pause points in `first`, in turn, as it reaches them after `r`.
+struct BetweenTries {
+    taking: Spyc,
+    socket: PathBuf,
+    program: i32,
+    logs: PathBuf,
+    /// The holds at `first`'s points.
+    held: Vec<std::fs::File>,
+    between: std::fs::File,
+}
+
+fn held_between_tries(dirs: &Dirs, left: &mut Leftovers, first: &[&str]) -> BetweenTries {
+    use std::io::Write as _;
+    // The jar takes the jar's pause variables from the spyc that starts it.
+    // Its FIFO is made only once the test wants the jar held.
+    let jar_pauses = dirs.root.path().join("jar-pauses");
+    std::fs::create_dir(&jar_pauses).unwrap();
+    let starter = Spyc::start_env(
+        dirs,
+        &[],
+        &[
+            ("SPYC_JAR_PAUSE", "accepting".as_ref()),
+            ("SPYC_JAR_PAUSE_DIR", jar_pauses.as_os_str()),
+        ],
+    );
+    left.0.push(starter.pid());
+    starter.eventually("the tab's program starts", || {
+        !noted(&dirs.pidfile).is_empty()
+    });
+    let program = noted(&dirs.pidfile)[0];
+    left.0.push(program);
+    let socket = sockets_under(&dirs.runtime.join("spyc").join("jars"))
+        .pop()
+        .expect("the tab's jar");
+    if let Some(jar) = described(&socket, "pid").and_then(|p| p.parse().ok()) {
+        left.0.push(jar);
+    }
+    starter.eventually("the jar knows its tab", || {
+        described(&socket, "is").as_deref() == Some("pane")
+    });
+    starter.eventually("its start no longer marked", || !marked(dirs));
+    starter.crash();
+    eventually("no spyc its jar's owner", || {
+        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+    });
+
+    // A spyc is offered the jar and takes it back. The jar takes no
+    // connection from now until the test lets it, so the first try goes
+    // unanswered, and the spyc is held before its next.
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    let logs = dirs.state.join("spyc");
+    let mut points = first.to_vec();
+    points.push("take-back-between-tries");
+    let pauses = pause_dir(dirs, &points);
+    let asked = points.join(",");
+    let taking = Spyc::start_env(
+        dirs,
+        &[],
+        &[
+            ("SPYC_DEBUG", "1".as_ref()),
+            ("SPYC_PAUSE", asked.as_ref()),
+            ("SPYC_PAUSE_DIR", pauses.as_os_str()),
+        ],
+    );
+    left.0.push(taking.pid());
+    taking.eventually("the offer", || taking.shows("no spyc owns"));
+    let accepting = jar_pauses.join("accepting");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&accepting)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo accepting");
+    taking.answer(&logs, b"r", "jars:takingback", || false);
+    let held = first
+        .iter()
+        .map(|name| held_at(&taking, &pauses, name))
+        .collect();
+    let between = held_at(&taking, &pauses, "take-back-between-tries");
+    // The jar takes connections again, each as it comes.
+    {
+        let mut fifo = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&accepting)
+            .unwrap();
+        std::fs::remove_file(&accepting).unwrap();
+        fifo.write_all(b"!").unwrap();
+    }
+    eventually("the jar answers, no spyc its owner", || {
+        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+    });
+    assert!(
+        !marked(dirs),
+        "premise: the jar is unmarked between the tries"
+    );
+    BetweenTries {
+        taking,
+        socket,
+        program,
+        logs,
+        held,
+        between,
+    }
 }
 
 /// Whether `spyc`'s screen says another spyc, by `pid`, has its tab's jar

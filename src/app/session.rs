@@ -618,6 +618,9 @@ impl App {
             }
             AutosaveAction::Wait => {}
             AutosaveAction::Fire => {
+                // A test holds the save here, a jar being taken back not yet
+                // listed (#1793).
+                crate::pause::at("autosave");
                 self.autosave_session();
                 self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
                 self.runtime.autosave_due = None;
