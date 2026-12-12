@@ -2402,6 +2402,31 @@ The tests that pin these are `initialize_asked_for_2024_11_05_answers_it_with_th
 `a_large_request_mid_call_waits_on_the_server_and_every_request_is_answered` and those in
 `src/mcp/deadline.rs`.
 
+## What a pane's program keeps from the spyc that started it
+
+A pane's program, and whatever it starts, keeps the environment it started
+with through every upgrade, handover and project move, so a later spyc serves
+programs an earlier spyc started (#1449). spyc puts three names in that
+environment, and each keeps its name and its meaning for as long as a program
+a 3.0.0 spyc started may run:
+
+- **`SSH_AUTH_SOCK`** (`src/pane/launch.rs`): the tab's own link,
+  `<runtime>/spyc/ssh-agents/<pane id>` (`pane::ssh_agent`). A later spyc
+  keeps each tab's link at that path and points it at the agent of the
+  terminal it has now; a link that moved would leave a running program's
+  `git push` with no agent.
+- **`SPYC_PANE_ID`** (`src/app/pane_tabs.rs`): the tab's id, which a
+  restore, a handover, an upgrade and a project's move keep. A later spyc
+  binds a connection whose `initialize` names it to that tab, and counts a
+  status report naming it as that tab's.
+- **`SPYC_MCP_SOCK`** (`src/app/pane_tabs.rs`): the MCP socket of the spyc
+  that started the tab, `mcp-<pid>.sock` in spyc's state directory. It goes
+  with that spyc; a proxy holding it then follows the tab's jar (SPYC-TRAP
+  `mcp-follows-jar`), as "What a running proxy relies on from a later spyc"
+  says.
+
+The jar sets a fourth, `SPYC_JAR_SOCKET`; `docs/JAR_PROTOCOL.md` holds it.
+
 ## The agents' MCP entry names no instance
 
 <!-- SPYC-TRAP: mcp-entry-names-no-socket -->
