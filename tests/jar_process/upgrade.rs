@@ -957,3 +957,51 @@ fn input_typed_as_the_jar_parks_reaches_the_program_and_the_upgrade_goes_ahead()
     );
     read_until(&mut owner, true, |s| s.contains("typed-as-it-parks"));
 }
+
+/// How long a test holds the holder mid-blob, unless the upgrade is answered
+/// first: past the 2 s a new image once waited for the blob's next byte
+/// (#1921). It bounds the hold; the answer decides.
+const HOLDER_HELD: Duration = Duration::from_secs(10);
+
+/// #1921: a holder held mid-blob, past the new image's wait for its next
+/// byte, still hands the program over once it goes on: its end of the pipe
+/// stays open, so the blob is still coming. The upgrade is answered
+/// `upgraded`, and the program outlives its owner.
+#[test]
+fn a_holder_held_mid_blob_still_hands_the_program_over() {
+    let pause = Pause::new(&["holder-blob"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    let program = jar.program.expect("the program's pid");
+    let next = next_binary(jar.dir.path());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asking = std::thread::spawn(move || {
+        let mut seen = Seen::default();
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        let _ = tx.send(answer);
+        owner
+    });
+    let held = pause.reached("holder-blob");
+    let since = Instant::now();
+    let mut answer = None;
+    while answer.is_none() && since.elapsed() < HOLDER_HELD {
+        if let Ok(heard) = rx.recv_timeout(Duration::from_millis(100)) {
+            answer = Some(heard);
+        }
+    }
+    drop(held);
+    let answer = answer.unwrap_or_else(|| received(&rx, "the upgrade's answer"));
+    let owner = asking.join().expect("the asking thread");
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "a holder held mid-blob lost the upgrade: {answer:?}"
+    );
+    drop(owner);
+    eventually("the jar's owner to have gone", || {
+        described(&jar, "owner") != "connected"
+    });
+    assert!(
+        running(program),
+        "the program ended with its owner after a holder was held mid-blob"
+    );
+}
