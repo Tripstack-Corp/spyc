@@ -355,16 +355,10 @@ pub(super) fn cmd_make(app: &mut App, args: &str) -> Vec<Effect> {
     Vec::new()
 }
 
-/// A target's row label: its own, the default goal's marked, and nothing a
-/// terminal would read as a control sequence.
+/// A target's row label: its comment, the Makefile's own text, cleaned and
+/// cut (`clean::shown_name`), the default goal's marked.
 fn row_label(target: &MakeTarget) -> String {
-    let label: String = target
-        .label
-        .as_deref()
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
+    let label = spyc_jar::clean::shown_name(target.label.as_deref().unwrap_or_default());
     match (label.is_empty(), target.default) {
         (_, false) => label,
         (true, true) => "(default)".to_string(),

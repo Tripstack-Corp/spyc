@@ -128,11 +128,6 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "`title` is the name spyc gives the menu",
     ),
     (
-        "src/app/mouse/mod.rs",
-        "{key}  {label}",
-        "`label` is a menu row's or a chord's, spyc's own words",
-    ),
-    (
         "src/app/render/overlays.rs",
         "hint.title",
         "a which-key popup's title, the prefix spyc armed",

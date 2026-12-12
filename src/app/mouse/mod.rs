@@ -907,7 +907,8 @@ impl super::App {
     /// Name `key`, the key a fired row stands for, unless the user has learned
     /// it (`menu_hints`): as the flash when the action said nothing, else in
     /// front of what the action said, so its own message, an error especially,
-    /// still shows.
+    /// still shows. `label` is cleaned where it is shown: a make row's is the
+    /// Makefile's comment.
     fn name_the_key(
         &mut self,
         key: Option<String>,
@@ -925,7 +926,9 @@ impl super::App {
             Some(said) if Some(&said.text) != before.as_ref() => {
                 said.text = format!("{key} · {}", said.text);
             }
-            _ => self.state.flash_info(format!("{key}  {label}")),
+            _ => self
+                .state
+                .flash_info(format!("{key}  {}", spyc_jar::clean::shown_name(label))),
         }
     }
 
