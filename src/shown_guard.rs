@@ -130,6 +130,11 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "`cmd` is the name of the `:` command typed",
     ),
     (
+        "src/app/lua.rs",
+        "lua: {message}",
+        "`message` is the error spyc's MCP handler answers a Lua call with; the `cmd` it answers is an `McpCommand`, not a command line",
+    ),
+    (
         "src/app/menus.rs",
         "{title} · ? all keys",
         "a tab's menu is titled by `TabLabel::shown()` (`tab_target`); an entry's by its file's name as it is, older than #1868 and filed as #1976",
@@ -479,9 +484,9 @@ fn in_condition(code: &[char], at: usize) -> bool {
 /// The names the `let` at `at` binds from a name spyc didn't write: a plain
 /// name, or a tuple's names, each matched to its own part of the tuples the
 /// value builds, or all of them when it builds none; another pattern's
-/// (`TabInfo { label, .. }`, `Some(title)`) all of them, else those named
-/// for one ([`NAMED_PARAMS`]). A condition's `let` ends where its block
-/// opens.
+/// (`Some(title)`, `TabInfo { label, .. }`) all of them, else a struct
+/// pattern's fields named for one ([`NAMED_PARAMS`]). A condition's `let`
+/// ends where its block opens.
 fn let_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
     let rest = &code[at + 4..];
     let Some(eq) = rest.iter().position(|&c| c == '=' || c == ';') else {
@@ -505,11 +510,13 @@ fn let_binds(code: &[char], at: usize, names: &[String]) -> Vec<String> {
         let bound = bound_names(&pattern);
         return if reads_a_name(init, names) {
             bound
-        } else {
+        } else if pattern.contains(&'{') {
             bound
                 .into_iter()
                 .filter(|name| NAMED_PARAMS.contains(&name.as_str()))
                 .collect()
+        } else {
+            Vec::new()
         };
     };
     let values = match tuple_parts(init) {
