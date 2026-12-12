@@ -368,6 +368,21 @@ pub fn jar_starting_on_go(waiting: &Path, go: &Path, root: &Path, jar: &Path) ->
     )
 }
 
+/// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); each
+/// start adds its pid to `began` and waits for `go-N` beside it, N its
+/// start's number from 1. `run` there runs `jar`; `orphan` starts
+/// `program` in the background and holds the start, never answering. A
+/// start gives up once `began`'s directory or the test process has gone.
+pub fn jar_numbering_its_starts(began: &Path, program: &str, jar: &Path) -> String {
+    format!(
+        "#!/bin/sh\ncase \" $* \" in *\" --wire \"*) ;; *) exec '{jar}' \"$@\";; esac\n{CAP_JOB}\necho $$ >> '{began}' || exit 1\nn=$(wc -l < '{began}' | tr -d ' ')\nwhile [ ! -e '{dir}/go-'$n ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\ncase $(cat '{dir}/go-'$n) in orphan) {program} & exec tail -f /dev/null;; esac\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
+        jar = jar.display(),
+        began = began.display(),
+        dir = began.parent().expect("a directory").display(),
+        test = std::process::id(),
+    )
+}
+
 /// A `spyc-jar` that runs `jar`. A start (`--wire`) made while `told`
 /// exists removes it and waits until the spyc that started it has saved its
 /// session (a session file in `sessions` names a pid, or its debug log in
@@ -532,6 +547,11 @@ fn jars(dir: &Path) -> Vec<Program> {
         p(
             "jar_starting_on_go",
             jar_starting_on_go(&file, &go, dir, jar),
+            Dir,
+        ),
+        p(
+            "jar_numbering_its_starts",
+            jar_numbering_its_starts(&file, "true", jar),
             Dir,
         ),
         p(
