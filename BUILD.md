@@ -152,10 +152,15 @@ in bytes. `make size-check` builds this machine's release binaries as the
 release does and holds each to its budget: on a Mac the arm64 pair, on
 Linux the musl pair. `release.yml` checks all six before it publishes, and CI
 checks Linux x86_64 on `main` after each merge. The same check fails a
-binary that carries `SPYC_JAR_TEST_LIFELINE`, the variable a debug build's
-tests tie their jars with, or `SPYC_PAUSE_DIR` or `SPYC_JAR_PAUSE_DIR`, which
-spyc's and the jar's pause points read: a release build must hold no trace
-of a test's variable or a pause point.
+binary that carries a debug knob: `SPYC_JAR_TEST_LIFELINE`, the variable a
+debug build's tests tie their jars with, or any variable spyc's and the jar's
+pause points and fault points read (`SPYC_PAUSE`, `SPYC_JAR_PAUSE`,
+`SPYC_PANIC_AT` and the rest, listed in the script). A release build must
+hold no trace of a test's variable, a pause point or a fault point.
+`make check-ci` can't build a release binary, so it runs the check's own
+tests, one of which reads the source: each `SPYC_` name in code under
+`#[cfg(debug_assertions)]` must be on the script's list, and no name on the
+list may be in code a release build compiles.
 
 A budget is a ratchet, like the file-size guards. When a binary outgrows its
 budget, raise that one in a commit of its own that says what grew and why: a

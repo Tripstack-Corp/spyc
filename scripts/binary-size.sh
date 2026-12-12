@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Hold each shipped binary to its size budget (#933), and to carrying no test's
-# variable: SPYC_JAR_TEST_LIFELINE, and the directories of spyc's and the jar's
-# pause points (SPYC_PAUSE_DIR, SPYC_JAR_PAUSE_DIR, #1793), are read and set by
-# debug builds only. A pause point compiled into a release build reads one.
+# Hold each shipped binary to its size budget (#933), and to carrying no debug
+# knob: SPYC_JAR_TEST_LIFELINE, and each variable spyc's and the jar's pause
+# points and fault points read (#1793), are read and set by debug builds only.
+# A pause or fault point compiled into a release build carries its knob's name.
+# scripts/test_binary_size.py holds this list to every name in debug-only code.
 #
 #   scripts/binary-size.sh NAME=PATH...
 #
@@ -18,7 +19,12 @@ budgets="${SPYC_SIZE_BUDGETS:-$(dirname "$0")/binary-size-budgets}"
 [ "$#" -gt 0 ] || { echo "usage: $0 NAME=PATH..."; exit 2; }
 
 # Each name only a debug build holds.
-debug_only="SPYC_JAR_TEST_LIFELINE SPYC_PAUSE_DIR SPYC_JAR_PAUSE_DIR"
+debug_only="SPYC_JAR_TEST_LIFELINE
+SPYC_PAUSE SPYC_PAUSE_DIR SPYC_PAUSE_AT SPYC_PANIC_AT SPYC_HANDOVER_FAULT
+SPYC_JAR_PAUSE SPYC_JAR_PAUSE_DIR SPYC_JAR_PANIC_AT SPYC_JAR_PANIC
+SPYC_JAR_TIMEOUT_FAULT SPYC_JAR_RESUME_FAULT SPYC_JAR_THREAD_FAULT SPYC_JAR_HOLDER_FAULT
+SPYC_JAR_STRETCH SPYC_JAR_END_GAP SPYC_JAR_HOLD_WRITERS SPYC_JAR_SOCKET_CHECK_MS
+SPYC_JAR_SOCKET_FIRST_CHECK_MS SPYC_JAR_START_NOTICE_MS SPYC_ATTACH_HOLD_INPUT"
 
 mib() { awk -v b="$1" 'BEGIN { printf "%.2f MiB", b / 1048576 }'; }
 
@@ -63,6 +69,6 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '### Release binary sizes\n\n%s\n' "$table" >> "$GITHUB_STEP_SUMMARY"
 fi
 if [ "$failed" != 0 ]; then
-    echo "over a budget, unchecked, or carrying a test's variable: see BUILD.md, \"Release binary size\""
+    echo "over a budget, unchecked, or carrying a debug knob: see BUILD.md, \"Release binary size\""
     exit 1
 fi

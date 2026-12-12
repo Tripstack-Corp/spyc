@@ -74,6 +74,7 @@ impl Point {
 }
 
 /// The variable that names the point.
+#[cfg(debug_assertions)]
 pub const VAR: &str = "SPYC_PANIC_AT";
 
 /// `point` is reached: in a debug build, panic here the time
@@ -115,6 +116,7 @@ fn asked_at(value: &str) -> (String, u32) {
 pub const fn reached(_: Point) {}
 
 /// The variable that names a point to wait at, and the FIFO that lets it go.
+#[cfg(debug_assertions)]
 pub const PAUSE_VAR: &str = "SPYC_PAUSE_AT";
 
 /// `point` is reached: in a debug build, wait here the first time when
