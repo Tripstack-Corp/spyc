@@ -949,7 +949,7 @@ mod tests {
     /// tab with no command or a shell's name alone, and every agent, a
     /// wrapper's too.
     #[test]
-    fn a_copy_holds_back_a_program_but_never_a_shell_or_an_agent() {
+    fn a_copy_holds_back_a_program_a_wrapper_and_a_resume_but_never_a_shell_or_a_fresh_agent() {
         let plain = |command: &str| SavedTab {
             agent_kind: crate::state::sessions::AgentKind::Other,
             agent_session_id: None,
@@ -970,11 +970,28 @@ mod tests {
             assert!(!waits_in_a_copy(&plain(shell)), "{shell:?} held back");
         }
         assert!(!waits_in_a_copy(&tab("codex", None)), "an agent held back");
+        assert!(
+            !waits_in_a_copy(&tab("claude --model opus", None)),
+            "an agent held back"
+        );
         let wrapper = SavedTab {
             agent_hint: Some(crate::state::sessions::AgentKind::Claude),
             ..plain("run-claude --fast")
         };
-        assert!(!waits_in_a_copy(&wrapper), "a wrapped agent held back");
+        assert!(waits_in_a_copy(&wrapper), "a wrapped agent started");
+        let resuming = [
+            "claude --continue",
+            "claude -c",
+            "claude -r",
+            "claude --resume 0190f000-1848-7000-8000-00000000c0de",
+            "codex resume --last",
+        ];
+        for command in resuming {
+            assert!(
+                waits_in_a_copy(&tab(command, None)),
+                "{command:?}, resuming a conversation, started"
+            );
+        }
     }
 
     /// #1848: a copy's unstarted tab says it is a copy, where the original
