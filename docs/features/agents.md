@@ -72,6 +72,9 @@ works, and one or two zero-width joiners between letters stay as they are,
 so an emoji sequence or a Persian word comes back as it is on disk. A
 file's own text, from `get_file_content` or the lines of a `git_diff`
 patch, comes as it is; the file names in the patch's headers are escaped.
+A content search hit's `text` is a preview of the line, not the line: at
+most 400 characters (`cut` says when it was cut), tabs widened and control
+characters drawn as `·`. `get_file_content` gives the line as it is.
 
 **Read tools:**
 - **`get_spyc_context`** -- returns cwd, cursor file, picks, inventory,
@@ -163,7 +166,7 @@ a pane is never stranded.
   Returns repo-relative paths, fzf-style ranked.
 - **`search_content(pattern, [limit])`** -- regex content search,
   with the same matcher as `:grep`. Returns
-  `{path, line, col, text}` objects.
+  `{path, line, col, text, cut}` objects, `text` a preview of the line.
 - **`search_picks(pattern, [limit])`** -- *spyc-shaped*: content
   search restricted to the user's currently-picked files. Picks
   are TUI multi-select state Claude can't see otherwise, so this

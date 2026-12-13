@@ -567,7 +567,11 @@ fn a_search_hit_says_when_its_line_was_cut() {
     std::fs::create_dir_all(root.join(".git")).unwrap();
     let long = format!("needle {}", "x".repeat(600));
     let full = format!("needle {}", "y".repeat(393));
-    std::fs::write(root.join("a.txt"), format!("{long}\n{full}\nneedle short\n")).unwrap();
+    std::fs::write(
+        root.join("a.txt"),
+        format!("{long}\n{full}\nneedle short\n"),
+    )
+    .unwrap();
     let ctx_path = context::context_path(root);
     context::write_context_file(
         &ctx_path,
@@ -599,8 +603,8 @@ fn a_search_hit_says_when_its_line_was_cut() {
     )
     .unwrap();
     let resp = parse_response(&output);
-    let hits: Value = serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap())
-        .unwrap();
+    let hits: Value =
+        serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     let hit = |line: u64| {
         hits.as_array()
             .and_then(|all| all.iter().find(|h| h["line"] == line))
@@ -612,7 +616,12 @@ fn a_search_hit_says_when_its_line_was_cut() {
     assert_eq!(cut["cut"], true, "a line of 607 is cut: {cut}");
     assert_eq!(text.chars().count(), 401, "400 and the ellipsis: {text}");
     assert!(text.ends_with('…'), "{text}");
-    assert_eq!(hit(2)["cut"], false, "a line of exactly 400 isn't: {}", hit(2));
+    assert_eq!(
+        hit(2)["cut"],
+        false,
+        "a line of exactly 400 isn't: {}",
+        hit(2)
+    );
     assert_eq!(hit(2)["text"], full.as_str());
     assert_eq!(hit(3)["cut"], false, "{}", hit(3));
 }
@@ -646,7 +655,10 @@ fn a_search_hits_line_is_described_as_a_preview() {
             "never hand it back",
             "`get_file_content` returns the bytes",
         ] {
-            assert!(text.contains(want), "{name}'s description lacks {want:?}: {text}");
+            assert!(
+                text.contains(want),
+                "{name}'s description lacks {want:?}: {text}"
+            );
         }
     }
 }

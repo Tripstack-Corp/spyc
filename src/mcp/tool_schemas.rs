@@ -27,6 +27,14 @@ macro_rules! patch_bytes {
     };
 }
 
+/// What a content search tool's description says of a hit's `text`: a
+/// preview of the line, never its bytes (#1977).
+macro_rules! line_preview {
+    () => {
+        " Each hit's `text` is a preview of the line, not the file's content: at most 400 characters, then `…` with `cut` true; tabs widened to spaces; control characters drawn as a dot (`·`). Read it, but never hand it back as the line: `get_file_content` returns the bytes."
+    };
+}
+
 /// The `tools/list` result.
 pub fn tools() -> Value {
     json!({
@@ -274,7 +282,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_content",
-                "description": concat!("Project-wide content search using ripgrep's matcher (gitignore-aware, smart-case, binary files skipped). Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd). Returns a JSON array of {path, line, col, text} match objects. Pass `root` to search a different worktree you're working in.", others_text!()),
+                "description": concat!("Project-wide content search using ripgrep's matcher (gitignore-aware, smart-case, binary files skipped). Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd). Returns a JSON array of {path, line, col, text, cut} match objects. Pass `root` to search a different worktree you're working in.", line_preview!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -297,7 +305,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_picks",
-                "description": concat!("Search content within ONLY the user's currently-picked files (multi-select state). Picks are spyc UI state Claude can't see directly, so this is the only way to grep the user's intended subset. Returns a JSON array of {path, line, col, text} match objects.", others_text!()),
+                "description": concat!("Search content within ONLY the user's currently-picked files (multi-select state). Picks are spyc UI state Claude can't see directly, so this is the only way to grep the user's intended subset. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -316,7 +324,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_inventory",
-                "description": concat!("Search content within the user's persistent inventory cache (yanked-into-cache files that survive across sessions). Like search_picks but spans sessions, so it's the way to grep accumulated 'interesting files'. Returns a JSON array of {path, line, col, text} match objects.", others_text!()),
+                "description": concat!("Search content within the user's persistent inventory cache (yanked-into-cache files that survive across sessions). Like search_picks but spans sessions, so it's the way to grep accumulated 'interesting files'. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {

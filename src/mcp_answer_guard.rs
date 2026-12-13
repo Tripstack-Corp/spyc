@@ -16,8 +16,12 @@
 //!   carries, and the count in each is the one listed. A place is a
 //!   function, and in `handle_tools_call` the tool whose arm holds it, so an
 //!   answer moved from one tool's arm to another's fails here;
-//! - none of the writers is taken as a value (`let send = send_result;`),
-//!   which would let a call go by another name.
+//! - a call is a writer's name as a word and then `(`, with any space or
+//!   comment between (`send_result (`, `send_result /* … */ (`), so a
+//!   brace macro's `pass! { send_result (…) }` counts;
+//! - none of the writers is taken as a value (`let send = send_result;`)
+//!   or renamed by a `use … as` (`use framing::send_result as reply;`),
+//!   either of which would let a call go by another name.
 //!
 //! A new answer, or a new way out, fails here until it is listed: one that
 //! carries text spyc didn't write goes through `send_tool_result` instead.
@@ -389,17 +393,36 @@ fn place(file: &Source, at: usize) -> String {
     }
 }
 
+/// The first char after `at` in `code` that isn't whitespace; a blanked
+/// comment is whitespace.
+fn next_char(code: &[char], at: usize) -> Option<char> {
+    code.get(at..)?.iter().copied().find(|c| !c.is_whitespace())
+}
+
+/// Whether the word at `at` is a function's name where it is defined:
+/// `fn`, as a word, before it.
+fn defined_at(code: &[char], at: usize) -> bool {
+    let Some(end) = code[..at].iter().rposition(|c| !c.is_whitespace()) else {
+        return false;
+    };
+    end >= 1 && code[end - 1] == 'f' && code[end] == 'n' && (end < 2 || !ident(code[end - 2]))
+}
+
 /// Each place `needle` is written in `file`, but a definition: a call
-/// (ending in `(`) in the code, a word anywhere outside a comment.
+/// (a needle ending in `(`: the name as a word in the code, then `(` after
+/// any space or comment), or a word anywhere outside a comment.
 fn writes(file: &Source, needle: &str) -> Vec<String> {
-    let call = needle.ends_with('(');
+    let (word, call) = needle
+        .strip_suffix('(')
+        .map_or((needle, false), |name| (name, true));
     let haystack = if call { &file.code } else { &file.text };
-    let len = needle.chars().count();
-    find_all(haystack, needle)
+    let len = word.chars().count();
+    find_all(haystack, word)
         .into_iter()
         .filter(|&at| at == 0 || !ident(haystack[at - 1]))
-        .filter(|&at| call || haystack.get(at + len).is_none_or(|&c| !ident(c)))
-        .filter(|&at| !file.code[..at].ends_with(&['f', 'n', ' ']))
+        .filter(|&at| haystack.get(at + len).is_none_or(|&c| !ident(c)))
+        .filter(|&at| !call || next_char(&file.code, at + len) == Some('('))
+        .filter(|&at| !defined_at(&file.code, at))
         .map(|at| place(file, at))
         .collect()
 }
@@ -412,20 +435,34 @@ fn in_use(code: &[char], at: usize) -> bool {
         .is_some_and(|i| !code[i..at].contains(&';'))
 }
 
-/// Each place a writer is named but not called or defined: a function value.
+/// Whether the word that ends at `end` is followed by `as`, a rename.
+fn renamed(code: &[char], end: usize) -> bool {
+    let Some(at) = (end..code.len()).find(|&i| !code[i].is_whitespace()) else {
+        return false;
+    };
+    code[at..].starts_with(&['a', 's']) && code.get(at + 2).is_none_or(|&c| !ident(c))
+}
+
+/// Each place a writer is named but not called or defined: a function
+/// value, or a `use` that gives it another name.
 fn values(file: &Source) -> Vec<String> {
     let mut out = Vec::new();
     for writer in WRITERS {
         let len = writer.chars().count();
         for at in find_all(&file.code, writer) {
-            let after = file.code[at + len..].iter().find(|c| !c.is_whitespace());
             let word = (at == 0 || !ident(file.code[at - 1]))
                 && file.code.get(at + len).is_none_or(|&c| !ident(c));
-            if word
-                && after != Some(&'(')
-                && !file.code[..at].ends_with(&['f', 'n', ' '])
-                && !in_use(&file.code, at)
-            {
+            if !word || defined_at(&file.code, at) {
+                continue;
+            }
+            if in_use(&file.code, at) {
+                if renamed(&file.code, at + len) {
+                    out.push(format!(
+                        "{}: a use renames {writer}, so its calls go by another name",
+                        file.path
+                    ));
+                }
+            } else if next_char(&file.code, at + len) != Some('(') {
                 out.push(format!(
                     "{}: {} takes {writer} as a value",
                     file.path,

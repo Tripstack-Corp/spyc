@@ -341,7 +341,8 @@ pub(super) fn read_inventory_from_context(ctx_path: &Path) -> Vec<PathBuf> {
 }
 
 /// Render a slice of grep matches as a JSON array of objects with
-/// `{path, line, col, text}` shape. Used by all three content-search
+/// `{path, line, col, text, cut}` shape: `text` is the line's preview and
+/// `cut` says it was cut at 400 characters. Used by all three content-search
 /// tools so the response shape is uniform.
 pub(super) fn grep_matches_to_json(hits: &[crate::fs::grep::GrepMatch]) -> Value {
     let arr: Vec<Value> = hits
@@ -352,6 +353,7 @@ pub(super) fn grep_matches_to_json(hits: &[crate::fs::grep::GrepMatch]) -> Value
                 "line": m.line,
                 "col": m.col,
                 "text": m.text,
+                "cut": m.cut,
             })
         })
         .collect();
@@ -842,7 +844,9 @@ mod tests {
             assert!(patch.lines().any(|l| l == line), "no {line:?} in {patch:?}");
         }
         assert!(
-            !patch.chars().any(|c| c != '\n' && (c.is_control() || spyc_jar::clean::unseen(c))),
+            !patch
+                .chars()
+                .any(|c| c != '\n' && (c.is_control() || spyc_jar::clean::unseen(c))),
             "{patch:?}"
         );
     }
