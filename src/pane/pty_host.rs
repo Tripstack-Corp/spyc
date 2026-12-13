@@ -1282,14 +1282,19 @@ mod panic_drop_tests {
     fn a_host_dropped_as_its_thread_panics_tells_its_jar_nothing() {
         let bystander = Bystander::start();
         let (jar, host) = host_in_fake_jar(bystander.0.id());
+        let connection = host.jar_signals().expect("premise: the host is jarred");
         let worker = std::thread::spawn(move || {
             crate::terminal::this_thread_runs_the_tui();
             let _host = host;
             panic!("a bug, the host held");
         });
         assert!(worker.join().is_err(), "premise: the worker panicked");
-        // Every frame until the connection closes, which only the host's
-        // going does.
+        assert!(
+            connection.closing(),
+            "a panic that ends spyc dropped the host without ending its jar's connection"
+        );
+        // Every frame until the connection closes, which the host's sever
+        // has begun.
         let frames = jar.rest();
         assert!(
             !frames.iter().any(|m| matches!(m, Msg::Signal { .. })),
@@ -1331,6 +1336,7 @@ mod panic_drop_tests {
     fn a_kill_queued_before_a_crash_goes_with_the_connection() {
         let bystander = Bystander::start();
         let (jar, host) = host_in_fake_jar(bystander.0.id());
+        let connection = host.jar_signals().expect("premise: the host is jarred");
         let held = jar.hold();
         // More than the connection holds, so what is queued after waits in the
         // outbox until the jar reads.
@@ -1346,9 +1352,14 @@ mod panic_drop_tests {
             panic!("a bug, a Kill queued");
         });
         assert!(worker.join().is_err(), "premise: the worker panicked");
+        assert!(
+            connection.closing(),
+            "a crash dropped the host without its sever: the connection stays open, and the Kill \
+             it had queued goes once the jar reads again"
+        );
         held.go_on();
-        // Until the connection closes, or the Kill comes: a host that wasn't
-        // severed keeps its connection, pinging, once it has written the Kill.
+        // Until the connection closes, which the sever has begun, or the Kill
+        // comes.
         loop {
             match jar.heard() {
                 Heard::Frame(Msg::Signal { signal })

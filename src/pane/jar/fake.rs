@@ -99,19 +99,18 @@ impl FakeJar {
     }
 
     /// Every frame still to come, pings aside, until the connection ends:
-    /// waited for under the hang guard.
+    /// waited for under the hang guard, which a ping ticks too, since an
+    /// owner that pings and never closes is the hang it guards.
     pub fn rest(&self) -> Vec<Msg> {
         let mut got = Vec::new();
         let mut patience = crate::patience::Patience::new("the fake jar's connection to end");
         loop {
-            match self.frames.recv_timeout(WAIT) {
-                Ok(Msg::Ping { .. }) => {}
+            match self.frames.recv_timeout(HEARD_POLL) {
+                Ok(Msg::Ping { .. }) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Ok(m) => got.push(m),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return got,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    patience.tick(|| format!("{} frames came", got.len()));
-                }
             }
+            patience.tick(|| format!("{} frames came, the connection open", got.len()));
         }
     }
 }
