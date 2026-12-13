@@ -251,7 +251,9 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     fresh, and the other machine's saved session and jar tokens stay as
     they were. A tab with no command, your shell, starts too. A tab running
     any other program isn't started, since the program may still run
-    there: it says this is a copy and where the original may still run,
+    there, and neither is a wrapper that runs an agent, or an agent whose
+    own command resumes a conversation (`claude --continue`, `codex
+    resume`), which the original may still be in: it says this is a copy and where the original may still run,
     and `^a R` starts it. The copy saves that tab as not started, so it
     stays so, saying the same, wherever the copy comes back: `-r` after
     it quit or crashed, its own session jar, `Space j` or `:attach`.

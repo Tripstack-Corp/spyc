@@ -846,16 +846,23 @@ fn copy_of(manifest: &Manifest) -> Option<String> {
 }
 
 /// Whether a copy of a session saved elsewhere leaves `tab` unstarted (the
-/// owner's ruling of 2026-12-13, #1848): its own program, which may still run
+/// owner's rulings of 2026-12-13, #1848): its own program, which may still run
 /// where it was saved. The user's shell, a tab with no command or a shell's
-/// name alone, starts, and an agent starts fresh.
+/// name alone, starts, and an agent starts fresh. A wrapper that runs an agent
+/// is a program here, and an agent whose own command resumes a conversation
+/// (`claude --continue`, `codex resume`) would join the one the original may
+/// still be in, so both wait.
 fn waits_in_a_copy(tab: &SavedTab) -> bool {
     let command = tab.command.trim();
     let shell = command.is_empty()
         || (!command.contains(char::is_whitespace) && crate::shell::command_is_shell(command));
-    let other = crate::state::sessions::AgentKind::Other;
-    let agent = tab.effective_kind() != other || tab.agent_hint.is_some_and(|kind| kind != other);
-    !shell && !agent
+    let agent = crate::agent::detect(command);
+    let fresh = agent.kind() != crate::state::sessions::AgentKind::Other
+        && agent
+            .command_without_resume(command)
+            .split_whitespace()
+            .eq(command.split_whitespace());
+    !shell && !fresh
 }
 
 /// What a tab [`waits_in_a_copy`] says, of a session saved on `host`.
