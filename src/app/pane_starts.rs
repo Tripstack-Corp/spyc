@@ -36,9 +36,11 @@ use super::landing::spawn_worker;
 use super::state::ProjectId;
 use super::{App, Pane, Wake};
 
+mod codex;
 mod held;
 mod unseen;
 
+pub(super) use codex::note_codex_launch;
 use unseen::{UnseenEnd, left_unseen, refused_at, refused_beside, said, unseen_refusal};
 
 /// A jarred tab's pane, launched on a worker, or why it wasn't.
@@ -334,18 +336,6 @@ impl JarredLaunch {
 }
 
 impl App {
-    /// What a pane actually runs for `cmd`: a codex pane gets `--no-daemon`
-    /// (`agent::codex_without_daemon`) unless `[pane] codex_daemon` lets it
-    /// join codex's shared server. The tab keeps `cmd` itself.
-    pub(super) fn spawn_command<'a>(&self, cmd: &'a str) -> std::borrow::Cow<'a, str> {
-        let codex = crate::agent::detect(cmd).kind() == crate::state::sessions::AgentKind::Codex;
-        if codex && !self.state.active_project().config.pane.codex_daemon {
-            crate::agent::codex_without_daemon(cmd)
-        } else {
-            std::borrow::Cow::Borrowed(cmd)
-        }
-    }
-
     /// A tab's pane: with jars on, a stand-in, its own pane launched on a
     /// worker; otherwise, or once the user chose to run tabs without a
     /// usable jar (`app::jarless`), `launch`'s, its program on a PTY of
@@ -945,25 +935,6 @@ impl App {
     ) -> bool {
         let record = restoring.map_or(Record::None, Record::Restoring);
         self.spawn_tab_for(cmd, cwd, slot, home, record, hint)
-    }
-}
-
-/// A respawned codex tab's launch home and conversation, as its command and
-/// its launch tell them: `home` is the one its last launch had.
-pub(super) fn note_codex_launch(
-    info: &mut crate::pane::tabs::TabInfo,
-    home: Option<std::path::PathBuf>,
-    pane: &Pane,
-    cmd: &str,
-    cwd: &std::path::Path,
-) {
-    if info.launched_agent().kind() == crate::state::sessions::AgentKind::Codex {
-        info.codex_home = home.or_else(|| {
-            pane.host
-                .launch_environment()
-                .and_then(|env| crate::agent::codex_home::from_launch(&env, cwd))
-        });
-        info.codex_session_id = crate::state::codex_transcript::resume_uuid_from_command(cmd);
     }
 }
 
