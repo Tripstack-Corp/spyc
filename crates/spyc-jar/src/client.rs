@@ -15,7 +15,7 @@
 
 use std::io;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -194,8 +194,12 @@ impl Client {
         let stream = loop {
             match UnixStream::connect(socket) {
                 Ok(s) => break s,
-                Err(e) if Instant::now() >= until || gone(socket, &e) => {
-                    return Err(anyhow::anyhow!("connect {}: {e}", socket.display()));
+                Err(error) if Instant::now() >= until || gone(socket, &error) => {
+                    return Err(Unreached {
+                        socket: socket.to_path_buf(),
+                        error,
+                    }
+                    .into());
                 }
                 Err(_) => std::thread::sleep(CONNECT_RETRY),
             }
@@ -629,6 +633,23 @@ pub fn answers_now(socket: &Path) -> bool {
     }
     rustix::net::connect(&sock, &addr).is_ok()
 }
+
+/// A jar [`Client::connect`] couldn't reach before its wait ran out: no
+/// connection was made, so none can be the jar's owner yet, and the caller
+/// may try again. Found through `anyhow::Error::downcast_ref`.
+#[derive(Debug)]
+pub struct Unreached {
+    socket: PathBuf,
+    error: io::Error,
+}
+
+impl std::fmt::Display for Unreached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "connect {}: {}", self.socket.display(), self.error)
+    }
+}
+
+impl std::error::Error for Unreached {}
 
 /// Whether a refused connect to `socket` means its jar has gone: nothing
 /// holds its lock, so no jar runs there, and trying again would only wait

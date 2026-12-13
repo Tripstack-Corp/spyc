@@ -441,10 +441,23 @@ impl Drop for StopSignals {
 /// A jar slow to answer is waited for while it lives, its lock not free and
 /// the connection open: taken for none, spyc would run as a plain spyc beside
 /// the session its jar holds, and start that session's tabs again (#1923).
+/// So is one not reached, its socket missing or refusing, while its lock is
+/// held (#1982).
 fn link(socket: &Path) -> anyhow::Result<OwnJar> {
-    let alive = || spyc_jar::lock::state(socket) != spyc_jar::lock::LockState::Free;
-    let (mut client, _) =
-        super::place::connect_while(socket, Role::Program, LINK_WAIT, b"", alive)?;
+    use spyc_jar::lock::LockState;
+    let alive = || spyc_jar::lock::state(socket) != LockState::Free;
+    let (mut client, _) = loop {
+        match super::place::connect_while(socket, Role::Program, LINK_WAIT, b"", alive) {
+            Ok(linked) => break linked,
+            // A held lock is a running jar however its socket fares (#1982):
+            // one a cleaner took, which the jar binds again, or one refusing
+            // while the jar is stopped with its backlog full (macOS).
+            Err(e)
+                if e.downcast_ref::<spyc_jar::client::Unreached>().is_some()
+                    && spyc_jar::lock::state(socket) == LockState::Held => {}
+            Err(e) => return Err(e),
+        }
+    };
     client.send(&Msg::Describe)?;
     let mut attached = false;
     loop {
