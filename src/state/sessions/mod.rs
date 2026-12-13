@@ -15,8 +15,8 @@ mod manifest;
 mod program_state;
 mod saved_path;
 pub use manifest::{
-    ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedProject, SavedTask,
-    another_spyc_runs, label_of, parse_manifest, project_list_label,
+    ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
+    SavedTask, another_spyc_runs, label_of, parse_manifest, project_list_label,
 };
 pub use program_state::SavedProgramState;
 
@@ -163,19 +163,6 @@ pub struct JarProcess {
     pub started: u64,
     #[serde(flatten)]
     pub exact: crate::proc_group::Exact,
-}
-
-/// A tab's last status report, as a moved project carries it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedLive {
-    /// The reported state's name (`AgentActivity::name`).
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked_on: Option<String>,
-    /// How long the report had left to live, in milliseconds.
-    pub left_ms: u64,
 }
 
 // Serde's skip callback receives a reference to the field.

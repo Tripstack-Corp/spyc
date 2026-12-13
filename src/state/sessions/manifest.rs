@@ -386,6 +386,19 @@ impl Manifest {
     }
 }
 
+/// A tab's last status report, as a moved project carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedLive {
+    /// The reported state's name (`AgentActivity::name`).
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_on: Option<String>,
+    /// How long the report had left to live, in milliseconds.
+    pub left_ms: u64,
+}
+
 #[cfg(test)]
 impl Manifest {
     /// A manifest with one project, started in `dir` with column `a` there, no
