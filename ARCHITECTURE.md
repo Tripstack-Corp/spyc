@@ -885,7 +885,10 @@ machine is gone, and one from another table counts as running. Such a
 session is never pruned and its token and name are never swept. `-r` asks
 about it: a copy leaves it alone and starts no tab's own program, which
 may still run there (the owner's ruling of 2026-12-13): only the user's
-shell, and agents, fresh, start, and `^a R` starts the rest. Taking it over, on the person's word
+shell, and agents, fresh, start, and `^a R` starts the rest. Each tab it
+leaves unstarted is saved with the host (`SavedTab::copy_of`), and every later
+restore of that record, by any path, leaves it unstarted too: the copy's own
+record is this table's, so nothing else would hold it. Taking it over, on the person's word
 that it no longer runs there, makes its record and its jar tokens this
 table's before restoring it as it was. The take is one step only one spyc
 wins (`sessions::claim`): a `link(2)` to a name the record's generation

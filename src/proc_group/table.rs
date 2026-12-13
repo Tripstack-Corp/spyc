@@ -84,6 +84,23 @@ fn lenient_host<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Er
     Ok(lenient_text(d)?.map(|host| shown_host(&host)))
 }
 
+/// How a table whose host isn't known is named to a person.
+const ANOTHER_MACHINE: &str = "another machine";
+
+/// A held tab's host (`SavedTab::copy_of`), read so that whatever the field
+/// holds still holds the tab: text is shown as [`shown_host`] shows it, and
+/// blank text or another value is "another machine". Only its absence, or
+/// `null`, holds nothing.
+pub fn held_on<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(d)? {
+        None => None,
+        Some(serde_json::Value::String(host)) if !host.trim().is_empty() => Some(shown_host(
+            &host.chars().take(TEXT_CHARS).collect::<String>(),
+        )),
+        Some(_) => Some(ANOTHER_MACHINE.to_owned()),
+    })
+}
+
 /// Where a record was saved, as this spyc can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Whereabouts {
@@ -106,7 +123,7 @@ impl Table {
     pub fn named(&self) -> String {
         self.host
             .clone()
-            .unwrap_or_else(|| "another machine".to_owned())
+            .unwrap_or_else(|| ANOTHER_MACHINE.to_owned())
     }
 }
 
@@ -296,6 +313,44 @@ mod tests {
         let here = super::here();
         assert!(here.recorded(), "{here:?}");
         assert_eq!(judge(&here, &super::here()), Whereabouts::Here);
+    }
+
+    /// A held tab's mark holds it whatever it holds: a host is shown cleaned,
+    /// blank text or another value names another machine, and only `null`
+    /// holds nothing.
+    #[test]
+    fn a_held_tabs_mark_holds_it_whatever_it_holds() {
+        #[derive(serde::Deserialize)]
+        struct Tab {
+            #[serde(default, deserialize_with = "super::held_on")]
+            copy_of: Option<String>,
+        }
+        let read = |value: serde_json::Value| {
+            serde_json::from_value::<Tab>(serde_json::json!({ "copy_of": value }))
+                .expect("a mark never fails the record")
+                .copy_of
+        };
+        assert_eq!(read(serde_json::json!("h")).as_deref(), Some("h"));
+        assert_eq!(
+            read(serde_json::json!("h\u{9b}2J")),
+            Some(super::shown_host("h\u{9b}2J"))
+        );
+        for other in [
+            serde_json::json!(""),
+            serde_json::json!(" \t"),
+            serde_json::json!(5),
+            serde_json::json!(true),
+            serde_json::json!({}),
+        ] {
+            assert_eq!(
+                read(other.clone()).as_deref(),
+                Some("another machine"),
+                "{other}"
+            );
+        }
+        assert_eq!(read(serde_json::Value::Null), None);
+        let absent: Tab = serde_json::from_value(serde_json::json!({})).expect("no mark");
+        assert_eq!(absent.copy_of, None);
     }
 
     /// A part of the wrong shape is none, and the record still loads.

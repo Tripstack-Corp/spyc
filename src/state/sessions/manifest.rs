@@ -761,6 +761,7 @@ mod tests {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
                 })
                 .collect(),
             active_tab: 0,

@@ -203,6 +203,8 @@ pub struct TabInfo {
     /// (`SavedTab::live`), until the tab lands: taken if its program was taken
     /// back from its jar, dropped if it was started again.
     pub carried_live: Option<crate::state::sessions::SavedLive>,
+    /// A tab a copy left unstarted (#1848): where its program may still run.
+    pub copy_of: Option<String>,
     /// Phase seed for the "spicy pulse" animation: a per-tab `u64` added
     /// (wrapping) to the shared anim frame before the colour lookup, so every
     /// tab starts at a distinct point in the 6-phase cycle and the dots don't
@@ -464,6 +466,7 @@ impl TabInfo {
             status_hooks_restart_needed: false,
             pending_resume_send: None,
             carried_live: None,
+            copy_of: None,
             anim_phase_offset,
             spawn_at: std::time::Instant::now(),
             spawn_epoch_secs: crate::sysinfo::epoch_secs(),
@@ -1041,6 +1044,7 @@ mod tests {
             jar_process: None,
             jar_program: None,
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+            copy_of: None,
         })
         .expect("SavedTab serializes");
         assert!(

@@ -199,6 +199,7 @@ fn effective_kind_passes_through_explicit_value() {
         jar_process: None,
         jar_program: None,
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+        copy_of: None,
     };
     assert_eq!(tab.effective_kind(), AgentKind::Codex);
     tab.agent_kind = AgentKind::Other;
@@ -532,6 +533,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                 jar_process: None,
                 jar_program: None,
                 program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                copy_of: None,
             }],
         );
         save_session(&session).unwrap();
@@ -573,6 +575,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
                 }],
             );
             save_session(&s).unwrap();
@@ -610,6 +613,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
                 }],
             );
             save_session(&s).unwrap();
@@ -790,6 +794,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
                 },
                 SavedTab {
                     command: "codex".into(),
@@ -810,6 +815,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
                 },
             ],
         );
@@ -937,6 +943,7 @@ fn tab_omits_absent_session_id_in_json() {
         jar_process: None,
         jar_program: None,
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+        copy_of: None,
     };
     let json = serde_json::to_value(&bare).unwrap();
     assert!(
