@@ -876,7 +876,7 @@ blocks: on Linux a blocking connect to a full backlog waits for ever.
 <!-- SPYC-TRAP: session-gone-only-here -->
 A saved session names the process table its spyc ran in (`proc_group::table`,
 #1848): on Linux the boot and the pid namespace, with the machine id; on macOS
-the boot session and the Preboot volume's UUID. A home shared with another
+the boot session and the APFS volume group's UUID. A home shared with another
 machine, or with a container on the same kernel, holds sessions whose pids
 name nothing here, and a pid judged gone here deleted that machine's live
 session token. So only this table says a spyc is gone (`Manifest::running_in`):

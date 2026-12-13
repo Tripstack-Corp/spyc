@@ -4,8 +4,9 @@
 //! own. Linux names a table by its boot (`boot_id`) and its pid namespace
 //! (the inode of `/proc/self/ns/pid`), and the machine by `/etc/machine-id`;
 //! macOS names the boot by `kern.bootsessionuuid` and the machine by
-//! `kern.bootuuid`, the UUID of its Preboot volume. The host is kept to name
-//! it to a person, never to judge by.
+//! `kern.bootuuid`, the UUID of its APFS volume group. The host is kept to
+//! name it to a person, never to judge by, and is another machine's text:
+//! it is read through the one cleaner, `spyc_jar::clean::shown` (#1868).
 //!
 //! [`judge`] is the one judgement: the same boot and pid namespace is this
 //! table; another boot of this machine is gone, where both records are of the
@@ -46,22 +47,41 @@ pub struct Table {
         skip_serializing_if = "Option::is_none"
     )]
     pub place: Option<String>,
-    /// The host's name, to show.
+    /// The host's name, to show, as [`shown_host`] shows it.
     #[serde(
         rename = "process_host",
         default,
-        deserialize_with = "lenient_text",
+        deserialize_with = "lenient_host",
         skip_serializing_if = "Option::is_none"
     )]
     pub host: Option<String>,
 }
 
-/// Text, else none.
+/// The most characters of a record's text kept: a host name is at most
+/// 255 bytes on every system spyc runs on, a machine id far fewer.
+const TEXT_CHARS: usize = 255;
+
+/// Text, its first [`TEXT_CHARS`] characters, else none.
 fn lenient_text<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(match Option::<serde_json::Value>::deserialize(d)? {
-        Some(serde_json::Value::String(text)) if !text.trim().is_empty() => Some(text),
+        Some(serde_json::Value::String(text)) if !text.trim().is_empty() => {
+            Some(text.chars().take(TEXT_CHARS).collect())
+        }
         _ => None,
     })
+}
+
+/// A host name another machine's record gives, as spyc shows it: through
+/// the one cleaner (#1868), cut at [`spyc_jar::clean::NAME_AT_MOST`]
+/// columns. Shown again, it is unchanged.
+pub fn shown_host(host: &str) -> String {
+    spyc_jar::clean::shown(host, spyc_jar::clean::NAME_AT_MOST)
+}
+
+/// A host name another machine's record gives, read once through
+/// [`shown_host`], so every place that names the host shows it cleaned.
+fn lenient_host<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(lenient_text(d)?.map(|host| shown_host(&host)))
 }
 
 /// Where a record was saved, as this spyc can tell.
