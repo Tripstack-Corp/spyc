@@ -1366,7 +1366,6 @@ mod tests {
     /// #1848: `spyc attach NAME`'s error shows a host name with a tag
     /// character and U+FFF9 in it cleaned, all of it read as `run` writes it.
     #[test]
-    #[ignore = "red until #1868: every #1848 site shows another machine's text through spyc_jar::clean"]
     fn attach_shows_a_host_name_from_another_machine_cleaned() {
         use crate::state::sessions::elsewhere;
         let tmp = tempfile::tempdir().unwrap();

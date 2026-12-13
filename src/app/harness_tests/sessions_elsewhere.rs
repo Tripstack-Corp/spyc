@@ -499,14 +499,12 @@ fn assert_every_site_shows_it_cleaned(key: &str) {
 
 /// A record's host name is shown cleaned wherever `-r` shows it.
 #[test]
-#[ignore = "red until #1868: every #1848 site shows another machine's text through spyc_jar::clean"]
 fn every_site_shows_a_host_name_from_another_machine_cleaned() {
     assert_every_site_shows_it_cleaned("process_host");
 }
 
 /// A record's session name is shown cleaned wherever `-r` shows it.
 #[test]
-#[ignore = "red until #1868: every #1848 site shows another machine's text through spyc_jar::clean"]
 fn every_site_shows_a_session_name_from_another_machine_cleaned() {
     assert_every_site_shows_it_cleaned("name");
 }
