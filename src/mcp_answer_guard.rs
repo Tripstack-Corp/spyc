@@ -601,15 +601,23 @@ fn every_mcp_answer_leaves_through_the_cleaner() {
 /// The guard reads each way round it: a raw write it doesn't list, a
 /// cleaner taken out, a listed write gone, a public builder, an answer moved
 /// between tools, a frame by serde or `format!`, a writer as a value or
-/// renamed by a `use`, a call with a space or a comment before its `(`,
-/// and a production file named like a test's.
+/// renamed by a `use`, a call with a space, a comment or a turbofish before
+/// its `(`, a write in a closure or a macro, an arm for two names, a write
+/// in no function's body, and a production file named like a test's.
 #[test]
 fn the_guard_reads_each_way_round_it() {
     const FRAMING: &str = "fn send_tool_result(w: W, t: &str) { send_tool_text(w, &answer::cleaned(t)) }\n\
         fn send_tool_error(w: W, t: &str) { send_tool_text(w, &answer::cleaned(t)) }\n\
         fn send_file_bytes(w: W, t: &str) { send_tool_text(w, t) }\n\
         fn send_tool_text(w: W, t: &str) { send_result(w, t) }\n";
-    const TOOLS: &str = "fn handle_tools_call(w: W, name: &str) {\n\
+    const TOOLS: &str = "fn dispatch_for(w: W, method: &str) {\n\
+        match method {\n\
+        \"ping\" => send_result(w, empty),\n\
+        \"tools/call\" if closed => send_tool_error(w, CLOSED),\n\
+        _ => {}\n\
+        }\n\
+        }\n\
+        fn handle_tools_call(w: W, name: &str) {\n\
         match name {\n\
         \"git_diff\" => send_file_bytes(w, patch),\n\
         \"release_worktree\" => send_tool_result(w, path),\n\
@@ -631,6 +639,13 @@ fn the_guard_reads_each_way_round_it() {
             1,
             "",
         ),
+        (
+            "send_result(",
+            "src/mcp/protocol.rs",
+            "dispatch_for/ping",
+            1,
+            "",
+        ),
     ];
     let cleaning: &[(&str, &str)] = &[("src/mcp/framing.rs", "send_tool_result")];
     let check = |files: &[Source]| faults(files, listed, cleaning);
@@ -649,6 +664,15 @@ fn the_guard_reads_each_way_round_it() {
     let swapped = TOOLS
         .replace("send_file_bytes(w, patch)", "send_tool_result(w, patch)")
         .replace("send_tool_result(w, path)", "send_file_bytes(w, path)");
+    let tools = |from: &str, to: &str| {
+        assert!(TOOLS.contains(from), "premise: TOOLS has {from}");
+        vec![
+            source("src/mcp/framing.rs", FRAMING),
+            source("src/mcp/protocol.rs", &TOOLS.replacen(from, to, 1)),
+        ]
+    };
+    let ping = "\"ping\" => send_result(w, empty),";
+    let after_dispatch = "}\nfn handle_tools_call";
     for (what, files, says) in [
         (
             "a raw write",
@@ -771,6 +795,94 @@ fn the_guard_reads_each_way_round_it() {
                 "fn answer(w: W, r: Value) { send_message\n    (w, r) }\n",
             ),
             "answer writes send_message( 1 times",
+        ),
+        (
+            "a call with a turbofish",
+            with(
+                "src/mcp/frame.rs",
+                "fn answer(w: W, r: Value) { send_result::<W>(w, r) }\n",
+            ),
+            "answer writes send_result( 1 times",
+        ),
+        (
+            "a call with a spaced turbofish",
+            with(
+                "src/mcp/frame.rs",
+                "fn answer(w: W, r: Value) { send_result :: <W> (w, r) }\n",
+            ),
+            "answer writes send_result( 1 times",
+        ),
+        (
+            "a closure in a listed function, carrying another arm's answer",
+            tools(
+                "match method {\n",
+                "let reply = |w: W, v: Value| send_result(w, v);\nmatch method {\n\
+                 \"tools/call\" if closed => reply(w, raw),\n",
+            ),
+            "dispatch_for/closure writes send_result( 1 times",
+        ),
+        (
+            "a closure in a listed arm",
+            tools(
+                ping,
+                "\"ping\" => { let reply = |v: Value| send_result(w, v); reply(empty) }",
+            ),
+            "dispatch_for/ping/closure writes send_result( 1 times",
+        ),
+        (
+            "a closure behind a `&` in a listed arm",
+            tools(
+                ping,
+                "\"ping\" => { let reply = &|v: Value| send_result(w, v); reply(empty) }",
+            ),
+            "dispatch_for/ping/closure writes send_result( 1 times",
+        ),
+        (
+            "a closure in a struct's field in a listed arm",
+            tools(
+                ping,
+                "\"ping\" => { let out = Out { send: |v: Value| send_result(w, v) }; (out.send)(empty) }",
+            ),
+            "dispatch_for/ping/closure writes send_result( 1 times",
+        ),
+        (
+            "an arm for two names",
+            tools("\"git_diff\" =>", "\"release_worktree\" | \"git_diff\" =>"),
+            "handle_tools_call/release_worktree | git_diff writes send_file_bytes( 1 times",
+        ),
+        (
+            "a macro's body after a listed function",
+            tools(
+                after_dispatch,
+                "}\nmacro_rules! answer { ($w:expr, $v:expr) => { send_result($w, $v) }; }\n\
+                 fn handle_tools_call",
+            ),
+            "(outside every function)/macro_rules! answer writes send_result( 1 times",
+        ),
+        (
+            "a macro in a listed arm",
+            tools(
+                ping,
+                "\"ping\" => { macro_rules! answer { ($v:expr) => { send_result(w, $v) }; } answer!(empty) }",
+            ),
+            "dispatch_for/ping/macro_rules! answer writes send_result( 1 times",
+        ),
+        (
+            "a write in no function's body, after a listed one",
+            tools(
+                after_dispatch,
+                "}\nconst _: () = { send_result(w, raw); };\nfn handle_tools_call",
+            ),
+            "(outside every function) writes send_result( 1 times",
+        ),
+        (
+            "a writer named in a macro's body after a `use`",
+            with(
+                "src/mcp/frame.rs",
+                "macro_rules! m { (use it) => { super::framing::send_result }; }\n\
+                 fn answer(w: W, r: Value) { (m!(use it))(w, r) }\n",
+            ),
+            "takes send_result as a value",
         ),
     ] {
         let found = check(&files);

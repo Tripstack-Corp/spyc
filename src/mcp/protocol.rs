@@ -975,6 +975,138 @@ fn with_caller(context: String, about: Value) -> String {
 mod tests {
     use super::*;
 
+    /// Text spyc didn't write: a C1 CSI, a right-to-left override, a
+    /// zero-width space and an ESC.
+    const HOSTILE: &str = "x \u{9b}31m\u{202e}\u{200b}\u{1b}[2Jevil";
+
+    /// Each frame `out` holds, as JSON.
+    fn frames(out: &[u8]) -> Vec<Value> {
+        let mut reader = std::io::Cursor::new(out);
+        let mut found = Vec::new();
+        while let Ok(body) = super::super::framing::read_lsp_message(&mut reader) {
+            found.push(serde_json::from_str(&body).expect("a frame's body is JSON"));
+        }
+        found
+    }
+
+    /// Each string in `v`, keys included, that carries a control or format
+    /// character as it is, but a line break or a tab.
+    fn raw_strings(v: &Value, found: &mut Vec<String>) {
+        let raw = |s: &str| {
+            s.chars()
+                .any(|c| (c.is_control() && c != '\n' && c != '\t') || spyc_jar::clean::unseen(c))
+        };
+        match v {
+            Value::String(s) if raw(s) => found.push(s.clone()),
+            Value::Array(items) => items.iter().for_each(|v| raw_strings(v, found)),
+            Value::Object(map) => {
+                for (k, v) in map {
+                    if raw(k) {
+                        found.push(k.clone());
+                    }
+                    raw_strings(v, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A loop that refuses every request with [`HOSTILE`] as its reason.
+    fn hostile_loop() -> std::sync::mpsc::Sender<McpRequest> {
+        let (tx, rx) = std::sync::mpsc::channel::<McpRequest>();
+        std::thread::spawn(move || {
+            for request in rx {
+                let _ = request.reply.send(McpResponse::Error {
+                    message: HOSTILE.into(),
+                });
+            }
+        });
+        tx
+    }
+
+    /// Every answer `dispatch_for` writes leaves with no control or format
+    /// character of the request's, whatever field carried it: each method it
+    /// answers and one it doesn't, a request that isn't JSON, from a caller
+    /// whose project is open or has closed, with no loop or one that refuses
+    /// with hostile text (#1977).
+    #[test]
+    fn every_answer_dispatch_writes_carries_a_requests_text_cleaned() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx_path = dir.path().join("context.json");
+        let methods = [
+            "initialize",
+            "resources/list",
+            "resources/read",
+            "tools/list",
+            "tools/call",
+            "ping",
+            super::super::statusline::METHOD,
+            BEHIND_METHOD,
+            RELEASE_METHOD,
+            SHUTDOWN_METHOD,
+            UPGRADE_METHOD,
+            HOSTILE,
+        ];
+        let params = json!({
+            "name": HOSTILE,
+            "uri": HOSTILE,
+            "arguments": {"path": HOSTILE, "pattern": HOSTILE},
+            "token": HOSTILE,
+            "pane_id": HOSTILE,
+            "statusline": HOSTILE,
+            "_meta": {PANE_ID_META: HOSTILE, CWD_META: HOSTILE},
+            HOSTILE: HOSTILE,
+        });
+        let loop_tx = hostile_loop();
+        let mut bad = Vec::new();
+        let mut answered = 0;
+        for closed in [false, true] {
+            for cmd_tx in [None, Some(&loop_tx)] {
+                let mut requests: Vec<(String, Value)> = methods
+                    .iter()
+                    .map(|method| {
+                        let request =
+                            json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
+                        (String::from(*method), request)
+                    })
+                    .collect();
+                requests.push(("not JSON".into(), Value::String(HOSTILE.into())));
+                for (what, request) in requests {
+                    let mut caller = Caller::default();
+                    if closed {
+                        caller.pane_id = Some("pane".into());
+                        caller.context = Some(dir.path().join("closed.json"));
+                    }
+                    let msg = match &request {
+                        Value::String(s) => s.clone(),
+                        _ => request.to_string(),
+                    };
+                    let mut out = Vec::new();
+                    dispatch_for(&mut out, &msg, &ctx_path, cmd_tx, &mut caller).unwrap();
+                    let frames = frames(&out);
+                    let at = format!("{what:?}, closed {closed}, loop {}", cmd_tx.is_some());
+                    assert_eq!(frames.len(), 1, "{at}: one answer, not {frames:?}");
+                    let mut found = Vec::new();
+                    raw_strings(&frames[0], &mut found);
+                    if !found.is_empty() {
+                        bad.push(format!("{at} answers raw: {found:?}"));
+                    }
+                    answered += 1;
+                }
+            }
+        }
+        assert_eq!(
+            answered,
+            4 * (methods.len() + 1),
+            "premise: every request answered"
+        );
+        assert!(
+            bad.is_empty(),
+            "an answer carries a request's text raw (#1977):\n{}",
+            bad.join("\n")
+        );
+    }
+
     #[test]
     fn call_with_timeout_returns_value_when_work_completes_in_time() {
         let got = call_with_timeout(std::time::Duration::from_secs(5), || 6 * 7);
