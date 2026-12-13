@@ -150,6 +150,17 @@ pub struct SavedTab {
     /// takes the tab learns it from the one that had it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<SavedLive>,
+    /// A tab a copy of a session saved on another machine left unstarted
+    /// (#1848): the host its program may still run on, as spyc names it.
+    /// Every later restore of the record leaves the tab unstarted too, saying
+    /// so, until `^a R` starts it. Whatever else the field holds still holds
+    /// the tab ([`crate::proc_group::table::held_on`]).
+    #[serde(
+        default,
+        deserialize_with = "crate::proc_group::table::held_on",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub copy_of: Option<String>,
 }
 
 /// A jar as a process: its pid, and when it started, in seconds since the

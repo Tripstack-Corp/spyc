@@ -252,7 +252,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     they were. A tab with no command, your shell, starts too. A tab running
     any other program isn't started, since the program may still run
     there: it says this is a copy and where the original may still run,
-    and `^a R` starts it.
+    and `^a R` starts it. The copy saves that tab as not started, so it
+    stays so, saying the same, wherever the copy comes back: `-r` after
+    it quit or crashed, its own session jar, `Space j` or `:attach`.
+    Once `^a R` has started it, it is saved like any other tab.
   - `Enter` or any other key starts a new session.
 
   Such a session is never dropped to keep the list at 20. A session

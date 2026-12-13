@@ -554,6 +554,12 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
             // before any release read version 3.
             ("program_state", Runs),
             ("live", Same),
+            // A tab a copy of a session saved elsewhere left unstarted (#1848):
+            // a reader without it starts the program that may still run on
+            // that host, and its next save writes the record without it. It
+            // came after version 3 reached main, before any release read
+            // version 3.
+            ("copy_of", Runs),
         ],
     ),
     (

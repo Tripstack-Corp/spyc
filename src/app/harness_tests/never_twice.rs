@@ -125,6 +125,7 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
         jar_process: None,
         jar_program: None,
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+        copy_of: None,
     }
 }
 
@@ -1982,6 +1983,7 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
             jar_process: None,
             jar_program: None,
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+            copy_of: None,
         };
         assert!(app.spawn_pane_tab(
             &command,

@@ -134,7 +134,10 @@ impl App {
         tab: &crate::state::sessions::SavedTab,
         copy_of: Option<&str>,
     ) -> bool {
-        if let Some(host) = copy_of.filter(|_| waits_in_a_copy(tab)) {
+        // A tab a copy left unstarted stays so at every later restore of the
+        // copy's record, whichever path brings it back (#1848).
+        let held = tab.copy_of.as_deref();
+        if let Some(host) = held.or_else(|| copy_of.filter(|_| waits_in_a_copy(tab))) {
             return self.open_unstarted_tab(command, cwd, host);
         }
         let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
@@ -145,7 +148,7 @@ impl App {
 
     /// A tab of a copy left unstarted (#1848): its stand-in says why and that
     /// `^a R` starts it, the tab ends `[not started]`, and `command` is
-    /// what a restart starts.
+    /// what a restart starts. The tab keeps `host`, so a save records it held.
     fn open_unstarted_tab(&mut self, command: &str, cwd: &std::path::Path, host: &str) -> bool {
         let size = Self::pane_spawn_size(
             self.effective_pane_pct(),
@@ -160,7 +163,9 @@ impl App {
                 return false;
             }
         };
-        let entry = super::TabEntry::new(pane, super::TabInfo::new(command, cwd));
+        let mut info = super::TabInfo::new(command, cwd);
+        info.copy_of = Some(host.to_owned());
+        let entry = super::TabEntry::new(pane, info);
         match self.runtime.project_mut().pane_tabs.as_mut() {
             Some(tabs) => tabs.push(entry),
             None => self.runtime.project_mut().pane_tabs = Some(super::PaneTabs::new(entry)),
@@ -475,7 +480,9 @@ impl App {
 
     /// Spawn one saved tab by its plan, or keep it saved, unopened, when the
     /// plan refuses it or the spawn fails. In a copy of a session saved on
-    /// `copy_of`, a tab that [`waits_in_a_copy`] opens on a stand-in instead.
+    /// `copy_of`, a tab that [`waits_in_a_copy`] opens on a stand-in instead,
+    /// as one an earlier copy left unstarted (`SavedTab::copy_of`) does in
+    /// any restore.
     fn restore_tab(
         &mut self,
         index: usize,
