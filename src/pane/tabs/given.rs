@@ -21,6 +21,11 @@ pub enum AsGiven {
     /// `get_spyc_context`'s `pane.label`, data an agent reads back, which
     /// `mcp::answer` cleans on its way out.
     PaneContextAnswer,
+    /// `report_status`'s answer naming the tab, whole: `mcp::answer` cleans
+    /// it on its way out, and nothing in an answer is cut (#1977).
+    ReportStatusAnswer,
+    /// The same answer for a `waiting` held until the turn ends.
+    HeldStatusAnswer,
     /// The event noting a pane taken back from its jar: its `[exited N]`
     /// stripped, then cleaned by `shown_label` around the call.
     TakenBackNote,

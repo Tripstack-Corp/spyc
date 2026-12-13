@@ -1,35 +1,51 @@
 //! #1977: an MCP answer leaves spyc only through `src/mcp/framing.rs`, which
 //! cleans every string in it (`mcp::answer`), save the bytes of a file an
 //! agent asked to read. Over the production half of every `.rs` file under
-//! `src/mcp/`:
+//! `src/mcp/` that isn't declared under a test cfg (a file's name doesn't
+//! make it test code: an undeclared `raw_tests.rs` is read too):
 //!
 //! - `send_tool_result`, `send_tool_error` and `send_error` each call
 //!   `answer::cleaned`, and so does `resources/read`'s handler;
 //! - `send_tool_text`, which builds a tool's answer, is private to framing
 //!   and called only by those two and `send_file_bytes`;
 //! - every call of `send_file_bytes`, which sends what it is handed as it is,
-//!   of `send_result` and `send_message`, and every `"jsonrpc"` message
-//!   built, is one [`WRITES`] lists by its file and function, with what it
-//!   carries, and the count in each is the one listed.
+//!   of `send_result` and `send_message`, every `jsonrpc` (a frame's key,
+//!   in a literal, an escaped `\"jsonrpc\"` in a `format!`, or a serde
+//!   struct's field) and every `Content-Length` (a hand-written frame's
+//!   header) is one [`WRITES`] lists by its file and place, with what it
+//!   carries, and the count in each is the one listed. A place is a
+//!   function, and in `handle_tools_call` the tool whose arm holds it, so an
+//!   answer moved from one tool's arm to another's fails here;
+//! - none of the writers is taken as a value (`let send = send_result;`),
+//!   which would let a call go by another name.
 //!
 //! A new answer, or a new way out, fails here until it is listed: one that
 //! carries text spyc didn't write goes through `send_tool_result` instead.
-//! The scan matches words, so a writer reached another way (a function value,
-//! a macro that builds the frame) passes; the harness test
-//! `app::harness_tests::mcp_answers` reads every tool's answer over the wire.
+//! The scan matches words, so what it can't see: a frame whose `jsonrpc` or
+//! `Content-Length` is put together from pieces (`concat!("json", "rpc")`);
+//! a writer outside `src/mcp/` handed the socket; a cleaner called and its
+//! result dropped. The harness test `app::harness_tests::mcp_answers` reads
+//! every tool's answer over the wire.
 
-use crate::shown_guard::{Source, find_all, ident, sources_in};
+use crate::shown_guard::{find_all, ident};
 
 /// Each place an answer, or a message, is written outside a tool's cleaned
-/// answer: what is called or built, the file and function it is in, how many
-/// times, and what it carries.
+/// answer: what is called, built or named, the file and place it is in, how
+/// many times, and what it carries.
 const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_file_bytes(",
         "src/mcp/protocol.rs",
-        "handle_tools_call",
-        3,
-        "`get_file_content`'s text, from a file or a mounted archive's member, and `git_diff`'s patch: a file's bytes",
+        "handle_tools_call/get_file_content",
+        2,
+        "`get_file_content`'s text, from a file or a mounted archive's member: a file's bytes",
+    ),
+    (
+        "send_file_bytes(",
+        "src/mcp/protocol.rs",
+        "handle_tools_call/git_diff",
+        1,
+        "`git_diff`'s patch: the files' lines, the names around them cleaned where they are written",
     ),
     (
         "send_result(",
@@ -124,67 +140,123 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "send_message(",
+        "src/mcp/follow.rs",
+        "send",
+        1,
+        "the proxy's message to spyc's socket, not an answer",
+    ),
+    (
+        "send_message(",
+        "src/mcp/follow.rs",
+        "write_spyc",
+        1,
+        "the proxy's queued messages to spyc's socket, not answers",
+    ),
+    (
+        "send_message(",
         "src/mcp/statusline.rs",
         "send_on",
         1,
         "the statusline forwarder's request, not an answer",
     ),
     (
-        "\"jsonrpc\"",
+        "jsonrpc",
         "src/mcp/framing.rs",
         "send_result",
         1,
         "a result's frame",
     ),
     (
-        "\"jsonrpc\"",
+        "jsonrpc",
         "src/mcp/framing.rs",
         "send_error",
         1,
         "an error's frame",
     ),
     (
-        "\"jsonrpc\"",
+        "jsonrpc",
         "src/mcp/mod.rs",
         "request_within",
         1,
         "a request to another spyc",
     ),
     (
-        "\"jsonrpc\"",
+        "jsonrpc",
         "src/mcp/mod.rs",
         "report_status_to_socket",
         1,
         "the status hook's request",
     ),
     (
-        "\"jsonrpc\"",
+        "jsonrpc",
         "src/mcp/server.rs",
         "inert_reply",
         2,
         "the inert server's constants, to an agent spyc didn't launch",
     ),
     (
-        "\"jsonrpc\"",
-        "src/mcp/server.rs",
-        "proxy_following",
+        "jsonrpc",
+        "src/mcp/proxy.rs",
+        "unanswered",
         1,
-        "the proxy's own error when no spyc answers, spyc's text",
+        "the proxy's own error when no spyc answers: spyc's text and an io error",
     ),
     (
-        "\"jsonrpc\"",
+        "jsonrpc",
         "src/mcp/statusline.rs",
         "send_on",
         1,
         "the statusline forwarder's request",
     ),
     (
-        "\"jsonrpc\"",
+        "jsonrpc",
         "src/mcp/protocol/control.rs",
         "write_answer",
         1,
         "`spyc/release`'s session id, to spyc's own `:attach project`",
     ),
+    (
+        "Content-Length",
+        "src/mcp/framing.rs",
+        "send_message",
+        1,
+        "the one frame header every message above is written under",
+    ),
+    (
+        "Content-Length",
+        "src/mcp/framing.rs",
+        "read_lsp_message",
+        4,
+        "the reader's header and its errors, not a write",
+    ),
+    (
+        "Content-Length",
+        "src/mcp/protocol/control.rs",
+        "write_answer",
+        1,
+        "`spyc/release`'s frame, above",
+    ),
+];
+
+/// What the scan counts, whatever [`WRITES`] lists: a needle with no entry
+/// left is still read, so each place it is written fails until listed.
+const NEEDLES: &[&str] = &[
+    "send_file_bytes(",
+    "send_result(",
+    "send_message(",
+    "jsonrpc",
+    "Content-Length",
+];
+
+/// The writers: none is taken as a value, so each call reads by its name.
+const WRITERS: &[&str] = &[
+    "send_result",
+    "send_message",
+    "send_file_bytes",
+    "send_tool_text",
+    "send_tool_result",
+    "send_tool_error",
+    "send_error",
 ];
 
 /// Functions that clean what they send: each body calls `answer::cleaned`.
@@ -237,20 +309,132 @@ fn enclosing(code: &[char], at: usize) -> String {
     code[start..].iter().take_while(|&&c| ident(c)).collect()
 }
 
-/// Each place `needle` is written in `file`, but a definition, by its
-/// function. A literal is matched in the text, a call in the code.
-fn writes(file: &Source, needle: &str) -> Vec<String> {
-    let haystack = if needle.starts_with('"') {
-        &file.text
-    } else {
-        &file.code
+/// A file's production half as the scan reads it: its text with comments
+/// blanked and literals kept, and its code with both blanked, char for char.
+struct Source {
+    path: String,
+    text: Vec<char>,
+    code: Vec<char>,
+}
+
+/// `src`, the file at `path`, as the scan reads it.
+fn source(path: &str, src: &str) -> Source {
+    let half = crate::guard_support::production_half(src);
+    let text: Vec<char> = crate::guard_support::without_comments(&half)
+        .chars()
+        .collect();
+    let code: Vec<char> = crate::guard_support::code_only(&half).chars().collect();
+    assert_eq!(
+        text.len(),
+        code.len(),
+        "premise: both keep each char's place"
+    );
+    Source {
+        path: path.into(),
+        text,
+        code,
+    }
+}
+
+/// The files of `all` (path, source) that production compiles: every one
+/// but those a test cfg declares, whatever their names.
+fn production(all: &[(String, String)]) -> Vec<Source> {
+    let tests = crate::guard_support::test_module_files(all, |_| false);
+    all.iter()
+        .filter(|(path, _)| !tests.contains(path))
+        .map(|(path, src)| source(path, src))
+        .collect()
+}
+
+/// Every `.rs` file under `dir`, by its path from the crate's root.
+fn rust_files(dir: &str) -> Vec<(String, String)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut stack = vec![root.join(dir)];
+    let mut out = Vec::new();
+    while let Some(at) = stack.pop() {
+        for entry in std::fs::read_dir(&at).expect("read a source directory") {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let src = std::fs::read_to_string(&path).expect("read a source file");
+                let rel = path.strip_prefix(root).expect("under the crate");
+                out.push((rel.display().to_string(), src));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The tool whose match arm holds `at`: the last `"name" =>` before it.
+fn arm(text: &[char], at: usize) -> String {
+    let Some(close) = find_all(&text[..at], "\" =>").last().copied() else {
+        return String::new();
     };
+    let open = text[..close]
+        .iter()
+        .rposition(|&c| c == '"')
+        .map_or(close, |i| i + 1);
+    text[open..close].iter().collect()
+}
+
+/// Where `at` is: its function, and in `handle_tools_call` its tool too.
+fn place(file: &Source, at: usize) -> String {
+    let function = enclosing(&file.code, at);
+    if function == "handle_tools_call" {
+        format!("{function}/{}", arm(&file.text, at))
+    } else {
+        function
+    }
+}
+
+/// Each place `needle` is written in `file`, but a definition: a call
+/// (ending in `(`) in the code, a word anywhere outside a comment.
+fn writes(file: &Source, needle: &str) -> Vec<String> {
+    let call = needle.ends_with('(');
+    let haystack = if call { &file.code } else { &file.text };
+    let len = needle.chars().count();
     find_all(haystack, needle)
         .into_iter()
         .filter(|&at| at == 0 || !ident(haystack[at - 1]))
+        .filter(|&at| call || haystack.get(at + len).is_none_or(|&c| !ident(c)))
         .filter(|&at| !file.code[..at].ends_with(&['f', 'n', ' ']))
-        .map(|at| enclosing(&file.code, at))
+        .map(|at| place(file, at))
         .collect()
+}
+
+/// Whether `at` is inside a `use` declaration.
+fn in_use(code: &[char], at: usize) -> bool {
+    find_all(&code[..at], "use ")
+        .into_iter()
+        .rfind(|&i| i == 0 || !ident(code[i - 1]))
+        .is_some_and(|i| !code[i..at].contains(&';'))
+}
+
+/// Each place a writer is named but not called or defined: a function value.
+fn values(file: &Source) -> Vec<String> {
+    let mut out = Vec::new();
+    for writer in WRITERS {
+        let len = writer.chars().count();
+        for at in find_all(&file.code, writer) {
+            let after = file.code[at + len..].iter().find(|c| !c.is_whitespace());
+            let word = (at == 0 || !ident(file.code[at - 1]))
+                && file.code.get(at + len).is_none_or(|&c| !ident(c));
+            if word
+                && after != Some(&'(')
+                && !file.code[..at].ends_with(&['f', 'n', ' '])
+                && !in_use(&file.code, at)
+            {
+                out.push(format!(
+                    "{}: {} takes {writer} as a value",
+                    file.path,
+                    place(file, at)
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// What is wrong with `files` against `writes` and `cleaning`.
@@ -259,28 +443,25 @@ fn faults(
     listed: &[(&str, &str, &str, usize, &str)],
     cleaning: &[(&str, &str)],
 ) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut needles: Vec<&str> = listed.iter().map(|w| w.0).collect();
-    needles.sort_unstable();
-    needles.dedup();
-    for needle in needles {
+    let mut out: Vec<String> = files.iter().flat_map(values).collect();
+    for &needle in NEEDLES {
         for file in files {
             let mut found = writes(file, needle);
             found.sort();
-            let mut fns = found.clone();
-            fns.dedup();
-            for function in fns {
-                let count = found.iter().filter(|f| **f == function).count();
+            let mut places = found.clone();
+            places.dedup();
+            for at in places {
+                let count = found.iter().filter(|f| **f == at).count();
                 let entry = listed
                     .iter()
-                    .find(|w| w.0 == needle && w.1 == file.path && w.2 == function);
+                    .find(|w| w.0 == needle && w.1 == file.path && w.2 == at);
                 match entry {
                     None => out.push(format!(
-                        "{}: {function} writes {needle} {count} times, and WRITES doesn't list it",
+                        "{}: {at} writes {needle} {count} times, and WRITES doesn't list it",
                         file.path
                     )),
                     Some(w) if w.3 != count => out.push(format!(
-                        "{}: {function} writes {needle} {count} times, not the {} WRITES lists",
+                        "{}: {at} writes {needle} {count} times, not the {} WRITES lists",
                         file.path, w.3
                     )),
                     Some(_) => {}
@@ -289,9 +470,15 @@ fn faults(
         }
     }
     for w in listed {
+        if !NEEDLES.contains(&w.0) {
+            out.push(format!(
+                "WRITES lists {}, which NEEDLES doesn't scan for",
+                w.0
+            ));
+        }
         let present = files
             .iter()
-            .any(|f| f.path == w.1 && writes(f, w.0).iter().any(|function| function == w.2));
+            .any(|f| f.path == w.1 && writes(f, w.0).iter().any(|at| at == w.2));
         if !present {
             out.push(format!(
                 "WRITES lists {} in {}'s {}, which is gone",
@@ -350,15 +537,21 @@ fn faults(
 /// (#1977).
 #[test]
 fn every_mcp_answer_leaves_through_the_cleaner() {
-    let files = sources_in(&["src/mcp"]);
+    let all = rust_files("src/mcp");
+    let files = production(&all);
     let calls: usize = files
         .iter()
         .map(|f| writes(f, "send_tool_result(").len())
         .sum();
     assert!(
-        files.len() >= 15 && calls >= 10,
-        "premise: the scan found {} files and {calls} tool answers",
-        files.len()
+        files.len() >= 15 && calls >= 10 && all.len() > files.len(),
+        "premise: the scan found {} files of {}, and {calls} tool answers",
+        files.len(),
+        all.len()
+    );
+    assert!(
+        files.iter().all(|f| f.path != "src/mcp/tests/mod.rs"),
+        "premise: the tests' files are told apart by their declaration"
     );
     let faults = faults(&files, WRITES, CLEANING);
     assert!(
@@ -368,72 +561,138 @@ fn every_mcp_answer_leaves_through_the_cleaner() {
     );
 }
 
-/// A file's production half, as the scan reads it.
-fn source(path: &str, src: &str) -> Source {
-    let half = crate::guard_support::production_half(src);
-    Source {
-        path: path.into(),
-        text: half.chars().collect(),
-        code: crate::guard_support::code_only(&half).chars().collect(),
-    }
-}
-
 /// The guard reads each way round it: a raw write it doesn't list, a
-/// cleaner taken out, a listed write gone, a public builder.
+/// cleaner taken out, a listed write gone, a public builder, an answer moved
+/// between tools, a frame by serde or `format!`, a writer as a value, and a
+/// production file named like a test's.
 #[test]
 fn the_guard_reads_each_way_round_it() {
     const FRAMING: &str = "fn send_tool_result(w: W, t: &str) { send_tool_text(w, &answer::cleaned(t)) }\n\
         fn send_tool_error(w: W, t: &str) { send_tool_text(w, &answer::cleaned(t)) }\n\
         fn send_file_bytes(w: W, t: &str) { send_tool_text(w, t) }\n\
         fn send_tool_text(w: W, t: &str) { send_result(w, t) }\n";
-    let listed: &[(&str, &str, &str, usize, &str)] = &[(
-        "send_result(",
-        "src/mcp/framing.rs",
-        "send_tool_text",
-        1,
-        "",
-    )];
+    const TOOLS: &str = "fn handle_tools_call(w: W, name: &str) {\n\
+        match name {\n\
+        \"git_diff\" => send_file_bytes(w, patch),\n\
+        \"release_worktree\" => send_tool_result(w, path),\n\
+        _ => {}\n\
+        }\n\
+        }\n";
+    let listed: &[(&str, &str, &str, usize, &str)] = &[
+        (
+            "send_result(",
+            "src/mcp/framing.rs",
+            "send_tool_text",
+            1,
+            "",
+        ),
+        (
+            "send_file_bytes(",
+            "src/mcp/protocol.rs",
+            "handle_tools_call/git_diff",
+            1,
+            "",
+        ),
+    ];
     let cleaning: &[(&str, &str)] = &[("src/mcp/framing.rs", "send_tool_result")];
     let check = |files: &[Source]| faults(files, listed, cleaning);
+    let with = |path: &str, src: &str| {
+        vec![
+            source("src/mcp/framing.rs", FRAMING),
+            source("src/mcp/protocol.rs", TOOLS),
+            source(path, src),
+        ]
+    };
+    let quiet = "fn quiet() {}\n";
     assert_eq!(
-        check(&[source("src/mcp/framing.rs", FRAMING)]),
+        check(&with("src/mcp/quiet.rs", quiet)),
         Vec::<String>::new()
     );
+    let swapped = TOOLS
+        .replace("send_file_bytes(w, patch)", "send_tool_result(w, patch)")
+        .replace("send_tool_result(w, path)", "send_file_bytes(w, path)");
     for (what, files, says) in [
         (
             "a raw write",
-            vec![
-                source("src/mcp/framing.rs", FRAMING),
-                source(
-                    "src/mcp/protocol.rs",
-                    "fn list_scopes(w: W) { send_result(w, raw) }\n",
-                ),
-            ],
+            with(
+                "src/mcp/scopes.rs",
+                "fn list_scopes(w: W) { send_result(w, raw) }\n",
+            ),
             "list_scopes writes send_result( 1 times",
         ),
         (
             "a cleaner taken out",
-            vec![source(
-                "src/mcp/framing.rs",
-                &FRAMING.replacen("&answer::cleaned(t)", "t", 1),
-            )],
+            vec![
+                source(
+                    "src/mcp/framing.rs",
+                    &FRAMING.replacen("&answer::cleaned(t)", "t", 1),
+                ),
+                source("src/mcp/protocol.rs", TOOLS),
+            ],
             "send_tool_result doesn't clean",
         ),
         (
             "a listed write gone",
-            vec![source(
-                "src/mcp/framing.rs",
-                &FRAMING.replace("send_result(w, t)", "w.write(t)"),
-            )],
+            vec![
+                source(
+                    "src/mcp/framing.rs",
+                    &FRAMING.replace("send_result(w, t)", "w.write(t)"),
+                ),
+                source("src/mcp/protocol.rs", TOOLS),
+            ],
             "which is gone",
         ),
         (
             "a public builder",
-            vec![source(
-                "src/mcp/framing.rs",
-                &FRAMING.replace("fn send_tool_text", "pub(super) fn send_tool_text"),
-            )],
+            vec![
+                source(
+                    "src/mcp/framing.rs",
+                    &FRAMING.replace("fn send_tool_text", "pub(super) fn send_tool_text"),
+                ),
+                source("src/mcp/protocol.rs", TOOLS),
+            ],
             "not private",
+        ),
+        (
+            "an answer moved between tools",
+            vec![
+                source("src/mcp/framing.rs", FRAMING),
+                source("src/mcp/protocol.rs", &swapped),
+            ],
+            "handle_tools_call/release_worktree writes send_file_bytes(",
+        ),
+        (
+            "a frame by serde",
+            with(
+                "src/mcp/frame.rs",
+                "#[derive(Serialize)] struct Frame { jsonrpc: &'static str, result: Value }\n\
+                 fn answer(w: W, r: Value) { let _ = write!(w, \"{}\", to_string(&Frame { jsonrpc: \"2.0\", result: r })); }\n",
+            ),
+            "writes jsonrpc",
+        ),
+        (
+            "a frame by format!",
+            with(
+                "src/mcp/frame.rs",
+                "fn answer(w: W, r: &str) { let _ = write!(w, \"{{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"result\\\":{r}}}\"); }\n",
+            ),
+            "answer writes jsonrpc",
+        ),
+        (
+            "a hand-written header",
+            with(
+                "src/mcp/frame.rs",
+                "fn answer(w: W, b: &str) { let _ = write!(w, \"Content-Length: {}\\r\\n\\r\\n{b}\", b.len()); }\n",
+            ),
+            "answer writes Content-Length",
+        ),
+        (
+            "a writer as a value",
+            with(
+                "src/mcp/frame.rs",
+                "use super::framing::send_result;\nfn answer(w: W, r: Value) { let send = send_result; send(w, r) }\n",
+            ),
+            "answer takes send_result as a value",
         ),
     ] {
         let found = check(&files);
@@ -442,4 +701,29 @@ fn the_guard_reads_each_way_round_it() {
             "{what} missed: {found:?}"
         );
     }
+    let named_like_a_test = production(&[
+        (
+            "src/mcp/mod.rs".to_owned(),
+            "mod framing;\n#[cfg(test)]\nmod tests;\n".to_owned(),
+        ),
+        ("src/mcp/framing.rs".to_owned(), FRAMING.to_owned()),
+        (
+            "src/mcp/tests.rs".to_owned(),
+            "fn t() { send_result(w, raw) }\n".to_owned(),
+        ),
+        (
+            "src/mcp/raw_tests.rs".to_owned(),
+            "fn raw(w: W) { send_result(w, raw) }\n".to_owned(),
+        ),
+    ]);
+    let paths: Vec<&str> = named_like_a_test.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "src/mcp/mod.rs",
+            "src/mcp/framing.rs",
+            "src/mcp/raw_tests.rs"
+        ],
+        "a file is test code by its declaration, not its name"
+    );
 }

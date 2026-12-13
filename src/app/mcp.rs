@@ -821,24 +821,29 @@ impl App {
             entry.info.activity = live.status;
         }
         let pane_id = entry.info.id.clone();
-        let shown = entry.info.shown_label();
+        let label = entry
+            .info
+            .label
+            .as_given(AsGiven::ReportStatusAnswer)
+            .to_owned();
         self.state.agent_hud_status_reported(&pane_id);
-        report_answer(&status, idx + 1, &shown, decision.err())
+        report_answer(&status, idx + 1, &label, decision.err())
     }
 }
 
 /// What a status report answers: set, or recorded with why it wasn't applied.
-/// `shown` is the tab's label as shown.
+/// `tab` is the tab's label whole, which `mcp::answer` cleans on its way
+/// out, never cut (owner's ruling 6, #1977).
 fn report_answer(
     status: &str,
     pane: usize,
-    shown: &str,
+    tab: &str,
     ignored: Option<&str>,
 ) -> crate::mcp_cmd::McpResponse {
     let message = match ignored {
-        None => format!("status '{status}' set for pane {pane} ({shown})"),
+        None => format!("status '{status}' set for pane {pane} ({tab})"),
         Some(reason) => {
-            format!("status '{status}' recorded for pane {pane} ({shown}); not applied: {reason}")
+            format!("status '{status}' recorded for pane {pane} ({tab}); not applied: {reason}")
         }
     };
     crate::mcp_cmd::McpResponse::Ok { message }
@@ -909,7 +914,7 @@ fn hold_waiting(
         message: format!(
             "status 'waiting' recorded for pane {} ({}); not applied: {HELD_FOR_TURN_END}",
             idx + 1,
-            info.shown_label()
+            info.label.as_given(AsGiven::HeldStatusAnswer)
         ),
     }
 }

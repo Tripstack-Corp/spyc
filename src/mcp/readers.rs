@@ -683,11 +683,19 @@ pub(super) fn git_diff_reply(root: &Path, args: &Value) -> Result<String, String
 /// `DiffModel` already carries 1-based hunk line numbers and marker-free line
 /// text (the renderer's job is to add markers), so this is a faithful
 /// reconstruction an agent can read or feed to `git apply`.
+///
+/// The hunks' lines are the file's bytes and stay as they are; each name spyc
+/// writes around them, in the `diff --git`, `---`/`+++`, rename, copy,
+/// binary and submodule lines and an error's, is cleaned
+/// ([`super::answer::cleaned_text`]), so a file name can't move the
+/// agent's terminal or hide in its view of the patch.
 fn diff_model_to_unified(model: &DiffModel) -> String {
     let mut out = String::new();
     for f in &model.files {
-        let old = f.old_path.as_deref();
-        let new = f.new_path.as_deref();
+        let old_name = f.old_path.as_deref().map(super::answer::cleaned_text);
+        let new_name = f.new_path.as_deref().map(super::answer::cleaned_text);
+        let old = old_name.as_deref();
+        let new = new_name.as_deref();
         // `diff --git a/X b/Y`: the new path on both sides for a modify/add, the
         // old path on both for a delete, the pair for a rename/copy.
         let a_name = old.or(new).unwrap_or("");
@@ -733,7 +741,7 @@ fn diff_model_to_unified(model: &DiffModel) -> String {
                 );
             }
             DiffKind::Error(msg) => {
-                let _ = writeln!(out, "diff error: {msg}");
+                let _ = writeln!(out, "diff error: {}", super::answer::cleaned_text(msg));
             }
             // A pure rename / mode change carries no hunks — git emits only the
             // rename headers above, no `---`/`+++`. So skip the file headers and
