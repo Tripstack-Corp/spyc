@@ -249,7 +249,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     passed: `t` asks again, naming it.
   - `c` restores a copy, when it may still run there: its agents start
     fresh, and the other machine's saved session and jar tokens stay as
-    they were.
+    they were. A tab with no command, your shell, starts too. A tab running
+    any other program isn't started, since the program may still run
+    there: it says this is a copy and where the original may still run,
+    and `^a R` starts it.
   - `Enter` or any other key starts a new session.
 
   Such a session is never dropped to keep the list at 20. A session
