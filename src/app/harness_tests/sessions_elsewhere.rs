@@ -259,6 +259,36 @@ fn a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command
     });
 }
 
+/// `^a R` starts the program a copy of a session saved elsewhere left
+/// unstarted (#1848), in its own tab, asking nothing first: no program runs
+/// there to lose.
+#[test]
+fn a_restart_starts_the_program_a_copy_left_unstarted() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let mut app = copy_with_a_shell_a_command_and_an_agent(&dir, &ran);
+        super::jar_start::tabs(&mut app).switch_to(1);
+        assert!(
+            unstarted(&mut app, 1),
+            "premise: the copy left it unstarted"
+        );
+        app.restart_active_tab();
+        assert!(
+            matches!(app.state.mode, Mode::Normal),
+            "^a R asked before starting a tab with no program"
+        );
+        super::jar_start::eventually("the program to run", || ran.exists());
+        assert!(!unstarted(&mut app, 1), "the tab is still a stand-in");
+        assert_eq!(
+            super::jar_start::tabs(&mut app).len(),
+            3,
+            "it took another tab"
+        );
+    });
+}
+
 /// The conversation a codex tab saved, in the tests that resume one.
 const CONVERSATION: &str = "0190f000-1848-7000-8000-00000000c0de";
 
