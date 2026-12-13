@@ -13,25 +13,52 @@
 //!   in a literal, an escaped `\"jsonrpc\"` in a `format!`, or a serde
 //!   struct's field) and every `Content-Length` (a hand-written frame's
 //!   header) is one [`WRITES`] lists by its file and place, with what it
-//!   carries, and the count in each is the one listed. A place is a
-//!   function, and in `handle_tools_call` the tool whose arm holds it, so an
-//!   answer moved from one tool's arm to another's fails here;
-//! - a call is a writer's name as a word and then `(`, with any space or
-//!   comment between (`send_result (`, `send_result /* … */ (`), so a
-//!   brace macro's `pass! { send_result (…) }` counts;
-//! - none of the writers is taken as a value (`let send = send_result;`)
-//!   or renamed by a `use … as` (`use framing::send_result as reply;`),
-//!   either of which would let a call go by another name.
+//!   carries, and the count in each is the one listed;
+//! - a place is the function whose body holds the write (a macro's body
+//!   between two functions is in none), then the arm of the outermost
+//!   `match` there that holds it, by its whole pattern (`ping`,
+//!   `release_worktree | git_diff`, `tools/call if closed`), then the
+//!   `macro_rules!` and the closure that hold it, if any. So an answer
+//!   moved to another arm, an arm that answers for two names, and a write
+//!   in a closure or a macro, which can carry any answer, each fail here;
+//! - a call is a writer's name as a word and then `(`, with any space,
+//!   comment or turbofish between (`send_result (`, `send_result /* … */
+//!   (`, `send_result::<W>(`), so a brace macro's `pass! { send_result (…) }`
+//!   counts;
+//! - none of the writers is taken as a value (`let send = send_result;`),
+//!   named in a macro's body, or renamed by a `use … as` (`use
+//!   framing::send_result as reply;`), any of which would let a call go by
+//!   another name.
 //!
 //! A new answer, or a new way out, fails here until it is listed: one that
 //! carries text spyc didn't write goes through `send_tool_result` instead.
-//! The scan matches words, so what it can't see: a frame whose `jsonrpc` or
-//! `Content-Length` is put together from pieces (`concat!("json", "rpc")`);
-//! a writer outside `src/mcp/` handed the socket; a cleaner called and its
-//! result dropped. The harness test `app::harness_tests::mcp_answers` reads
-//! every tool's answer over the wire.
+//!
+//! The scan reads words and brackets, not Rust, so here is what it can't
+//! see:
+//! - what a listed write carries: `"ping" => send_result(w, id, v)` with
+//!   `v` made from a request's text passes;
+//! - a frame whose `jsonrpc` or `Content-Length` is put together from
+//!   pieces (`concat!("json", "rpc")`);
+//! - a writer outside `src/mcp/` handed the socket;
+//! - a cleaner called and its result dropped;
+//! - the value of a constant an arm is named by: `BEHIND_METHOD =>` is
+//!   the place `BEHIND_METHOD`, whatever it holds;
+//! - one write that answers several requests from `if` and `else`
+//!   branches in one function, or from a loop, counts once;
+//! - a closure the scan doesn't take for one: its `|` read as an or (after
+//!   a name or a `)`).
+//!
+//! A runtime test reads what the guard can't: `dispatch_for`'s every
+//! answer, with hostile text in every field (`protocol::tests`), and the
+//! harness test `app::harness_tests::mcp_answers`, every tool's answer
+//! over the wire.
 
 use crate::shown_guard::{find_all, ident};
+
+mod places;
+use places::{
+    Source, body, called, defined_at, definition, in_use, macro_bodies, place, renamed, source,
+};
 
 /// Each place an answer, or a message, is written outside a tool's cleaned
 /// answer: what is called, built or named, the file and place it is in, how
@@ -61,9 +88,16 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_result(",
         "src/mcp/protocol.rs",
-        "dispatch_for",
-        2,
-        "`ping`'s empty answer and `spyc/behind`'s bool, which `spyc attach` reads",
+        "dispatch_for/ping",
+        1,
+        "`ping`'s empty answer",
+    ),
+    (
+        "send_result(",
+        "src/mcp/protocol.rs",
+        "dispatch_for/BEHIND_METHOD",
+        1,
+        "`spyc/behind`'s bool, which `spyc attach` reads",
     ),
     (
         "send_result(",
@@ -103,9 +137,16 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_result(",
         "src/mcp/protocol/control.rs",
-        "request",
-        2,
-        "`spyc/upgrade`'s and `spyc/shutdown`'s answers, to spyc's own `attach` and `shutdown`",
+        "request/UPGRADE_METHOD",
+        1,
+        "`spyc/upgrade`'s answer, to spyc's own `attach`",
+    ),
+    (
+        "send_result(",
+        "src/mcp/protocol/control.rs",
+        "request/_",
+        1,
+        "`spyc/shutdown`'s empty answer, to spyc's own `shutdown`",
     ),
     (
         "send_message(",
@@ -145,14 +186,14 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_message(",
         "src/mcp/follow.rs",
-        "send",
+        "send/None",
         1,
         "the proxy's message to spyc's socket, not an answer",
     ),
     (
         "send_message(",
         "src/mcp/follow.rs",
-        "write_spyc",
+        "write_spyc/closure",
         1,
         "the proxy's queued messages to spyc's socket, not answers",
     ),
@@ -195,8 +236,15 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "jsonrpc",
         "src/mcp/server.rs",
         "inert_reply",
-        2,
+        1,
         "the inert server's constants, to an agent spyc didn't launch",
+    ),
+    (
+        "jsonrpc",
+        "src/mcp/server.rs",
+        "inert_reply/_",
+        1,
+        "the inert server's refusal, a constant, to an agent spyc didn't launch",
     ),
     (
         "jsonrpc",
@@ -230,8 +278,15 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "Content-Length",
         "src/mcp/framing.rs",
         "read_lsp_message",
-        4,
+        3,
         "the reader's header and its errors, not a write",
+    ),
+    (
+        "Content-Length",
+        "src/mcp/framing.rs",
+        "read_lsp_message/closure",
+        1,
+        "the reader's error for a missing header, not a write",
     ),
     (
         "Content-Length",
@@ -271,75 +326,6 @@ const CLEANING: &[(&str, &str)] = &[
     ("src/mcp/protocol.rs", "handle_resources_read"),
 ];
 
-/// Where `fn name` is defined in `code`, at the `fn`.
-fn definition(code: &[char], name: &str) -> Option<usize> {
-    find_all(code, &format!("fn {name}"))
-        .into_iter()
-        .find(|&at| {
-            code.get(at + 3 + name.chars().count())
-                .is_none_or(|&c| !ident(c))
-        })
-}
-
-/// The body of the function defined at `at`: from its first `{` to the
-/// brace that closes it, literals and comments blanked.
-fn body(code: &[char], at: usize) -> String {
-    let open = (at..code.len())
-        .find(|&i| code[i] == '{')
-        .expect("a function has a body");
-    let mut depth = 0;
-    for (i, &c) in code.iter().enumerate().skip(open) {
-        match c {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return code[open..=i].iter().collect();
-                }
-            }
-            _ => {}
-        }
-    }
-    panic!("premise: an unclosed function body");
-}
-
-/// The function whose body holds `at`: the last `fn` before it.
-fn enclosing(code: &[char], at: usize) -> String {
-    let start = find_all(&code[..at], "fn ")
-        .into_iter()
-        .rev()
-        .find(|&i| i == 0 || !ident(code[i - 1]))
-        .map_or(at, |i| i + 3);
-    code[start..].iter().take_while(|&&c| ident(c)).collect()
-}
-
-/// A file's production half as the scan reads it: its text with comments
-/// blanked and literals kept, and its code with both blanked, char for char.
-struct Source {
-    path: String,
-    text: Vec<char>,
-    code: Vec<char>,
-}
-
-/// `src`, the file at `path`, as the scan reads it.
-fn source(path: &str, src: &str) -> Source {
-    let half = crate::guard_support::production_half(src);
-    let text: Vec<char> = crate::guard_support::without_comments(&half)
-        .chars()
-        .collect();
-    let code: Vec<char> = crate::guard_support::code_only(&half).chars().collect();
-    assert_eq!(
-        text.len(),
-        code.len(),
-        "premise: both keep each char's place"
-    );
-    Source {
-        path: path.into(),
-        text,
-        code,
-    }
-}
-
 /// The files of `all` (path, source) that production compiles: every one
 /// but those a test cfg declares, whatever their names.
 fn production(all: &[(String, String)]) -> Vec<Source> {
@@ -371,46 +357,9 @@ fn rust_files(dir: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The tool whose match arm holds `at`: the last `"name" =>` before it.
-fn arm(text: &[char], at: usize) -> String {
-    let Some(close) = find_all(&text[..at], "\" =>").last().copied() else {
-        return String::new();
-    };
-    let open = text[..close]
-        .iter()
-        .rposition(|&c| c == '"')
-        .map_or(close, |i| i + 1);
-    text[open..close].iter().collect()
-}
-
-/// Where `at` is: its function, and in `handle_tools_call` its tool too.
-fn place(file: &Source, at: usize) -> String {
-    let function = enclosing(&file.code, at);
-    if function == "handle_tools_call" {
-        format!("{function}/{}", arm(&file.text, at))
-    } else {
-        function
-    }
-}
-
-/// The first char after `at` in `code` that isn't whitespace; a blanked
-/// comment is whitespace.
-fn next_char(code: &[char], at: usize) -> Option<char> {
-    code.get(at..)?.iter().copied().find(|c| !c.is_whitespace())
-}
-
-/// Whether the word at `at` is a function's name where it is defined:
-/// `fn`, as a word, before it.
-fn defined_at(code: &[char], at: usize) -> bool {
-    let Some(end) = code[..at].iter().rposition(|c| !c.is_whitespace()) else {
-        return false;
-    };
-    end >= 1 && code[end - 1] == 'f' && code[end] == 'n' && (end < 2 || !ident(code[end - 2]))
-}
-
 /// Each place `needle` is written in `file`, but a definition: a call
 /// (a needle ending in `(`: the name as a word in the code, then `(` after
-/// any space or comment), or a word anywhere outside a comment.
+/// any space, comment or turbofish), or a word anywhere outside a comment.
 fn writes(file: &Source, needle: &str) -> Vec<String> {
     let (word, call) = needle
         .strip_suffix('(')
@@ -421,31 +370,17 @@ fn writes(file: &Source, needle: &str) -> Vec<String> {
         .into_iter()
         .filter(|&at| at == 0 || !ident(haystack[at - 1]))
         .filter(|&at| haystack.get(at + len).is_none_or(|&c| !ident(c)))
-        .filter(|&at| !call || next_char(&file.code, at + len) == Some('('))
+        .filter(|&at| !call || called(&file.code, at + len))
         .filter(|&at| !defined_at(&file.code, at))
         .map(|at| place(file, at))
         .collect()
 }
 
-/// Whether `at` is inside a `use` declaration.
-fn in_use(code: &[char], at: usize) -> bool {
-    find_all(&code[..at], "use ")
-        .into_iter()
-        .rfind(|&i| i == 0 || !ident(code[i - 1]))
-        .is_some_and(|i| !code[i..at].contains(&';'))
-}
-
-/// Whether the word that ends at `end` is followed by `as`, a rename.
-fn renamed(code: &[char], end: usize) -> bool {
-    let Some(at) = (end..code.len()).find(|&i| !code[i].is_whitespace()) else {
-        return false;
-    };
-    code[at..].starts_with(&['a', 's']) && code.get(at + 2).is_none_or(|&c| !ident(c))
-}
-
 /// Each place a writer is named but not called or defined: a function
-/// value, or a `use` that gives it another name.
+/// value, or a `use` that gives it another name. Named in a
+/// `macro_rules!` body, it is a value even after a `use`.
 fn values(file: &Source) -> Vec<String> {
+    let macros = macro_bodies(&file.code);
     let mut out = Vec::new();
     for writer in WRITERS {
         let len = writer.chars().count();
@@ -455,14 +390,17 @@ fn values(file: &Source) -> Vec<String> {
             if !word || defined_at(&file.code, at) {
                 continue;
             }
-            if in_use(&file.code, at) {
+            let in_macro = macros
+                .iter()
+                .any(|&(_, open, close)| open < at && at < close);
+            if in_use(&file.code, at) && !in_macro {
                 if renamed(&file.code, at + len) {
                     out.push(format!(
                         "{}: a use renames {writer}, so its calls go by another name",
                         file.path
                     ));
                 }
-            } else if next_char(&file.code, at + len) != Some('(') {
+            } else if !called(&file.code, at + len) {
                 out.push(format!(
                     "{}: {} takes {writer} as a value",
                     file.path,
