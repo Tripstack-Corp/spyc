@@ -159,6 +159,7 @@ const FILES: &[&str] = &[
     "src/config/agent_hud.rs",
     "src/project_id.rs",
     "src/proc_group/exact.rs",
+    "src/proc_group/table.rs",
 ];
 
 /// Types from outside spyc that a manifest holds, none of them an enum of
@@ -502,6 +503,11 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
             // Without it the seconds decide, as before #1708; a pid reused
             // within them is taken for the spyc, and the session is left.
             ("process_exact", Same),
+            // Where the spyc that saved it ran (#1848): without it a session
+            // another machine runs is judged by a pid that names nothing here,
+            // taken for gone, and restored with no question. It came after
+            // version 3 reached main, before any release read version 3.
+            ("process_table", Runs),
             ("active_project", Same),
             ("projects", Runs),
             ("scope_claims", Same),
@@ -585,6 +591,18 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
     (
         "Exact",
         &[("boot_id", Same), ("start_ticks", Same), ("start_us", Same)],
+    ),
+    // Without the boot, the record reads as an older spyc's, judged by its
+    // pid. Without the pid namespace or the machine, the record reads as
+    // another table's, held; the host only names it.
+    (
+        "Table",
+        &[
+            ("boot", Runs),
+            ("pid_ns", Same),
+            ("place", Same),
+            ("host", Same),
+        ],
     ),
     (
         "JarProcess",
