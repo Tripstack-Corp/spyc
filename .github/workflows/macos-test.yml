@@ -57,4 +57,4 @@ jobs:
       - name: Toolchain + C compiler
         run: rustc --version && cc --version
       - name: Tests
-        run: make test
+        run: cargo test --locked --workspace --all-targets --no-fail-fast
