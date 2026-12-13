@@ -116,20 +116,27 @@ pub fn root_marker_path_in(state_dir: &Path, pid: u32) -> PathBuf {
 
 /// Socket path for the current process. `None` when [`state_dir`] is.
 /// Ask the spyc with `pid` to `:upgrade`: `spyc attach` from a newer
-/// install, once the user said yes, with the session's `token`. `Ok` once
-/// it has said it is upgrading; an error says why it won't, or that it
-/// predates the question (H7).
-pub fn ask_upgrade(pid: u32, token: &[u8]) -> anyhow::Result<()> {
+/// install, once the user said yes, with the session's `token`, waiting up
+/// to `wait` for the answer. `Ok` once it has said it is upgrading; an
+/// error says why it won't, or that it predates the question (H7).
+pub fn ask_upgrade(pid: u32, token: &[u8], wait: std::time::Duration) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
     let reply = request_within(
         &sock,
         protocol::UPGRADE_METHOD,
         &control_params(token),
-        UPGRADE_ANSWER_WAIT,
+        wait,
     )?;
     if reply["error"]["code"] == -32601 {
         anyhow::bail!("its spyc predates answering an upgrade: attach, then `:upgrade` in it");
+    }
+    if reply["error"]["code"] == protocol::LOOP_DIDNT_ANSWER {
+        let why = reply["error"]["message"]
+            .as_str()
+            .unwrap_or("its loop didn't answer");
+        return Err(anyhow::anyhow!("{why}"))
+            .context(NoAnswer(protocol::UPGRADE_METHOD.to_owned()));
     }
     if let Some(why) = reply["error"]["message"].as_str() {
         anyhow::bail!("{why}");
@@ -143,7 +150,7 @@ pub fn ask_upgrade(pid: u32, token: &[u8]) -> anyhow::Result<()> {
 
 /// How long `spyc attach` waits for a spyc's answer to an upgrade: past the
 /// socket thread's own waits for its loop, on the token and on the upgrade.
-const UPGRADE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+pub const UPGRADE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// A control request's parameters: the session's `token`, which its spyc
 /// requires (the 3.0 review, E1).
@@ -246,8 +253,22 @@ fn request_within(
     framing::send_message(&mut stream, &msg.to_string())
         .with_context(|| format!("send spyc {method}"))?;
     let answer = framing::read_lsp_message(&mut std::io::BufReader::new(stream))
-        .with_context(|| format!("spyc's answer to {method}"))?;
-    serde_json::from_str(&answer).with_context(|| format!("spyc's answer to {method}"))
+        .with_context(|| NoAnswer(method.to_owned()))?;
+    serde_json::from_str(&answer).with_context(|| NoAnswer(method.to_owned()))
+}
+
+/// A request sent whose answer never came, came in a form that can't be
+/// read, or came as its socket thread's word that the loop didn't answer in
+/// time (`protocol::LOOP_DIDNT_ANSWER`): the spyc may have acted on it or
+/// not, and the asker can't tell which. Context on the error a request returns, found with
+/// `downcast_ref`.
+#[derive(Debug)]
+pub struct NoAnswer(String);
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no answer from spyc to {}", self.0)
+    }
 }
 
 /// Ask the spyc at `sock` to shut down, with the session's `token`, and read
@@ -278,6 +299,7 @@ mod framing;
 mod hooks;
 mod moved;
 mod protocol;
+mod proxy;
 /// Root-based readers (git/fs/file) shared with the Lua engine's live-read API
 /// (`src/lua/api.rs`). Every reader here is root-scoped and thread-safe (reads
 /// fs/gix directly, no `App`), so the off-main-thread Lua worker calls them the

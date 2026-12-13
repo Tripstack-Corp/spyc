@@ -738,6 +738,7 @@ impl App {
         } = report;
         let keep_detail = self.state.active_project().config.notify.blocked_detail;
         let detail = waiting::take_detail(hook_event.as_mut(), keep_detail);
+        let status = known_status(status);
         let Some(activity) = report_activity(&status) else {
             return McpResponse::Error {
                 message: format!("unknown status: {status}"),
@@ -911,6 +912,17 @@ fn hold_waiting(
             info.shown_label()
         ),
     }
+}
+
+/// The state a report names, one this spyc doesn't know read as `working`,
+/// the nearest known state (#1449 H11): a status hook runs the installed
+/// spyc, which a later install may have taught a state this running spyc
+/// predates, and the tab's dot should move rather than stay where it was.
+/// An empty name, or `unknown`, stays as it is, and is refused
+/// ([`crate::mcp_cmd::applied_status`]).
+fn known_status(status: String) -> String {
+    let applied = crate::mcp_cmd::applied_status(&status).map(str::to_owned);
+    applied.unwrap_or(status)
 }
 
 /// The state a `report_status` name sets, Codex's correlated question

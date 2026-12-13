@@ -2308,13 +2308,124 @@ come from one place, `src/mcp/deadline.rs`. The server answers within
 - the requested wait plus 2 s for `wait_for_scope_clear`.
 
 The proxy waits that budget plus a margin, and never less than
-`PROXY_IO_TIMEOUT` (20 s).
+`PROXY_IO_TIMEOUT` (20 s). A proxy runs as long as its agent, so after an
+upgrade or a handover it waits on a later spyc: the server publishes its
+budgets in its answer to `initialize`, and the proxy waits on those of the
+spyc it is connected to, its own table filling only what they leave out.
+"What a running proxy relies on from a later spyc" below has the rule.
 
 While the proxy waited a flat 20 s, nothing reported the gap. A real scope
 wait, or a slow worktree removal, simply cut the agent off, which defeated the
 one tool meant for queueing merges. A budget set anywhere but `reply_budget`
 brings the gap back. `the_proxy_outwaits_every_tools_reply_budget` checks
 every tool in the list.
+
+## What a running proxy relies on from a later spyc
+
+An agent's MCP proxy, `spyc --mcp`, runs as long as its agent, through every
+upgrade and handover, so a later spyc serves a proxy an earlier spyc started.
+Each item below is what a 3.0.0 proxy does, and so what every later spyc keeps
+for as long as a 3.0.0 proxy may run (#1440):
+
+- **The lookup at the jar.** A proxy whose spyc has gone asks the jar that
+  `SPYC_JAR_SOCKET` names where its owner is, by a lookup, and connects to the
+  Unix socket the jar's `describe` names as `owner_mcp` (R30a;
+  `tests/jar_process/describe.rs` pins the key and its value). A later spyc
+  records its MCP socket in each pane jar it owns, and serves a proxy there
+  with Content-Length framing.
+- **The `initialize` replay.** On that connection the proxy replays the
+  `initialize` it began with and `notifications/initialized`, with the
+  pane's id under `params._meta` as `spyc/paneId` and its directory as
+  `spyc/cwd`. `initialize` asks for the protocol version the first answer to
+  it negotiated, whatever the agent first asked for: 2024-11-05, for a 3.0.0
+  proxy. A spyc asked for 2024-11-05 answers 2024-11-05 and binds the
+  connection to the pane the id names; it may negotiate newer versions with
+  clients that ask for them. The proxy keeps the answer from the agent.
+- **The budgets.** The answer to `initialize` carries the spyc's reply budgets
+  in its `_meta`, MCP's place for an extension, under
+  `io.github.tripstack-corp.spyc/replyBudgetsMs`: an object from a tool's
+  name to the most milliseconds the spyc takes to answer a `tools/call` of
+  it, with its result or an error, and `default` for a tool the proxy doesn't
+  know and for any request but a `tools/call`. The proxy waits a request's
+  entry plus 5 s, and never less than 20 s.
+  It falls back to its own table for a tool whose entry it can't use (anything
+  but a whole number above zero) and for a tool it knows that the object
+  doesn't name; a tool it doesn't know gets `default`, or, when that is
+  missing or unusable, 5 s. Any other request gets `default`, or, when that
+  is missing or unusable, 20 s. A tool whose budget depends on its arguments
+  (`wait_for_scope_clear`) has no entry, and the proxy reckons it from the
+  call; a later spyc that changes such a budget gives the tool an entry at its
+  longest. A proxy that waits out the budget of a request the agent hasn't
+  cancelled answers the agent with an error and ends.
+- **Staying in step.** The proxy passes each message on as it comes, both
+  ways, while a call waits too. What the agent sends goes to the spyc: a
+  request, a notification such as a cancel (`notifications/cancelled`), or
+  its answer to a request of the spyc's, a message with an `id` and no
+  `method`, which waits for no reply. What the spyc sends goes to the agent:
+  a message with a `method`, a notification or a request of its own, as it
+  is, and each reply. A reply answers the agent's request with its id, or,
+  with no id or a null one, the oldest request still waiting; a reply to no
+  waiting request is dropped. A request's wait starts once the requests
+  before it are answered, as the spyc answers them in turn, and nothing else
+  that passes lengthens it. A request the agent cancels gets no answer from
+  the proxy, and its reply is dropped, but it stays before the requests after
+  it until that reply comes or its own wait runs out, whichever is first: a
+  spyc that reads nothing while a call runs (3.0.0 is one) reaches the cancel
+  and the next request only when the cancelled call ends. So the spyc
+  need not answer a cancelled request, and a request waits at most its own
+  wait plus, for each request before it, what was left of a cancelled one's
+  wait or the time the spyc took over any other. After an Esc during a
+  `wait_for_scope_clear`, the next request may wait about 600 s: a 3.0 spyc
+  doesn't read its socket during a call, so it sees that request only when
+  the cancelled call ends. That follows from the 3.0 server, not from a
+  choice of the proxy. A follow starts each waiting request's wait again, so
+  that bound runs from the follow. The proxy writes to the
+  spyc on a thread of its own, so a write that waits on a spyc busy with a
+  call holds up nothing else, and it takes the spyc for gone only when the
+  spyc's side of the connection ends or breaks. So a later spyc may ask the
+  agent something in the middle of a call, and wait for the answer before it
+  replies; that wait counts within the budget it publishes for the call,
+  since the proxy lengthens no wait for it.
+
+The tests that pin these are `initialize_asked_for_2024_11_05_answers_it_with_the_reply_budgets`,
+`a_follow_asks_for_the_version_the_session_negotiated`,
+`after_a_follow_a_call_outlasting_the_old_budget_is_answered_within_the_new_one`,
+`a_later_spycs_unasked_messages_reach_the_agent_and_each_request_its_own_reply`,
+`an_agents_cancel_reaches_the_spyc_mid_call`,
+`a_spycs_request_mid_call_reaches_the_agent_and_its_answer_the_spyc`,
+`traffic_during_a_call_doesnt_extend_its_wait`,
+`a_backlog_of_the_spycs_messages_doesnt_extend_a_wait`,
+`a_backlog_doesnt_lengthen_a_cancelled_requests_hold`,
+`a_call_after_a_cancelled_one_is_answered_once_this_builds_server_reaches_it`,
+`a_cancelled_calls_wait_running_out_starts_the_next_ones_and_ends_nothing`,
+`a_cancelled_calls_reply_after_the_next_answer_is_dropped`,
+`a_large_request_mid_call_waits_on_the_server_and_every_request_is_answered` and those in
+`src/mcp/deadline.rs`.
+
+## What a pane's program keeps from the spyc that started it
+
+A pane's program, and whatever it starts, keeps the environment it started
+with through every upgrade, handover and project move, so a later spyc serves
+programs an earlier spyc started (#1449). spyc puts three names in that
+environment, and each keeps its name and its meaning for as long as a program
+a 3.0.0 spyc started may run:
+
+- **`SSH_AUTH_SOCK`** (`src/pane/launch.rs`): the tab's own link,
+  `<runtime>/spyc/ssh-agents/<pane id>` (`pane::ssh_agent`). A later spyc
+  keeps each tab's link at that path and points it at the agent of the
+  terminal it has now; a link that moved would leave a running program's
+  `git push` with no agent.
+- **`SPYC_PANE_ID`** (`src/app/pane_tabs.rs`): the tab's id, which a
+  restore, a handover, an upgrade and a project's move keep. A later spyc
+  binds a connection whose `initialize` names it to that tab, and counts a
+  status report naming it as that tab's.
+- **`SPYC_MCP_SOCK`** (`src/app/pane_tabs.rs`): the MCP socket of the spyc
+  that started the tab, `mcp-<pid>.sock` in spyc's state directory. It goes
+  with that spyc; a proxy holding it then follows the tab's jar (SPYC-TRAP
+  `mcp-follows-jar`), as "What a running proxy relies on from a later spyc"
+  says.
+
+The jar sets a fourth, `SPYC_JAR_SOCKET`; `docs/JAR_PROTOCOL.md` holds it.
 
 ## The agents' MCP entry names no instance
 

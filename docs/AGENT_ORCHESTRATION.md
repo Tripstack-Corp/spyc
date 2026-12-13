@@ -149,6 +149,11 @@ reports `"terminationReason": "USER_CANCELED"`; either ends the turn. No
 general tool-completion hook clears `blocked`: a concurrent tool finishing is
 not proof that a separate permission/question prompt was answered.
 
+A hook runs the installed spyc, which may be newer than the spyc that owns the
+tab, so a report can name a state that spyc doesn't know. It counts as
+`working`, the nearest known state, so the dot moves rather than staying put.
+An empty state, or `unknown`, is still refused.
+
 agy's `done` needs **agy >= 1.1.10** (earlier versions evaluated `hooks.json`
 after their own termination checks, so the `Stop` handler spyc installs was
 unreachable; when `Stop` never arrives, agy's `working` report yields to output
@@ -479,7 +484,7 @@ persisted** (survives `-r`), and a claim is **auto-released when its tab closes*
 | Verb | What it does |
 |------|--------------|
 | `register_scope(paths, intent, pr?, note?)` | Claim a file set. `intent` = `editing` (informational) or `merging` (blocks others' waits). Returns `{claim_id, conflicting_merges}`. |
-| `list_scopes()` | The whole registry — who's touching what, intents, PRs. Check before you merge. |
+| `list_scopes()` | The whole registry — who's touching what, intents, PRs. Check before you merge. A claim's intent reads `unknown` when a later spyc saved one this spyc doesn't know; it blocks no one. |
 | `wait_for_scope_clear(paths, timeout_ms?)` | **Block** until no *other* owner's `merging` claim overlaps `paths`, or the timeout fires (default 5 min, hard cap 10 min). Returns `{outcome: cleared|timed_out, conflicts}`. Your own claims never block you. |
 | `release_scope(id)` | Drop a claim (also automatic on tab close). |
 

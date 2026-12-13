@@ -965,7 +965,11 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
     let Some(live) = info.carried_live.take().filter(|_| adopted) else {
         return;
     };
-    let Some(status) = AgentActivity::reportable(&live.status) else {
+    // A state a later spyc knows and this one doesn't lands as working,
+    // as a report of it would (#1449 H11).
+    let Some(status) =
+        crate::mcp_cmd::applied_status(&live.status).and_then(AgentActivity::reportable)
+    else {
         return;
     };
     let now = Instant::now();
@@ -1009,5 +1013,18 @@ mod tests {
         assert_eq!(info.activity, AgentActivity::Unknown);
         assert!(info.reported.is_none());
         assert!(info.carried_live.is_none());
+    }
+
+    /// #1449 H11 on the move path: a project moved from a later spyc carries
+    /// a state this spyc doesn't know, and it lands as working.
+    #[test]
+    fn a_carried_state_this_spyc_doesnt_know_lands_as_working() {
+        let mut info = carrying("a-later-state");
+        land_carried_status(&mut info, true);
+        assert_eq!(
+            info.activity,
+            AgentActivity::Working,
+            "the carried state was dropped"
+        );
     }
 }

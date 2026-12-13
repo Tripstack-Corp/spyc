@@ -8,8 +8,11 @@ use serde_json::{Value, json};
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
 mod control;
+pub(super) use control::LOOP_DIDNT_ANSWER;
 
-use super::deadline::{READ_TOOL_TIMEOUT, reply_budget, scope_wait_ms};
+use super::deadline::{
+    READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, reply_budget, scope_wait_ms,
+};
 use super::framing::{send_error, send_result, send_tool_error, send_tool_result};
 use super::readers::{
     claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
@@ -155,30 +158,6 @@ pub(super) const RELEASE_METHOD: &str = "spyc/release";
 /// save, which resolves each agent's conversation from its files.
 const RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The loop's JSON answer to `command`, or its error, within `wait`.
-fn ask_within(
-    tx: &std::sync::mpsc::Sender<McpRequest>,
-    command: McpCommand,
-    wait: std::time::Duration,
-) -> Result<Value, String> {
-    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-    tx.send(McpRequest {
-        command,
-        reply: reply_tx,
-        project: None,
-        pane_id: None,
-        conn: None,
-    })
-    .map_err(|_| "spyc's loop has gone".to_string())?;
-    match reply_rx.recv_timeout(wait) {
-        Ok(McpResponse::Ok { message }) => {
-            serde_json::from_str(&message).map_err(|e| e.to_string())
-        }
-        Ok(McpResponse::Error { message }) => Err(message),
-        Err(_) => Err("spyc didn't answer".into()),
-    }
-}
-
 fn tell(tx: &std::sync::mpsc::Sender<McpRequest>, command: McpCommand) {
     let (reply_tx, _) = std::sync::mpsc::channel();
     let _ = tx.send(McpRequest {
@@ -299,16 +278,13 @@ fn report_status_command(
     caller: &Caller,
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<McpCommand, String> {
-    let status = args["status"].as_str().unwrap_or("").to_string();
-    if crate::pane::AgentActivity::reportable(&status).is_none()
-        && !matches!(
-            status.as_str(),
-            crate::agent::codex_recovery::QUESTION_START
-                | crate::agent::codex_recovery::QUESTION_END
-        )
-    {
+    // A state this spyc doesn't know, from a later install's hook, goes on
+    // as `working` (#1449 H11).
+    let Some(status) =
+        crate::mcp_cmd::applied_status(args["status"].as_str().unwrap_or("")).map(String::from)
+    else {
         return Err("status must be one of: working, blocked, idle, done, waiting".into());
-    }
+    };
     let (pane_id, pane) = call_target("report_status", args, caller, tx)?;
     // The hook-only fields, which a connection bound to a tab never carries:
     // the status hook reports over a one-shot that never initializes.
@@ -553,6 +529,9 @@ fn handle_initialize(
         );
         tell_bound(tx, caller);
     }
+    // A 3.0.0 proxy asks for 2024-11-05 when it follows its jar here, and
+    // waits on the budgets in `_meta`: ARCHITECTURE.md → "What a running
+    // proxy relies on from a later spyc".
     send_result(
         w,
         id,
@@ -566,7 +545,8 @@ fn handle_initialize(
                 "name": SERVER_NAME,
                 "version": SERVER_VERSION
             },
-            "instructions": SERVER_INSTRUCTIONS
+            "instructions": SERVER_INSTRUCTIONS,
+            "_meta": { REPLY_BUDGETS_META: published_budgets() }
         }),
     )
 }

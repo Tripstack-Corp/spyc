@@ -22,6 +22,7 @@ mod attribution;
 mod coexistence;
 mod control;
 mod git_diff_base;
+mod later_server;
 mod slow_replies;
 mod status_events;
 
@@ -77,6 +78,40 @@ fn initialize_response() {
         instructions.contains("clean_worktree"),
         "names the full worktree lifecycle, not just create/remove"
     );
+}
+
+/// #1440: a spyc asked for 2024-11-05 answers 2024-11-05, for as long as a 3.0
+/// proxy may run, and carries its reply budgets in the result's `_meta`: a
+/// `default`, and the budget of each tool whose budget doesn't depend on its
+/// arguments. A proxy that outlives this spyc waits on them.
+#[test]
+fn initialize_asked_for_2024_11_05_answers_it_with_the_reply_budgets() {
+    let input = make_request(1, "initialize", json!({"protocolVersion": "2024-11-05"}));
+    let mut reader = Cursor::new(input.into_bytes());
+    let msg = read_lsp_message(&mut reader).unwrap();
+    let mut output = Vec::new();
+    dispatch(&mut output, &msg, Path::new("/tmp"), None).unwrap();
+    let result = &parse_response(&output)["result"];
+    assert_eq!(result["protocolVersion"], "2024-11-05", "{result}");
+    let budgets = &result["_meta"]["io.github.tripstack-corp.spyc/replyBudgetsMs"];
+    let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap();
+    let fallback = ms(super::deadline::reply_budget("no_such_tool", &Value::Null));
+    assert_eq!(budgets["default"], fallback, "{result}");
+    let tools = super::tool_schemas::tools();
+    let names = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str());
+    for name in names {
+        if name == "wait_for_scope_clear" {
+            // Its budget is the wait it asks for: the proxy reckons it.
+            assert!(budgets.get(name).is_none(), "{name}: {budgets}");
+            continue;
+        }
+        let own = ms(super::deadline::reply_budget(name, &Value::Null));
+        assert_eq!(budgets[name], own, "{name}: {budgets}");
+    }
 }
 
 #[test]

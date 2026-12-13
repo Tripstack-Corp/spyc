@@ -250,3 +250,38 @@ fn a_token_the_jar_refuses_is_refused_and_the_loop_told() {
         "the loop wasn't told: {heard:?}"
     );
 }
+
+/// #1492, the refuter's case: the loop takes the upgrade up after the socket
+/// thread's own wait for it has ended, and upgrades all the same
+/// (`accept_upgrade` sets `upgrade_pending` whoever still waits). The
+/// answer the socket thread writes carries its own code, -32001, which
+/// `spyc attach` reads as no answer: never -32000's refusal, on which it
+/// attaches. A `spyc attach` of a later install reads this code from an
+/// earlier spyc, so the number is fixed.
+#[test]
+fn an_upgrade_the_loop_takes_up_late_is_answered_as_no_answer_not_a_refusal() {
+    let (_dir, socket) = jar_with_token(b"tok");
+    let named = json!({ "socket": socket }).to_string();
+    let msg = json!({"jsonrpc":"2.0", "id":1, "method":"spyc/upgrade", "params":{"token":"tok"}});
+    let reply = answer_to(&msg, move |said| {
+        if said.starts_with("Authorize") {
+            McpResponse::Ok {
+                message: named.clone(),
+            }
+        } else if said == "Upgrade" {
+            std::thread::sleep(Duration::from_secs(6));
+            McpResponse::Ok {
+                message: r#"{"upgrading": true}"#.into(),
+            }
+        } else {
+            McpResponse::Ok {
+                message: "{}".into(),
+            }
+        }
+    });
+    assert_eq!(
+        reply["error"]["code"],
+        json!(-32001),
+        "the loop may yet upgrade, and `spyc attach` reads this answer as a refusal and attaches: {reply}"
+    );
+}

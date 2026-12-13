@@ -4,26 +4,93 @@
 //! spyc takes back. The proxy then asks the jar, named by `SPYC_JAR_SOCKET`,
 //! where its owner's MCP socket is now, connects there, and replays the
 //! `initialize` and `initialized` it began with, so the new spyc knows the
-//! pane. While no spyc owns the jar, a request waits for one within its own
-//! wait, then gets an error, and the proxy carries on for the next.
+//! pane, `initialize` asking for the protocol version its session negotiated.
+//! While no spyc owns the jar, a request waits for one within its own wait,
+//! then gets an error, and the proxy carries on for the next.
+//!
+//! A spyc the proxy reaches may be a later build: the proxy waits on the
+//! reply budgets it published, and takes as a request's reply only a reply
+//! with that request's id, passing what the spyc sends unasked to the agent.
 
 use std::io::{self, BufReader};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::deadline::{Budgets, budgets_in};
 use super::framing::{read_lsp_message, send_message};
 use super::mcp_log;
+use super::proxy::Event;
 
 /// How often a proxy whose spyc has gone asks its jar for the next one.
 const FOLLOW_POLL: Duration = Duration::from_millis(250);
 
 /// The proxy's connection to a spyc.
 pub(super) struct Upstream {
-    reader: BufReader<UnixStream>,
+    /// The spyc's side, read here until [`Upstream::listen`] hands it to a
+    /// thread of its own.
+    reader: Option<BufReader<UnixStream>>,
     writer: UnixStream,
+    /// What the thread [`Upstream::listen`] started writes to the spyc, in
+    /// order.
+    queue: Option<Sender<String>>,
+    /// The reply budgets the spyc published in its answer to `initialize`.
+    budgets: Option<Budgets>,
+}
+
+/// A message from the agent, as the proxy sends it to a spyc.
+#[derive(Clone, Copy)]
+pub(super) struct Outgoing<'a> {
+    pub(super) text: &'a str,
+    /// `text`, parsed; `None` when it isn't JSON.
+    pub(super) parsed: Option<&'a Value>,
+}
+
+impl<'a> Outgoing<'a> {
+    /// Whether it gets a reply: a message with an `id` and a `method`, or
+    /// one that doesn't parse. One with an `id` and no `method` is the
+    /// agent's answer to a request of the spyc's, which gets none.
+    pub(super) fn is_request(self) -> bool {
+        self.parsed
+            .is_none_or(|v| v.get("id").is_some() && v.get("method").is_some())
+    }
+
+    fn id(self) -> Option<&'a Value> {
+        self.parsed.and_then(|v| v.get("id"))
+    }
+
+    fn is_initialize(self) -> bool {
+        self.parsed.is_some_and(|v| v["method"] == "initialize")
+    }
+}
+
+/// What a message from the spyc is to the request the proxy waits on.
+enum Heard {
+    /// Its reply: one with no `method`, the request's `id` or a null one,
+    /// or one that doesn't parse.
+    Reply,
+    /// Something the spyc sent unasked, a notification or a request of its
+    /// own: it has a `method`.
+    Unasked,
+    /// A reply to another id, which nothing waits on.
+    Stale,
+}
+
+fn heard(msg: &str, asked: Option<&Value>) -> Heard {
+    let Ok(msg) = serde_json::from_str::<Value>(msg) else {
+        return Heard::Reply;
+    };
+    if msg.get("method").is_some() {
+        return Heard::Unasked;
+    }
+    match (asked, msg.get("id")) {
+        (Some(asked), Some(id)) if id != asked && !id.is_null() => Heard::Stale,
+        _ => Heard::Reply,
+    }
 }
 
 /// Why an exchange with a spyc failed.
@@ -42,35 +109,147 @@ impl Upstream {
         reader.set_read_timeout(Some(io_timeout))?;
         stream.set_write_timeout(Some(io_timeout))?;
         Ok(Self {
-            reader: BufReader::new(reader),
+            reader: Some(BufReader::new(reader)),
             writer: stream,
+            queue: None,
+            budgets: None,
         })
     }
 
-    /// Send `msg`, and for a request, read its reply within `wait`.
+    /// Read what the spyc sends from now on on a thread of its own, each
+    /// message an [`Event::Spyc`] of connection `conn` on `tx`, its end an
+    /// [`Event::SpycGone`]; and write what [`Self::send`] is given on another
+    /// ([`write_spyc`]). Dropping the connection ends both threads.
+    pub(super) fn listen(&mut self, conn: u64, tx: Sender<Event>) {
+        match self.writer.try_clone() {
+            Ok(writer) => self.queue = Some(write_spyc(writer)),
+            Err(e) => mcp_log(&format!(
+                "proxy: no writer thread, so writes wait in turn: {e}"
+            )),
+        }
+        let Some(mut reader) = self.reader.take() else {
+            return;
+        };
+        // The proxy's loop times each request's wait; this read waits on.
+        let _ = reader.get_ref().set_read_timeout(None);
+        std::thread::spawn(move || {
+            loop {
+                match read_lsp_message(&mut reader) {
+                    Ok(msg) => {
+                        if tx.send(Event::Spyc { conn, msg }).is_err() {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Event::SpycGone { conn, error });
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Send `text` to the spyc: to the writer's thread once
+    /// [`Self::listen`] has started it, which fails only once that thread
+    /// has ended; before, written here.
+    pub(super) fn send(&mut self, text: &str) -> io::Result<()> {
+        match &self.queue {
+            Some(queue) => queue
+                .send(text.to_owned())
+                .map_err(|_| io::ErrorKind::BrokenPipe.into()),
+            None => send_message(&mut self.writer, text),
+        }
+    }
+
+    /// Keep the reply budgets the spyc published in `reply`, its answer to
+    /// `initialize`.
+    pub(super) fn take_budgets(&mut self, reply: &str) {
+        self.budgets = budgets_in(reply);
+    }
+
+    /// The reply budgets the spyc published; `None` before its answer to
+    /// `initialize`, or when it published none.
+    pub(super) const fn budgets(&self) -> Option<&Budgets> {
+        self.budgets.as_ref()
+    }
+
+    /// Send `out`, and for a request, read its reply within `wait`, before
+    /// [`Self::listen`]: a follow's replay. What the spyc sends unasked
+    /// meanwhile goes on `unasked`, for the agent.
     pub(super) fn exchange(
         &mut self,
-        msg: &str,
-        is_request: bool,
+        out: Outgoing<'_>,
         wait: Duration,
+        unasked: &mut Vec<String>,
     ) -> Result<Option<String>, Failure> {
-        send_message(&mut self.writer, msg).map_err(Failure::Gone)?;
-        if !is_request {
+        send_message(&mut self.writer, out.text).map_err(Failure::Gone)?;
+        if !out.is_request() {
             return Ok(None);
         }
-        let _ = self.reader.get_ref().set_read_timeout(Some(wait));
-        match read_lsp_message(&mut self.reader) {
-            Ok(reply) => Ok(Some(reply)),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                Err(Failure::Silent(e))
+        let until = Instant::now() + wait;
+        loop {
+            let msg = self.read_until(until)?;
+            match heard(&msg, out.id()) {
+                Heard::Reply => {
+                    if out.is_initialize() {
+                        self.budgets = budgets_in(&msg);
+                    }
+                    return Ok(Some(msg));
+                }
+                Heard::Unasked => unasked.push(msg),
+                Heard::Stale => mcp_log("proxy: dropped a reply to a request it isn't waiting on"),
             }
-            Err(e) => Err(Failure::Gone(e)),
         }
+    }
+
+    /// The spyc's next message, read by `until`.
+    fn read_until(&mut self, until: Instant) -> Result<String, Failure> {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Failure::Silent(io::ErrorKind::TimedOut.into()));
+        }
+        let Some(reader) = self.reader.as_mut() else {
+            return Err(Failure::Gone(io::ErrorKind::NotConnected.into()));
+        };
+        let _ = reader.get_ref().set_read_timeout(Some(left));
+        read_lsp_message(reader).map_err(|e| {
+            if matches!(
+                e.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ) {
+                Failure::Silent(e)
+            } else {
+                Failure::Gone(e)
+            }
+        })
+    }
+}
+
+/// Write each message sent on the returned queue to the spyc at `writer`, in
+/// order, on a thread of its own. A write waits as long as it takes: a spyc
+/// busy with a call reads the next message only once the call ends, and a
+/// write that waits is no sign it has gone. A write that fails shuts the
+/// connection, so its reader's thread ends and says the spyc went.
+fn write_spyc(mut writer: UnixStream) -> Sender<String> {
+    let (queue, queued) = mpsc::channel::<String>();
+    let _ = writer.set_write_timeout(None);
+    std::thread::spawn(move || {
+        for text in queued {
+            if let Err(e) = send_message(&mut writer, &text) {
+                mcp_log(&format!("proxy: a write to the spyc failed: {e}"));
+                let _ = writer.shutdown(Shutdown::Both);
+                return;
+            }
+        }
+    });
+    queue
+}
+
+impl Drop for Upstream {
+    /// Shut the connection, so the threads [`Upstream::listen`] started,
+    /// which read and write copies of it, end.
+    fn drop(&mut self) {
+        let _ = self.writer.shutdown(Shutdown::Both);
     }
 }
 
@@ -80,6 +259,66 @@ pub(super) fn binds(msg: &Value) -> bool {
         msg["method"].as_str(),
         Some("initialize" | "notifications/initialized")
     )
+}
+
+/// What a session sent to bind itself to its pane, replayed to the next spyc
+/// when the proxy follows its jar, and the protocol version the first answer
+/// to its `initialize` negotiated.
+#[derive(Default)]
+pub(super) struct Binding {
+    /// The session's answered `initialize`, asking for the negotiated version.
+    initialize: Option<String>,
+    /// What else binds it: `notifications/initialized`.
+    after: Vec<String>,
+    negotiated: Option<String>,
+}
+
+impl Binding {
+    /// Keep `msg`, a message the agent sent that gets no reply and `parsed`
+    /// is, when it binds the session.
+    pub(super) fn sent(&mut self, msg: &str, parsed: Option<&Value>) {
+        if parsed.is_some_and(|p| binds(p) && p["method"] != "initialize") {
+            self.after.push(msg.to_owned());
+        }
+    }
+
+    /// Keep `initialize`, as the agent sent it, now `reply` answers it. It is
+    /// kept asking for the version the session negotiated, which a later spyc
+    /// must answer (ARCHITECTURE.md → "What a running proxy relies on from a
+    /// later spyc"), rather than a newer one the agent asked for.
+    pub(super) fn answered(&mut self, initialize: &str, reply: &str) {
+        if self.negotiated.is_none() {
+            self.negotiated = serde_json::from_str::<Value>(reply)
+                .ok()
+                .and_then(|r| r["result"]["protocolVersion"].as_str().map(str::to_owned));
+        }
+        let asking = serde_json::from_str::<Value>(initialize)
+            .ok()
+            .zip(self.negotiated.as_deref())
+            .and_then(|(parsed, version)| asking_for(&parsed, version));
+        self.initialize = Some(asking.unwrap_or_else(|| initialize.to_owned()));
+    }
+
+    /// What a follow replays, in order: `initialize`, then what came after
+    /// it; nothing before an `initialize` was answered.
+    fn replay(&self) -> impl Iterator<Item = &String> {
+        let after = self.initialize.is_some().then_some(&self.after);
+        self.initialize.iter().chain(after.into_iter().flatten())
+    }
+}
+
+/// `initialize` asking for `version`; `None` when its `params` aren't an
+/// object to put it in.
+fn asking_for(initialize: &Value, version: &str) -> Option<String> {
+    let mut initialize = initialize.clone();
+    let request = initialize.as_object_mut()?;
+    let params = request
+        .entry("params")
+        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    params
+        .as_object_mut()?
+        .insert("protocolVersion".into(), Value::String(version.into()));
+    Some(initialize.to_string())
 }
 
 /// The pane's jar, as its proxy follows it, and what the client rule has the
@@ -105,16 +344,18 @@ impl<'a> PaneJar<'a> {
     // after the spyc that launched it goes; a proxy that ends with its first
     // spyc leaves the agent without spyc's tools, and nothing says so.
     /// The spyc that owns the jar now, connected and bound by replaying
-    /// `binding`; asked until `until`. Once a connection to the jar met a
-    /// critical kind the proxy doesn't know, the jar is asked no more on a
-    /// timer, and only for a request the proxy can't serve without it
-    /// (`needed`), once; the kind is logged the first time.
+    /// `binding`; asked until `until`. What it sends unasked meanwhile goes
+    /// on `unasked`. Once a connection to the jar met a critical kind the
+    /// proxy doesn't know, the jar is asked no more on a timer, and only for a
+    /// request the proxy can't serve without it (`needed`), once; the kind is
+    /// logged the first time.
     pub(super) fn follow(
         &mut self,
-        binding: &[String],
+        binding: &Binding,
         io_timeout: Duration,
         until: Instant,
         needed: bool,
+        unasked: &mut Vec<String>,
     ) -> Option<Upstream> {
         if self.met.is_some() && !needed {
             return None;
@@ -127,7 +368,7 @@ impl<'a> PaneJar<'a> {
                     if let Some(upstream) = owner
                         .and_then(|path| UnixStream::connect(&path).ok())
                         .and_then(|stream| Upstream::new(stream, io_timeout).ok())
-                        .and_then(|up| bind(up, binding, io_timeout))
+                        .and_then(|up| bind(up, binding, io_timeout, unasked))
                     {
                         mcp_log("proxy: following the pane's jar to the spyc that owns it now");
                         return Some(upstream);
@@ -157,11 +398,27 @@ impl<'a> PaneJar<'a> {
     }
 }
 
-/// Replay `binding` on `up`, its replies read and dropped.
-fn bind(mut up: Upstream, binding: &[String], io_timeout: Duration) -> Option<Upstream> {
-    for msg in binding {
-        let is_request = serde_json::from_str::<Value>(msg).is_ok_and(|v| v.get("id").is_some());
-        up.exchange(msg, is_request, io_timeout).ok()?;
+/// Replay `binding` on `up`, its replies read and dropped, and what the
+/// spyc sends unasked put on `unasked`.
+fn bind(
+    mut up: Upstream,
+    binding: &Binding,
+    io_timeout: Duration,
+    unasked: &mut Vec<String>,
+) -> Option<Upstream> {
+    for msg in binding.replay() {
+        let parsed = serde_json::from_str::<Value>(msg).ok();
+        let out = Outgoing {
+            text: msg,
+            parsed: parsed.as_ref(),
+        };
+        let replayed = up.exchange(out, io_timeout, unasked);
+        if let Err(Failure::Gone(e) | Failure::Silent(e)) = replayed {
+            mcp_log(&format!(
+                "proxy: the spyc it followed to didn't take the replay: {e}"
+            ));
+            return None;
+        }
     }
     Some(up)
 }
@@ -169,6 +426,7 @@ fn bind(mut up: Upstream, binding: &[String], io_timeout: Duration) -> Option<Up
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use spyc_jar::proto::{self, CRITICAL, Msg};
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt;
@@ -395,6 +653,215 @@ mod tests {
             });
             std::thread::sleep(LOOK_AGAIN);
         }
+    }
+
+    /// The key a stand-in spyc publishes its reply budgets under.
+    const BUDGETS: &str = "io.github.tripstack-corp.spyc/replyBudgetsMs";
+    /// A tool a later spyc offers that no build of the proxy knows.
+    const LATER_TOOL: &str = "a_later_tool";
+    /// How long the later spyc takes over [`LATER_TOOL`]: past the most a
+    /// 3.0.0 proxy waits on its own for a tool it doesn't know (a loop
+    /// command's 5 s and its 5 s margin), and past the first spyc's budget for
+    /// it with that margin.
+    const OUTLASTS: Duration = Duration::from_secs(12);
+
+    /// A stand-in spyc's answer to `initialize`: the version it was asked
+    /// for when it speaks it, else its newest, and `budgets`.
+    fn initialized(asked: &Value, speaks: &[&str], budgets: &Value) -> Value {
+        let version = asked["params"]["protocolVersion"]
+            .as_str()
+            .filter(|v| speaks.contains(v))
+            .unwrap_or(speaks[0]);
+        json!({"jsonrpc": "2.0", "id": asked["id"], "result": {
+            "protocolVersion": version,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "a stand-in spyc", "version": "0"},
+            "_meta": {BUDGETS: budgets},
+        }})
+    }
+
+    /// A stand-in spyc on `conn` that speaks `speaks`, newest first, and
+    /// publishes `budgets`. It answers a call to [`LATER_TOOL`] after
+    /// `slow`, and anything else at once; with `goes`, it goes at the first
+    /// request after `initialize`, as a spyc that goes mid-run does. What it
+    /// heard, in order.
+    fn stand_in(
+        conn: UnixStream,
+        speaks: &'static [&'static str],
+        budgets: Value,
+        slow: Duration,
+        goes: bool,
+    ) -> Vec<Value> {
+        let mut writer = conn.try_clone().expect("the stand-in's writer");
+        let mut reader = BufReader::new(conn);
+        let mut heard = Vec::new();
+        while let Ok(msg) = read_lsp_message(&mut reader) {
+            let msg: Value = serde_json::from_str(&msg).expect("the proxy sends JSON");
+            heard.push(msg.clone());
+            let Some(id) = msg.get("id") else {
+                continue;
+            };
+            let answer = match msg["method"].as_str() {
+                Some("initialize") => initialized(&msg, speaks, &budgets),
+                _ if goes => break,
+                Some("tools/call") if msg["params"]["name"] == LATER_TOOL => {
+                    std::thread::sleep(slow);
+                    json!({"jsonrpc": "2.0", "id": id,
+                           "result": {"content": [{"type": "text", "text": "later"}]}})
+                }
+                _ => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
+            };
+            if send_message(&mut writer, &answer.to_string()).is_err() {
+                break;
+            }
+        }
+        heard
+    }
+
+    /// A later spyc listening at `mcp`, serving one connection as
+    /// [`stand_in`] does.
+    fn later_spyc(
+        mcp: &Path,
+        speaks: &'static [&'static str],
+        budgets: Value,
+        slow: Duration,
+    ) -> std::thread::JoinHandle<Vec<Value>> {
+        let listener = UnixListener::bind(mcp).expect("bind the later spyc's socket");
+        std::thread::spawn(move || {
+            let (conn, _) = listener.accept().expect("the proxy connects");
+            stand_in(conn, speaks, budgets, slow, false)
+        })
+    }
+
+    /// The proxy over `stdin`, starting at a spyc that publishes
+    /// `first_budgets` and goes at the first request after `initialize`, and
+    /// following `jar`: what the agent read, and what the first spyc heard.
+    fn through_a_follow(
+        dir: &Path,
+        jar: &LaterLookup,
+        first_budgets: Value,
+        stdin: &[Value],
+    ) -> (Vec<Value>, Vec<Value>) {
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || {
+            stand_in(
+                server_side,
+                &["2024-11-05"],
+                first_budgets,
+                Duration::ZERO,
+                true,
+            )
+        });
+        let stdin: String = stdin.iter().map(|m| m.to_string() + "\n").collect();
+        let mut stdout = Vec::new();
+        crate::state::with_state_root(dir, || {
+            super::super::server::proxy_following(
+                std::io::Cursor::new(stdin),
+                &mut stdout,
+                first,
+                (None, None, Some(&jar.socket)),
+                Duration::from_millis(200),
+            )
+        })
+        .unwrap();
+        let read = String::from_utf8_lossy(&stdout)
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("the proxy writes JSON"))
+            .collect();
+        (read, first_spyc.join().expect("the first spyc ends"))
+    }
+
+    /// #1440: a proxy that follows its jar to a later spyc waits on the later
+    /// spyc's budget for a tool, which is longer than the first spyc's and
+    /// than the proxy's own table: a call that outlasts the old budget is
+    /// answered. Takes [`OUTLASTS`].
+    #[test]
+    fn after_a_follow_a_call_outlasting_the_old_budget_is_answered_within_the_new_one() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("later-spyc.sock");
+        let later = later_spyc(
+            &mcp,
+            &["2024-11-05"],
+            json!({LATER_TOOL: 60_000, "default": 5_000}),
+            OUTLASTS,
+        );
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (read, _) = through_a_follow(
+            dir.path(),
+            &jar,
+            json!({LATER_TOOL: 1_000}),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": LATER_TOOL, "arguments": {}}}),
+            ],
+        );
+        let answer = read.iter().find(|r| r["id"] == 1);
+        assert_eq!(
+            answer.map(|a| &a["result"]["content"][0]["text"]),
+            Some(&json!("later")),
+            "the call wasn't answered by the later spyc: {read:#?}"
+        );
+        let heard = later.join().expect("the later spyc ends");
+        assert!(
+            heard.iter().any(|m| m["params"]["name"] == LATER_TOOL),
+            "premise: the call reached the later spyc: {heard:#?}"
+        );
+    }
+
+    /// #1440: on a follow, the proxy replays `initialize` asking for the
+    /// protocol version its session negotiated, not the newer one the agent
+    /// first asked for; a later spyc that speaks the newer one too is asked
+    /// for 2024-11-05 and answers it. The replay's reply isn't the agent's.
+    #[test]
+    fn a_follow_asks_for_the_version_the_session_negotiated() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("later-spyc.sock");
+        let later = later_spyc(
+            &mcp,
+            &["2025-06-18", "2024-11-05"],
+            json!({}),
+            Duration::ZERO,
+        );
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (read, first) = through_a_follow(
+            dir.path(),
+            &jar,
+            json!({}),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                       "params": {"protocolVersion": "2025-06-18"}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            ],
+        );
+        assert_eq!(
+            first[0]["params"]["protocolVersion"], "2025-06-18",
+            "premise: the agent asked the first spyc for the newer version"
+        );
+        let heard = later.join().expect("the later spyc ends");
+        let replayed = heard
+            .iter()
+            .find(|m| m["method"] == "initialize")
+            .expect("the follow replays initialize");
+        assert_eq!(
+            replayed["params"]["protocolVersion"], "2024-11-05",
+            "{replayed}"
+        );
+        let replies = |id: i32| read.iter().filter(|r| r["id"] == id).count();
+        assert_eq!(replies(0), 1, "{read:#?}");
+        assert!(
+            read.iter()
+                .any(|r| r["id"] == 1 && r.get("result").is_some()),
+            "the call after the follow wasn't answered: {read:#?}"
+        );
     }
 
     #[test]

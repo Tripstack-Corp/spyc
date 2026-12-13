@@ -15,6 +15,27 @@ pub const MAX_WAITING_TTL_MS: u64 = 3_600_000;
 /// Cap on a report's note, in columns.
 pub const REPORT_NOTE_CHARS: usize = 80;
 
+/// The state a `report_status` of `status` applies as (#1449 H11): `status`
+/// itself when this spyc knows it, Codex's question signals included, and
+/// `working`, the nearest known state, for a name it doesn't, which a status
+/// hook of a later install may send a spyc that predates it. `None` for an
+/// empty name and for `unknown`, a dot state no report sets. The socket and
+/// the loop both read a report through this, so neither refuses what the
+/// other would apply.
+pub fn applied_status(status: &str) -> Option<&str> {
+    use crate::agent::codex_recovery::{QUESTION_END, QUESTION_START};
+    use crate::pane::AgentActivity;
+    if status.is_empty() || status == AgentActivity::Unknown.name() {
+        None
+    } else if AgentActivity::reportable(status).is_some()
+        || matches!(status, QUESTION_START | QUESTION_END)
+    {
+        Some(status)
+    } else {
+        Some(AgentActivity::Working.name())
+    }
+}
+
 /// A report's note as spyc keeps and draws it: cleaned by the one cleaner,
 /// [`spyc_jar::clean::shown`], in at most [`REPORT_NOTE_CHARS`] columns.
 /// `None` when nothing is left.

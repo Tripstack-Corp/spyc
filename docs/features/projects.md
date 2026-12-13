@@ -235,6 +235,12 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   Enter to restore, n for a new session, 1-9 for direct selection.
 - Capped at the 20 most recently saved sessions. A session you restore
   keeps its place by when it was last saved, not when it was created.
+- **A session a later spyc saved** — back on an older spyc, a session
+  holding a value this spyc doesn't know still lists and restores: an
+  `:agent hud` mode it doesn't know leaves your config's, a scope claim's
+  intent it doesn't know shows as unknown, blocks no merge and is saved again
+  as it was, and a tab of an agent it doesn't know restores
+  without resuming it.
 - **Agent session resume** — for tabs running `claude`, `codex`,
   `agy`, or `zot`, quitting spyc and launching with `spyc -r`
   will restore. A claude tab resumes its own conversation (spyc types
@@ -284,7 +290,9 @@ untouched, and what `spyc -r` doesn't keep starts afresh. In a plain spyc, `:upg
 `^d` whose jar runs the new spyc. `spyc attach` notices a session whose spyc is older than
 the one installed where it runs from, and asks whether to upgrade it before you attach. When
 that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
-says why and attaches to it as it is.
+says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading
+all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
+later reaches it.
 
 `:detach project` takes one project out of spyc and leaves it running as a session of its
 own, under a new name that spyc shows: the project in view, or `:detach project NAME` for
