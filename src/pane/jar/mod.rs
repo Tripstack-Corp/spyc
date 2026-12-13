@@ -53,6 +53,7 @@ pub mod snapshots;
 pub mod store;
 mod take;
 mod tokens;
+mod upgrade_answer;
 mod welcome;
 
 #[cfg(test)]
@@ -116,6 +117,7 @@ use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use take::{NoToken, OtherSpyc, OwnedElsewhere, end_held, owned_elsewhere_now, took_over_from};
 pub use tokens::take_notes as take_token_notes;
+pub use upgrade_answer::UpgradeAnswer;
 pub use welcome::Unwelcomed;
 use welcome::{closed_after_hello, jar_ended};
 
@@ -498,34 +500,6 @@ pub fn owner_mcp_answered(socket: &Path) -> anyhow::Result<Option<std::path::Pat
 pub const UPGRADE_WAIT: Duration =
     spyc_jar::limits::UPGRADE_AT_MOST.saturating_add(Duration::from_secs(10));
 const _: () = assert!(UPGRADE_WAIT.as_millis() > spyc_jar::limits::UPGRADE_AT_MOST.as_millis());
-
-/// A jar's answer to an upgrade spyc asked for (S3).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UpgradeAnswer {
-    /// It runs the new binary now, which names this build.
-    Upgraded(String),
-    /// It couldn't start or finish now and runs on: worth asking again.
-    Busy(String),
-    /// The new binary was rejected, or the upgrade failed: the jar runs on, or
-    /// holds its program and serves nothing else.
-    Refused(String),
-    /// The connection ended before an answer.
-    Lost,
-    /// No answer within [`UPGRADE_WAIT`].
-    NoAnswer,
-}
-
-impl UpgradeAnswer {
-    /// What a `refused` answers, when its reason is an upgrade's.
-    pub fn refused(reason: u16, why: String) -> Option<Self> {
-        use spyc_jar::proto::reason::{UPGRADE_BUSY, UPGRADE_FAILED, UPGRADE_REJECTED};
-        match reason {
-            UPGRADE_BUSY => Some(Self::Busy(why)),
-            UPGRADE_REJECTED | UPGRADE_FAILED => Some(Self::Refused(why)),
-            _ => None,
-        }
-    }
-}
 
 /// Signals to a jarred program's group, which only its jar sends.
 #[derive(Clone)]
