@@ -39,6 +39,7 @@
 
 pub mod attach;
 mod closing;
+mod confirmed;
 mod ending;
 mod kitty_owner;
 mod link;
