@@ -256,3 +256,65 @@ fn a_held_program_started_by_a_restart_is_started_by_a_later_restore() {
         super::super::jar_start::eventually("the program to run again", || ran.exists());
     });
 }
+
+/// The owner's ruling of the night of 2026-12-13 on #1848: in a copy, a
+/// wrapper that runs an agent (a plain program with an agent hint) is held
+/// back like any program, and so is an agent whose own command resumes a
+/// conversation, which the original may still be in. Each says why, and
+/// `^a R` starts it.
+#[test]
+fn a_copy_holds_back_a_wrapped_agent_and_an_agent_resuming_a_conversation() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let wrapped = dir.join("wrapped");
+        let mut wrapper = elsewhere::plain_tab(
+            &format!("sh -c 'touch {}; exec cat'", wrapped.display()),
+            &dir,
+        );
+        wrapper.agent_hint = Some(crate::state::sessions::AgentKind::Claude);
+        let claude = fake_agent(&dir, "claude");
+        let mut continuing =
+            elsewhere::plain_tab(&format!("{} --continue", claude.display()), &dir);
+        continuing.agent_kind = crate::state::sessions::AgentKind::Claude;
+        let codex = fake_agent(&dir, "codex");
+        let mut resuming = elsewhere::codex_tab(&codex, &dir, CONVERSATION);
+        resuming.command = format!("{} resume --last", codex.display());
+        elsewhere::save_with(
+            1,
+            "COPY_TEST",
+            crate_root(),
+            vec![
+                elsewhere::plain_tab("sh", &dir),
+                wrapper,
+                continuing,
+                resuming,
+            ],
+        );
+        let mut app = App::test_app(dir);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(restored(&app), "premise: the copy was restored");
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            4,
+            "premise: every tab opened"
+        );
+        assert!(!unstarted(&mut app, 0), "the shell didn't start");
+        let tabs = ["the wrapper", "claude --continue", "codex resume"];
+        for (idx, what) in tabs.iter().enumerate().map(|(i, what)| (i + 1, what)) {
+            assert!(unstarted(&mut app, idx), "{what} started in a copy");
+            super::super::jar_start::tabs(&mut app).switch_to(idx);
+            super::super::jar_start::shows(&mut app, "this is a copy");
+            super::super::jar_start::shows(
+                &mut app,
+                &format!("may still run on {}", elsewhere::HOST),
+            );
+        }
+        assert!(!wrapped.exists(), "the wrapper ran");
+        super::super::jar_start::tabs(&mut app).switch_to(1);
+        app.restart_active_tab();
+        super::super::jar_start::eventually("the wrapper to run", || wrapped.exists());
+    });
+}
