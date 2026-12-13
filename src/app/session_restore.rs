@@ -552,10 +552,11 @@ impl App {
     /// then any tabs kept unopened and anything that went wrong opening a
     /// project, so none of them hides another.
     fn flash_restored(&mut self, manifest: &Manifest, running: bool, others: &RestoreOutcome) {
+        // The name came off disk, perhaps another machine's (#1848).
         let name = if manifest.name.is_empty() {
-            "(unnamed)"
+            "(unnamed)".to_owned()
         } else {
-            manifest.name.as_str()
+            spyc_jar::clean::shown_name(&manifest.name)
         };
         let total = manifest.projects.len();
         let headline = if let Some(saved) = manifest.saved_where() {
