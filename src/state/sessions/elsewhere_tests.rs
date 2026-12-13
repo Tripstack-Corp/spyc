@@ -133,6 +133,14 @@ pub fn tab(command: &str, dir: &Path, pane_id: &str, socket: &Path) -> super::Sa
     }
 }
 
+/// A tab of the other spyc's running `command` in `dir`, with no jar.
+pub fn plain_tab(command: &str, dir: &Path) -> super::SavedTab {
+    super::SavedTab {
+        jar_socket: None,
+        ..tab(command, dir, "", dir)
+    }
+}
+
 /// A codex tab in `dir` running `command`, on the conversation `session`,
 /// with no jar.
 pub fn codex_tab(command: &Path, dir: &Path, session: &str) -> super::SavedTab {

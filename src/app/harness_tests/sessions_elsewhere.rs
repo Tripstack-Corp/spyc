@@ -192,6 +192,71 @@ fn a_restore_of_a_session_saved_elsewhere_leaves_its_tabs_jar_token() {
     });
 }
 
+/// Whether the active project's tab at `idx` has no program: a stand-in,
+/// ended as never started. Read off its exit at once, which a tab whose
+/// program runs has none of.
+fn unstarted(app: &mut App, idx: usize) -> bool {
+    let pane = &mut super::jar_start::tabs(app).tabs_mut()[idx].pane;
+    pane.try_harvest_exit_status();
+    let status = pane.exit_status();
+    status.is_some_and(|status| status.signal() == Some("not started"))
+}
+
+/// A copy of a session saved elsewhere holding a shell tab, a tab running
+/// a program that notes it ran in `ran`, and a codex tab, in that order,
+/// restored by its `c`.
+fn copy_with_a_shell_a_command_and_an_agent(dir: &std::path::Path, ran: &std::path::Path) -> App {
+    let codex = fake_agent(dir, "codex");
+    elsewhere::save_with(
+        1,
+        "COPY_TEST",
+        crate_root(),
+        vec![
+            elsewhere::plain_tab("sh", dir),
+            elsewhere::plain_tab(&format!("sh -c 'touch {}; exec cat'", ran.display()), dir),
+            elsewhere::codex_tab(&codex, dir, CONVERSATION),
+        ],
+    );
+    let mut app = App::test_app(dir.to_path_buf());
+    app.show_session_picker();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('c'));
+    assert!(restored(&app), "premise: the copy was restored");
+    assert_eq!(
+        super::jar_start::tabs(&mut app).len(),
+        3,
+        "premise: every tab opened"
+    );
+    app
+}
+
+/// The owner's ruling of 2026-12-13 on #1848: a copy of a session saved
+/// elsewhere starts the user's shell, and its agents fresh, but no tab's own
+/// program, which may still run where the session was saved. That tab says
+/// so, and that `^a R` starts it.
+#[test]
+fn a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let mut app = copy_with_a_shell_a_command_and_an_agent(&dir, &ran);
+        assert!(!unstarted(&mut app, 0), "the shell didn't start");
+        assert!(unstarted(&mut app, 1), "the command started");
+        assert!(!unstarted(&mut app, 2), "the agent didn't start");
+        assert!(
+            !agent_argv(&dir, "codex")
+                .iter()
+                .any(|arg| arg == CONVERSATION),
+            "the agent resumed the conversation the original may still be in"
+        );
+        super::jar_start::tabs(&mut app).switch_to(1);
+        super::jar_start::shows(&mut app, "this is a copy");
+        super::jar_start::shows(&mut app, &format!("may still run on {}", elsewhere::HOST));
+        super::jar_start::shows(&mut app, "^a R starts it");
+    });
+}
+
 /// The conversation a codex tab saved, in the tests that resume one.
 const CONVERSATION: &str = "0190f000-1848-7000-8000-00000000c0de";
 
