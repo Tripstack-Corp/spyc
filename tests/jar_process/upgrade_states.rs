@@ -5,7 +5,8 @@
 
 use spyc_jar::proto::reason;
 
-use super::timers::{counting, on_call};
+use super::pause_points::Pause;
+use super::timers::{counting, counting_in, on_call};
 use super::upgrade::{assert_program_survives, count_on, held_until, jar_script, upgrade_answer};
 use super::*;
 use crate::fork_lock::Fork;
@@ -540,6 +541,28 @@ fn a_busy_upgrades_copy_runs_the_next_request_for_the_same_file() {
     assert!(upgraded(answer.as_ref()), "{answer:?}");
     assert_eq!(ran_entry(&jar, "jar-busy-once"), kept, "the kept copy runs");
     assert_program_survives(&mut jar, owner, "a kept copy");
+}
+
+/// #1964: a busy upgrade keeps its copy before it answers. With its thread
+/// held just after the answer (a debug pause point), the next request for
+/// the same file runs the kept copy. Kept only after the answer, a request
+/// asked as soon as the refusal came found none and copied the file anew.
+#[test]
+fn a_busy_upgrades_copy_is_kept_before_it_answers() {
+    let pause = Pause::new(&["upgrade-answered"]);
+    let (mut jar, mut owner, mut seen) = counting_in(Jar::start_env(&pause.env(), &[], &counter()));
+    let named = busy_once(&jar, "jar-kept-first", "first");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    let held = pause.reached("upgrade-answered");
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &named, UPGRADE_AT_MOST);
+    assert!(upgraded(answer.as_ref()), "{answer:?}");
+    assert_eq!(
+        ran_entry(&jar, "jar-kept-first"),
+        kept,
+        "the kept copy runs while the busy upgrade is held after its answer"
+    );
+    drop(held);
+    assert_program_survives(&mut jar, owner, "a copy kept before the answer");
 }
 
 /// A file named again whose content has changed since its copy was kept is
