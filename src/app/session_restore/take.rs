@@ -7,12 +7,13 @@ use crate::app::{App, Effect, Mode, Prompt, PromptKind};
 use crate::state::sessions::Manifest;
 use crate::state::sessions::claim::{self, Shown};
 
-/// How a session is named to a person.
+/// How a session is named to a person: its name came off disk, perhaps
+/// another machine's, so through the one cleaner (#1868).
 fn shown_name(session: &Manifest) -> String {
     if session.name.is_empty() {
         "(unnamed)".to_owned()
     } else {
-        session.name.clone()
+        spyc_jar::clean::shown_name(&session.name)
     }
 }
 
