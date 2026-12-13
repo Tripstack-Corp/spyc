@@ -253,18 +253,184 @@ pub fn lock_named(
 }
 
 /// Link to spyc's own jar when it runs in one, as its program; `None` for a
-/// plain spyc.
-pub fn link_own() -> Option<OwnJar> {
-    let given = own_session()?;
+/// plain spyc. [`Stopped`] when the person stopped the wait for a jar that
+/// doesn't answer (#1923): spyc then starts nothing.
+pub fn link_own() -> Result<Option<OwnJar>, Stopped> {
+    let Some(given) = own_session() else {
+        return Ok(None);
+    };
     // SPYC-TRAP(own-jar-at-given-path): resolved only to compare. The jar is
     // reached where it was bound, at the path it was given: the resolved one
     // can be too long for a socket (`/tmp` is `/private/tmp` on macOS).
-    match link(&given) {
-        Ok(jar) => Some(jar),
-        Err(e) => {
+    let jar = Named::of(&given);
+    match wait_for_link(&given, &jar) {
+        Waited::Linked(Ok(own)) => Ok(Some(own)),
+        Waited::Linked(Err(e)) => {
             crate::spyc_debug!("own jar: {} won't take this spyc: {e:#}", given.display());
-            None
+            Ok(None)
         }
+        Waited::Stopped(signal) => Err(Stopped {
+            line: jar.still_runs(),
+            signal,
+        }),
+    }
+}
+
+/// A wait for spyc's own jar that the person stopped with a `^C` or a
+/// terminate signal (#1923): the jar is left as it was, and spyc goes having
+/// started nothing.
+#[derive(Debug)]
+pub struct Stopped {
+    line: String,
+    signal: i32,
+}
+
+impl Stopped {
+    /// What spyc says as it goes: the jar still runs, and how to reach it.
+    pub fn line(&self) -> &str {
+        &self.line
+    }
+
+    /// The status spyc exits with: the shell's for an end by its signal.
+    pub const fn status(&self) -> i32 {
+        128 + self.signal
+    }
+}
+
+/// The session jar as spyc names it on its terminal while it waits for it:
+/// its name, through the cleaner a jar's text is shown through, and its pid,
+/// spyc's parent, since the jar starts spyc as its program.
+struct Named {
+    name: String,
+    pid: String,
+}
+
+impl Named {
+    fn of(socket: &Path) -> Self {
+        let name = shown_name(socket).unwrap_or_else(|| socket.display().to_string());
+        let pid = rustix::process::getppid()
+            .map_or_else(|| "unknown".to_string(), |p| p.as_raw_nonzero().to_string());
+        Self {
+            name: spyc_jar::client::shown(&name),
+            pid,
+        }
+    }
+
+    /// The notice of a wait that has gone on for a `LINK_WAIT`.
+    fn waiting(&self) -> String {
+        format!(
+            "spyc: waiting for its session jar {} (pid {}) to answer; ^C stops waiting",
+            self.name, self.pid
+        )
+    }
+
+    /// The line of a stopped wait.
+    fn still_runs(&self) -> String {
+        format!(
+            "spyc: stopped waiting; session jar {} (pid {}) still runs: spyc attach {} reaches it",
+            self.name, self.pid, self.name
+        )
+    }
+}
+
+/// What spyc's wait for its own jar hears: the link's end, or a signal that
+/// stops the wait.
+enum Heard {
+    Linked(anyhow::Result<OwnJar>),
+    Stop(i32),
+}
+
+/// How spyc's wait for its own jar ended.
+enum Waited {
+    Linked(anyhow::Result<OwnJar>),
+    Stopped(i32),
+}
+
+/// [`link`] to the jar at `socket` on a thread of its own, while this one
+/// waits for it to end, or for a `^C` or a terminate signal, which stops the
+/// wait (#1923). Past the first [`LINK_WAIT`] with neither, spyc says on its
+/// terminal that it waits, naming `jar`. Nothing else ends the wait: the
+/// link ends when the jar answers, or when its lock is free.
+fn wait_for_link(socket: &Path, jar: &Named) -> Waited {
+    let (tx, heard) = std::sync::mpsc::channel();
+    let stops = StopSignals::hear(tx.clone());
+    let to_link = socket.to_path_buf();
+    let linking = std::thread::Builder::new()
+        .name("own-jar-link".into())
+        .spawn(move || {
+            let _ = tx.send(Heard::Linked(link(&to_link)));
+        });
+    let waited = match linking {
+        Ok(_) => wait_on(&heard, || eprintln!("{}", jar.waiting())),
+        Err(e) => {
+            crate::spyc_debug!("own jar: linked on the starting thread: {e:#}");
+            Waited::Linked(link(socket))
+        }
+    };
+    drop(stops);
+    waited
+}
+
+/// What the wait on `heard` ends with: the link's end, or a stop.
+/// `notice` runs once, after the first [`LINK_WAIT`] with neither.
+fn wait_on(heard: &std::sync::mpsc::Receiver<Heard>, notice: impl FnOnce()) -> Waited {
+    use std::sync::mpsc::RecvTimeoutError;
+    let first = heard.recv_timeout(LINK_WAIT);
+    if matches!(first, Err(RecvTimeoutError::Timeout)) {
+        notice();
+    }
+    let next = match first {
+        Ok(heard) => Some(heard),
+        Err(RecvTimeoutError::Timeout) => heard.recv().ok(),
+        Err(RecvTimeoutError::Disconnected) => None,
+    };
+    match next {
+        Some(Heard::Linked(linked)) => Waited::Linked(linked),
+        Some(Heard::Stop(signal)) => Waited::Stopped(signal),
+        None => Waited::Linked(Err(anyhow::anyhow!(
+            "the link to spyc's own jar ended without a word"
+        ))),
+    }
+}
+
+/// `^C` and a terminate signal heard as a stop of spyc's wait for its own
+/// jar while this lives: signal-hook's iterator, on a thread of its own,
+/// sends each on the wait's channel, and a SIGTERM meanwhile doesn't end
+/// spyc where `terminal` would.
+struct StopSignals(signal_hook::iterator::Handle);
+
+impl StopSignals {
+    fn hear(tx: std::sync::mpsc::Sender<Heard>) -> Option<Self> {
+        use signal_hook::consts::{SIGINT, SIGTERM};
+        let mut signals = match signal_hook::iterator::Signals::new([SIGINT, SIGTERM]) {
+            Ok(signals) => signals,
+            Err(e) => {
+                crate::spyc_debug!("own jar: its wait can't be stopped: {e:#}");
+                return None;
+            }
+        };
+        let handle = signals.handle();
+        let spawned = std::thread::Builder::new()
+            .name("own-jar-stop".into())
+            .spawn(move || {
+                for signal in signals.forever() {
+                    let _ = tx.send(Heard::Stop(signal));
+                }
+            });
+        if let Err(e) = spawned {
+            crate::spyc_debug!("own jar: its wait can't be stopped: {e:#}");
+            handle.close();
+            return None;
+        }
+        crate::terminal::leave_terminate_to_a_wait(true);
+        Some(Self(handle))
+    }
+}
+
+impl Drop for StopSignals {
+    fn drop(&mut self) {
+        crate::terminal::leave_terminate_to_a_wait(false);
+        self.0.close();
     }
 }
 

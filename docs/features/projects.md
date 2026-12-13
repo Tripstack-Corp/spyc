@@ -283,6 +283,12 @@ tabs with it; `:upgrade` does the same when it can't save the session.
 After that, detaching and attaching don't change anything in spyc. Every tab must run in a jar
 to detach; spyc says which one doesn't.
 
+A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
+that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the
+terminal, naming the jar and its pid, and that `^C` stops waiting. `^C`, or a terminate signal,
+stops the wait: spyc says the jar still runs and that `spyc attach NAME` reaches it, and exits
+having started nothing, the jar left as it was.
+
 `:upgrade` moves the session to a spyc you've installed since this one started (`make install`,
 or a package update), and says so when there's none. In a session that runs in its own jar,
 spyc restarts in place: your terminal stays attached, your tabs come back with their programs
