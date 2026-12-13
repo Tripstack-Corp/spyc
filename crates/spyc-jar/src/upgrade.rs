@@ -277,6 +277,8 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
         },
     );
     answered.store(true, Ordering::SeqCst);
+    // A debug build may hold this thread here, just after the answer.
+    crate::pause::at("upgrade-answered");
     // Review finding A3: a copy made for an upgrade that didn't happen goes;
     // a store entry stays. A busy upgrade's copy is kept for the next
     // request instead. Removed after the answer and the claim, which a file
