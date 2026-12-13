@@ -883,7 +883,9 @@ session token. So only this table says a spyc is gone (`Manifest::running_in`):
 a session saved here is judged by its pid, one from an earlier boot of this
 machine is gone, and one from another table counts as running. Such a
 session is never pruned and its token and name are never swept. `-r` asks
-about it: a copy leaves it alone, and taking it over, on the person's word
+about it: a copy leaves it alone and starts no tab's own program, which
+may still run there (the owner's ruling of 2026-12-13): only the user's
+shell, and agents, fresh, start, and `^a R` starts the rest. Taking it over, on the person's word
 that it no longer runs there, makes its record and its jar tokens this
 table's before restoring it as it was. The take is one step only one spyc
 wins (`sessions::claim`): a `link(2)` to a name the record's generation

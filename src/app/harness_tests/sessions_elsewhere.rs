@@ -149,8 +149,8 @@ fn a_restore_of_a_session_saved_elsewhere_is_this_spycs_own_copy() {
 }
 
 /// A restore of a session saved elsewhere starts its tabs as this spyc's
-/// own: the jar token the other spyc keeps for a tab, by the tab's id, stays
-/// as it wrote it.
+/// own, a program's once `^a R` starts it: the jar token the other spyc
+/// keeps for a tab, by the tab's id, stays as it wrote it.
 #[test]
 fn a_restore_of_a_session_saved_elsewhere_leaves_its_tabs_jar_token() {
     let dir = super::jar_start::short_dir();
@@ -176,6 +176,8 @@ fn a_restore_of_a_session_saved_elsewhere_leaves_its_tabs_jar_token() {
             .expect("premise: `-r` reads the session");
         let _ = app.restore_session(&manifest);
         assert!(restored(&app), "premise: the session was restored");
+        assert!(unstarted(&mut app, 0), "premise: a copy starts no program");
+        app.restart_active_tab();
         super::jar_start::land(&mut app);
         assert!(
             super::jar_start::tabs(&mut app)
