@@ -391,6 +391,22 @@ const KEPT: &[Kept] = &[
     ),
     kept(
         "src/pane/jar/session.rs",
+        "a_missing_socket_beside_a_held_lock_is_waited_for_until_a_ctrl_c",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_ONE_LINK_WAIT);",
+        1,
+        "a session jar's socket missing past the 20 s spyc once gave up at, its lock held: a link waiting on a live jar reports nothing, and load only lengthens the hold",
+    ),
+    kept(
+        "src/pane/jar/session.rs",
+        "a_refusing_socket_beside_a_held_lock_is_waited_for_until_a_ctrl_c",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_ONE_LINK_WAIT);",
+        1,
+        "a session jar's socket refusing past the 20 s spyc once gave up at, its lock held: a link waiting on a live jar reports nothing, and load only lengthens the hold",
+    ),
+    kept(
+        "src/pane/jar/session.rs",
         "a_session_jar_slow_to_welcome_is_waited_for_while_its_lock_is_held",
         Shape::SleepThenAssert,
         "std::thread::sleep(PAST_ONE_LINK_WAIT);",

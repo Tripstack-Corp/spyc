@@ -1162,4 +1162,90 @@ mod tests {
              the hold: {waiting}): {linked:?}"
         );
     }
+
+    /// [`wait_on`] a [`link`] to `socket`, each on a thread of its own, as
+    /// spyc's start waits for its own jar: the sender a stop goes on, as a
+    /// `^C` does, whether the notice was given, and the wait.
+    struct LinkWait {
+        stop: std::sync::mpsc::Sender<Heard>,
+        noticed: Arc<AtomicBool>,
+        wait: std::thread::JoinHandle<Waited>,
+    }
+
+    impl LinkWait {
+        fn start(state: &Path, socket: &Path) -> Self {
+            let (tx, heard) = std::sync::mpsc::channel();
+            let (state, socket) = (state.to_path_buf(), socket.to_path_buf());
+            let linked = tx.clone();
+            std::thread::spawn(move || {
+                let own = crate::state::with_state_root(&state, || link(&socket));
+                let _ = linked.send(Heard::Linked(own));
+            });
+            let noticed = Arc::new(AtomicBool::new(false));
+            let told = Arc::clone(&noticed);
+            let wait =
+                std::thread::spawn(move || wait_on(&heard, || told.store(true, Ordering::SeqCst)));
+            Self {
+                stop: tx,
+                noticed,
+                wait,
+            }
+        }
+
+        /// Stop the wait as a `^C` does, and say how it ended.
+        fn ctrl_c(self) -> String {
+            let _ = self.stop.send(Heard::Stop(signal_hook::consts::SIGINT));
+            crate::patience::until("the wait to end", Duration::from_millis(50), || {
+                self.wait.is_finished()
+            });
+            match self.wait.join().expect("the wait's thread") {
+                Waited::Linked(Ok(_)) => "linked".to_string(),
+                Waited::Linked(Err(e)) => format!("given up: {e:#}"),
+                Waited::Stopped(signal) => format!("stopped by signal {signal}"),
+            }
+        }
+    }
+
+    /// #1982 on Linux: the session jar's socket is missing (a cleaner of the
+    /// runtime directory took it; the jar binds it again at its next check),
+    /// its lock held throughout. spyc's link waits by the lock past the 20 s
+    /// it once gave up at, says it waits, and a `^C` stops the wait.
+    #[test]
+    fn a_missing_socket_beside_a_held_lock_is_waited_for_until_a_ctrl_c() {
+        let (state, _dir, sessions) = private_sessions();
+        let socket = sessions.join("NO_SOCKET.sock");
+        let _lock = super::super::client_rule_tests::HeldLock::of(&socket);
+        let waiting = LinkWait::start(state.path(), &socket);
+        std::thread::sleep(PAST_ONE_LINK_WAIT);
+        let noticed = waiting.noticed.load(Ordering::SeqCst);
+        let ended = waiting.ctrl_c();
+        assert_eq!(
+            ended,
+            format!("stopped by signal {}", signal_hook::consts::SIGINT),
+            "a session jar whose socket was missing, its lock held, wasn't waited for"
+        );
+        assert!(noticed, "a wait past the 20 s said nothing");
+    }
+
+    /// #1982 on Linux: the session jar's socket refuses (a dead socket file
+    /// at its path), its lock held: what macOS answers a stopped jar's full
+    /// backlog with. spyc's link waits by the lock past the 20 s it once gave
+    /// up at, says it waits, and a `^C` stops the wait.
+    #[test]
+    fn a_refusing_socket_beside_a_held_lock_is_waited_for_until_a_ctrl_c() {
+        let (state, _dir, sessions) = private_sessions();
+        let socket = sessions.join("REFUSING.sock");
+        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        let _lock = super::super::client_rule_tests::HeldLock::of(&socket);
+        let waiting = LinkWait::start(state.path(), &socket);
+        std::thread::sleep(PAST_ONE_LINK_WAIT);
+        let noticed = waiting.noticed.load(Ordering::SeqCst);
+        let ended = waiting.ctrl_c();
+        assert_eq!(
+            ended,
+            format!("stopped by signal {}", signal_hook::consts::SIGINT),
+            "a session jar whose socket refused, its lock held, wasn't waited for"
+        );
+        assert!(noticed, "a wait past the 20 s said nothing");
+    }
 }
