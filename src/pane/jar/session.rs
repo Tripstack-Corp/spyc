@@ -1007,6 +1007,49 @@ mod tests {
         });
     }
 
+    /// #1848: a session jar's start at an address whose token a spyc on
+    /// another process table keeps is refused before it touches anything of
+    /// that session's: the name it goes by stays, as its token does.
+    #[test]
+    fn a_start_at_another_tables_address_leaves_that_sessions_name() {
+        let state = tempfile::tempdir().unwrap();
+        let runtime = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let place = super::super::place::Place {
+                binary: PathBuf::from("/usr/bin/false"),
+                dirs: vec![
+                    runtime.path().join("spyc"),
+                    runtime.path().join("spyc").join("jars"),
+                ],
+                tokens: state.path().join("jar-tokens"),
+                hold: Duration::from_secs(5),
+                repaint_hold: Duration::from_secs(1),
+            };
+            let sessions = place.prepare_sessions().unwrap();
+            let socket = sessions.join("CORIANDER_CLOVE.sock");
+            let token = crate::state::sessions::elsewhere::token(
+                &place.tokens,
+                &socket,
+                b"the other spyc's",
+            );
+            write_name(&socket, "GENERAL_WORK").unwrap();
+            let started = start_in(
+                &place,
+                "CORIANDER_CLOVE",
+                vec!["/bin/true".into()],
+                runtime.path(),
+                (24, 80),
+            );
+            assert!(started.is_err(), "a start replaced another table's token");
+            assert_eq!(
+                shown_name(&socket).as_deref(),
+                Some("GENERAL_WORK"),
+                "the other table's session lost its name"
+            );
+            assert_eq!(std::fs::read(&token).unwrap(), b"the other spyc's");
+        });
+    }
+
     /// A session jar started at an address takes none of the names a
     /// session before it there went by, wherever they were kept.
     #[test]
