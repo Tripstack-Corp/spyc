@@ -563,8 +563,9 @@ fn every_mcp_answer_leaves_through_the_cleaner() {
 
 /// The guard reads each way round it: a raw write it doesn't list, a
 /// cleaner taken out, a listed write gone, a public builder, an answer moved
-/// between tools, a frame by serde or `format!`, a writer as a value, and a
-/// production file named like a test's.
+/// between tools, a frame by serde or `format!`, a writer as a value or
+/// renamed by a `use`, a call with a space or a comment before its `(`,
+/// and a production file named like a test's.
 #[test]
 fn the_guard_reads_each_way_round_it() {
     const FRAMING: &str = "fn send_tool_result(w: W, t: &str) { send_tool_text(w, &answer::cleaned(t)) }\n\
@@ -693,6 +694,46 @@ fn the_guard_reads_each_way_round_it() {
                 "use super::framing::send_result;\nfn answer(w: W, r: Value) { let send = send_result; send(w, r) }\n",
             ),
             "answer takes send_result as a value",
+        ),
+        (
+            "a writer renamed by a use",
+            with(
+                "src/mcp/frame.rs",
+                "use super::framing::send_result as reply;\nfn answer(w: W, r: Value) { reply(w, r) }\n",
+            ),
+            "a use renames send_result",
+        ),
+        (
+            "a writer renamed in a use's braces",
+            with(
+                "src/mcp/frame.rs",
+                "use super::framing::{send_message, send_file_bytes as reply};\nfn answer(w: W, r: &str) { reply(w, r) }\n",
+            ),
+            "a use renames send_file_bytes",
+        ),
+        (
+            "a call with a space before its paren, in a brace macro",
+            with(
+                "src/mcp/frame.rs",
+                "macro_rules! pass { ($($t:tt)*) => { $($t)* }; }\nfn answer(w: W, r: Value) { pass! { super::framing::send_result (w, r) } }\n",
+            ),
+            "answer writes send_result( 1 times",
+        ),
+        (
+            "a call with a comment before its paren",
+            with(
+                "src/mcp/frame.rs",
+                "use super::framing as f;\nfn answer(w: W, r: Value) { f::send_result /* raw */ (w, r) }\n",
+            ),
+            "answer writes send_result( 1 times",
+        ),
+        (
+            "a call split over lines",
+            with(
+                "src/mcp/frame.rs",
+                "fn answer(w: W, r: Value) { send_message\n    (w, r) }\n",
+            ),
+            "answer writes send_message( 1 times",
         ),
     ] {
         let found = check(&files);

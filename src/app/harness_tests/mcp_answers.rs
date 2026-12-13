@@ -279,6 +279,54 @@ fn every_answer_carries_text_spyc_did_not_write_cleaned() {
     });
 }
 
+/// The answers that name a worktree's path back: `release_worktree`,
+/// `remove_worktree` and `clean_worktree` on a worktree whose path and
+/// branch carry hostile text each answer it escaped, and each does its work.
+#[test]
+fn a_worktree_answer_names_a_hostile_path_cleaned() {
+    with_hostile(|h| {
+        let base = h.repo.parent().unwrap().to_path_buf();
+        let mut trees = Vec::new();
+        for tag in ["rel", "rm", "cl"] {
+            let path = base.join(format!("{tag} {HOSTILE}"));
+            let branch = format!("{HOSTILE_NAME}{tag}");
+            let at = path.display().to_string();
+            run_git(&h.repo, &["worktree", "add", "-q", "-b", &branch, &at]);
+            trees.push(path);
+        }
+        let paths: Vec<String> = trees.iter().map(|p| p.display().to_string()).collect();
+        let pane = h.panes[0].clone();
+        let steps = h.wire(move |c| {
+            c.initialize(Some(&pane));
+            [
+                ("claim_worktree", json!({"path": paths[0], "reason": "r"})),
+                ("release_worktree", json!({"path": paths[0]})),
+                ("remove_worktree", json!({"path": paths[1]})),
+                ("clean_worktree", json!({"path": paths[2]})),
+            ]
+            .into_iter()
+            .map(|(tool, args)| (tool, reply(c, tool, args)))
+            .collect::<Vec<_>>()
+        });
+        let mut found = Vec::new();
+        for (tool, (error, answer)) in &steps {
+            if *error {
+                found.push(format!("{tool} failed: {answer}"));
+            }
+            found.extend(faults(tool, answer));
+        }
+        if !trees[0].is_dir() {
+            found.push(format!("release_worktree took {:?} away", trees[0]));
+        }
+        for gone in &trees[1..] {
+            if gone.exists() {
+                found.push(format!("{gone:?} is still there"));
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    });
+}
+
 /// A repo on `branch` with `files` committed, open in a project with two
 /// `cat` tabs labelled `label`.
 fn with_repo(branch: &str, files: &[(&str, &str)], label: &str, test: impl FnOnce(&mut Hostile)) {
@@ -553,13 +601,15 @@ fn nothing_an_answer_carries_is_cut() {
 }
 
 /// Owner's ruling 5: `git_diff`'s patch keeps the files' lines as they are,
-/// and the names spyc writes around them, in the `diff --git`, `---`/`+++`
-/// and rename lines, are cleaned.
+/// and the names spyc writes around them, in the `diff --git`, `---`/`+++`,
+/// rename and `Binary files` lines, are cleaned. (The `Submodule` line
+/// only `show`'s model makes: `mcp::readers`' unit test reads it.)
 #[test]
 fn a_diff_keeps_the_files_lines_raw_and_cleans_the_names_around_them() {
     with_hostile(|h| {
         let name = format!("{HOSTILE}.txt");
         std::fs::write(h.repo.join(&name), format!("changed {HOSTILE}\n")).unwrap();
+        std::fs::write(h.repo.join(format!("bin {HOSTILE}.bin")), [0u8, 1, 2, 3]).unwrap();
         let mut answers = h.answers(0, vec![("git_diff", json!({}))]);
         std::fs::write(h.repo.join(&name), format!("needle {HOSTILE}\n")).unwrap();
         run_git(&h.repo, &["mv", &name, &format!("ren {HOSTILE}.txt")]);
@@ -568,13 +618,17 @@ fn a_diff_keeps_the_files_lines_raw_and_cleans_the_names_around_them() {
             .iter()
             .map(|(_, a)| a.as_str().unwrap_or_default())
             .collect();
+        let prefixes = [
+            "diff --git ",
+            "--- ",
+            "+++ ",
+            "rename from ",
+            "rename to ",
+            "Binary files ",
+        ];
         let headers: Vec<&str> = patch
             .lines()
-            .filter(|line| {
-                ["diff --git ", "--- ", "+++ ", "rename from ", "rename to "]
-                    .iter()
-                    .any(|p| line.starts_with(p))
-            })
+            .filter(|line| prefixes.iter().any(|p| line.starts_with(p)))
             .collect();
         let mut faults: Vec<String> = headers
             .iter()
@@ -583,7 +637,7 @@ fn a_diff_keeps_the_files_lines_raw_and_cleans_the_names_around_them() {
             })
             .map(|line| format!("a header isn't cleaned: {line:?}"))
             .collect();
-        for prefix in ["diff --git ", "--- ", "+++ ", "rename from ", "rename to "] {
+        for prefix in prefixes {
             if !headers.iter().any(|line| line.starts_with(prefix)) {
                 faults.push(format!("premise: no {prefix:?} line in {patch:?}"));
             }

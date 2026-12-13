@@ -807,6 +807,46 @@ mod tests {
     use super::*;
     use crate::git::test_support::run_git;
 
+    /// #1977, ruling 5: the `Binary files`, `Submodule` and `diff error:`
+    /// lines name their file cleaned, as every line spyc writes around a
+    /// patch does. `git_diff`'s scopes make no `Submodule` line, so the
+    /// model is built here.
+    #[test]
+    fn the_binary_submodule_and_error_lines_name_their_file_cleaned() {
+        let hostile = "x \u{9b}31m\u{202e}\u{200b}\u{1b}[2Jevil";
+        let file = |kind| crate::git::model::FileDiff {
+            old_path: Some(hostile.to_owned()),
+            new_path: Some(hostile.to_owned()),
+            status: FileStatus::Modified,
+            kind,
+            lang_hint: String::new(),
+        };
+        let model = DiffModel {
+            files: vec![
+                file(DiffKind::Binary),
+                file(DiffKind::Submodule {
+                    old: "1111111".into(),
+                    new: "2222222".into(),
+                }),
+                file(DiffKind::Error(format!("no blob for {hostile}"))),
+            ],
+            truncated: false,
+        };
+        let patch = diff_model_to_unified(&model);
+        let name = r"x \u{9b}31m\u{202e}\u{200b}\u{1b}[2Jevil";
+        for line in [
+            format!("Binary files a/{name} and b/{name} differ"),
+            format!("Submodule {name} 1111111..2222222"),
+            format!("diff error: no blob for {name}"),
+        ] {
+            assert!(patch.lines().any(|l| l == line), "no {line:?} in {patch:?}");
+        }
+        assert!(
+            !patch.chars().any(|c| c != '\n' && (c.is_control() || spyc_jar::clean::unseen(c))),
+            "{patch:?}"
+        );
+    }
+
     /// While a column is inside an archive the context's `cwd` is the container
     /// *file's* path, which discovers no repo — so the worktree inventory came
     /// back as `[]`, reading as "this project has no worktrees" rather than as a
