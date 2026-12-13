@@ -268,23 +268,9 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
             Err(e) => e,
         }
     };
-    drop(claim);
-    reply.send(
-        shared,
-        &Msg::Refused {
-            reason: why,
-            why: format!("upgrade refused: {err:#}"),
-        },
-    );
-    answered.store(true, Ordering::SeqCst);
-    // A debug build may hold this thread here, just after the answer.
-    crate::pause::at("upgrade-answered");
     // Review finding A3: a copy made for an upgrade that didn't happen goes;
     // a store entry stays. A busy upgrade's copy is kept for the next
-    // request instead. Removed after the answer and the claim, which a file
-    // system that hangs can then hold neither of (#1721). Such a removal
-    // holds this thread alone, and the next request's copy, on the same
-    // file system, lingers and keeps every later one busy.
+    // request, before the answer, which a request may follow at once (#1964).
     if let Some(r) = reusable
         && copied.as_ref() != Some(&r)
     {
@@ -300,6 +286,20 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
             gone.push(path);
         }
     }
+    drop(claim);
+    reply.send(
+        shared,
+        &Msg::Refused {
+            reason: why,
+            why: format!("upgrade refused: {err:#}"),
+        },
+    );
+    answered.store(true, Ordering::SeqCst);
+    // A debug build may hold this thread here, just after the answer.
+    crate::pause::at("upgrade-answered");
+    // Removed after the answer and the claim, which a hung file system can
+    // then hold neither of (#1721): it holds this thread alone, and the next
+    // request's copy, on the same file system, lingers and keeps later ones busy.
     for path in gone {
         // A debug build's removal may be held here, as a hung file system
         // would hold it.
