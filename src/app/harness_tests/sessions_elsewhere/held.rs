@@ -1,0 +1,258 @@
+//! #1848: the tab a copy of a session saved elsewhere left unstarted stays
+//! unstarted at every later start of the copy's own record, saying the same,
+//! until `^a R` starts it: `-r` after the copy quit or crashed, its own
+//! session jar's restore, `Space j`, and `:attach`.
+
+use super::*;
+
+/// The program the copy holds back, as [`copy_with_a_shell_a_command_and_an_agent`]
+/// saves it: its tab is the second.
+const HELD: usize = 1;
+
+/// Whether the active project's tab `HELD` is unstarted, saying so as the
+/// copy did; and that the program never ran.
+fn still_held(app: &mut App, ran: &std::path::Path, how: &str) {
+    let held = unstarted(app, HELD);
+    if !held {
+        super::super::jar_start::eventually("the program to run", || ran.exists());
+    }
+    assert!(
+        held,
+        "{how} started the program a copy held back, while the original may still run on {}",
+        elsewhere::HOST
+    );
+    super::super::jar_start::tabs(app).switch_to(HELD);
+    super::super::jar_start::shows(app, "this is a copy");
+    super::super::jar_start::shows(app, &format!("may still run on {}", elsewhere::HOST));
+    super::super::jar_start::shows(app, "^a R starts it");
+    assert!(!ran.exists(), "{how}: the program ran");
+}
+
+/// The copy's own record, saved by the copy, its pid then ended: what a copy
+/// that quit, or crashed after an autosave, leaves.
+fn copys_record_left(
+    dir: &std::path::Path,
+    ran: &std::path::Path,
+) -> crate::state::sessions::Manifest {
+    let mut app = copy_with_a_shell_a_command_and_an_agent(dir, ran);
+    assert!(
+        unstarted(&mut app, HELD),
+        "premise: the copy held the program back"
+    );
+    app.save_session();
+    let path = copys_record_path();
+    elsewhere::set(&path, "name", "COPY_OWN".into());
+    drop(app);
+    record_at(&path)
+}
+
+/// The copy's own record, its pid set to one that has ended: a spyc that quit
+/// or crashed.
+fn copys_record_path() -> std::path::PathBuf {
+    let own = crate::state::sessions::load_manifests()
+        .into_iter()
+        .find(|m| m.id != 1)
+        .expect("premise: the copy saved a record of its own");
+    let path = crate::state::sessions::sessions_dir()
+        .expect("premise: a sessions directory")
+        .join(format!("{}.json", own.id));
+    assert!(
+        path.exists(),
+        "premise: the copy's record is at {}",
+        path.display()
+    );
+    elsewhere::set(&path, "pid", elsewhere::ended_pid().into());
+    path
+}
+
+/// The record at `path`, read as `-r` reads it.
+fn record_at(path: &std::path::Path) -> crate::state::sessions::Manifest {
+    let id: u64 = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.parse().ok())
+        .expect("a record's file is named by its id");
+    crate::state::sessions::load_manifests()
+        .into_iter()
+        .find(|m| m.id == id)
+        .expect("premise: the copy's record reads")
+}
+
+/// `-r` of the copy's own record, after it quit or crashed.
+#[test]
+fn a_restore_of_a_copys_own_record_keeps_its_held_program_unstarted() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let record = copys_record_left(&dir, &ran);
+        assert!(
+            record.saved_where().is_none() && !record.running(),
+            "premise: the copy's record is this table's, its spyc gone"
+        );
+        let mut again = App::test_app(dir);
+        let _ = again.restore_or_ask(record);
+        assert!(restored(&again), "premise: the copy's record restored");
+        still_held(&mut again, &ran, "-r of the copy's own record");
+    });
+}
+
+/// The session jar's own restore of the copy's record (the copy's `^d`).
+#[test]
+fn a_session_jars_own_restore_of_a_copys_record_keeps_its_held_program_unstarted() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let _ = copys_record_left(&dir, &ran);
+        let mut again = App::test_app(dir.clone());
+        again.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+            "COPY_OWN",
+            dir.join("COPY_OWN.sock"),
+        ));
+        let _ = again.restore_own_session_here();
+        assert!(
+            restored(&again),
+            "premise: the session jar restored the copy's record: {:?}",
+            again.flash_text()
+        );
+        still_held(
+            &mut again,
+            &ran,
+            "the session jar's restore of the copy's record",
+        );
+    });
+}
+
+/// The copy with a second project, `q`, beside it: the copy's project and
+/// `q`'s id, `q` in view.
+fn copy_beside_another(
+    dir: &std::path::Path,
+    ran: &std::path::Path,
+) -> (App, state::ProjectId, state::ProjectId) {
+    let mut app = copy_with_a_shell_a_command_and_an_agent(dir, ran);
+    let copy = app.state.active;
+    let q_home = dir.join("q");
+    std::fs::create_dir_all(&q_home).expect("make q");
+    let q = app.add_test_project(&q_home);
+    app.make_active(q);
+    (app, copy, q)
+}
+
+/// `Space x` on the copy's project, then `Space j` reopening it.
+#[test]
+fn a_copys_project_reopened_keeps_its_held_program_unstarted() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let (mut app, copy, q) = copy_beside_another(&dir, &ran);
+        app.remove_test_project(copy);
+        // Space j lists no project where a running session has one open, and
+        // the original counts as running: its record goes first.
+        let original = crate::state::sessions::sessions_dir()
+            .expect("premise: a sessions directory")
+            .join("1.json");
+        std::fs::remove_file(&original).expect("premise: the original's record");
+        app.open_project_switcher();
+        assert!(
+            app.land_closed_rows(|app| app
+                .state
+                .pending_projects
+                .as_ref()
+                .is_some_and(|rows| rows.len() >= 2)),
+            "premise: the switcher lists the copy's project as closed"
+        );
+        app.switch_to_pending_project(1);
+        assert_ne!(
+            app.state.active,
+            q,
+            "premise: the copy's project reopened: {:?}",
+            app.flash_text()
+        );
+        assert!(restored(&app), "premise: it is the copy's project");
+        still_held(&mut app, &ran, "Space j's reopen of the copy's project");
+    });
+}
+
+/// `:detach project` of the copy's project, then `:attach project` taking
+/// the session it moved to.
+#[test]
+fn a_copys_project_attached_keeps_its_held_program_unstarted() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let (mut app, copy, q) = copy_beside_another(&dir, &ran);
+        let given = app.moved_manifest(copy, "GIVEN_AWAY");
+        app.forget_project(copy, "moved");
+        crate::state::sessions::save_session_durably(&given)
+            .expect("premise: the moved session saves");
+        app.take_session("GIVEN_AWAY", &given);
+        assert_ne!(
+            app.state.active,
+            q,
+            "premise: the copy's project opened: {:?}",
+            app.flash_text()
+        );
+        assert!(restored(&app), "premise: it is the copy's project");
+        still_held(&mut app, &ran, ":attach project of the copy's project");
+    });
+}
+
+/// `:attach tab` taking the copy's tabs into the project in view.
+#[test]
+fn a_copys_tabs_attached_keep_the_held_program_unstarted() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let (mut app, copy, q) = copy_beside_another(&dir, &ran);
+        let project = app.closed_snapshot(copy).project;
+        let given = app.session_of(project, &std::collections::HashSet::new(), "GIVEN_TABS");
+        app.forget_project(copy, "moved");
+        crate::state::sessions::save_session_durably(&given)
+            .expect("premise: the moved session saves");
+        app.take_tabs("GIVEN_TABS", &given);
+        assert_eq!(app.state.active, q, "premise: the tabs came into q");
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            3,
+            "premise: every tab came: {:?}",
+            app.flash_text()
+        );
+        still_held(&mut app, &ran, ":attach tab of the copy's tabs");
+    });
+}
+
+/// Once `^a R` has started it, the tab is saved as any other: a later
+/// restore of the copy's record starts it.
+#[test]
+fn a_held_program_started_by_a_restart_is_started_by_a_later_restore() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = dir.join("ran");
+        let mut app = copy_with_a_shell_a_command_and_an_agent(&dir, &ran);
+        super::super::jar_start::tabs(&mut app).switch_to(HELD);
+        assert!(
+            unstarted(&mut app, HELD),
+            "premise: the copy held the program back"
+        );
+        app.restart_active_tab();
+        super::super::jar_start::eventually("the program to run", || ran.exists());
+        app.save_session();
+        let path = copys_record_path();
+        drop(app);
+        std::fs::remove_file(&ran).expect("premise: the program noted it ran");
+        let record = record_at(&path);
+        let mut again = App::test_app(dir);
+        let _ = again.restore_or_ask(record);
+        assert!(restored(&again), "premise: the copy's record restored");
+        assert!(
+            !unstarted(&mut again, HELD),
+            "a program ^a R started was held back again"
+        );
+        super::super::jar_start::eventually("the program to run again", || ran.exists());
+    });
+}
