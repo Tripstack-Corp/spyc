@@ -83,6 +83,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/app/detach.rs",
+        "let_released_jars_go",
+        "drop",
+        "`drop(answer)` drops the release's `ReleaseAnswer` once its word is in, not a `PtyHost`",
+    ),
+    (
+        "src/app/detach.rs",
         "prepare_handover",
         "drop",
         "`.map(drop)` drops the session jar's socket path `session::start` returns, \
