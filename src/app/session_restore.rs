@@ -970,6 +970,21 @@ mod tests {
         assert!(!waits_in_a_copy(&wrapper), "a wrapped agent held back");
     }
 
+    /// #1848: a copy's unstarted tab says it is a copy, where the original
+    /// may still run, and that `^a R` starts it.
+    #[test]
+    fn a_copys_unstarted_tab_says_where_the_original_may_run_and_how_to_start_it() {
+        let said = unstarted_in_a_copy("elsewhere-1848");
+        let parts = [
+            "this is a copy",
+            "may still run on elsewhere-1848",
+            "^a R starts it",
+        ];
+        for part in parts {
+            assert!(said.contains(part), "{said:?} doesn't say {part:?}");
+        }
+    }
+
     fn tab(command: &str, hint: Option<&str>) -> SavedTab {
         serde_json::from_value(serde_json::json!({
             "command": command, "label": "t", "cwd": "/tmp", "agent_kind": "codex",
