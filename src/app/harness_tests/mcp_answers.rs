@@ -192,6 +192,7 @@ fn every_answer_carries_text_spyc_did_not_write_cleaned() {
             0,
             vec![
                 ("get_spyc_context", json!({})),
+                ("report_status", json!({"status": "working"})),
                 ("search_paths", json!({"query": ""})),
                 ("search_content", json!({"pattern": "needle"})),
                 ("git_status", json!({})),
@@ -235,10 +236,29 @@ fn every_answer_carries_text_spyc_did_not_write_cleaned() {
         });
         answers.push(("resources/read".into(), resource));
         answers.push(("resources/read's error".into(), unknown));
-        let faults: Vec<String> = answers
+        let mut faults: Vec<String> = answers
             .iter()
             .flat_map(|(tool, answer)| faults(tool, answer))
             .collect();
+        // An answer that left as JSON arrives as JSON: cleaning keeps it so.
+        for (tool, answer) in &answers {
+            let json = [
+                "get_spyc_context",
+                "search_paths",
+                "search_content",
+                "git_status",
+                "git_log",
+                "list_worktrees",
+                "register_scope",
+                "list_scopes",
+                "navigate_to",
+                "create_worktree",
+                "resources/read",
+            ];
+            if json.contains(&tool.as_str()) && !(answer.is_array() || answer.is_object()) {
+                faults.push(format!("{tool} no longer answers JSON: {answer}"));
+            }
+        }
         assert!(faults.is_empty(), "{}", faults.join("\n"));
         // Stored as given: the scope claims and the tab's label.
         let claims = &h.app.state.scope_registry;
@@ -256,5 +276,326 @@ fn every_answer_carries_text_spyc_did_not_write_cleaned() {
             HOSTILE,
             "the label is kept as given"
         );
+    });
+}
+
+/// A repo on `branch` with `files` committed, open in a project with two
+/// `cat` tabs labelled `label`.
+fn with_repo(branch: &str, files: &[(&str, &str)], label: &str, test: impl FnOnce(&mut Hostile)) {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let (state_dir, repo) = (base.join("state"), base.join("repo"));
+    for dir in [&state_dir, &repo] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    run_git(
+        &repo,
+        &["init", "-q", &format!("--initial-branch={branch}")],
+    );
+    for (name, content) in files {
+        let path = repo.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    run_git(&repo, &["add", "."]);
+    run_git(
+        &repo,
+        &["commit", "-q", "-m", "files", "--author=t <t@example.com>"],
+    );
+    crate::state::with_state_root(&state_dir, || {
+        let mut app = App::test_app(repo.clone());
+        let project = app.state.active;
+        app.ready_test_project(project, &repo);
+        let mut panes = Vec::new();
+        for _ in 0..2 {
+            panes.push(app.open_tab_in_project(project, &repo));
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.active_info_mut().relabel(label);
+        }
+        app.write_context();
+        test(&mut Hostile {
+            app,
+            linked: repo.clone(),
+            repo,
+            panes,
+        });
+    });
+}
+
+/// `tool`'s answer to `args`: whether it is an error, and its text, parsed
+/// when it is JSON.
+fn reply(c: &mut Conn, tool: &str, args: Value) -> (bool, Value) {
+    let resp = c.call("tools/call", json!({"name": tool, "arguments": args}));
+    let text = resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{resp}"))
+        .to_string();
+    let error = resp["result"]["isError"].as_bool().unwrap_or(false);
+    (
+        error,
+        serde_json::from_str(&text).unwrap_or(Value::String(text)),
+    )
+}
+
+/// An emoji sequence joined by U+200D.
+const WOMAN_TECHNOLOGIST: &str = "\u{1F469}\u{200D}\u{1F4BB}";
+
+/// A Persian word with U+200C inside it.
+const PERSIAN: &str = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
+
+/// Owner's ruling 7: a name with one or two joiners between letters comes
+/// back as it is on disk, so an agent hands it back and it works: a file read
+/// by the name `search_paths` gave, a worktree made, claimed, read in,
+/// released and removed by the path `create_worktree` gave. Three joiners in
+/// a row, or one at either end, come back escaped; runs of spaces are kept.
+#[test]
+fn a_name_with_a_joiner_round_trips_through_every_tool() {
+    let zwj = format!("zwj-{WOMAN_TECHNOLOGIST}.txt");
+    let persian = format!("persian-{PERSIAN}.txt");
+    let spaced = "  two  spaces .txt";
+    let files = [
+        (zwj.as_str(), "zwj file\n"),
+        (persian.as_str(), "persian file\n"),
+        (spaced, "spaced file\n"),
+        ("zwj3-a\u{200D}\u{200D}\u{200D}b.txt", ""),
+        ("\u{200D}lead.txt", ""),
+        ("trail\u{200D}", ""),
+    ];
+    with_repo("main", &files, "agent", |h| {
+        let pane = h.panes[0].clone();
+        let branch = format!("wt-{WOMAN_TECHNOLOGIST}");
+        let names = [zwj.clone(), persian.clone(), spaced.to_owned()];
+        let (steps, made) = h.wire(move |c| {
+            c.initialize(Some(&pane));
+            let mut steps: Vec<(String, bool, Value)> = Vec::new();
+            let mut step = |c: &mut Conn, what: &str, tool: &str, args: Value| {
+                let (error, answer) = reply(c, tool, args);
+                steps.push((what.to_owned(), error, answer.clone()));
+                answer
+            };
+            step(c, "search_paths", "search_paths", json!({"query": ""}));
+            for name in &names {
+                step(c, name, "get_file_content", json!({"path": name}));
+            }
+            let created = step(
+                c,
+                "create_worktree",
+                "create_worktree",
+                json!({"branch": branch}),
+            );
+            let path = created["path"].as_str().unwrap_or_default().to_owned();
+            let made = (path.clone(), std::path::Path::new(&path).is_dir());
+            step(
+                c,
+                "claim_worktree",
+                "claim_worktree",
+                json!({"path": path, "reason": "r"}),
+            );
+            step(c, "list_worktrees", "list_worktrees", json!({}));
+            step(
+                c,
+                "get_file_content in the worktree",
+                "get_file_content",
+                json!({"path": names[0], "root": path}),
+            );
+            step(
+                c,
+                "release_worktree",
+                "release_worktree",
+                json!({"path": path}),
+            );
+            step(
+                c,
+                "remove_worktree",
+                "remove_worktree",
+                json!({"path": path}),
+            );
+            (steps, made)
+        });
+        let mut faults: Vec<String> = steps
+            .iter()
+            .filter(|(_, error, _)| *error)
+            .map(|(what, _, answer)| format!("{what} failed: {answer}"))
+            .collect();
+        let answer = |what: &str| {
+            steps
+                .iter()
+                .find(|(w, _, _)| w == what)
+                .map_or(Value::Null, |(_, _, a)| a.clone())
+        };
+        let listed = answer("search_paths");
+        let has = |want: &str| {
+            listed
+                .as_array()
+                .is_some_and(|a| a.iter().any(|p| p == want))
+        };
+        for want in [
+            zwj.as_str(),
+            persian.as_str(),
+            spaced,
+            r"zwj3-a\u{200d}\u{200d}\u{200d}b.txt",
+            r"\u{200d}lead.txt",
+            r"trail\u{200d}",
+        ] {
+            if !has(want) {
+                faults.push(format!("search_paths doesn't answer {want:?}: {listed}"));
+            }
+        }
+        for (name, content) in [
+            (zwj.as_str(), "zwj file\n"),
+            (persian.as_str(), "persian file\n"),
+            (spaced, "spaced file\n"),
+            ("get_file_content in the worktree", "zwj file\n"),
+        ] {
+            if answer(name) != content {
+                faults.push(format!("{name:?} read {}", answer(name)));
+            }
+        }
+        let created = answer("create_worktree");
+        if created["branch"] != format!("wt-{WOMAN_TECHNOLOGIST}") || !made.1 {
+            faults.push(format!(
+                "create_worktree answered {created}, a path on disk: {}",
+                made.1
+            ));
+        }
+        let worktrees = answer("list_worktrees");
+        let listed_wt = worktrees.as_array().is_some_and(|all| {
+            all.iter()
+                .any(|w| w["path"] == made.0 && w["branch"] == format!("wt-{WOMAN_TECHNOLOGIST}"))
+        });
+        if !listed_wt {
+            faults.push(format!(
+                "list_worktrees doesn't list it as made: {worktrees}"
+            ));
+        }
+        if std::path::Path::new(&made.0).exists() {
+            faults.push(format!("remove_worktree left {}", made.0));
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    });
+}
+
+/// Owner's ruling 6: a path, a name or an id an answer carries is escaped,
+/// never cut. A 300-character tab label, branch, file path, scope note and
+/// PR come back whole from every tool that answers them.
+#[test]
+fn nothing_an_answer_carries_is_cut() {
+    let label = format!("label-{}", "l".repeat(294));
+    let branch = format!("{}/{}/{}", "b".repeat(100), "c".repeat(99), "d".repeat(99));
+    let file = format!(
+        "{}/{}/{}.txt",
+        "p".repeat(100),
+        "q".repeat(100),
+        "r".repeat(94)
+    );
+    let note = format!("note {}", "n".repeat(295));
+    let pr = format!("pr {}", "s".repeat(297));
+    let made = format!("{}/{}/{}", "w".repeat(100), "x".repeat(99), "y".repeat(99));
+    for long in [&label, &branch, &file, &note, &pr, &made] {
+        assert_eq!(long.chars().count(), 300, "premise: {long}");
+    }
+    with_repo(&branch, &[(file.as_str(), "v1\n")], &label, |h| {
+        std::fs::write(h.repo.join(&file), "v2\n").unwrap();
+        h.answers(
+            1,
+            vec![(
+                "register_scope",
+                json!({"paths": [file], "intent": "merging", "pr": pr, "note": note}),
+            )],
+        );
+        let answers = h.answers(
+            0,
+            vec![
+                ("get_spyc_context", json!({})),
+                ("report_status", json!({"status": "working"})),
+                ("search_paths", json!({"query": ""})),
+                ("git_status", json!({})),
+                ("list_worktrees", json!({})),
+                (
+                    "register_scope",
+                    json!({"paths": [file], "intent": "editing"}),
+                ),
+                ("list_scopes", json!({})),
+                (
+                    "wait_for_scope_clear",
+                    json!({"paths": [file], "timeout_ms": 1}),
+                ),
+                ("create_worktree", json!({"branch": made})),
+            ],
+        );
+        let (label, branch, file) = (label.as_str(), branch.as_str(), file.as_str());
+        let (note, pr, made) = (note.as_str(), pr.as_str(), made.as_str());
+        let wants: [(&str, Vec<&str>); 9] = [
+            ("get_spyc_context", vec![label, branch]),
+            ("report_status", vec![label]),
+            ("search_paths", vec![file]),
+            ("git_status", vec![file]),
+            ("list_worktrees", vec![branch]),
+            ("register_scope", vec![label, pr, file]),
+            ("list_scopes", vec![label, note, pr, file]),
+            ("wait_for_scope_clear", vec![label, file]),
+            ("create_worktree", vec![made]),
+        ];
+        let mut faults = Vec::new();
+        for ((tool, answer), (want_tool, wants)) in answers.iter().zip(&wants) {
+            assert_eq!(tool, want_tool, "premise: the answers are in order");
+            let text = answer
+                .as_str()
+                .map_or_else(|| answer.to_string(), str::to_owned);
+            for want in wants {
+                if !text.contains(want) {
+                    faults.push(format!("{tool} cuts {}…: {text}", &want[..12]));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    });
+}
+
+/// Owner's ruling 5: `git_diff`'s patch keeps the files' lines as they are,
+/// and the names spyc writes around them, in the `diff --git`, `---`/`+++`
+/// and rename lines, are cleaned.
+#[test]
+fn a_diff_keeps_the_files_lines_raw_and_cleans_the_names_around_them() {
+    with_hostile(|h| {
+        let name = format!("{HOSTILE}.txt");
+        std::fs::write(h.repo.join(&name), format!("changed {HOSTILE}\n")).unwrap();
+        let mut answers = h.answers(0, vec![("git_diff", json!({}))]);
+        std::fs::write(h.repo.join(&name), format!("needle {HOSTILE}\n")).unwrap();
+        run_git(&h.repo, &["mv", &name, &format!("ren {HOSTILE}.txt")]);
+        answers.extend(h.answers(0, vec![("git_diff", json!({"cached": true}))]));
+        let patch: String = answers
+            .iter()
+            .map(|(_, a)| a.as_str().unwrap_or_default())
+            .collect();
+        let headers: Vec<&str> = patch
+            .lines()
+            .filter(|line| {
+                ["diff --git ", "--- ", "+++ ", "rename from ", "rename to "]
+                    .iter()
+                    .any(|p| line.starts_with(p))
+            })
+            .collect();
+        let mut faults: Vec<String> = headers
+            .iter()
+            .filter(|line| {
+                line.chars().any(raw) || (line.contains("evil") && !line.contains(r"\u{202e}"))
+            })
+            .map(|line| format!("a header isn't cleaned: {line:?}"))
+            .collect();
+        for prefix in ["diff --git ", "--- ", "+++ ", "rename from ", "rename to "] {
+            if !headers.iter().any(|line| line.starts_with(prefix)) {
+                faults.push(format!("premise: no {prefix:?} line in {patch:?}"));
+            }
+        }
+        for line in [
+            format!("-needle {HOSTILE}\n"),
+            format!("+changed {HOSTILE}\n"),
+        ] {
+            if !patch.contains(&line) {
+                faults.push(format!("the file's line {line:?} isn't raw in {patch:?}"));
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
     });
 }

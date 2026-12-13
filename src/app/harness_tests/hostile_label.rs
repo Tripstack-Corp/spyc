@@ -106,13 +106,16 @@ fn detach_tab_names_the_tab_cleaned() {
     });
 }
 
-/// A status report's answer names the tab cleaned.
+/// A status report's answer names the tab whole, as given: nothing in an
+/// MCP answer is cut, and `mcp::answer` cleans it on its way out (#1977,
+/// `app::harness_tests::mcp_answers`).
 #[test]
-fn a_status_reports_answer_names_the_tab_cleaned() {
+fn a_status_reports_answer_names_the_tab_whole() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = relabelled(&dir, &hostile());
+        let label = hostile();
+        let mut app = relabelled(&dir, &label);
         let answer = app.execute_mcp_command(crate::mcp_cmd::McpCommand::ReportStatus {
             pane_id: None,
             pane: None,
@@ -127,7 +130,7 @@ fn a_status_reports_answer_names_the_tab_cleaned() {
         let crate::mcp_cmd::McpResponse::Ok { message } = answer else {
             panic!("{answer:?}");
         };
-        shown_cleaned(&message);
+        assert!(message.contains(&label), "{message:?}");
     });
 }
 
