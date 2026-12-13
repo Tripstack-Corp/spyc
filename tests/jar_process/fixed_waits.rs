@@ -390,6 +390,22 @@ const KEPT: &[Kept] = &[
         "a CPU sample: the span is what is measured",
     ),
     kept(
+        "src/pane/jar/session.rs",
+        "a_session_jar_slow_to_welcome_is_waited_for_while_its_lock_is_held",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_ONE_LINK_WAIT);",
+        1,
+        "a session jar silent past the 20 s spyc once waited for its welcome: a link waiting on a live jar reports nothing, and load only lengthens the hold",
+    ),
+    kept(
+        "tests/session_jar.rs",
+        "ctrl_c_from_an_attached_terminal_ends_a_spyc_waiting_on_its_wedged_session_jar",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_ONE_LINK_WAIT);",
+        1,
+        "a session jar held past the 20 s spyc once waited to link to it, so the ^C reaches a spyc still waiting: the assertion after it is a premise, and load only lengthens the hold",
+    ),
+    kept(
         "tests/session_jar.rs",
         "a_session_jar_slow_past_spycs_link_wait_starts_no_program_twice",
         Shape::SleepThenAssert,

@@ -179,6 +179,21 @@ impl Jar {
 
     /// [`Self::start`], with the jar's flags after `--wire`.
     fn start_with(dirs: &Dirs, socket: PathBuf, flags: &[&str]) -> Self {
+        Self::start_with_env(dirs, socket, flags, &[])
+    }
+
+    /// [`Self::start`], with `extra` added to the jar's environment, which
+    /// spyc in it inherits.
+    fn start_env(dirs: &Dirs, socket: PathBuf, extra: &[(&str, &Path)]) -> Self {
+        Self::start_with_env(dirs, socket, &[], extra)
+    }
+
+    fn start_with_env(
+        dirs: &Dirs,
+        socket: PathBuf,
+        flags: &[&str],
+        extra: &[(&str, &Path)],
+    ) -> Self {
         let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
         let binary = spyc.with_file_name("spyc-jar");
         let mut process = Command::new(&binary)
@@ -187,6 +202,7 @@ impl Jar {
             .env_clear()
             .env(test_jars::LIFELINE, test_jars::lifeline())
             .envs(dirs.env())
+            .envs(extra.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -2009,4 +2025,341 @@ fn a_session_jar_slow_past_spycs_link_wait_starts_no_program_twice() {
         "the tab's program started {times} times; its jar's owner: {:?}",
         described(&tab.0, "owner")
     );
+}
+
+/// The jar at the pause point whose FIFO is `fifo`, held there: the FIFO
+/// opened to write, which returns once the jar has opened it to read.
+/// Dropping the file lets the jar go on.
+fn held_at(fifo: PathBuf) -> std::fs::File {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
+    });
+    let mut patience = patience::Patience::new("the jar at its pause point");
+    loop {
+        if let Ok(opened) = rx.recv_timeout(READ_POLL) {
+            break opened.unwrap();
+        }
+        patience.tick(String::new);
+    }
+}
+
+/// Whether process `pid` runs, as `ps` says: a zombie doesn't.
+fn runs(pid: u32) -> bool {
+    test_jars::started_at(pid).is_some()
+}
+
+/// The pid of the jar serving `socket`, as the kernel recorded it.
+fn jar_pid(socket: &Path) -> u32 {
+    let (client, _) = connect_jar(socket, Role::Lookup, b"");
+    client.peer_pid().expect("the jar's pid")
+}
+
+/// The program of the jar `jar`: the group its child leads.
+fn program_of(jar: u32) -> u32 {
+    let mut found = None;
+    eventually("the jar's program", || {
+        found = test_jars::groups_its_children_lead(jar).first().copied();
+        found.is_some()
+    });
+    u32::try_from(found.expect("the wait saw it").as_raw_nonzero().get()).expect("a pid")
+}
+
+/// Send `signal` to process `pid`.
+fn send_signal(pid: u32, signal: rustix::process::Signal) {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(pid).expect("a pid")).expect("a pid");
+    let _ = rustix::process::kill_process(pid, signal);
+}
+
+/// Past the 20 s spyc once waited to link to its own jar: a lower bound on
+/// a hold, which load only lengthens.
+const PAST_ONE_LINK_WAIT: Duration = Duration::from_secs(25);
+
+/// A spyc waiting on its own session jar, wedged at its first description
+/// past the 20 s spyc once gave up at, is ended by its user: a `^C` typed
+/// by a terminal that attaches reaches it, and it goes.
+#[test]
+fn ctrl_c_from_an_attached_terminal_ends_a_spyc_waiting_on_its_wedged_session_jar() {
+    let dirs = Dirs::new();
+    let pause = dirs.root.path().join("pause");
+    std::fs::create_dir(&pause).unwrap();
+    let fifo = pause.join("describe-reads");
+    let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+    assert!(made.success(), "mkfifo");
+    let socket = session_socket(&dirs, "WEDGED_SESSION");
+    let jar = Jar::start_env(
+        &dirs,
+        socket.clone(),
+        &[
+            ("SPYC_JAR_PAUSE", Path::new("describe-reads")),
+            ("SPYC_JAR_PAUSE_DIR", &pause),
+        ],
+    );
+    let held = held_at(fifo);
+    let spyc = program_of(jar.process.id());
+    std::thread::sleep(PAST_ONE_LINK_WAIT);
+    assert!(runs(spyc), "premise: spyc still waits on its jar");
+    let (terminal, _) = connect_jar(&socket, Role::Owner, TOKEN);
+    terminal
+        .send(&Msg::Input { bytes: vec![3] })
+        .expect("the ^C");
+    let mut patience = patience::Patience::new("the waiting spyc to end on a ^C");
+    while runs(spyc) {
+        patience.tick(String::new);
+        std::thread::sleep(READ_POLL);
+    }
+    drop(held);
+    drop(terminal);
+}
+
+/// The record of a startup tab's program's starts, and the session jar a
+/// plain spyc running that tab hands its session to with `^d`, held at its
+/// first description, which the spyc in it asks as it links: the tab's jar,
+/// the hold, that record, and the session jar's socket.
+fn detached_and_held(dirs: &Dirs) -> (EndTabJar, std::fs::File, PathBuf, PathBuf) {
+    let starts = dirs.root.path().join("starts");
+    std::fs::write(
+        dirs.home.join(".spycrc.toml"),
+        format!(
+            "[pane]\njars = true\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
+            starts.display()
+        ),
+    )
+    .unwrap();
+    let pause = dirs.root.path().join("pause");
+    std::fs::create_dir(&pause).unwrap();
+    let mut plain = Attached::start_env(
+        dirs,
+        &[],
+        &[
+            ("SPYC_JAR_PAUSE", Path::new("describe-reads")),
+            ("SPYC_JAR_PAUSE_DIR", &pause),
+        ],
+    );
+    let mut socket = None;
+    eventually("the session records the tab's jar", || {
+        socket = saved_sessions::saved_jar_socket(&dirs.state);
+        socket.is_some()
+    });
+    let tab = EndTabJar(socket.expect("the wait saw it"));
+    // Described before the pause's FIFO is made, the tab's jar passes its
+    // first description freely: only the session's jar stops there.
+    eventually("the tab's program runs in its jar", || {
+        described(&tab.0, "program_pid").is_some()
+    });
+    eventually("the tab's program has started", || {
+        started_times(&starts) == 1
+    });
+    let fifo = pause.join("describe-reads");
+    let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
+    assert!(made.success(), "mkfifo");
+    plain.type_keys(b"\x04");
+    let status = plain.exit();
+    assert!(status.success(), "{:?}", plain.text());
+    let held = held_at(fifo);
+    let session = sockets_in(&dirs.runtime.join("spyc/sessions"))
+        .pop()
+        .expect("the session jar's socket");
+    (tab, held, starts, session)
+}
+
+/// The jars' sockets in `dir`.
+fn sockets_in(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sock"))
+        .collect()
+}
+
+/// What a session's test counts so it can say nothing was started: the
+/// session jars and the tabs' jars by their sockets, the startup tab's
+/// program by its starts, and the session jar's children.
+#[derive(Debug, PartialEq, Eq)]
+struct Census {
+    session_jars: usize,
+    tab_jars: usize,
+    tab_starts: usize,
+    session_jar_children: Vec<u32>,
+}
+
+impl Census {
+    fn of(dirs: &Dirs, starts: &Path, session_jar: u32) -> Self {
+        Self {
+            session_jars: sockets_in(&dirs.runtime.join("spyc/sessions")).len(),
+            tab_jars: sockets_in(&dirs.runtime.join("spyc/jars")).len(),
+            tab_starts: started_times(starts),
+            session_jar_children: test_jars::children_of(session_jar),
+        }
+    }
+}
+
+/// An owner attached to a session's jar that never reads its program's exit,
+/// so the jar keeps it: everything its program printed from the start, and
+/// how it exited. It pings while nothing comes, as an owner does, so the jar
+/// keeps its lease past its deadline.
+struct Watching {
+    seen: Arc<Mutex<Vec<u8>>>,
+    exit: Arc<Mutex<Option<(i32, bool)>>>,
+    tx: Sender,
+}
+
+impl Watching {
+    fn attach(socket: &Path, token: &[u8]) -> Self {
+        let (client, _) = connect_jar(socket, Role::Owner, token);
+        let (mut rx, tx) = client.split();
+        tx.send(&Msg::Replay { from: 0 }).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let exit = Arc::new(Mutex::new(None));
+        {
+            let (seen, exit, tx) = (Arc::clone(&seen), Arc::clone(&exit), tx.clone());
+            std::thread::spawn(move || {
+                let mut pings = 0;
+                while let Ok(msg) = rx.recv(READ_POLL) {
+                    match msg {
+                        Some(Msg::Output { offset, bytes }) => {
+                            seen.lock().unwrap().extend_from_slice(&bytes);
+                            let _ = tx.send(&Msg::Ack {
+                                offset: offset + bytes.len() as u64,
+                            });
+                        }
+                        Some(Msg::Exited { code, signaled }) => {
+                            *exit.lock().unwrap() = Some((code, signaled));
+                        }
+                        None => {
+                            pings += 1;
+                            let _ = tx.send(&Msg::Ping { n: pings });
+                        }
+                        Some(_) => {}
+                    }
+                }
+            });
+        }
+        Self { seen, exit, tx }
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
+    }
+
+    fn wait_for(&self, what: &str, needle: &str) {
+        patience::until_seen(
+            what,
+            Duration::from_millis(50),
+            || self.text().contains(needle),
+            || format!("the terminal was sent:\n{:?}", self.text()),
+        );
+    }
+
+    /// How the jar's program exited, once the jar has said.
+    fn exited(&self) -> (i32, bool) {
+        let mut exit = None;
+        eventually("the jar says its program exited", || {
+            exit = *self.exit.lock().unwrap();
+            exit.is_some()
+        });
+        exit.expect("the wait saw it")
+    }
+
+    /// Read the exit at last, so the jar ends.
+    fn let_the_jar_end(&self) {
+        let _ = self.tx.send(&Msg::AckExit);
+        self.tx.close();
+    }
+}
+
+/// How a test stops the wait of a spyc on its own session jar.
+#[derive(Clone, Copy, Debug)]
+enum Stop {
+    /// A `^C` typed on the terminal attached to the jar.
+    CtrlC,
+    /// A terminate signal sent to that spyc.
+    Terminate,
+}
+
+/// #1923 (A), the owner's test: a plain spyc with a startup tab detaches, and
+/// the session jar its `^d` starts is stopped at its first description, which
+/// the spyc there asks as it links. That spyc says on its terminal that it
+/// waits for its session jar, naming the jar and its pid, and that `^C` stops
+/// waiting. Stopped by `stop`, it says the jar still runs and how to reach
+/// it, and exits non-zero having started nothing: the jar is the same
+/// process, and no program, tab's jar or session jar is new.
+fn a_stopped_wait_leaves_the_session_jar_as_it_was(stop: Stop) {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let (tab, held, starts, session) = detached_and_held(&dirs);
+    let name = session.file_stem().unwrap().to_string_lossy().into_owned();
+    let jar = jar_pid(&session);
+    let jar_started = test_jars::started_at(jar).expect("the session jar runs");
+    let spyc = program_of(jar);
+    let token = std::fs::read(token_file(&dirs, &name)).expect("the session's token");
+    let terminal = Watching::attach(&session, &token);
+    terminal.wait_for(
+        "spyc to say it waits for its session jar",
+        &format!("waiting for its session jar {name} (pid {jar})"),
+    );
+    assert!(
+        terminal.text().contains("^C stops waiting"),
+        "the notice doesn't say how to stop waiting: {:?}",
+        terminal.text()
+    );
+    let before = Census::of(&dirs, &starts, jar);
+    assert_eq!(
+        before.session_jar_children,
+        vec![spyc],
+        "premise: {before:?}"
+    );
+    match stop {
+        Stop::CtrlC => {
+            terminal.tx.send(&Msg::Input { bytes: vec![3] }).unwrap();
+        }
+        Stop::Terminate => send_signal(spyc, rustix::process::Signal::TERM),
+    }
+    eventually(
+        "the waiting spyc to end, or the tab's program to start again",
+        || test_jars::children_of(jar).is_empty() || started_times(&starts) > 1,
+    );
+    let after = Census::of(&dirs, &starts, jar);
+    assert_eq!(
+        after,
+        Census {
+            session_jar_children: Vec::new(),
+            ..before
+        },
+        "{stop:?} started something, or left spyc running; the terminal was sent {:?}",
+        terminal.text()
+    );
+    terminal.wait_for(
+        "spyc to say its session jar still runs",
+        &format!("session jar {name} (pid {jar}) still runs"),
+    );
+    assert!(
+        terminal.text().contains(&format!("spyc attach {name}")),
+        "the line doesn't say how to reach the jar: {:?}",
+        terminal.text()
+    );
+    let (code, signaled) = terminal.exited();
+    assert!(
+        code != 0 && !signaled,
+        "spyc exited {code} (signaled: {signaled}) after {stop:?}"
+    );
+    assert_eq!(
+        test_jars::started_at(jar).as_deref(),
+        Some(jar_started.as_str()),
+        "the session jar isn't the process it was"
+    );
+    drop(held);
+    terminal.let_the_jar_end();
+    drop(tab);
+}
+
+#[test]
+fn ctrl_c_stops_a_wait_on_a_stopped_session_jar_and_leaves_the_jar_as_it_was() {
+    a_stopped_wait_leaves_the_session_jar_as_it_was(Stop::CtrlC);
+}
+
+#[test]
+fn a_terminate_signal_stops_a_wait_on_a_stopped_session_jar_and_leaves_the_jar_as_it_was() {
+    a_stopped_wait_leaves_the_session_jar_as_it_was(Stop::Terminate);
 }

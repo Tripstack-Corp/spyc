@@ -657,10 +657,10 @@ fn a_task_or_captures_jar_that_met_an_unknown_kind_is_offered_at_the_next_start(
 
 /// The lock of the jar at `socket`, held by a process of its own as a live
 /// jar holds it: an `fcntl` lock this process took would read as free here.
-struct HeldLock(std::process::Child);
+pub(super) struct HeldLock(std::process::Child);
 
 impl HeldLock {
-    fn of(socket: &Path) -> Self {
+    pub(super) fn of(socket: &Path) -> Self {
         use crate::fork_lock::Fork as _;
         use std::io::BufRead as _;
         let mut holder = std::process::Command::new("python3")

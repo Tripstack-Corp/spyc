@@ -896,4 +896,104 @@ mod tests {
             );
         }
     }
+
+    /// A state root, and a sessions directory, both private, as spyc's are.
+    fn private_sessions() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let state = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = dir.path().join("s");
+        std::fs::create_dir(&sessions).unwrap();
+        for private in [dir.path(), sessions.as_path()] {
+            std::fs::set_permissions(private, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        (state, dir, sessions)
+    }
+
+    /// A fake own jar on `listener`: it takes one connection and reads its
+    /// hello, says so on `heard`, and once `go` is sent or dropped welcomes
+    /// it, reads its `Describe` and says it is owned. The connection stays
+    /// open until `keep` is dropped.
+    fn fake_own_jar(
+        listener: std::os::unix::net::UnixListener,
+        heard: std::sync::mpsc::Sender<()>,
+        go: std::sync::mpsc::Receiver<()>,
+        keep: std::sync::mpsc::Receiver<()>,
+    ) {
+        use spyc_jar::proto;
+        std::thread::spawn(move || {
+            let Ok((mut conn, _)) = listener.accept() else {
+                return;
+            };
+            let Ok(Some(Msg::Hello { .. })) = proto::read_msg(&mut conn) else {
+                return;
+            };
+            let _ = heard.send(());
+            let _ = go.recv();
+            let welcome = Msg::Welcome {
+                version: proto::VERSION,
+                child_pid: 0,
+                head: 0,
+                base: 0,
+                rows: 24,
+                cols: 80,
+            };
+            let _ = proto::write_msg(&mut conn, &welcome);
+            let Ok(Some(Msg::Describe)) = proto::read_msg(&mut conn) else {
+                return;
+            };
+            let fields = vec![("owner".to_string(), "connected".to_string())];
+            let _ = proto::write_msg(&mut conn, &Msg::Description { fields });
+            let _ = keep.recv();
+        });
+    }
+
+    /// [`link`] to `socket` on a thread of its own: whether a terminal is
+    /// attached, or the link's error.
+    fn link_on_a_thread(
+        state: &Path,
+        socket: &Path,
+    ) -> std::thread::JoinHandle<Result<bool, String>> {
+        let (state, socket) = (state.to_path_buf(), socket.to_path_buf());
+        std::thread::spawn(move || {
+            crate::state::with_state_root(&state, || link(&socket))
+                .map(|own| own.attached())
+                .map_err(|e| format!("{e:#}"))
+        })
+    }
+
+    /// Past the 20 s spyc once waited to link to its own jar: a lower bound
+    /// on a hold, which load only lengthens.
+    const PAST_ONE_LINK_WAIT: Duration = Duration::from_secs(25);
+
+    /// #1923: a session jar slow to welcome spyc's link (accepted, its hello
+    /// read, then silent past the 20 s spyc once waited), its lock held, is
+    /// waited for, and the link is made once it welcomes.
+    #[test]
+    fn a_session_jar_slow_to_welcome_is_waited_for_while_its_lock_is_held() {
+        let (state, _dir, sessions) = private_sessions();
+        let socket = sessions.join("SLOW_WELCOME.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let _lock = super::super::client_rule_tests::HeldLock::of(&socket);
+        let (heard_tx, heard) = std::sync::mpsc::channel();
+        let (go, go_rx) = std::sync::mpsc::channel();
+        let (_keep, keep_rx) = std::sync::mpsc::channel::<()>();
+        fake_own_jar(listener, heard_tx, go_rx, keep_rx);
+        let link = link_on_a_thread(state.path(), &socket);
+        crate::patience::until("the link's hello", Duration::from_millis(50), || {
+            heard.try_recv().is_ok()
+        });
+        std::thread::sleep(PAST_ONE_LINK_WAIT);
+        let waiting = !link.is_finished();
+        go.send(()).unwrap();
+        crate::patience::until("the link to end", Duration::from_millis(50), || {
+            link.is_finished()
+        });
+        let linked = link.join().expect("the link's thread");
+        assert!(
+            linked.is_ok(),
+            "a session jar slow to welcome, its lock held, was given up on (still waiting past \
+             the hold: {waiting}): {linked:?}"
+        );
+    }
 }
