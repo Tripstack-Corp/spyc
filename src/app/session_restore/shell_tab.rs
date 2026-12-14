@@ -286,14 +286,11 @@ mod tests {
     /// a program not found here starts nothing.
     #[test]
     fn a_copy_starts_what_spycs_own_environment_finds() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         for name in ["claude", "zsh"] {
-            let program = dir.join(name);
-            std::fs::write(&program, "#!/bin/sh\n").expect("write a program");
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-                .expect("make it runnable");
+            crate::fork_lock::write_program(dir.join(name), "#!/bin/sh\n")
+                .expect("write a program");
         }
         let found = |name: &str| dir.join(name).display().to_string();
         crate::mcp::with_search_path(&dir, || {
