@@ -573,3 +573,184 @@ fn a_held_agent_tab_restarts_as_its_saved_command_argument_for_argument() {
         }
     });
 }
+
+/// Set `key` on tab `idx` of the one project in the session saved at
+/// `path` to `value`, as a record may say it.
+fn set_on_tab(path: &std::path::Path, idx: usize, key: &str, value: serde_json::Value) {
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).expect("read the session"))
+            .expect("a manifest is JSON");
+    json["projects"][0]["tabs"][idx]
+        .as_object_mut()
+        .expect("a saved tab is an object")
+        .insert(key.into(), value);
+    std::fs::write(
+        path,
+        serde_json::to_vec_pretty(&json).expect("a manifest is JSON"),
+    )
+    .expect("save the session");
+}
+
+/// The key a saved tab records a command spyc built itself under (#1848).
+const BUILT: &str = "built_by_spyc";
+
+/// The owner's ruling of 2026-12-14 on #1848: a copy holds every command
+/// spyc didn't build itself, whatever its words: a claude the user typed,
+/// with arguments or without, a wrapper, and a tab whose record doesn't say
+/// spyc built it, an older save's or one marked with anything but `true`,
+/// even when its words are the very ones spyc builds. Each says why. A tab
+/// whose record says spyc built its command starts fresh.
+#[test]
+fn a_copy_holds_every_command_spyc_didnt_build_and_starts_what_it_did() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let claude_in = |sub: &str, words: &str| {
+            let home = dir.join(sub);
+            std::fs::create_dir_all(&home).expect("make the tab's directory");
+            let exe = fake_agent(&home, "claude").display().to_string();
+            let mut tab = elsewhere::plain_tab(&words.replace("EXE", &exe), &dir);
+            tab.agent_kind = crate::state::sessions::AgentKind::Claude;
+            tab
+        };
+        // What each held tab is, its directory, its words, and its mark.
+        let held: [(&str, &str, &str, Option<serde_json::Value>); 5] = [
+            (
+                "a typed claude --model opus",
+                "typed-opus",
+                "EXE --model opus",
+                None,
+            ),
+            ("a typed claude", "typed", "EXE", None),
+            ("a wrapper", "wrapped", "sh -c 'exec EXE'", None),
+            (
+                "spyc's own words, unmarked",
+                "unmarked",
+                "EXE --resume",
+                None,
+            ),
+            (
+                "spyc's own words, marked \"yes\"",
+                "odd",
+                "EXE --resume",
+                Some("yes".into()),
+            ),
+        ];
+        let mut saved_tabs = Vec::new();
+        for (what, sub, words, _) in &held {
+            let mut tab = claude_in(sub, words);
+            if *what == "a wrapper" {
+                tab.agent_kind = crate::state::sessions::AgentKind::Other;
+                tab.agent_hint = Some(crate::state::sessions::AgentKind::Claude);
+            }
+            saved_tabs.push(tab);
+        }
+        saved_tabs.push(claude_in("built", "EXE --resume"));
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), saved_tabs);
+        for (idx, (.., mark)) in held.iter().enumerate() {
+            if let Some(mark) = mark {
+                set_on_tab(&path, idx, BUILT, mark.clone());
+            }
+        }
+        set_on_tab(&path, held.len(), BUILT, true.into());
+        let mut app = App::test_app(dir.clone());
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(restored(&app), "premise: the copy was restored");
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            held.len() + 1,
+            "premise: every tab opened"
+        );
+        for (idx, (what, sub, ..)) in held.iter().enumerate() {
+            if !unstarted(&mut app, idx) {
+                let argv = agent_argv(&dir.join(sub), "claude");
+                panic!("{what} started in a copy, as claude {argv:?}");
+            }
+            super::super::jar_start::tabs(&mut app).switch_to(idx);
+            super::super::jar_start::shows(&mut app, "this is a copy");
+            super::super::jar_start::shows(
+                &mut app,
+                &format!("may still run on {}", elsewhere::HOST),
+            );
+            super::super::jar_start::shows(&mut app, "^a R starts it");
+        }
+        assert!(
+            !unstarted(&mut app, held.len()),
+            "a tab spyc built was held back"
+        );
+        assert_eq!(
+            agent_argv(&dir.join("built"), "claude"),
+            Vec::<String>::new(),
+            "the tab spyc built didn't start fresh"
+        );
+    });
+}
+
+/// Each tab's mark of a command spyc built, in the record at `path`.
+fn built_marks(path: &std::path::Path) -> Vec<bool> {
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).expect("read the record"))
+            .expect("a record is JSON");
+    json["projects"][0]["tabs"]
+        .as_array()
+        .expect("a project's tabs")
+        .iter()
+        .map(|tab| tab.get(BUILT) == Some(&serde_json::Value::Bool(true)))
+        .collect()
+}
+
+/// #1848: a tab is saved as built by spyc only when spyc built its command,
+/// `Action::ResumePane`'s `claude --resume`, and stays so through `^a R`
+/// and a restore of its record; a command typed at `^a c` or written in
+/// `[pane] tabs` is saved without the mark, and keeps none through either.
+#[test]
+fn only_a_command_spyc_built_is_saved_as_built() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let mut app = App::test_app(dir.clone());
+        app.apply(&Action::ResumePane).expect("apply ok");
+        assert!(app.open_pane_tab_in("cat", &dir), "the typed tab opens");
+        assert!(
+            app.open_pane_tab_as("cat", &dir, None),
+            "the [pane] tabs tab opens"
+        );
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            3,
+            "premise: every tab opened"
+        );
+        app.restart_tab_now(0);
+        app.restart_tab_now(1);
+        app.save_session();
+        let record = crate::state::sessions::load_manifests()
+            .into_iter()
+            .next()
+            .expect("premise: the session saved");
+        let path = crate::state::sessions::sessions_dir()
+            .expect("premise: a sessions directory")
+            .join(format!("{}.json", record.id));
+        assert_eq!(
+            built_marks(&path),
+            [true, false, false],
+            "saved as built: ResumePane's, typed, [pane] tabs'"
+        );
+        drop(app);
+        elsewhere::set(&path, "pid", elsewhere::ended_pid().into());
+        let mut again = App::test_app(dir);
+        let _ = again.restore_or_ask(record_at(&path));
+        assert_eq!(
+            super::super::jar_start::tabs(&mut again).len(),
+            3,
+            "premise: the record restored"
+        );
+        again.save_session();
+        assert_eq!(
+            built_marks(&path),
+            [true, false, false],
+            "a restore changed which tabs are saved as built"
+        );
+    });
+}
