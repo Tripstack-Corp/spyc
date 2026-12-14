@@ -650,6 +650,36 @@ mod tests {
         assert_eq!(left.len(), 1, "a removed copy takes its entry: {left:?}");
     }
 
+    /// A store entry whose file was replaced, by a link or by a file others
+    /// can write, is never run on an upgrade: only what spyc put there runs.
+    #[test]
+    fn a_replaced_entry_file_is_never_run() {
+        let tmp = Tmp::new("replaced");
+        let store = tmp.path().join("store");
+        private(&store);
+        std::fs::write(store.join(MARKER), b"").unwrap();
+        let entry = store.join("abc123").join(ENTRY_FILE);
+        private(entry.parent().unwrap());
+        let elsewhere = tmp.path().join("elsewhere");
+        binary(&elsewhere);
+        std::os::unix::fs::symlink(&elsewhere, &entry).unwrap();
+        let copies = tmp.path().join("copies");
+        let ran = one_file(&entry, Some(&store), &copies, None);
+        assert!(ran.is_err(), "a link in an entry's place was run: {ran:?}");
+        std::fs::remove_file(&entry).unwrap();
+        binary(&entry);
+        std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o770)).unwrap();
+        let ran = one_file(&entry, Some(&store), &copies, None);
+        assert!(ran.is_err(), "an entry others can write was run: {ran:?}");
+        std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let found = one_file(&entry, Some(&store), &copies, None).unwrap();
+        assert_eq!(
+            (found.path, found.copied),
+            (entry, false),
+            "premise: the entry spyc put there runs"
+        );
+    }
+
     /// Review finding A3: only a regular file of at most `MAX_BINARY` bytes
     /// is copied, and one that isn't is refused at once, leaving nothing: a
     /// FIFO without blocking for a writer, a device without reading it.
