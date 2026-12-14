@@ -115,14 +115,14 @@ pub(super) fn boot_id() -> Option<String> {
 fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> anyhow::Result<u64> {
     use anyhow::Context;
     let path = dir.join(id);
-    match crate::state::private::read_to_string(&path) {
-        Ok(text) => {
-            // Touched as it is read, so a boot a spyc started in lately is
-            // never swept as untouched.
-            let _ = std::fs::File::options()
-                .write(true)
-                .open(&path)
-                .and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    match crate::state::private::open_read(&path) {
+        Ok(mut file) => {
+            use std::io::Read as _;
+            let mut text = String::new();
+            file.read_to_string(&mut text).context("reading it")?;
+            // Touched as it is read, through the handle it was read by, so a
+            // boot a spyc started in lately is never swept as untouched.
+            let _ = file.set_modified(std::time::SystemTime::now());
             return secs_in(&text);
         }
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
