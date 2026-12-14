@@ -405,6 +405,17 @@ fn a_session_saved_before_a_restart_is_taken_over_on_t() {
     });
 }
 
+/// `tab` as a spyc of this build saves a tab running in a jar (#1869): its
+/// program named, here a pid that has ended, which a take-over finds gone.
+fn running_in_a_jar(tab: crate::state::sessions::SavedTab) -> crate::state::sessions::SavedTab {
+    let program = serde_json::json!({ "pid": elsewhere::ended_pid(), "started": 1 });
+    crate::state::sessions::SavedTab {
+        program_state: crate::state::sessions::SavedProgramState::Running,
+        jar_program: Some(serde_json::from_value(program).expect("a saved program reads")),
+        ..tab
+    }
+}
+
 /// Taking a session over makes its tabs' jars this spyc's: a tab comes back
 /// under its id, in the jar its id names, and the token for that jar is this
 /// spyc's, no longer the other's.
@@ -424,7 +435,12 @@ fn taking_a_session_over_makes_its_tabs_jar_token_this_spycs() {
             1,
             "ELSEWHERE_TEST",
             crate_root(),
-            vec![elsewhere::tab("cat", crate_root(), id, &socket)],
+            vec![running_in_a_jar(elsewhere::tab(
+                "cat",
+                crate_root(),
+                id,
+                &socket,
+            ))],
         );
         let token = elsewhere::token(&place.tokens, &socket, b"the other spyc's token");
         app.show_session_picker();
