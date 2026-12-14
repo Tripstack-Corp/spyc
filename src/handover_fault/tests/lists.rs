@@ -454,13 +454,13 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "watches spyc's own jar for a terminal: it reads, and writes nothing",
     ),
     (
-        "src/pane/jar/session.rs",
+        "src/pane/jar/session/own_link.rs",
         "wait_for_link",
         false,
         "links to spyc's own jar while spyc waits for it at its start: it connects and reads, and writes nothing",
     ),
     (
-        "src/pane/jar/session.rs",
+        "src/pane/jar/session/own_link.rs",
         "hear",
         false,
         "hears ^C and a terminate signal while spyc waits for its own jar at its start: it writes nothing",

@@ -205,6 +205,10 @@ fn sources() -> Vec<Source> {
             include_str!("../../src/pane/jar/session.rs"),
         ),
         tests_of(
+            "src/pane/jar/session/own_link.rs",
+            include_str!("../../src/pane/jar/session/own_link.rs"),
+        ),
+        tests_of(
             "src/pane/jar/shutdown.rs",
             include_str!("../../src/pane/jar/shutdown.rs"),
         ),
@@ -410,7 +414,7 @@ const KEPT: &[Kept] = &[
         "a CPU sample: the span is what is measured",
     ),
     kept(
-        "src/pane/jar/session.rs",
+        "src/pane/jar/session/own_link.rs",
         "a_missing_socket_beside_a_held_lock_is_waited_for_until_a_ctrl_c",
         Shape::SleepThenAssert,
         "std::thread::sleep(PAST_ONE_LINK_WAIT);",
@@ -418,7 +422,7 @@ const KEPT: &[Kept] = &[
         "a session jar's socket missing past the 20 s spyc once gave up at, its lock held: a link waiting on a live jar reports nothing, and load only lengthens the hold",
     ),
     kept(
-        "src/pane/jar/session.rs",
+        "src/pane/jar/session/own_link.rs",
         "a_refusing_socket_beside_a_held_lock_is_waited_for_until_a_ctrl_c",
         Shape::SleepThenAssert,
         "std::thread::sleep(PAST_ONE_LINK_WAIT);",
@@ -426,7 +430,7 @@ const KEPT: &[Kept] = &[
         "a session jar's socket refusing past the 20 s spyc once gave up at, its lock held: a link waiting on a live jar reports nothing, and load only lengthens the hold",
     ),
     kept(
-        "src/pane/jar/session.rs",
+        "src/pane/jar/session/own_link.rs",
         "a_session_jar_slow_to_welcome_is_waited_for_while_its_lock_is_held",
         Shape::SleepThenAssert,
         "std::thread::sleep(PAST_ONE_LINK_WAIT);",
