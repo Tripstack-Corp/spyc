@@ -326,6 +326,7 @@ pub fn one_file(
     if let Some(store) = store
         && store_of(named).is_some_and(|s| same_dir(&s, store))
     {
+        entry_file(named)?;
         return Ok(OneFile {
             path: named.to_path_buf(),
             copied: false,
@@ -358,6 +359,38 @@ pub fn one_file(
         copied: true,
         lock,
     })
+}
+
+/// A store entry's file runs only when it is what spyc put there: a regular
+/// file of this user's, not a link, that no one else can write, in an entry
+/// directory of this user's that isn't a link. The store above it is
+/// private ([`store_of`]), so no one else reaches in.
+fn entry_file(file: &Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = rustix::process::getuid().as_raw();
+    let entry = file
+        .parent()
+        .with_context(|| format!("{} has no entry", file.display()))?;
+    let held_in = entry
+        .symlink_metadata()
+        .with_context(|| format!("look at {}", entry.display()))?;
+    if !held_in.file_type().is_dir() || held_in.uid() != uid {
+        bail!(
+            "{} must be a directory of uid {uid}'s, not a link; the upgrade doesn't run what it holds",
+            entry.display()
+        );
+    }
+    let meta = file
+        .symlink_metadata()
+        .with_context(|| format!("look at {}", file.display()))?;
+    if !meta.file_type().is_file() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
+        bail!(
+            "{} must be a regular file of uid {uid}'s that no one else can write, not a link; \
+             the upgrade doesn't run it",
+            file.display()
+        );
+    }
+    Ok(())
 }
 
 /// Whether `kept`, a copy kept after a busy upgrade, may run for `named`.
