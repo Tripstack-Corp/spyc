@@ -16,10 +16,16 @@ pub enum AsGiven {
     /// Told to the jar, which stores it.
     JarRecord,
     /// A scope claim's `owner_label`, stored; `:agent registry` cleans it
-    /// where it shows it.
+    /// where it shows it, and `mcp::answer` in an MCP answer.
     ScopeClaimOwner,
-    /// `get_spyc_context`'s `pane.label`, data an agent reads back.
+    /// `get_spyc_context`'s `pane.label`, data an agent reads back, which
+    /// `mcp::answer` cleans on its way out.
     PaneContextAnswer,
+    /// `report_status`'s answer naming the tab, whole: `mcp::answer` cleans
+    /// it on its way out, and nothing in an answer is cut (#1977).
+    ReportStatusAnswer,
+    /// The same answer for a `waiting` held until the turn ends.
+    HeldStatusAnswer,
     /// The event noting a pane taken back from its jar: its `[exited N]`
     /// stripped, then cleaned by `shown_label` around the call.
     TakenBackNote,

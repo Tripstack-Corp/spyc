@@ -292,6 +292,7 @@ pub fn socket_path() -> Option<PathBuf> {
     socket_path_for(std::process::id())
 }
 
+mod answer;
 mod config;
 mod deadline;
 mod follow;

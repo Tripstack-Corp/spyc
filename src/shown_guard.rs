@@ -129,6 +129,11 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "`message` is the error spyc's MCP handler answers a Lua call with; the `cmd` it answers is an `McpCommand`, not a command line",
     ),
     (
+        "src/app/mcp.rs",
+        "info.label.as_given(AsGiven::HeldStatusAnswer)",
+        "`report_status`'s answer, which `mcp::answer` cleans on its way out and nothing cuts (#1977)",
+    ),
+    (
         "src/app/menus.rs",
         "{title} · ? all keys",
         "a tab's menu is titled by `TabLabel::shown()` (`tab_target`); an entry's by its file's name as it is, older than #1868 and filed as #1976",

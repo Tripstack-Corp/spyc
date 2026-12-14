@@ -742,6 +742,9 @@ mod shown_guard;
 mod label_guard;
 
 #[cfg(test)]
+mod mcp_answer_guard;
+
+#[cfg(test)]
 mod size_guard;
 
 #[cfg(test)]

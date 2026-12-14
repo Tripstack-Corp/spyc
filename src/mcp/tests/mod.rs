@@ -557,6 +557,112 @@ fn search_content_tool_returns_matches() {
     assert_eq!(arr[0]["line"], 1);
 }
 
+/// Owner's ruling (#1977): a search hit's `text` is a preview of up to 400
+/// characters, and the answer says when the line was cut: `cut` is true for
+/// a line past 400 and false for one of exactly 400 or fewer.
+#[test]
+fn a_search_hit_says_when_its_line_was_cut() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    let long = format!("needle {}", "x".repeat(600));
+    let full = format!("needle {}", "y".repeat(393));
+    std::fs::write(
+        root.join("a.txt"),
+        format!("{long}\n{full}\nneedle short\n"),
+    )
+    .unwrap();
+    let ctx_path = context::context_path(root);
+    context::write_context_file(
+        &ctx_path,
+        &context::SpycContext {
+            root: root.to_path_buf(),
+            cwd: root.to_path_buf(),
+            cursor_file: None,
+            picks: vec![],
+            inventory: vec![],
+            filter: None,
+            git_branch: None,
+            project_home: Some(root.to_path_buf()),
+            search_root: Some(root.to_path_buf()),
+            session_name: String::new(),
+            pid: 0,
+            version: String::new(),
+            archive_mounts: Vec::new(),
+        },
+    )
+    .unwrap();
+    let mut output = Vec::new();
+    dispatch(
+        &mut output,
+        &json!({"jsonrpc":"2.0","id":8,"method":"tools/call",
+                "params":{"name":"search_content","arguments":{"pattern":"needle"}}})
+        .to_string(),
+        &ctx_path,
+        None,
+    )
+    .unwrap();
+    let resp = parse_response(&output);
+    let hits: Value =
+        serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let hit = |line: u64| {
+        hits.as_array()
+            .and_then(|all| all.iter().find(|h| h["line"] == line))
+            .unwrap_or_else(|| panic!("no hit on line {line}: {hits}"))
+    };
+    assert_eq!(full.chars().count(), 400, "premise");
+    let cut = hit(1);
+    let text = cut["text"].as_str().unwrap();
+    assert_eq!(cut["cut"], true, "a line of 607 is cut: {cut}");
+    assert_eq!(text.chars().count(), 401, "400 and the ellipsis: {text}");
+    assert!(text.ends_with('…'), "{text}");
+    assert_eq!(
+        hit(2)["cut"],
+        false,
+        "a line of exactly 400 isn't: {}",
+        hit(2)
+    );
+    assert_eq!(hit(2)["text"], full.as_str());
+    assert_eq!(hit(3)["cut"], false, "{}", hit(3));
+}
+
+/// Owner's ruling (#1977): each content search tool's description says its
+/// hits' `text` is a preview, not the file's content: cut at 400 characters
+/// (`cut` says so), tabs widened, control characters drawn as a dot, not to
+/// be handed back, and that `get_file_content` returns the bytes.
+#[test]
+fn a_search_hits_line_is_described_as_a_preview() {
+    let mut output = Vec::new();
+    dispatch(
+        &mut output,
+        &json!({"jsonrpc":"2.0","id":4,"method":"tools/list"}).to_string(),
+        Path::new("/tmp"),
+        None,
+    )
+    .unwrap();
+    let resp = parse_response(&output);
+    let tools = resp["result"]["tools"].as_array().unwrap();
+    for name in ["search_content", "search_picks", "search_inventory"] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        let text = tool["description"].as_str().unwrap();
+        for want in [
+            "a preview",
+            "not the file's content",
+            "400 characters",
+            "`cut`",
+            "tabs widened",
+            "`·`",
+            "never hand it back",
+            "`get_file_content` returns the bytes",
+        ] {
+            assert!(
+                text.contains(want),
+                "{name}'s description lacks {want:?}: {text}"
+            );
+        }
+    }
+}
+
 #[test]
 fn search_picks_tool_only_picked_files() {
     let tmp = tempfile::tempdir().unwrap();

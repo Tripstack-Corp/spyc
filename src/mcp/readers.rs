@@ -341,7 +341,8 @@ pub(super) fn read_inventory_from_context(ctx_path: &Path) -> Vec<PathBuf> {
 }
 
 /// Render a slice of grep matches as a JSON array of objects with
-/// `{path, line, col, text}` shape. Used by all three content-search
+/// `{path, line, col, text, cut}` shape: `text` is the line's preview and
+/// `cut` says it was cut at 400 characters. Used by all three content-search
 /// tools so the response shape is uniform.
 pub(super) fn grep_matches_to_json(hits: &[crate::fs::grep::GrepMatch]) -> Value {
     let arr: Vec<Value> = hits
@@ -352,6 +353,7 @@ pub(super) fn grep_matches_to_json(hits: &[crate::fs::grep::GrepMatch]) -> Value
                 "line": m.line,
                 "col": m.col,
                 "text": m.text,
+                "cut": m.cut,
             })
         })
         .collect();
@@ -683,11 +685,19 @@ pub(super) fn git_diff_reply(root: &Path, args: &Value) -> Result<String, String
 /// `DiffModel` already carries 1-based hunk line numbers and marker-free line
 /// text (the renderer's job is to add markers), so this is a faithful
 /// reconstruction an agent can read or feed to `git apply`.
+///
+/// The hunks' lines are the file's bytes and stay as they are; each name spyc
+/// writes around them, in the `diff --git`, `---`/`+++`, rename, copy,
+/// binary and submodule lines and an error's, is cleaned
+/// ([`super::answer::cleaned_text`]), so a file name can't move the
+/// agent's terminal or hide in its view of the patch.
 fn diff_model_to_unified(model: &DiffModel) -> String {
     let mut out = String::new();
     for f in &model.files {
-        let old = f.old_path.as_deref();
-        let new = f.new_path.as_deref();
+        let old_name = f.old_path.as_deref().map(super::answer::cleaned_text);
+        let new_name = f.new_path.as_deref().map(super::answer::cleaned_text);
+        let old = old_name.as_deref();
+        let new = new_name.as_deref();
         // `diff --git a/X b/Y`: the new path on both sides for a modify/add, the
         // old path on both for a delete, the pair for a rename/copy.
         let a_name = old.or(new).unwrap_or("");
@@ -733,7 +743,7 @@ fn diff_model_to_unified(model: &DiffModel) -> String {
                 );
             }
             DiffKind::Error(msg) => {
-                let _ = writeln!(out, "diff error: {msg}");
+                let _ = writeln!(out, "diff error: {}", super::answer::cleaned_text(msg));
             }
             // A pure rename / mode change carries no hunks — git emits only the
             // rename headers above, no `---`/`+++`. So skip the file headers and
@@ -798,6 +808,48 @@ fn hunk_header(h: &Hunk) -> String {
 mod tests {
     use super::*;
     use crate::git::test_support::run_git;
+
+    /// #1977, ruling 5: the `Binary files`, `Submodule` and `diff error:`
+    /// lines name their file cleaned, as every line spyc writes around a
+    /// patch does. `git_diff`'s scopes make no `Submodule` line, so the
+    /// model is built here.
+    #[test]
+    fn the_binary_submodule_and_error_lines_name_their_file_cleaned() {
+        let hostile = "x \u{9b}31m\u{202e}\u{200b}\u{1b}[2Jevil";
+        let file = |kind| crate::git::model::FileDiff {
+            old_path: Some(hostile.to_owned()),
+            new_path: Some(hostile.to_owned()),
+            status: FileStatus::Modified,
+            kind,
+            lang_hint: String::new(),
+        };
+        let model = DiffModel {
+            files: vec![
+                file(DiffKind::Binary),
+                file(DiffKind::Submodule {
+                    old: "1111111".into(),
+                    new: "2222222".into(),
+                }),
+                file(DiffKind::Error(format!("no blob for {hostile}"))),
+            ],
+            truncated: false,
+        };
+        let patch = diff_model_to_unified(&model);
+        let name = r"x \u{9b}31m\u{202e}\u{200b}\u{1b}[2Jevil";
+        for line in [
+            format!("Binary files a/{name} and b/{name} differ"),
+            format!("Submodule {name} 1111111..2222222"),
+            format!("diff error: no blob for {name}"),
+        ] {
+            assert!(patch.lines().any(|l| l == line), "no {line:?} in {patch:?}");
+        }
+        assert!(
+            !patch
+                .chars()
+                .any(|c| c != '\n' && (c.is_control() || spyc_jar::clean::unseen(c))),
+            "{patch:?}"
+        );
+    }
 
     /// While a column is inside an archive the context's `cwd` is the container
     /// *file's* path, which discovers no repo — so the worktree inventory came

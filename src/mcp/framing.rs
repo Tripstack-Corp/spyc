@@ -5,18 +5,31 @@ use std::io::{self, BufRead, Write};
 
 use serde_json::{Value, json};
 
-/// Helper: send a successful tool result.
+/// A tool's answer, cleaned on its way out ([`super::answer`]).
 pub(super) fn send_tool_result(w: &mut impl Write, id: &Value, text: &str) -> io::Result<()> {
-    send_result(w, id, json!({"content": [{"type": "text", "text": text}]}))
+    send_tool_text(w, id, &super::answer::cleaned(text), false)
 }
 
-/// Helper: send a tool error.
+/// A tool's error, cleaned on its way out ([`super::answer`]).
 pub(super) fn send_tool_error(w: &mut impl Write, id: &Value, text: &str) -> io::Result<()> {
-    send_result(
-        w,
-        id,
-        json!({"isError": true, "content": [{"type": "text", "text": text}]}),
-    )
+    send_tool_text(w, id, &super::answer::cleaned(text), true)
+}
+
+/// The bytes of a file an agent asked to read, as they are:
+/// `get_file_content`'s text and `git_diff`'s patch. Nothing else goes out
+/// uncleaned (`mcp_answer_guard`).
+pub(super) fn send_file_bytes(w: &mut impl Write, id: &Value, text: &str) -> io::Result<()> {
+    send_tool_text(w, id, text, false)
+}
+
+fn send_tool_text(w: &mut impl Write, id: &Value, text: &str, error: bool) -> io::Result<()> {
+    let content = json!([{"type": "text", "text": text}]);
+    let result = if error {
+        json!({"isError": true, "content": content})
+    } else {
+        json!({"content": content})
+    };
+    send_result(w, id, result)
 }
 
 /// Upper bound on a single MCP message body. The header's `Content-Length`
@@ -85,6 +98,7 @@ pub(super) fn send_result(w: &mut impl Write, id: &Value, result: Value) -> io::
     send_message(w, &msg.to_string())
 }
 
+/// A JSON-RPC error, its message cleaned on its way out ([`super::answer`]).
 pub(super) fn send_error(
     w: &mut impl Write,
     id: Value,
@@ -96,7 +110,7 @@ pub(super) fn send_error(
         "id": id,
         "error": {
             "code": code,
-            "message": message
+            "message": super::answer::cleaned(message)
         }
     });
     send_message(w, &msg.to_string())

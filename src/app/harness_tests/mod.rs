@@ -548,6 +548,7 @@ mod kitty_keys;
 mod list_double_click;
 mod manifest_v2;
 mod mcp;
+mod mcp_answers;
 mod never_twice;
 mod pager_click_away;
 mod pager_tail;
