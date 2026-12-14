@@ -419,6 +419,29 @@ fn a_folder_above_the_state_root_of_another_users_stops_spyc() {
     );
 }
 
+/// A link in the state directory, another user's at `<state>/sessions` say,
+/// stops spyc at its start, naming the link and who made it, as a folder
+/// there that isn't this user's does (refuter round 1, F2).
+#[test]
+fn a_link_in_the_state_directory_stops_spyc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let link = root.join("sessions");
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    let e = settle_root_at(&root).expect_err("a link in the state directory");
+    let said = format!("{e:#}");
+    assert!(
+        said.contains(&link.display().to_string()),
+        "it doesn't say where: {said}"
+    );
+    let owner = crate::state::private::owner_name(rustix::process::getuid().as_raw());
+    assert!(said.contains(&owner), "it doesn't say whose: {said}");
+}
+
 /// A state directory of this user's, and a folder in it, left open to others
 /// is closed to `0700`.
 #[test]
