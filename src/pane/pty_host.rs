@@ -249,7 +249,7 @@ impl PtyHost {
         #[cfg(test)]
         crate::test_jars::take_slot();
         let (shell, mut shell_args) =
-            crate::shell::pane_invocation(spec.command, spec.exec_replace);
+            crate::shell::pane_invocation(spec.command, spec.exec_replace, spec.project_env);
         let launch_env = if spec.capture_launch_env && !spec.command.trim().is_empty() {
             Some(super::launch_env::prepare(&mut shell_args, spec.env)?)
         } else {
