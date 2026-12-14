@@ -289,7 +289,7 @@ impl App {
             Action::ReloadConfig => self.reload_config(),
 
             Action::TogglePane => self.toggle_pane(),
-            Action::ResumePane => self.open_pane_tab("claude --resume"),
+            Action::ResumePane => self.open_built_pane_tab("claude --resume"),
             Action::PaneFocusDown => self.set_pane_focus(true),
             Action::PaneFocusUp => self.set_pane_focus(false),
             Action::PaneSendSelection => effects = self.send_selection_to_pane(),

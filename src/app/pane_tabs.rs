@@ -196,10 +196,11 @@ impl App {
     /// prompt, so the prompted and bare-spawn paths stay in lockstep.
     ///
     /// Users who want a one-off anchor should use `^a-c` and edit the prompt,
-    /// or invoke `:project` to move PROJECT_HOME.
-    pub fn open_pane_tab(&mut self, cmd: &str) {
+    /// or invoke `:project` to move PROJECT_HOME. Whether the tab opened, as
+    /// [`Self::open_pane_tab_in`] says.
+    pub fn open_pane_tab(&mut self, cmd: &str) -> bool {
         let cwd = self.state.default_pane_cwd();
-        self.open_pane_tab_in(cmd, &cwd);
+        self.open_pane_tab_in(cmd, &cwd)
     }
 
     /// Spawn a pane tab running `cmd` in `cwd`. Returns `true` iff the pty
@@ -220,24 +221,26 @@ impl App {
         slot: TabSlot,
         record: Record,
     ) -> bool {
-        let (home, hint, claude_home) = match slot {
-            TabSlot::Append => (None, None, None),
+        let (home, hint, claude_home, built) = match slot {
+            TabSlot::Append => (None, None, None, false),
             TabSlot::Replace(idx) => self
                 .runtime
                 .project()
                 .pane_tabs
                 .as_ref()
                 .and_then(|tabs| tabs.tabs().get(idx))
-                .map_or((None, None, None), |entry| {
+                .map_or((None, None, None, false), |entry| {
                     (
                         entry.info.codex_home.clone(),
                         entry.info.agent_hint,
                         entry.info.claude_home.clone(),
+                        entry.info.built_by_spyc,
                     )
                 }),
         };
         let spawned = self.spawn_tab_for(cmd, cwd, slot, home.as_deref(), record, hint);
-        // The same command again, so the same Claude home until it reports.
+        // The same command again, so the same Claude home until it reports,
+        // and built by whoever built it before (#1848).
         if spawned
             && let TabSlot::Replace(idx) = slot
             && let Some(entry) = self
@@ -248,8 +251,24 @@ impl App {
                 .and_then(|tabs| tabs.tabs_mut().get_mut(idx))
         {
             entry.info.claude_home = claude_home;
+            entry.info.built_by_spyc = built;
         }
         spawned
+    }
+
+    /// A tab running `cmd`, a command spyc built itself (#1848), which a copy
+    /// of the session starts fresh: `Action::ResumePane`'s.
+    pub fn open_built_pane_tab(&mut self, cmd: &str) {
+        if self.open_pane_tab(cmd)
+            && let Some(entry) = self
+                .runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .and_then(|tabs| tabs.tabs_mut().last_mut())
+        {
+            entry.info.built_by_spyc = true;
+        }
     }
 
     /// A startup tab: [`Self::open_pane_tab_in`], as the agent `hint` names

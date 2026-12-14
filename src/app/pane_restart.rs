@@ -77,7 +77,7 @@ impl App {
         else {
             return;
         };
-        let Some((cwd, kind, in_shell, owner)) = self
+        let Some((cwd, kind, in_shell, owner, built)) = self
             .runtime
             .project()
             .pane_tabs
@@ -90,6 +90,7 @@ impl App {
                     info.agent().kind(),
                     info.launched_agent().kind() != info.agent().kind(),
                     info.claim_owner.clone(),
+                    info.built_by_spyc,
                 )
             })
         else {
@@ -131,6 +132,15 @@ impl App {
             entry.pane.end_for_restart();
         }
         if self.spawn_agent_into_tab(tab_idx, &restart.command, &cwd, sid.clone()) {
+            if let Some(entry) = self
+                .runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .and_then(|tabs| tabs.tabs_mut().get_mut(tab_idx))
+            {
+                entry.info.built_by_spyc = built;
+            }
             if let Some((sid, entry)) = sid.zip(
                 self.runtime
                     .project_mut()

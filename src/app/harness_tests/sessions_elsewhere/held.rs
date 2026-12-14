@@ -285,7 +285,7 @@ fn a_copy_holds_back_a_wrapped_agent_and_an_agent_resuming_a_conversation() {
             "COPY_TEST",
             crate_root(),
             vec![
-                elsewhere::plain_tab("sh", &dir),
+                elsewhere::built_tab("sh", &dir),
                 wrapper,
                 continuing,
                 resuming,
@@ -319,177 +319,6 @@ fn a_copy_holds_back_a_wrapped_agent_and_an_agent_resuming_a_conversation() {
     });
 }
 
-/// #1848, failing closed, by run: in a copy, a claude whose resume flag only
-/// the shell's expansion shows (the refuter's `claude $R1848_FLAGS`, the flag
-/// here the variable's default so the test needs no environment), and one
-/// spelling it in a form the strippers don't know (`claude --resume=ID`),
-/// are held back, saying why. A fresh claude beside them still starts.
-#[test]
-fn a_copy_holds_back_an_agent_resuming_through_an_expansion_or_another_spelling() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
-        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let claude_in = |sub: &str, args: &str| {
-            let home = dir.join(sub);
-            std::fs::create_dir_all(&home).expect("make the tab's directory");
-            let exe = fake_agent(&home, "claude");
-            let mut tab = elsewhere::plain_tab(&format!("{} {args}", exe.display()), &dir);
-            tab.agent_kind = crate::state::sessions::AgentKind::Claude;
-            tab
-        };
-        let held = [
-            ("claude ${R1848_FLAGS:---continue}", "expanded"),
-            ("claude --resume=ID", "spelled"),
-        ];
-        let expanded = claude_in(held[0].1, "${R1848_FLAGS:---continue}");
-        let spelled = claude_in(held[1].1, &format!("--resume={CONVERSATION}"));
-        let fresh = claude_in("fresh", "--model opus");
-        elsewhere::save_with(
-            1,
-            "COPY_TEST",
-            crate_root(),
-            vec![elsewhere::plain_tab("sh", &dir), expanded, spelled, fresh],
-        );
-        let mut app = App::test_app(dir.clone());
-        app.show_session_picker();
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Char('c'));
-        assert!(restored(&app), "premise: the copy was restored");
-        assert_eq!(
-            super::super::jar_start::tabs(&mut app).len(),
-            4,
-            "premise: every tab opened"
-        );
-        assert!(!unstarted(&mut app, 0), "the shell didn't start");
-        assert!(!unstarted(&mut app, 3), "a fresh claude was held back");
-        assert_eq!(
-            agent_argv(&dir.join("fresh"), "claude"),
-            ["--model", "opus"],
-            "premise: the fresh claude started as written"
-        );
-        for (idx, (what, sub)) in held.iter().enumerate().map(|(i, case)| (i + 1, case)) {
-            if !unstarted(&mut app, idx) {
-                let argv = agent_argv(&dir.join(sub), "claude");
-                panic!(
-                    "{what} started in a copy, as claude {argv:?}, in the conversation the original may still be in"
-                );
-            }
-            super::super::jar_start::tabs(&mut app).switch_to(idx);
-            super::super::jar_start::shows(&mut app, "this is a copy");
-            super::super::jar_start::shows(
-                &mut app,
-                &format!("may still run on {}", elsewhere::HOST),
-            );
-            super::super::jar_start::shows(&mut app, "^a R starts it");
-        }
-    });
-}
-
-/// #1848, the refuter's third round, by run: in a copy, an agent given a
-/// first prompt (`claude /resume`, `claude /resume ID`, `claude -- /resume`,
-/// `agy /resume`, `zot /resume`), `claude --teleport ID`, and a claude
-/// behind a leading assignment are held back, saying why. A fresh claude
-/// whose flags take values still starts as written.
-#[test]
-fn a_copy_holds_back_an_agent_given_a_prompt_a_teleport_or_an_assignment() {
-    use crate::state::sessions::AgentKind::{self, Agy, Claude, Zot};
-    let tmp = tempfile::tempdir().expect("tempdir");
-    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
-        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
-        let agent_in = |sub: &str, name: &str, kind: AgentKind, words: &str| {
-            let home = dir.join(sub);
-            std::fs::create_dir_all(&home).expect("make the tab's directory");
-            let exe = fake_agent(&home, name).display().to_string();
-            let mut tab = elsewhere::plain_tab(&words.replace("EXE", &exe), &dir);
-            tab.agent_kind = kind;
-            tab
-        };
-        let teleport = format!("EXE --teleport {CONVERSATION}");
-        let resume_id = format!("EXE /resume {CONVERSATION}");
-        let held = [
-            (
-                "claude /resume",
-                "resume",
-                "claude",
-                Claude,
-                "EXE /resume",
-            ),
-            (
-                "claude /resume ID",
-                "resume-id",
-                "claude",
-                Claude,
-                resume_id.as_str(),
-            ),
-            (
-                "claude --teleport ID",
-                "teleport",
-                "claude",
-                Claude,
-                teleport.as_str(),
-            ),
-            (
-                "claude -- /resume",
-                "after-dashes",
-                "claude",
-                Claude,
-                "EXE -- /resume",
-            ),
-            ("agy /resume", "agy", "agy", Agy, "EXE /resume"),
-            ("zot /resume", "zot", "zot", Zot, "EXE /resume"),
-            (
-                "R1848=1 claude",
-                "assigned",
-                "claude",
-                Claude,
-                "R1848=1 EXE",
-            ),
-        ];
-        let mut saved_tabs = vec![elsewhere::plain_tab("sh", &dir)];
-        for (_, sub, name, kind, words) in held {
-            saved_tabs.push(agent_in(sub, name, kind, words));
-        }
-        let fresh = "EXE --model opus --permission-mode plan";
-        saved_tabs.push(agent_in("fresh", "claude", Claude, fresh));
-        elsewhere::save_with(1, "COPY_TEST", crate_root(), saved_tabs);
-        let mut app = App::test_app(dir.clone());
-        app.show_session_picker();
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Char('c'));
-        assert!(restored(&app), "premise: the copy was restored");
-        assert_eq!(
-            super::super::jar_start::tabs(&mut app).len(),
-            held.len() + 2,
-            "premise: every tab opened"
-        );
-        assert!(!unstarted(&mut app, 0), "the shell didn't start");
-        assert!(
-            !unstarted(&mut app, held.len() + 1),
-            "a fresh claude was held back"
-        );
-        assert_eq!(
-            agent_argv(&dir.join("fresh"), "claude"),
-            ["--model", "opus", "--permission-mode", "plan"],
-            "premise: the fresh claude started as written"
-        );
-        for (idx, (what, sub, name, ..)) in held.iter().enumerate().map(|(i, case)| (i + 1, case)) {
-            if !unstarted(&mut app, idx) {
-                let argv = agent_argv(&dir.join(sub), name);
-                panic!(
-                    "{what} started in a copy, as {name} {argv:?}, in a conversation the original may still be in"
-                );
-            }
-            super::super::jar_start::tabs(&mut app).switch_to(idx);
-            super::super::jar_start::shows(&mut app, "this is a copy");
-            super::super::jar_start::shows(
-                &mut app,
-                &format!("may still run on {}", elsewhere::HOST),
-            );
-            super::super::jar_start::shows(&mut app, "^a R starts it");
-        }
-    });
-}
-
 /// The owner's ruling of late night 2026-12-13 on #1848: `^a R` on a held
 /// agent tab starts the saved command exactly, argument for argument, for
 /// each agent (a codex tab included), and the tab's notice says what that
@@ -507,7 +336,7 @@ fn a_held_agent_tab_restarts_as_its_saved_command_argument_for_argument() {
             ("agy", Agy, format!("--conversation {CONVERSATION}")),
             ("zot", Zot, format!("--session {}", session.display())),
         ];
-        let mut saved_tabs = vec![elsewhere::plain_tab("sh", &dir)];
+        let mut saved_tabs = vec![elsewhere::built_tab("sh", &dir)];
         for (name, kind, args) in &agents {
             let home = dir.join(name);
             std::fs::create_dir_all(&home).expect("make the tab's directory");

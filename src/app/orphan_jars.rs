@@ -523,6 +523,7 @@ fn saved_tab(o: Orphan) -> SavedTab {
         jar_socket: Some(o.socket),
         program_state: crate::state::sessions::SavedProgramState::Running,
         copy_of: None,
+        built_by_spyc: false,
     }
 }
 

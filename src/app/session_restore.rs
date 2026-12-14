@@ -174,6 +174,7 @@ impl App {
         };
         let mut info = super::TabInfo::new(&tab.command, cwd);
         info.copy_of = Some(host.to_owned());
+        info.built_by_spyc = tab.built_by_spyc;
         info.agent_hint = tab.agent_hint;
         info.codex_home.clone_from(&tab.codex_home);
         let entry = super::TabEntry::new(pane, info);
@@ -554,6 +555,7 @@ impl App {
                 entry.info.claim_owner.clone_from(&tab.claim_owner);
             }
             entry.info.claude_home.clone_from(&tab.claude_home);
+            entry.info.built_by_spyc = tab.built_by_spyc;
             entry.info.carried_live.clone_from(&tab.live);
             if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume {
                 // Pin the exact session this pane is resuming so the next
@@ -857,18 +859,12 @@ fn copy_of(manifest: &Manifest) -> Option<String> {
 }
 
 /// Whether a copy of a session saved elsewhere leaves `tab` unstarted (the
-/// owner's rulings of 2026-12-13, #1848): its own program, which may still run
-/// where it was saved. The user's shell, a tab with no command or a shell's
-/// name alone, starts, and an agent starts fresh. A wrapper that runs an agent
-/// is a program here, and an agent whose own command resumes a conversation
-/// (`claude --continue`, `codex resume`) would join the one the original may
-/// still be in, so both wait; so does an agent whose words don't show whether
-/// it resumes ([`crate::agent::resume::starts_fresh_as_written`]).
-fn waits_in_a_copy(tab: &SavedTab) -> bool {
-    let command = tab.command.trim();
-    let shell = command.is_empty()
-        || (!command.contains(char::is_whitespace) && crate::shell::command_is_shell(command));
-    !shell && !crate::agent::resume::starts_fresh_as_written(command)
+/// owner's ruling of 2026-12-14, #1848): every tab whose record doesn't say
+/// spyc built its command (`SavedTab::built_by_spyc`), whatever its words,
+/// since what it runs may still run where it was saved. spyc reads no
+/// command's arguments to decide what starts fresh.
+const fn waits_in_a_copy(tab: &SavedTab) -> bool {
+    !tab.built_by_spyc
 }
 
 /// What a tab [`waits_in_a_copy`] says, of a session saved on `host`. An
@@ -967,164 +963,33 @@ mod tests {
 
     const UUID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
 
-    /// #1848: a copy of a session saved elsewhere holds back a tab's own
-    /// program, a shell's `-c` one included, and starts the user's shell, a
-    /// tab with no command or a shell's name alone, and every agent, a
-    /// wrapper's too.
+    /// #1848, the owner's ruling of 2026-12-14: a copy holds every tab whose
+    /// record doesn't say spyc built its command, whatever its words, and
+    /// starts every tab whose record does.
     #[test]
-    fn a_copy_holds_back_a_program_a_wrapper_and_a_resume_but_never_a_shell_or_a_fresh_agent() {
-        let plain = |command: &str| SavedTab {
-            agent_kind: crate::state::sessions::AgentKind::Other,
-            agent_session_id: None,
-            codex_home: None,
-            ..tab(command, None)
-        };
-        let programs = [
+    fn a_copy_holds_every_tab_spyc_didnt_build_whatever_its_words() {
+        let commands = [
+            "claude --model opus[1m]",
+            "claude",
+            "claude --resume",
+            "codex",
+            "zsh",
+            "",
             "make watch",
             "sh -c 'npm run dev'",
-            "zsh -lc ls",
-            "cat",
-            "./serve",
         ];
-        for program in programs {
-            assert!(waits_in_a_copy(&plain(program)), "{program:?} started");
-        }
-        for shell in ["", "  ", "zsh", "/bin/bash", "sh"] {
-            assert!(!waits_in_a_copy(&plain(shell)), "{shell:?} held back");
-        }
-        assert!(!waits_in_a_copy(&tab("codex", None)), "an agent held back");
-        assert!(
-            !waits_in_a_copy(&tab("claude --model opus", None)),
-            "an agent held back"
-        );
-        let wrapper = SavedTab {
-            agent_hint: Some(crate::state::sessions::AgentKind::Claude),
-            ..plain("run-claude --fast")
-        };
-        assert!(waits_in_a_copy(&wrapper), "a wrapped agent started");
-        let resuming = [
-            "claude --continue",
-            "claude -c",
-            "claude -r",
-            "claude --resume 0190f000-1848-7000-8000-00000000c0de",
-            "codex resume --last",
-        ];
-        for command in resuming {
+        for command in commands {
             assert!(
                 waits_in_a_copy(&tab(command, None)),
-                "{command:?}, resuming a conversation, started"
+                "{command:?}, not built by spyc, started in a copy"
             );
-        }
-    }
-
-    /// #1848, failing closed: an agent command whose words the shell would
-    /// change before the agent sees them (an expansion, a glob, quoting) is
-    /// held back in a copy, since its words can't show whether it resumes; so
-    /// is every spelling of a resume or continue flag the agents take, and a
-    /// codex command its parser can't read. A fresh agent written plainly
-    /// still starts.
-    #[test]
-    fn a_copy_holds_back_an_agent_it_cant_read_or_that_resumes_in_any_spelling() {
-        let unread = [
-            "claude $R1848_FLAGS",
-            "claude ${R1848_FLAGS:---continue}",
-            "claude \"$@\"",
-            "claude `cat flags`",
-            "claude $(cat flags)",
-            "claude '--continue'",
-            "claude \\--continue",
-            "claude -?",
-            "claude ~/flags",
-            "R1848=$HOME claude",
-            "codex $CODEX_FLAGS",
-        ];
-        let spelled = [
-            "claude --resume=0190f000-1848-7000-8000-00000000c0de",
-            "claude -r=0190f000-1848-7000-8000-00000000c0de",
-            "claude -r0190f000-1848-7000-8000-00000000c0de",
-            "claude --continue=true",
-            "claude -cp",
-            "claude -pc",
-            "claude --fork-session=true",
-            "claude --res 0190f000-1848-7000-8000-00000000c0de",
-            "claude --from-pr 1848",
-            "agy --conv 0190f000-1848-7000-8000-00000000c0de",
-            "zot --resume=x",
-            "zot --continue=true",
-            "zot -rc",
-            "codex exec resume --last",
-            "codex --frobnicate",
-        ];
-        for command in unread.iter().chain(&spelled) {
+            let built = SavedTab {
+                built_by_spyc: true,
+                ..tab(command, None)
+            };
             assert!(
-                waits_in_a_copy(&tab(command, None)),
-                "{command:?} started in a copy"
-            );
-        }
-        let fresh = [
-            "claude",
-            "claude --model opus --verbose",
-            "codex -m o3 --search",
-            "codex -c model=o3",
-            "agy",
-            "zot",
-        ];
-        for command in fresh {
-            assert!(
-                !waits_in_a_copy(&tab(command, None)),
-                "{command:?}, a fresh agent, held back"
-            );
-        }
-    }
-
-    /// #1848, the refuter's third round: claude, agy and zot read a word
-    /// after the program that is neither a flag nor a flag's value as a first
-    /// prompt, which may be `/resume`, and so is anything after `--`;
-    /// `--teleport` takes up a conversation begun elsewhere; and a leading
-    /// assignment may change what runs. A copy holds back each. A fresh agent
-    /// whose flags take values still starts.
-    #[test]
-    fn a_copy_holds_back_an_agent_given_a_prompt_a_teleport_or_an_assignment() {
-        let held = [
-            "claude /resume",
-            "claude /resume 0190f000-1848-7000-8000-00000000c0de",
-            "claude -- /resume",
-            "claude -- --verbose",
-            "claude --model opus /resume",
-            "claude --verbose hello",
-            "claude --model --continue",
-            "claude -",
-            "claude --teleport",
-            "claude --teleport 0190f000-1848-7000-8000-00000000c0de",
-            "claude --teleport=0190f000-1848-7000-8000-00000000c0de",
-            "claude --tele",
-            "agy /resume",
-            "agy --mode plan /resume",
-            "zot /resume",
-            "R1848=1 claude",
-            "R1848=1 claude --model opus",
-            "R1848=1 codex",
-            "R1848=1 agy",
-            "R1848=1 zot",
-        ];
-        for command in held {
-            assert!(
-                waits_in_a_copy(&tab(command, None)),
-                "{command:?} started in a copy"
-            );
-        }
-        let fresh = [
-            "claude --model opus",
-            "claude --permission-mode plan --add-dir /tmp/a --verbose",
-            "claude --mcp-config cfg.json --strict-mcp-config",
-            "claude --model=opus -d",
-            "agy --mode plan -m x",
-            "zot --model gpt-5",
-        ];
-        for command in fresh {
-            assert!(
-                !waits_in_a_copy(&tab(command, None)),
-                "{command:?}, a fresh agent, held back"
+                !waits_in_a_copy(&built),
+                "{command:?}, built by spyc, held back in a copy"
             );
         }
     }

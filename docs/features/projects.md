@@ -247,17 +247,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     still runs: the question names the machine and when it claimed, and
     `t` takes it over anyway. A claim made after you were asked is never
     passed: `t` asks again, naming it.
-  - `c` restores a copy, when it may still run there: its agents start
-    fresh, and the other machine's saved session and jar tokens stay as
-    they were. A tab with no command, your shell, starts too. A tab running
-    any other program isn't started, since the program may still run
-    there, and neither is a wrapper that runs an agent, or an agent whose
-    own command resumes a conversation (`claude --continue`, `codex
-    resume`, `claude --resume=ID`, `claude --teleport`) or gives it a first
-    prompt (`claude /resume`), which the original may still be in, or
-    whose command the shell would change before the agent sees it (a `$`,
-    a backtick, quotes, a glob or a leading `NAME=value`), since spyc can't
-    tell whether it resumes:
+  - `c` restores a copy, when it may still run there: the other machine's
+    saved session and jar tokens stay as they were. A copy starts fresh only
+    a tab whose command spyc built itself (`F9`'s `claude --resume`), and
+    holds every other tab, whatever its command, your shell and
+    `claude --model opus` included, since it may still run there:
     it says this is a copy and where the original may still run, and `^a R`
     starts it. `^a R` starts the saved command exactly, argument for
     argument: for an agent that continues its conversation, which the

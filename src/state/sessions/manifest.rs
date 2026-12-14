@@ -16,6 +16,12 @@ use crate::proc_group::table::{self, Table, Whereabouts};
 use crate::project_id::ProjectId;
 use crate::state::scope_registry::ScopeClaim;
 
+/// A mark that holds only when it is `true`: anything else a record gives,
+/// another type or `null` included, reads as `false` (`SavedTab::built_by_spyc`).
+pub(super) fn only_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)? == serde_json::Value::Bool(true))
+}
+
 /// The manifest version this build writes. It reads this one, version 2 and
 /// version 1. A file from a newer spyc is skipped, the way an older spyc skips
 /// this one: v1 requires `cwd`, `tabs` and the pane fields at the top level,
@@ -762,6 +768,7 @@ mod tests {
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                     copy_of: None,
+                    built_by_spyc: false,
                 })
                 .collect(),
             active_tab: 0,
