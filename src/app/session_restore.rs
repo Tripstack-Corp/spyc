@@ -138,7 +138,9 @@ impl App {
         // A tab a copy left unstarted stays so at every later restore of the
         // copy's record, whichever path brings it back (#1848).
         let held = tab.copy_of.as_deref();
-        if let Some(host) = held.or_else(|| copy_of.filter(|_| waits_in_a_copy(tab))) {
+        let shell = shell_tab::login_shell();
+        let waits = waits_in_a_copy(tab, shell.as_deref());
+        if let Some(host) = held.or(copy_of.filter(|_| waits)) {
             return self.open_unstarted_tab(tab, cwd, host);
         }
         let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
@@ -860,12 +862,13 @@ fn copy_of(manifest: &Manifest) -> Option<String> {
 }
 
 /// Whether a copy of a session saved elsewhere leaves `tab` unstarted (the
-/// owner's ruling of 2026-12-14, #1848): every tab whose record doesn't say
-/// spyc built its command (`SavedTab::built_by_spyc`), whatever its words,
-/// since what it runs may still run where it was saved. spyc reads no
-/// command's arguments to decide what starts fresh.
-const fn waits_in_a_copy(tab: &SavedTab) -> bool {
-    !tab.built_by_spyc
+/// owner's rulings of 2026-12-14, #1848): every tab whose record doesn't say
+/// spyc built its command (`SavedTab::built_by_spyc`), since what it runs
+/// may still run where it was saved, except the person's own shell: a
+/// command exactly `shell`, this machine's `$SHELL`, or its bare name
+/// ([`shell_tab::is_the_users_shell`]). spyc reads no command's arguments.
+fn waits_in_a_copy(tab: &SavedTab, shell: Option<&str>) -> bool {
+    !tab.built_by_spyc && !shell_tab::is_the_users_shell(&tab.command, shell)
 }
 
 /// What a tab [`waits_in_a_copy`] says, of a session saved on `host`. An
@@ -964,9 +967,9 @@ mod tests {
 
     const UUID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
 
-    /// #1848, the owner's ruling of 2026-12-14: a copy holds every tab whose
-    /// record doesn't say spyc built its command, whatever its words, and
-    /// starts every tab whose record does.
+    /// #1848, the owner's rulings of 2026-12-14: a copy holds every tab whose
+    /// record doesn't say spyc built its command, whatever its words, but the
+    /// person's own shell, and starts every tab whose record does.
     #[test]
     fn a_copy_holds_every_tab_spyc_didnt_build_whatever_its_words() {
         let commands = [
@@ -981,7 +984,7 @@ mod tests {
         ];
         for command in commands {
             assert!(
-                waits_in_a_copy(&tab(command, None)),
+                waits_in_a_copy(&tab(command, None), None),
                 "{command:?}, not built by spyc, started in a copy"
             );
             let built = SavedTab {
@@ -989,10 +992,19 @@ mod tests {
                 ..tab(command, None)
             };
             assert!(
-                !waits_in_a_copy(&built),
+                !waits_in_a_copy(&built, None),
                 "{command:?}, built by spyc, held back in a copy"
             );
         }
+        let shell = Some("/bin/zsh");
+        assert!(
+            !waits_in_a_copy(&tab("zsh", None), shell),
+            "the person's own shell, not built by spyc, held back in a copy"
+        );
+        assert!(
+            waits_in_a_copy(&tab("zsh -l", None), shell),
+            "the person's shell with an argument started in a copy"
+        );
     }
 
     /// #1848: a copy's unstarted tab says it is a copy, where the original
