@@ -184,13 +184,8 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/context.rs",
-        "std::fs::write(&tmp",
-        "the context file with no state directory, SPYC_CONTEXT's direct mode, beside the launch directory's files",
-    ),
-    (
-        "src/context.rs",
-        "std::fs::rename(&tmp, path)",
-        "the context file with no state directory, SPYC_CONTEXT's direct mode, beside the launch directory's files",
+        "crate::fs::write_atomic(path",
+        "the context file with no state directory, SPYC_CONTEXT's direct mode, beside the launch directory's files: write_atomic's 0600 file put in place whole",
     ),
     (
         "src/state/mod.rs",

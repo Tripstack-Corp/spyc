@@ -82,9 +82,11 @@ pub fn file_for(dir: &Path, name: &str) -> Option<PathBuf> {
     ok.then(|| dir.join(format!("{name}.log")))
 }
 
-/// The lines of `path`, none when it can't be read.
+/// The lines of `path`, none when it can't be read, or isn't this user's own
+/// file (`state::private::open_read`: no link, nothing another user owns or
+/// can write).
 pub fn read_lines(path: &Path) -> Vec<String> {
-    std::fs::read_to_string(path).map_or_else(
+    crate::state::private::read_to_string(path).map_or_else(
         |_| Vec::new(),
         |text| text.lines().map(String::from).collect(),
     )
@@ -250,10 +252,11 @@ fn after_trim(path: &Path, seen: Option<&String>) -> (Vec<String>, u64) {
     (all[from..].to_vec(), offset)
 }
 
-/// The whole lines appended to `path` past `offset`, which moves past them.
+/// The whole lines appended to `path` past `offset`, which moves past them;
+/// none from a file that isn't this user's own (`state::private::open_read`).
 fn appended(path: &Path, offset: &mut u64) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut file) = std::fs::File::open(path) else {
+    let Ok(mut file) = crate::state::private::open_read(path) else {
         return Vec::new();
     };
     let mut bytes = Vec::new();

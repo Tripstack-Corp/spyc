@@ -106,12 +106,9 @@ pub fn write_context_file(path: &Path, ctx: &SpycContext) -> std::io::Result<()>
         return crate::state::private::write(path, json.as_bytes());
     }
     // No state directory: `SPYC_CONTEXT`'s direct mode, beside the launch
-    // directory's files. Named after its target, so two projects' writes
-    // never share one.
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, json.as_bytes())?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    // directory's files, `0600` whatever the umask: an agent's tools read
+    // only a context no one else can write.
+    crate::fs::write_atomic(path, json.as_bytes())
 }
 
 /// Remove the context file (best-effort, called on quit).

@@ -10,7 +10,8 @@
 //! package upgrade landed meanwhile, and pays a new file's first run (about
 //! 263 ms on macOS, and seconds behind other new executables) away from any
 //! pane. The first jar waits for it. An entry
-//! that exists already is hashed again, never rewritten. The directory holds
+//! that exists already is hashed again, never rewritten, and only run when it
+//! is this user's own file that no one else can write and not a link. The directory holds
 //! `spyc_jar::store::MARKER`, which is how a jar knows it runs from a store.
 //!
 //! Then a sweep, which nothing waits on: an entry goes only when no live jar
@@ -81,13 +82,17 @@ pub(super) fn hold(dir: &Path) -> Option<std::fs::File> {
     Some(file)
 }
 
-/// Whether a running spyc holds the entry directory `dir`: its
+/// Whether a running spyc may hold the entry directory `dir`: its
 /// [`HELD_FILE`] can't be locked alone. One with no such file is held by
-/// nobody. The lock, when taken, is let go on return.
+/// nobody. One that is a link, or isn't this user's own
+/// (`state::private::open_read`), is never opened, and counts as held: the
+/// sweep leaves what it can't account for. The lock, when taken, is let go
+/// on return.
 fn held_by_a_spyc(dir: &Path) -> bool {
     use rustix::fs::{FlockOperation, flock};
-    let Ok(file) = std::fs::File::open(dir.join(HELD_FILE)) else {
-        return false;
+    let file = match crate::state::private::open_read(&dir.join(HELD_FILE)) {
+        Ok(file) => file,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
     };
     let held = flock(&file, FlockOperation::NonBlockingLockExclusive).is_err();
     // Let go on every copy of the descriptor: a child forked meanwhile has
@@ -176,8 +181,11 @@ fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
     let file = dir.join(ENTRY_FILE);
     if file.symlink_metadata().is_ok() {
         let _ = std::fs::remove_file(&incoming);
+        // The entry is run once its hash holds: never one that is a link, is
+        // another user's, or another user could have written.
         let again = copy_hashing(
-            &mut std::fs::File::open(&file).with_context(|| format!("open {}", file.display()))?,
+            &mut crate::state::private::open_read(&file)
+                .with_context(|| format!("open {}", file.display()))?,
             &mut std::io::sink(),
         )?;
         if again != hash {

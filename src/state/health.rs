@@ -3,7 +3,9 @@
 //! Validates inventory, marks, sessions, graveyard, frecency and the menu
 //! hints' `learned.json` on launch.
 //! Cleans up orphaned files automatically and returns warnings for
-//! anything the user should know about.
+//! anything the user should know about. A file it reads goes through
+//! `state::private::open_read`: a link, or a file not this user's, is never
+//! read, warned about or removed.
 
 use std::path::{Path, PathBuf};
 
@@ -163,8 +165,8 @@ fn check_paired_dir(
 
 /// Check marks.toml — warn if it exists but can't be parsed.
 fn check_marks(path: &Path, warnings: &mut Vec<String>) {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return; // missing is fine
+    let Ok(text) = crate::state::private::read_to_string(path) else {
+        return; // missing, or not this user's own file, which spyc doesn't read
     };
     if text.is_empty() {
         return;
@@ -186,7 +188,8 @@ fn check_sessions(dir: &Path, warnings: &mut Vec<String>) {
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        // A link, or a file not this user's, is neither read nor removed.
+        let Ok(text) = crate::state::private::read_to_string(&path) else {
             continue;
         };
         if serde_json::from_str::<serde_json::Value>(&text).is_err() {
@@ -239,7 +242,7 @@ fn check_frecency(path: &Path, warnings: &mut Vec<String>) {
     if !path.exists() {
         return;
     }
-    if let Ok(text) = std::fs::read_to_string(path)
+    if let Ok(text) = crate::state::private::read_to_string(path)
         && serde_json::from_str::<crate::state::frecency::Frecency>(&text).is_err()
     {
         warnings.push(format!("frecency: corrupt {}", path.display()));
@@ -249,7 +252,7 @@ fn check_frecency(path: &Path, warnings: &mut Vec<String>) {
 /// Validate `learned.json`: one that doesn't parse loads as empty, so the menu
 /// hints start over, and the user hears why.
 fn check_learned(path: &Path, warnings: &mut Vec<String>) {
-    if let Ok(text) = std::fs::read_to_string(path)
+    if let Ok(text) = crate::state::private::read_to_string(path)
         && crate::state::Learned::parse(&text).is_err()
     {
         warnings.push(format!(
