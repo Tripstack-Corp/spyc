@@ -442,6 +442,66 @@ fn a_link_in_the_state_directory_stops_spyc() {
     assert!(said.contains(&owner), "it doesn't say whose: {said}");
 }
 
+/// A log of this user's that group or other could write, left `0664` by an
+/// older spyc at umask 002, isn't trusted: spyc moves it aside and starts a
+/// new one, so a line another member of the group added is never read back.
+#[test]
+fn a_log_others_could_write_is_moved_aside_not_trusted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let events = root.join("events");
+    std::fs::create_dir_all(&events).unwrap();
+    for dir in [&root, &events] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let log = events.join("S.log");
+    std::fs::write(&log, "planted by another member of the group\n").unwrap();
+    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o664)).unwrap();
+    crate::state::with_state_root(&root, || {
+        crate::state::event_log::append(&events, &log, &["mine".to_string()])
+    })
+    .expect("an append");
+    let text = crate::state::private::read_to_string(&log).expect("the log, this user's alone");
+    assert!(
+        !text.contains("planted"),
+        "a line another user could write was read back: {text:?}"
+    );
+    assert!(text.contains("mine"), "premise: the append wrote: {text:?}");
+}
+
+/// An old `command_history` that group or other could write, with a line
+/// another member of the group added, isn't read back, before or after spyc
+/// adds to it.
+#[test]
+fn an_old_command_history_others_could_write_is_not_read_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let history = root.join("command_history");
+    std::fs::write(
+        &history,
+        "sort name\nplanted by another member of the group\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o664)).unwrap();
+    let (first, again) = crate::state::with_state_root(&root, || {
+        let mut first = crate::state::History::load_file("command_history");
+        let seen = first.entries().to_vec();
+        first.push("sort size");
+        (seen, crate::state::History::load_file("command_history"))
+    });
+    assert!(
+        !first.iter().any(|e| e.contains("planted")),
+        "read at the start: {first:?}"
+    );
+    assert!(
+        !again.entries().iter().any(|e| e.contains("planted")),
+        "read back after an add: {:?}",
+        again.entries()
+    );
+}
+
 /// A state directory of this user's, and a folder in it, left open to others
 /// is closed to `0700`.
 #[test]
