@@ -92,22 +92,39 @@ fn split_command(raw: &str) -> Vec<String> {
 ///
 /// SPYC-TRAP(pane-shell-rc-double-source): an `exec_replace` pane whose
 /// command is itself an rc-sourcing shell must NOT get the wrapper's `-i`.
-pub fn pane_invocation(command: &str, exec_replace: bool) -> (String, Vec<String>) {
-    pane_invocation_for(pane_shell().as_deref(), command, exec_replace)
+///
+/// `project_env` is the `:setenv` variables of the project that starts the
+/// command, whose `$SHELL` runs it ([`pane_shell`]).
+pub fn pane_invocation(
+    command: &str,
+    exec_replace: bool,
+    project_env: &[(String, String)],
+) -> (String, Vec<String>) {
+    pane_invocation_for(pane_shell(project_env).as_deref(), command, exec_replace)
 }
 
-/// `$SHELL`, except under unit tests, which get `/bin/sh` so no rc runs: a
-/// developer's rc is outside the test's control, and one that starts
+/// The `$SHELL` that runs a pane's command: the one `project_env`, the
+/// project that starts it, sets with `:setenv`, else `$SHELL` as spyc's reads
+/// see it. Read from what the start is given, so a start on a worker reads
+/// its own project's, whichever project is in view by then.
+///
+/// Unit tests get `/bin/sh` unless a test or the project sets one, so no rc
+/// runs: a developer's rc is outside the test's control, and one that starts
 /// background helpers (powerlevel10k's gitstatus) orphans them when a pane
 /// execs or is killed mid-startup.
-fn pane_shell() -> Option<String> {
+fn pane_shell(project_env: &[(String, String)]) -> Option<String> {
+    let own = project_env
+        .iter()
+        .find(|(name, _)| name == "SHELL")
+        .map(|(_, shell)| shell.clone());
     if cfg!(test) {
         #[cfg(test)]
         return TEST_SHELL
             .with(|shell| shell.borrow().clone())
+            .or(own)
             .or_else(|| Some("/bin/sh".to_string()));
     }
-    crate::envset::var("SHELL")
+    own.or_else(|| crate::envset::var("SHELL"))
 }
 
 /// Pure half of `pane_invocation`, taking the SHELL value as an argument.
@@ -227,7 +244,7 @@ mod tests {
     /// gitstatus left an orphaned helper behind for many of the spawns.
     #[test]
     fn a_test_pane_runs_sh_without_an_rc() {
-        let (sh, args) = pane_invocation("cat", true);
+        let (sh, args) = pane_invocation("cat", true, &[]);
         assert_eq!(sh, "/bin/sh");
         assert_eq!(args, vec!["-c", "exec cat"]);
     }
