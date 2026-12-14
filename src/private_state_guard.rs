@@ -1,4 +1,5 @@
-//! Guard: every create in the crate goes through [`crate::state::private`],
+//! Guard: every create in the crate, a socket bound or a link made among
+//! them, goes through [`crate::state::private`],
 //! or is listed here with why it may not (the owner's ruling of 2026-12-14,
 //! condition 4). Private state is `0700` and `0600` whatever the umask; a
 //! file written for the user in their own directory keeps the user's umask,
@@ -45,6 +46,31 @@ const CREATES: &[&str] = &[
     ".persist(",
     ".persist_noclobber(",
 ];
+
+/// What makes a socket or a link, read as a call only where no name runs
+/// into it (`symlink(` and not `is_symlink(`): a socket bound, or a link
+/// made, in the state directory goes around the helper's checks as much as
+/// a file does.
+const BOUNDED_CREATES: &[&str] = &[
+    "UnixListener::bind(",
+    "net::bind(",
+    "bindat(",
+    "symlink(",
+    "symlinkat(",
+    "hard_link(",
+    "linkat(",
+];
+
+/// Whether `line` calls `call`, one of [`BOUNDED_CREATES`]: no letter,
+/// digit or `_` right before it.
+fn calls(line: &str, call: &str) -> bool {
+    line.match_indices(call).any(|(at, _)| {
+        !line[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
 
 /// What makes a temporary directory, or a path in the shared one. A whole
 /// file's exception never excuses one, only an exception naming its line
@@ -233,6 +259,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "test-only functions (cfg(test)): a test writes its programs under the fork lock",
     ),
     (
+        "src/mcp/server.rs",
+        "UnixListener::bind(&sock)",
+        "the MCP socket, bound at umask 077 in the state directory state::private::make_dir walked to and checked; a socket is bound by its path, and a client's connect checks its directory, the socket's owner and the listener's uid",
+    ),
+    (
         "src/proc_group/boot.rs",
         "NamedTempFile::new_in(dir)",
         "the boot's start, drafted as tempfile's 0600 file in a directory state::private::make_dir made",
@@ -260,7 +291,10 @@ fn creates_in(src: &str) -> Vec<(usize, String)> {
     code_only(&production_half(src))
         .lines()
         .enumerate()
-        .filter(|(_, line)| CREATES.iter().any(|c| line.contains(c)))
+        .filter(|(_, line)| {
+            CREATES.iter().any(|c| line.contains(c))
+                || BOUNDED_CREATES.iter().any(|c| calls(line, c))
+        })
         .map(|(n, line)| (n + 1, line.trim().to_string()))
         .collect()
 }
@@ -335,6 +369,35 @@ fn a_temporary_directory_is_found_in_a_file_listed_whole() {
             None,
             "{line:?} was excused by a whole-file exception"
         );
+    }
+}
+
+/// A socket bound and a link made are read as creates, and a name that only
+/// holds one of their calls (`is_symlink(`) isn't.
+#[test]
+fn the_scan_reads_a_bind_and_a_link_as_creates() {
+    for line in [
+        "let l = UnixListener::bind(&sock)?;",
+        "rustix::net::bind(&fd, &addr)?;",
+        "std::os::unix::fs::symlink(&to, &at)?;",
+        "symlink(&to, &at)?;",
+        "std::fs::hard_link(&from, &to)?;",
+        "rustix::fs::symlinkat(&to, &dir, name)?;",
+        "rustix::fs::linkat(&dir, a, &dir, b, flags)?;",
+    ] {
+        assert_eq!(
+            creates_in(line).len(),
+            1,
+            "{line:?} wasn't read as a create"
+        );
+    }
+    for line in [
+        "if meta.file_type().is_symlink() {",
+        "out.add_symlink(name, target, opts)?;",
+        "rustix::fs::unlinkat(&dir, name, flags)?;",
+        "fn bind(tx: &Sender, meta: &Value) {",
+    ] {
+        assert_eq!(creates_in(line).len(), 0, "{line:?} was read as a create");
     }
 }
 
