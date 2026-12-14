@@ -182,6 +182,51 @@ pub fn command_without_agy_resume(cmd: &str) -> String {
     }
 }
 
+/// Whether an agent's `command`, started in a copy of a session saved
+/// elsewhere, starts it fresh as written, in no conversation the original may
+/// still be in (#1848). It fails closed: its words must be the ones the agent
+/// gets, so a character the shell would expand, glob, unquote or read as
+/// syntax makes it `false`, as does a resume or continue flag in any
+/// spelling, a codex command its parser can't read, or no agent at all.
+pub fn starts_fresh_as_written(command: &str) -> bool {
+    let plain = command
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '\t') || "_-./,:=@%+".contains(c));
+    if !plain {
+        return false;
+    }
+    match super::detect(command).kind() {
+        crate::state::sessions::AgentKind::Other => false,
+        crate::state::sessions::AgentKind::Codex => super::codex_command::baseline(command)
+            .is_ok_and(|base| base.split_whitespace().eq(command.split_whitespace())),
+        _ => !command.split_whitespace().any(spells_a_resume),
+    }
+}
+
+/// Whether `word` may be a resume or continue flag of claude, agy or zot: a
+/// long one with or without `=VALUE`, or cut short as a parser that takes a
+/// prefix reads it (`--res`), or a cluster of short flags holding `c` or
+/// `r`, whose value may be attached (`-cp`, `-r=ID`, `-rID`).
+fn spells_a_resume(word: &str) -> bool {
+    const LONG: [&str; 6] = [
+        "--resume",
+        "--continue",
+        "--fork-session",
+        "--from-pr",
+        "--conversation",
+        "--session",
+    ];
+    if word.starts_with("--") {
+        let name = word.split_once('=').map_or(word, |(name, _)| name);
+        return name.len() > 2
+            && LONG
+                .iter()
+                .any(|flag| flag.starts_with(name) || name.starts_with(flag));
+    }
+    word.strip_prefix('-')
+        .is_some_and(|short| short.contains(['c', 'r']))
+}
+
 // ── resume-target resolution ──────────────────────────────────────
 // These do fs / subprocess work (not pure like the strippers above) but
 // take no `App` state — they read a pane's scrollback, walk the agent's
