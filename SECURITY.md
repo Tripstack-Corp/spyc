@@ -341,6 +341,13 @@ directory before you move it aside.
 Files spyc writes for you in your own directories (a copy, a saved pager
 buffer, an extracted archive, a restored file) keep your umask.
 
+The temporary directories spyc makes are `0700` whatever your umask, and
+the files it writes in them `0600`: a `!` capture's output, an image or a
+diagram it hands your viewer, a pager buffer it opens in your editor, a tab's
+launch record, an archive it checks after writing it, and a removed
+worktree's changed files on their way to the graveyard, which keep their own
+modes inside it.
+
 ### Crash reports
 
 A spyc that panics writes a report, readable by you alone, to `crash/`

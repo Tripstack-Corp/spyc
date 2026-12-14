@@ -10,6 +10,17 @@ use crate::shell;
 use super::PagerAction;
 use crate::app::{App, Effect, PagerReturn, TaskStatus, sh_c};
 
+/// The pager's text, for an editor, in a `0600` file in the viewer's private
+/// scratch directory.
+fn pager_text_for_the_editor(
+    view: &crate::ui::pager::PagerView,
+) -> std::io::Result<std::path::PathBuf> {
+    let name = format!("spyc_pager_{}.txt", std::process::id());
+    let tmp = crate::app::image_ops::viewer_scratch_path(&name).map_err(std::io::Error::other)?;
+    view.write_to_temp(&tmp)?;
+    Ok(tmp)
+}
+
 impl App {
     /// Fall-through: scroll / vi-motion / toggles / close / editor handoff.
     /// A down-scroll in a `^a v` scrollback that had nowhere left to go: leave
@@ -227,7 +238,7 @@ impl App {
                     )
                 } else {
                     let title = view.title.clone();
-                    match view.write_to_temp() {
+                    match pager_text_for_the_editor(view) {
                         Ok(tmp) => (
                             tmp.clone(),
                             PagerReturn::TempFile {

@@ -249,7 +249,7 @@ impl Graveyard {
     /// On success, the spyc artifacts are removed. On failure, the
     /// entry stays put so the user can retry.
     pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<()> {
-        let temp = tempfile::tempdir()?;
+        let temp = crate::state::private::temp_dir("spyc-trash-")?;
         Self::restore(entry, temp.path())?;
         // Hand each top-level path to the system trash. Usually
         // there's just one (the basename we tarred).
@@ -552,19 +552,32 @@ mod tests {
             let entry = Graveyard::write_entry(&src).unwrap();
             let other = rustix::process::getuid().as_raw() + 1;
             let theirs = tempdir().unwrap();
-            let restored = crate::state::private::as_uid(other, || Graveyard::restore(&entry, theirs.path()));
+            let restored =
+                crate::state::private::as_uid(other, || Graveyard::restore(&entry, theirs.path()));
             assert!(restored.is_err(), "another user's tarball was restored");
-            assert!(!theirs.path().join("a.txt").exists(), "a file was restored from it");
-            let tar = graveyard_dir().unwrap().join(format!("{}.tar.zst", entry.id));
+            assert!(
+                !theirs.path().join("a.txt").exists(),
+                "a file was restored from it"
+            );
+            let tar = graveyard_dir()
+                .unwrap()
+                .join(format!("{}.tar.zst", entry.id));
             let moved = work.path().join("elsewhere.tar.zst");
             std::fs::rename(&tar, &moved).unwrap();
             std::os::unix::fs::symlink(&moved, &tar).unwrap();
             let dest = tempdir().unwrap();
-            assert!(Graveyard::restore(&entry, dest.path()).is_err(), "a tarball was restored through a link");
-            assert!(!dest.path().join("a.txt").exists(), "a file was restored through the link");
+            assert!(
+                Graveyard::restore(&entry, dest.path()).is_err(),
+                "a tarball was restored through a link"
+            );
+            assert!(
+                !dest.path().join("a.txt").exists(),
+                "a file was restored through the link"
+            );
             std::fs::remove_file(&tar).unwrap();
             std::fs::rename(&moved, &tar).unwrap();
-            Graveyard::restore(&entry, dest.path()).expect("premise: this user's own tarball restores");
+            Graveyard::restore(&entry, dest.path())
+                .expect("premise: this user's own tarball restores");
         });
     }
 

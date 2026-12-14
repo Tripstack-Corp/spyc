@@ -113,11 +113,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "an agent's own configuration (its MCP entry and hooks), which keeps the file's own mode",
     ),
     (
-        "src/ui/pager/construct.rs",
-        "",
-        "a pager buffer the user saves, in their own directory at their umask",
-    ),
-    (
         "src/pane/scroll.rs",
         "",
         "a pane's text the user saves, in their own directory at their umask",
@@ -130,17 +125,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "src/app/pager_handler/image.rs",
         "",
-        "an image the user saves into their working directory, and one for the viewer in image_ops' private 0700 scratch directory",
-    ),
-    (
-        "src/app/mermaid_ops.rs",
-        "",
-        "a rendered diagram for the viewer, in image_ops' private 0700 scratch directory",
-    ),
-    (
-        "src/app/image_ops.rs",
-        "",
-        "the viewer's scratch directory, which tempfile makes 0700",
+        "an image the user saves into their working directory, at their umask",
     ),
     (
         "src/app/tasks.rs",
@@ -158,11 +143,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "the directory spyc ends in, written to the file the user's shell named (--cwd-file)",
     ),
     (
-        "src/app/worktree_clean.rs",
-        "",
-        "a removed worktree's changed files, staged under the temporary directory until the graveyard archives them",
-    ),
-    (
         "src/child_io.rs",
         "",
         "a child's output in a nameless temporary file, which tempfile makes 0600",
@@ -170,12 +150,12 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "src/pane/launch_env.rs",
         "",
-        "a tab's launch record in a 0700 directory tempfile makes, its file 0600",
+        "a tab's launch record, tempfile's 0600 file in a directory state::private::temp_dir made",
     ),
     (
         "src/fuzz.rs",
         "",
-        "the fuzz facade's scratch files in a tempfile directory",
+        "the fuzz facade's scratch files, in a directory state::private::temp_dir made",
     ),
     (
         "src/fs/atomic.rs",
@@ -319,7 +299,10 @@ fn every_create_goes_through_the_state_helper_or_is_listed() {
             }
         }
     }
-    assert!(scanned > 100 && seen > 20, "premise: {scanned} files, {seen} creates read");
+    assert!(
+        scanned > 100 && seen > 20,
+        "premise: {scanned} files, {seen} creates read"
+    );
     assert!(
         found.is_empty(),
         "a create outside crate::state::private: private state goes through it, and a file \
@@ -332,7 +315,11 @@ fn every_create_goes_through_the_state_helper_or_is_listed() {
         .filter(|(_, used)| !**used)
         .map(|((file, text, _), _)| format!("{file}: {text:?}"))
         .collect();
-    assert!(stale.is_empty(), "an exception that matches no create: remove it\n{}", stale.join("\n"));
+    assert!(
+        stale.is_empty(),
+        "an exception that matches no create: remove it\n{}",
+        stale.join("\n")
+    );
 }
 
 /// A temporary directory made in a file with a whole-file exception is still
@@ -340,10 +327,24 @@ fn every_create_goes_through_the_state_helper_or_is_listed() {
 #[test]
 fn a_temporary_directory_is_found_in_a_file_listed_whole() {
     let copy = "std::fs::copy(&from, &to)?;";
-    assert!(excused_by("src/fs/ops.rs", copy).is_some(), "premise: src/fs/ops.rs is listed whole");
-    for line in ["let scratch = tempfile::tempdir()?;", "let dir = std::env::temp_dir();"] {
-        assert_eq!(creates_in(line).len(), 1, "premise: the scan reads {line:?} as a create");
-        assert_eq!(excused_by("src/fs/ops.rs", line), None, "{line:?} was excused by a whole-file exception");
+    assert!(
+        excused_by("src/fs/ops.rs", copy).is_some(),
+        "premise: src/fs/ops.rs is listed whole"
+    );
+    for line in [
+        "let scratch = tempfile::tempdir()?;",
+        "let dir = std::env::temp_dir();",
+    ] {
+        assert_eq!(
+            creates_in(line).len(),
+            1,
+            "premise: the scan reads {line:?} as a create"
+        );
+        assert_eq!(
+            excused_by("src/fs/ops.rs", line),
+            None,
+            "{line:?} was excused by a whole-file exception"
+        );
     }
 }
 
@@ -352,5 +353,8 @@ fn a_temporary_directory_is_found_in_a_file_listed_whole() {
 #[test]
 fn the_scan_reads_a_plain_create_and_nothing_else() {
     let src = "fn save(d: &Path) {\n    std::fs::create_dir_all(d).ok();\n    // std::fs::create_dir_all(d)\n    let s = \"fs::write(\";\n}\n#[cfg(test)]\nmod tests {\n    fn t() { std::fs::write(p, b).unwrap(); }\n}\n";
-    assert_eq!(creates_in(src), [(2, "std::fs::create_dir_all(d).ok();".to_string())]);
+    assert_eq!(
+        creates_in(src),
+        [(2, "std::fs::create_dir_all(d).ok();".to_string())]
+    );
 }

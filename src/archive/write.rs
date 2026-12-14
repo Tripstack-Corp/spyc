@@ -368,7 +368,7 @@ fn verify(written: &Path, format: ArchiveFormat, steps: &[RepackStep], budget: u
         // the guard. Bounded by the configured budget rather than `u64::MAX` —
         // this is a second full copy of the expanded tree, and the knob the user
         // set to bound exactly that should not be ignored on the way out.
-        let scratch = tempfile::tempdir()?;
+        let scratch = crate::state::private::temp_dir("spyc-verify-")?;
         read::stream_mount(
             written,
             format,

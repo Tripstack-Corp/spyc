@@ -112,13 +112,10 @@ impl PagerView {
         self.source_text() + "\n"
     }
 
-    /// Write the source content to a temp file for editing.
-    pub fn write_to_temp(&self) -> std::io::Result<std::path::PathBuf> {
-        let dir = std::env::temp_dir();
-        let filename = format!("spyc_pager_{}.txt", std::process::id());
-        let path = dir.join(filename);
-        std::fs::write(&path, self.source_text() + "\n")?;
-        Ok(path)
+    /// Write the source content to `path`, a file in a private scratch
+    /// directory, for editing: `0600`, never through a link.
+    pub fn write_to_temp(&self, path: &std::path::Path) -> std::io::Result<()> {
+        crate::state::private::write(path, (self.source_text() + "\n").as_bytes())
     }
 
     /// Build the optional header + body string handed to the clipboard helper.
