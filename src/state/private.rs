@@ -187,14 +187,18 @@ fn say_once(path: &Path, line: &str) {
     eprintln!("{line}");
 }
 
+fn not_plain(path: &Path) -> io::Error {
+    refused(anyhow::anyhow!(
+        "{} isn't a plain file; spyc doesn't use it",
+        path.display()
+    ))
+}
+
 /// `fd`, opened at `path`, is a file of this user's.
 fn own_file(fd: &impl std::os::fd::AsFd, path: &Path) -> io::Result<rustix::fs::Stat> {
     let st = rustix::fs::fstat(fd)?;
     if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
-        return Err(refused(anyhow::anyhow!(
-            "{} isn't a plain file; spyc doesn't use it",
-            path.display()
-        )));
+        return Err(not_plain(path));
     }
     let uid = this_uid();
     if st.st_uid != uid {
@@ -210,6 +214,10 @@ fn own_file(fd: &impl std::os::fd::AsFd, path: &Path) -> io::Result<rustix::fs::
 /// Open `path` to write, made `0600` when new and its directory by
 /// [`make_dir`]: never through a link, and only a file of this user's, closed
 /// to others if it was open. `more` adds `APPEND`, `TRUNC` or `EXCL`.
+///
+/// Every open here is `O_NONBLOCK`, which a plain file ignores: a FIFO
+/// planted in the state directory is refused at once, never waited on for a
+/// reader or a writer at its other end.
 pub fn open_file(path: &Path, more: OFlags) -> io::Result<std::fs::File> {
     open_as(path, more, Mode::RUSR | Mode::WUSR)
 }
@@ -224,11 +232,21 @@ fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
     if let Some(dir) = path.parent() {
         make_dir(dir)?;
     }
-    let fd = rustix::fs::open(
+    let fd = match rustix::fs::open(
         path,
-        OFlags::CREATE | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | more,
+        OFlags::CREATE
+            | OFlags::WRONLY
+            | OFlags::NOFOLLOW
+            | OFlags::NONBLOCK
+            | OFlags::CLOEXEC
+            | more,
         mode,
-    )?;
+    ) {
+        Ok(fd) => fd,
+        // What a FIFO no one reads answers a writer that doesn't wait.
+        Err(rustix::io::Errno::NXIO) => return Err(not_plain(path)),
+        Err(e) => return Err(e.into()),
+    };
     let st = own_file(&fd, path)?;
     if st.st_mode & 0o077 != 0 {
         rustix::fs::fchmod(&fd, mode)?;
@@ -251,7 +269,7 @@ pub fn open_read_write(path: &Path) -> io::Result<std::fs::File> {
 fn open_existing(path: &Path, access: OFlags) -> io::Result<std::fs::File> {
     let fd = rustix::fs::open(
         path,
-        access | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        access | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
     let st = own_file(&fd, path)?;
