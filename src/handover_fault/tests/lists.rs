@@ -790,13 +790,8 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a scratch or chosen file for viewing or saving what is shown",
     ),
     (
-        "src/app/mermaid_ops.rs",
-        "open_png",
-        "a scratch or chosen file for viewing or saving what is shown",
-    ),
-    (
-        "src/app/pager_handler/image.rs",
-        "open_image_externally",
+        "src/app/image_ops.rs",
+        "write_viewer_file",
         "a scratch or chosen file for viewing or saving what is shown",
     ),
     (
@@ -812,6 +807,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/app/worktree_clean.rs",
         "archive_dirty",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/app/worktree_clean.rs",
+        "staging_dir",
         "a git worktree's files and its admin files",
     ),
     (

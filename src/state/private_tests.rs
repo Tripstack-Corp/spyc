@@ -21,7 +21,11 @@ fn another_user() -> u32 {
 }
 
 fn mode(path: &Path) -> u32 {
-    path.symlink_metadata().expect("its mode").permissions().mode() & 0o7777
+    path.symlink_metadata()
+        .expect("its mode")
+        .permissions()
+        .mode()
+        & 0o7777
 }
 
 /// Each directory and file under `root`, `root` first, with its kind and
@@ -70,7 +74,13 @@ fn context(root: &Path) -> crate::context::SpycContext {
 }
 
 fn session(id: u64) -> Manifest {
-    Manifest::one_project(id, 1_700_000_000 + id, &format!("S{id}"), "/tmp/proj", Vec::new())
+    Manifest::one_project(
+        id,
+        1_700_000_000 + id,
+        &format!("S{id}"),
+        "/tmp/proj",
+        Vec::new(),
+    )
 }
 
 /// What spyc writes in its state directory as it starts, opens a tab, runs a
@@ -99,26 +109,43 @@ fn write_a_sessions_state(root: &Path) {
     });
 }
 
-/// Set in the copy of the test binary [`what_spyc_writes_in_its_state_is_private_at_umask_000`]
-/// runs at umask 000.
-const AT_UMASK_000: &str = "SPYC_PRIVATE_STATE_AT_UMASK_000";
+/// Set in the copy of the test binary [`private_at_umask`] runs, to the
+/// umask it runs at.
+const AT_UMASK: &str = "SPYC_PRIVATE_AT_UMASK";
+
+/// The tests that check what spyc makes is private at whatever umask their
+/// process has: its state directory, and each temporary directory it makes.
+const AT_ANY_UMASK: &[&str] = &[
+    "state::private_tests::what_spyc_writes_in_its_state_is_private",
+    "app::tasks::spill_tests::the_capture_spill_is_private",
+    "app::image_ops::tests::the_viewer_files_are_private",
+    "app::worktree_clean::tests::the_staging_directory_is_private",
+];
 
 /// Every directory spyc makes in its state directory is `0700` and every file
 /// `0600`, at whatever umask this process has.
 #[test]
 fn what_spyc_writes_in_its_state_is_private() {
     let tmp = tempfile::tempdir().unwrap();
-    if std::env::var_os(AT_UMASK_000).is_some() {
+    if let Some(umask) = std::env::var_os(AT_UMASK) {
+        let umask = u32::from_str_radix(&umask.to_string_lossy(), 8).unwrap();
         // Premise: the umask leaves open what isn't made private.
         let plain = tmp.path().join("plain");
         std::fs::create_dir(&plain).unwrap();
-        assert_eq!(mode(&plain), 0o777, "premise: the umask is 000");
-        println!("at umask 000");
+        assert_eq!(
+            mode(&plain),
+            0o777 & !umask,
+            "premise: the umask is {umask:03o}"
+        );
+        println!("at umask {umask:03o}");
     }
     let root = tmp.path().join("spyc");
     write_a_sessions_state(&root);
     let listed = listing(&root);
-    assert!(listed.len() >= 12, "premise: the session wrote its state: {listed:#?}");
+    assert!(
+        listed.len() >= 12,
+        "premise: the session wrote its state: {listed:#?}"
+    );
     let open: Vec<String> = listed
         .iter()
         .filter(|(_, kind, mode)| match *kind {
@@ -128,19 +155,22 @@ fn what_spyc_writes_in_its_state_is_private() {
         })
         .map(|(path, kind, mode)| format!("{kind} {mode:o} {}", path.display()))
         .collect();
-    assert!(open.is_empty(), "open to other users, or not spyc's to make:\n{}", open.join("\n"));
+    assert!(
+        open.is_empty(),
+        "open to other users, or not spyc's to make:\n{}",
+        open.join("\n")
+    );
 }
 
-/// [`what_spyc_writes_in_its_state_is_private`] in a copy of the test binary
-/// at umask 000, where a plain `create_dir_all` makes `0777`.
-#[test]
-fn what_spyc_writes_in_its_state_is_private_at_umask_000() {
-    let me = "state::private_tests::what_spyc_writes_in_its_state_is_private";
+/// Each test of [`AT_ANY_UMASK`] in a copy of the test binary at `umask`.
+fn private_at_umask(umask: &str) {
     let out = std::process::Command::new("/bin/sh")
-        .args(["-c", "umask 000 && exec \"$0\" \"$@\""])
+        .args(["-c", &format!("umask {umask} && exec \"$0\" \"$@\"")])
         .arg(std::env::current_exe().unwrap())
-        .args(["--exact", me, "--nocapture", "--test-threads=1"])
-        .env(AT_UMASK_000, "1")
+        .arg("--exact")
+        .args(AT_ANY_UMASK)
+        .args(["--nocapture", "--test-threads=1"])
+        .env(AT_UMASK, umask)
         .fork_output()
         .unwrap();
     let said = format!(
@@ -148,9 +178,35 @@ fn what_spyc_writes_in_its_state_is_private_at_umask_000() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(out.status.success(), "at umask 000:\n{said}");
-    assert!(said.contains("at umask 000"), "the copy ran at another umask:\n{said}");
-    assert!(said.contains("1 passed"), "the copy ran no test:\n{said}");
+    assert!(out.status.success(), "at umask {umask}:\n{said}");
+    assert!(
+        said.contains(&format!("at umask {umask}")),
+        "the copy ran at another umask:\n{said}"
+    );
+    let all = format!("{} passed", AT_ANY_UMASK.len());
+    assert!(
+        said.contains(&all),
+        "the copy didn't run each test:\n{said}"
+    );
+}
+
+/// At umask 000 a plain `create_dir_all` makes `0777`.
+#[test]
+fn what_spyc_makes_is_private_at_umask_000() {
+    private_at_umask("000");
+}
+
+/// At umask 002 a plain create is open to the user's group, which on the Mac
+/// is every local user.
+#[test]
+fn what_spyc_makes_is_private_at_umask_002() {
+    private_at_umask("002");
+}
+
+/// At umask 022, the usual one, a plain create is readable by every user.
+#[test]
+fn what_spyc_makes_is_private_at_umask_022() {
+    private_at_umask("022");
 }
 
 /// A session file this user didn't make is never read: `spyc -r` would run
@@ -160,7 +216,11 @@ fn a_session_file_not_this_users_is_never_read() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("sessions");
     crate::state::with_state_root(tmp.path(), || save_session(&session(1)).unwrap());
-    assert_eq!(load_manifests_in(&dir).len(), 1, "premise: this user's is read");
+    assert_eq!(
+        load_manifests_in(&dir).len(),
+        1,
+        "premise: this user's is read"
+    );
     let read = as_uid(another_user(), || load_manifests_in(&dir));
     assert!(read.is_empty(), "another user's session was read");
 }
@@ -174,7 +234,10 @@ fn a_session_file_that_is_a_link_is_never_read() {
     let dir = tmp.path().join("spyc").join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
     std::os::unix::fs::symlink(elsewhere.join("sessions/1.json"), dir.join("1.json")).unwrap();
-    assert!(load_manifests_in(&dir).is_empty(), "a session was read through a link");
+    assert!(
+        load_manifests_in(&dir).is_empty(),
+        "a session was read through a link"
+    );
 }
 
 /// The prune asks whose spyc saved a session file only of this user's own
@@ -189,10 +252,16 @@ fn the_prune_reads_no_session_file_through_a_link_or_of_another_user() {
     let json = format!("{{\"pid\": {}}}", std::os::unix::process::parent_id());
     crate::fork_lock::write_file(&real, json).unwrap();
     std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(saved_by_a_running_spyc(&real), "premise: a running spyc's session is spared");
+    assert!(
+        saved_by_a_running_spyc(&real),
+        "premise: a running spyc's session is spared"
+    );
     let link = tmp.path().join("1.json");
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    assert!(!saved_by_a_running_spyc(&link), "a session file was read through a link");
+    assert!(
+        !saved_by_a_running_spyc(&link),
+        "a session file was read through a link"
+    );
     let theirs = as_uid(another_user(), || saved_by_a_running_spyc(&real));
     assert!(!theirs, "another user's session file was read");
 }
@@ -209,7 +278,11 @@ fn a_sessions_folder_that_is_a_link_takes_no_save() {
     std::os::unix::fs::symlink(&elsewhere, root.join("sessions")).unwrap();
     let saved = crate::state::with_state_root(&root, || save_session(&session(1)));
     assert!(saved.is_err(), "a save went through a link");
-    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "a file was written through it");
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "a file was written through it"
+    );
 }
 
 /// A consent file this user didn't make opens no startup tabs unasked.
@@ -220,7 +293,11 @@ fn a_consent_file_not_this_users_opens_no_tabs() {
     let rc = Path::new("/repo/.spycrc.toml");
     crate::state::with_state_root(tmp.path(), || {
         set_consent(rc, &[], true);
-        assert_eq!(consent_for(rc, &[]), Consent::Allowed, "premise: this user's is read");
+        assert_eq!(
+            consent_for(rc, &[]),
+            Consent::Allowed,
+            "premise: this user's is read"
+        );
         let theirs = as_uid(another_user(), || consent_for(rc, &[]));
         assert_eq!(theirs, Consent::Unasked, "another user's consent was read");
     });
@@ -237,7 +314,10 @@ fn a_state_directory_not_this_users_stops_spyc() {
         .expect_err("spyc ran with another user's state directory");
     let said = format!("{err:#}");
     let owner = format!("uid {}", rustix::process::getuid().as_raw());
-    assert!(said.contains(&root.display().to_string()), "it doesn't say where: {said}");
+    assert!(
+        said.contains(&root.display().to_string()),
+        "it doesn't say where: {said}"
+    );
     assert!(said.contains(&owner), "it doesn't say whose: {said}");
 }
 
@@ -273,7 +353,11 @@ fn one_check_decides_which_directories_spyc_trusts() {
         })
         .map(|(path, _)| path.as_str())
         .collect();
-    assert_eq!(defined, ["src/state/private.rs"], "the check is written more than once, or moved");
+    assert_eq!(
+        defined,
+        ["src/state/private.rs"],
+        "the check is written more than once, or moved"
+    );
     let place = crate::guard_support::production_half(include_str!("../pane/jar/place.rs"));
     assert!(
         place.contains("pub use crate::state::private::private_dir;"),

@@ -826,7 +826,11 @@ mod spill_tests {
     use crate::fork_lock::Fork;
 
     fn mode(path: &Path) -> u32 {
-        path.symlink_metadata().expect("its mode").permissions().mode() & 0o777
+        path.symlink_metadata()
+            .expect("its mode")
+            .permissions()
+            .mode()
+            & 0o777
     }
 
     /// What `nobody` reads of `path`, a second user's read, through
@@ -839,6 +843,17 @@ mod spill_tests {
             .expect("setpriv runs")
     }
 
+    /// A capture's spill directory is `0700` and its file `0600`, at whatever
+    /// umask this process has (`state::private_tests` runs it at each).
+    #[test]
+    fn the_capture_spill_is_private() {
+        let mut dir = None;
+        let spill = super::capture_spill_in(&mut dir).expect("a spill file");
+        let folder = spill.path.parent().expect("the spill directory");
+        assert_eq!(mode(folder), 0o700, "the spill directory is open to others");
+        assert_eq!(mode(&spill.path), 0o600, "the spill file is open to others");
+    }
+
     /// A running `!` capture's output can't be read by a second user, at
     /// the usual umask 022 (the owner's ruling R9). Root stands in for the
     /// user, since only root can read as another; the container's R9 run
@@ -847,9 +862,14 @@ mod spill_tests {
     #[ignore = "needs root, to read as a second user: the Linux container's R9 run"]
     fn a_second_user_cannot_read_a_running_capture() {
         use std::io::Write as _;
-        assert_eq!(rustix::process::getuid().as_raw(), 0, "run as root, which reads as a second user");
+        assert_eq!(
+            rustix::process::getuid().as_raw(),
+            0,
+            "run as root, which reads as a second user"
+        );
         // Premise: at this umask, what is made without care a second user reads.
-        let plain = std::env::temp_dir().join(format!("spyc-plain-{}", uuid::Uuid::now_v7().simple()));
+        let plain =
+            std::env::temp_dir().join(format!("spyc-plain-{}", uuid::Uuid::now_v7().simple()));
         std::fs::create_dir(&plain).unwrap();
         let _gone = std::mem::DropGuard::new((), |()| {
             let _ = std::fs::remove_dir_all(&plain);
@@ -857,7 +877,10 @@ mod spill_tests {
         assert_eq!(mode(&plain), 0o755, "premise: the umask is 022");
         let open = plain.join("open.log");
         crate::fork_lock::write_file(&open, "open\n").unwrap();
-        assert!(read_as_nobody(&open).status.success(), "premise: a second user reads a plain file");
+        assert!(
+            read_as_nobody(&open).status.success(),
+            "premise: a second user reads a plain file"
+        );
         let mut dir = None;
         let mut spill = super::capture_spill_in(&mut dir).expect("a spill file");
         spill.file.write_all(b"the capture's output\n").unwrap();

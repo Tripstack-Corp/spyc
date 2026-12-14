@@ -449,6 +449,14 @@ pub fn viewer_scratch_path(name: &str) -> Result<PathBuf, String> {
     .map_err(Clone::clone)
 }
 
+/// Write `bytes` to the viewer's scratch file `name` ([`viewer_scratch_path`])
+/// and say where it is.
+pub fn write_viewer_file(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let path = viewer_scratch_path(name)?;
+    std::fs::write(&path, bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
 /// Why nothing can be shown inline, with the way out. Shared so the mermaid and
 /// file paths give the same answer to the same terminal limitation.
 pub fn no_protocol_reason() -> String {
@@ -788,6 +796,19 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o700, "scratch dir must be user-only, got {mode:o}");
+    }
+
+    /// A file for the viewer is `0600` in its `0700` directory, at whatever
+    /// umask this process has (`state::private_tests` runs it at each).
+    #[cfg(unix)]
+    #[test]
+    fn the_viewer_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = write_viewer_file("private-probe.png", b"png").expect("a viewer file");
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = path.parent().expect("the viewer's directory");
+        assert_eq!(mode(dir), 0o700, "the viewer's directory is open to others");
+        assert_eq!(mode(&path), 0o600, "a file for the viewer is open to others");
     }
 
     /// It must NOT be a predictable path under the shared temp dir — that is

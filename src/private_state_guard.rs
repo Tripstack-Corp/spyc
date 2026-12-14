@@ -34,6 +34,9 @@ const CREATES: &[&str] = &[
     "tempfile::tempdir(",
     "tempfile::tempfile(",
     "tempfile::Builder::new(",
+    "TempDir::new(",
+    "tempdir_in(",
+    "env::temp_dir()",
     "NamedTempFile::new",
     "write_atomic(",
     "write_atomic_with_permissions(",
@@ -41,6 +44,18 @@ const CREATES: &[&str] = &[
     "copy_atomic(",
     ".persist(",
     ".persist_noclobber(",
+];
+
+/// What makes a temporary directory, or a path in the shared one. A whole
+/// file's exception never excuses one, only an exception naming its line
+/// (the owner's ruling of 2026-12-14, R6): a temporary directory goes
+/// through `state::private::temp_dir`, `0700` whatever the umask.
+const TEMP_CREATES: &[&str] = &[
+    "tempfile::tempdir(",
+    "tempfile::Builder::new(",
+    "TempDir::new(",
+    "tempdir_in(",
+    "env::temp_dir()",
 ];
 
 /// Each create that doesn't go through [`HELPER`]: its file, a text its line
@@ -218,11 +233,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "restores a deleted file where the user asked, at their umask",
     ),
     (
-        "src/state/graveyard.rs",
-        "tempfile::tempdir()",
-        "unpacks an entry into tempfile's 0700 directory to hand it to the system trash",
-    ),
-    (
         "src/state/inventory.rs",
         "std::fs::copy(&src, &dst)",
         "puts an inventory item in the user's chosen directory, at their umask",
@@ -264,6 +274,17 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The exception that excuses `line` of the file `path`, by its place in
+/// [`EXCEPTIONS`]: one naming the line's text, or the file's whole one for a
+/// create that makes no temporary directory.
+fn excused_by(path: &str, line: &str) -> Option<usize> {
+    EXCEPTIONS.iter().position(|(file, text, _)| {
+        *file == path
+            && line.contains(text)
+            && !(text.is_empty() && TEMP_CREATES.iter().any(|t| line.contains(t)))
+    })
+}
+
 /// The creates in `src`, the production code of `path`, by line and text.
 fn creates_in(src: &str) -> Vec<(usize, String)> {
     code_only(&production_half(src))
@@ -292,10 +313,7 @@ fn every_create_goes_through_the_state_helper_or_is_listed() {
         scanned += 1;
         for (n, line) in creates_in(src) {
             seen += 1;
-            match EXCEPTIONS
-                .iter()
-                .position(|(file, text, _)| file == path && line.contains(text))
-            {
+            match excused_by(path, &line) {
                 Some(i) => used[i] = true,
                 None => found.push(format!("{path}:{n}: {line}")),
             }
@@ -315,6 +333,18 @@ fn every_create_goes_through_the_state_helper_or_is_listed() {
         .map(|((file, text, _), _)| format!("{file}: {text:?}"))
         .collect();
     assert!(stale.is_empty(), "an exception that matches no create: remove it\n{}", stale.join("\n"));
+}
+
+/// A temporary directory made in a file with a whole-file exception is still
+/// found: only an exception naming its line excuses it.
+#[test]
+fn a_temporary_directory_is_found_in_a_file_listed_whole() {
+    let copy = "std::fs::copy(&from, &to)?;";
+    assert!(excused_by("src/fs/ops.rs", copy).is_some(), "premise: src/fs/ops.rs is listed whole");
+    for line in ["let scratch = tempfile::tempdir()?;", "let dir = std::env::temp_dir();"] {
+        assert_eq!(creates_in(line).len(), 1, "premise: the scan reads {line:?} as a create");
+        assert_eq!(excused_by("src/fs/ops.rs", line), None, "{line:?} was excused by a whole-file exception");
+    }
 }
 
 /// The scan reads a plain create in production code as one, and none in a
