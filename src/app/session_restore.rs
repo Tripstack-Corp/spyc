@@ -137,16 +137,25 @@ impl App {
     ) -> bool {
         // A tab a copy left unstarted stays so at every later restore of the
         // copy's record, whichever path brings it back (#1848).
-        let held = tab.copy_of.as_deref();
         let shell = shell_tab::login_shell();
-        let waits = waits_in_a_copy(tab, shell.as_deref());
-        if let Some(host) = held.or(copy_of.filter(|_| waits)) {
-            return self.open_unstarted_tab(tab, cwd, host);
-        }
+        let start = match (tab.copy_of.as_deref(), copy_of) {
+            (Some(host), _) => Err(host),
+            (None, Some(host)) if waits_in_a_copy(tab, shell.as_deref()) => Err(host),
+            // What a copy starts by itself is found here, never on the PATH
+            // its project saved (#1848).
+            (None, Some(host)) => {
+                shell_tab::started_here(command, tab, shell.as_deref()).ok_or(host)
+            }
+            (None, None) => Ok(command.to_owned()),
+        };
+        let command = match start {
+            Ok(command) => command,
+            Err(host) => return self.open_unstarted_tab(tab, cwd, host),
+        };
         let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
             .then_some(tab.codex_home.as_deref())
             .flatten();
-        self.open_restored_pane_tab(command, cwd, home, tab)
+        self.open_restored_pane_tab(&command, cwd, home, tab)
     }
 
     /// A tab of a copy left unstarted (#1848): its stand-in says why and what

@@ -3,6 +3,12 @@
 //! person's own shell, its saved command exactly `$SHELL` or `$SHELL`'s bare
 //! name, with nothing else on the line once spaces are trimmed from both
 //! ends. spyc parses no argument: anything else is held.
+//!
+//! What a copy starts by itself, that shell or a tab spyc built, is found in
+//! spyc's own environment: the shell is this machine's `$SHELL` path, and a
+//! built tab's program is looked up on spyc's own `PATH`, never on the one
+//! the copy's project saved with `:setenv -p` where it ran. The tab records
+//! what it started, so `^a R` and a save run the same.
 
 /// `$SHELL` as spyc's own environment has it on the machine the copy opens
 /// on. Never a project's `:setenv` (`crate::envset::var`): a restored
@@ -30,6 +36,47 @@ pub(super) fn is_the_users_shell(command: &str, shell: Option<&str>) -> bool {
     !command.is_empty() && (command == shell || command == bare)
 }
 
+/// The command a copy starts for `tab`, which it doesn't hold, whose plan
+/// runs `command`: the person's shell as `shell`, else `command` with its
+/// program word found on spyc's own `PATH` (`crate::mcp::find_on_path`). A
+/// program word with a `/` in it is run as written. `None` when the program
+/// isn't found here, and the copy holds the tab.
+pub(super) fn started_here(
+    command: &str,
+    tab: &crate::state::sessions::SavedTab,
+    shell: Option<&str>,
+) -> Option<String> {
+    use crate::shell::assignments::{program_word, split_assignments};
+    if is_the_users_shell(&tab.command, shell) {
+        return found_here(shell?).map(|shell| crate::shell::shell_quote(&shell));
+    }
+    let (assignments, rest) = split_assignments(command);
+    let program = program_word(rest)?;
+    let rest = rest.strip_prefix(program)?;
+    let program = if program.contains('/') {
+        program.to_owned()
+    } else {
+        crate::shell::shell_quote(&found_here(program)?)
+    };
+    Some(if assignments.is_empty() {
+        format!("{program}{rest}")
+    } else {
+        format!("{assignments} {program}{rest}")
+    })
+}
+
+/// `program` as spyc's own environment finds it: a path with a `/` as it
+/// is, a bare name on spyc's own `PATH`.
+fn found_here(program: &str) -> Option<String> {
+    if program.contains('/') {
+        return Some(program.to_owned());
+    }
+    crate::mcp::find_on_path(program)?
+        .into_os_string()
+        .into_string()
+        .ok()
+}
+
 #[cfg(test)]
 thread_local! {
     static LOGIN_SHELL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -48,7 +95,7 @@ pub(in crate::app) fn with_login_shell<T>(shell: Option<&str>, run: impl FnOnce(
 
 #[cfg(test)]
 mod tests {
-    use super::is_the_users_shell;
+    use super::{is_the_users_shell, started_here};
 
     /// The owner's ruling of 2026-12-14 on #1848: with `$SHELL` `/bin/zsh`,
     /// `zsh` and `/bin/zsh`, spaces around them or not, are the person's
@@ -225,6 +272,70 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn saved(command: &str) -> crate::state::sessions::SavedTab {
+        serde_json::from_value(serde_json::json!({"command": command, "label": "t", "cwd": "/tmp"}))
+            .expect("a tab reads")
+    }
+
+    /// #1848: what a copy starts by itself is found in spyc's own
+    /// environment. The person's shell starts as `$SHELL`'s path; a built
+    /// tab's program word is looked up on spyc's own `PATH`, its assignments
+    /// and arguments kept; a program written with a `/` runs as written; and
+    /// a program not found here starts nothing.
+    #[test]
+    fn a_copy_starts_what_spycs_own_environment_finds() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        for name in ["claude", "zsh"] {
+            let program = dir.join(name);
+            std::fs::write(&program, "#!/bin/sh\n").expect("write a program");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("make it runnable");
+        }
+        let found = |name: &str| dir.join(name).display().to_string();
+        crate::mcp::with_search_path(&dir, || {
+            for words in ["zsh", "  zsh ", "/bin/zsh"] {
+                assert_eq!(
+                    started_here(words, &saved(words), Some("/bin/zsh")).as_deref(),
+                    Some("/bin/zsh"),
+                    "the shell saved as {words:?}"
+                );
+            }
+            assert_eq!(
+                started_here("zsh", &saved("zsh"), Some("zsh")),
+                Some(found("zsh")),
+                "a $SHELL with no directory"
+            );
+            let built = [
+                ("claude", String::new()),
+                ("claude --model opus", " --model opus".to_owned()),
+            ];
+            for (command, rest) in built {
+                assert_eq!(
+                    started_here(command, &saved("claude --resume"), None),
+                    Some(format!("{}{rest}", found("claude"))),
+                    "{command:?}"
+                );
+            }
+            assert_eq!(
+                started_here("FOO=1 claude -c", &saved("x"), None),
+                Some(format!("FOO=1 {} -c", found("claude")))
+            );
+            assert_eq!(
+                started_here("/opt/x/claude --resume", &saved("x"), None).as_deref(),
+                Some("/opt/x/claude --resume")
+            );
+            for missing in ["codex", "'claude'", "", "   "] {
+                assert_eq!(
+                    started_here(missing, &saved("x"), None),
+                    None,
+                    "{missing:?} started"
+                );
+            }
+        });
     }
 
     /// A `$SHELL` with no directory is its own bare name; one ending in `/`
