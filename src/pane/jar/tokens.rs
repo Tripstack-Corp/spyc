@@ -266,6 +266,40 @@ mod tests {
             & 0o777
     }
 
+    /// The state root swapped for a link after spyc's start checked it: a
+    /// token saved after that goes into the directory spyc checked, never
+    /// through the link (refuter round 1, F1).
+    #[test]
+    fn a_token_goes_into_the_checked_state_root_not_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let victim = tmp.path().join("victim");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        let checked = tmp.path().join("spyc.checked");
+        std::fs::rename(&root, &checked).unwrap();
+        std::os::unix::fs::symlink(&victim, &root).unwrap();
+        let place = place_in(&root);
+        let saved = crate::state::with_state_root(&root, || {
+            super::save(&place, &place.sockets().join("a1.sock"), b"secret")
+        });
+        let wrote: Vec<_> = std::fs::read_dir(&victim)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            wrote.is_empty(),
+            "the token went through the link: {wrote:?} ({saved:?})"
+        );
+        assert_eq!(
+            std::fs::read(checked.join("jar-tokens").join("a1")).unwrap(),
+            b"secret",
+            "premise: the token was saved where spyc checked"
+        );
+    }
+
     /// A `jar-tokens/` of this user's that others can read, made by hand or
     /// put back from a backup, is closed again: `0700`, this user's tokens in
     /// it kept, and the new token written.
