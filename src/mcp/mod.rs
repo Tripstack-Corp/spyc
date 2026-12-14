@@ -243,8 +243,8 @@ fn request_within(
     wait: std::time::Duration,
 ) -> anyhow::Result<serde_json::Value> {
     use anyhow::Context as _;
-    let mut stream = std::os::unix::net::UnixStream::connect(sock)
-        .with_context(|| format!("reach the spyc at {}", sock.display()))?;
+    let mut stream =
+        reach(sock).with_context(|| format!("reach the spyc at {}", sock.display()))?;
     stream.set_read_timeout(Some(wait))?;
     let mut msg = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method });
     if !params.is_null() {
@@ -433,6 +433,19 @@ fn session_id_from_hook_payload(payload: &str) -> Option<String> {
         .map(String::from)
 }
 
+/// Connect to the spyc whose MCP socket is `sock`, through
+/// `state::private::connect`: never to a socket another user bound, or one in
+/// a directory spyc doesn't trust. A refusal is said on stderr, which the
+/// agent keeps in its MCP log, and in spyc's own.
+pub fn reach(sock: &Path) -> std::io::Result<UnixStream> {
+    crate::state::private::connect(sock).inspect_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            mcp_log(&format!("refused {}: {e}", sock.display()));
+            eprintln!("spyc: {e}");
+        }
+    })
+}
+
 /// Where a status report goes: the spyc that owns the pane's `jar` now (R30a),
 /// else the socket the launching spyc named, else the
 /// live spyc rooted above `cwd`, found the way the proxy finds it. The named
@@ -456,11 +469,11 @@ fn report_stream(
     if let Some(stream) = jar
         .filter(|_| named)
         .and_then(crate::pane::jar::owner_mcp)
-        .and_then(|path| UnixStream::connect(path).ok())
+        .and_then(|path| reach(&path).ok())
     {
         return Some(stream);
     }
-    UnixStream::connect(env_sock).ok().or_else(|| {
+    reach(Path::new(env_sock)).ok().or_else(|| {
         pane_id
             .is_some_and(|id| !id.is_empty())
             .then(|| discover_live_socket(cwd))
@@ -698,7 +711,7 @@ pub fn run(project_root: PathBuf) -> anyhow::Result<()> {
     }
     if let Some(sock) = &env.sock {
         mcp_log(&format!("stdio: trying env socket {}", sock.display()));
-        if let Ok(stream) = UnixStream::connect(sock) {
+        if let Ok(stream) = reach(sock) {
             mcp_log("stdio: connected via env socket, proxying");
             return run_proxy(
                 stream,

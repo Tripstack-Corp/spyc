@@ -50,7 +50,7 @@ pub(super) fn discover_live_socket(caller_cwd: &Path) -> Option<UnixStream> {
             continue;
         };
         mcp_log(&format!("stdio: discover trying {}", sock.display()));
-        match UnixStream::connect(&sock) {
+        match super::reach(&sock) {
             Ok(stream) => {
                 mcp_log(&format!(
                     "stdio: discovered live socket {} (pid {})",

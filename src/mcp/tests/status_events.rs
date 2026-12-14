@@ -319,8 +319,12 @@ fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
         }
     });
     let serve_once = |old: bool, token: &[u8]| {
+        use std::os::unix::fs::PermissionsExt;
+        // 0700, as spyc makes its state directory: `spyc shutdown` reaches
+        // no socket in a directory open to others.
         let dir = tempfile::Builder::new()
             .prefix("sd")
+            .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in("/tmp")
             .unwrap();
         let sock = dir.path().join("s.sock");

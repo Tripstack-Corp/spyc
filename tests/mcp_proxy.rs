@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -64,8 +65,11 @@ enum Reached {
 /// is rooted at its cwd; send it an `initialize` and return the spyc it
 /// reached and what it forwarded there.
 fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
+    // Each directory 0700, as spyc makes its own: `spyc --mcp` reaches no
+    // socket in a directory open to others.
     let temp = tempfile::Builder::new()
         .prefix("spyc-proxy-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
     let inherited_socket = temp.path().join("inherited.sock");
@@ -75,7 +79,11 @@ fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
     let project = temp.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let state = temp.path().join("state/spyc");
-    std::fs::create_dir_all(&state).unwrap();
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)
+        .unwrap();
     let pid = std::process::id();
     std::fs::write(
         state.join(format!("mcp-{pid}.root")),
@@ -163,6 +171,7 @@ fn under_codex_shared_daemon_the_proxy_reaches_the_spyc_rooted_at_its_cwd() {
 fn context_with_no_spyc_reachable(parent_args: &[&str], launched: bool) -> String {
     let temp = tempfile::Builder::new()
         .prefix("spyc-direct-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
     let context = temp.path().join("starter-context.json");
@@ -217,12 +226,17 @@ fn a_launched_agent_outliving_its_spyc_keeps_read_only_tools() {
 fn an_agent_spyc_did_not_launch_gets_no_tools() {
     let temp = tempfile::Builder::new()
         .prefix("spyc-outside-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
     let project = temp.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let state = temp.path().join("state/spyc");
-    std::fs::create_dir_all(&state).unwrap();
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)
+        .unwrap();
     let pid = std::process::id();
     std::fs::write(
         state.join(format!("mcp-{pid}.root")),

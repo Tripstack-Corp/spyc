@@ -2,8 +2,10 @@
 //! `$XDG_STATE_HOME/spyc` is `0700` and every file `0600`, whatever the
 //! umask; a directory there must be this user's and closed to everyone else
 //! before spyc trusts what it holds ([`private_dir`], the check the jars'
-//! socket directories go through too); and no file in it is opened through
-//! a link or read when it isn't this user's own.
+//! socket directories go through too); no file in it is opened through a
+//! link or read when it isn't this user's own; and no socket in it is
+//! connected to unless it is this user's and this user's program listens
+//! there ([`connect`]).
 //!
 //! A directory of this user's found open to others is closed to `0700` and
 //! said once on stderr. One that isn't this user's stops spyc at its start
@@ -287,6 +289,43 @@ pub fn copy_in(from: &Path, to: &Path) -> io::Result<()> {
     std::io::copy(&mut std::fs::File::open(from)?, tmp.as_file_mut())?;
     tmp.persist(to).map_err(|e| e.error)?;
     Ok(())
+}
+
+/// Connect to the Unix socket `sock`, a spyc's MCP socket in the state
+/// directory: only one in a directory [`private_dir`] trusts, that is a
+/// socket of this user's and not a link, and whose listener the kernel names
+/// as this user. A refusal is `PermissionDenied` and says why; a socket
+/// that isn't there, or that no one listens at, keeps its own error.
+pub fn connect(sock: &Path) -> io::Result<std::os::unix::net::UnixStream> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let dir = sock
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    private_dir(dir).map_err(refused)?;
+    let meta = sock.symlink_metadata()?;
+    if !meta.file_type().is_socket() {
+        return Err(refused(anyhow::anyhow!(
+            "{} isn't a socket (a link?); spyc doesn't connect to it",
+            sock.display()
+        )));
+    }
+    let uid = this_uid();
+    if meta.uid() != uid {
+        return Err(refused(anyhow::anyhow!(
+            "{} belongs to {}, not this user (uid {uid}); spyc doesn't connect to it",
+            sock.display(),
+            owner_name(meta.uid())
+        )));
+    }
+    let stream = std::os::unix::net::UnixStream::connect(sock)?;
+    if !spyc_jar::jar::peer_is(&stream, uid) {
+        return Err(refused(anyhow::anyhow!(
+            "the program listening at {} isn't this user's (uid {uid}); spyc doesn't talk to it",
+            sock.display()
+        )));
+    }
+    Ok(stream)
 }
 
 /// A new directory under the system's temporary directory, named `prefix`

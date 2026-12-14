@@ -366,7 +366,7 @@ impl<'a> PaneJar<'a> {
                 Ok(owner) => {
                     self.met = None;
                     if let Some(upstream) = owner
-                        .and_then(|path| UnixStream::connect(&path).ok())
+                        .and_then(|path| super::reach(&path).ok())
                         .and_then(|stream| Upstream::new(stream, io_timeout).ok())
                         .and_then(|up| bind(up, binding, io_timeout, unasked))
                     {

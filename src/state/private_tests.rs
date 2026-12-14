@@ -365,3 +365,32 @@ fn one_check_decides_which_directories_spyc_trusts() {
         "the jars' place doesn't use the state directory's check"
     );
 }
+
+/// A socket spyc won't connect to is refused saying why: its directory open
+/// to others, or a link in its place.
+#[test]
+fn a_refused_socket_says_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let open = tmp.path().join("open");
+    std::fs::create_dir(&open).unwrap();
+    let sock = open.join("mcp-1.sock");
+    let _listening = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let e = crate::state::private::connect(&sock).expect_err("a socket in an open directory");
+    assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(e.to_string().contains("is open to others"), "{e}");
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::state::private::connect(&sock).expect("premise: this user's own socket is reached");
+    let linked = open.join("mcp-2.sock");
+    std::os::unix::fs::symlink(&sock, &linked).unwrap();
+    let e = crate::state::private::connect(&linked).expect_err("a socket through a link");
+    assert!(e.to_string().contains("isn't a socket"), "{e}");
+    let gone = open.join("mcp-3.sock");
+    assert_eq!(
+        crate::state::private::connect(&gone)
+            .expect_err("no socket")
+            .kind(),
+        std::io::ErrorKind::NotFound,
+        "a socket that isn't there keeps its own error, so discovery prunes it"
+    );
+}

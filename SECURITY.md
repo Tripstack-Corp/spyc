@@ -330,7 +330,10 @@ Whatever your umask, every directory spyc makes there is `0700` and every
 file `0600`. spyc trusts a directory there by the same check as the jars'
 socket directories: yours, not a link, and closed to group and other. It
 opens no file there through a link, and reads, restores or writes through
-none that isn't yours.
+none that isn't yours. An agent's `spyc --mcp`, its status hook and
+`spyc attach` connect to a spyc's socket there only when its directory
+passes that check, the socket is yours and not a link, and the program
+listening at it runs as you; a refusal says why on stderr.
 
 When spyc starts, it looks at the state directory and each folder in it.
 One of yours that is open to group or other is closed to `0700`, and spyc
