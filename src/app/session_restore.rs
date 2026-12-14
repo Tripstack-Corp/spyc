@@ -1077,6 +1077,58 @@ mod tests {
         }
     }
 
+    /// #1848, the refuter's third round: claude, agy and zot read a word
+    /// after the program that is neither a flag nor a flag's value as a first
+    /// prompt, which may be `/resume`, and so is anything after `--`;
+    /// `--teleport` takes up a conversation begun elsewhere; and a leading
+    /// assignment may change what runs. A copy holds back each. A fresh agent
+    /// whose flags take values still starts.
+    #[test]
+    fn a_copy_holds_back_an_agent_given_a_prompt_a_teleport_or_an_assignment() {
+        let held = [
+            "claude /resume",
+            "claude /resume 0190f000-1848-7000-8000-00000000c0de",
+            "claude -- /resume",
+            "claude -- --verbose",
+            "claude --model opus /resume",
+            "claude --verbose hello",
+            "claude --model --continue",
+            "claude -",
+            "claude --teleport",
+            "claude --teleport 0190f000-1848-7000-8000-00000000c0de",
+            "claude --teleport=0190f000-1848-7000-8000-00000000c0de",
+            "claude --tele",
+            "agy /resume",
+            "agy --mode plan /resume",
+            "zot /resume",
+            "R1848=1 claude",
+            "R1848=1 claude --model opus",
+            "R1848=1 codex",
+            "R1848=1 agy",
+            "R1848=1 zot",
+        ];
+        for command in held {
+            assert!(
+                waits_in_a_copy(&tab(command, None)),
+                "{command:?} started in a copy"
+            );
+        }
+        let fresh = [
+            "claude --model opus",
+            "claude --permission-mode plan --add-dir /tmp/a --verbose",
+            "claude --mcp-config cfg.json --strict-mcp-config",
+            "claude --model=opus -d",
+            "agy --mode plan -m x",
+            "zot --model gpt-5",
+        ];
+        for command in fresh {
+            assert!(
+                !waits_in_a_copy(&tab(command, None)),
+                "{command:?}, a fresh agent, held back"
+            );
+        }
+    }
+
     /// #1848: a copy's unstarted tab says it is a copy, where the original
     /// may still run, and that `^a R` starts it.
     #[test]
