@@ -339,6 +339,21 @@ pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {
     )
 }
 
+/// A `spyc-jar` whose process outlives the jar it runs, as a killed jar's
+/// process can outlive its connections and its lock: it runs `jar` as its
+/// child, then stays until `told` exists and two seconds more, or until
+/// `told`'s directory or the test process has gone, or its cap.
+pub fn jar_outliving_its_end(told: &Path, jar: &Path) -> String {
+    format!(
+        "#!/bin/sh\n'{jar}' \"$@\"\nn=0; while [ $n -lt {looks} ] && [ -d '{dir}' ] && kill -0 {test} 2>/dev/null && [ ! -e '{told}' ]; do n=$((n+1)); sleep 0.05; done\nn=0; while [ $n -lt 40 ] && [ -d '{dir}' ] && kill -0 {test} 2>/dev/null; do n=$((n+1)); sleep 0.05; done\n",
+        jar = jar.display(),
+        looks = looks(20),
+        dir = told.parent().expect("a directory").display(),
+        test = std::process::id(),
+        told = told.display(),
+    )
+}
+
 /// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); a
 /// start notes its pid in `waiting` and waits for `go`, giving up once
 /// `root` or the test process has gone.
@@ -495,6 +510,11 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
     all.extend([
         p("held_until", held_until(&go), Dir),
         p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
+        p(
+            "jar_outliving_its_end",
+            jar_outliving_its_end(&go, jar),
+            Dir,
+        ),
         p(
             "jar_starting_on_go",
             jar_starting_on_go(&file, &go, dir, jar),
