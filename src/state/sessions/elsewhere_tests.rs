@@ -131,6 +131,7 @@ pub fn tab(command: &str, dir: &Path, pane_id: &str, socket: &Path) -> super::Sa
         jar_process: None,
         jar_program: None,
         copy_of: None,
+        built_by_spyc: false,
     }
 }
 
@@ -139,6 +140,15 @@ pub fn plain_tab(command: &str, dir: &Path) -> super::SavedTab {
     super::SavedTab {
         jar_socket: None,
         ..tab(command, dir, "", dir)
+    }
+}
+
+/// [`plain_tab`], its command one spyc built itself (#1848), which a copy
+/// starts.
+pub fn built_tab(command: &str, dir: &Path) -> super::SavedTab {
+    super::SavedTab {
+        built_by_spyc: true,
+        ..plain_tab(command, dir)
     }
 }
 
@@ -164,6 +174,7 @@ pub fn codex_tab(command: &Path, dir: &Path, session: &str) -> super::SavedTab {
         jar_process: None,
         jar_program: None,
         copy_of: None,
+        built_by_spyc: false,
     }
 }
 

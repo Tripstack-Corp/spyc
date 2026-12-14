@@ -161,6 +161,10 @@ pub struct SavedTab {
         skip_serializing_if = "Option::is_none"
     )]
     pub copy_of: Option<String>,
+    /// spyc built the tab's command (#1848), so a copy starts it fresh.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(deserialize_with = "manifest::only_true")]
+    pub built_by_spyc: bool,
 }
 
 /// A jar as a process: its pid, and when it started, in seconds since the

@@ -206,7 +206,8 @@ fn unstarted(app: &mut App, idx: usize) -> bool {
 
 /// A copy of a session saved elsewhere holding a shell tab, a tab running
 /// a program that notes it ran in `ran`, and a codex tab, in that order,
-/// restored by its `c`.
+/// restored by its `c`. spyc built the shell's and the codex's commands
+/// (#1848), not the program's.
 fn copy_with_a_shell_a_command_and_an_agent(dir: &std::path::Path, ran: &std::path::Path) -> App {
     let codex = fake_agent(dir, "codex");
     elsewhere::save_with(
@@ -214,9 +215,12 @@ fn copy_with_a_shell_a_command_and_an_agent(dir: &std::path::Path, ran: &std::pa
         "COPY_TEST",
         crate_root(),
         vec![
-            elsewhere::plain_tab("sh", dir),
+            elsewhere::built_tab("sh", dir),
             elsewhere::plain_tab(&format!("sh -c 'touch {}; exec cat'", ran.display()), dir),
-            elsewhere::codex_tab(&codex, dir, CONVERSATION),
+            crate::state::sessions::SavedTab {
+                built_by_spyc: true,
+                ..elsewhere::codex_tab(&codex, dir, CONVERSATION)
+            },
         ],
     );
     let mut app = App::test_app(dir.to_path_buf());

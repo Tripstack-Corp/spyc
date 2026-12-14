@@ -560,6 +560,11 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
             // came after version 3 reached main, before any release read
             // version 3.
             ("copy_of", Runs),
+            // A tab whose command spyc built itself, which a copy starts
+            // fresh (#1848): a reader without it holds that tab in a copy, and
+            // its next save writes the record without it. It came after
+            // version 3 reached main, before any release read version 3.
+            ("built_by_spyc", Runs),
         ],
     ),
     (

@@ -65,6 +65,7 @@ impl App {
         let entry = &tabs.tabs()[active];
         let profile = entry.info.agent();
         let home = entry.info.codex_home.clone();
+        let built = entry.info.built_by_spyc;
         let claude = self.claude_home_lookup(entry);
         if profile.kind() == crate::state::sessions::AgentKind::Codex && home.is_none() {
             self.state
@@ -131,6 +132,7 @@ impl App {
                 .and_then(|tabs| tabs.tabs_mut().last_mut())
             {
                 fork.info.claude_home = claude.reported;
+                fork.info.built_by_spyc = built;
             }
             let forked = self
                 .runtime
