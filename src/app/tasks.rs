@@ -202,22 +202,7 @@ impl App {
     /// append handle + path, or `None` if the dir / file couldn't be created —
     /// the capture then degrades to the front-trimmed in-memory `buffer`.
     fn new_capture_spill(&mut self) -> Option<super::capture::CaptureSpill> {
-        if self.runtime.capture_spill_dir.is_none() {
-            self.runtime.capture_spill_dir = tempfile::Builder::new()
-                .prefix("spyc-capture-")
-                .tempdir()
-                .ok();
-        }
-        let dir = self.runtime.capture_spill_dir.as_ref()?;
-        let path = dir
-            .path()
-            .join(format!("{}.log", uuid::Uuid::now_v7().simple()));
-        let file = std::fs::File::create(&path).ok()?;
-        Some(super::capture::CaptureSpill {
-            file,
-            path,
-            bytes: 0,
-        })
+        capture_spill_in(&mut self.runtime.capture_spill_dir)
     }
 
     /// `^Z` from inside a streaming `!` capture pager. Move the running
@@ -810,6 +795,79 @@ impl App {
         };
         let id = self.runtime.background_tasks.tasks[next_pos].id;
         self.open_task_viewer(Some(id));
+    }
+}
+
+/// A new spill file for a `!` capture in `dir`, the session's spill
+/// directory, made first when there is none.
+fn capture_spill_in(dir: &mut Option<tempfile::TempDir>) -> Option<super::capture::CaptureSpill> {
+    if dir.is_none() {
+        *dir = tempfile::Builder::new()
+            .prefix("spyc-capture-")
+            .tempdir()
+            .ok();
+    }
+    let dir = dir.as_ref()?;
+    let path = dir
+        .path()
+        .join(format!("{}.log", uuid::Uuid::now_v7().simple()));
+    let file = std::fs::File::create(&path).ok()?;
+    Some(super::capture::CaptureSpill {
+        file,
+        path,
+        bytes: 0,
+    })
+}
+
+#[cfg(test)]
+mod spill_tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    use crate::fork_lock::Fork;
+
+    fn mode(path: &Path) -> u32 {
+        path.symlink_metadata().expect("its mode").permissions().mode() & 0o777
+    }
+
+    /// What `nobody` reads of `path`, a second user's read, through
+    /// `setpriv`: only root can act as another user.
+    fn read_as_nobody(path: &Path) -> std::process::Output {
+        std::process::Command::new("setpriv")
+            .args(["--reuid=65534", "--regid=65534", "--clear-groups", "cat"])
+            .arg(path)
+            .fork_output()
+            .expect("setpriv runs")
+    }
+
+    /// A running `!` capture's output can't be read by a second user, at
+    /// the usual umask 022 (the owner's ruling R9). Root stands in for the
+    /// user, since only root can read as another; the container's R9 run
+    /// runs it.
+    #[test]
+    #[ignore = "needs root, to read as a second user: the Linux container's R9 run"]
+    fn a_second_user_cannot_read_a_running_capture() {
+        use std::io::Write as _;
+        assert_eq!(rustix::process::getuid().as_raw(), 0, "run as root, which reads as a second user");
+        // Premise: at this umask, what is made without care a second user reads.
+        let plain = std::env::temp_dir().join(format!("spyc-plain-{}", uuid::Uuid::now_v7().simple()));
+        std::fs::create_dir(&plain).unwrap();
+        let _gone = std::mem::DropGuard::new((), |()| {
+            let _ = std::fs::remove_dir_all(&plain);
+        });
+        assert_eq!(mode(&plain), 0o755, "premise: the umask is 022");
+        let open = plain.join("open.log");
+        crate::fork_lock::write_file(&open, "open\n").unwrap();
+        assert!(read_as_nobody(&open).status.success(), "premise: a second user reads a plain file");
+        let mut dir = None;
+        let mut spill = super::capture_spill_in(&mut dir).expect("a spill file");
+        spill.file.write_all(b"the capture's output\n").unwrap();
+        let read = read_as_nobody(&spill.path);
+        assert!(
+            !read.status.success(),
+            "a second user read the capture's output: {}",
+            String::from_utf8_lossy(&read.stdout)
+        );
     }
 }
 

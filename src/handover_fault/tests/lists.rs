@@ -806,7 +806,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/tasks.rs",
-        "new_capture_spill",
+        "capture_spill_in",
         "a capture's spill file, in its own temporary directory",
     ),
     (
