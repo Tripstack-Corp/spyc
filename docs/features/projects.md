@@ -248,9 +248,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     `t` takes it over anyway. A claim made after you were asked is never
     passed: `t` asks again, naming it.
   - `c` restores a copy, when it may still run there: the other machine's
-    saved session and jar tokens stay as they were. A copy starts fresh only
-    a tab whose command spyc built itself (`F9`'s `claude --resume`), and
-    holds every other tab, whatever its command, your shell and
+    saved session and jar tokens stay as they were. A copy starts fresh a
+    tab whose command spyc built itself (`F9`'s `claude --resume`), and
+    starts your shell: a tab whose command is exactly your `$SHELL` on this
+    machine, or its bare name (`zsh`), with nothing else on the line. It
+    holds every other tab, whatever its command, `zsh -l`, another shell and
     `claude --model opus` included, since it may still run there:
     it says this is a copy and where the original may still run, and `^a R`
     starts it. `^a R` starts the saved command exactly, argument for
