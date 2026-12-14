@@ -138,7 +138,7 @@ impl App {
         // copy's record, whichever path brings it back (#1848).
         let held = tab.copy_of.as_deref();
         if let Some(host) = held.or_else(|| copy_of.filter(|_| waits_in_a_copy(tab))) {
-            return self.open_unstarted_tab(command, cwd, host);
+            return self.open_unstarted_tab(tab, cwd, host);
         }
         let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
             .then_some(tab.codex_home.as_deref())
@@ -146,15 +146,23 @@ impl App {
         self.open_restored_pane_tab(command, cwd, home, tab)
     }
 
-    /// A tab of a copy left unstarted (#1848): its stand-in says why and that
-    /// `^a R` starts it, the tab ends `[not started]`, and `command` is
-    /// what a restart starts. The tab keeps `host`, so a save records it held.
-    fn open_unstarted_tab(&mut self, command: &str, cwd: &std::path::Path, host: &str) -> bool {
+    /// A tab of a copy left unstarted (#1848): its stand-in says why and what
+    /// `^a R` does, and the tab ends `[not started]`. It keeps `tab`'s saved
+    /// command, homes and agent hint, which a restart starts as they are, and
+    /// `host`, so a save records it held.
+    fn open_unstarted_tab(
+        &mut self,
+        tab: &crate::state::sessions::SavedTab,
+        cwd: &std::path::Path,
+        host: &str,
+    ) -> bool {
         let size = Self::pane_spawn_size(
             self.effective_pane_pct(),
             self.state.active_project().config.layout.status_position,
         );
-        let why = unstarted_in_a_copy(host);
+        let agent = tab.agent_hint.is_some()
+            || tab.effective_kind() != crate::state::sessions::AgentKind::Other;
+        let why = unstarted_in_a_copy(host, agent);
         let stand_in = crate::pane::jar::ended(&why, crate::pane::jar::Lost::Unstarted, size);
         let pane = match super::Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
             Ok(pane) => pane,
@@ -163,8 +171,11 @@ impl App {
                 return false;
             }
         };
-        let mut info = super::TabInfo::new(command, cwd);
+        let mut info = super::TabInfo::new(&tab.command, cwd);
         info.copy_of = Some(host.to_owned());
+        info.agent_hint = tab.agent_hint;
+        info.codex_home.clone_from(&tab.codex_home);
+        info.claude_home.clone_from(&tab.claude_home);
         let entry = super::TabEntry::new(pane, info);
         match self.runtime.project_mut().pane_tabs.as_mut() {
             Some(tabs) => tabs.push(entry),
@@ -860,12 +871,22 @@ fn waits_in_a_copy(tab: &SavedTab) -> bool {
     !shell && !crate::agent::resume::starts_fresh_as_written(command)
 }
 
-/// What a tab [`waits_in_a_copy`] says, of a session saved on `host`.
-fn unstarted_in_a_copy(host: &str) -> String {
-    format!(
-        "spyc: this is a copy, so this tab's program wasn't started.\n\
-         The original may still run on {host}.\n\n^a R starts it.\n"
-    )
+/// What a tab [`waits_in_a_copy`] says, of a session saved on `host`. An
+/// `agent`'s says what `^a R` does: it starts the saved command as it is.
+fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
+    if agent {
+        format!(
+            "spyc: this is a copy, so this tab's agent wasn't started.\n\
+             The original may still run on {host}.\n\n\
+             ^a R starts it as saved, which continues a conversation\n\
+             the original may still be using. A fresh agent is a new tab.\n"
+        )
+    } else {
+        format!(
+            "spyc: this is a copy, so this tab's program wasn't started.\n\
+             The original may still run on {host}.\n\n^a R starts it.\n"
+        )
+    }
 }
 
 /// `project`'s tabs as the restore opens them, each by the plan its agent
@@ -1060,14 +1081,16 @@ mod tests {
     /// may still run, and that `^a R` starts it.
     #[test]
     fn a_copys_unstarted_tab_says_where_the_original_may_run_and_how_to_start_it() {
-        let said = unstarted_in_a_copy("elsewhere-1848");
-        let parts = [
-            "this is a copy",
-            "may still run on elsewhere-1848",
-            "^a R starts it",
-        ];
-        for part in parts {
-            assert!(said.contains(part), "{said:?} doesn't say {part:?}");
+        for agent in [false, true] {
+            let said = unstarted_in_a_copy("elsewhere-1848", agent);
+            let parts = [
+                "this is a copy",
+                "may still run on elsewhere-1848",
+                "^a R starts it",
+            ];
+            for part in parts {
+                assert!(said.contains(part), "{said:?} doesn't say {part:?}");
+            }
         }
     }
 

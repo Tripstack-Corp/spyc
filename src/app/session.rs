@@ -168,8 +168,9 @@ pub(super) fn saved_tab(
     // The sid lives in agent_session_id; baking
     // --resume / `resume` into `command` would survive
     // past a resolver miss and pollute the next restore.
-    // A wrapper's command is never edited (#610).
-    let saved_command = if t.info.wraps_agent() {
+    // A wrapper's command is never edited (#610), nor is a held tab's, which
+    // `^a R` starts as saved (#1848).
+    let saved_command = if t.info.wraps_agent() || t.info.copy_of.is_some() {
         t.info.command.clone()
     } else {
         profile.command_without_resume(&t.info.command)
