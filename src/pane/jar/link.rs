@@ -25,6 +25,10 @@ use super::offsets::Offsets;
 use super::place::{SocketState, state_after_end};
 use super::repaint::Repaint;
 
+mod gone;
+
+use gone::{GoneChild, GoneMaster, NoteReader};
+
 /// What every half of one jarred pane shares.
 pub(super) struct Link {
     pub out: Outbox,
@@ -62,6 +66,12 @@ pub(super) struct Link {
     /// rule closed this connection on it: the tab's fact, which keeps it from
     /// being taken back on spyc's own (SPYC-TRAP `jar-client-rule`).
     pub met: OnceLock<UnknownKind>,
+    /// The tab's restart holds this connection (`end_held::OwnLink`): the
+    /// pane signals nothing through it, and output the pane is gone for is
+    /// read and dropped, so the program's exit still comes.
+    pub handed: AtomicBool,
+    /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
+    pub answered: AtomicBool,
 }
 
 impl Link {
@@ -244,12 +254,24 @@ impl Link {
         self.exited.notify_all();
     }
 
+    /// The jar answered the restart's ping: told under the exit's lock, which
+    /// the restart waits on.
+    fn heard_answer(&self) {
+        let _exit = self.exit.lock().unwrap_or_else(PoisonError::into_inner);
+        self.answered.store(true, Ordering::Release);
+        self.exited.notify_all();
+    }
+
     pub(super) fn signal(&self, signal: JarSignal) -> io::Result<()> {
         self.out.send(&Msg::Signal {
             signal: signal as i32,
         })
     }
 }
+
+/// The ping a restart sends before its kill, which the jar answers in
+/// order: this reader's own count up from 1, so never reach it.
+pub(super) const RESTART_PING: u64 = u64::MAX;
 
 /// Cancel (`CAN`): the byte that returns a VT parser to its ground state from
 /// inside any sequence, handed to the pane before the first byte after a gap,
@@ -280,6 +302,9 @@ pub(super) fn read_frames(
     let mut heard = Instant::now();
     let mut asked: Option<Instant> = None;
     let mut pings = 0u64;
+    let pane_gone = |sent: Result<(), mpsc::SendError<Vec<u8>>>| {
+        sent.is_err() && !link.handed.load(Ordering::Acquire)
+    };
     loop {
         let now = Instant::now();
         if repaint.ran_out(now) {
@@ -316,7 +341,7 @@ pub(super) fn read_frames(
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .hand(offset, b.len() as u64);
-                if jumped && bytes.send(vec![RESYNC]).is_err() {
+                if jumped && pane_gone(bytes.send(vec![RESYNC])) {
                     break;
                 }
                 if jumped {
@@ -327,10 +352,10 @@ pub(super) fn read_frames(
                 // answers a replayed query and a live one from one chunk.
                 let cut = link.gate.cut_in(offset, end);
                 let (replayed, live) = b.split_at(cut);
-                if !replayed.is_empty() && bytes.send(replayed.to_vec()).is_err() {
+                if !replayed.is_empty() && pane_gone(bytes.send(replayed.to_vec())) {
                     break;
                 }
-                if !live.is_empty() && bytes.send(live.to_vec()).is_err() {
+                if !live.is_empty() && pane_gone(bytes.send(live.to_vec())) {
                     break;
                 }
                 let _ = link.out.send(&Msg::Ack { offset: end });
@@ -359,6 +384,7 @@ pub(super) fn read_frames(
                 link.answer_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
             Ok(Some(Msg::Refused { reason, why })) => link.heard_refusal(reason, &why),
+            Ok(Some(Msg::Pong { n: RESTART_PING })) => link.heard_answer(),
             Ok(_) => {}
             Err(e) => {
                 connection_lost(&e, link, bytes, socket);
@@ -768,7 +794,7 @@ pub(super) fn stand_in(
     (rows, cols): (u16, u16),
 ) -> (super::Jarred, Watch) {
     let (open, held) = mpsc::channel();
-    let tab = Arc::new(());
+    let tab = Arc::new(Starting::default());
     let watch = Watch {
         notes: open.clone(),
         tab: Arc::downgrade(&tab),
@@ -787,9 +813,11 @@ pub(super) fn stand_in(
                 held: ended.is_none().then_some(held),
             })),
             _open: open,
-            _tab: tab,
         }),
-        child: Box::new(GoneChild(ended)),
+        child: Box::new(GoneChild {
+            ended,
+            tab: Some(tab),
+        }),
         replies: Box::new(io::sink()),
         signals: None,
         snapshots: None,
@@ -802,12 +830,21 @@ pub(super) fn stand_in(
     (jarred, watch)
 }
 
+/// What a starting tab's stand-in and the worker starting it share.
+#[derive(Debug, Default)]
+struct Starting {
+    /// The jar whose program the restart has sent a kill.
+    told_to_end: std::sync::OnceLock<PathBuf>,
+    /// A restore's save says a kill went to the program, its end unseen.
+    told_before: std::sync::atomic::AtomicBool,
+}
+
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
 /// tab still wants what's being started, and lines to add to its screen.
 #[derive(Clone, Debug)]
 pub struct Watch {
     notes: mpsc::Sender<Vec<u8>>,
-    tab: std::sync::Weak<()>,
+    tab: std::sync::Weak<Starting>,
 }
 
 impl Watch {
@@ -817,110 +854,53 @@ impl Watch {
         self.tab.strong_count() > 0
     }
 
+    /// Whether `other` watches the same start: a stand-in's `Starting` is
+    /// its start's identity, in memory only, so a landing lands only on the
+    /// stand-in of the start that launched it (#1792).
+    pub fn same_start(&self, other: &Self) -> bool {
+        std::sync::Weak::ptr_eq(&self.tab, &other.tab)
+    }
+
+    /// The program in the jar at `socket` has been sent a kill: by this
+    /// restart, or by one before it whose end wasn't seen (#1792).
+    pub fn told_to_end(&self, socket: &std::path::Path) {
+        if let Some(tab) = self.tab.upgrade() {
+            let _ = tab.told_to_end.set(socket.to_path_buf());
+        }
+    }
+
+    /// The jar whose program the restart has sent a kill, once it has.
+    pub fn told_to_end_at(&self) -> Option<PathBuf> {
+        self.tab
+            .upgrade()
+            .and_then(|tab| tab.told_to_end.get().cloned())
+    }
+
+    /// The restored tab's save says a kill went to its program, its end
+    /// unseen (#1792).
+    pub fn told_before(&self) {
+        if let Some(tab) = self.tab.upgrade() {
+            tab.told_before
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Whether a kill went to the tab's program, its end unseen, as the
+    /// restart or the restored tab's save says: what the start says of the
+    /// program never says it still runs.
+    pub fn told(&self) -> bool {
+        self.told_to_end_at().is_some()
+            || self
+                .tab
+                .upgrade()
+                .is_some_and(|tab| tab.told_before.load(std::sync::atomic::Ordering::Acquire))
+    }
+
     /// Add `line` to the stand-in's screen.
     pub fn say(&self, line: &str) {
         let _ = self
             .notes
             .send(super::as_screen(&format!("\n{line}")).into_bytes());
-    }
-}
-
-/// A stand-in's screen: its note, then, for one that stays open, each line
-/// its [`Watch`] adds, until its master and every watch are dropped.
-struct NoteReader {
-    note: Vec<u8>,
-    pos: usize,
-    held: Option<mpsc::Receiver<Vec<u8>>>,
-}
-
-impl Read for NoteReader {
-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        while self.pos >= self.note.len() {
-            let Some(held) = &self.held else {
-                return Ok(0);
-            };
-            match held.recv() {
-                Ok(more) => {
-                    self.note = more;
-                    self.pos = 0;
-                }
-                Err(_) => return Ok(0),
-            }
-        }
-        let n = out.len().min(self.note.len() - self.pos);
-        out[..n].copy_from_slice(&self.note[self.pos..self.pos + n]);
-        self.pos += n;
-        Ok(n)
-    }
-}
-
-struct GoneMaster {
-    size: Mutex<PtySize>,
-    note: Mutex<Option<NoteReader>>,
-    /// Keeps an open stand-in's reader waiting.
-    _open: mpsc::Sender<Vec<u8>>,
-    /// What a [`Watch`] sees go when the stand-in is dropped.
-    _tab: Arc<()>,
-}
-
-impl MasterPty for GoneMaster {
-    fn resize(&self, size: PtySize) -> anyhow::Result<()> {
-        *self.size.lock().unwrap_or_else(PoisonError::into_inner) = size;
-        Ok(())
-    }
-    fn get_size(&self) -> anyhow::Result<PtySize> {
-        Ok(*self.size.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-    fn try_clone_reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
-        let note = self
-            .note
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        Ok(match note {
-            Some(note) => Box::new(note),
-            None => Box::new(io::empty()),
-        })
-    }
-    fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
-        Ok(Box::new(io::sink()))
-    }
-    fn process_group_leader(&self) -> Option<libc::pid_t> {
-        None
-    }
-    fn as_raw_fd(&self) -> Option<std::os::fd::RawFd> {
-        None
-    }
-    fn tty_name(&self) -> Option<PathBuf> {
-        None
-    }
-}
-
-/// A stand-in's program: none, ended as `.0` says, or not yet.
-#[derive(Debug)]
-struct GoneChild(Option<Lost>);
-
-impl ChildKiller for GoneChild {
-    fn kill(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-    fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
-        Box::new(Self(self.0))
-    }
-}
-
-impl Child for GoneChild {
-    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        Ok(self.0.map(|l| ExitStatus::with_signal(l.label())))
-    }
-    /// An open stand-in has nothing to wait for: it ends as never started.
-    fn wait(&mut self) -> io::Result<ExitStatus> {
-        Ok(ExitStatus::with_signal(
-            self.0.unwrap_or(Lost::Unstarted).label(),
-        ))
-    }
-    fn process_id(&self) -> Option<u32> {
-        None
     }
 }
 

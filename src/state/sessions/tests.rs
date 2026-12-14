@@ -198,6 +198,7 @@ fn effective_kind_passes_through_explicit_value() {
         live: None,
         jar_process: None,
         jar_program: None,
+        program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
     };
     assert_eq!(tab.effective_kind(), AgentKind::Codex);
     tab.agent_kind = AgentKind::Other;
@@ -530,6 +531,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                 live: None,
                 jar_process: None,
                 jar_program: None,
+                program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             }],
         );
         save_session(&session).unwrap();
@@ -570,6 +572,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     live: None,
                     jar_process: None,
                     jar_program: None,
+                    program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                 }],
             );
             save_session(&s).unwrap();
@@ -606,6 +609,7 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     live: None,
                     jar_process: None,
                     jar_program: None,
+                    program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                 }],
             );
             save_session(&s).unwrap();
@@ -761,6 +765,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     live: None,
                     jar_process: None,
                     jar_program: None,
+                    program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                 },
                 SavedTab {
                     command: "codex".into(),
@@ -780,6 +785,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     live: None,
                     jar_process: None,
                     jar_program: None,
+                    program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                 },
             ],
         );
@@ -906,6 +912,7 @@ fn tab_omits_absent_session_id_in_json() {
         live: None,
         jar_process: None,
         jar_program: None,
+        program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
     };
     let json = serde_json::to_value(&bare).unwrap();
     assert!(
@@ -1094,4 +1101,44 @@ fn a_tab_whose_paths_arent_utf8_saves_and_restores() {
     let back: SavedTab = serde_json::from_str(&saved).expect("and loads");
     assert_eq!(back.cwd, tab.cwd);
     assert_eq!(back.jar_socket, tab.jar_socket);
+}
+
+/// A tab from a file written before spyc saved what it knew of its program
+/// loads as written before (#1869), and saves without saying more; a tab
+/// saved now says it, reads back as it was, and a 3.0 spyc still reads it.
+#[test]
+fn a_tab_saved_before_its_program_state_loads_and_one_saved_now_says_it() {
+    let older: SavedTab = serde_json::from_value(serde_json::json!({
+        "command": "sh", "label": "sh", "cwd": "/tmp",
+        "jar_program": { "pid": 7, "started": 9 }
+    }))
+    .expect("an older tab loads");
+    assert_eq!(older.program_state, SavedProgramState::WrittenBefore);
+    let json = serde_json::to_value(&older).unwrap();
+    assert!(json.get("program_state").is_none(), "{json}");
+    for (state, name) in [
+        (SavedProgramState::Running, "running"),
+        (SavedProgramState::ToldToEnd, "told_to_end"),
+        (SavedProgramState::Ended, "ended"),
+        (SavedProgramState::Starting, "starting"),
+        (SavedProgramState::StartingTold, "starting_told"),
+    ] {
+        let tab = SavedTab {
+            program_state: state,
+            ..older.clone()
+        };
+        let json = serde_json::to_value(&tab).unwrap();
+        assert_eq!(json["program_state"], name, "{json}");
+        let back: SavedTab = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back.program_state, state, "{json}");
+        let v3: super::frozen_v3::SavedTab =
+            serde_json::from_value(json.clone()).expect("a 3.0 spyc reads it");
+        assert_eq!(v3.jar_program.map(|p| p.pid), Some(7), "{json}");
+    }
+    let fresh = SavedTab {
+        program_state: SavedProgramState::Fresh,
+        ..older
+    };
+    let json = serde_json::to_value(&fresh).unwrap();
+    assert!(json.get("program_state").is_none(), "{json}");
 }

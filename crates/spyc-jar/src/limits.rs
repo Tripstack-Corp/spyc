@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use crate::upgrade::{
-    BLOB_WAIT, FIRST_START, FIRST_VALIDATION, FLUSH_DEADLINE, HOLDER_ANSWER, OUTPUT_GRACE,
-    PARK_DEADLINE, PARKED_VALIDATION,
+    FIRST_START, FIRST_VALIDATION, FLUSH_DEADLINE, HOLDER_ANSWER, OUTPUT_GRACE, PARK_DEADLINE,
+    PARKED_VALIDATION,
 };
 
 /// The longest a jar reads nothing from its clients and answers none of them.
@@ -17,16 +17,15 @@ use crate::upgrade::{
 /// Parked for an upgrade: from reaching the park through the flush and the
 /// parked validation of the new binary, its output included (the sum adds
 /// `OUTPUT_GRACE` again, a margin the jar doesn't take), to the holder's
-/// answer, then the new image's wait for the blob, which ends at a silence
-/// that long. A client's frames queue
-/// meanwhile and are read after. The `exec` itself is the system's, and
-/// no clock of the jar's bounds it.
+/// answer. A client's frames queue meanwhile and are read after. The `exec`
+/// itself is the system's, and no clock of the jar's bounds it, nor the new
+/// image's read of the blob, which lasts while the holder's end of the pipe
+/// is open (#1921).
 pub const PARKED_AT_MOST: Duration = PARK_DEADLINE
     .saturating_add(FLUSH_DEADLINE)
     .saturating_add(PARKED_VALIDATION)
     .saturating_add(OUTPUT_GRACE)
-    .saturating_add(HOLDER_ANSWER)
-    .saturating_add(BLOB_WAIT);
+    .saturating_add(HOLDER_ANSWER);
 
 /// The sum of the deadlines a jar keeps before it answers an upgrade with
 /// `upgraded` or `refused`; copying the binary, the `exec` and the resume have none.

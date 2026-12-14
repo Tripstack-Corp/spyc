@@ -1,0 +1,56 @@
+//! What a tab knows of its jar as a process, and of the program the jar or
+//! a PTY of spyc's runs (#1792, the owner's option 1). The program field is
+//! private: only a welcome ([`JarFacts::welcomed`]) or a native spawn's pid
+//! ([`JarFacts::spawned`]) names one, so nothing copies another tab's, or a
+//! record's, into a tab (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
+
+use super::{JarProcess, Jarred};
+
+/// What a pane knows of its jar as a process (R4-1): which it is, and
+/// whether the tab is detached because it runs but couldn't be reached, so
+/// `^a R` takes it back once it can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JarFacts {
+    pub process: Option<JarProcess>,
+    pub unreached: bool,
+    /// The program the tab runs, as a process: what a start in its place
+    /// looks for (`crate::pane::earlier`).
+    program: Option<JarProcess>,
+    /// A restart told the program to end, and its end wasn't seen (#1792).
+    pub told_to_end: bool,
+}
+
+impl JarFacts {
+    /// Nothing known.
+    pub const NONE: Self = Self {
+        process: None,
+        unreached: false,
+        program: None,
+        told_to_end: false,
+    };
+
+    /// What `j`'s stand-ins say of its jar, with the program its welcome
+    /// named (`connect`, and a take-back carrying it), or none.
+    pub(in crate::pane) const fn welcomed(j: &Jarred) -> Self {
+        Self {
+            process: j.process,
+            unreached: j.unreached,
+            program: j.program,
+            told_to_end: false,
+        }
+    }
+
+    /// A program spyc spawned on a PTY of its own, named by the pid its
+    /// spawn returned.
+    pub(in crate::pane) fn spawned(pid: Option<u32>) -> Self {
+        Self {
+            program: pid.and_then(super::process_of),
+            ..Self::NONE
+        }
+    }
+
+    /// The program the tab runs, as its welcome or its spawn's pid named it.
+    pub const fn program(&self) -> Option<JarProcess> {
+        self.program
+    }
+}

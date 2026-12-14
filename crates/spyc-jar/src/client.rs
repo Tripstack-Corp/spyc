@@ -15,7 +15,7 @@
 
 use std::io;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -194,8 +194,12 @@ impl Client {
         let stream = loop {
             match UnixStream::connect(socket) {
                 Ok(s) => break s,
-                Err(e) if Instant::now() >= until || gone(socket, &e) => {
-                    return Err(anyhow::anyhow!("connect {}: {e}", socket.display()));
+                Err(error) if Instant::now() >= until || gone(socket, &error) => {
+                    return Err(Unreached {
+                        socket: socket.to_path_buf(),
+                        error,
+                    }
+                    .into());
                 }
                 Err(_) => std::thread::sleep(CONNECT_RETRY),
             }
@@ -629,6 +633,23 @@ pub fn answers_now(socket: &Path) -> bool {
     }
     rustix::net::connect(&sock, &addr).is_ok()
 }
+
+/// A jar [`Client::connect`] couldn't reach before its wait ran out: no
+/// connection was made, so none can be the jar's owner yet, and the caller
+/// may try again. Found through `anyhow::Error::downcast_ref`.
+#[derive(Debug)]
+pub struct Unreached {
+    socket: PathBuf,
+    error: io::Error,
+}
+
+impl std::fmt::Display for Unreached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "connect {}: {}", self.socket.display(), self.error)
+    }
+}
+
+impl std::error::Error for Unreached {}
 
 /// Whether a refused connect to `socket` means its jar has gone: nothing
 /// holds its lock, so no jar runs there, and trying again would only wait
@@ -1124,21 +1145,66 @@ mod tests {
         assert_eq!(close.join().unwrap(), Unsent::default());
     }
 
+    /// The stall a test's outbox counts once its frames are queued.
+    const STALL: Duration = Duration::from_millis(200);
+
+    /// Hold the sending thread between two sends past [`STALL`], as a
+    /// loaded machine may hold it (#1966): it sleeps for [`STALL`], then
+    /// waits until the writer has ended, or its own limit is longer than
+    /// [`STALL`], so it can't have counted one. The sends after it say what
+    /// the hold cost.
+    fn hold_past_the_stall(out: &Outbox) {
+        std::thread::sleep(STALL);
+        crate::patience::until(
+            "the writer to end, or a limit on it past the stall",
+            Duration::from_millis(10),
+            || {
+                out.writing.lock().ended
+                    || out
+                        .sock
+                        .write_timeout()
+                        .ok()
+                        .flatten()
+                        .is_some_and(|limit| limit > STALL)
+            },
+        );
+    }
+
+    /// Start the writer's stall at [`STALL`], every frame queued (#1966): the
+    /// limit is set on its socket, then the jar reads past what the socket
+    /// holds, so the writer's next wait for room is one under the new limit,
+    /// and stops reading. Its read waits no longer than the hang guard.
+    fn stall_from_now(out: &Outbox, jar: &mut UnixStream) {
+        use std::io::Read as _;
+        set_timeout(&out.sock, Timeout::Write, STALL).unwrap();
+        jar.set_read_timeout(Some(crate::patience::HANG_GUARD))
+            .unwrap();
+        let mut past_the_buffer = vec![0u8; 512 << 10];
+        jar.read_exact(&mut past_the_buffer)
+            .expect("the writer wrote past what the socket holds");
+    }
+
     /// A jar that stops reading: the wait ends with the writer, at its
-    /// stall, and names each frame the jar never read, by kind.
+    /// stall, and names each frame the jar never read, by kind. The sending
+    /// thread is held past the stall between its first two sends, and the
+    /// stall starts once every frame is queued.
     #[test]
     fn close_and_wait_names_what_a_stalled_jar_never_read() {
-        let (client, _jar) = pair();
+        let (client, mut jar) = pair();
         let (_rx, out) = client
-            .split_queued(Duration::from_secs(60), Duration::from_millis(200))
+            .split_queued(Duration::from_secs(60), Duration::from_secs(3600))
             .unwrap();
-        for _ in 0..16 {
+        for i in 0..16 {
+            if i == 1 {
+                hold_past_the_stall(&out);
+            }
             out.send(&Msg::Input {
                 bytes: vec![b'x'; 1 << 20],
             })
             .unwrap();
         }
         out.send(&Msg::Ack { offset: 1 }).unwrap();
+        stall_from_now(&out, &mut jar);
         let unsent = out.close_and_wait(Duration::from_secs(60));
         assert!(unsent.0.len() >= 2, "{unsent}");
         assert!(

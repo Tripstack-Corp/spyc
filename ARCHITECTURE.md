@@ -922,9 +922,11 @@ every tab in a jar), so `spyc attach` says a refusal and attaches at once
 ## spyc outwaits a busy jar
 
 <!-- SPYC-TRAP: jar-outwait -->
-A jar parked for an upgrade reads and answers nothing for up to 17 s
+A jar parked for an upgrade reads and answers nothing for up to 15 s
 (`spyc_jar::limits::PARKED_AT_MOST`, the sum of the upgrade's own step
-deadlines, the new image's wait for the blob among them). spyc's owner connection gave up on a socket that took no bytes
+deadlines). The new image's read of the blob, after the `exec`, has no
+deadline: it lasts while the holder's end of the pipe is open (#1921), so a
+holder that stays alive and sends nothing parks the jar as long. spyc's owner connection gave up on a socket that took no bytes
 for 10 s, so typing into a tab while its jar upgraded cut the connection and
 lost the lease, though the jar was only busy. A number raised past 15 s would
 go stale the first time an upgrade step grew, so the rule is checked instead.
@@ -1384,6 +1386,38 @@ setting alike: nothing decides what a build does by its version
   spycs share: another user's process (`kill(pid, 0)` answers `EPERM`) or
   one whose start this user can't read is no jar of theirs. Such a tab is left `[detached]`, and `^a R` on it tries the
   take-back again once the jar answers.
+  What a start read of the jar before decides nothing at the spawn itself
+  (#1792, refuter round 4): a jar can go between a restart's read and its
+  start, leaving a program that ignored the hangup running. So one function,
+  `pane::earlier::start_program`, starts every tab's program, on a PTY of
+  spyc's or in a jar, and its first statement asks whether the program the
+  tab had before (`Earlier`) has ended as it is at that moment: its exit seen,
+  or its process, by pid and start time, and its group gone. A program spyc
+  can't name, its end unseen, starts nothing. Guarded by
+  `one_function_starts_a_tabs_program_and_checks_first`, which lists the
+  other primitives that start a program (the session's own jar, `exec`) and
+  why each starts no tab's.
+  A tab's saved jar and program change in one step (#1869): each saved tab
+  says what its save knew of its program (`SavedTab::program_state`): it
+  runs, was told to end, ended, or a start in its place was in flight, the jar
+  fields then naming what that start replaced. A restore of a save taken
+  mid-start takes the start's own jar back first, and nothing else names what
+  it may have started, so it starts nothing (`Earlier::of_saved`). Only a
+  file written before the field, which leaves it out, restores a tab naming
+  nothing as one that had no program.
+  A start names only what it starts (#1792, the owner's option 1, after
+  refuter round 4b's second round found a failed or detached start naming
+  the program it replaced): `start_program` makes the tab forget its program
+  before it checks and spawns (`earlier::Forget`, which the tab's stand-in
+  and a save read), and only the start's welcome (`jar::connect`) or its
+  spawn's pid names one, guarded by
+  `only_a_welcome_or_a_spawns_pid_names_a_tabs_program`. A failed start, a
+  start left `[detached]` and a crash mid-start each leave the tab
+  `Unknown`, keeping the jar the start asked for, and a restart of it
+  refuses, naming that jar and `^a x`. Only the spawn's own error, the OS
+  having made no process (a failed spawn reaps the child it forked), says
+  nothing ran, and that tab reads `None` (the owner's (B)):
+  `Forget::nothing_ran`, written once, at that error.
 <!-- SPYC-TRAP: jar-client-rule -->
 - **A client that meets a critical kind it doesn't know closes its connection,
   and connects again only when asked** (#1790, #1796, #1797, #1801). A version-1
@@ -1416,6 +1450,76 @@ setting alike: nothing decides what a build does by its version
   its connection ended takes one for the answer of a jar that runs
   (`state_after_end`). A retry before any welcome isn't covered. Guarded by
   `every_client_meets_an_unknown_critical_kind_through_the_one_rule`.
+<!-- SPYC-TRAP: restart-refuses-before-kill -->
+- **A restart that refuses sends the program nothing** (#1792). `^a R` on a
+  live jarred tab once killed the program over the tab's own connection
+  before `jar::end_held` decided whether to go ahead. A jar that was stopped
+  (its socket and lock file gone, as a logout leaves them) got the kill
+  queued, the restart refused, saying nothing was started, and the jar
+  carried the kill out once it ran again. Now the restart sends no signal of
+  its own: the tab's connection is handed to the start (`jar::OwnLink`), the
+  replaced pane signals nothing through it, and `end_held` kills over it
+  only past every check that can refuse, then sees the exit and the jar go
+  before anything starts. A restart that refuses drops the connection as a
+  crash would, and the jar holds the program. Guarded by
+  `a_restart_that_refuses_sends_its_program_nothing`.
+  A jar stopped with its socket in place passed every check, took the kill
+  queued, and was refused on a timer. So the jar must first answer a ping
+  over that connection (`link::RESTART_PING`); one that doesn't is refused
+  with nothing sent. Once the kill has gone, no timer refuses: the restart
+  waits for the exit and for the jar to go, saying so, and ends only when
+  the tab closes (its close says the kill was sent and the end wasn't seen,
+  naming the jar) or the connection is lost first (`jar::ToldToEnd`, nothing
+  started). That holds on the token path too: the restart pings while it
+  waits, so the jar keeps its connection past the jar's deadline, and a
+  connection that closes is looked at again only once the jar has taken
+  its socket away, as one ending does (#1695); a jar killed leaves its
+  socket. Guarded by `a_restart_whose_jar_doesnt_answer_sends_its_program_nothing`,
+  `a_restart_whose_jar_doesnt_answer_its_own_connection_sends_nothing`,
+  `a_restart_that_has_sent_its_kill_waits_for_its_program_to_end`,
+  `a_restart_closed_once_its_kill_is_sent_says_so_and_names_its_jar`,
+  `a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing` and
+  `a_restart_waiting_on_its_programs_end_keeps_its_connection`.
+  A tab left so keeps what it knew of its program through the restart's
+  stand-in (`PaneTabs::replace_at`), so once its jar has gone it reads
+  `[jar lost]`, and a second restart refuses while what the program left
+  outlives the jar, as any lost jar's does (#1582), or, knowing no program,
+  refuses outright. Guarded by
+  `a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy`.
+  It also keeps that the kill went (`JarFacts::told_to_end`), so what `^a R`
+  asks and `:hooks on!` says of it while its jar may still be there names
+  the kill and the unseen end, never that the program runs. Guarded by
+  `once_its_kill_went_neither_r_nor_hooks_says_its_program_still_runs`.
+  A second restart of such a tab carries the kill into its stand-in's
+  `Watch` (`Watch::told_to_end`), so whatever refuses it, `end_held` says
+  the kill went and the end wasn't seen (D6). Guarded by
+  `a_second_restart_once_a_kill_went_never_says_its_program_still_runs`.
+  A jar gone once the kill has gone, the exit unseen, is `jar::GoneUnseen`,
+  never the way clear: a jar that panics takes its socket and lock file
+  with it, and the program may outlive it. The start looks for what the
+  program left (#1582) and refuses while anything runs, or, knowing no
+  program, refuses outright; a restored tab's stand-in carries its saved
+  program for this. Guarded by
+  `a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second_copy`.
+  A restored tab left `[detached]` keeps that program as it lands, so once
+  its jar dies, `^a R` and `:hooks on!` look at the jar as it is, not at
+  the label, and refuse while what the program left outlives it (D8).
+  Guarded by `r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label`.
+  Every start in the place of a program whose end wasn't seen looks for
+  what it left as it starts, on the start's worker, whatever reached it
+  (`^a R`'s `y`, `:hooks on!`, the token path or the tab's own
+  connection); a question asked before decides nothing. `end_held` says a
+  jar gone before any kill went, with no exit seen over the tab's
+  connection, is `jar::GoneFirst`, and a restart of a tab whose jar has
+  already gone carries what the tab knew of its program
+  (`App::lost_jar_of`, `Record::Lost`). Either way the start refuses while
+  anything the program left runs (#1582), or, knowing no program, refuses
+  outright. Guarded by
+  `a_restart_confirmed_once_its_jar_died_starts_no_second_copy`,
+  `a_told_tabs_restart_confirmed_once_its_jar_is_seen_gone_starts_no_second_copy`,
+  `a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`,
+  `a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy` and
+  `a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).
@@ -1502,9 +1606,11 @@ setting alike: nothing decides what a build does by its version
   that ignored the signal held it for the holder's 600 s backstop, and a
   stopped one for good, the program's PTY undrained throughout. The holder
   holds nothing the new image needs once it has its descriptors, so
-  `resume::end_holder` sends `SIGKILL`, which ends a stopped process too;
-  and the blob's read gives up after 2 s without a byte (`BLOB_WAIT`, part
-  of `PARKED_AT_MOST`), after which the new image holds the program. A debug build's
+  `resume::end_holder` sends `SIGKILL`, which ends a stopped process too.
+  The blob is read for as long as the holder's end of the pipe is open
+  (#1921): a holder silent for `BLOB_NUDGE` (1 s) is sent `SIGCONT`, so a
+  stopped one goes on, and one that dies closes its end, after which the new
+  image holds the program. A debug build's
   `SPYC_JAR_HOLDER_FAULT=stop` stops a holder for
   `a_new_image_resumes_past_a_stopped_holder`.
 <!-- SPYC-TRAP: jar-upgrade-claim-released -->
@@ -1736,7 +1842,7 @@ setting alike: nothing decides what a build does by its version
 Starting a tab's jar, or taking a restored tab's back, waits on the jar: the
 store's check of this session's first jar (up to 60 s a `build-info` run, and
 it may run two), a new binary's first run, the 30 s a jar holds its program,
-an upgrade it's parked in (up to 17 s).
+an upgrade it's parked in (up to 15 s).
 None of that may freeze the loop (finding 5), so `app::pane_starts` opens the
 tab at once on a stand-in pane that says it's starting, launches the real pane
 on a worker, and puts it in the stand-in's place when it lands. Only that

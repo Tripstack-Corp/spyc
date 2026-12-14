@@ -64,6 +64,8 @@ pub fn hold_stdin() -> anyhow::Result<()> {
     let started = crate::threads::start("jar-blob-out", move || {
         let mut pipe = pipe;
         let _ = pipe.write_all(&(blob.len() as u64).to_be_bytes());
+        // A debug build may be held here, mid-blob, as a stopped holder is.
+        crate::pause::at("holder-blob");
         let _ = pipe.write_all(&blob);
     });
     let Ok(writer) = started else {

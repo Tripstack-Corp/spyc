@@ -82,7 +82,7 @@ const fn winsize(size: PtySize) -> Winsize {
 
 /// Start `argv` on the PTY whose slave is `slave`, in `cwd` (home when it
 /// isn't a directory), with spyc's environment and `env` over it.
-pub(super) fn spawn(
+pub(in crate::pane) fn spawn(
     slave: &OwnedFd,
     argv: &[String],
     cwd: &Path,

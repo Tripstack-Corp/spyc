@@ -88,6 +88,30 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
     ),
     (
+        "src/pane/jar/link.rs",
+        "told",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/link.rs",
+        "told_before",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/link.rs",
+        "told_to_end",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/link.rs",
+        "told_to_end_at",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/jar/store.rs",
         "copy_hashing",
         "update",
@@ -401,6 +425,18 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "watch",
         false,
         "watches spyc's own jar for a terminal: it reads, and writes nothing",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "wait_for_link",
+        false,
+        "links to spyc's own jar while spyc waits for it at its start: it connects and reads, and writes nothing",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "hear",
+        false,
+        "hears ^C and a terminate signal while spyc waits for its own jar at its start: it writes nothing",
     ),
     (
         "src/pane/jar/store.rs",
@@ -1017,7 +1053,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the store of spyc-jar binaries",
     ),
     (
-        "src/pane/mod.rs",
+        "src/pane/scroll.rs",
         "save_to_file",
         "a scratch or chosen file for viewing or saving what is shown",
     ),
@@ -1199,9 +1235,9 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an agent's own configuration (its MCP entry and hooks)",
     ),
     (
-        "src/pane/jar/mod.rs",
-        "spawn",
-        "starts a tab's jar, which no handover does: it starts only the session's own (session::start_in, which tells)",
+        "src/pane/earlier.rs",
+        "start_program",
+        "starts a tab's program or its jar, which no handover does: it starts only the session's own jar (session::start_in, which tells)",
     ),
     (
         "src/pane/jar/ending.rs",
