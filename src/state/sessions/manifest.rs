@@ -1034,6 +1034,7 @@ mod tests {
         };
         let host = PtyHost::spawn(PtySpec {
             project_env: &[],
+            shell: None,
             command: "exec cat",
             rows: 24,
             cols: 80,

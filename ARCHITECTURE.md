@@ -894,8 +894,11 @@ copy starts by itself runs from this machine's environment, never from the
 (`session_restore::shell_tab::started_here`): the shell starts as the
 `$SHELL` path, a built tab's program word is looked up on spyc's own `PATH`
 and the tab is held when it isn't there, and the tab records what it started,
-so a save and `^a R` run the same. `^a R` starts the rest as saved, in the
-project's saved environment. Each tab it
+so a save and `^a R` run the same. Either runs through this machine's `$SHELL`
+(`shell_tab::wrapper`), never through one the project saved: the shell that
+wraps a tab's command (`shell::pane_invocation`) is otherwise the starting
+project's own, read from the variables its start is given. `^a R` starts the
+rest as saved, in the project's saved environment, its `$SHELL` included. Each tab it
 leaves unstarted is saved with the host (`SavedTab::copy_of`), and every later
 restore of that record, by any path, leaves it unstarted too: the copy's own
 record is this table's, so nothing else would hold it. Taking it over, on the person's word

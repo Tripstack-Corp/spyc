@@ -255,13 +255,14 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     a copy starts by itself runs from this machine's environment: your shell
     starts as your `$SHELL` path, which the tab then keeps as its command,
     and a tab spyc built finds its program on spyc's own `PATH`, never on
-    one the project saved with `:setenv -p` there. A program spyc can't
+    one the project saved with `:setenv -p` there. Either runs through your
+    `$SHELL` here, never one the project saved. A program spyc can't
     find here isn't started. It
     holds every other tab, whatever its command, `zsh -l`, another shell and
     `claude --model opus` included, since it may still run there:
     it says this is a copy and where the original may still run, and `^a R`
     starts it. `^a R` starts the saved command exactly, argument for
-    argument, in the project's saved environment: for an agent that continues its conversation, which the
+    argument, in the project's saved environment, its `$SHELL` included: for an agent that continues its conversation, which the
     original may still be using, as its tab says. A fresh agent is a new tab. The copy saves that tab as not started, so it
     stays so, saying the same, wherever the copy comes back: `-r` after
     it quit or crashed, its own session jar, `Space j` or `:attach`.

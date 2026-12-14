@@ -238,7 +238,7 @@ impl App {
                     )
                 }),
         };
-        let spawned = self.spawn_tab_for(cmd, cwd, slot, home.as_deref(), record, hint);
+        let spawned = self.spawn_tab_for(cmd, cwd, slot, home.as_deref(), record, hint, None);
         // The same command again, so the same Claude home until it reports,
         // and built by whoever built it before (#1848).
         if spawned
@@ -277,7 +277,10 @@ impl App {
         self.spawn_pane_tab(cmd, cwd, TabSlot::Append, home, None, None)
     }
 
-    /// [`Self::spawn_pane_tab`], asking first the jar `record` names.
+    /// [`Self::spawn_pane_tab`], asking first the jar `record` names, its
+    /// command run by `wrapper` in place of the project's `$SHELL` when given
+    /// (`crate::pane::Launch::shell`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_tab_for(
         &mut self,
         cmd: &str,
@@ -286,6 +289,7 @@ impl App {
         home: Option<&std::path::Path>,
         record: Record,
         hint: Option<crate::state::sessions::AgentKind>,
+        wrapper: Option<&str>,
     ) -> bool {
         // A new pane is meant to be used — if the file list is zoomed (the
         // pane is collapsed to its tab bar), reveal the split so the pane
@@ -362,6 +366,7 @@ impl App {
             context_path: &context_path,
             extra_env: &extra_env,
             project_env: &self.state.active_project().env.pairs(),
+            shell: wrapper,
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
             record: None,
@@ -496,6 +501,7 @@ impl App {
             context_path: &context_path,
             extra_env: &extra_env,
             project_env: &self.state.active_project().env.pairs(),
+            shell: None,
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
             record: None,

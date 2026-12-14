@@ -34,6 +34,7 @@ pub(super) fn spec() -> PtySpec<'static> {
         cwd: std::path::Path::new("/tmp"),
         env: &[],
         project_env: &[],
+        shell: None,
         term: "dumb",
         nudge_winch: false,
         debug_dump: false,

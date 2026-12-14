@@ -8,7 +8,8 @@
 //! spyc's own environment: the shell is this machine's `$SHELL` path, and a
 //! built tab's program is looked up on spyc's own `PATH`, never on the one
 //! the copy's project saved with `:setenv -p` where it ran. The tab records
-//! what it started, so `^a R` and a save run the same.
+//! what it started, so `^a R` and a save run the same. Either runs through
+//! this machine's `$SHELL` ([`wrapper`]), never the one the project saved.
 
 /// `$SHELL` as spyc's own environment has it on the machine the copy opens
 /// on. Never a project's `:setenv` (`crate::envset::var`): a restored
@@ -63,6 +64,16 @@ pub(super) fn started_here(
     } else {
         format!("{assignments} {program}{rest}")
     })
+}
+
+/// The shell that runs what a copy starts by itself
+/// (`crate::shell::pane_invocation`): `shell`, this machine's `$SHELL`, as
+/// [`found_here`] finds it, else `/bin/sh`, as when no `$SHELL` is set.
+pub(super) fn wrapper(shell: Option<&str>) -> String {
+    shell
+        .filter(|shell| !shell.is_empty())
+        .and_then(found_here)
+        .unwrap_or_else(|| "/bin/sh".to_owned())
 }
 
 /// `program` as spyc's own environment finds it: a path with a `/` as it

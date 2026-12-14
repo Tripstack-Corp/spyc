@@ -17,13 +17,15 @@ mod take;
 impl App {
     /// Restore's spawn: [`Self::open_pane_tab_in_home`], as the saved tab's
     /// agent hint, taking back its saved `pane_id` (see `TabInfo::id`) unless
-    /// it is empty or a live tab in any project already holds it.
+    /// it is empty or a live tab in any project already holds it. `shell`,
+    /// when given, runs `cmd` in place of the project's `$SHELL`.
     pub(super) fn open_restored_pane_tab(
         &mut self,
         cmd: &str,
         cwd: &std::path::Path,
         home: Option<&std::path::Path>,
         tab: &crate::state::sessions::SavedTab,
+        shell: Option<&str>,
     ) -> bool {
         let pane_id = tab.pane_id.as_str();
         // Any project's: an MCP call finds its tab by id across them all.
@@ -40,13 +42,14 @@ impl App {
         } else {
             tab
         };
-        self.spawn_pane_tab(
+        self.spawn_tab_for(
             cmd,
             cwd,
             TabSlot::Append,
             home,
-            Some(restoring),
+            super::pane_starts::Record::Restoring(restoring),
             tab.agent_hint,
+            shell,
         )
     }
 
@@ -138,24 +141,26 @@ impl App {
         // A tab a copy left unstarted stays so at every later restore of the
         // copy's record, whichever path brings it back (#1848).
         let shell = shell_tab::login_shell();
+        let here = shell_tab::wrapper(shell.as_deref());
         let start = match (tab.copy_of.as_deref(), copy_of) {
             (Some(host), _) => Err(host),
             (None, Some(host)) if waits_in_a_copy(tab, shell.as_deref()) => Err(host),
             // What a copy starts by itself is found here, never on the PATH
-            // its project saved (#1848).
-            (None, Some(host)) => {
-                shell_tab::started_here(command, tab, shell.as_deref()).ok_or(host)
-            }
-            (None, None) => Ok(command.to_owned()),
+            // its project saved, and runs through this machine's `$SHELL`,
+            // never the one its project saved (#1848).
+            (None, Some(host)) => shell_tab::started_here(command, tab, shell.as_deref())
+                .map(|command| (command, Some(here.as_str())))
+                .ok_or(host),
+            (None, None) => Ok((command.to_owned(), None)),
         };
-        let command = match start {
-            Ok(command) => command,
+        let (command, wrapper) = match start {
+            Ok(start) => start,
             Err(host) => return self.open_unstarted_tab(tab, cwd, host),
         };
         let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
             .then_some(tab.codex_home.as_deref())
             .flatten();
-        self.open_restored_pane_tab(&command, cwd, home, tab)
+        self.open_restored_pane_tab(&command, cwd, home, tab, wrapper)
     }
 
     /// A tab of a copy left unstarted (#1848): its stand-in says why and what

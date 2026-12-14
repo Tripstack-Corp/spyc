@@ -45,6 +45,7 @@ mod checks {
         let env = [("SPYC_JAR_PANIC".to_string(), "jar-input".to_string())];
         let mut host = PtyHost::spawn(PtySpec {
             project_env: &env,
+            shell: None,
             command: "printf ready; exec cat",
             rows: 24,
             cols: 80,
@@ -112,6 +113,7 @@ mod checks {
         let spec = super::super::spec_for(Some(place), "0123456789abcdef", None).unwrap();
         let mut host = PtyHost::spawn(PtySpec {
             project_env: &[],
+            shell: None,
             command: "printf ready; exit 0",
             rows: 24,
             cols: 80,

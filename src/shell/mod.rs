@@ -94,13 +94,17 @@ fn split_command(raw: &str) -> Vec<String> {
 /// command is itself an rc-sourcing shell must NOT get the wrapper's `-i`.
 ///
 /// `project_env` is the `:setenv` variables of the project that starts the
-/// command, whose `$SHELL` runs it ([`pane_shell`]).
+/// command, whose `$SHELL` runs it ([`pane_shell`]), unless `shell` is given:
+/// what a copy of a session saved elsewhere starts by itself runs through this
+/// machine's own (#1848).
 pub fn pane_invocation(
     command: &str,
     exec_replace: bool,
     project_env: &[(String, String)],
+    shell: Option<&str>,
 ) -> (String, Vec<String>) {
-    pane_invocation_for(pane_shell(project_env).as_deref(), command, exec_replace)
+    let shell = shell.map(str::to_owned).or_else(|| pane_shell(project_env));
+    pane_invocation_for(shell.as_deref(), command, exec_replace)
 }
 
 /// The `$SHELL` that runs a pane's command: the one `project_env`, the
@@ -244,7 +248,7 @@ mod tests {
     /// gitstatus left an orphaned helper behind for many of the spawns.
     #[test]
     fn a_test_pane_runs_sh_without_an_rc() {
-        let (sh, args) = pane_invocation("cat", true, &[]);
+        let (sh, args) = pane_invocation("cat", true, &[], None);
         assert_eq!(sh, "/bin/sh");
         assert_eq!(args, vec!["-c", "exec cat"]);
     }
