@@ -1750,6 +1750,42 @@ fn a_store_copy_that_cant_be_used_falls_back_to_the_binary_beside_spyc() {
     assert!(matches!(got, store::Binary::Beside(..)), "{got:?}");
 }
 
+/// An entry that is a link, or one other users can write, is never run,
+/// even when what it holds hashes to its name: jars start from the
+/// `spyc-jar` beside spyc instead.
+#[test]
+fn an_entry_that_is_a_link_or_open_to_others_is_never_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = short_dir();
+    let root = dir.path().join("jar-bin");
+    let source = built_jar();
+    let store::Binary::Entry(entry) = store::install(&root, &source, built_jars_build()) else {
+        panic!("premise: the entry is made");
+    };
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::rename(&entry, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &entry).unwrap();
+    let got = store::install(&root, &source, built_jars_build());
+    assert!(
+        matches!(got, store::Binary::Beside(..)),
+        "an entry that is a link was run: {got:?}"
+    );
+    std::fs::remove_file(&entry).unwrap();
+    std::fs::rename(&elsewhere, &entry).unwrap();
+    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o770)).unwrap();
+    let got = store::install(&root, &source, built_jars_build());
+    assert!(
+        matches!(got, store::Binary::Beside(..)),
+        "an entry other users can write was run: {got:?}"
+    );
+    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        store::install(&root, &source, built_jars_build()),
+        store::Binary::Entry(entry),
+        "premise: the entry is used once it is this user's alone again"
+    );
+}
+
 /// macOS scans a new executable before its first run and scans one at a
 /// time, so a fresh store entry's first `build-info` waits behind every new
 /// executable started meanwhile: 72 copies of `spyc-jar` run together took up

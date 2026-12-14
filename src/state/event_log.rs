@@ -636,4 +636,56 @@ mod tests {
         assert_eq!(kept.last(), lines.last(), "the newest stay");
         assert!(kept.iter().all(|l| l.len() == 108), "every line whole");
     }
+
+    /// `path` holding `text`, `0600`: a file of this user's that only they
+    /// can write.
+    fn plant(path: &Path, text: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// A session's log is read only when it is this user's own file: one that
+    /// is a link, or another user's, gives the Model and `spyc events` no
+    /// line.
+    #[test]
+    fn a_log_that_is_a_link_or_another_users_is_never_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tmp.path().join("elsewhere.log");
+        plant(&elsewhere, "planted\n");
+        let linked = tmp.path().join("S.log");
+        std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
+        assert_eq!(
+            read_lines(&linked),
+            [] as [String; 0],
+            "a log was read through a link"
+        );
+        let mut offset = 0;
+        assert_eq!(
+            appended(&linked, &mut offset),
+            [] as [String; 0],
+            "`spyc events` read a log through a link"
+        );
+        let theirs = tmp.path().join("T.log");
+        plant(&theirs, "theirs\n");
+        assert_eq!(
+            read_lines(&theirs),
+            ["theirs"],
+            "premise: this user's log is read"
+        );
+        let other = rustix::process::getuid().as_raw() + 1;
+        crate::state::private::as_uid(other, || {
+            assert_eq!(
+                read_lines(&theirs),
+                [] as [String; 0],
+                "another user's log was read"
+            );
+            let mut offset = 0;
+            assert_eq!(
+                appended(&theirs, &mut offset),
+                [] as [String; 0],
+                "`spyc events` read another user's log"
+            );
+        });
+    }
 }

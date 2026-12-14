@@ -189,6 +189,39 @@ mod tests {
         });
     }
 
+    /// With no state directory, `SPYC_CONTEXT`'s direct mode, the context
+    /// file beside the launch directory's files is `0600` too, whatever the
+    /// umask (`state::private_tests` runs it at each): an agent's tools read
+    /// only a context no one else can write.
+    #[test]
+    fn a_context_file_beside_the_launch_directory_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let launch = tempfile::tempdir().unwrap();
+        let path = context_path(launch.path());
+        let ctx = SpycContext {
+            root: launch.path().to_path_buf(),
+            cwd: launch.path().to_path_buf(),
+            cursor_file: None,
+            picks: Vec::new(),
+            inventory: Vec::new(),
+            filter: None,
+            git_branch: None,
+            project_home: None,
+            search_root: None,
+            session_name: "S".into(),
+            pid: std::process::id(),
+            version: String::new(),
+            archive_mounts: Vec::new(),
+        };
+        write_context_file(&path, &ctx).unwrap();
+        let mode = std::fs::symlink_metadata(&path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "the context file is open to other users");
+    }
+
     #[test]
     fn round_trip_context() {
         let tmp = tempfile::tempdir().unwrap();

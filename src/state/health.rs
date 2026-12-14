@@ -523,4 +523,66 @@ mod tests {
         let report = check(tmp.path());
         assert!(!report.warnings.iter().any(|w| w.contains("frecency")));
     }
+
+    /// `path` holding `text`, `0600`: a file of this user's that only they
+    /// can write.
+    fn plant(path: &Path, text: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// The check at start reads a state file only when it is this user's own:
+    /// one that is a link, or another user's, is neither read, warned about as
+    /// corrupt, nor removed.
+    #[test]
+    fn a_state_file_that_is_a_link_or_another_users_is_never_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("spyc");
+        let sessions = state.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let corrupt = tmp.path().join("corrupt");
+        plant(&corrupt, "{{{ none of toml or json");
+        let files = [
+            state.join("marks.toml"),
+            state.join("frecency.json"),
+            state.join("learned.json"),
+            sessions.join("1.json"),
+        ];
+        for file in &files {
+            std::os::unix::fs::symlink(&corrupt, file).unwrap();
+        }
+        let report = check(&state);
+        assert_eq!(
+            report.warnings,
+            [] as [String; 0],
+            "a state file was read through a link"
+        );
+        assert!(
+            sessions.join("1.json").symlink_metadata().is_ok(),
+            "a session file was judged through a link and removed"
+        );
+        for file in &files {
+            std::fs::remove_file(file).unwrap();
+            plant(file, "{{{ none of toml or json");
+        }
+        let other = rustix::process::getuid().as_raw() + 1;
+        let report = crate::state::private::as_uid(other, || check(&state));
+        assert_eq!(
+            report.warnings,
+            [] as [String; 0],
+            "another user's state file was read"
+        );
+        assert!(
+            sessions.join("1.json").exists(),
+            "another user's session file was read and removed"
+        );
+        let report = check(&state);
+        assert_eq!(
+            report.warnings.len(),
+            4,
+            "premise: this user's corrupt files are each found: {:?}",
+            report.warnings
+        );
+    }
 }
