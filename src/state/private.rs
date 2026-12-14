@@ -618,9 +618,25 @@ pub fn settle_root_in(root: &Path, home: Option<&Path>) -> anyhow::Result<()> {
     hold(root, fd);
     for entry in std::fs::read_dir(root).with_context(|| format!("read {}", root.display()))? {
         let entry = entry.with_context(|| format!("read {}", root.display()))?;
-        // A link is no folder here: spyc refuses one where it uses it.
-        if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            settle_dir(&entry.path())?;
+        let path = entry.path();
+        let kind = entry
+            .file_type()
+            .with_context(|| format!("look at {}", path.display()))?;
+        if kind.is_symlink() {
+            use std::os::unix::fs::MetadataExt;
+            let owner = path
+                .symlink_metadata()
+                .with_context(|| format!("look at {}", path.display()))?
+                .uid();
+            anyhow::bail!(
+                "spyc's state directory holds a link: {}, made by {}. spyc stops here and runs \
+                 nothing without its state; check who made it",
+                path.display(),
+                owner_name(owner)
+            );
+        }
+        if kind.is_dir() {
+            settle_dir(&path)?;
         }
     }
     Ok(())

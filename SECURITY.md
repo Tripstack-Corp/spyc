@@ -338,9 +338,9 @@ listening at it runs as you; a refusal says why on stderr.
 
 When spyc starts, it looks at the state directory and each folder in it.
 One of yours that is open to group or other is closed to `0700`, and spyc
-says so once on stderr. One that belongs to another user, or is a link,
-stops spyc before it does anything else: it prints the path and its owner
-and exits, since it runs nothing without its state. Check who made that
+says so once on stderr. One that belongs to another user, or a link anywhere in
+the state directory, stops spyc before it does anything else: it prints the
+path and its owner (for a link, who made it) and exits, since it runs nothing without its state. Check who made that
 directory before you move it aside.
 
 spyc looks at the folders above the state directory too, up to your home.
