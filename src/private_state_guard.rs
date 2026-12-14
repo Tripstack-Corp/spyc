@@ -129,8 +129,13 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/tasks.rs",
-        "",
-        "a capture's spill file, in a 0700 directory tempfile makes under the temporary directory",
+        "std::fs::create_dir(&dir).unwrap()",
+        "a test module's directory: menu_action_tests is cfg(test) and pub(super), which production_half keeps",
+    ),
+    (
+        "src/app/tasks.rs",
+        "tempfile::tempdir().unwrap()",
+        "a test module's directory: menu_action_tests is cfg(test) and pub(super), which production_half keeps",
     ),
     (
         "src/app/cwd_file.rs",

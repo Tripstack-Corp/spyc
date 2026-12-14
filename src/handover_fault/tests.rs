@@ -1750,6 +1750,7 @@ const CHANGES: &[&str] = &[
     "private::make_dir(",
     "private::open_file(",
     "private::copy_in(",
+    "private::temp_dir(",
 ];
 
 /// Whether line `i` of `func` changes a file: a call of [`CHANGES`], an

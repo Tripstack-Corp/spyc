@@ -269,6 +269,21 @@ pub fn copy_in(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A new directory under the system's temporary directory, named `prefix`
+/// and a random tail, `0700` whatever the umask and checked by
+/// [`private_dir`]; removed when the handle drops. A file spyc writes in it
+/// goes through [`open_file`] or [`write`], `0600`.
+pub fn temp_dir(prefix: &str) -> io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::Builder::new()
+        .prefix(prefix)
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
+    private_dir(dir.path()).map_err(refused)?;
+    Ok(dir)
+}
+
 /// At spyc's start, before anything else: the state root and each directory
 /// in it must be this user's. One of this user's open to others is closed
 /// ([`close`]); one that is another's, or a link, is an error naming it and

@@ -197,8 +197,8 @@ impl App {
     }
 
     /// Create a fresh on-disk spill file for a new `!` capture inside the
-    /// session-scoped spill dir (lazily creating the dir via `tempfile`, which
-    /// makes a private `0700` dir with a randomized name). Returns the open
+    /// session-scoped spill dir (lazily creating the dir, `0700` with a random
+    /// name, through `state::private::temp_dir`). Returns the open
     /// append handle + path, or `None` if the dir / file couldn't be created —
     /// the capture then degrades to the front-trimmed in-memory `buffer`.
     fn new_capture_spill(&mut self) -> Option<super::capture::CaptureSpill> {
@@ -800,18 +800,17 @@ impl App {
 
 /// A new spill file for a `!` capture in `dir`, the session's spill
 /// directory, made first when there is none.
+/// The directory is `0700` and the file `0600` whatever the umask: a
+/// capture's output is often something only this user should read.
 fn capture_spill_in(dir: &mut Option<tempfile::TempDir>) -> Option<super::capture::CaptureSpill> {
     if dir.is_none() {
-        *dir = tempfile::Builder::new()
-            .prefix("spyc-capture-")
-            .tempdir()
-            .ok();
+        *dir = crate::state::private::temp_dir("spyc-capture-").ok();
     }
     let dir = dir.as_ref()?;
     let path = dir
         .path()
         .join(format!("{}.log", uuid::Uuid::now_v7().simple()));
-    let file = std::fs::File::create(&path).ok()?;
+    let file = crate::state::private::open_file(&path, rustix::fs::OFlags::EXCL).ok()?;
     Some(super::capture::CaptureSpill {
         file,
         path,
