@@ -1659,8 +1659,9 @@ fn inode(path: &Path) -> u64 {
 
 /// Decision L: this build's `spyc-jar` goes into the store under its version
 /// and the first 12 hex digits of its SHA-256,
-/// written whole, `0555`, in a marked private directory a jar knows as a
-/// store; a second start uses that entry again, never writing it twice.
+/// written whole, `0700` (this user's alone, the owner's ruling of
+/// 2026-12-14), in a marked private directory a jar knows as a store; a
+/// second start uses that entry again, never writing it twice.
 #[test]
 fn the_store_holds_this_build_under_its_hash() {
     use std::os::unix::fs::PermissionsExt;
@@ -1679,7 +1680,7 @@ fn the_store_holds_this_build_under_its_hash() {
     assert_eq!(entry, root.join(name).join("spyc-jar"));
     assert_eq!(sha256_of(&entry), sha256_of(&source));
     let mode = std::fs::metadata(&entry).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o555);
+    assert_eq!(mode, 0o700, "a jar binary is open to other users");
     assert_eq!(
         spyc_jar::store::store_of(&entry),
         Some(root.clone()),
