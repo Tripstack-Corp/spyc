@@ -344,6 +344,12 @@ Multiple tabs, each running an independent pty:
   dir. Inside an archive, where no program can start, `"worktree_root"`
   and `"browse_dir"` open it in the directory holding the archive instead.
 
+A tab's command line isn't private. spyc saves each tab's command, with its
+arguments, so it can start the tab again after a crash, a `^d` or `spyc -r`.
+While the program runs, your system also shows its arguments to other users of
+the machine, in `ps` and tools like it. Put a token or password in the
+environment or in a file the program reads, not on its command line.
+
 ### Tabs in jars
 
 Each tab's program runs in a `spyc-jar`: a small process that holds its
