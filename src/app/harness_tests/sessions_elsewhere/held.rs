@@ -891,3 +891,190 @@ fn a_held_tab_restarts_as_saved_in_the_saved_environment() {
         );
     });
 }
+
+/// A copy of the session saved at `1`, by the picker and `c`, with this
+/// machine's `$SHELL` `shell`.
+fn copy_with_shell(dir: &std::path::Path, shell: &str) -> App {
+    let mut app = App::test_app(dir.to_path_buf());
+    crate::app::session_restore::shell_tab::with_login_shell(Some(shell), || {
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+    });
+    assert!(
+        restored(&app),
+        "premise: the copy was restored: {:?}",
+        app.flash_text()
+    );
+    app
+}
+
+/// #1848, by run: with `$SHELL` `/bin/sh`, a copy starts `sh`, `/bin/sh`
+/// and spaces around them, and holds any other spelling: another
+/// whitespace, another path to the same file, another case, `$SHELL` written
+/// out.
+#[test]
+fn a_copy_starts_only_the_exact_text_of_the_shell() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let rows: [(&str, bool); 10] = [
+            ("sh", false),
+            ("/bin/sh", false),
+            (" sh  ", false),
+            ("\tsh", true),
+            ("/usr/bin/sh", true),
+            ("SH", true),
+            ("sh\u{a0}", true),
+            ("/bin//sh", true),
+            ("./sh", true),
+            ("$SHELL", true),
+        ];
+        let saved = rows
+            .iter()
+            .map(|(command, _)| elsewhere::plain_tab(command, &dir))
+            .collect();
+        elsewhere::save_with(1, "COPY_TEST", crate_root(), saved);
+        let mut app = copy_with_shell(&dir, "/bin/sh");
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            rows.len(),
+            "premise: every tab opened"
+        );
+        for (idx, (command, want)) in rows.iter().enumerate() {
+            assert_eq!(
+                unstarted(&mut app, idx),
+                *want,
+                "{command:?} with $SHELL /bin/sh: held should be {want}"
+            );
+        }
+    });
+}
+
+/// #1848, by run: a copy starts a tab its record marks with a JSON `true`,
+/// and holds one marked with anything else, or not at all; its program never
+/// runs.
+#[test]
+fn a_copy_starts_only_a_tab_marked_with_a_json_true() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let marks = [
+            None,
+            Some(json!("true")),
+            Some(json!(1)),
+            Some(json!("1")),
+            Some(json!(null)),
+            Some(json!([true])),
+            Some(json!({})),
+            Some(json!(false)),
+            Some(json!("TRUE")),
+            Some(json!(true)),
+        ];
+        let runs = |i: usize| dir.join(format!("runs-{i}"));
+        let saved = (0..marks.len())
+            .map(|i| {
+                let command = format!("sh -c 'echo $$ >> {}; exec cat'", runs(i).display());
+                elsewhere::plain_tab(&command, &dir)
+            })
+            .collect();
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), saved);
+        for (idx, mark) in marks.iter().enumerate() {
+            if let Some(mark) = mark {
+                set_on_tab(&path, idx, BUILT, mark.clone());
+            }
+        }
+        let mut app = copy_with_shell(&dir, "/bin/sh");
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            marks.len(),
+            "premise: every tab opened"
+        );
+        let last = marks.len() - 1;
+        for (idx, mark) in marks.iter().enumerate().take(last) {
+            assert!(
+                unstarted(&mut app, idx),
+                "the mark {mark:?} started in a copy"
+            );
+        }
+        assert!(!unstarted(&mut app, last), "a JSON true was held");
+        super::super::jar_start::eventually("the tab marked true to run", || runs(last).exists());
+        for (idx, mark) in marks.iter().enumerate().take(last) {
+            assert!(!runs(idx).exists(), "the mark {mark:?}: its program ran");
+        }
+    });
+}
+
+/// Each tab's mark of a command spyc built, live.
+fn live_marks(app: &mut App) -> Vec<bool> {
+    super::super::jar_start::tabs(app)
+        .tabs()
+        .iter()
+        .map(|tab| tab.info.built_by_spyc)
+        .collect()
+}
+
+/// #1848, by run: `^a F`'s fork of a typed tab and the `:hooks on!`
+/// restart of a typed claude leave them unmarked, and that restart of the
+/// tab spyc built keeps its mark, live and saved.
+#[test]
+fn a_fork_and_a_hooks_restart_keep_the_mark_they_had() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let mut app = App::test_app(dir.clone());
+        app.apply(&Action::ResumePane).expect("apply ok");
+        assert!(app.open_pane_tab_in("cat", &dir), "the typed tab opens");
+        super::super::jar_start::tabs(&mut app).switch_to(1);
+        app.fork_active_tab();
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            3,
+            "premise: the fork opened a tab: {:?}",
+            app.flash_text()
+        );
+        let home = dir.join("typed");
+        std::fs::create_dir_all(&home).expect("make the tab's directory");
+        let exe = fake_agent(&home, "claude").display().to_string();
+        assert!(app.open_pane_tab_in(&exe, &dir), "the typed claude opens");
+        let last = super::super::jar_start::tabs(&mut app).len() - 1;
+        let pid = |app: &mut App| {
+            super::super::jar_start::tabs(app).tabs()[last]
+                .pane
+                .process_id()
+        };
+        let before = pid(&mut app);
+        for idx in [0, last] {
+            let id = super::super::jar_start::tabs(&mut app).tabs()[idx]
+                .info
+                .id
+                .clone();
+            app.restart_claude_tab(&id);
+        }
+        assert_ne!(
+            before,
+            pid(&mut app),
+            "premise: the hooks restart restarted the typed claude"
+        );
+        let want = [true, false, false, false];
+        assert_eq!(
+            live_marks(&mut app),
+            want,
+            "marked as built: ResumePane's, cat, its fork, a typed claude"
+        );
+        app.save_session();
+        let record = crate::state::sessions::load_manifests()
+            .into_iter()
+            .next()
+            .expect("premise: the session saved");
+        let path = crate::state::sessions::sessions_dir()
+            .expect("premise: a sessions directory")
+            .join(format!("{}.json", record.id));
+        assert_eq!(
+            built_marks(&path),
+            want,
+            "saved as built: ResumePane's, cat, its fork, a typed claude"
+        );
+    });
+}
