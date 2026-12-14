@@ -1007,6 +1007,92 @@ mod tests {
         );
     }
 
+    /// #1848: only a JSON `true` reads as built. An absent mark and every
+    /// other value, a string `"true"` or a `1` among them, read as not built,
+    /// and a copy holds that tab; a built tab saves its mark and an unbuilt
+    /// one none.
+    #[test]
+    fn only_a_json_true_reads_as_built() {
+        let with = |mark: Option<serde_json::Value>| {
+            let mut json =
+                serde_json::json!({"command": "make watch", "label": "t", "cwd": "/tmp"});
+            if let Some(mark) = mark {
+                json["built_by_spyc"] = mark;
+            }
+            serde_json::from_value::<SavedTab>(json)
+        };
+        let unbuilt = with(None).expect("a tab with no mark reads");
+        assert!(
+            waits_in_a_copy(&unbuilt, None),
+            "a tab with no mark read as built"
+        );
+        let back = serde_json::to_value(&unbuilt).expect("a tab saves");
+        assert!(
+            back.get("built_by_spyc").is_none(),
+            "an unbuilt tab saved a mark: {back}"
+        );
+        let others = [
+            serde_json::json!("true"),
+            serde_json::json!(1),
+            serde_json::json!("1"),
+            serde_json::json!(null),
+            serde_json::json!(false),
+            serde_json::json!({}),
+            serde_json::json!([true]),
+            serde_json::json!("True"),
+            serde_json::json!(1.0),
+            serde_json::json!("yes"),
+            serde_json::json!({"built_by_spyc": true}),
+        ];
+        for mark in others {
+            if let Ok(tab) = with(Some(mark.clone())) {
+                assert!(
+                    !tab.built_by_spyc && waits_in_a_copy(&tab, None),
+                    "the mark {mark} read as built"
+                );
+            }
+        }
+        let built = with(Some(serde_json::json!(true))).expect("a JSON true reads");
+        assert!(
+            !waits_in_a_copy(&built, None),
+            "a JSON true read as not built"
+        );
+        let back = serde_json::to_value(&built).expect("a tab saves");
+        assert_eq!(
+            back["built_by_spyc"],
+            serde_json::json!(true),
+            "a built tab lost its mark"
+        );
+    }
+
+    /// #1848: a tab spyc built starts in a copy whatever its command; one it
+    /// didn't starts only when its command is the person's exact shell, and
+    /// never with `$SHELL` unset or empty.
+    #[test]
+    fn a_built_tab_or_the_exact_shell_starts_and_nothing_else() {
+        let mut tab = tab("make watch", None);
+        let rows = [
+            ("make watch", false, Some("/bin/sh"), true),
+            ("make watch", true, Some("/bin/sh"), false),
+            ("sh", false, Some("/bin/sh"), false),
+            ("sh", false, None, true),
+            ("sh", false, Some(""), true),
+            ("sh -l", false, Some("/bin/sh"), true),
+            ("claude --model opus[1m]", false, Some("/bin/sh"), true),
+            ("", false, Some("/bin/sh"), true),
+            ("", true, None, false),
+        ];
+        for (command, built, shell, waits) in rows {
+            tab.command = command.into();
+            tab.built_by_spyc = built;
+            assert_eq!(
+                waits_in_a_copy(&tab, shell),
+                waits,
+                "{command:?}, built {built}, $SHELL {shell:?}"
+            );
+        }
+    }
+
     /// #1848: a copy's unstarted tab says it is a copy, where the original
     /// may still run, and that `^a R` starts it.
     #[test]

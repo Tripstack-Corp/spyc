@@ -98,6 +98,135 @@ mod tests {
         }
     }
 
+    /// With `$SHELL` `/bin/sh`, only `sh` or `/bin/sh` with spaces around
+    /// them start. Any other whitespace, a NUL, another case or script, another
+    /// spelling of the same path, `$SHELL` written out, quoting, an argument or
+    /// an operator holds the tab: the compare is of the exact text.
+    #[test]
+    fn only_the_exact_text_of_the_shell_starts() {
+        let shell = Some("/bin/sh");
+        for command in ["sh", "/bin/sh", " sh ", "   /bin/sh", "sh   "] {
+            assert!(
+                is_the_users_shell(command, shell),
+                "{command:?} with $SHELL /bin/sh was held"
+            );
+        }
+        let held = [
+            "\tsh",
+            "sh\t",
+            "sh\n",
+            "\nsh",
+            "sh\r",
+            "sh\r\n",
+            "\u{a0}sh",
+            "sh\u{a0}",
+            "sh\u{0}",
+            "\u{0}sh",
+            "/bin/sh\u{0}",
+            "\u{0455}h",
+            "\u{ff53}\u{ff48}",
+            "SH",
+            "Sh",
+            "sH",
+            "/BIN/SH",
+            "/usr/bin/sh",
+            "/bin//sh",
+            "//bin/sh",
+            "/bin/./sh",
+            "/bin/../bin/sh",
+            "./sh",
+            "sh/",
+            "/bin/sh/",
+            "bin/sh",
+            "$SHELL",
+            "${SHELL}",
+            "\"$SHELL\"",
+            "exec sh",
+            "exec /bin/sh",
+            "\"sh\"",
+            "'sh'",
+            "sh\\",
+            "\\sh",
+            "-sh",
+            "sh -",
+            "sh -i",
+            "sh -l",
+            "sh;",
+            "sh &",
+            "sh|cat",
+            "sh #",
+            "sh\u{200b}",
+            "\u{200b}sh",
+            "\u{feff}sh",
+            "sh\u{3000}",
+            "sh\u{2028}",
+            "s h",
+            "sh\u{301}",
+            "dash",
+            "bash",
+            "zsh",
+            "",
+            " ",
+            "\t",
+            "\u{0}",
+        ];
+        for command in held {
+            assert!(
+                !is_the_users_shell(command, shell),
+                "{command:?} with $SHELL /bin/sh started"
+            );
+        }
+    }
+
+    /// Whatever `$SHELL` is, a command starts only when, trimmed of spaces,
+    /// it is `$SHELL` or its bare name, and an empty one never does.
+    #[test]
+    fn an_odd_shell_starts_only_itself_or_its_bare_name() {
+        let shells = [
+            "/bin/sh ",
+            " /bin/sh",
+            "sh",
+            "./sh",
+            "bin/sh",
+            "/bin/sh/",
+            "/",
+            "//",
+            "/bin/",
+            "/bin/sh -l",
+            "/bin/sh\n",
+            "SH",
+            "/usr/bin/sh",
+        ];
+        let commands = [
+            "sh",
+            "/bin/sh",
+            "/bin/sh ",
+            " sh",
+            "./sh",
+            "bin/sh",
+            "/bin/sh/",
+            "/",
+            "//",
+            "",
+            "-l",
+            "sh -l",
+            "/bin/sh -l",
+            "SH",
+        ];
+        for shell in shells {
+            let bare = shell.rsplit('/').next().unwrap_or(shell);
+            for command in commands {
+                let trimmed = command.trim_matches(' ');
+                let starts = is_the_users_shell(command, Some(shell));
+                assert_eq!(
+                    starts,
+                    !trimmed.is_empty() && (trimmed == shell || trimmed == bare),
+                    "{command:?} with $SHELL {shell:?}"
+                );
+            }
+        }
+    }
+
     /// A `$SHELL` with no directory is its own bare name; one ending in `/`
     /// has none, and an empty command still doesn't match it.
     #[test]
