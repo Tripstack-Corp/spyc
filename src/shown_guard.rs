@@ -144,6 +144,11 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "a which-key popup's title: the prefix spyc armed, or a menu's, which menus.rs's entry above accounts for",
     ),
     (
+        "src/app/session_restore/shell_tab.rs",
+        "{program}{rest}",
+        "the command line a copy starts and its tab stores, never shown here; shown, it is a tab's command and cleaned as one",
+    ),
+    (
         "src/pane/jar/ps_name.rs",
         "\"spyc-jar {program}\"",
         "the jar's own name in the process table, not shown by spyc",
