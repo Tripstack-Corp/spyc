@@ -365,6 +365,30 @@ fn one_check_decides_which_directories_spyc_trusts() {
         place.contains("pub use crate::state::private::private_dir;"),
         "the jars' place doesn't use the state directory's check"
     );
+    // The jar crate, below spyc, holds the rule; spyc and the jar's own
+    // command line both go through it.
+    let code =
+        |src: &str| crate::guard_support::code_only(&crate::guard_support::production_half(src));
+    let jar_store = code(include_str!("../../crates/spyc-jar/src/store.rs"));
+    let jar_cli = code(include_str!("../../crates/spyc-jar/src/cli.rs"));
+    let state = code(include_str!("private.rs"));
+    assert!(
+        jar_store.contains("fn trusted("),
+        "the jar crate doesn't hold the rule"
+    );
+    for (name, src) in [
+        ("the jar's command line", &jar_cli),
+        ("the state helper", &state),
+    ] {
+        assert!(
+            src.contains("trust_dir("),
+            "{name} doesn't check a directory through the jar crate's rule"
+        );
+    }
+    assert!(
+        !jar_cli.contains("0o077"),
+        "the jar's command line writes the rule again"
+    );
 }
 
 /// A socket spyc won't connect to is refused saying why: its directory open
