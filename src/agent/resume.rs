@@ -186,35 +186,98 @@ pub fn command_without_agy_resume(cmd: &str) -> String {
 /// elsewhere, starts it fresh as written, in no conversation the original may
 /// still be in (#1848). It fails closed: its words must be the ones the agent
 /// gets, so a character the shell would expand, glob, unquote or read as
-/// syntax makes it `false`, as does a resume or continue flag in any
-/// spelling, a codex command its parser can't read, or no agent at all.
+/// syntax makes it `false`, as does a leading assignment (`PATH=`,
+/// `NODE_OPTIONS=` may change what runs), a resume or continue flag in any
+/// spelling, a first prompt (which may be `/resume`), a codex command its
+/// parser can't read, or no agent at all.
 pub fn starts_fresh_as_written(command: &str) -> bool {
     let plain = command
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '\t') || "_-./,:=@%+".contains(c));
-    if !plain {
+    let mut words = command.split_whitespace();
+    if !plain || words.next().is_none_or(|program| program.contains('=')) {
         return false;
     }
     match super::detect(command).kind() {
         crate::state::sessions::AgentKind::Other => false,
         crate::state::sessions::AgentKind::Codex => super::codex_command::baseline(command)
             .is_ok_and(|base| base.split_whitespace().eq(command.split_whitespace())),
-        _ => !command.split_whitespace().any(spells_a_resume),
+        kind => only_fresh_flags(words, value_flags(kind)),
     }
+}
+
+/// The flags of claude, agy and zot whose value is the next word. A flag
+/// missing here holds back more, never less: its value reads as a prompt.
+/// A flag whose value is optional (claude's `--debug`) is missing on purpose.
+const fn value_flags(kind: crate::state::sessions::AgentKind) -> &'static [&'static str] {
+    use crate::state::sessions::AgentKind;
+    match kind {
+        AgentKind::Claude => &[
+            "--add-dir",
+            "--agent",
+            "--agents",
+            "--allowedTools",
+            "--allowed-tools",
+            "--append-system-prompt",
+            "--betas",
+            "--disallowedTools",
+            "--disallowed-tools",
+            "--fallback-model",
+            "--input-format",
+            "--max-budget-usd",
+            "--mcp-config",
+            "--model",
+            "--output-format",
+            "--permission-mode",
+            "--permission-prompt-tool",
+            "--plugin-dir",
+            "--setting-sources",
+            "--settings",
+            "--system-prompt",
+            "--tools",
+        ],
+        AgentKind::Agy => &["--mode", "-m"],
+        AgentKind::Zot => &["--model"],
+        _ => &[],
+    }
+}
+
+/// Whether `words`, after claude's, agy's or zot's program, start it fresh:
+/// each a flag that doesn't resume ([`spells_a_resume`]), or the value of one
+/// in `takes_value`. Any other word is a first prompt, which may be
+/// `/resume`, and so is any word after `--`. A flag where a value would be
+/// is read as a flag.
+fn only_fresh_flags<'a>(words: impl Iterator<Item = &'a str>, takes_value: &[&str]) -> bool {
+    let mut words = words.peekable();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            return words.next().is_none();
+        }
+        if word.len() < 2 || !word.starts_with('-') || spells_a_resume(word) {
+            return false;
+        }
+        if takes_value.contains(&word) && words.peek().is_some_and(|value| !value.starts_with('-'))
+        {
+            words.next();
+        }
+    }
+    true
 }
 
 /// Whether `word` may be a resume or continue flag of claude, agy or zot: a
 /// long one with or without `=VALUE`, or cut short as a parser that takes a
 /// prefix reads it (`--res`), or a cluster of short flags holding `c` or
-/// `r`, whose value may be attached (`-cp`, `-r=ID`, `-rID`).
+/// `r`, whose value may be attached (`-cp`, `-r=ID`, `-rID`). Claude's
+/// `--teleport` takes up a conversation begun on the web.
 fn spells_a_resume(word: &str) -> bool {
-    const LONG: [&str; 6] = [
+    const LONG: [&str; 7] = [
         "--resume",
         "--continue",
         "--fork-session",
         "--from-pr",
         "--conversation",
         "--session",
+        "--teleport",
     ];
     if word.starts_with("--") {
         let name = word.split_once('=').map_or(word, |(name, _)| name);
