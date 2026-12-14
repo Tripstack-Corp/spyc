@@ -384,3 +384,87 @@ fn a_copy_holds_back_an_agent_resuming_through_an_expansion_or_another_spelling(
         }
     });
 }
+
+/// The owner's ruling of late night 2026-12-13 on #1848: `^a R` on a held
+/// agent tab starts the saved command exactly, argument for argument, for
+/// each agent (a codex tab included), and the tab's notice says what that
+/// does; the copy's save keeps the held command as it was.
+#[test]
+fn a_held_agent_tab_restarts_as_its_saved_command_argument_for_argument() {
+    use crate::state::sessions::AgentKind::{Agy, Claude, Codex, Zot};
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let session = dir.join("s.jsonl");
+        let agents = [
+            ("claude", Claude, format!("-r {CONVERSATION}")),
+            ("codex", Codex, format!("resume {CONVERSATION}")),
+            ("agy", Agy, format!("--conversation {CONVERSATION}")),
+            ("zot", Zot, format!("--session {}", session.display())),
+        ];
+        let mut saved_tabs = vec![elsewhere::plain_tab("sh", &dir)];
+        for (name, kind, args) in &agents {
+            let home = dir.join(name);
+            std::fs::create_dir_all(&home).expect("make the tab's directory");
+            let exe = fake_agent(&home, name);
+            let mut tab = elsewhere::plain_tab(&format!("{} {args}", exe.display()), &dir);
+            tab.agent_kind = *kind;
+            if *kind == Codex {
+                let codex_home = home.join("codex-home");
+                std::fs::create_dir_all(&codex_home).expect("make the codex home");
+                tab.codex_home = Some(codex_home);
+            }
+            saved_tabs.push(tab);
+        }
+        let commands: Vec<String> = saved_tabs.iter().map(|t| t.command.clone()).collect();
+        elsewhere::save_with(1, "COPY_TEST", crate_root(), saved_tabs);
+        let mut app = App::test_app(dir.clone());
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(restored(&app), "premise: the copy was restored");
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            5,
+            "premise: every tab opened"
+        );
+        let held = || agents.iter().enumerate().map(|(i, agent)| (i + 1, agent));
+        for (idx, (name, ..)) in held() {
+            assert!(
+                unstarted(&mut app, idx),
+                "premise: held {name} was held back"
+            );
+        }
+        app.save_session();
+        let record = record_at(&copys_record_path());
+        let project = record
+            .active()
+            .expect("premise: the copy's record has its project");
+        for (idx, (name, ..)) in held() {
+            assert_eq!(
+                project.tabs[idx].command, commands[idx],
+                "the copy's save rewrote held {name}'s command"
+            );
+        }
+        for (idx, (name, _, args)) in held() {
+            super::super::jar_start::tabs(&mut app).switch_to(idx);
+            super::super::jar_start::shows(&mut app, "continues a conversation");
+            super::super::jar_start::shows(&mut app, "A fresh agent is a new tab");
+            app.restart_active_tab();
+            assert!(
+                !unstarted(&mut app, idx),
+                "^a R didn't start held {name}: {:?}",
+                app.flash_text()
+            );
+            // Every codex pane runs with spyc's `--no-daemon` first, as any
+            // codex tab does ([`crate::agent::codex_without_daemon`]).
+            let launch = (*name == "codex").then_some("--no-daemon");
+            let want: Vec<&str> = launch.into_iter().chain(args.split_whitespace()).collect();
+            assert_eq!(
+                agent_argv(&dir.join(name), name),
+                want,
+                "^a R on held {name} didn't start its saved command"
+            );
+        }
+    });
+}
