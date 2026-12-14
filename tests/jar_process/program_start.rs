@@ -101,20 +101,23 @@ fn masks_of(pid: u32) -> (u64, u64) {
     (mask("SigIgn:"), mask("SigBlk:"))
 }
 
-/// The signals program `argv` ignores and blocks, as `masks_of` reads
-/// them, once it has taken its helper's place in a jar whose starter
-/// blocked `blocked` and ran `prelude`.
+/// The signals program `argv` starts with ignored and blocked in a jar
+/// whose starter blocked `blocked` and ran `prelude`, as `masks_of`
+/// reads them in its helper held just before the helper's `exec` of it
+/// (`program-exec`). An `exec` keeps what is ignored and the mask, and
+/// puts a signal with a handler back at its default, so this is what the
+/// program starts with, before any code of its own runs: a program's own
+/// start may change its signals, as a Rust program's runtime ignores
+/// `SIGPIPE` (#2023).
 #[cfg(target_os = "linux")]
 fn program_masks(blocked: &[Signal], prelude: &str, argv: &[&str]) -> (u64, u64) {
-    let mut jar = Jar::start_blocking(blocked, prelude, argv);
+    let pause = Pause::new(&["program-exec"]);
+    let mut jar = Jar::start_blocking(blocked, prelude, &pause.env(), argv);
     let (_owner, welcome) = jar.welcome(Role::Owner);
     let Msg::Welcome { child_pid, .. } = welcome else {
         panic!("no welcome: {welcome:?}")
     };
-    eventually("the program in its helper's place", || {
-        std::fs::read_to_string(format!("/proc/{child_pid}/comm"))
-            .is_ok_and(|c| c.trim() == "sleep")
-    });
+    let _at = pause.reached("program-exec");
     masks_of(child_pid)
 }
 
@@ -188,6 +191,7 @@ fn a_hangup_ends_a_program_whose_jars_starter_ignored_it() {
     let mut jar = Jar::start_blocking(
         &[Signal::SIGHUP],
         "trap '' HUP TTOU",
+        &[],
         &sh("echo ready; exec sleep 100"),
     );
     let mut owner = jar.connect(Role::Owner);

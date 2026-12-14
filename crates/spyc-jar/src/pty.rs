@@ -166,6 +166,9 @@ fn exec_at_defaults(program: &str, args: &[String]) -> std::io::Error {
             return errno.into();
         }
     }
+    // Nothing ignored and nothing blocked, and no code of the program's own
+    // run yet: what a test reads as what the program starts with (#2023).
+    crate::pause::at("program-exec");
     Command::new(program).args(args).exec()
 }
 

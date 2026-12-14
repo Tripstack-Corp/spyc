@@ -103,10 +103,15 @@ impl Jar {
         Self::spawn(Some(prelude.to_string()), &[], None, &[], argv)
     }
 
-    /// [`Jar::start_after`], started from this thread with `blocked`
-    /// blocked, so the jar inherits them blocked; the thread's mask is put
-    /// back after.
-    fn start_blocking(blocked: &[nix::sys::signal::Signal], prelude: &str, argv: &[&str]) -> Self {
+    /// [`Jar::start_after`], with `env` in the jar's environment, started
+    /// from this thread with `blocked` blocked, so the jar inherits them
+    /// blocked; the thread's mask is put back after.
+    fn start_blocking(
+        blocked: &[nix::sys::signal::Signal],
+        prelude: &str,
+        env: &[(&str, &std::path::Path)],
+        argv: &[&str],
+    ) -> Self {
         use nix::sys::signal::{SigSet, SigmaskHow, pthread_sigmask};
         let mut set = SigSet::empty();
         for signal in blocked {
@@ -114,7 +119,7 @@ impl Jar {
         }
         let mut was = SigSet::empty();
         pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&set), Some(&mut was)).expect("block");
-        let jar = Self::start_after(prelude, argv);
+        let jar = Self::spawn(Some(prelude.to_string()), env, None, &[], argv);
         pthread_sigmask(SigmaskHow::SIG_SETMASK, Some(&was), None).expect("unblock");
         jar
     }
