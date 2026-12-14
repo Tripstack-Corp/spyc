@@ -253,9 +253,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     any other program isn't started, since the program may still run
     there, and neither is a wrapper that runs an agent, or an agent whose
     own command resumes a conversation (`claude --continue`, `codex
-    resume`, `claude --resume=ID`), which the original may still be in, or
+    resume`, `claude --resume=ID`, `claude --teleport`) or gives it a first
+    prompt (`claude /resume`), which the original may still be in, or
     whose command the shell would change before the agent sees it (a `$`,
-    a backtick, quotes or a glob), since spyc can't tell whether it resumes:
+    a backtick, quotes, a glob or a leading `NAME=value`), since spyc can't
+    tell whether it resumes:
     it says this is a copy and where the original may still run, and `^a R`
     starts it. `^a R` starts the saved command exactly, argument for
     argument: for an agent that continues its conversation, which the
