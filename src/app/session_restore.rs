@@ -11,6 +11,7 @@ use super::{
 use crate::agent::ResumeAction;
 use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
+pub(super) mod shell_tab;
 mod take;
 
 impl App {

@@ -583,3 +583,100 @@ fn only_a_command_spyc_built_is_saved_as_built() {
         );
     });
 }
+
+/// Set `key` on the one project in the session saved at `path` to `value`.
+fn set_on_project(path: &std::path::Path, key: &str, value: serde_json::Value) {
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).expect("read the session"))
+            .expect("a manifest is JSON");
+    json["projects"][0][key] = value;
+    std::fs::write(
+        path,
+        serde_json::to_vec_pretty(&json).expect("a manifest is JSON"),
+    )
+    .expect("save the session");
+}
+
+/// The owner's ruling of 2026-12-14 on #1848: in a copy, a tab whose saved
+/// command is exactly the person's `$SHELL` or its bare name, with nothing
+/// else on the line once spaces are trimmed, starts without `^a R`.
+/// `$SHELL` is the machine's the copy opens on, never the one the project
+/// saved with `:setenv -p` where it ran. Anything else is held: a shell with
+/// arguments or a second command, another shell, a path that differs, and a
+/// claude the person typed.
+#[test]
+fn a_copy_starts_the_users_own_shell_and_holds_everything_else() {
+    use crate::app::session_restore::shell_tab::with_login_shell;
+    // The saving machine's `$SHELL`, as its project saved it.
+    const THERE: &str = "/opt/elsewhere-1848/bin/sh";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let ran = |what: &str| dir.join(format!("ran-{what}"));
+        let started = ["sh", "/bin/sh", "  sh  "];
+        let held = [
+            (
+                "a shell with arguments",
+                format!("sh -c 'touch {}'", ran("args").display()),
+            ),
+            (
+                "a shell and a second command",
+                format!("sh;touch {}", ran("second").display()),
+            ),
+            ("another shell", "bash".to_owned()),
+            ("a path that differs", "/usr/local/bin/sh".to_owned()),
+            ("the saving machine's $SHELL", THERE.to_owned()),
+        ];
+        let typed = dir.join("typed");
+        std::fs::create_dir_all(&typed).expect("make the tab's directory");
+        let exe = fake_agent(&typed, "claude").display().to_string();
+        let mut claude = elsewhere::plain_tab(&exe, &dir);
+        claude.agent_kind = crate::state::sessions::AgentKind::Claude;
+        let mut tabs = Vec::new();
+        for command in started {
+            tabs.push(elsewhere::plain_tab(command, &dir));
+        }
+        for (_, command) in &held {
+            tabs.push(elsewhere::plain_tab(command, &dir));
+        }
+        tabs.push(claude);
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
+        set_on_project(&path, "env", serde_json::json!({ "SHELL": THERE }));
+        let mut app = App::test_app(dir.clone());
+        with_login_shell(Some("/bin/sh"), || {
+            app.show_session_picker();
+            press(&mut app, KeyCode::Enter);
+            press(&mut app, KeyCode::Char('c'));
+        });
+        assert!(restored(&app), "premise: the copy was restored");
+        let typed_claude = started.len() + held.len();
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            typed_claude + 1,
+            "premise: every tab opened"
+        );
+        for (idx, command) in started.iter().enumerate() {
+            assert!(
+                !unstarted(&mut app, idx),
+                "{command:?}, this machine's $SHELL /bin/sh, was held in a copy"
+            );
+        }
+        for (idx, (what, _)) in held.iter().enumerate() {
+            assert!(
+                unstarted(&mut app, started.len() + idx),
+                "{what} started in a copy"
+            );
+        }
+        assert!(
+            unstarted(&mut app, typed_claude),
+            "a typed claude started in a copy"
+        );
+        assert!(
+            !typed.join("claude.argv").exists(),
+            "the typed claude ran in a copy"
+        );
+        for what in ["args", "second"] {
+            assert!(!ran(what).exists(), "{what}: the held command ran");
+        }
+    });
+}
