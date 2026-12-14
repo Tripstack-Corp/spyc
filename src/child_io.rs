@@ -96,6 +96,19 @@ mod tests {
         assert_eq!(tries, TEXT_BUSY_TRIES, "the count ends the tries");
     }
 
+    /// A child's input and output files are `0600`, whatever the umask
+    /// (`state::private_tests` runs it at each): a jar's token travels this
+    /// way.
+    #[test]
+    fn a_childs_files_are_this_users_alone() {
+        let given = input(b"x").unwrap();
+        let (out, _theirs) = output().unwrap();
+        for (what, file) in [("input", &given), ("output", &out)] {
+            let mode = rustix::fs::fstat(file).unwrap().st_mode & 0o777;
+            assert_eq!(mode, 0o600, "a child's {what} file is open to other users");
+        }
+    }
+
     #[test]
     fn a_childs_input_and_output_end_whoever_else_holds_them() {
         let given = input(b"in to out").unwrap();
