@@ -430,7 +430,12 @@ fn install_panic_hook() {
 /// its own jar may start with no terminal attached, and then nothing answers
 /// its probes: `false` with it, and they wait for the first attach.
 fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
-    let own_jar = pane::jar::session::link_own();
+    // A wait for its own jar that the person stopped: the jar is left as it
+    // was, and spyc goes having started nothing (#1923).
+    let own_jar = pane::jar::session::link_own().unwrap_or_else(|stopped| {
+        eprintln!("{}", stopped.line());
+        std::process::exit(stopped.status())
+    });
     let probe = own_jar
         .as_ref()
         .is_none_or(pane::jar::session::OwnJar::attached);

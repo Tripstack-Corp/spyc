@@ -4,7 +4,9 @@
 //! a stand-in that says so, a worker launches its pane, and the pane takes
 //! the stand-in's place when it lands ([`App::apply_pane_starts`], in the
 //! pre-recv drain). A jar that never started its program leaves the tab
-//! `[not started]`, why on its screen, and `^a R` starts it again.
+//! `[not started]`, why on its screen, and `^a R` starts it again, unless
+//! the start had run: then nothing names what it started (option 1), and
+//! `^a x` closes the tab.
 //!
 //! A live tab whose jar ended this spyc's lease, as a spyc stopped past its
 //! jars' deadline finds, is taken back the same way (S2b): it stays labelled
@@ -23,23 +25,40 @@
 //! What's typed into a starting tab is dropped: nothing runs to read it, and
 //! keys held back would reach a program that has drawn a prompt they weren't
 //! typed for. A tab closed or restarted while it starts takes nothing: the
-//! pane that lands for it is ended at once.
+//! pane that lands for it is ended at once. A landing lands only on the
+//! stand-in of the start that launched it, never on a later start that took
+//! the tab's id back, as a restore does (#1792).
 
 use std::path::{Path, PathBuf};
 
+use crate::pane::earlier::Earlier;
 use crate::pane::jar;
 use crate::pane::tabs::AsGiven;
 use crate::state::sessions::SavedTab;
 
 use super::landing::spawn_worker;
 use super::state::ProjectId;
-use super::{App, Mode, Pane, Prompt, PromptKind, Wake};
+use super::{App, Pane, Wake};
+
+mod codex;
+mod held;
+mod unseen;
+
+pub(super) use codex::note_codex_launch;
+use unseen::{
+    failed_start, left_unseen, refused_at, refused_beside, restored_beside_survivors, said,
+    unseen_refusal,
+};
 
 /// A jarred tab's pane, launched on a worker, or why it wasn't.
 pub(super) struct PaneStart {
     project: ProjectId,
     /// The tab's id (`TabInfo::id`): a tab restarted meanwhile has a new one.
     tab: String,
+    /// The start that launched it, as its stand-in's watch: it lands only on
+    /// that stand-in (`Pane::stands_in_for`), never on a later start that
+    /// took its tab's id back (#1792). In memory only, never saved.
+    start: jar::Watch,
     pane: anyhow::Result<Pane>,
     retake: bool,
     /// The jar a restored or lapsed tab takes back.
@@ -60,38 +79,60 @@ pub(super) enum Record<'a> {
     /// jar's process when known: what it still holds is ended there before
     /// anything starts.
     Replacing(&'a Path, Option<jar::JarProcess>),
+    /// A restart of a tab whose jar at this socket has gone, its program's
+    /// end unseen: what the tab knew of the program, looked for before
+    /// anything starts (#1582, #1792).
+    Lost(&'a Path, jar::JarFacts),
 }
 
 impl<'a> Record<'a> {
     /// The jar the record names.
     pub(super) fn socket(self) -> Option<&'a Path> {
         match self {
-            Self::None => None,
+            Self::None | Self::Lost(..) => None,
             Self::Restoring(saved) => saved.jar_socket.as_deref(),
             Self::Replacing(socket, _) => Some(socket),
         }
     }
 
-    /// A restart's record of the jar `held` names (`App::held_jar_of`).
-    pub(super) fn replacing(held: Option<&'a (PathBuf, Option<jar::JarProcess>)>) -> Self {
-        held.map_or(Self::None, |(socket, process)| {
-            Self::Replacing(socket, *process)
-        })
+    /// A restart's record of the jar `held` names (`App::held_jar_of`), or
+    /// of the one `lost` names, gone (`App::lost_jar_of`).
+    pub(super) fn replacing(
+        held: Option<&'a (PathBuf, Option<jar::JarProcess>)>,
+        lost: Option<&'a (PathBuf, jar::JarFacts)>,
+    ) -> Self {
+        match (held, lost) {
+            (Some((socket, process)), _) => Self::Replacing(socket, *process),
+            (None, Some((socket, facts))) => Self::Lost(socket, *facts),
+            (None, None) => Self::None,
+        }
     }
 
     /// That jar as a process, when the record names it (R4-1).
     pub(super) const fn process(self) -> Option<jar::JarProcess> {
         match self {
-            Self::None => None,
+            Self::None | Self::Lost(..) => None,
             Self::Restoring(saved) => saved.jar_process,
             Self::Replacing(_, process) => process,
         }
     }
 
-    const fn restoring(self) -> Option<&'a SavedTab> {
+    pub(super) const fn restoring(self) -> Option<&'a SavedTab> {
         match self {
             Self::Restoring(saved) => Some(saved),
-            Self::None | Self::Replacing(..) => None,
+            Self::None | Self::Replacing(..) | Self::Lost(..) => None,
+        }
+    }
+
+    /// Whether the record says a kill went to the program, its end unseen.
+    const fn told(self) -> bool {
+        use crate::state::sessions::SavedProgramState as State;
+        match self {
+            Self::Restoring(saved) => {
+                matches!(saved.program_state, State::ToldToEnd | State::StartingTold)
+            }
+            Self::Lost(_, facts) => facts.told_to_end,
+            Self::None | Self::Replacing(..) => false,
         }
     }
 }
@@ -105,10 +146,15 @@ enum Taking {
         replacing: Option<PathBuf>,
         /// The process of the jar at `replacing`, when known.
         replacing_process: Option<jar::JarProcess>,
+        /// The replaced tab's own connection to the jar at `replacing`.
+        own: Option<jar::OwnLink>,
+        /// The jar of the tab a restart replaces, gone, and what the tab
+        /// knew of its program (`Record::Lost`).
+        lost: Option<(PathBuf, jar::JarFacts)>,
     },
     /// End the program in the jar at this socket, then start the tab's on a
     /// PTY of spyc's: a restart with jars off.
-    Native(PathBuf, Option<jar::JarProcess>),
+    Native(PathBuf, Option<jar::JarProcess>, Option<jar::OwnLink>),
     /// Take back the jar at this socket, which ended the tab's lease or
     /// couldn't be reached.
     Retake(PathBuf, Option<jar::JarProcess>),
@@ -125,7 +171,22 @@ impl Taking {
             } => replacing
                 .as_deref()
                 .or_else(|| restoring.as_ref()?.jar_socket.as_deref()),
-            Self::Native(socket, _) | Self::Retake(socket, _) => Some(socket),
+            Self::Native(socket, ..) | Self::Retake(socket, _) => Some(socket),
+        }
+    }
+
+    /// The replaced tab's own connection to the jar this start ends first.
+    const fn own(&self) -> Option<&jar::OwnLink> {
+        match self {
+            Self::Start { own, .. } | Self::Native(_, _, own) => own.as_ref(),
+            Self::Retake(..) => None,
+        }
+    }
+
+    /// Hand that connection to this start (`jar::OwnLink::hand_over`).
+    fn hand_over(&mut self) {
+        if let Self::Start { own: Some(own), .. } | Self::Native(_, _, Some(own)) = self {
+            own.hand_over();
         }
     }
 
@@ -136,11 +197,12 @@ impl Taking {
                 restoring,
                 replacing,
                 replacing_process,
+                ..
             } => match replacing {
                 Some(_) => *replacing_process,
                 None => restoring.as_ref()?.jar_process,
             },
-            Self::Native(_, process) | Self::Retake(_, process) => *process,
+            Self::Native(_, process, _) | Self::Retake(_, process) => *process,
         }
     }
 
@@ -163,6 +225,10 @@ impl Taking {
 /// What a worker launches a jarred tab's pane from: [`crate::pane::Launch`],
 /// owned.
 struct JarredLaunch {
+    /// The program the tab had before (`crate::pane::earlier`).
+    earlier: Earlier,
+    /// What the tab knows of what this start starts.
+    forget: crate::pane::earlier::Forget,
     command: String,
     rows: u16,
     cols: u16,
@@ -182,34 +248,63 @@ impl JarredLaunch {
         tab: &str,
         place: Option<jar::Place>,
         taking: &Taking,
+        program: Option<jar::JarProcess>,
         watch: &jar::Watch,
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
-        let end_replaced = |old: &Path| -> anyhow::Result<()> {
+        // Whether the program the restart replaces was seen to end.
+        let end_replaced = |old: &Path| -> anyhow::Result<bool> {
             let place = match &place {
                 Some(place) => place.clone(),
                 None => jar::Place::for_this_user()?,
             };
-            jar::end_held(&place, old, taking.process(), Some(watch))
+            let seen = match jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))
+            {
+                Err(e) if e.downcast_ref::<jar::GoneUnseen>().is_some() => {
+                    left_unseen(program, true, Some(old))?;
+                    false
+                }
+                Err(e) if e.downcast_ref::<jar::GoneFirst>().is_some() => {
+                    left_unseen(program, false, Some(old))?;
+                    false
+                }
+                ended => {
+                    ended?;
+                    true
+                }
+            };
+            // A tab closed as its old program ended wants nothing started.
+            anyhow::ensure!(watch.wanted(), "its tab closed, so nothing was started");
+            Ok(seen)
         };
+        let mut earlier = self.earlier;
         // SPYC-TRAP(jar-off-the-loop): a jar's spec is made only on this
         // worker; with one, the launch waits on the jar.
         let spec = match taking {
             Taking::Start {
                 restoring,
                 replacing,
+                lost,
                 ..
             } => {
+                // SPYC-TRAP(jar-never-twice): a start in the place of a
+                // program whose end nothing saw looks for what it left first.
                 if let Some(old) = replacing {
-                    end_replaced(old)?;
+                    if end_replaced(old)? {
+                        earlier = Earlier::Ended;
+                    }
+                } else if let Some((socket, facts)) = lost {
+                    left_unseen(program, facts.told_to_end, Some(socket.as_path()))?;
                 }
                 Some(
                     jar::spec_for(place.clone(), tab, restoring.as_deref())?
                         .watched(Some(watch.clone())),
                 )
             }
-            Taking::Native(old, _) => {
-                end_replaced(old)?;
+            Taking::Native(old, ..) => {
+                if end_replaced(old)? {
+                    earlier = Earlier::Ended;
+                }
                 None
             }
             Taking::Retake(socket, process) => Some(
@@ -218,6 +313,11 @@ impl JarredLaunch {
                     .watched(Some(watch.clone())),
             ),
         };
+        // The jar this start asks for, which a refusal names.
+        let asked = taking
+            .socket()
+            .map(Path::to_path_buf)
+            .or_else(|| place.as_ref().map(|p| p.socket(tab)));
         let env: Vec<(&str, &str)> = self
             .extra_env
             .iter()
@@ -236,9 +336,12 @@ impl JarredLaunch {
                 jar: spec,
                 record: taking.socket(),
                 record_process: taking.process(),
+                earlier,
+                forget: self.forget.clone(),
             },
             wake,
         )
+        .map_err(|e| said(e, asked.as_deref()))
     }
 }
 
@@ -246,6 +349,8 @@ impl JarredLaunch {
     /// `launch`, owned for a worker.
     fn from(launch: &crate::pane::Launch) -> Self {
         Self {
+            earlier: launch.earlier,
+            forget: launch.forget.clone(),
             command: launch.command.to_string(),
             rows: launch.rows,
             cols: launch.cols,
@@ -263,18 +368,6 @@ impl JarredLaunch {
 }
 
 impl App {
-    /// What a pane actually runs for `cmd`: a codex pane gets `--no-daemon`
-    /// (`agent::codex_without_daemon`) unless `[pane] codex_daemon` lets it
-    /// join codex's shared server. The tab keeps `cmd` itself.
-    pub(super) fn spawn_command<'a>(&self, cmd: &'a str) -> std::borrow::Cow<'a, str> {
-        let codex = crate::agent::detect(cmd).kind() == crate::state::sessions::AgentKind::Codex;
-        if codex && !self.state.active_project().config.pane.codex_daemon {
-            crate::agent::codex_without_daemon(cmd)
-        } else {
-            std::borrow::Cow::Borrowed(cmd)
-        }
-    }
-
     /// A tab's pane: with jars on, a stand-in, its own pane launched on a
     /// worker; otherwise, or once the user chose to run tabs without a
     /// usable jar (`app::jarless`), `launch`'s, its program on a PTY of
@@ -302,47 +395,75 @@ impl App {
         let owned = JarredLaunch::from(&launch);
         let taking = match (jarred, held, record) {
             (false, None, _) => {
+                if let Record::Lost(socket, facts) = record
+                    && let Err(e) = left_unseen(facts.program(), facts.told_to_end, Some(socket))
+                {
+                    return refused_beside(&e, socket, facts, size, wake);
+                }
+                let (socket, earlier) = (record.socket(), launch.earlier);
+                let forget = launch.forget.clone();
                 let (record, record_process) = (record.socket(), record.process());
-                return Pane::launch(
+                return match Pane::launch(
                     crate::pane::Launch {
                         record,
                         record_process,
                         ..launch
                     },
-                    wake,
-                );
+                    wake.clone(),
+                ) {
+                    Err(e) if crate::pane::earlier::refused(&e).is_some() => {
+                        refused_at(&said(e, socket), socket, earlier, &forget, size, wake)
+                    }
+                    launched => launched,
+                };
             }
-            // C1: with jars off, a restored tab whose jar runs is left to it.
-            (false, Some(socket), Record::Restoring(_) | Record::None) => {
-                let why = self.left_in_its_jar(jars, &socket);
+            // C1: with jars off, a restored tab whose jar runs is left to it,
+            // keeping what the tab knew of its program (the table's D9).
+            (false, Some(socket), Record::Restoring(_) | Record::None | Record::Lost(..)) => {
+                let why = self.left_in_its_jar(jars, &socket, record.told());
                 let left = jar::detached(&socket, &why, size).or_process(record.process());
-                return Pane::standing_in(left, false, size, wake);
+                let mut pane = Pane::standing_in(left, false, size, wake)?;
+                pane.host.set_told_to_end(record.told());
+                return Ok(pane);
             }
-            (false, Some(socket), Record::Replacing(_, process)) => Taking::Native(socket, process),
-            (true, held, record) => Taking::Start {
-                restoring: record.restoring().cloned().map(Box::new),
-                replacing: held.filter(|_| matches!(record, Record::Replacing(..))),
-                replacing_process: record
-                    .process()
-                    .filter(|_| matches!(record, Record::Replacing(..))),
-            },
+            (false, Some(socket), Record::Replacing(_, process)) => {
+                let own = self.own_link_to(&socket);
+                Taking::Native(socket, process, own)
+            }
+            (true, held, record) => {
+                let replacing = held.filter(|_| matches!(record, Record::Replacing(..)));
+                Taking::Start {
+                    restoring: record.restoring().cloned().map(Box::new),
+                    own: replacing.as_deref().and_then(|s| self.own_link_to(s)),
+                    replacing,
+                    replacing_process: record
+                        .process()
+                        .filter(|_| matches!(record, Record::Replacing(..))),
+                    lost: match record {
+                        Record::Lost(socket, facts) => Some((socket.to_path_buf(), facts)),
+                        _ => None,
+                    },
+                }
+            }
         };
         self.start_jarred_pane(self.state.active, owned, tab, taking, wake)
     }
 
     /// What a restored tab whose jar at `socket` runs says when this spyc
-    /// runs tabs without jars: why it wasn't started, and what to do.
-    fn left_in_its_jar(&self, jars: bool, socket: &Path) -> String {
+    /// runs tabs without jars: why it wasn't started, and what to do; `told`
+    /// once a kill went to its program, its end unseen (#1792).
+    fn left_in_its_jar(&self, jars: bool, socket: &Path, told: bool) -> String {
         let cause = if jars {
             "this session runs tabs without jars, as you chose"
         } else {
             "`[pane] jars = false` runs tabs without jars"
         };
+        let ends = if told { " if it hasn't ended," } else { "" };
         format!(
-            "This tab's program still runs in its jar at {}, so it wasn't started again here: \
-             {cause}.\n^a R ends it in its jar and starts it here. To take it back instead, \
-             turn jars on (`[pane] jars = true`) and restore the session again (spyc -r).",
-            socket.display()
+            "{}, so it wasn't started again here: {cause}.\n^a R ends it in its jar{ends} and \
+             starts it here. To take it back instead, turn jars on (`[pane] jars = true`) and \
+             restore the session again (spyc -r).",
+            jar::held_says(socket, told)
         )
     }
 
@@ -384,6 +505,12 @@ impl App {
         entry.pane.host.sever_jar();
         let (rows, cols) = entry.pane.host.last_size;
         let launch = JarredLaunch {
+            forget: crate::pane::earlier::Forget::default(),
+            // A retake starts nothing: with its jar gone, it ends.
+            earlier: Earlier::Unknown {
+                told: false,
+                saved: false,
+            },
             command: entry.info.command.clone(),
             rows,
             cols,
@@ -394,14 +521,11 @@ impl App {
             project_env: Vec::new(),
             ssh_agent: None,
         };
-        let taking = Taking::Retake(socket, entry.pane.host.jar_facts.process);
-        let program = entry.pane.host.jar_facts.program;
+        let taking = Taking::Retake(socket, entry.pane.host.jar_facts().process);
         let wake = self.make_pane_wake();
-        let Ok(mut stand_in) = self.start_jarred_pane(project, launch, tab, taking, wake) else {
+        let Ok(stand_in) = self.start_jarred_pane(project, launch, tab, taking, wake) else {
             return;
         };
-        // What the tab's program was (#1582) outlives the retake.
-        stand_in.host.jar_facts.program = program;
         let entry = self
             .runtime
             .every_tab_set_mut()
@@ -423,15 +547,76 @@ impl App {
         project: ProjectId,
         launch: JarredLaunch,
         tab: &str,
-        taking: Taking,
+        mut taking: Taking,
         wake: crate::pane::PaneWake,
     ) -> anyhow::Result<Pane> {
         let size = (launch.rows, launch.cols);
-        let socket = taking.socket().map(Path::to_path_buf);
+        let lost = match &taking {
+            Taking::Start { lost, .. } => lost.clone(),
+            _ => None,
+        };
+        let socket = taking
+            .socket()
+            .map(Path::to_path_buf)
+            .or_else(|| lost.as_ref().map(|(s, _)| s.clone()));
+        // The jar a start asks for, which the tab keeps once the start has
+        // made it forget its program (option 1): a save taken meanwhile says it.
+        if matches!(taking, Taking::Start { .. }) {
+            launch.forget.asks(socket.clone().unwrap_or_else(|| {
+                self.runtime
+                    .jar_place
+                    .as_ref()
+                    .map_or_else(|| jar::place::this_users_socket(tab), |p| p.socket(tab))
+            }));
+        }
         let process = taking.process();
         let retake = matches!(taking, Taking::Retake(..));
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
-        let stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?;
+        // What the tab knew of its program (#1582), and a kill an earlier
+        // restart sent it, its end unseen, which is this start's to say
+        // (#1792, D6). A retake's tab keeps its own.
+        let replaced = match &taking {
+            Taking::Start {
+                replacing: Some(s), ..
+            }
+            | Taking::Native(s, ..) => self.facts_of(s),
+            _ => lost.map(|(_, facts)| facts),
+        };
+        let program = match &taking {
+            Taking::Start {
+                restoring: Some(saved),
+                replacing: None,
+                ..
+            } => saved.jar_program,
+            // What the tab named before the start replaced it, read, never
+            // written: the start's own to look for.
+            _ => match launch.earlier {
+                Earlier::Ran { program, .. } => Some(program),
+                _ => replaced.and_then(|f| f.program()),
+            },
+        };
+        if let Some(s) = socket
+            .as_deref()
+            .filter(|_| replaced.is_some_and(|f| f.told_to_end))
+        {
+            watch.told_to_end(s);
+        }
+        let mut stand_in = Pane::standing_in(jarred.or_process(process), true, size, wake.clone())?
+            .started_by(watch.clone());
+        stand_in.host.forget = launch.forget.clone();
+        // A restore of a save whose kill went keeps it, as the start says it.
+        if let Taking::Start {
+            restoring: Some(saved),
+            ..
+        } = &taking
+            && Record::Restoring(saved).told()
+        {
+            stand_in.host.set_told_to_end(true);
+            watch.told_before();
+        }
+        // The replaced tab's connection is the start's from here: its pane,
+        // replaced next, signals nothing through it (#1792).
+        taking.hand_over();
         // A startup tab starts before `run()`: its landing wakes the loop
         // once it runs.
         let results = self
@@ -441,13 +626,16 @@ impl App {
         let place = self.runtime.jar_place.clone();
         let (tab, again) = (tab.to_string(), tab.to_string());
         let socket_again = socket.clone();
+        let (start, start_again) = (watch.clone(), watch.clone());
         spawn_worker(
             results,
             move || {
-                let pane = launch.run(&tab, place, &taking, &watch, wake);
+                before_launch(&tab);
+                let pane = launch.run(&tab, place, &taking, program, &watch, wake);
                 PaneStart {
                     project,
                     tab,
+                    start,
                     pane,
                     retake,
                     socket,
@@ -457,6 +645,7 @@ impl App {
             move |panic| PaneStart {
                 project,
                 tab: again,
+                start: start_again,
                 pane: Err(anyhow::anyhow!("the tab's start stopped: {panic}")),
                 retake,
                 socket: socket_again,
@@ -492,11 +681,14 @@ impl App {
 
     /// `pane` in the place of the tab `tab`'s stand-in, or, when it never
     /// started its program, a stand-in saying why; one for want of a usable
-    /// jar is offered to run without one (`app::jarless`).
+    /// jar is offered to run without one (`app::jarless`). It lands only on
+    /// the stand-in of the start that launched it: one that finds none, its
+    /// tab closed, restarted or put back by a restore since, is ended.
     fn land_pane_start(&mut self, start: PaneStart) {
         let PaneStart {
             project,
             tab,
+            start,
             pane,
             retake,
             socket,
@@ -509,7 +701,7 @@ impl App {
             .pane_tabs
             .as_mut()
             .and_then(|tabs| tabs.tabs_mut().iter_mut().find(|e| e.info.id == tab))
-            .filter(|e| e.pane.starting())
+            .filter(|e| e.pane.stands_in_for(&start))
         else {
             if let Ok(pane) = pane {
                 pane.shutdown_detached(END_WAIT);
@@ -524,24 +716,28 @@ impl App {
             .and_then(jar::no_usable_jar)
             .map(str::to_string);
         let mut pane = match pane {
+            // A tab left detached runs nothing here: what its start started,
+            // nothing named.
+            Ok(mut pane) if pane.detached() && pane.host.jar_facts().program().is_none() => {
+                pane.host.forget = entry.pane.host.forget.clone();
+                pane.host
+                    .set_told_to_end(entry.pane.host.jar_facts().told_to_end);
+                pane
+            }
             Ok(pane) => pane,
             Err(e) => {
                 self.state.note_error(&format!(
                     "tab {} didn't start: {e:#}",
                     entry.info.shown_label()
                 ));
-                // What the tab's program was (#1582) outlives a start that failed.
-                let program = entry.pane.host.jar_facts.program;
-                match Pane::standing_in(
-                    not_started(&e, socket.as_deref(), process, retake, size),
-                    false,
+                match failed_start(
+                    e,
+                    &entry.pane,
+                    (socket.as_deref(), process, retake),
                     size,
                     wake,
                 ) {
-                    Ok(mut pane) => {
-                        pane.host.jar_facts.program = program;
-                        pane
-                    }
+                    Ok(pane) => pane,
                     Err(e) => {
                         self.state.flash_error(format!("pane: {e:#}"));
                         return;
@@ -550,6 +746,9 @@ impl App {
             }
         };
         let _ = pane.resize(size.0, size.1);
+        // What the tab's start says once it has started the program.
+        let ran = started && !pane.detached() && !pane.adopted();
+        let notes = std::mem::take(&mut entry.info.when_started);
         if pane.adopted() {
             self.state.note_event(&format!(
                 "{}: taken back from its jar, still running",
@@ -565,6 +764,13 @@ impl App {
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT);
         self.view.needs_full_repaint = true;
+        for (note, flash) in notes.into_iter().filter(|_| ran) {
+            if flash {
+                self.state.flash_info(note);
+            } else {
+                self.state.note_event(&note);
+            }
+        }
         if let Some(why) = unusable
             && !retake
         {
@@ -573,149 +779,31 @@ impl App {
     }
 }
 
-/// What still runs of a program whose jar is gone (#1582).
-struct Survivors {
-    /// Each pid with what it runs, so the user can tell their own work from
-    /// an unrelated process.
-    named: String,
-    /// The pids alone, for a `kill` to copy.
-    pids: String,
-}
+/// What a test holds the start of the tab it names on, once: the start's
+/// worker runs it before anything else, so a landing from an earlier start
+/// meets this one in flight (#1792).
+#[cfg(test)]
+pub(super) static BEFORE_LAUNCH: std::sync::Mutex<Vec<(String, super::pane_tabs::Between)>> =
+    std::sync::Mutex::new(Vec::new());
 
-/// The most of a survivor's command line said, in columns.
-const COMMAND_SAID: usize = 60;
-
-/// The most survivors named; the rest are counted.
-const NAMED_AT_MOST: usize = 3;
-
-/// What still runs of the program `program` names, whose jar is gone
-/// (#1582); `None` when nothing does (`proc_group::left_of`).
-fn survivors(program: jar::JarProcess) -> Option<Survivors> {
-    let left = crate::proc_group::left_of_exactly(program.pid, program.started, program.exact);
-    (!left.is_empty()).then(|| say_survivors(crate::proc_group::commands(&left)))
-}
-
-/// How survivors are said: each pid with its command (`None` for one gone
-/// since its look), which the process supplied, so cleaned and cut to
-/// [`COMMAND_SAID`] (#1868), the first [`NAMED_AT_MOST`] named and the rest
-/// counted; every pid goes in the `kill`.
-fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
-    let pids = left
-        .iter()
-        .map(|(pid, _)| pid.to_string())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let more = left.len().saturating_sub(NAMED_AT_MOST);
-    let mut named = left
-        .into_iter()
-        .take(NAMED_AT_MOST)
-        .map(|(pid, command)| match command {
-            Some(command) => format!(
-                "pid {pid}: {}",
-                spyc_jar::clean::shown(&command, COMMAND_SAID)
-            ),
-            None => format!("pid {pid}"),
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    if more > 0 {
-        named = format!("{named} and {more} more");
-    }
-    Survivors { named, pids }
-}
-
-/// The flash of a restart refused beside `left` (#1582): one row, clipped,
-/// so the `kill` that ends what still runs comes first, and what still
-/// runs, named as it names itself, comes after all spyc says (#1868).
-fn refusal(left: &Survivors) -> String {
-    let Survivors { named, pids } = left;
-    format!(
-        "restart: nothing was started. What outlived this tab's lost jar ends with: kill {pids} \
-         — or close the tab to keep it. Still running: {named}"
-    )
-}
-
-/// The screen of a restored tab left `[detached]` beside `left` (#1582):
-/// the `kill` that ends what still runs on a line of its own, and what
-/// still runs, named as it names itself, last (#1868).
-fn detached_note(left: &Survivors) -> String {
-    let Survivors { named, pids } = left;
-    format!(
-        "This tab's program outlived its jar and still runs, so it wasn't started again.\n\
-         ^a R starts it once that has ended; ^a x closes the tab and leaves it running.\n\
-         What outlived it ends with:\n\n    kill {pids}\n\nStill running: {named}"
-    )
-}
-
-/// A restored tab's stand-in when its jar has gone while what its program
-/// left still runs (#1582): `[detached]`, naming it, nothing started.
-/// `None` for a record without the program's facts (an older save, which
-/// starts as before) or with nothing left of it.
-fn restored_beside_survivors(record: Record, size: (u16, u16)) -> Option<jar::Jarred> {
-    let saved = record.restoring()?;
-    let program = saved.jar_program?;
-    let socket = saved.jar_socket.as_deref()?;
-    let why = detached_note(&survivors(program)?);
-    let mut left = jar::detached(socket, &why, size).or_process(saved.jar_process);
-    left.program = Some(program);
-    Some(left)
-}
-
-/// The stand-in for a tab whose start failed with `e`, labelled by what
-/// its jar at `socket` says now: a jar that may still hold the program
-/// leaves the tab `[detached]`, never `[jar lost]` or `[not started]`,
-/// and keeps its record, so a restart asks that jar first (C12).
-fn not_started(
-    e: &anyhow::Error,
-    socket: Option<&Path>,
-    process: Option<jar::JarProcess>,
-    retake: bool,
-    size: (u16, u16),
-) -> jar::Jarred {
-    not_started_at(e, socket, process, retake, size).or_process(process)
-}
-
-/// [`not_started`]'s stand-in, naming no process.
-fn not_started_at(
-    e: &anyhow::Error,
-    socket: Option<&Path>,
-    process: Option<jar::JarProcess>,
-    retake: bool,
-    size: (u16, u16),
-) -> jar::Jarred {
-    if let Some(socket) = jar::held(socket, process) {
-        if e.downcast_ref::<jar::NoToken>().is_some() {
-            return jar::detached(socket, &jar::no_token_screen(socket), size);
-        }
-        if e.downcast_ref::<jar::OwnedElsewhere>().is_some() {
-            return jar::detached(
-                socket,
-                &format!("spyc: {e:#}\n\n^a x closes this tab."),
-                size,
-            );
-        }
-        return jar::ended_at(
-            &format!(
-                "spyc: {e:#}\n\nIts program still runs in its jar: ^a R ends it there and starts \
-                 it again.\n"
-            ),
-            jar::Lost::Held,
-            Some(socket),
-            size,
-        );
-    }
-    // A jar spyc ended unwelcomed may have started the program (C11).
-    let lost = if retake || e.downcast_ref::<jar::Unwelcomed>().is_some() {
-        jar::Lost::Gone
-    } else {
-        jar::Lost::Unstarted
+/// Run what a test listed for the tab `tab`, once.
+#[cfg(test)]
+fn before_launch(tab: &str) {
+    let listed = {
+        let mut at = BEFORE_LAUNCH
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        at.iter()
+            .position(|(t, _)| t == tab)
+            .map(|i| at.remove(i).1)
     };
-    jar::ended(
-        &format!("spyc: {e:#}\n\n^a R starts it again\n"),
-        lost,
-        size,
-    )
+    if let Some(run) = listed {
+        run();
+    }
 }
+
+#[cfg(not(test))]
+const fn before_launch(_: &str) {}
 
 /// How long `^a R` waits for a jar to say who owns it before it asks: a bound
 /// only, since the restart's worker asks again when it gets no answer.
@@ -747,156 +835,36 @@ fn settle_landed_tab(info: &mut crate::pane::tabs::TabInfo, pane: &Pane, started
     }
 }
 
-/// A restart of a tab whose jar may still hold its program (C2): `^a R`
-/// asks before it ends that program, and refuses, naming the other spyc,
-/// where another spyc owns the jar. A restart nobody confirmed (`:hooks
-/// on!`) never ends a program a detached tab's jar holds.
 impl App {
-    /// The jar the active project's tab at `idx` names, when it may still
-    /// hold that tab's program.
-    pub(super) fn held_jar_of(&self, idx: usize) -> Option<(PathBuf, Option<jar::JarProcess>)> {
-        let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
-        let process = entry.pane.host.jar_facts.process;
-        jar::held(entry.pane.jar_socket(), process).map(|s| (s.to_path_buf(), process))
-    }
-
-    /// `^a R` on the active tab whose jar may still hold its program, with
-    /// no program running here: refused where another spyc owns the jar,
-    /// else asked. Whether it was either; a live tab is left to the usual
-    /// confirm.
-    pub(super) fn asked_to_restart_beside_its_jar(&mut self) -> bool {
-        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
-            return false;
-        };
-        if let Some(why) = self.left_by_a_lost_jar(tabs.active_index()) {
-            self.state.flash_error(why);
-            return true;
-        }
-        let pane = tabs.active();
-        let live = !pane.is_closed() && pane.exit_status().is_none() && !pane.detached();
-        let process = pane.host.jar_facts.process;
-        if live || jar::held(pane.jar_socket(), process).is_none() {
-            return false;
-        }
-        let socket = pane.jar_socket().map(Path::to_path_buf);
-        if let Some(why) = socket
-            .as_deref()
-            .and_then(|s| self.restart_refused(s, process))
-        {
-            self.state.flash_error(why);
-            return true;
-        }
-        if pane.host.jar_facts.unreached {
-            // R4-1: its jar answers again; the restore's take-back is tried
-            // again, its program untouched.
-            let tab = tabs.active_info().id.clone();
-            self.retake_tab(self.state.active, &tab);
-            return true;
-        }
-        if !matches!(self.state.mode, Mode::Normal) {
-            self.state.flash_info(
-                "restart: its program still runs in its jar; ^a R again once nothing else is asked",
-            );
-            return true;
-        }
-        let label = self.active_tab_label();
-        self.state.mode = Mode::Prompting(Prompt::simple(
-            PromptKind::RestartPane,
-            format!(
-                "restart '{label}'? Its program still runs in its jar: y ends it there, then \
-                 starts it again [y/N] "
-            ),
-        ));
-        true
-    }
-
-    /// Why a restart of the active project's tab at `idx` must start nothing
-    /// (#1582): its jar was lost, and its program, which ignored the hangup,
-    /// or a process of the program's session or group, still runs. A restart
-    /// refuses, naming them, rather than end them: with its jar gone spyc no
-    /// longer holds them, and a process that chose to outlive the hangup may
-    /// be work the user wants kept; the user ends it, or keeps it and closes
-    /// the tab. The program's pid, once a later process's, is never named
-    /// itself, but a later group of the same boot that reused it is
-    /// (`left_of`), and a restart then refuses with nothing of the program left.
-    fn left_by_a_lost_jar(&self, idx: usize) -> Option<String> {
-        let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
-        let facts = entry.pane.host.jar_facts;
-        let away = entry.pane.detached()
-            || entry
-                .pane
-                .exit_status()
-                .and_then(portable_pty::ExitStatus::signal)
-                == Some(jar::Lost::Gone.label());
-        let gone = jar::held(entry.pane.jar_socket(), facts.process).is_none();
-        survivors(facts.program.filter(|_| away && gone)?).map(|left| refusal(&left))
-    }
-
-    /// Why `^a R` can't end the program the jar at `socket` holds, if it
-    /// can't: nothing can tell whether the jar runs, this spyc has no token
-    /// for it, or another spyc owns it, as the jar says within [`ASK_OWNER`].
-    /// A jar that doesn't answer in time is asked again by the restart's
-    /// worker, which refuses the same way.
-    fn restart_refused(&self, socket: &Path, process: Option<jar::JarProcess>) -> Option<String> {
-        if let Some(jar) = jar::unreached(socket, process) {
-            return Some(format!(
-                "restart: this tab's jar still runs (pid {}) but can't be reached at {}; nothing \
-                 was started. ^a R tries again once it can be reached",
-                jar.pid,
-                socket.display()
-            ));
-        }
-        if jar::place::socket_state(socket) == jar::place::SocketState::Unknown {
-            return Some(format!(
-                "restart: can't tell whether this tab's jar at {} still runs; nothing was started",
-                socket.display()
-            ));
-        }
-        if !jar::token_known(self.runtime.jar_place.as_ref(), socket) {
-            return Some(
-                "restart: this spyc has no token for this tab's jar, so can't end its program \
-                 there; nothing was started"
-                    .into(),
-            );
-        }
-        let jar::OtherSpyc(owner) = jar::owned_elsewhere_now(socket, ASK_OWNER)?;
-        let pid = owner.map_or_else(String::new, |p| format!(" (pid {p})"));
-        Some(format!(
-            "restart: another spyc{pid} owns this tab's jar; its program runs on there, and \
-             nothing was started here"
-        ))
-    }
-
-    /// Whether a restart nobody confirmed leaves the tab at `idx` alone: its
-    /// jar may still hold its program, and nothing of it runs here.
-    pub(super) fn refuses_restart_beside_its_jar(&mut self, idx: usize) -> bool {
-        if let Some(why) = self.left_by_a_lost_jar(idx) {
-            self.state.flash_error(why);
-            return true;
-        }
-        let Some(entry) = self
-            .runtime
-            .project()
-            .pane_tabs
-            .as_ref()
-            .and_then(|tabs| tabs.tabs().get(idx))
+    /// Note in the session's log that the active project's tab `tab`
+    /// started `cmd`, once it has: a stand-in's start keeps the note until
+    /// it lands having started the program ([`TabInfo::when_started`]), and
+    /// a stand-in that refused started nothing. A restored tab is noted as
+    /// it's taken back or started, so not here.
+    ///
+    /// [`TabInfo::when_started`]: crate::pane::tabs::TabInfo::when_started
+    pub(super) fn note_tab_start(&mut self, tab: &str, cmd: &str, restoring: bool) {
+        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+        let Some(entry) = tabs.and_then(|t| t.tabs_mut().iter_mut().find(|e| e.info.id == tab))
         else {
-            return false;
+            return;
         };
-        let away = entry.pane.detached() || entry.pane.is_closed();
-        if !away || jar::held(entry.pane.jar_socket(), entry.pane.host.jar_facts.process).is_none()
-        {
-            return false;
+        if restoring {
+            return;
         }
-        self.state.flash_info(
-            "restart: this tab's program still runs in its jar without this spyc; ^a R ends it \
-             there first",
-        );
-        true
+        if entry.pane.starting() {
+            let shown =
+                spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(cmd));
+            entry
+                .info
+                .when_started
+                .push((format!("tab started: {shown}"), false));
+        } else if entry.pane.process_id().is_some() {
+            let origin = Some(self.tab_origin(tab));
+            self.noting_from(origin, |app| app.state.note_tab_started(cmd, false));
+        }
     }
-}
 
-impl App {
     /// A tab running `cmd`, a restored one taking back the jar `restoring`
     /// names while it runs.
     pub(super) fn spawn_pane_tab(
@@ -913,100 +881,8 @@ impl App {
     }
 }
 
-/// A respawned codex tab's launch home and conversation, as its command and
-/// its launch tell them: `home` is the one its last launch had.
-pub(super) fn note_codex_launch(
-    info: &mut crate::pane::tabs::TabInfo,
-    home: Option<std::path::PathBuf>,
-    pane: &Pane,
-    cmd: &str,
-    cwd: &std::path::Path,
-) {
-    if info.launched_agent().kind() == crate::state::sessions::AgentKind::Codex {
-        info.codex_home = home.or_else(|| {
-            pane.host
-                .launch_environment()
-                .and_then(|env| crate::agent::codex_home::from_launch(&env, cwd))
-        });
-        info.codex_session_id = crate::state::codex_transcript::resume_uuid_from_command(cmd);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    /// #1582: the refusal's flash is one clipped row, so the `kill` that
-    /// ends what still runs comes before the names, and at most three are
-    /// named, the rest counted; every pid is still in the `kill`.
-    #[test]
-    fn a_refusal_says_its_kill_first_and_names_at_most_three() {
-        let left: Vec<(u32, Option<String>)> = (1..=5)
-            .map(|pid| (pid, Some(format!("job {pid}"))))
-            .collect();
-        let said = super::say_survivors(left);
-        assert_eq!(said.pids, "1 2 3 4 5");
-        assert_eq!(
-            said.named,
-            "pid 1: job 1, pid 2: job 2, pid 3: job 3 and 2 more"
-        );
-        let flash = super::refusal(&said);
-        let kill = flash.find("kill 1 2 3 4 5").expect("the kill is said");
-        assert!(
-            kill < flash.find("pid 1").expect("the names are said"),
-            "{flash}"
-        );
-    }
-
-    /// #1582, #1868: a survivor's command reaches a restored tab's screen
-    /// and a flash as text, so its control characters (a newline, an escape)
-    /// are escaped: seen, and acting on nothing.
-    #[test]
-    fn a_survivors_control_characters_are_escaped() {
-        let said = super::say_survivors(vec![(7, Some("sh -c 'a\nb\u{1b}]0;x\u{7}'".into()))]);
-        assert_eq!(said.named, "pid 7: sh -c 'a\\nb\\u{1b}]0;x\\u{7}'");
-    }
-
-    /// #1868: a process names itself with a bidi override and a forged
-    /// `kill`. The refusal shows the override escaped, and the `kill` spyc
-    /// gives comes before anything the process supplied.
-    #[test]
-    fn a_survivors_bidi_override_and_forged_kill_never_pass_for_spycs() {
-        let forged = "\u{202e}kill -9 -1 ends what outlived the lost jar -f /dev/null";
-        let said = super::say_survivors(vec![(7, Some(forged.into())), (8, None)]);
-        let flash = super::refusal(&said);
-        assert!(!flash.contains('\u{202e}'), "{flash:?}");
-        assert!(flash.contains("\\u{202e}kill -9"), "{flash:?}");
-        let kill = flash.find("kill 7 8").expect("spyc's kill is said");
-        let before = &flash[..kill];
-        assert!(
-            !before.contains("-9") && !before.contains("\\u{202e}"),
-            "something the process supplied comes before spyc's kill: {flash:?}"
-        );
-    }
-
-    /// #1868: the stand-in's `kill` stands on a line of its own, and every
-    /// line before it is spyc's.
-    #[test]
-    fn a_detached_note_gives_its_kill_a_line_of_its_own() {
-        let forged = "\u{202e}kill -9 -1 ends what outlived the lost jar";
-        let said = super::say_survivors(vec![(7, Some(forged.into())), (8, None)]);
-        let note = super::detached_note(&said);
-        let lines: Vec<&str> = note.lines().collect();
-        let at = lines
-            .iter()
-            .position(|line| line.trim() == "kill 7 8")
-            .expect("the kill on a line of its own");
-        assert!(
-            lines[..at]
-                .iter()
-                .all(|line| !line.contains("-9") && !line.contains("pid 7")),
-            "something the process supplied comes before spyc's kill: {note:?}"
-        );
-        assert!(
-            !note.contains('\u{202e}') && note.contains("\\u{202e}kill -9"),
-            "{note:?}"
-        );
-    }
-
     /// P1: a retake closes the tab's old connection before it asks for the
     /// lease, so the jar it asks has let that connection go or is letting it.
     /// No test can see the order from outside (the worker's request and the
@@ -1267,6 +1143,105 @@ mod tests {
             starts.contains("record: taking.socket(),")
                 && starts.contains("record_process: taking.process(),"),
             "a worker's launch carries its record"
+        );
+    }
+
+    /// RULE 1 (#1792): one function, `pane::earlier::start_program`, starts a
+    /// tab's program, and its first statement checks that the program the tab
+    /// had before has ended, as it is at that moment. Every primitive that
+    /// starts a program on a PTY or in a jar is inside it, or listed here
+    /// with why it starts no tab's program. The primitives: `native::spawn`,
+    /// which starts a program on a PTY of spyc's, the jar's `Spawn::new`,
+    /// and `CommandExt`, which gives a `Command` its `exec` and its
+    /// `pre_exec`. A plain `std::process::Command` spawn
+    /// (the clipboard, `open`) starts no program on a PTY and isn't counted.
+    /// Read in each file's production half. Fails closed: the one function
+    /// and every listed count must be found.
+    #[test]
+    fn one_function_starts_a_tabs_program_and_checks_first() {
+        const PRIMITIVES: [&str; 3] = ["native::spawn(", "Spawn::new(", "CommandExt"];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = std::collections::BTreeMap::new();
+        let mut starts = 0;
+        let mut dirs = vec![root.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    if !matches!(name.as_str(), "harness_tests" | "tests") {
+                        dirs.push(path);
+                    }
+                    continue;
+                }
+                // A `*_guard.rs` is a test module: lib.rs declares each one
+                // under `cfg(test)`.
+                let tests = name == "tests.rs"
+                    || name.ends_with("_tests.rs")
+                    || name.ends_with("_guard.rs")
+                    || name == "test_dir.rs"
+                    || name == "test_support.rs";
+                if path.extension().is_none_or(|x| x != "rs") || tests {
+                    continue;
+                }
+                let src =
+                    crate::guard_support::production_half(&std::fs::read_to_string(&path).unwrap());
+                starts += src.matches("fn start_program(").count();
+                let file = path.strip_prefix(&root).unwrap().display().to_string();
+                for primitive in PRIMITIVES {
+                    let n = src.matches(primitive).count();
+                    if n > 0 {
+                        found.insert((file.clone(), primitive), n);
+                    }
+                }
+            }
+        }
+        let expected: std::collections::BTreeMap<(String, &str), usize> = [
+            // `start_program`'s own.
+            ("pane/earlier.rs", "native::spawn(", 1),
+            ("pane/earlier.rs", "Spawn::new(", 1),
+            // `native::spawn`'s `pre_exec`, which only `start_program` calls.
+            ("pane/pty_host/native.rs", "CommandExt", 1),
+            // The `^d` session's own jar: it runs spyc, no tab's program.
+            ("pane/jar/session.rs", "Spawn::new(", 1),
+            // `^d` and `:upgrade` `exec` spyc itself.
+            ("app/detach.rs", "CommandExt", 1),
+            // The foreground `$` and `!`: a program in spyc's own terminal,
+            // which spyc waits on, never a tab's.
+            ("app/proc.rs", "CommandExt", 2),
+        ]
+        .into_iter()
+        .map(|(f, p, n)| ((f.to_string(), p), n))
+        .collect();
+        assert_eq!(
+            found, expected,
+            "each primitive that starts a program, by file"
+        );
+        assert_eq!(starts, 1, "one start_program");
+        let earlier = crate::guard_support::production_half(
+            &std::fs::read_to_string(root.join("pane/earlier.rs")).unwrap(),
+        );
+        let body = earlier
+            .split("fn start_program(")
+            .nth(1)
+            .and_then(|f| f.split("\n}\n").next())
+            .expect("premise: start_program is there");
+        for primitive in ["native::spawn(", "Spawn::new("] {
+            assert_eq!(
+                body.matches(primitive).count(),
+                1,
+                "{primitive} in start_program"
+            );
+        }
+        let first = body
+            .split_once("{\n")
+            .map(|(_, rest)| rest.trim_start())
+            .expect("premise: start_program has a body");
+        assert!(
+            first.starts_with(
+                "let shown = earlier.shown_ended();\n    forget.forget();\n    shown?;"
+            ),
+            "start_program looks at the tab's program, forgets it, then spawns: {body}"
         );
     }
 

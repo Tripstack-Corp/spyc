@@ -268,10 +268,11 @@ fn keys_typed_into_a_starting_tab_are_dropped() {
 
 /// Test 6 of the timer brief: a jar that ends without answering fails its
 /// tab, says why, and ran nothing (one that runs on is waited for, never
-/// failed on time: #1473); `^a R` starts the tab again, and with a jar that
-/// answers it goes live.
+/// failed on time: #1473). Nothing names what that start may have started
+/// (option 1, #1792), so `^a R` refuses, even with a jar that answers, and
+/// starts nothing.
 #[test]
-fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_starts_again() {
+fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_refuses() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         // Silent until the test makes `answers`. A mark the first start wrote
@@ -309,10 +310,16 @@ fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_starts_again() {
         std::fs::write(&answers, "").unwrap();
         app.restart_active_tab_now();
         land(&mut app);
-        // Never a word the failure's own text holds ("^a R starts it again").
-        type_into(&mut app, b"restarted\r");
-        shows(&mut app, "restarted");
-        assert_started_once(&mut app, dir.path(), &ran);
+        // A verdict either way: the restart starts the program, or refuses.
+        eventually("the restart to start the program or refuse", || {
+            app.drain_pane_output();
+            ran.exists() || screen(&mut app).contains("restart: nothing was started")
+        });
+        assert!(
+            !ran.exists(),
+            "a restart started a program nothing named: {}",
+            screen(&mut app)
+        );
     });
 }
 
@@ -399,6 +406,7 @@ fn a_restored_tab_whose_jar_is_stopped_is_taken_back_once_it_answers() {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         };
         assert!(app.spawn_pane_tab(
             &program,
@@ -581,9 +589,10 @@ pub(super) fn offering(app: &App) -> bool {
 
 /// No usable jar, with jars on: the tab doesn't start, says to check spyc's
 /// installation, and spyc offers to run tabs without jars. Taken, the tab's
-/// program runs once, outside any jar, and so does a tab opened after.
+/// program runs once, outside any jar, and so does a tab opened after: its
+/// jar's spawn failed, so nothing ran in its place (#1792, the owner's (B)).
 #[test]
-fn with_no_usable_jar_a_tab_runs_without_one_once_the_user_says_so() {
+fn with_no_usable_jar_a_tab_opened_once_the_user_says_so_runs_without_one() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let missing = dir.path().join("missing").join("spyc-jar");
@@ -600,6 +609,15 @@ fn with_no_usable_jar_a_tab_runs_without_one_once_the_user_says_so() {
         assert!(matches!(fx.as_slice(), [Effect::RunTabsWithoutJars]));
         app.run_tabs_without_jars();
         assert!(!offering(&app));
+        eventually("the tab to run its program or refuse", || {
+            app.drain_pane_output();
+            ran.exists() || screen(&mut app).contains("nothing was started")
+        });
+        assert!(
+            ran.exists(),
+            "the tab refused to start: {}",
+            screen(&mut app)
+        );
         assert!(!tabs(&mut app).active().starting(), "started without a jar");
         assert!(tabs(&mut app).active().jar_socket().is_none(), "no jar");
         type_into(&mut app, b"typed\r");
@@ -850,6 +868,7 @@ fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         };
         app.spawn_pane_tab(
             &program,

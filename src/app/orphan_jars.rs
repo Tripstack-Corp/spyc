@@ -388,6 +388,7 @@ fn saved_tab(o: Orphan) -> SavedTab {
         jar_process: None,
         jar_program: None,
         jar_socket: Some(o.socket),
+        program_state: crate::state::sessions::SavedProgramState::Running,
     }
 }
 

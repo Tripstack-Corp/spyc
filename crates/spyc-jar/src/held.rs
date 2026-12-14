@@ -64,7 +64,8 @@ struct Acceptor {
     thread: Option<thread::JoinHandle<()>>,
 }
 
-/// How long a connection's write, and a lookup's question, may take.
+/// How long a lookup's question and its answer may take, and how often the
+/// drain looks again for output.
 const WAIT: Duration = Duration::from_secs(5);
 /// How long the program has to go after `SIGHUP` before `SIGKILL`.
 const HANGUP_GRACE: Duration = Duration::from_secs(2);
@@ -86,6 +87,7 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
     if let Some(socket) = &socket {
         crate::record::note(
             socket,
+            crate::record::Kind::Failure,
             &format!("the upgrade's new image holds its program: {cause}"),
         );
     }
@@ -177,11 +179,21 @@ fn drain(held: &Held, mut pty: File) {
     }
 }
 
-/// Reap the program, and end the jar once no child is left.
+/// Reap the program, writing how it ended to the record (#1792), and end
+/// the jar once no child is left.
 fn reap(held: &Held) {
-    while let Ok(_) | Err(rustix::io::Errno::INTR) =
-        rustix::process::wait(rustix::process::WaitOptions::empty())
-    {}
+    loop {
+        match rustix::process::wait(rustix::process::WaitOptions::empty()) {
+            Ok(Some((pid, status))) => {
+                if let Some(socket) = &held.socket {
+                    let line = crate::record::program_ended(pid.as_raw_nonzero().get(), status);
+                    crate::record::note(socket, crate::record::Kind::ProgramEnd, &line);
+                }
+            }
+            Ok(None) | Err(rustix::io::Errno::INTR) => {}
+            Err(_) => break,
+        }
+    }
     *held
         .childless
         .lock()
@@ -191,11 +203,14 @@ fn reap(held: &Held) {
 }
 
 /// One connection that crossed: told why, then answered until it goes.
+/// It has gone when it closes: a write to a client that stops reading waits
+/// for it, since a stalled write says the client is slow, not gone, and the
+/// last connection's end ends the program (#1922).
 fn carried(held: &Held, sock: &UnixStream) {
     crate::jar::no_sigpipe(sock);
     let _ = sock.set_nonblocking(false);
     let _ = sock.set_read_timeout(None);
-    let _ = sock.set_write_timeout(Some(WAIT));
+    let _ = sock.set_write_timeout(None);
     let refused = || Msg::Refused {
         reason: reason::UPGRADE_FAILED,
         why: held.why.clone(),

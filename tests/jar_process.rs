@@ -234,7 +234,13 @@ impl Jar {
             c
         };
         test_jars::tie(&mut command);
+        // A jar's standard error is a person's to read, and tests compare it
+        // exactly: with `RUST_BACKTRACE` or `RUST_LIB_BACKTRACE` set, as CI
+        // sets it, anyhow adds a backtrace after the `Error:` line. A test
+        // that wants one sets it in `env`.
         let process = command
+            .env_remove("RUST_BACKTRACE")
+            .env_remove("RUST_LIB_BACKTRACE")
             .env("SPYC_JAR_STRETCH", STRETCHED)
             .envs(env.iter().copied())
             .args(["--wire", "1"])

@@ -362,6 +362,14 @@ impl App {
             jar: None,
             record: None,
             record_process: None,
+            earlier: match slot {
+                TabSlot::Replace(idx) => self.earlier_of(idx),
+                TabSlot::Append => record.restoring().map_or(
+                    crate::pane::earlier::Earlier::None,
+                    crate::pane::earlier::Earlier::of_saved,
+                ),
+            },
+            forget: crate::pane::earlier::Forget::default(),
         };
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
@@ -383,10 +391,7 @@ impl App {
                     (Some(tabs), TabSlot::Append) => tabs.push(entry),
                     (None, _) => self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry)),
                 }
-                let origin = Some(self.tab_origin(&pane_id));
-                self.noting_from(origin, |app| {
-                    app.state.note_tab_started(cmd, restoring);
-                });
+                self.note_tab_start(&pane_id, cmd, restoring);
                 // The first launch of an agent asks whether to wire it. After
                 // the tab exists, so the prompt doesn't cover a missing pane.
                 self.offer_wiring(kind);
@@ -402,7 +407,8 @@ impl App {
     /// Respawn `cmd` (an agent) into the tab at `tab_idx`, replacing whatever
     /// is there, with the agent env (`SPYC_MCP_SOCK` + `SPYC_PANE_ID`) injected
     /// so the fresh process can report status — the same env `open_pane_tab_in`
-    /// gives a launched agent. The CALLER kills the prior child first. When
+    /// gives a launched agent. The CALLER kills a prior child on a PTY of
+    /// spyc's first; one in a jar the start ends there (#1792). When
     /// `resume_sid` is `Some`, arms the `/resume <sid>` stdin injection (shared
     /// with session restore) so a Claude conversation is recovered after the
     /// banner settles. Returns whether the spawn succeeded; prunes any orphaned
@@ -490,9 +496,13 @@ impl App {
             jar: None,
             record: None,
             record_process: None,
+            earlier: self.earlier_of(tab_idx),
+            forget: crate::pane::earlier::Forget::default(),
         };
         let replaced = self.held_jar_of(tab_idx);
-        let record = Record::replacing(replaced.as_ref());
+        let lost = self.lost_jar_of(tab_idx);
+        between_read_and_start(replaced.as_ref().map(|(s, _)| s.as_path()));
+        let record = Record::replacing(replaced.as_ref(), lost.as_ref());
         match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
             Ok(p) => {
                 super::pane_starts::note_codex_launch(&mut info, home, &p, cmd, cwd);
@@ -658,6 +668,14 @@ impl App {
             .pane_tabs
             .as_ref()
             .map(|t| t.active_info().claim_owner.clone());
+        // A restart that has sent its kill starts nothing once its tab
+        // closes, and the close says so, naming the jar.
+        let told = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|t| t.active().restart_told_to_end());
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && !tabs.close_active()
         {
@@ -666,6 +684,12 @@ impl App {
             self.state.active_project_mut().focus = state::Focus::FileList;
             self.view.needs_full_repaint = true;
             self.state.flash_info("pane: last tab closed");
+        }
+        if let Some(socket) = told {
+            self.state.flash_info(format!(
+                "pane: tab closed: {}",
+                crate::pane::jar::ToldToEnd(socket)
+            ));
         }
         if let Some(owner) = closing_owner {
             self.state.scope_registry.retain(|c| c.owner != owner);
@@ -742,20 +766,25 @@ impl App {
             }
         };
         let replaced = self.held_jar_of(idx);
+        let lost = self.lost_jar_of(idx);
+        between_read_and_start(replaced.as_ref().map(|(s, _)| s.as_path()));
         // Kill the outgoing child before its replacement spawns, so two agents
         // never briefly share the cwd; `replace_at` reaps the rest of the tree.
-        if let Some(entry) = self
-            .runtime
-            .project_mut()
-            .pane_tabs
-            .as_mut()
-            .and_then(|tabs| tabs.tabs_mut().get_mut(idx))
+        // A program in a jar is ended there by the start, over the tab's own
+        // connection, once nothing refuses the restart (#1792).
+        if replaced.is_none()
+            && let Some(entry) = self
+                .runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .and_then(|tabs| tabs.tabs_mut().get_mut(idx))
         {
-            entry.pane.try_kill();
+            entry.pane.end_for_restart();
         }
         // A failed spawn leaves the existing tab in place — keep
         // `open_pane_tab_into`'s error flash rather than claiming success.
-        let record = Record::replacing(replaced.as_ref());
+        let record = Record::replacing(replaced.as_ref(), lost.as_ref());
         if !self.open_pane_tab_into(&restart.command, &cwd, TabSlot::Replace(idx), record) {
             return;
         }
@@ -799,11 +828,15 @@ impl App {
             .and_then(|tabs| tabs.tabs().get(idx))
             .map(|entry| entry.info.id.clone())
             .map(|id| self.tab_origin(&id));
-        self.noting_from(origin, |app| {
-            let shown =
-                spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(&cmd));
-            app.state.flash_info(restart.note(&shown));
-        });
+        let shown = spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(&cmd));
+        let note = restart.note(&shown);
+        let entry = self.runtime.project_mut().pane_tabs.as_mut();
+        match entry.and_then(|tabs| tabs.tabs_mut().get_mut(idx)) {
+            // A stand-in's restart is said once it has started its program.
+            Some(e) if e.pane.starting() => e.info.when_started.push((note, true)),
+            Some(e) if e.pane.process_id().is_none() => {}
+            _ => self.noting_from(origin, |app| app.state.flash_info(note)),
+        }
     }
 
     /// ^W j / ^W k — set keyboard focus directionally (no wrap).
@@ -923,6 +956,39 @@ impl App {
         }
     }
 }
+
+/// What a test lists for the jar at a socket, run once where a restart has
+/// read that jar and its start hasn't yet looked: the window in which a jar
+/// can go (#1792, the refuter's round 4).
+#[cfg(test)]
+pub(super) static BETWEEN_READ_AND_START: std::sync::Mutex<Vec<(std::path::PathBuf, Between)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// What a test runs in that window.
+#[cfg(test)]
+pub(super) type Between = Box<dyn FnOnce() + Send>;
+
+/// Run what a test listed for the jar at `socket`, once.
+#[cfg(test)]
+fn between_read_and_start(socket: Option<&std::path::Path>) {
+    let Some(socket) = socket else {
+        return;
+    };
+    let listed = {
+        let mut at = BETWEEN_READ_AND_START
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        at.iter()
+            .position(|(s, _)| s == socket)
+            .map(|i| at.remove(i).1)
+    };
+    if let Some(run) = listed {
+        run();
+    }
+}
+
+#[cfg(not(test))]
+const fn between_read_and_start(_: Option<&std::path::Path>) {}
 
 #[cfg(test)]
 mod confirm_tests {

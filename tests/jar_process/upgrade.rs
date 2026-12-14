@@ -957,3 +957,240 @@ fn input_typed_as_the_jar_parks_reaches_the_program_and_the_upgrade_goes_ahead()
     );
     read_until(&mut owner, true, |s| s.contains("typed-as-it-parks"));
 }
+
+/// How long a test holds the holder mid-blob: past the 2 s a new image once
+/// waited for the blob's next byte (#1921). A lower bound on the hold, which
+/// load only lengthens.
+const HOLDER_HELD: Duration = Duration::from_secs(10);
+
+/// #1921: a holder held mid-blob, past the new image's wait for its next
+/// byte, still hands the program over once it goes on: its end of the pipe
+/// stays open, so the blob is still coming. The upgrade is answered
+/// `upgraded`, and the program outlives its owner.
+#[test]
+fn a_holder_held_mid_blob_still_hands_the_program_over() {
+    let pause = Pause::new(&["holder-blob"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    let program = jar.program.expect("the program's pid");
+    let next = next_binary(jar.dir.path());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asking = std::thread::spawn(move || {
+        let mut seen = Seen::default();
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        let _ = tx.send(answer);
+        owner
+    });
+    let held = pause.reached("holder-blob");
+    std::thread::sleep(HOLDER_HELD);
+    drop(held);
+    let answer = received(&rx, "the upgrade's answer");
+    let owner = asking.join().expect("the asking thread");
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "a holder held mid-blob lost the upgrade: {answer:?}"
+    );
+    drop(owner);
+    eventually("the jar's owner to have gone", || {
+        described(&jar, "owner") != "connected"
+    });
+    assert!(
+        running(program),
+        "the program ended with its owner after a holder was held mid-blob"
+    );
+}
+
+/// A counting jar's upgrade to its own binary, its holder held at
+/// `holder-blob`, mid-blob (the blob's length sent, its bytes not), and the
+/// new image started, reading the blob. The owner asks on a thread, which
+/// sends the answer and hands the owner back.
+struct MidBlob {
+    jar: Jar,
+    program: u32,
+    /// The holder, killed if the test ends before the new image reaps it.
+    holder: Holder,
+    /// The pause's end, which holds the holder there until dropped.
+    held: std::fs::File,
+    answer: std::sync::mpsc::Receiver<Option<Msg>>,
+    asking: std::thread::JoinHandle<Client>,
+    _pause: Pause,
+}
+
+impl MidBlob {
+    fn start() -> Self {
+        let pause = Pause::new(&["holder-blob"]);
+        let mut jar = Jar::start_env(&pause.env(), &[], &counter());
+        let mut owner = jar.connect(Role::Owner);
+        let program = jar.program.expect("the program's pid");
+        let pid_at = jar.dir.path().join("holder.pid");
+        let resumed = jar.dir.path().join("resumed");
+        let script = jar_script(
+            jar.dir.path(),
+            "jar-telling-holder",
+            &format!(
+                "hold-handover) echo $$ > {};;\nresume-handover) : > {};;",
+                pid_at.display(),
+                resumed.display()
+            ),
+        );
+        let (tx, answer) = std::sync::mpsc::channel();
+        let asking = std::thread::spawn(move || {
+            let mut seen = Seen::default();
+            let (answer, _) = upgrade_answer(&mut owner, &mut seen, &script, UPGRADE_AT_MOST);
+            let _ = tx.send(answer);
+            owner
+        });
+        let held = pause.reached("holder-blob");
+        // The jar `exec`s the new image only once the holder has answered:
+        // a holder stopped or killed before then fails the upgrade instead.
+        eventually("the new image to have started", || resumed.exists());
+        let holder = std::fs::read_to_string(&pid_at)
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .expect("the holder's pid, written before it ran");
+        Self {
+            jar,
+            program,
+            holder: Holder(Some(holder)),
+            held,
+            answer,
+            asking,
+            _pause: pause,
+        }
+    }
+
+    /// Send the holder `signal`.
+    fn signal_holder(&self, signal: rustix::process::Signal) {
+        if let Some(pid) = self
+            .holder
+            .0
+            .and_then(|p| i32::try_from(p).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, signal);
+        }
+    }
+
+    /// Let the holder go on, and want the upgrade answered `upgraded`, the
+    /// holder ended by the new image, and the program to outlive its owner.
+    fn assert_handed_over(self, what: &str) {
+        let Self {
+            jar,
+            program,
+            mut holder,
+            held,
+            answer,
+            asking,
+            _pause,
+        } = self;
+        drop(held);
+        let answer = received(&answer, "the upgrade's answer");
+        let owner = asking.join().expect("the asking thread");
+        assert!(
+            matches!(answer, Some(Msg::Upgraded { .. })),
+            "{what}: the upgrade was lost: {answer:?}"
+        );
+        // The new image ended and reaped it before it resumed.
+        holder.0 = None;
+        drop(owner);
+        eventually("the jar's owner to have gone", || {
+            described(&jar, "owner") != "connected"
+        });
+        assert!(running(program), "{what}: the program ended with its owner");
+    }
+}
+
+/// How long #1921's test keeps a holder stopped mid-blob: past the 2 s a new
+/// image once waited for the blob's next byte. A lower bound on the stop,
+/// which load only lengthens.
+const HOLDER_STOPPED: Duration = Duration::from_secs(5);
+
+/// #1921, the owner's test: a holder stopped mid-blob for 5 s, then
+/// continued, still hands the program over. For those 5 s it sends nothing
+/// of the blob: it is stopped, and held at `holder-blob` too, so a continue
+/// signal from the new image doesn't end its silence early. The upgrade is
+/// answered `upgraded`, and the program outlives its owner.
+#[test]
+fn a_holder_stopped_mid_blob_for_5_s_then_continued_hands_the_program_over() {
+    let mid = MidBlob::start();
+    mid.signal_holder(rustix::process::Signal::STOP);
+    std::thread::sleep(HOLDER_STOPPED);
+    mid.signal_holder(rustix::process::Signal::CONT);
+    mid.assert_handed_over("a holder stopped mid-blob for 5 s, then continued");
+}
+
+/// #1921: a holder stopped mid-blob that nothing else continues is
+/// continued by the new image, which sends it `SIGCONT` while the blob
+/// doesn't come. The upgrade is answered `upgraded`, and the program
+/// outlives its owner.
+#[test]
+fn a_holder_stopped_mid_blob_is_continued_by_the_new_image() {
+    let mid = MidBlob::start();
+    mid.signal_holder(rustix::process::Signal::STOP);
+    mid.assert_handed_over("a holder stopped mid-blob, continued only by the new image");
+}
+
+/// #1921, the way out: a holder that dies mid-blob (here killed, as the
+/// person who ends a holder does) closes its end of the pipe, which ends the
+/// new image's read, and the jar holds its program. The requester hears the
+/// upgrade failed (reason 7) and why; its pings are answered and anything
+/// else is refused the same way. A lookup is answered and says the jar is
+/// held, and a new reader is refused. The program lives while a connection
+/// that crossed is open, and ends once none is.
+#[test]
+fn a_holder_that_dies_mid_blob_leaves_the_program_held() {
+    use spyc_jar::proto::reason::UPGRADE_FAILED;
+    let mid = MidBlob::start();
+    mid.signal_holder(rustix::process::Signal::KILL);
+    let MidBlob {
+        jar,
+        program,
+        mut holder,
+        held,
+        answer,
+        asking,
+        _pause,
+    } = mid;
+    let answer = received(&answer, "the upgrade's answer");
+    // The new image reaped it as it took the program into its hold.
+    holder.0 = None;
+    drop(held);
+    let mut owner = asking.join().expect("the asking thread");
+    assert!(
+        matches!(
+            &answer,
+            Some(Msg::Refused { reason, why }) if *reason == UPGRADE_FAILED && why.contains("the blob")
+        ),
+        "a holder dead mid-blob: the requester hears the upgrade failed, with the blob's end: {answer:?}"
+    );
+    owner.send(&Msg::Ping { n: 9 }).expect("ping");
+    recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 9 }));
+    owner
+        .send(&Msg::Input {
+            bytes: b"x".to_vec(),
+        })
+        .expect("input");
+    recv_matching(
+        &mut owner,
+        |m| matches!(m, Msg::Refused { reason, .. } if *reason == UPGRADE_FAILED),
+    );
+    let fields = describe_within(&jar.socket).expect("a lookup is answered");
+    assert!(
+        !field(&fields, "held").is_empty(),
+        "the description says the jar is held: {fields:?}"
+    );
+    assert_eq!(
+        refusal(try_connect(&jar, Role::Reader, TOKEN)),
+        UPGRADE_FAILED,
+        "a new reader is told why it can't read"
+    );
+    assert!(
+        running(program),
+        "the program ended though its requester is still connected"
+    );
+    drop(owner);
+    eventually(
+        "the held jar to end its program once nobody is connected",
+        || !running(program),
+    );
+}

@@ -103,7 +103,9 @@ mod checks {
 
     /// A jar that closes a restart's connection unanswered as it ends (its
     /// program's exit collected, its socket and lock not yet gone) is waited
-    /// for on its lock, not taken for one that refused the restart.
+    /// for on its lock, not taken for one that refused the restart. It
+    /// starts nothing and asserts no count of copies: `end_held` alone, not
+    /// a proof that a program never runs twice.
     #[test]
     fn a_jar_ending_as_its_restart_connects_is_waited_for() {
         let dir = TestDir::new("eh");
@@ -126,7 +128,7 @@ mod checks {
         rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
         let listener = UnixListener::bind(&socket).unwrap();
         listener.set_nonblocking(true).unwrap();
-        let ending = std::thread::spawn(move || end_held(&place, &socket, None, None));
+        let ending = std::thread::spawn(move || end_held(&place, &socket, None, None, None));
         // The restart connects, unless it read the lock free (on Linux) and
         // has nothing to end.
         let mut first = None;
@@ -151,7 +153,12 @@ mod checks {
         drop(listener);
         drop(lock);
         let ended = ending.join().unwrap();
-        assert!(ended.is_ok(), "{ended:?}");
+        // Gone before any kill went, its program's exit not seen here: the
+        // start looks for what the program left before it starts (#1792).
+        let gone_first = ended
+            .as_ref()
+            .is_err_and(|e| e.downcast_ref::<crate::pane::jar::GoneFirst>().is_some());
+        assert!(ended.is_ok() || gone_first, "{ended:?}");
     }
 
     /// A restart whose jar closes every connection unanswered and stays
@@ -162,7 +169,7 @@ mod checks {
         let dir = TestDir::new("eu");
         let (place, socket) = place_with_token(dir.path());
         let jar = listening_jar(&socket, |_, _| false);
-        let ended = end_held(&place, &socket, None, None);
+        let ended = end_held(&place, &socket, None, None, None);
         stop_jar(&socket, jar);
         let e = ended.expect_err("a restart whose jar never answered started nothing");
         assert!(
@@ -192,7 +199,7 @@ mod checks {
             counted.fetch_add(1, SeqCst);
             false
         });
-        let ended = end_held(&place, &socket, None, None);
+        let ended = end_held(&place, &socket, None, None, None);
         stop_jar(&socket, jar);
         let e = ended.expect_err("a restart its jar refused started nothing");
         assert!(format!("{e:#}").contains("not this jar's token"), "{e:#}");
@@ -277,7 +284,18 @@ mod checks {
         socket: &Path,
         jar: (Arc<AtomicBool>, std::thread::JoinHandle<()>),
     ) -> anyhow::Result<()> {
-        let started = spawn(&spec(place), "true", &["true".into()], dir, (24, 80), &[]);
+        let started = spawn(
+            &spec(place),
+            "true",
+            &["true".into()],
+            dir,
+            (24, 80),
+            &[],
+            (
+                crate::pane::earlier::Earlier::None,
+                &crate::pane::earlier::Forget::default(),
+            ),
+        );
         stop_jar(socket, jar);
         started.map(drop)
     }
@@ -350,6 +368,10 @@ mod checks {
             dir.path(),
             (24, 80),
             &[],
+            (
+                crate::pane::earlier::Earlier::None,
+                &crate::pane::earlier::Forget::default(),
+            ),
         );
         stop_jar(&socket, jar);
         let Err(e) = started else {

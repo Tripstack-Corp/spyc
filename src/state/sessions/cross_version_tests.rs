@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{AgentKind, Manifest, SavedTab, load_manifests_in};
+use super::{AgentKind, Manifest, SavedProgramState, SavedTab, load_manifests_in};
 use crate::config::AgentHudMode;
 use crate::state::scope_registry::{ScopeClaim, ScopeIntent};
 
@@ -128,11 +128,33 @@ fn an_unknown_agent_reads_as_other_and_the_session_loads() {
     }
 }
 
+/// What a tab's save knew of its program, a state this build doesn't know,
+/// reads as `running`: a restore looks for the program the save names, and
+/// with none named refuses to start the tab. The session loads.
+#[test]
+fn an_unknown_program_state_reads_as_running_and_the_session_loads() {
+    let mut file = saved();
+    file["projects"][0]["tabs"][0]["program_state"] = json!("ended");
+    let known = the_session(&file, "a known program state");
+    assert_eq!(
+        known.projects[0].tabs[0].program_state,
+        SavedProgramState::Ended,
+        "premise: a known program state reads as itself"
+    );
+    file["projects"][0]["tabs"][0]["program_state"] = json!(LATER);
+    let session = the_session(&file, "an unknown program state");
+    assert_eq!(
+        session.projects[0].tabs[0].program_state,
+        SavedProgramState::Running
+    );
+}
+
 /// The files that define the types a manifest holds. A type the walk meets
 /// in none of them, and not in [`LEAVES`], fails it: its file goes here.
 const FILES: &[&str] = &[
     "src/state/sessions/manifest.rs",
     "src/state/sessions/mod.rs",
+    "src/state/sessions/program_state.rs",
     "src/state/scope_registry.rs",
     "src/config/agent_hud.rs",
     "src/project_id.rs",
@@ -153,10 +175,16 @@ type ReadsLater = fn() -> bool;
 const TOLERANT_TYPES: &[(&str, ReadsLater)] = &[
     ("AgentKind", agent_kind_reads_a_later_value),
     ("ScopeIntent", scope_intent_reads_a_later_value),
+    ("SavedProgramState", program_state_reads_a_later_value),
 ];
 
 fn agent_kind_reads_a_later_value() -> bool {
     serde_json::from_value::<AgentKind>(json!(LATER)).is_ok_and(|kind| kind == AgentKind::Other)
+}
+
+fn program_state_reads_a_later_value() -> bool {
+    serde_json::from_value::<SavedProgramState>(json!(LATER))
+        .is_ok_and(|state| state == SavedProgramState::Running)
 }
 
 fn scope_intent_reads_a_later_value() -> bool {
@@ -184,6 +212,10 @@ const PROBES: &[(&str, fn())] = &[
     (
         "ScopeIntent",
         an_unknown_scope_intent_reads_as_editing_and_the_session_loads,
+    ),
+    (
+        "SavedProgramState",
+        an_unknown_program_state_reads_as_running_and_the_session_loads,
     ),
 ];
 
@@ -509,6 +541,12 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
             // release read version 3.
             ("jar_process", Runs),
             ("jar_program", Runs),
+            // What the save knew of its program (#1869): without it a save
+            // taken mid-start reads as one written before spyc saved it,
+            // naming the program that start replaced, and a restore starts a
+            // copy beside the start's. It came after version 3 reached main,
+            // before any release read version 3.
+            ("program_state", Runs),
             ("live", Same),
         ],
     ),
