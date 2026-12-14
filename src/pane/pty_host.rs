@@ -28,6 +28,7 @@ use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
 
+mod exit;
 #[cfg(test)]
 mod inherit_tests;
 mod input_writer;
@@ -39,6 +40,8 @@ mod reap;
 mod reap_tests;
 #[cfg(test)]
 mod stray_tests;
+pub use exit::ExitOutcome;
+use exit::digest_exit;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
 pub use input_writer::ReplyWriter;
@@ -212,36 +215,6 @@ pub struct DrainResult {
     /// across subsequent drains); `newly_closed` is only true the
     /// frame we transitioned.
     pub newly_closed: bool,
-}
-
-/// MVU Phase 5 PR8: the digested outcome of a bounded exit reap
-/// ([`PtyHost::reap_exit`]). Carries the few facts the capture/task
-/// finalizers need to reproduce their exact status strings.
-#[derive(Debug)]
-pub enum ExitOutcome {
-    /// The child was reaped with a status. `code` is `exit_code()`;
-    /// `success` is `status.success()` (NOT `code == 0` — portable_pty
-    /// maps signal deaths to `success() == false`). Captures hardcode
-    /// `"exit 0"` on `success`.
-    Exited { code: u32, success: bool },
-    /// `wait()` returned `Err` — only the task path renders this
-    /// (`"error: {msg}"` → `TaskStatus::Crashed`).
-    Errored(String),
-}
-
-/// MVU Phase 5 PR8: pure digest of a reaped child status into an
-/// [`ExitOutcome`] — split out of [`PtyHost::reap_exit`] so the code/
-/// success mapping is unit-testable without spawning a subprocess (the
-/// reap itself just supplies the `try_wait`-cached status or one
-/// `wait()`).
-fn digest_exit(reaped: std::io::Result<portable_pty::ExitStatus>) -> ExitOutcome {
-    match reaped {
-        Ok(status) => ExitOutcome::Exited {
-            code: status.exit_code(),
-            success: status.success(),
-        },
-        Err(e) => ExitOutcome::Errored(e.to_string()),
-    }
 }
 
 impl PtyHost {
