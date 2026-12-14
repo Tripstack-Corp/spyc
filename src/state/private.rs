@@ -328,6 +328,14 @@ pub fn connect(sock: &Path) -> io::Result<std::os::unix::net::UnixStream> {
     Ok(stream)
 }
 
+/// A nameless file under the system's temporary directory, `0600` whatever
+/// the umask: on Linux tempfile opens it `O_TMPFILE`, at the umask's mode.
+pub fn nameless_file() -> io::Result<std::fs::File> {
+    let file = tempfile::tempfile()?;
+    rustix::fs::fchmod(&file, Mode::RUSR | Mode::WUSR)?;
+    Ok(file)
+}
+
 /// A new directory under the system's temporary directory, named `prefix`
 /// and a random tail, `0700` whatever the umask and checked by
 /// [`private_dir`]; removed when the handle drops. A file spyc writes in it

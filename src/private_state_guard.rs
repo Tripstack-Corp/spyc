@@ -143,11 +143,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "the directory spyc ends in, written to the file the user's shell named (--cwd-file)",
     ),
     (
-        "src/child_io.rs",
-        "",
-        "a child's output in a nameless temporary file, which tempfile makes 0600",
-    ),
-    (
         "src/pane/launch_env.rs",
         "",
         "a tab's launch record, tempfile's 0600 file in a directory state::private::temp_dir made",

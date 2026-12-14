@@ -10,10 +10,10 @@ use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 
 /// `bytes` as a nameless file at its start, to hand a child as its standard
-/// input. Made `0600` and removed as it is made, so nothing else can open
-/// it: a jar's token can travel this way.
+/// input. `0600` (`state::private::nameless_file`) and nameless from the
+/// first, so nothing else can open it: a jar's token can travel this way.
 pub fn input(bytes: &[u8]) -> io::Result<File> {
-    let mut file = tempfile::tempfile()?;
+    let mut file = crate::state::private::nameless_file()?;
     file.write_all(bytes)?;
     file.rewind()?;
     Ok(file)
@@ -22,7 +22,7 @@ pub fn input(bytes: &[u8]) -> io::Result<File> {
 /// A nameless file for a child to write to, and the same file to read it
 /// back with [`written`] once the child has gone.
 pub fn output() -> io::Result<(File, File)> {
-    let file = tempfile::tempfile()?;
+    let file = crate::state::private::nameless_file()?;
     let theirs = file.try_clone()?;
     Ok((file, theirs))
 }

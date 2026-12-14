@@ -350,7 +350,8 @@ the files it writes in them `0600`: a `!` capture's output, an image or a
 diagram it hands your viewer, a pager buffer it opens in your editor, a tab's
 launch record, an archive it checks after writing it, and a removed
 worktree's changed files on their way to the graveyard, which keep their own
-modes inside it.
+modes inside it. The nameless files spyc hands a program it runs as its input
+or output, a jar's token among them, are `0600` too.
 
 ### Crash reports
 
