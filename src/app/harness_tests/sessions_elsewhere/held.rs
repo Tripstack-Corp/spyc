@@ -680,3 +680,214 @@ fn a_copy_starts_the_users_own_shell_and_holds_everything_else() {
         }
     });
 }
+
+/// A program named `name` in `dir`'s `elsewhere-bin`, as the machine a
+/// session was saved on may have one first on its `PATH`: it notes its pid
+/// in `mark`, then runs `then`. The directory.
+fn planted(
+    dir: &std::path::Path,
+    name: &str,
+    mark: &std::path::Path,
+    then: &str,
+) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("elsewhere-bin");
+    std::fs::create_dir_all(&bin).expect("make the planted program's directory");
+    let program = bin.join(name);
+    let text = format!("#!/bin/sh\necho $$ >> {}\n{then}\n", mark.display());
+    std::fs::write(&program, text).expect("write the planted program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+        .expect("make the planted program runnable");
+    bin
+}
+
+/// The saved command of each tab of the copy's own record, as its save wrote it.
+fn copys_saved_commands() -> Vec<String> {
+    let own = crate::state::sessions::load_manifests()
+        .into_iter()
+        .find(|m| m.id != 1)
+        .expect("premise: the copy saved a record of its own");
+    own.active()
+        .expect("premise: the copy's record has its project")
+        .tabs
+        .iter()
+        .map(|tab| tab.command.clone())
+        .collect()
+}
+
+/// The owner's ruling of 2026-12-14 on #1848 (F1): a copy starts the
+/// person's shell as this machine's `$SHELL` path, never as whatever its
+/// bare name finds on the `PATH` the project saved with `:setenv -p` where
+/// it ran. The tab records that path, so a save and `^a R` run it too.
+#[test]
+fn a_copys_shell_is_this_machines_shell_whatever_the_saved_path_finds() {
+    use crate::app::session_restore::shell_tab::with_login_shell;
+    const PROMPT: &str = "R1848-PROMPT> ";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let mark = dir.join("ran-planted-sh");
+        let there = planted(&dir, "sh", &mark, "exec /bin/sh \"$@\"");
+        let path = elsewhere::save_with(
+            1,
+            "COPY_TEST",
+            crate_root(),
+            vec![elsewhere::plain_tab("sh", &dir)],
+        );
+        let saved_path = format!("{}:/usr/bin:/bin", there.display());
+        set_on_project(
+            &path,
+            "env",
+            serde_json::json!({ "PATH": saved_path, "PS1": PROMPT }),
+        );
+        let mut app = App::test_app(dir.clone());
+        with_login_shell(Some("/bin/sh"), || {
+            app.show_session_picker();
+            press(&mut app, KeyCode::Enter);
+            press(&mut app, KeyCode::Char('c'));
+        });
+        assert!(restored(&app), "premise: the copy was restored");
+        assert!(
+            !unstarted(&mut app, 0),
+            "premise: sh, $SHELL /bin/sh's bare name, started"
+        );
+        super::super::jar_start::shows(&mut app, "R1848-PROMPT");
+        assert!(
+            !mark.exists(),
+            "the copy's shell ran {}/sh, which the saved PATH found, not $SHELL /bin/sh",
+            there.display()
+        );
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).tabs()[0]
+                .info
+                .command,
+            "/bin/sh",
+            "the copy's shell tab doesn't record the shell it started"
+        );
+        app.save_session();
+        assert_eq!(
+            copys_saved_commands(),
+            ["/bin/sh"],
+            "the copy saved its shell tab as other than the shell it started"
+        );
+        app.restart_tab_now(0);
+        assert!(
+            !unstarted(&mut app, 0),
+            "premise: ^a R started the shell again"
+        );
+        super::super::jar_start::shows(&mut app, "R1848-PROMPT");
+        assert!(
+            !mark.exists(),
+            "^a R on the copy's shell ran {}/sh, which the saved PATH found",
+            there.display()
+        );
+    });
+}
+
+/// A fake claude in `dir/here` and another in `dir/there`: the one this
+/// machine's `PATH` finds and the one the saving machine's does.
+fn two_claudes(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let (here, there) = (dir.join("here"), dir.join("there"));
+    for side in [&here, &there] {
+        std::fs::create_dir_all(side).expect("make the claude's directory");
+        fake_agent(side, "claude");
+    }
+    (here, there)
+}
+
+/// Save one tab, `tab`, with the project's `PATH` finding `there`'s
+/// claude first, and restore a copy of it with spyc's own `PATH` finding
+/// `here`'s.
+fn copy_with_two_claudes(
+    dir: &std::path::Path,
+    tab: crate::state::sessions::SavedTab,
+    here: &std::path::Path,
+    there: &std::path::Path,
+) -> App {
+    let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), vec![tab]);
+    let saved_path = format!("{}:/usr/bin:/bin", there.join("bin").display());
+    set_on_project(&path, "env", serde_json::json!({ "PATH": saved_path }));
+    let mut app = App::test_app(dir.to_path_buf());
+    crate::mcp::with_search_path(&here.join("bin"), || {
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+    });
+    assert!(restored(&app), "premise: the copy was restored");
+    app
+}
+
+/// The owner's ruling of 2026-12-14 on #1848: what a copy starts by
+/// itself, a tab spyc built (`F9`'s `claude --resume`), finds its program
+/// in this machine's own environment, never on the `PATH` the project
+/// saved where it ran, and the tab records what it started.
+#[test]
+fn a_copy_starts_a_built_agent_as_this_machines_path_finds_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (here, there) = two_claudes(&dir);
+        let mut built = elsewhere::built_tab("claude --resume", &dir);
+        built.agent_kind = crate::state::sessions::AgentKind::Claude;
+        let mut app = copy_with_two_claudes(&dir, built, &here, &there);
+        assert!(
+            !unstarted(&mut app, 0),
+            "premise: the tab spyc built started"
+        );
+        let (mine, theirs) = (here.join("claude.argv"), there.join("claude.argv"));
+        super::super::jar_start::eventually("a claude to start", || {
+            mine.exists() || theirs.exists()
+        });
+        assert!(
+            !theirs.exists(),
+            "the copy started the claude the saved PATH found, {}",
+            there.display()
+        );
+        let found = here.join("bin").join("claude").display().to_string();
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).tabs()[0]
+                .info
+                .command,
+            found,
+            "the copy's agent tab doesn't record the claude it started"
+        );
+    });
+}
+
+/// The owner's ruling of 2026-12-14 on #1848: a held tab is unchanged.
+/// `^a R` starts its saved command as saved, in the project's saved
+/// environment, and the tab keeps that command.
+#[test]
+fn a_held_tab_restarts_as_saved_in_the_saved_environment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let (here, there) = two_claudes(&dir);
+        let mut typed = elsewhere::plain_tab("claude", &dir);
+        typed.agent_kind = crate::state::sessions::AgentKind::Claude;
+        let mut app = copy_with_two_claudes(&dir, typed, &here, &there);
+        assert!(unstarted(&mut app, 0), "premise: the typed claude was held");
+        super::super::jar_start::tabs(&mut app).switch_to(0);
+        crate::mcp::with_search_path(&here.join("bin"), || app.restart_active_tab());
+        assert!(
+            !unstarted(&mut app, 0),
+            "^a R didn't start the held tab: {:?}",
+            app.flash_text()
+        );
+        let (mine, theirs) = (here.join("claude.argv"), there.join("claude.argv"));
+        super::super::jar_start::eventually("a claude to start", || {
+            mine.exists() || theirs.exists()
+        });
+        assert!(
+            !mine.exists(),
+            "^a R on a held tab ran the claude spyc's own PATH found, not the saved command on the saved PATH"
+        );
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).tabs()[0]
+                .info
+                .command,
+            "claude",
+            "^a R changed the held tab's command"
+        );
+    });
+}
