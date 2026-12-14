@@ -412,7 +412,7 @@ fn prune_sparing(
 /// own, so a file in a form this build can't read whole is spared too while
 /// its spyc runs.
 pub fn saved_by_a_running_spyc(path: &std::path::Path) -> bool {
-    let Some(json) = std::fs::read_to_string(path)
+    let Some(json) = crate::state::private::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
     else {

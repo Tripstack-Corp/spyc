@@ -216,7 +216,7 @@ impl Graveyard {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-        let tar_file = std::fs::File::open(&tar_path)?;
+        let tar_file = crate::state::private::open_read(&tar_path)?;
         let zstd_reader = zstd::stream::read::Decoder::new(tar_file)?;
         let mut archive = tar::Archive::new(zstd_reader);
         archive.set_preserve_permissions(true);
