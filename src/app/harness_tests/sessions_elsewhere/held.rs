@@ -318,3 +318,69 @@ fn a_copy_holds_back_a_wrapped_agent_and_an_agent_resuming_a_conversation() {
         super::super::jar_start::eventually("the wrapper to run", || wrapped.exists());
     });
 }
+
+/// #1848, failing closed, by run: in a copy, a claude whose resume flag only
+/// the shell's expansion shows (the refuter's `claude $R1848_FLAGS`, the flag
+/// here the variable's default so the test needs no environment), and one
+/// spelling it in a form the strippers don't know (`claude --resume=ID`),
+/// are held back, saying why. A fresh claude beside them still starts.
+#[test]
+fn a_copy_holds_back_an_agent_resuming_through_an_expansion_or_another_spelling() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let claude_in = |sub: &str, args: &str| {
+            let home = dir.join(sub);
+            std::fs::create_dir_all(&home).expect("make the tab's directory");
+            let exe = fake_agent(&home, "claude");
+            let mut tab = elsewhere::plain_tab(&format!("{} {args}", exe.display()), &dir);
+            tab.agent_kind = crate::state::sessions::AgentKind::Claude;
+            tab
+        };
+        let held = [
+            ("claude ${R1848_FLAGS:---continue}", "expanded"),
+            ("claude --resume=ID", "spelled"),
+        ];
+        let expanded = claude_in(held[0].1, "${R1848_FLAGS:---continue}");
+        let spelled = claude_in(held[1].1, &format!("--resume={CONVERSATION}"));
+        let fresh = claude_in("fresh", "--model opus");
+        elsewhere::save_with(
+            1,
+            "COPY_TEST",
+            crate_root(),
+            vec![elsewhere::plain_tab("sh", &dir), expanded, spelled, fresh],
+        );
+        let mut app = App::test_app(dir.clone());
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(restored(&app), "premise: the copy was restored");
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).len(),
+            4,
+            "premise: every tab opened"
+        );
+        assert!(!unstarted(&mut app, 0), "the shell didn't start");
+        assert!(!unstarted(&mut app, 3), "a fresh claude was held back");
+        assert_eq!(
+            agent_argv(&dir.join("fresh"), "claude"),
+            ["--model", "opus"],
+            "premise: the fresh claude started as written"
+        );
+        for (idx, (what, sub)) in held.iter().enumerate().map(|(i, case)| (i + 1, case)) {
+            if !unstarted(&mut app, idx) {
+                let argv = agent_argv(&dir.join(sub), "claude");
+                panic!(
+                    "{what} started in a copy, as claude {argv:?}, in the conversation the original may still be in"
+                );
+            }
+            super::super::jar_start::tabs(&mut app).switch_to(idx);
+            super::super::jar_start::shows(&mut app, "this is a copy");
+            super::super::jar_start::shows(
+                &mut app,
+                &format!("may still run on {}", elsewhere::HOST),
+            );
+            super::super::jar_start::shows(&mut app, "^a R starts it");
+        }
+    });
+}

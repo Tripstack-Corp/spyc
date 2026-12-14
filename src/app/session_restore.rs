@@ -1001,6 +1001,66 @@ mod tests {
         }
     }
 
+    /// #1848, failing closed: an agent command whose words the shell would
+    /// change before the agent sees them (an expansion, a glob, quoting) is
+    /// held back in a copy, since its words can't show whether it resumes; so
+    /// is every spelling of a resume or continue flag the agents take, and a
+    /// codex command its parser can't read. A fresh agent written plainly
+    /// still starts.
+    #[test]
+    fn a_copy_holds_back_an_agent_it_cant_read_or_that_resumes_in_any_spelling() {
+        let unread = [
+            "claude $R1848_FLAGS",
+            "claude ${R1848_FLAGS:---continue}",
+            "claude \"$@\"",
+            "claude `cat flags`",
+            "claude $(cat flags)",
+            "claude '--continue'",
+            "claude \\--continue",
+            "claude -?",
+            "claude ~/flags",
+            "R1848=$HOME claude",
+            "codex $CODEX_FLAGS",
+        ];
+        let spelled = [
+            "claude --resume=0190f000-1848-7000-8000-00000000c0de",
+            "claude -r=0190f000-1848-7000-8000-00000000c0de",
+            "claude -r0190f000-1848-7000-8000-00000000c0de",
+            "claude --continue=true",
+            "claude -cp",
+            "claude -pc",
+            "claude --fork-session=true",
+            "claude --res 0190f000-1848-7000-8000-00000000c0de",
+            "claude --from-pr 1848",
+            "agy --conv 0190f000-1848-7000-8000-00000000c0de",
+            "zot --resume=x",
+            "zot --continue=true",
+            "zot -rc",
+            "codex exec resume --last",
+            "codex --frobnicate",
+        ];
+        for command in unread.iter().chain(&spelled) {
+            assert!(
+                waits_in_a_copy(&tab(command, None)),
+                "{command:?} started in a copy"
+            );
+        }
+        let fresh = [
+            "claude",
+            "claude --model opus --verbose",
+            "codex -m o3 --search",
+            "codex -c model=o3",
+            "agy",
+            "zot",
+        ];
+        for command in fresh {
+            assert!(
+                !waits_in_a_copy(&tab(command, None)),
+                "{command:?}, a fresh agent, held back"
+            );
+        }
+    }
+
     /// #1848: a copy's unstarted tab says it is a copy, where the original
     /// may still run, and that `^a R` starts it.
     #[test]
