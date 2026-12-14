@@ -323,6 +323,81 @@ fn a_state_directory_not_this_users_stops_spyc() {
     assert!(said.contains(&owner), "it doesn't say whose: {said}");
 }
 
+/// The state root swapped again and again for a link to another folder after
+/// spyc's start checked it, as another user who can write in the folder above
+/// it can: nothing spyc writes after the check goes through the link
+/// (refuter round 1, F1).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_state_root_swapped_after_its_check_redirects_no_write() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let swapped = tmp.path().join("spyc.alt");
+    let victim = tmp.path().join("victim");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&victim).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink(&victim, &swapped).unwrap();
+    settle_root_at(&root).expect("this user's own state directory");
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let flipper = {
+        let (done, root, swapped) = (done.clone(), root.clone(), swapped);
+        std::thread::spawn(move || {
+            let mut flips = 0u64;
+            while !done.load(Ordering::Relaxed) {
+                rustix::fs::renameat_with(
+                    rustix::fs::CWD,
+                    &root,
+                    rustix::fs::CWD,
+                    &swapped,
+                    rustix::fs::RenameFlags::EXCHANGE,
+                )
+                .expect("exchange the state root and the link");
+                flips += 1;
+            }
+            if root.symlink_metadata().unwrap().file_type().is_symlink() {
+                rustix::fs::renameat_with(
+                    rustix::fs::CWD,
+                    &root,
+                    rustix::fs::CWD,
+                    &swapped,
+                    rustix::fs::RenameFlags::EXCHANGE,
+                )
+                .unwrap();
+            }
+            flips
+        })
+    };
+    let source = tmp.path().join("source");
+    std::fs::write(&source, b"copied in").unwrap();
+    crate::state::with_state_root(&root, || {
+        for n in 0..2000 {
+            let _ =
+                crate::state::private::write(&root.join("history"), format!("{n}\n").as_bytes());
+            let _ =
+                crate::state::private::open_file(&root.join("mcp.log"), rustix::fs::OFlags::APPEND);
+            let _ = crate::state::private::make_dir(&root.join("sessions"));
+            let _ = crate::state::private::copy_in(&source, &root.join("copied"));
+        }
+    });
+    done.store(true, Ordering::Relaxed);
+    let flips = flipper.join().expect("the flipper");
+    assert!(flips > 0, "premise: the state root was swapped");
+    let wrote: Vec<_> = std::fs::read_dir(&victim)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(
+        wrote.is_empty(),
+        "spyc wrote through the link swapped in for its state root ({flips} swaps): {wrote:?}"
+    );
+    assert!(
+        root.join("history").symlink_metadata().is_ok(),
+        "premise: spyc wrote into its own state root"
+    );
+}
+
 /// A state directory of this user's, and a folder in it, left open to others
 /// is closed to `0700`.
 #[test]

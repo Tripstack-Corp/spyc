@@ -48,3 +48,47 @@ fn a_state_directory_that_is_a_link_stops_spyc() {
         "spyc wrote through the link"
     );
 }
+
+/// The folders above the state directory, up to `$HOME`, left open by an
+/// older spyc at umask 002: another user in the group could swap the state
+/// directory for a link after spyc checked it. spyc closes this user's own
+/// to `0700` and says so (refuter round 1, F1).
+#[test]
+fn the_folders_above_the_state_directory_are_closed() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let home = root.join("home");
+    let local = home.join(".local");
+    let state = local.join("state");
+    for dir in [&state.join("spyc"), &root.join("run")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for dir in [&local, &state] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o775)).unwrap();
+    }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_spyc"))
+        .arg("--print-config")
+        .current_dir(root)
+        .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
+        .env("HOME", &home)
+        .env("XDG_RUNTIME_DIR", root.join("run"))
+        .env("TMPDIR", root)
+        .env("PATH", "/usr/bin:/bin")
+        .env("TERM", "dumb")
+        .stdin(std::process::Stdio::null())
+        .fork_output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "spyc stopped: {said}");
+    for dir in [&local, &state] {
+        let mode = std::fs::symlink_metadata(dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{} was left open: {said}", dir.display());
+        assert!(
+            said.contains(&format!("{} was open to other users", dir.display())),
+            "it doesn't say it closed {}: {said}",
+            dir.display()
+        );
+    }
+}
