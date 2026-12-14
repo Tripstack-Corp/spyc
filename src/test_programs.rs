@@ -433,7 +433,6 @@ fn p(name: &'static str, script: String, ends: Ends) -> Program {
 pub fn catalog(dir: &Path) -> Vec<Program> {
     use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
     let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
-    let jar = Path::new("/bin/true");
     let mut all = vec![
         p("echoes_lines", echoes_lines(), Term),
         p("echoes_lines_quietly", echoes_lines_quietly(), Term),
@@ -507,8 +506,23 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             Term,
         ),
     ];
-    all.extend([
-        p("held_until", held_until(&go), Dir),
+    all.push(p("held_until", held_until(&go), Dir));
+    all.extend(jars(dir));
+    all.push(p(
+        "spyc_refusing_all_but_restore",
+        spyc_refusing_all_but_restore(&file),
+        Term,
+    ));
+    all
+}
+
+/// The [`catalog`]'s stand-ins for `spyc-jar`, each running `/bin/true`
+/// as its jar, their paths under `dir` as the catalogue's.
+fn jars(dir: &Path) -> Vec<Program> {
+    use Ends::WithItsDirectory as Dir;
+    let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
+    let jar = Path::new("/bin/true");
+    vec![
         p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
         p(
             "jar_outliving_its_end",
@@ -525,11 +539,5 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             jar_stopping_its_spyc_once_saved(&file, dir, dir, &stop, jar),
             Dir,
         ),
-        p(
-            "spyc_refusing_all_but_restore",
-            spyc_refusing_all_but_restore(&file),
-            Term,
-        ),
-    ]);
-    all
+    ]
 }
