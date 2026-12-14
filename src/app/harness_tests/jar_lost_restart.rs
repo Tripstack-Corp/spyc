@@ -285,10 +285,21 @@ fn a_restored_tab_shows_a_survivors_bidi_override_escaped_and_its_own_kill_alone
 /// #1792, the refuter's round on c86eef869: a tab whose jar couldn't learn
 /// how its program ended, here because `SPYC_JAR_REAP_FAULT` reaped the
 /// program first, says so, never the code 1 an exit it doesn't know reads
-/// as, and shows what the jar's record says.
+/// as, and shows what the jar's record says. The pane's parser is held from
+/// before the program ends until the tab is marked, as a parser thread that
+/// has fallen behind holds it (#2020).
 #[test]
 fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
+    use crate::fork_lock::Fork;
     let dir = short_dir();
+    let fifo = dir.path().join("go");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap()
+            .success()
+    );
     crate::state::with_state_root(dir.path(), || {
         let faulty = super::jar_start::script(
             dir.path(),
@@ -299,11 +310,32 @@ fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
             ),
         );
         let mut app = jar_app(dir.path(), faulty, crate::pane::jar::place::HOLD);
-        assert!(app.open_pane_tab_in("sh -c 'exit 3'", dir.path()));
+        let program = format!("sh -c ': < {}; exit 3'", fifo.display());
+        assert!(app.open_pane_tab_in(&program, dir.path()));
         land(&mut app);
+        // The program writes nothing while it waits for the FIFO, and the
+        // pane is sent nothing, so the parser takes nothing once it is held.
+        app.drain_pane_output();
+        tabs(&mut app).active_mut().catch_up();
+        let parser = tabs(&mut app).active().parser_for_test();
+        let held = parser
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+        });
+        let mut opened = None;
+        eventually("the program to open its FIFO", || {
+            opened = rx.try_recv().ok();
+            opened.is_some()
+        });
+        drop(opened.map(|o| o.expect("the test opens its end of the FIFO")));
         let mut label = String::new();
+        // `catch_up` reads the pane's close as the loop's drain does, without
+        // the parser's lock, which this test holds.
         eventually("the tab to mark its program's end", || {
-            app.drain_pane_output();
+            tabs(&mut app).active_mut().catch_up();
             tabs(&mut app).mark_exited();
             tabs(&mut app)
                 .active_info()
@@ -317,11 +349,12 @@ fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
             "the tab doesn't say its program's exit is unknown: {label}"
         );
         // Its bytes come before its end, so the screen has them by now.
-        let shown: String = tabs(&mut app)
-            .active()
-            .with_screen(crate::pane::engine::TerminalScreen::contents)
-            .split_whitespace()
-            .collect();
+        let shown: String = crate::pane::engine::TerminalScreen::contents(
+            crate::pane::engine::Engine::screen(&*held),
+        )
+        .split_whitespace()
+        .collect();
+        drop(held);
         assert!(
             shown.contains("couldn'tbereaped"),
             "the tab doesn't show what its jar's record says: {shown}"
