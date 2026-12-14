@@ -253,8 +253,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     any other program isn't started, since the program may still run
     there, and neither is a wrapper that runs an agent, or an agent whose
     own command resumes a conversation (`claude --continue`, `codex
-    resume`), which the original may still be in: it says this is a copy and where the original may still run,
-    and `^a R` starts it. The copy saves that tab as not started, so it
+    resume`, `claude --resume=ID`), which the original may still be in, or
+    whose command the shell would change before the agent sees it (a `$`,
+    a backtick, quotes or a glob), since spyc can't tell whether it resumes:
+    it says this is a copy and where the original may still run, and `^a R`
+    starts it. The copy saves that tab as not started, so it
     stays so, saying the same, wherever the copy comes back: `-r` after
     it quit or crashed, its own session jar, `Space j` or `:attach`.
     Once `^a R` has started it, it is saved like any other tab.
