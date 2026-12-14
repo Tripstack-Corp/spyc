@@ -66,11 +66,6 @@ const PARK_POLL: Duration = Duration::from_millis(20);
 pub const FDS_TAG: &[u8; 8] = b"SPYCJARF";
 /// How long a holder has to say it holds the sockets, with the jar parked.
 pub(crate) const HOLDER_ANSWER: Duration = Duration::from_secs(5);
-/// How long a new image waits for the blob's next bytes once it has its
-/// descriptors: a deadline on silence, not on the whole blob, which may be
-/// megabytes through a pipe. A holder that sends nothing for this long holds
-/// the new image no longer, which then holds the program (review finding A6).
-pub(crate) const BLOB_WAIT: Duration = Duration::from_secs(2);
 /// How often a jar whose holder went unanswered looks for its exit status.
 const HOLDER_POLL: Duration = Duration::from_millis(5);
 /// A holder's exit status when the machine can't give it what it needs now.

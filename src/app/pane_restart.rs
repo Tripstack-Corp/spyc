@@ -122,10 +122,13 @@ impl App {
         if self.refuses_restart_beside_its_jar(tab_idx) {
             return;
         }
-        if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
+        // A program in a jar is ended there by the start, once nothing
+        // refuses the restart (#1792).
+        if self.held_jar_of(tab_idx).is_none()
+            && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && let Some(entry) = tabs.tabs_mut().get_mut(tab_idx)
         {
-            entry.pane.try_kill();
+            entry.pane.end_for_restart();
         }
         if self.spawn_agent_into_tab(tab_idx, &restart.command, &cwd, sid.clone()) {
             if let Some((sid, entry)) = sid.zip(

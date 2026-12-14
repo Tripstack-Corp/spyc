@@ -32,7 +32,7 @@ use super::PaneWake;
 mod inherit_tests;
 mod input_writer;
 mod jarred;
-mod native;
+pub(super) mod native;
 mod reap;
 #[cfg(test)]
 mod reap_tests;
@@ -132,6 +132,10 @@ pub struct PtySpec<'a> {
     pub record: Option<&'a Path>,
     /// That jar as a process, when the record names it (R4-1).
     pub record_process: Option<super::jar::JarProcess>,
+    /// The program the tab had before (`super::earlier`).
+    pub earlier: super::earlier::Earlier,
+    /// What the tab knows of what this start starts.
+    pub forget: super::earlier::Forget,
 }
 
 pub use super::launch_env::LaunchEnvironment;
@@ -152,8 +156,12 @@ pub struct PtyHost {
     snapshots: Option<super::jar::SnapshotSink>,
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
-    /// That jar as a process, and whether it couldn't be reached (R4-1).
-    pub jar_facts: super::jar::JarFacts,
+    /// That jar as a process, whether it couldn't be reached (R4-1), and the
+    /// program it runs, which only a welcome or a spawn's pid names (#1792):
+    /// read through `jar_facts()`, never written outside this module.
+    jar_facts: super::jar::JarFacts,
+    /// Whether a start in the tab's place ran (`super::earlier::Forget`).
+    pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
     adopted: bool,
@@ -269,13 +277,19 @@ impl PtyHost {
                 spec.cwd,
                 (spec.rows, spec.cols),
                 &env,
+                (spec.earlier, &spec.forget),
             )?)?,
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
         let mut host = Self::running(spawned, (spec.rows, spec.cols), spec.debug_dump);
         host.launch_env = launch_env;
+        host.forget = spec.forget.clone();
         if let Some(jar) = jar {
             host.set_jar(jar);
+        } else {
+            // What a start in this tab's place looks for: the program itself,
+            // by pid and start.
+            host.jar_facts = super::jar::JarFacts::spawned(host.child.process_id());
         }
         if spec.nudge_winch {
             // Send SIGWINCH so rc-file shells re-query the pty size
@@ -339,6 +353,7 @@ impl PtyHost {
             snapshots: None,
             jar_socket: None,
             jar_facts: super::jar::JarFacts::NONE,
+            forget: super::earlier::Forget::default(),
             adoption: None,
             adopted: false,
             wake,
@@ -589,7 +604,9 @@ impl PtyHost {
         // SPYC-TRAP(jar-signals-through-the-jar): never `pid` for a jarred
         // program; after its exit the pid may be anyone's.
         if let Some(jar) = &self.jar {
-            let _ = jar.send(signal);
+            if !jar.handed_over() {
+                let _ = jar.send(signal);
+            }
             return;
         }
         kill_group(pid, local_signal(signal));
@@ -686,6 +703,10 @@ impl PtyHost {
     /// is stalling the exit. `on_linger` never fires on a fast path
     /// (already-closed, no PID, or a child that exits promptly on SIGTERM).
     pub fn shutdown_reporting(&mut self, grace: std::time::Duration, on_linger: impl FnOnce()) {
+        if self.handed_to_restart() {
+            self.closed = true;
+            return;
+        }
         if self.closed {
             // Reader thread already saw EOF; harvest exit_status if
             // we haven't yet. Non-blocking.
@@ -830,6 +851,7 @@ struct JarFields {
 
 /// A jarred program's stand-ins, as a host holds them.
 fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawned)> {
+    let facts = super::jar::JarFacts::welcomed(&j);
     let reader = j.master.try_clone_reader()?;
     let input = InputWriter::with_replies(j.master.take_writer()?, Some(j.replies))?;
     let fields = JarFields {
@@ -837,11 +859,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         snapshots: j.snapshots,
         socket: j.socket,
         adoption: j.adoption,
-        facts: super::jar::JarFacts {
-            process: j.process,
-            unreached: j.unreached,
-            program: j.program,
-        },
+        facts,
     };
     Ok((Some(fields), (j.master, reader, input, j.child)))
 }
@@ -879,11 +897,23 @@ fn spawn_native(
     let input = InputWriter::new(master.take_writer()?)?;
     #[cfg(target_os = "macos")]
     settle_libnotify_before_fork();
-    let child = native::spawn(&slave, argv, spec.cwd, env)?;
+    let super::earlier::Started::Pty(child) = super::earlier::start_program(
+        spec.earlier,
+        &spec.forget,
+        super::earlier::How::Pty(super::earlier::PtyStart {
+            slave: &slave,
+            argv,
+            cwd: spec.cwd,
+            env,
+        }),
+    )?
+    else {
+        anyhow::bail!("a start on a PTY started no program there");
+    };
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
     drop(slave);
-    Ok((Box::new(master), reader, input, Box::new(child)))
+    Ok((Box::new(master), reader, input, child))
 }
 
 /// Finish libnotify's one-time setup in this thread before
@@ -991,6 +1021,8 @@ mod tests {
             jar: None,
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
+            forget: crate::pane::earlier::Forget::default(),
         }
     }
 
