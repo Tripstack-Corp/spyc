@@ -740,7 +740,7 @@ fn a_copys_shell_is_this_machines_shell_whatever_the_saved_path_finds() {
             "env",
             serde_json::json!({ "PATH": saved_path, "PS1": PROMPT }),
         );
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app(dir);
         with_login_shell(Some("/bin/sh"), || {
             app.show_session_picker();
             press(&mut app, KeyCode::Enter);
