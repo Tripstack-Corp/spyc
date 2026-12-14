@@ -197,21 +197,59 @@ impl Drop for Leftovers {
     }
 }
 
-/// `dir` is a directory, not a link, owned by this user and closed to
-/// everyone else.
-pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = dir
-        .symlink_metadata()
-        .with_context(|| format!("look at {}", dir.display()))?;
-    let uid = rustix::process::getuid().as_raw();
-    if !meta.file_type().is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-        bail!(
-            "{} must be a directory of uid {uid}'s, mode 0700 and not a link",
-            dir.display()
-        );
+/// Why a directory isn't one a jar, or spyc, trusts.
+#[derive(Debug)]
+pub enum Untrusted {
+    /// It couldn't be looked at.
+    Unseen(std::io::Error),
+    /// It isn't a directory: a link, or anything else.
+    NotADirectory,
+    /// It belongs to this uid.
+    Owner(u32),
+    /// Others can reach it: its mode.
+    Open(u32),
+}
+
+/// The one rule before a jar or spyc trusts a directory.
+///
+/// Given what `lstat` or `fstat` says of it: a directory, not a link,
+/// owned by `uid` and closed to everyone else. spyc's state directory and
+/// the jars' socket directories are checked by it too (the owner's ruling of
+/// 2026-12-14, condition 2).
+pub const fn trusted(is_dir: bool, owner: u32, mode: u32, uid: u32) -> Result<(), Untrusted> {
+    if !is_dir {
+        return Err(Untrusted::NotADirectory);
+    }
+    if owner != uid {
+        return Err(Untrusted::Owner(owner));
+    }
+    if mode & 0o077 != 0 {
+        return Err(Untrusted::Open(mode & 0o777));
     }
     Ok(())
+}
+
+/// [`trusted`] for the directory at `dir`, never followed if it is a link.
+pub fn trust_dir(dir: &Path, uid: u32) -> Result<(), Untrusted> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = dir.symlink_metadata().map_err(Untrusted::Unseen)?;
+    trusted(meta.file_type().is_dir(), meta.uid(), meta.mode(), uid)
+}
+
+/// `dir` is a directory, not a link, owned by this user and closed to
+/// everyone else ([`trust_dir`]).
+pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
+    let uid = rustix::process::getuid().as_raw();
+    match trust_dir(dir, uid) {
+        Ok(()) => Ok(()),
+        Err(Untrusted::Unseen(e)) => {
+            Err(anyhow::Error::from(e).context(format!("look at {}", dir.display())))
+        }
+        Err(_) => bail!(
+            "{} must be a directory of uid {uid}'s, mode 0700 and not a link",
+            dir.display()
+        ),
+    }
 }
 
 /// Close `dir` to everyone else when it is this user's own directory, not a

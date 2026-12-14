@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use rustix::fs::{FileType, Mode, OFlags};
+use spyc_jar::store::Untrusted;
 
 #[cfg(test)]
 thread_local! {
@@ -43,31 +44,33 @@ pub fn as_uid<R>(uid: u32, body: impl FnOnce() -> R) -> R {
 
 /// The one check before spyc trusts a directory: `dir` is a directory, not a
 /// link, owned by this user and closed to everyone else.
+///
+/// The rule is the jar crate's [`spyc_jar::store::trusted`], the one both use.
 pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = dir
-        .symlink_metadata()
-        .with_context(|| format!("look at {}", dir.display()))?;
-    anyhow::ensure!(
-        meta.file_type().is_dir(),
-        "{} isn't a directory (a link?); spyc doesn't trust it",
-        dir.display()
-    );
     let uid = this_uid();
-    anyhow::ensure!(
-        meta.uid() == uid,
-        "{} belongs to {}, not this user (uid {uid}); spyc doesn't trust it",
-        dir.display(),
-        owner_name(meta.uid())
-    );
-    let mode = meta.permissions().mode() & 0o777;
-    let others = mode & 0o077;
-    anyhow::ensure!(
-        others == 0,
-        "{} is open to others (mode {mode:o}); spyc doesn't trust it",
-        dir.display()
-    );
-    Ok(())
+    spyc_jar::store::trust_dir(dir, uid).map_err(|why| untrusted(dir, why, uid))
+}
+
+/// Why spyc doesn't trust the directory `dir`, in words.
+fn untrusted(dir: &Path, why: Untrusted, uid: u32) -> anyhow::Error {
+    match why {
+        Untrusted::Unseen(e) => {
+            anyhow::Error::from(e).context(format!("look at {}", dir.display()))
+        }
+        Untrusted::NotADirectory => anyhow::anyhow!(
+            "{} isn't a directory (a link?); spyc doesn't trust it",
+            dir.display()
+        ),
+        Untrusted::Owner(owner) => anyhow::anyhow!(
+            "{} belongs to {}, not this user (uid {uid}); spyc doesn't trust it",
+            dir.display(),
+            owner_name(owner)
+        ),
+        Untrusted::Open(mode) => anyhow::anyhow!(
+            "{} is open to others (mode {mode:o}); spyc doesn't trust it",
+            dir.display()
+        ),
+    }
 }
 
 /// `uid`, with its login name where `/etc/passwd` has one.
