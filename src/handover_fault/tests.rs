@@ -403,7 +403,8 @@ fn writes_here(func: &Func, line: &str) -> bool {
     let fs = FS.iter().any(|w| line.contains(w));
     let file = func.file.as_str();
     if file.starts_with("src/state/sessions/") || file == "src/pane/jar/tokens.rs" {
-        return fs;
+        // The state directory's write helper writes there too.
+        return fs || line.contains("private::write(");
     }
     if file == "src/pane/jar/session.rs" && (fs || line.contains(".spawn()")) {
         return true;

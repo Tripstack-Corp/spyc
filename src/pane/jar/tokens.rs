@@ -37,9 +37,9 @@ fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
 }
 
 /// Keep `token` for the jar at `socket`: only in a `jar-tokens/` that is
-/// this user's alone, as a new `0600` file put in place whole, so neither a
-/// directory left open (by hand, or a restore from a backup) nor a file or
-/// link already at that path decides who can read it. A `jar-tokens/` of
+/// this user's alone, as a new `0600` file put in place whole by the state
+/// helper, so neither a directory left open (by hand, or a restore from a
+/// backup) nor a file or link already at that path decides who can read it. A `jar-tokens/` of
 /// this user's found open to others is closed again ([`repair`]).
 #[track_caller]
 pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result<()> {
@@ -48,18 +48,30 @@ pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result
 
 /// [`save`], a repair said in `notes`.
 fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> anyhow::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
     let path = path(place, socket).context("a socket without a name")?;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&place.tokens)
-        .with_context(|| format!("create {}", place.tokens.display()))?;
-    if super::place::private_dir(&place.tokens).is_err() {
-        repair(&place.tokens, notes)?;
-        super::place::private_dir(&place.tokens)?;
+    let (Some(above), Some(name)) = (place.tokens.parent(), place.tokens.file_name()) else {
+        anyhow::bail!("{} names no folder", place.tokens.display());
+    };
+    // Under the state root, the folder above and the token are reached from
+    // the handle spyc's start checked, so a link swapped in for the root
+    // since leads nowhere.
+    let at = crate::state::private::dir_fd(above, true)
+        .with_context(|| format!("open {}", above.display()))?;
+    match rustix::fs::openat(
+        &at,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => repair(&fd, &place.tokens, notes)?,
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => {}
+        Err(e) => return Err(e).with_context(|| format!("open {}", place.tokens.display())),
     }
-    crate::fs::write_atomic_with_permissions(&path, token, std::fs::Permissions::from_mode(0o600))
+    crate::state::private::make_dir(&place.tokens)
+        .with_context(|| format!("create {}", place.tokens.display()))?;
+    crate::state::private::write(&path, token)
         .with_context(|| format!("write {}", path.display()))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
     Ok(())
@@ -68,24 +80,15 @@ fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> 
 /// A `jar-tokens/` that is this user's own directory, not a link, but open
 /// to others: set it back to `0700`, then remove what in it isn't this
 /// user's regular file, which no token of spyc's is. All through one handle
-/// on the directory, opened without following a link, so nothing put in the
-/// path's place meanwhile is changed; an entry goes with `unlinkat`, a
+/// on the directory, `fd`, opened without following a link, so nothing put
+/// in the path's place meanwhile is changed; an entry goes with `unlinkat`, a
 /// directory only when empty, and nothing below an entry is touched. Said
 /// once for the directory: on stderr, the `:stderr` log, and as a flash
 /// ([`take_notes`]). A directory that is another's, or a link, is left for
 /// `place::private_dir` to refuse.
-fn repair(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
-    use rustix::fs::{AtFlags, FileType, Mode, OFlags};
-    let fd = match rustix::fs::open(
-        dir,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(fd) => fd,
-        Err(rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR) => return Ok(()),
-        Err(e) => return Err(e).with_context(|| format!("open {}", dir.display())),
-    };
-    let st = rustix::fs::fstat(&fd).with_context(|| format!("look at {}", dir.display()))?;
+fn repair(fd: &rustix::fd::OwnedFd, dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
+    use rustix::fs::{AtFlags, FileType, Mode};
+    let st = rustix::fs::fstat(fd).with_context(|| format!("look at {}", dir.display()))?;
     let uid = rustix::process::getuid().as_raw();
     let mode = Mode::from_raw_mode(st.st_mode);
     if FileType::from_raw_mode(st.st_mode) != FileType::Directory
@@ -94,17 +97,17 @@ fn repair(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
     {
         return Ok(());
     }
-    rustix::fs::fchmod(&fd, Mode::RWXU).with_context(|| format!("close {}", dir.display()))?;
+    rustix::fs::fchmod(fd, Mode::RWXU).with_context(|| format!("close {}", dir.display()))?;
     let (mut removed, mut left) = (0usize, 0usize);
     let entries =
-        rustix::fs::Dir::read_from(&fd).with_context(|| format!("read {}", dir.display()))?;
+        rustix::fs::Dir::read_from(fd).with_context(|| format!("read {}", dir.display()))?;
     for entry in entries {
         let entry = entry.with_context(|| format!("read {}", dir.display()))?;
         let name = entry.file_name();
         if name == c"." || name == c".." {
             continue;
         }
-        let Ok(st) = rustix::fs::statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
+        let Ok(st) = rustix::fs::statat(fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
             continue;
         };
         let kind = FileType::from_raw_mode(st.st_mode);
@@ -116,7 +119,7 @@ fn repair(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
         } else {
             AtFlags::empty()
         };
-        if rustix::fs::unlinkat(&fd, name, flags).is_ok() {
+        if rustix::fs::unlinkat(fd, name, flags).is_ok() {
             removed += 1;
         } else {
             left += 1;

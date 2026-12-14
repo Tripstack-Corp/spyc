@@ -69,7 +69,6 @@ impl Marked<'_> {
 /// `0600` beside its token. A mark that can't be written leaves the jar
 /// unmarked, as every jar was before marks: the start goes on.
 pub(super) fn mark<'a>(place: &'a Place, socket: &'a Path) -> Marked<'a> {
-    use std::os::unix::fs::PermissionsExt;
     let marked = Marked { place, socket };
     let Some(path) = path_in(&place.tokens, socket) else {
         return marked;
@@ -81,14 +80,7 @@ pub(super) fn mark<'a>(place: &'a Place, socket: &'a Path) -> Marked<'a> {
     };
     let written = serde_json::to_vec(&starter)
         .map_err(anyhow::Error::from)
-        .and_then(|mark| {
-            crate::fs::write_atomic_with_permissions(
-                &path,
-                &mark,
-                std::fs::Permissions::from_mode(0o600),
-            )
-            .map_err(anyhow::Error::from)
-        });
+        .and_then(|mark| crate::state::private::write(&path, &mark).map_err(anyhow::Error::from));
     if let Err(e) = written {
         crate::spyc_debug!("jar start: {} unmarked: {e:#}", path.display());
     }

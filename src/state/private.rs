@@ -255,7 +255,7 @@ fn walk(dir: &Path, create: bool) -> io::Result<Option<OwnedFd>> {
 
 /// `dir` opened: under the state root by [`walk`]; elsewhere by its path,
 /// made first by [`make_dir`] when `create`.
-fn dir_fd(dir: &Path, create: bool) -> io::Result<OwnedFd> {
+pub fn dir_fd(dir: &Path, create: bool) -> io::Result<OwnedFd> {
     if let Some(fd) = walk(dir, create)? {
         return Ok(fd);
     }

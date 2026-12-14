@@ -194,16 +194,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "the jars' socket directories in the runtime directory, made 0700 and checked with private_dir, and a failed jar's record there",
     ),
     (
-        "src/pane/jar/tokens.rs",
-        "",
-        "jar-tokens: made 0700 and checked with private_dir, one found open repaired by tokens::repair, which also removes what isn't this user's; each token 0600",
-    ),
-    (
-        "src/pane/jar/start_mark.rs",
-        "",
-        "a jar's start mark, 0600 beside its token in jar-tokens, which is made 0700 and checked with private_dir",
-    ),
-    (
         "src/context.rs",
         "crate::fs::write_atomic(path",
         "the context file with no state directory, SPYC_CONTEXT's direct mode, beside the launch directory's files: write_atomic's 0600 file put in place whole",
