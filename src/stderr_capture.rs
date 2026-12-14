@@ -74,6 +74,23 @@ fn start_in(dir: &Path, upgraded: bool) -> io::Result<PathBuf> {
     if let Some(redirect) = REDIRECT.get() {
         return Ok(redirect.path.clone());
     }
+    let (path, log) = open_log(dir, upgraded)?;
+    let begun = rustix::fs::fstat(&log).map_or(0, |st| u64::try_from(st.st_size).unwrap_or(0));
+    let original = io::stderr().as_fd().try_clone_to_owned()?;
+    rustix::stdio::dup2_stderr(&log)?;
+    Ok(REDIRECT
+        .get_or_init(|| Redirect {
+            path,
+            log,
+            original,
+            begun,
+        })
+        .path
+        .clone())
+}
+
+/// Open this run's log in `dir`, `<pid>.log`, emptied unless `upgraded`.
+fn open_log(dir: &Path, upgraded: bool) -> io::Result<(PathBuf, OwnedFd)> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.log", std::process::id()));
     let fresh = if upgraded {
@@ -91,18 +108,7 @@ fn start_in(dir: &Path, upgraded: bool) -> io::Result<PathBuf> {
             | fresh,
         Mode::RUSR | Mode::WUSR,
     )?;
-    let begun = rustix::fs::fstat(&log).map_or(0, |st| u64::try_from(st.st_size).unwrap_or(0));
-    let original = io::stderr().as_fd().try_clone_to_owned()?;
-    rustix::stdio::dup2_stderr(&log)?;
-    Ok(REDIRECT
-        .get_or_init(|| Redirect {
-            path,
-            log,
-            original,
-            begun,
-        })
-        .path
-        .clone())
+    Ok((path, log))
 }
 
 /// Where in the log at `path` this run began: the earlier image's lines
@@ -370,6 +376,33 @@ mod tests {
         let logs: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         let log = std::fs::read_to_string(logs[0].as_ref().unwrap().path()).unwrap();
         assert_eq!(log, "this run\n");
+    }
+
+    /// A link put where the logs' directory goes takes no log: nothing is
+    /// written through it.
+    #[test]
+    fn a_link_in_place_of_the_logs_directory_takes_no_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let dir = tmp.path().join("stderr");
+        std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+        assert!(open_log(&dir, false).is_err(), "a log was opened through a link");
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "a log was written there");
+    }
+
+    /// A log planted as a link is never written through.
+    #[test]
+    fn a_log_planted_as_a_link_is_never_written_through() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("stderr");
+        std::fs::create_dir(&dir).unwrap();
+        let target = tmp.path().join("target");
+        std::fs::write(&target, "kept\n").unwrap();
+        let log = dir.join(format!("{}.log", std::process::id()));
+        std::os::unix::fs::symlink(&target, &log).unwrap();
+        assert!(open_log(&dir, false).is_err(), "a log was opened through a link");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept\n");
     }
 
     #[test]

@@ -769,6 +769,8 @@ mod version_guard;
 
 #[cfg(test)]
 mod ci_platform_guard;
+#[cfg(test)]
+mod private_state_guard;
 
 #[cfg(test)]
 mod knob_guard;

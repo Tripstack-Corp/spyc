@@ -22,6 +22,9 @@ pub mod learned;
 pub mod marks;
 pub mod pager_positions;
 pub mod picks;
+pub mod private;
+#[cfg(test)]
+mod private_tests;
 pub mod scope_registry;
 pub mod session_names;
 pub mod sessions;

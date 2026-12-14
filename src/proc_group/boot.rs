@@ -193,6 +193,17 @@ mod tests {
         names
     }
 
+    /// A boot record this user didn't make is never read: the start it holds
+    /// decides which processes count as spyc's.
+    #[test]
+    fn a_boot_record_not_this_users_is_never_read() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        assert_eq!(kept(dir.path(), "a", || Some(1_000)), Some(1_000));
+        let other = rustix::process::getuid().as_raw() + 1;
+        let theirs = crate::state::private::as_uid(other, || kept(dir.path(), "a", || Some(2_000)));
+        assert_eq!(theirs, None, "another user's boot record was read");
+    }
+
     /// #1697: a second spyc of the boot, reading `btime` after a clock step
     /// moved it, counts from the start the first one kept.
     #[test]

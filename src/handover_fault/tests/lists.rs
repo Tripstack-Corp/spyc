@@ -1244,7 +1244,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/stderr_capture.rs",
-        "start_in",
+        "open_log",
         "the per-run standard-error log",
     ),
     (
