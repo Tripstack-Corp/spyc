@@ -413,10 +413,55 @@ fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
         Err(e) => return Err(e.into()),
     };
     let st = own_file(&fd, path)?;
+    if st.st_mode & 0o022 != 0 {
+        drop(fd);
+        return set_aside(&dir, name, path, mode_of(&st), more, mode).map(std::fs::File::from);
+    }
     if st.st_mode & 0o077 != 0 {
         rustix::fs::fchmod(&fd, mode)?;
     }
     Ok(std::fs::File::from(fd))
+}
+
+/// An existing file of this user's at `path` (`name` in `dir`) that group
+/// or other could write, `was` its mode: what they wrote isn't trusted, nor
+/// a handle one of them may still hold. It is moved to
+/// `<name>.open-to-others` and a new file started in its place, said once.
+fn set_aside(
+    dir: &OwnedFd,
+    name: &std::ffi::OsStr,
+    path: &Path,
+    was: u32,
+    more: OFlags,
+    mode: Mode,
+) -> io::Result<OwnedFd> {
+    let mut aside = name.to_os_string();
+    aside.push(".open-to-others");
+    rustix::fs::renameat(dir, name, dir, aside.as_os_str())?;
+    say_once(
+        path,
+        &format!(
+            "spyc: {} could be written by other users (mode {:o}); it is now {} and spyc \
+             starts a new one",
+            path.display(),
+            was & 0o777,
+            path.with_file_name(&aside).display()
+        ),
+    );
+    let fd = rustix::fs::openat(
+        dir,
+        name,
+        OFlags::CREATE
+            | OFlags::EXCL
+            | OFlags::WRONLY
+            | OFlags::NOFOLLOW
+            | OFlags::NONBLOCK
+            | OFlags::CLOEXEC
+            | more,
+        mode,
+    )?;
+    own_file(&fd, path)?;
+    Ok(fd)
 }
 
 /// Open `path` to read: never through a link, and only a file of this user's
