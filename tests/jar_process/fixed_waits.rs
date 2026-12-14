@@ -318,6 +318,14 @@ const KEPT: &[Kept] = &[
         "a reader the jar carried stays open and goes quiet once it has its upgraded: an absence nothing reports",
     ),
     kept(
+        "tests/jar_process/upgrade.rs",
+        "a_holder_held_mid_blob_still_hands_the_program_over",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(HOLDER_HELD);",
+        1,
+        "a holder held mid-blob past the 2 s a new image once waited for the blob's next byte: a new image that waits on reports nothing, and load only lengthens the hold",
+    ),
+    kept(
         "tests/jar_process/ownership.rs",
         "an_owner_that_pings_keeps_its_lease_while_it_stops_reading",
         Shape::Deadline,

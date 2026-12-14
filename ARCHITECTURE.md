@@ -922,9 +922,11 @@ every tab in a jar), so `spyc attach` says a refusal and attaches at once
 ## spyc outwaits a busy jar
 
 <!-- SPYC-TRAP: jar-outwait -->
-A jar parked for an upgrade reads and answers nothing for up to 17 s
+A jar parked for an upgrade reads and answers nothing for up to 15 s
 (`spyc_jar::limits::PARKED_AT_MOST`, the sum of the upgrade's own step
-deadlines, the new image's wait for the blob among them). spyc's owner connection gave up on a socket that took no bytes
+deadlines). The new image's read of the blob, after the `exec`, has no
+deadline: it lasts while the holder's end of the pipe is open (#1921), so a
+holder that stays alive and sends nothing parks the jar as long. spyc's owner connection gave up on a socket that took no bytes
 for 10 s, so typing into a tab while its jar upgraded cut the connection and
 lost the lease, though the jar was only busy. A number raised past 15 s would
 go stale the first time an upgrade step grew, so the rule is checked instead.
@@ -1502,9 +1504,11 @@ setting alike: nothing decides what a build does by its version
   that ignored the signal held it for the holder's 600 s backstop, and a
   stopped one for good, the program's PTY undrained throughout. The holder
   holds nothing the new image needs once it has its descriptors, so
-  `resume::end_holder` sends `SIGKILL`, which ends a stopped process too;
-  and the blob's read gives up after 2 s without a byte (`BLOB_WAIT`, part
-  of `PARKED_AT_MOST`), after which the new image holds the program. A debug build's
+  `resume::end_holder` sends `SIGKILL`, which ends a stopped process too.
+  The blob is read for as long as the holder's end of the pipe is open
+  (#1921): a holder silent for `BLOB_NUDGE` (1 s) is sent `SIGCONT`, so a
+  stopped one goes on, and one that dies closes its end, after which the new
+  image holds the program. A debug build's
   `SPYC_JAR_HOLDER_FAULT=stop` stops a holder for
   `a_new_image_resumes_past_a_stopped_holder`.
 <!-- SPYC-TRAP: jar-upgrade-claim-released -->
@@ -1736,7 +1740,7 @@ setting alike: nothing decides what a build does by its version
 Starting a tab's jar, or taking a restored tab's back, waits on the jar: the
 store's check of this session's first jar (up to 60 s a `build-info` run, and
 it may run two), a new binary's first run, the 30 s a jar holds its program,
-an upgrade it's parked in (up to 17 s).
+an upgrade it's parked in (up to 15 s).
 None of that may freeze the loop (finding 5), so `app::pane_starts` opens the
 tab at once on a stand-in pane that says it's starting, launches the real pane
 on a worker, and puts it in the stand-in's place when it lands. Only that

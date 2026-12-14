@@ -579,7 +579,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("OUTPUT_GRACE", Parked),
         ("HOLDER_ANSWER", Parked),
         ("HOLD_BACKSTOP", AfterExec),
-        ("BLOB_WAIT", AfterExec),
+        ("BLOB_NUDGE", Poll),
         ("OWNER_DEADLINE", Peer),
         ("FIRST_OWNER_GRACE", Peer),
         ("FRAME_DEADLINE", Peer),
