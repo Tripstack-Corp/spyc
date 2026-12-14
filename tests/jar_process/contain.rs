@@ -75,26 +75,30 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
     // is asked again while busy, all of it within the one upgrade's bound.
     let frames_before = seen.frames.len();
     let bytes_before = seen.text.len();
-    let asked_at = std::time::SystemTime::now();
-    let asked = Instant::now();
-    let until = asked + UPGRADE_AT_MOST;
+    let until = Instant::now() + UPGRADE_AT_MOST;
     let mut answer;
     let mut frames = 0;
-    let mut answers = Vec::new();
+    let mut asks = Vec::new();
     loop {
         let left = until.saturating_duration_since(Instant::now());
-        let from = asked.elapsed();
+        // Each ask leaves a file too, so its time and the script's starts are
+        // read from one clock, the file system's.
+        let mark = jar.dir.path().join(format!("asked-{:03}", asks.len() + 1));
+        std::fs::File::create(&mark).expect("an ask's mark");
         let wait = upgrade_wait(&mut owner, &mut seen, &faulty, left);
         frames += wait.frames;
         answer = wait.answer;
-        answers.push(format!(
-            "asked at {from:?}, waited {:?} of {left:?}, ended {}: {answer:?}",
+        asks.push(format!(
+            "waited {:?} of {left:?}, ended {}: {answer:?}",
             wait.took,
             ending(&wait.end)
         ));
         let is_busy = matches!(
             &answer,
-            Some(Msg::Refused { reason, .. }) if *reason == reason::UPGRADE_BUSY
+            Some(Msg::Refused {
+                reason: reason::UPGRADE_BUSY,
+                ..
+            })
         );
         if !is_busy || holder_pid.exists() || Instant::now() >= until {
             break;
@@ -106,17 +110,18 @@ fn held_by_env(fault: &str, env: &[(&str, &Path)]) -> Held {
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or_else(|| {
+            let marks = Marks::read(jar.dir.path());
             panic!(
-                "the holder never ran; the upgrade: {answer:?}. {} asks over {:?} \
-                 (UPGRADE_AT_MOST {UPGRADE_AT_MOST:?}), each as it went: {answers:#?}; the \
-                 script's starts, by time since the first ask: {:#?}. The test read {frames} \
-                 frames while waiting, after {bytes_before} output bytes and {frames_before} \
-                 other frames, and {} output bytes in all; holder.pid: {read:?}",
-                answers.len(),
-                asked.elapsed(),
-                script_starts(jar.dir.path(), asked_at),
+                "the holder never ran; the upgrade: {answer:?}. {} asks (UPGRADE_AT_MOST \
+                 {UPGRADE_AT_MOST:?}), each as it went: {:#?}; the script first ran {}; its \
+                 starts and the asks, by time since the first ask: {:#?}. The test read \
+                 {frames} frames while waiting, after {bytes_before} output bytes and \
+                 {frames_before} other frames, and {} output bytes in all; holder.pid: {read:?}",
+                asks.len(),
+                bounded(&marks.asks(&asks)),
+                marks.first_start(),
+                bounded(&marks.lines()),
                 seen.text.len(),
-                answers = bounded(&answers),
             )
         });
     Held {
@@ -153,26 +158,74 @@ fn ending(end: &UpgradeEnd) -> String {
     }
 }
 
-/// The `ran-*` files a test's script left in `dir`, each with its time
-/// since `since`, oldest first: when each start of it ran.
-fn script_starts(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
-    let mut starts: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("ran-"))
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name())))
-        .collect();
-    starts.sort();
-    starts
-        .into_iter()
-        .map(|(at, name)| {
-            let after = at
-                .duration_since(since)
-                .map_or_else(|e| format!("-{:?}", e.duration()), |d| format!("{d:?}"));
-            format!("{after}: {}", name.to_string_lossy())
-        })
-        .collect()
+/// The marks a held jar's setup left in its directory, oldest first: an
+/// `asked-NNN` file for each ask and a `ran-*` file for each start of the
+/// script, each at its time since the first ask.
+struct Marks(Vec<(Duration, String)>);
+
+impl Marks {
+    fn read(dir: &Path) -> Self {
+        let mut marks: Vec<_> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !(name.starts_with("ran-") || name.starts_with("asked-")) {
+                    return None;
+                }
+                Some((e.metadata().ok()?.modified().ok()?, name))
+            })
+            .collect();
+        marks.sort();
+        let first = marks
+            .iter()
+            .find(|(_, name)| name == "asked-001")
+            .map(|(at, _)| *at);
+        Self(
+            marks
+                .into_iter()
+                .map(|(at, name)| {
+                    let after = first
+                        .and_then(|f| at.duration_since(f).ok())
+                        .unwrap_or_default();
+                    (after, name)
+                })
+                .collect(),
+        )
+    }
+
+    /// Each ask's line, after its time.
+    fn asks(&self, asks: &[String]) -> Vec<String> {
+        asks.iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let name = format!("asked-{:03}", i + 1);
+                match self.0.iter().find(|(_, n)| *n == name) {
+                    Some((at, _)) => format!("asked at {at:?}, {line}"),
+                    None => format!("asked at an unknown time, {line}"),
+                }
+            })
+            .collect()
+    }
+
+    /// When the script first ran, in words.
+    fn first_start(&self) -> String {
+        self.0
+            .iter()
+            .find(|(_, n)| n.starts_with("ran-"))
+            .map_or_else(
+                || "never".to_string(),
+                |(at, n)| format!("{at:?} after the first ask ({n})"),
+            )
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .map(|(at, name)| format!("{at:?}: {name}"))
+            .collect()
+    }
 }
 
 fn assert_failed(h: &Held, what: &str) {
