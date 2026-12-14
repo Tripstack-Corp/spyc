@@ -93,6 +93,12 @@ fn restart_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
         let first = starts(dir)[0];
         let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
         let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let started = tabs(&mut app)
+            .active()
+            .host
+            .jar_facts
+            .process
+            .expect("premise: the tab names the jar it started");
         rustix::process::kill_process(
             rustix::process::Pid::from_raw(jar).unwrap(),
             rustix::process::Signal::KILL,
@@ -112,6 +118,11 @@ fn restart_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
                 .ends_with("[jar lost]")
         });
         std::fs::write(dir.join("told"), b"").unwrap();
+        // The tab reads `[jar lost]` once the jar's lock is free; `^a R` judges
+        // the jar by the process spyc started, which goes after it.
+        eventually("the jar spyc started has gone", || {
+            !alive(i32::try_from(started.pid).unwrap())
+        });
         assert!(alive(first), "premise: its program outlived its jar");
         app.restart_active_tab();
         if matches!(&app.state.mode, Mode::Prompting(_)) {
