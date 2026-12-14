@@ -9,9 +9,11 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use super::Pane;
 
 mod given;
+mod label;
 mod program_status;
 mod report;
 pub use given::AsGiven;
+pub use label::TabLabel;
 pub use program_status::ProgramRecords;
 pub use report::{Away, ReportedStatus, RetiredReason};
 
@@ -131,43 +133,6 @@ pub struct RunningAgent {
     /// A codex started without `--no-daemon`, so it may run on codex's shared
     /// daemon, whose hooks can't name this tab: its dot follows output.
     pub on_shared_daemon: bool,
-}
-
-/// A tab's label as it was given: the command's first word, the user's or an
-/// agent's name for the tab, or a restore's. Kept as given for a save, a
-/// restore, a comparison and the MCP calls that read it back; shown only
-/// through [`TabLabel::shown`], which cleans and cuts it. It has no
-/// `Display`, so no format string can show it raw.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TabLabel(String);
-
-impl TabLabel {
-    pub fn new(given: impl Into<String>) -> Self {
-        Self(given.into())
-    }
-
-    /// The label as given, for storing, comparing or handing back to an
-    /// agent, for the reason `_why` names; never for the screen.
-    pub fn as_given(&self, _why: AsGiven) -> &str {
-        &self.0
-    }
-
-    /// The label cleaned and cut ([`shown_label`]): the one form it is shown in.
-    pub fn shown(&self) -> String {
-        shown_label(&self.0)
-    }
-}
-
-impl From<String> for TabLabel {
-    fn from(given: String) -> Self {
-        Self(given)
-    }
-}
-
-impl From<&str> for TabLabel {
-    fn from(given: &str) -> Self {
-        Self::new(given)
-    }
 }
 
 /// Per-tab metadata displayed in the status line.
@@ -632,8 +597,8 @@ pub fn shown_label(label: &str) -> String {
 /// so older session files heal automatically the next time they
 /// load.
 pub fn strip_exit_suffix(label: &str) -> String {
-    // mark_exited writes `format!("{} [exited {}]", label, code)`
-    // where `code` is either a decimal integer or `"?"`. The
+    // mark_exited writes ` [exited N]`, where N is a decimal code,
+    // `signal` and its number, or `?` (`exit_suffix`). The
     // marker substring " [exited " is reserved (any user-set label
     // containing it is recovering display behaviour they likely
     // didn't intend anyway), and the suffix is always at the *end*
@@ -643,23 +608,43 @@ pub fn strip_exit_suffix(label: &str) -> String {
     {
         return base.to_string();
     }
-    for lost in super::jar::Lost::ALL {
-        if let Some(base) = label.strip_suffix(&format!(" [{}]", lost.label())) {
+    let words = super::jar::Lost::ALL.map(super::jar::Lost::label);
+    for word in words.into_iter().chain([super::jar::EXIT_UNKNOWN]) {
+        if let Some(base) = label.strip_suffix(&format!(" [{word}]")) {
             return base.to_string();
         }
     }
     label.to_string()
 }
 
-/// What a closed tab's label adds: `exited N`, or for a jarred program whose
-/// jar went or ended its lease, why there's no exit to show.
+/// The number in an exit status's signal text: a jar's `signal N`, or
+/// macOS's `strsignal` text, `Terminated: 15`. Linux's has none.
+fn signal_number(text: &str) -> Option<i32> {
+    text.strip_prefix("signal ")
+        .or_else(|| text.rsplit_once(": ").map(|(_, n)| n))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// What a closed tab's label adds: `exited N`, `exited signal N` for a
+/// program a signal ended when its number is known, or for a jarred program
+/// whose jar went or ended its lease, or couldn't learn how it ended, why
+/// there's no exit to show.
 fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
+    let signal = status.and_then(portable_pty::ExitStatus::signal);
     let lost = super::jar::Lost::ALL
         .into_iter()
-        .find(|l| status.and_then(portable_pty::ExitStatus::signal) == Some(l.label()));
+        .find(|l| signal == Some(l.label()));
     match (lost, status) {
         (Some(l), _) => l.label().to_string(),
-        (None, Some(s)) => format!("exited {}", s.exit_code()),
+        (None, _) if signal == Some(super::jar::EXIT_UNKNOWN) => {
+            super::jar::EXIT_UNKNOWN.to_string()
+        }
+        (None, Some(s)) => s.signal().and_then(signal_number).map_or_else(
+            || format!("exited {}", s.exit_code()),
+            |n| format!("exited signal {n}"),
+        ),
         (None, None) => "exited ?".to_string(),
     }
 }
@@ -1215,6 +1200,36 @@ mod tests {
         assert_eq!(label(None), "exited ?");
         assert_eq!(strip_exit_suffix("claude [jar lost]"), "claude");
         assert_eq!(strip_exit_suffix("claude [detached]"), "claude");
+    }
+
+    /// #1792, the refuter's round on c86eef869: a jarred tab whose jar
+    /// couldn't learn how its program ended says so in place of an exit
+    /// code, and the label strips back as an exit's does.
+    #[test]
+    fn a_tab_whose_programs_exit_is_unknown_says_so() {
+        let status = portable_pty::ExitStatus::with_signal("exit unknown");
+        assert_eq!(super::exit_suffix(Some(&status)), "exit unknown");
+        assert_eq!(strip_exit_suffix("sh [exit unknown]"), "sh");
+    }
+
+    /// #1792: a tab whose program a signal ended names the signal, never the
+    /// code 1 an exit status reads as without one.
+    #[test]
+    fn a_tab_ended_by_a_signal_names_it() {
+        let status = portable_pty::ExitStatus::with_signal("signal 15");
+        assert_eq!(super::exit_suffix(Some(&status)), "exited signal 15");
+        assert_eq!(strip_exit_suffix("cat [exited signal 15]"), "cat");
+    }
+
+    /// #1792: a jarless tab's signal reads as a jarred one's when its text
+    /// has the number, as macOS's `strsignal` gives it, and keeps the code
+    /// when it hasn't, as Linux's doesn't.
+    #[test]
+    fn a_jarless_tab_ended_by_a_signal_names_it_as_a_jarred_one_does() {
+        let label =
+            |text: &str| super::exit_suffix(Some(&portable_pty::ExitStatus::with_signal(text)));
+        assert_eq!(label("Terminated: 15"), "exited signal 15");
+        assert_eq!(label("Terminated"), "exited 1");
     }
 
     #[test]

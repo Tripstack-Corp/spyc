@@ -86,6 +86,7 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
     if let Some(socket) = &socket {
         crate::record::note(
             socket,
+            crate::record::Kind::Failure,
             &format!("the upgrade's new image holds its program: {cause}"),
         );
     }
@@ -177,11 +178,21 @@ fn drain(held: &Held, mut pty: File) {
     }
 }
 
-/// Reap the program, and end the jar once no child is left.
+/// Reap the program, writing how it ended to the record (#1792), and end
+/// the jar once no child is left.
 fn reap(held: &Held) {
-    while let Ok(_) | Err(rustix::io::Errno::INTR) =
-        rustix::process::wait(rustix::process::WaitOptions::empty())
-    {}
+    loop {
+        match rustix::process::wait(rustix::process::WaitOptions::empty()) {
+            Ok(Some((pid, status))) => {
+                if let Some(socket) = &held.socket {
+                    let line = crate::record::program_ended(pid.as_raw_nonzero().get(), status);
+                    crate::record::note(socket, crate::record::Kind::ProgramEnd, &line);
+                }
+            }
+            Ok(None) | Err(rustix::io::Errno::INTR) => {}
+            Err(_) => break,
+        }
+    }
     *held
         .childless
         .lock()

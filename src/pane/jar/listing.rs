@@ -42,10 +42,21 @@ pub fn print() {
 }
 
 /// A record set aside when its tab's next jar started at the same socket
-/// (#1427), as `spyc --jars` lists it: marked shown.
+/// (#1427), as `spyc --jars` lists it, saying what the record says
+/// (#1792): marked shown.
 fn aside_line(record: &Path) -> String {
+    use spyc_jar::record::Said;
     super::place::record_shown_at(record);
-    format!("an earlier jar failed; its record: {}", record.display())
+    let text = std::fs::read(record).unwrap_or_default();
+    let at = record.display();
+    match spyc_jar::record::said(&String::from_utf8_lossy(&text)) {
+        Said::Failed(_) => format!("an earlier jar failed; its record: {at}"),
+        Said::ProgramEnded(end) => format!(
+            "an earlier jar went after its program ended ({}); its record: {at}",
+            spyc_jar::client::shown(end)
+        ),
+        Said::Unknown(_) => format!("an earlier jar left a record: {at}"),
+    }
 }
 
 /// One jar's line, `now` in seconds since the epoch.
@@ -321,6 +332,84 @@ mod tests {
         }
     }
 
+    /// #1792, the refuter's case: a jar whose program ended with no spyc
+    /// there, then which its user ended with `SIGTERM`, failed in nothing:
+    /// its record says how its program ended. Set aside as the tab's next jar
+    /// starts, `spyc --jars` lists it as that, never as a failure.
+    #[test]
+    fn a_record_set_aside_after_its_program_ended_is_listed_as_how_it_ended() {
+        use crate::pane::pty_host::{PtyEvent, PtyHost, PtySpec};
+        use rustix::process::{Pid, Signal, kill_process};
+        let dir = super::super::test_dir::TestDir::new("jlp");
+        let mut place = place_in(dir.path());
+        place.binary = super::super::test_dir::built_jar();
+        let spec = super::super::spec_for(Some(place.clone()), "ffffffffffffffff", None).unwrap();
+        let socket = place.socket("ffffffffffffffff");
+        let mut host = PtyHost::spawn(PtySpec {
+            project_env: &[],
+            command: "printf ready; exec cat",
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: Some(spec),
+            record: None,
+            record_process: None,
+        })
+        .unwrap();
+        let rx = host.event_rx.take().unwrap();
+        let mut seen = Vec::new();
+        let mut patience = crate::patience::Patience::new("its program to start");
+        while !String::from_utf8_lossy(&seen).contains("ready") {
+            match rx.try_recv() {
+                Ok(PtyEvent::Bytes(b)) => seen.extend(b),
+                Ok(PtyEvent::Closed) | Err(std::sync::mpsc::TryRecvError::Disconnected) => panic!(
+                    "its program's output ended before it started: {:?}",
+                    String::from_utf8_lossy(&seen)
+                ),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    patience.tick(|| format!("it printed {:?}", String::from_utf8_lossy(&seen)));
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        let program = i32::try_from(host.process_id().unwrap()).unwrap();
+        // spyc goes, leaving the jar; then the program ends, and its user
+        // ends the jar.
+        host.sever_jar();
+        std::mem::forget(host);
+        kill_process(Pid::from_raw(program).unwrap(), Signal::TERM).unwrap();
+        let said_by_jar = |key: &str| {
+            spyc_jar::client::describe(&socket)
+                .ok()?
+                .into_iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v)
+        };
+        crate::patience::until(
+            "the jar to see its program end",
+            Duration::from_millis(20),
+            || said_by_jar("exit").is_some(),
+        );
+        let jar: i32 = said_by_jar("pid").expect("the jar's pid").parse().unwrap();
+        kill_process(Pid::from_raw(jar).unwrap(), Signal::TERM).unwrap();
+        crate::patience::until("the jar to go", Duration::from_millis(20), || {
+            spyc_jar::lock::state(&socket) != spyc_jar::lock::LockState::Held
+        });
+        let aside = super::super::place::set_record_aside(&socket).expect("the jar's record");
+        let said = aside_line(&aside);
+        assert!(!said.contains("failed"), "{said}");
+        assert!(
+            said.contains(&format!("signal {}", Signal::TERM.as_raw())),
+            "the listing doesn't say how its program ended: {said}"
+        );
+    }
+
     /// #1427, refuter round 3 (D3): at most 64 records are set aside at one
     /// socket; past that the oldest goes, never the newest, and the newest
     /// says how many went, so the loss is told.
@@ -353,5 +442,61 @@ mod tests {
             "the newest says how many went: {:?}",
             newest[0]
         );
+    }
+
+    /// The owner's ruling on the record's kinds (#1792): a record set aside
+    /// that holds only notes, or lines spyc doesn't know, is listed as a
+    /// record an earlier jar left, never as a failure.
+    #[test]
+    fn a_set_aside_record_of_notes_or_unknown_lines_isnt_listed_as_failed() {
+        let dir = super::super::test_dir::TestDir::new("jan");
+        let aside = dir.path().join("j.sock.1.log");
+        // A note, a later jar's kind, and an unmarked line.
+        for text in [
+            "1 spyc-jar 3.0.0 pid 7 note: an upgrade gave up waiting on a copy\n",
+            "2 spyc-jar 3.1.0 pid 7 something-new: what a later jar says\n",
+            "a line with no marker\n",
+        ] {
+            std::fs::write(&aside, text).unwrap();
+            let said = aside_line(&aside);
+            assert!(
+                !said.contains("failed") && said.contains("left a record"),
+                "{text:?}: {said}"
+            );
+        }
+    }
+
+    /// #1792: what a record set aside quotes, on its tab's screen as the next
+    /// jar starts or in `spyc --jars` on a terminal, is shown as a client
+    /// shows a refusal's text: no escape sequence, no control character,
+    /// nothing that reorders the text, and bounded.
+    #[test]
+    fn a_set_aside_records_quoted_text_is_shown_clean_and_bounded() {
+        let dir = super::super::test_dir::TestDir::new("jaq");
+        let aside = dir.path().join("j.sock.log.aside");
+        let most = spyc_jar::client::SHOWN_AT_MOST;
+        let hostile = "seen\x1b]0;a title\x07\x1b[2J\rfaked\u{202E}words\x08";
+        let long = "y".repeat(4 * most);
+        let bound = most + aside.display().to_string().chars().count() + 100;
+        for marker in ["program-end", "something-new"] {
+            for text in [hostile, &*long] {
+                std::fs::write(&aside, format!("1 spyc-jar 3.0.0 pid 7 {marker}: {text}\n"))
+                    .unwrap();
+                for (reader, said) in [
+                    ("the tab", super::super::link::aside_note(&aside)),
+                    ("spyc --jars", aside_line(&aside)),
+                ] {
+                    assert!(
+                        !said.chars().any(|c| c.is_control() || c == '\u{202E}'),
+                        "{reader}, {marker}: {said:?}"
+                    );
+                    assert!(
+                        said.chars().count() <= bound,
+                        "{reader}, {marker}: {} characters",
+                        said.chars().count()
+                    );
+                }
+            }
+        }
     }
 }

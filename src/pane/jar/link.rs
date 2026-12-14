@@ -19,6 +19,7 @@ use anyhow::Context;
 use portable_pty::{Child, ChildKiller, ExitStatus, MasterPty, PtySize};
 use spyc_jar::client::{Outbox, Receiver, UnknownKind};
 use spyc_jar::proto::{JarSignal, Msg};
+use spyc_jar::record::Said;
 
 use super::offsets::Offsets;
 use super::place::{SocketState, state_after_end};
@@ -337,8 +338,13 @@ pub(super) fn read_frames(
             Ok(Some(Msg::Exited { code, signaled })) => {
                 link.set_exit(if signaled {
                     ExitStatus::with_signal(&format!("signal {code}"))
+                } else if let Ok(code) = u32::try_from(code) {
+                    ExitStatus::with_exit_code(code)
                 } else {
-                    ExitStatus::with_exit_code(u32::try_from(code).unwrap_or(1))
+                    // The code a jar keeps when it couldn't learn how its
+                    // program ended: its record says why.
+                    show_record(socket, bytes);
+                    ExitStatus::with_signal(EXIT_UNKNOWN)
                 });
                 let _ = link.out.send(&Msg::AckExit);
                 break;
@@ -390,14 +396,8 @@ fn connection_lost(
         let _ = bytes.send(vec![RESYNC]);
         let _ = bytes.send(super::as_screen(&note).into_bytes());
     }
-    if lost == Lost::Gone
-        && let Some((note, record, text)) = record_note(socket)
-    {
-        let _ = bytes.send(vec![RESYNC]);
-        // Marked shown once the tab has it to show, and as read.
-        if bytes.send(super::as_screen(&note).into_bytes()).is_ok() {
-            super::place::record_shown_as(&record, &text);
-        }
+    if lost == Lost::Gone {
+        show_record(socket, bytes);
     }
     link.set_exit(ExitStatus::with_signal(lost.label()));
 }
@@ -426,20 +426,89 @@ fn after_gap(link: &Link, repaint: &mut Repaint, end: u64) {
     }
 }
 
+/// What a tab says in place of an exit when its jar couldn't learn how its
+/// program ended (#1792).
+pub const EXIT_UNKNOWN: &str = "exit unknown";
+
+/// The note on the record the jar at `socket` left, put on its tab's screen
+/// ([`record_note`]); nothing when it left none.
+fn show_record(socket: &std::path::Path, bytes: &mpsc::SyncSender<Vec<u8>>) {
+    if let Some((note, record, text)) = record_note(socket) {
+        let _ = bytes.send(vec![RESYNC]);
+        // Marked shown once the tab has it to show, and as read.
+        if bytes.send(super::as_screen(&note).into_bytes()).is_ok() {
+            super::place::record_shown_as(&record, &text);
+        }
+    }
+}
+
 /// What a tab whose jar is gone says of the record the jar left (#1427):
-/// where it is and its last line; with the record's path and the text the
-/// note was made from. `None` when the jar left none, as one that ended
-/// well doesn't.
+/// where it is and its last failure, or, with none, that the jar went
+/// after its program ended and how, or, with neither, its last line, which
+/// decides nothing (#1792). Lines are read by their marker
+/// (`spyc_jar::record::read`), and what the note quotes of one goes on the
+/// tab's screen as a client shows a refusal's text (`client::shown`). With
+/// the record's path and the text the note was made from; `None` when the
+/// jar left none, as one that ended well doesn't.
 fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, Vec<u8>)> {
     let record = spyc_jar::record::path(socket);
     let text = std::fs::read(&record).ok()?;
     let shown = String::from_utf8_lossy(&text);
-    let last = shown.lines().last().unwrap_or_default();
-    let note = format!(
-        "\n[spyc: this tab's jar failed; its record is {}: {last}]\n",
-        record.display()
-    );
+    let at = record.display();
+    let note = match spyc_jar::record::said(&shown) {
+        Said::Failed(failure) => {
+            let failure = quoted(failure);
+            format!("\n[spyc: this tab's jar failed; its record is {at}{failure}]\n")
+        }
+        Said::ProgramEnded(end) => {
+            let end = quoted(end);
+            format!(
+                "\n[spyc: this tab's jar was lost after its program ended{end}; its record is {at}]\n"
+            )
+        }
+        // Nothing in it spyc knows: its last words, shown, deciding nothing.
+        Said::Unknown(Some(last)) => {
+            let last = quoted(last);
+            format!("\n[spyc: this tab's jar went; its record is {at}{last}]\n")
+        }
+        Said::Unknown(None) => format!("\n[spyc: this tab's jar went; its record is {at}]\n"),
+    };
     Some((note, record, text))
+}
+
+/// `text`, a record's line, quoted after `: ` as a client shows a refusal's
+/// text (`client::shown`), or nothing when that leaves it blank.
+fn quoted(text: &str) -> String {
+    let shown = spyc_jar::client::shown(text);
+    if shown.trim().is_empty() {
+        String::new()
+    } else {
+        format!(": {shown}")
+    }
+}
+
+/// What a starting tab says of its last jar's record, set aside at `aside`
+/// (#1427), as the record reads (#1792): that the jar failed only when a
+/// line says so, how its program ended when one says that, and otherwise
+/// no more than its last words.
+pub(super) fn aside_note(aside: &std::path::Path) -> String {
+    let text = std::fs::read(aside).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let at = aside.display();
+    match spyc_jar::record::said(&text) {
+        Said::Failed(_) => format!("This tab's last jar failed; its record is now {at}."),
+        Said::ProgramEnded(end) => format!(
+            "This tab's last jar went after its program ended{}; its record is now {at}.",
+            quoted(end)
+        ),
+        Said::Unknown(Some(last)) => {
+            format!(
+                "This tab's last jar left a record, now {at}{}",
+                quoted(last)
+            )
+        }
+        Said::Unknown(None) => format!("This tab's last jar left a record, now {at}."),
+    }
 }
 
 /// Why a pane has no program to drive and no exit from one.
@@ -852,5 +921,394 @@ impl Child for GoneChild {
     }
     fn process_id(&self) -> Option<u32> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_dir::TestDir;
+
+    /// #1792: a jar lost after its program ended didn't fail: the tab says
+    /// how its program ended, where the record's last line says it.
+    #[test]
+    fn a_jar_lost_after_its_program_ended_says_how_it_ended_not_that_it_failed() {
+        let dir = TestDir::new("jln");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(
+            &record,
+            "1 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, exited with code 0\n",
+        )
+        .unwrap();
+        let (note, ..) = super::record_note(&socket).expect("a note");
+        assert!(!note.contains("failed"), "{note}");
+        assert!(
+            note.contains("after its program ended") && note.contains("exited with code 0"),
+            "{note}"
+        );
+        std::fs::write(
+            &record,
+            "1 spyc-jar 3.0.0 pid 7 failure: thread jar-input panicked\n",
+        )
+        .unwrap();
+        let (note, ..) = super::record_note(&socket).expect("a note");
+        assert!(note.contains("this tab's jar failed"), "{note}");
+    }
+
+    /// The owner's ruling on #1792: a line is read by its marker, never its
+    /// wording, and a line spyc doesn't know, a later jar's marker or none,
+    /// which no release wrote, is shown and decides nothing.
+    #[test]
+    fn a_records_lines_are_read_by_their_marker_and_an_unknown_one_decides_nothing() {
+        let dir = TestDir::new("jlk");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        let note_for = |text: &str| {
+            std::fs::write(&record, text).unwrap();
+            super::record_note(&socket).expect("a note").0
+        };
+        let end = "1 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, exited with code 0\n";
+        for (unknown, says) in [
+            (
+                "2 spyc-jar 3.1.0 pid 7 something-new: what a later jar says\n",
+                "what a later jar says",
+            ),
+            (
+                "2 spyc-jar 3.0.0 pid 7: what an unmarked line says\n",
+                "what an unmarked line says",
+            ),
+        ] {
+            // Alone: shown, and neither a failure nor a program's end.
+            let note = note_for(unknown);
+            assert!(note.contains(says), "{note}");
+            assert!(
+                !note.contains("failed") && !note.contains("after its program ended"),
+                "{note}"
+            );
+            // After a program's end, it changes nothing.
+            let note = note_for(&format!("{end}{unknown}"));
+            assert!(
+                note.contains("after its program ended") && note.contains("exited with code 0"),
+                "{note}"
+            );
+        }
+        // A failure is one by its marker, whatever its wording.
+        let failed =
+            "1 spyc-jar 3.0.0 pid 7 failure: didn't start: its program, pid 8, can't run\n";
+        let note = note_for(failed);
+        assert!(
+            note.contains("this tab's jar failed") && note.contains("can't run"),
+            "{note}"
+        );
+    }
+
+    /// #1792: records a jar wrote, a panicked jar's and a held jar's, read as
+    /// their markers say: each says the jar failed, the held one's
+    /// program-end after its failure deciding nothing, and the tab quotes the
+    /// failure's text without its header. The fixtures stand in for
+    /// 3.0.0-rc.1's records: once rc.1 is built, records an rc.1 jar writes
+    /// replace them (`tests/fixtures/jar-record.md`).
+    #[test]
+    fn a_record_a_jar_wrote_reads_by_its_markers() {
+        const PANICKED: &str = include_str!("../../../tests/fixtures/jar-record-panicked.txt");
+        const HELD: &str = include_str!("../../../tests/fixtures/jar-record-held.txt");
+        assert!(
+            HELD.contains(" program-end: "),
+            "premise: the held jar's record says how its program ended"
+        );
+        let dir = TestDir::new("jlr");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        let at = format!("its record is {}: ", record.display());
+        for (text, failure) in [
+            (PANICKED, "ended with code 101: thread jar-input panicked"),
+            (
+                HELD,
+                "the upgrade's new image holds its program: a decoding fault, as asked",
+            ),
+        ] {
+            std::fs::write(&record, text).unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(note.contains("this tab's jar failed"), "{note}");
+            assert_eq!(
+                note.split_once(&at).map(|(_, quoted)| quoted),
+                Some(&*format!("{failure}]\n")),
+                "the tab doesn't quote the failure's text alone"
+            );
+        }
+    }
+
+    /// The owner's ruling on the record's kinds (#1792): a jar that refused
+    /// an upgrade, its panic or a step it gave up waiting on written down as
+    /// notes, and was lost later doesn't read as failed. The notes decide
+    /// nothing, and a program-end after them still says how the program
+    /// ended.
+    #[test]
+    fn a_jar_that_refused_an_upgrade_and_was_lost_later_doesnt_read_failed() {
+        let dir = TestDir::new("jln");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        let note_for = |text: &str| {
+            std::fs::write(&record, text).unwrap();
+            super::record_note(&socket).expect("a note").0
+        };
+        let panicked = "1 spyc-jar 3.0.0 pid 7 note: thread jar-upgrade panicked at crates/spyc-jar/src/upgrade.rs:208:5:\n\
+            1 spyc-jar 3.0.0 pid 7 note: a panic at upgrade-rang, as asked; the upgrade is refused and the jar runs on\n";
+        let waited = "2 spyc-jar 3.0.0 pid 7 note: an upgrade gave up waiting on the copy of /x/spyc-jar (a file system that hangs?); it goes on on a thread of its own, and every upgrade is busy until it ends\n\
+            3 spyc-jar 3.0.0 pid 7 note: the copy of /x/spyc-jar, which an upgrade gave up waiting on, has finished; upgrades may run again\n";
+        let end = "4 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, exited with code 0\n";
+        for notes in [panicked, waited] {
+            // Lost with nothing more said: it neither failed nor ended.
+            let note = note_for(notes);
+            assert!(
+                !note.contains("failed") && !note.contains("after its program ended"),
+                "{note}"
+            );
+            // Lost after its program ended: as its program-end says.
+            let note = note_for(&format!("{notes}{end}"));
+            assert!(
+                note.contains("after its program ended: its program, pid 8, exited with code 0")
+                    && !note.contains("failed"),
+                "{note}"
+            );
+        }
+    }
+
+    /// The owner's ruling on the record's kinds (#1792): a reader meeting a
+    /// note decides nothing from it, and never shows it as why the jar ended
+    /// or failed. After a failure, the record says the jar failed and quotes
+    /// the failure; after a program's end, how the program ended.
+    #[test]
+    fn a_note_a_reader_meets_decides_nothing() {
+        let dir = TestDir::new("jlo");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        let note_for = |text: &str| {
+            std::fs::write(&record, text).unwrap();
+            super::record_note(&socket).expect("a note").0
+        };
+        let noted = "9 spyc-jar 3.0.0 pid 7 note: an upgrade gave up waiting on the start of /x/spyc-jar validate-handover (a file system that hangs?)\n";
+        let end =
+            "1 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, was ended by signal 15\n";
+        let note = note_for(&format!("{end}{noted}"));
+        assert!(
+            note.contains("after its program ended: its program, pid 8, was ended by signal 15")
+                && !note.contains("gave up waiting"),
+            "{note}"
+        );
+        let failure =
+            "1 spyc-jar 3.0.0 pid 7 failure: ended with code 101: thread jar-input panicked\n";
+        let note = note_for(&format!("{failure}{noted}"));
+        assert!(
+            note.contains("this tab's jar failed")
+                && note.contains("thread jar-input panicked")
+                && !note.contains("gave up waiting"),
+            "{note}"
+        );
+    }
+
+    /// The owner's ruling on the record's kinds (#1792): as a tab's next jar
+    /// starts, a record set aside that holds only notes, or lines spyc
+    /// doesn't know, is said to be a record the last jar left, never a
+    /// failure.
+    #[test]
+    fn a_set_aside_record_of_notes_or_unknown_lines_doesnt_read_failed() {
+        let dir = TestDir::new("jla");
+        let aside = dir.path().join("j.sock.1.log");
+        // A note, a later jar's kind, and an unmarked line.
+        for text in [
+            "1 spyc-jar 3.0.0 pid 7 note: an upgrade gave up waiting on a copy\n",
+            "2 spyc-jar 3.1.0 pid 7 something-new: what a later jar says\n",
+            "a line with no marker\n",
+        ] {
+            std::fs::write(&aside, text).unwrap();
+            let note = super::aside_note(&aside);
+            assert!(
+                !note.contains("failed") && note.contains("left a record"),
+                "{text:?}: {note}"
+            );
+        }
+    }
+
+    /// #1792, the refuter's round on the reader: a line is read as a kind
+    /// only when its whole header is one a jar writes (its time in seconds,
+    /// `spyc-jar`, a version, `pid` and a number, then the marker). Bytes
+    /// before it, an escape sequence among them, or a near miss of the marker
+    /// make a line spyc doesn't know, which decides nothing.
+    #[test]
+    fn a_line_whose_header_isnt_a_jars_decides_nothing() {
+        let dir = TestDir::new("jlh");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        let end = "1 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, exited with code 0\n";
+        for garbled in [
+            "\x1b[2J1 spyc-jar 3.0.0 pid 7 failure: x",
+            " 1 spyc-jar 3.0.0 pid 7 failure: x",
+            "one spyc-jar 3.0.0 pid 7 failure: x",
+            "1 spyc-jar 3.0.0 pid seven failure: x",
+            "1 spyc-jar  pid 7 failure: x",
+            "1 spyc-jar 3.0.0 pid 7 Failure: x",
+            "1 spyc-jar 3.0.0 pid 7 failure : x",
+            "1 spyc-jar 3.0.0 pid 7 failure\u{0}: x",
+            "1 spyc-jar 3.0.0 pid 7 failure:x",
+        ] {
+            std::fs::write(&record, format!("{end}{garbled}\n")).unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(
+                !note.contains("failed") && note.contains("after its program ended"),
+                "{garbled:?} decided: {note:?}"
+            );
+        }
+    }
+
+    /// #1792, the refuter's round 2: a record that says the jar failed, a
+    /// held jar's or a panic's, then that its program ended, is a failure's:
+    /// the tab quotes the failure, not the program's end.
+    #[test]
+    fn a_jar_that_failed_before_its_program_ended_says_it_failed() {
+        let dir = TestDir::new("jlf");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        for failure in [
+            "the upgrade's new image holds its program: a decoding error",
+            "thread jar-input panicked",
+        ] {
+            std::fs::write(
+                &record,
+                format!(
+                    "1 spyc-jar 3.0.0 pid 7 failure: {failure}\n2 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, exited with code 0\n"
+                ),
+            )
+            .unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(
+                note.contains("this tab's jar failed") && note.contains(failure),
+                "{note}"
+            );
+            assert!(!note.contains("after its program ended"), "{note}");
+        }
+    }
+
+    /// #1792, the refuter's round on c86eef869: a failure or a program's end
+    /// with no text still says what the record holds, and quotes nothing
+    /// rather than an empty quote.
+    #[test]
+    fn a_marked_line_with_no_text_quotes_nothing() {
+        let dir = TestDir::new("jle");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        std::fs::write(&record, "1 spyc-jar 3.0.0 pid 7 failure: \n").unwrap();
+        let (note, ..) = super::record_note(&socket).expect("a note");
+        assert!(
+            note.contains("this tab's jar failed") && !note.contains(": ]"),
+            "{note:?}"
+        );
+        let end = "1 spyc-jar 3.0.0 pid 7 program-end: \n";
+        std::fs::write(&record, end).unwrap();
+        let (note, ..) = super::record_note(&socket).expect("a note");
+        assert!(
+            note.contains("after its program ended") && !note.contains("ended: ;"),
+            "{note:?}"
+        );
+        let aside = dir.path().join("j.sock.1.log");
+        std::fs::write(&aside, end).unwrap();
+        let note = super::aside_note(&aside);
+        assert!(
+            note.contains("after its program ended") && !note.contains("ended: ;"),
+            "{note:?}"
+        );
+    }
+
+    /// #1792, the refuter's probe: a record ending in a blank line, as a hand
+    /// that added to it can leave, still quotes its last line with something
+    /// in it, never nothing.
+    #[test]
+    fn a_record_ending_in_a_blank_line_quotes_its_last_words() {
+        let dir = TestDir::new("jlb");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        for blank in ["\n", "\n\n", " \n", "\t\n"] {
+            std::fs::write(
+                &record,
+                format!("2 spyc-jar 3.1.0 pid 7 something-new: what a later jar says\n{blank}"),
+            )
+            .unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(
+                note.contains("what a later jar says"),
+                "{blank:?}: {note:?}"
+            );
+        }
+    }
+
+    /// #1792, the refuter's round on c86eef869: a failure or a program's end
+    /// noted with a blank line after it, as a note that ends in a line break
+    /// is written, still quotes the line with something in it, never nothing.
+    #[test]
+    fn a_marked_line_followed_by_a_blank_one_of_its_kind_is_still_quoted() {
+        let dir = TestDir::new("jlm");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        for (marker, said) in [
+            ("failure", "the reason it failed"),
+            ("program-end", "its program, pid 8, exited with code 0"),
+        ] {
+            std::fs::write(
+                &record,
+                format!(
+                    "1 spyc-jar 3.0.0 pid 7 {marker}: {said}\n1 spyc-jar 3.0.0 pid 7 {marker}: \n"
+                ),
+            )
+            .unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(note.contains(said), "{marker}: {note:?}");
+        }
+    }
+
+    /// #1792: what a record quotes, a failure's text, a program's end or a
+    /// line spyc doesn't know, goes on the tab's screen, so it is shown as a
+    /// client shows a refusal's text (#1779): no escape sequence, no control
+    /// character, nothing that reorders the text, and bounded.
+    #[test]
+    fn a_records_quoted_text_reaches_the_tab_clean_and_bounded() {
+        let dir = TestDir::new("jlq");
+        let socket = dir.path().join("j.sock");
+        let record = spyc_jar::record::path(&socket);
+        let most = spyc_jar::client::SHOWN_AT_MOST;
+        let hostile = "seen\x1b]0;a title\x07\x1b[2J\rfaked\u{202E}words\x08";
+        let long = "y".repeat(4 * most);
+        for marker in ["failure", "program-end", "something-new"] {
+            for text in [hostile, &long] {
+                std::fs::write(
+                    &record,
+                    format!("1 spyc-jar 3.0.0 pid 7 {marker}: {text}\n"),
+                )
+                .unwrap();
+                let (note, ..) = super::record_note(&socket).expect("a note");
+                let body = note.trim_matches('\n');
+                assert!(
+                    !body.chars().any(|c| c.is_control() || c == '\u{202E}'),
+                    "{marker}: the tab is sent {note:?}"
+                );
+                let bound = most + record.display().to_string().chars().count() + 100;
+                assert!(
+                    body.chars().count() <= bound,
+                    "{marker}: {} characters",
+                    body.chars().count()
+                );
+            }
+            std::fs::write(
+                &record,
+                format!("1 spyc-jar 3.0.0 pid 7 {marker}: {hostile}\n"),
+            )
+            .unwrap();
+            let (note, ..) = super::record_note(&socket).expect("a note");
+            assert!(
+                ["seen", "a title", "faked", "words"]
+                    .iter()
+                    .all(|w| note.contains(w)),
+                "{marker}: what can be seen is kept: {note:?}"
+            );
+        }
     }
 }

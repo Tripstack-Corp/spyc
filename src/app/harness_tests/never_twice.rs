@@ -820,7 +820,11 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         let jar = rustix::process::Pid::from_raw(jar).unwrap();
         app.restart_active_tab();
         assert!(restart_asked(&app), "premise: ^a R asks");
-        rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+        let _ended = Ended {
+            jar,
+            program: first,
+        };
+        stop(jar);
         let sockets = socket.parent().unwrap();
         std::fs::remove_dir_all(sockets).unwrap();
         std::fs::create_dir(sockets).unwrap();
@@ -834,13 +838,68 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
         assert!(shown.contains("nothing was started"), "{shown}");
         app.apply_pane_starts();
         assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
-        assert!(alive(first), "its program was ended");
-        rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
-        let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
-        if let Some(p) = rustix::process::Pid::from_raw(first) {
-            let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
-        }
     });
+}
+
+/// Continues and ends a stopped jar, and its program, however the test
+/// ends: a failing assertion would leave both behind, the jar stopped.
+struct Ended {
+    jar: rustix::process::Pid,
+    program: i32,
+}
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        use rustix::process::{Signal, kill_process};
+        let _ = kill_process(self.jar, Signal::CONT);
+        let _ = kill_process(self.jar, Signal::KILL);
+        if let Some(p) = rustix::process::Pid::from_raw(self.program) {
+            let _ = kill_process(p, Signal::KILL);
+        }
+    }
+}
+
+/// Stop the jar `jar` and wait until every thread of it has stopped:
+/// `kill` returns once the stop is sent, and a jar thread not yet stopped
+/// can still act on what it has read, as its connection's thread did 233 µs
+/// after one (#1792).
+fn stop(jar: rustix::process::Pid) {
+    rustix::process::kill_process(jar, rustix::process::Signal::STOP).unwrap();
+    eventually("every thread of the jar to stop", || stopped(jar));
+}
+
+/// Whether every thread of process `pid` has stopped, as each
+/// `/proc/<pid>/task/*/stat` says.
+#[cfg(target_os = "linux")]
+fn stopped(pid: rustix::process::Pid) -> bool {
+    let Ok(threads) = std::fs::read_dir(format!("/proc/{}/task", pid.as_raw_nonzero())) else {
+        return false;
+    };
+    threads
+        .map(|t| {
+            t.ok()
+                .and_then(|t| std::fs::read_to_string(t.path().join("stat")).ok())
+        })
+        .all(|stat| {
+            // The state follows the command, which is in parentheses and may hold any byte.
+            stat.as_deref()
+                .and_then(|s| s.rsplit_once(") "))
+                .is_some_and(|(_, rest)| rest.starts_with(['T', 't']))
+        })
+}
+
+/// Whether process `pid` has stopped, as its BSD status (`SSTOP`) says.
+#[cfg(target_os = "macos")]
+fn stopped(pid: rustix::process::Pid) -> bool {
+    /// `SSTOP`, from `<sys/proc.h>`.
+    const SSTOP: u32 = 4;
+    libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid.as_raw_nonzero().get(), 0)
+        .is_ok_and(|info| info.pbi_status == SSTOP)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const fn stopped(_: rustix::process::Pid) -> bool {
+    true
 }
 
 /// A detached tab's restart confirmed after its jar's token went (a
