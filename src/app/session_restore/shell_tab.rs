@@ -9,7 +9,9 @@
 //! built tab's program is looked up on spyc's own `PATH`, never on the one
 //! the copy's project saved with `:setenv -p` where it ran. The tab records
 //! what it started, so `^a R` and a save run the same. Either runs through
-//! this machine's `$SHELL` ([`wrapper`]), never the one the project saved.
+//! this machine's `$SHELL` ([`wrapper`]), never the one the project saved,
+//! and without the `ENV` and `ZDOTDIR` the project saved ([`saved_env`]), so
+//! its shell reads only this machine's own start-up files.
 
 /// `$SHELL` as spyc's own environment has it on the machine the copy opens
 /// on. Never a project's `:setenv` (`crate::envset::var`): a restored
@@ -74,6 +76,24 @@ pub(super) fn wrapper(shell: Option<&str>) -> String {
         .filter(|shell| !shell.is_empty())
         .and_then(found_here)
         .unwrap_or_else(|| "/bin/sh".to_owned())
+}
+
+/// The `:setenv` variables of `env` a tab starts with: every one, but
+/// for what a copy starts by itself (`copys_own`) not `ENV` or `ZDOTDIR`,
+/// which name the start-up files a shell reads (the owner's ruling of
+/// 2026-12-14). A held tab and `^a R` keep them all.
+pub(in crate::app) fn saved_env(
+    env: &crate::envset::ProjectEnv,
+    copys_own: bool,
+) -> Vec<(String, String)> {
+    let pairs = env.pairs();
+    if !copys_own {
+        return pairs;
+    }
+    pairs
+        .into_iter()
+        .filter(|(name, _)| !matches!(name.as_str(), "ENV" | "ZDOTDIR"))
+        .collect()
 }
 
 /// `program` as spyc's own environment finds it: a path with a `/` as it
