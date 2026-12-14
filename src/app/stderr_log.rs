@@ -334,6 +334,61 @@ mod tests {
         );
     }
 
+    /// The follower opens its log as the state directory's helper opens a
+    /// file: a link in `stderr/` is neither read nor emptied through, and a
+    /// log of another user's is neither read nor emptied.
+    #[test]
+    fn the_follower_reads_and_empties_no_link_and_no_other_users_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let logs = root.join("stderr");
+        std::fs::create_dir_all(&logs).unwrap();
+        let kept = "a line of another file, past the cap\n";
+        let outside = tmp.path().join("outside.txt");
+        std::fs::write(&outside, kept).unwrap();
+        let link = logs.join("4242.log");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let theirs = logs.join("4243.log");
+        std::fs::write(&theirs, kept).unwrap();
+        std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let other = rustix::process::getuid().as_raw() + 1;
+        crate::state::with_state_root(&root, || {
+            let read = Follow::new(link.clone(), 16, 0).refresh();
+            assert!(
+                read.lines.is_empty(),
+                "read through a link: {:?}",
+                read.lines
+            );
+            assert_eq!(
+                std::fs::read_to_string(&outside).unwrap(),
+                kept,
+                "a file outside was emptied through a link in stderr/"
+            );
+
+            let mut follow = Follow::new(theirs.clone(), 16, 0);
+            let read = crate::state::private::as_uid(other, || follow.refresh());
+            assert!(
+                read.lines.is_empty(),
+                "another user's log was read: {:?}",
+                read.lines
+            );
+            assert_eq!(
+                std::fs::read_to_string(&theirs).unwrap(),
+                kept,
+                "another user's log was emptied"
+            );
+            // Premise: the same log, this user's own, is read and emptied.
+            let read = follow.refresh();
+            assert_eq!(read.lines.to_vec(), [kept.trim_end()]);
+            assert_eq!(
+                std::fs::metadata(&theirs).unwrap().len(),
+                0,
+                "premise: emptied"
+            );
+        });
+    }
+
     /// Wake by wake, as the loop does, until `done` holds.
     fn drain_until(
         app: &mut App,
