@@ -290,3 +290,20 @@ pub(super) fn hand_back(entry: &mut TabEntry, sid: String) {
         });
     }
 }
+
+impl App {
+    /// A tab running `cmd`, a command spyc built itself (#1848), which a copy
+    /// of the session starts fresh: `Action::ResumePane`'s.
+    pub fn open_built_pane_tab(&mut self, cmd: &str) {
+        if self.open_pane_tab(cmd)
+            && let Some(entry) = self
+                .runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .and_then(|tabs| tabs.tabs_mut().last_mut())
+        {
+            entry.info.built_by_spyc = true;
+        }
+    }
+}
