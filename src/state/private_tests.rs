@@ -395,3 +395,67 @@ fn a_refused_socket_says_why() {
         "a socket that isn't there keeps its own error, so discovery prunes it"
     );
 }
+
+/// A FIFO planted in the state directory holds up no read and no write: the
+/// helper refuses it at once, rather than waiting for a writer or a reader
+/// at its other end.
+#[test]
+fn a_fifo_in_the_state_directory_holds_up_no_read_or_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let sessions = root.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    for dir in [&root, &sessions] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let session = sessions.join("1.json");
+    let log = root.join("mcp.log");
+    for fifo in [&session, &log] {
+        let made = std::process::Command::new("mkfifo")
+            .arg(fifo)
+            .fork_status()
+            .expect("run mkfifo");
+        assert!(made.success(), "premise: a FIFO at {}", fifo.display());
+    }
+    let (tx, answers) = std::sync::mpsc::channel();
+    let (at, state) = (session.clone(), root);
+    std::thread::spawn(move || {
+        let read =
+            crate::state::private::read_to_string(&at).map_err(|e| (e.kind(), e.to_string()));
+        let _ = tx.send(("read", read.map(|_| ())));
+        let wrote = crate::state::with_state_root(&state, || {
+            crate::state::private::open_file(&state.join("mcp.log"), rustix::fs::OFlags::APPEND)
+        })
+        .map_err(|e| (e.kind(), e.to_string()));
+        let _ = tx.send(("write", wrote.map(|_| ())));
+    });
+    let mut said = Vec::new();
+    crate::patience::until_seen(
+        "the state helper's answer at a FIFO",
+        std::time::Duration::from_millis(10),
+        || {
+            said.extend(answers.try_iter());
+            said.len() == 2
+        },
+        || {
+            // A writer that doesn't wait gets in only while a reader waits.
+            let waiting = rustix::fs::open(
+                session.as_path(),
+                rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::NONBLOCK,
+                rustix::fs::Mode::empty(),
+            )
+            .is_ok();
+            format!(
+                "a read waits at the FIFO {} for a writer: {waiting}",
+                session.display()
+            )
+        },
+    );
+    for (what, answer) in said {
+        let Err((kind, why)) = answer else {
+            panic!("a {what} at a FIFO was let through");
+        };
+        assert_eq!(kind, std::io::ErrorKind::PermissionDenied, "{what}: {why}");
+        assert!(why.contains("isn't a plain file"), "{what}: {why}");
+    }
+}
