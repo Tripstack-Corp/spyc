@@ -171,6 +171,17 @@ impl App {
             .ok_or("that tab is gone")?
             .info;
         let (command, wraps) = (info.command.clone(), info.wraps_agent());
+        // A tab a copy held back starts its saved command exactly, argument
+        // for argument (#1848): spyc rewrites nobody's command.
+        if info.copy_of.is_some() {
+            return Ok(Restart {
+                command,
+                claude_resume: None,
+                agent: false,
+                resumes: false,
+                fresh_because: None,
+            });
+        }
         let kind = info.launched_agent().kind();
         if kind == AgentKind::Other || kind != info.agent().kind() {
             return Ok(Restart {
