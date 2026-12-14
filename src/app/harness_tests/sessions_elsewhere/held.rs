@@ -992,6 +992,125 @@ fn a_held_tab_restarts_through_the_saved_shell() {
     });
 }
 
+/// The owner's ruling of 2026-12-14 on #1848: what a copy starts without
+/// `^a R` leaves out the `ENV` and `ZDOTDIR` the project saved with
+/// `:setenv -p`, so its shell reads only this machine's own start-up files.
+/// The copy's shell never reads the saved `ENV` file, and neither variable
+/// reaches the agent spyc built, while every other saved variable does.
+#[test]
+fn a_copys_own_starts_leave_out_the_saved_env_and_zdotdir() {
+    const PROMPT: &str = "R1848-ENV> ";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let read_env = dir.join("read-saved-env");
+        let env_file = dir.join("saved-env.sh");
+        std::fs::write(&env_file, format!("echo $$ >> {}\n", read_env.display()))
+            .expect("write the saved ENV file");
+        let zdotdir = dir.join("saved-zdotdir");
+        std::fs::create_dir_all(&zdotdir).expect("make the saved ZDOTDIR");
+        let read_zdotdir = dir.join("read-saved-zdotdir");
+        for rc in [".zshenv", ".zshrc"] {
+            std::fs::write(zdotdir.join(rc), format!("echo $$ >> {}\n", read_zdotdir.display()))
+                .expect("write the saved ZDOTDIR's start-up file");
+        }
+        let seen = dir.join("agent-env");
+        let here = dir.join("here");
+        let bin = planted(
+            &here,
+            "claude",
+            &dir.join("ran-claude"),
+            &format!(
+                "printf '%s|%s|%s\\n' \"$ENV\" \"$ZDOTDIR\" \"$R1848_KEPT\" > {s}.tmp; mv {s}.tmp {s}; exec tail -f /dev/null",
+                s = seen.display()
+            ),
+        );
+        let mut built = elsewhere::built_tab("claude --resume", &dir);
+        built.agent_kind = crate::state::sessions::AgentKind::Claude;
+        let tabs = vec![elsewhere::plain_tab("sh", &dir), built];
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
+        set_on_project(
+            &path,
+            "env",
+            serde_json::json!({
+                "ENV": env_file,
+                "ZDOTDIR": zdotdir,
+                "PS1": PROMPT,
+                "R1848_KEPT": "kept",
+            }),
+        );
+        let mut app = App::test_app(dir);
+        crate::app::session_restore::shell_tab::with_login_shell(Some("/bin/sh"), || {
+            crate::mcp::with_search_path(&bin, || {
+                app.show_session_picker();
+                press(&mut app, KeyCode::Enter);
+                press(&mut app, KeyCode::Char('c'));
+            });
+        });
+        assert!(restored(&app), "premise: the copy was restored");
+        for (idx, what) in ["the shell", "the agent spyc built"]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(!unstarted(&mut app, idx), "premise: {what} started");
+        }
+        super::super::jar_start::tabs(&mut app).switch_to(0);
+        super::super::jar_start::shows(&mut app, "R1848-ENV");
+        super::super::jar_start::eventually("the copy's claude to start", || seen.exists());
+        assert!(
+            !read_env.exists(),
+            "the copy's shell read the ENV file the project saved"
+        );
+        assert!(
+            !read_zdotdir.exists(),
+            "a program the copy started read the ZDOTDIR the project saved"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&seen).expect("read what the agent saw"),
+            "||kept\n",
+            "the copy's agent got the saved ENV or ZDOTDIR, or not the other saved variables"
+        );
+    });
+}
+
+/// The owner's ruling of 2026-12-14 on #1848: a held tab keeps every saved
+/// variable. `^a R` starts it with the `ENV` and `ZDOTDIR` the project
+/// saved with `:setenv -p`.
+#[test]
+fn a_held_tab_restarts_with_the_saved_env_and_zdotdir() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let seen = dir.join("held-env");
+        let command = format!(
+            "sh -c 'printf \"%s|%s\\n\" \"$ENV\" \"$ZDOTDIR\" > {s}.tmp; mv {s}.tmp {s}; exec cat'",
+            s = seen.display()
+        );
+        let tabs = vec![elsewhere::plain_tab(&command, &dir)];
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
+        set_on_project(
+            &path,
+            "env",
+            serde_json::json!({ "ENV": "/saved/env.sh", "ZDOTDIR": "/saved/zdotdir" }),
+        );
+        let mut app = copy_with_shell(&dir, "/bin/sh");
+        assert!(unstarted(&mut app, 0), "premise: the copy held the command");
+        super::super::jar_start::tabs(&mut app).switch_to(0);
+        app.restart_active_tab();
+        assert!(
+            !unstarted(&mut app, 0),
+            "^a R didn't start the held tab: {:?}",
+            app.flash_text()
+        );
+        super::super::jar_start::eventually("the held command to run", || seen.exists());
+        assert_eq!(
+            std::fs::read_to_string(&seen).expect("read what the held tab saw"),
+            "/saved/env.sh|/saved/zdotdir\n",
+            "^a R on a held tab left out the saved ENV or ZDOTDIR"
+        );
+    });
+}
+
 /// A copy of the session saved at `1`, by the picker and `c`, with this
 /// machine's `$SHELL` `shell`.
 fn copy_with_shell(dir: &std::path::Path, shell: &str) -> App {
