@@ -888,8 +888,14 @@ build itself, which may still run there, but the person's shell (the owner's
 rulings of 2026-12-14): a tab is saved with `SavedTab::built_by_spyc` only
 when spyc built its command, and a copy compares a command, trimmed of spaces,
 only with `$SHELL` as spyc's own environment has it on this machine, or its
-bare name, never with a project's `:setenv`, and parses no arguments. `^a R`
-starts the rest. Each tab it
+bare name, never with a project's `:setenv`, and parses no arguments. What a
+copy starts by itself runs from this machine's environment, never from the
+`PATH` a project saved with `:setenv -p` where it ran
+(`session_restore::shell_tab::started_here`): the shell starts as the
+`$SHELL` path, a built tab's program word is looked up on spyc's own `PATH`
+and the tab is held when it isn't there, and the tab records what it started,
+so a save and `^a R` run the same. `^a R` starts the rest as saved, in the
+project's saved environment. Each tab it
 leaves unstarted is saved with the host (`SavedTab::copy_of`), and every later
 restore of that record, by any path, leaves it unstarted too: the copy's own
 record is this table's, so nothing else would hold it. Taking it over, on the person's word
