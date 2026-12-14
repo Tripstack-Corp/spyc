@@ -935,7 +935,10 @@ fn a_copy_starts_its_tabs_through_this_machines_shell_never_the_saved_one() {
             });
         });
         assert!(restored(&app), "premise: the copy was restored");
-        for (idx, what) in ["the shell", "the agent spyc built"].into_iter().enumerate() {
+        for (idx, what) in ["the shell", "the agent spyc built"]
+            .into_iter()
+            .enumerate()
+        {
             assert!(!unstarted(&mut app, idx), "premise: {what} started");
         }
         super::super::jar_start::tabs(&mut app).switch_to(0);

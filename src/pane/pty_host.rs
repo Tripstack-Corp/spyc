@@ -104,6 +104,10 @@ pub struct PtySpec<'a> {
     pub env: &'a [(&'a str, &'a str)],
     /// The project's `:setenv` variables, under every other entry.
     pub project_env: &'a [(String, String)],
+    /// The shell that runs the command in place of the project's `$SHELL`
+    /// (`crate::shell::pane_invocation`): what a copy of a session saved
+    /// elsewhere starts by itself gets this machine's own (#1848).
+    pub shell: Option<&'a str>,
     /// Set as the child's `TERM`. `xterm-256color` for interactive
     /// panes, `dumb` for `!` captures.
     pub term: &'a str,
@@ -248,8 +252,12 @@ impl PtyHost {
         // A test's program runs in the run's slot (`crate::test_jars`).
         #[cfg(test)]
         crate::test_jars::take_slot();
-        let (shell, mut shell_args) =
-            crate::shell::pane_invocation(spec.command, spec.exec_replace, spec.project_env);
+        let (shell, mut shell_args) = crate::shell::pane_invocation(
+            spec.command,
+            spec.exec_replace,
+            spec.project_env,
+            spec.shell,
+        );
         let launch_env = if spec.capture_launch_env && !spec.command.trim().is_empty() {
             Some(super::launch_env::prepare(&mut shell_args, spec.env)?)
         } else {
@@ -973,6 +981,7 @@ mod tests {
             cwd: Path::new("/tmp"),
             env: &[],
             project_env: &[],
+            shell: None,
             term: "dumb",
             nudge_winch: false,
             debug_dump: false,

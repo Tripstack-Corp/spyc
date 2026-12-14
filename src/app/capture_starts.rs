@@ -283,6 +283,7 @@ fn spawn_capture(
         cwd,
         env,
         project_env,
+        shell: None,
         term: "dumb",
         // No SIGWINCH nudge for captures — they aren't interactive
         // shells with rc-file prompts to redraw.

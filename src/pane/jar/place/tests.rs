@@ -61,6 +61,7 @@ fn built_jar() -> std::path::PathBuf {
 fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
     crate::pane::pty_host::PtyHost::spawn(crate::pane::pty_host::PtySpec {
         project_env: &[],
+        shell: None,
         command: "exec cat",
         rows: 24,
         cols: 80,

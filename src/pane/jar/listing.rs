@@ -347,6 +347,7 @@ mod tests {
         let socket = place.socket("ffffffffffffffff");
         let mut host = PtyHost::spawn(PtySpec {
             project_env: &[],
+            shell: None,
             command: "printf ready; exec cat",
             rows: 24,
             cols: 80,

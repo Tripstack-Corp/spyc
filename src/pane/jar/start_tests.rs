@@ -100,6 +100,7 @@ mod checks {
             }
             crate::pane::pty_host::PtyHost::spawn(crate::pane::pty_host::PtySpec {
                 project_env: &[],
+                shell: None,
                 command: &command,
                 rows: 24,
                 cols: 80,
