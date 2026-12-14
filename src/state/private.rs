@@ -70,15 +70,20 @@ pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
 
 /// `uid`, with its login name where `/etc/passwd` has one.
 pub fn owner_name(uid: u32) -> String {
-    let name = std::fs::read_to_string("/etc/passwd").ok().and_then(|text| {
-        text.lines().find_map(|line| {
-            let mut fields = line.split(':');
-            let name = fields.next()?;
-            let id = fields.nth(1)?.parse::<u32>().ok()?;
-            (id == uid).then(|| name.to_string())
-        })
-    });
-    name.map_or_else(|| format!("uid {uid}"), |name| format!("{name} (uid {uid})"))
+    let name = std::fs::read_to_string("/etc/passwd")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let mut fields = line.split(':');
+                let name = fields.next()?;
+                let id = fields.nth(1)?.parse::<u32>().ok()?;
+                (id == uid).then(|| name.to_string())
+            })
+        });
+    name.map_or_else(
+        || format!("uid {uid}"),
+        |name| format!("{name} (uid {uid})"),
+    )
 }
 
 fn refused(e: anyhow::Error) -> io::Error {
@@ -156,17 +161,22 @@ fn close(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     rustix::fs::fchmod(&fd, Mode::RWXU)?;
-    say_once(dir, &format!(
-        "spyc: {} was open to other users (mode {was:o}); it is 0700 now",
-        dir.display()
-    ));
+    say_once(
+        dir,
+        &format!(
+            "spyc: {} was open to other users (mode {was:o}); it is 0700 now",
+            dir.display()
+        ),
+    );
     Ok(())
 }
 
 /// Say `line` on stderr, once a run for `path`.
 fn say_once(path: &Path, line: &str) {
     static SAID: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-    let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut said = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if said.iter().any(|p| p == path) {
         return;
     }
@@ -199,17 +209,27 @@ fn own_file(fd: &impl std::os::fd::AsFd, path: &Path) -> io::Result<rustix::fs::
 /// [`make_dir`]: never through a link, and only a file of this user's, closed
 /// to others if it was open. `more` adds `APPEND`, `TRUNC` or `EXCL`.
 pub fn open_file(path: &Path, more: OFlags) -> io::Result<std::fs::File> {
+    open_as(path, more, Mode::RUSR | Mode::WUSR)
+}
+
+/// [`open_file`] for a program spyc runs, a jar's binary: `0700`, this
+/// user's alone.
+pub fn open_executable(path: &Path, more: OFlags) -> io::Result<std::fs::File> {
+    open_as(path, more, Mode::RWXU)
+}
+
+fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
     if let Some(dir) = path.parent() {
         make_dir(dir)?;
     }
     let fd = rustix::fs::open(
         path,
         OFlags::CREATE | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | more,
-        Mode::RUSR | Mode::WUSR,
+        mode,
     )?;
     let st = own_file(&fd, path)?;
     if st.st_mode & 0o077 != 0 {
-        rustix::fs::fchmod(&fd, Mode::RUSR | Mode::WUSR)?;
+        rustix::fs::fchmod(&fd, mode)?;
     }
     Ok(std::fs::File::from(fd))
 }

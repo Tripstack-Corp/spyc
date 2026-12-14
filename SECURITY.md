@@ -258,8 +258,8 @@ worse.
 Every jar starts from spyc's store of jar binaries, `jar-bin/` under the
 state directory: copies of the `spyc-jar` installed beside spyc, each
 checked to be this build's when spyc starts. The store is yours alone, and
-its copies read-only. A process running as you can replace a copy, as it
-could replace spyc itself.
+its copies `0700`, run and read by you alone. A process running as you can
+replace a copy, as it could replace spyc itself.
 
 After you install a new spyc, it asks each jar to move to the new build in
 place: the jar runs the new binary once as a check, handing it the jar's
