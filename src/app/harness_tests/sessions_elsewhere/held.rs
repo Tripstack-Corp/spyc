@@ -926,7 +926,7 @@ fn a_copy_starts_its_tabs_through_this_machines_shell_never_the_saved_one() {
             "env",
             serde_json::json!({ "SHELL": there, "PS1": PROMPT }),
         );
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app(dir);
         crate::app::session_restore::shell_tab::with_login_shell(Some("/bin/sh"), || {
             crate::mcp::with_search_path(&here.join("bin"), || {
                 app.show_session_picker();
