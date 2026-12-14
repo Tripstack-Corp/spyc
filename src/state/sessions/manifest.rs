@@ -18,6 +18,7 @@ use crate::state::scope_registry::ScopeClaim;
 
 /// A mark that holds only when it is `true`: anything else a record gives,
 /// another type or `null` included, reads as `false` (`SavedTab::built_by_spyc`).
+/// An absent mark, as in every file saved before it, is `false` by `#[serde(default)]`.
 pub(super) fn only_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(serde_json::Value::deserialize(d)? == serde_json::Value::Bool(true))
 }

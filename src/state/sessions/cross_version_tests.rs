@@ -561,10 +561,12 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
             // version 3.
             ("copy_of", Runs),
             // A tab whose command spyc built itself, which a copy starts
-            // fresh (#1848): a reader without it holds that tab in a copy, and
-            // its next save writes the record without it. It came after
-            // version 3 reached main, before any release read version 3.
-            ("built_by_spyc", Runs),
+            // fresh (#1848). Losing it changes only convenience: a reader
+            // without it holds that tab in a copy, as an older file's tabs are
+            // held, until `^a R` starts it, and starts nothing the record
+            // would hold. It came after version 3 reached main, before any
+            // release read version 3.
+            ("built_by_spyc", Same),
         ],
     ),
     (
