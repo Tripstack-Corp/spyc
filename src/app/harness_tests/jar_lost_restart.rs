@@ -348,17 +348,19 @@ fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
             label.ends_with("[exit unknown]"),
             "the tab doesn't say its program's exit is unknown: {label}"
         );
-        // Its bytes come before its end, so the screen has them by now.
-        let shown: String = crate::pane::engine::TerminalScreen::contents(
-            crate::pane::engine::Engine::screen(&*held),
-        )
-        .split_whitespace()
-        .collect();
         drop(held);
-        assert!(
-            shown.contains("couldn'tbereaped"),
-            "the tab doesn't show what its jar's record says: {shown}"
-        );
+        // The note reaches the pane before the pane reads closed, and its
+        // screen once the parser's own thread has taken it.
+        let mut shown = String::new();
+        eventually("the tab to show what its jar's record says", || {
+            app.drain_pane_output();
+            shown = tabs(&mut app)
+                .active()
+                .with_screen(crate::pane::engine::TerminalScreen::contents)
+                .split_whitespace()
+                .collect();
+            shown.contains("couldn'tbereaped")
+        });
         super::jar_start::end(&mut app);
     });
 }
