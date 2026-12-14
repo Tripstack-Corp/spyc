@@ -540,6 +540,34 @@ mod tests {
         });
     }
 
+    /// A tarball in the graveyard that is a link, or isn't this user's, is
+    /// never restored: what it holds would land in the user's directory.
+    #[test]
+    fn restore_refuses_a_tarball_through_a_link_or_of_another_user() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let src = work.path().join("a.txt");
+            crate::fork_lock::write_file(&src, "alpha").unwrap();
+            let entry = Graveyard::write_entry(&src).unwrap();
+            let other = rustix::process::getuid().as_raw() + 1;
+            let theirs = tempdir().unwrap();
+            let restored = crate::state::private::as_uid(other, || Graveyard::restore(&entry, theirs.path()));
+            assert!(restored.is_err(), "another user's tarball was restored");
+            assert!(!theirs.path().join("a.txt").exists(), "a file was restored from it");
+            let tar = graveyard_dir().unwrap().join(format!("{}.tar.zst", entry.id));
+            let moved = work.path().join("elsewhere.tar.zst");
+            std::fs::rename(&tar, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &tar).unwrap();
+            let dest = tempdir().unwrap();
+            assert!(Graveyard::restore(&entry, dest.path()).is_err(), "a tarball was restored through a link");
+            assert!(!dest.path().join("a.txt").exists(), "a file was restored through the link");
+            std::fs::remove_file(&tar).unwrap();
+            std::fs::rename(&moved, &tar).unwrap();
+            Graveyard::restore(&entry, dest.path()).expect("premise: this user's own tarball restores");
+        });
+    }
+
     #[test]
     fn load_returns_newest_first() {
         let root = fresh_root();

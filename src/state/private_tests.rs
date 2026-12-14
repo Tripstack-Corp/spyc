@@ -177,6 +177,26 @@ fn a_session_file_that_is_a_link_is_never_read() {
     assert!(load_manifests_in(&dir).is_empty(), "a session was read through a link");
 }
 
+/// The prune asks whose spyc saved a session file only of this user's own
+/// file, never through a link: a planted one spares nothing.
+#[test]
+fn the_prune_reads_no_session_file_through_a_link_or_of_another_user() {
+    use crate::state::sessions::saved_by_a_running_spyc;
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("2.json");
+    // Saved by a running process of this user's, the test's parent, with no
+    // start: one the prune spares.
+    let json = format!("{{\"pid\": {}}}", std::os::unix::process::parent_id());
+    crate::fork_lock::write_file(&real, json).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(saved_by_a_running_spyc(&real), "premise: a running spyc's session is spared");
+    let link = tmp.path().join("1.json");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(!saved_by_a_running_spyc(&link), "a session file was read through a link");
+    let theirs = as_uid(another_user(), || saved_by_a_running_spyc(&real));
+    assert!(!theirs, "another user's session file was read");
+}
+
 /// A folder of the state directory that is a link takes no write: spyc
 /// writes nothing through it.
 #[test]

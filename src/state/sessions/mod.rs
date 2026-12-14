@@ -411,7 +411,7 @@ fn prune_sparing(
 /// Its `pid`, `process_started` and exact start (#1708) are read on their
 /// own, so a file in a form this build can't read whole is spared too while
 /// its spyc runs.
-fn saved_by_a_running_spyc(path: &std::path::Path) -> bool {
+pub fn saved_by_a_running_spyc(path: &std::path::Path) -> bool {
     let Some(json) = std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
