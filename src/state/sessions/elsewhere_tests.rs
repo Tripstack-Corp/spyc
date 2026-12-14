@@ -130,6 +130,7 @@ pub fn tab(command: &str, dir: &Path, pane_id: &str, socket: &Path) -> super::Sa
         live: None,
         jar_process: None,
         jar_program: None,
+        program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         copy_of: None,
         built_by_spyc: false,
     }
@@ -173,6 +174,7 @@ pub fn codex_tab(command: &Path, dir: &Path, session: &str) -> super::SavedTab {
         live: None,
         jar_process: None,
         jar_program: None,
+        program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         copy_of: None,
         built_by_spyc: false,
     }
