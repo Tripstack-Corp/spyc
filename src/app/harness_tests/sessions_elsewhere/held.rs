@@ -892,6 +892,103 @@ fn a_held_tab_restarts_as_saved_in_the_saved_environment() {
     });
 }
 
+/// A program at `dir/elsewhere-bin/saved-shell` that notes it ran in `mark`,
+/// then runs `/bin/sh` with its arguments: the `$SHELL` a project saved with
+/// `:setenv -p` on the machine it ran on. Its path.
+fn saved_shell(dir: &std::path::Path, mark: &std::path::Path) -> String {
+    planted(dir, "saved-shell", mark, "exec /bin/sh \"$@\"")
+        .join("saved-shell")
+        .display()
+        .to_string()
+}
+
+/// The owner's ruling of 2026-12-14 on #1848: what a copy starts without
+/// `^a R` runs through this machine's own `$SHELL`, never through the one
+/// the project saved with `:setenv -p` where it ran. Neither the person's
+/// shell nor a tab spyc built starts through the saved one.
+#[test]
+fn a_copy_starts_its_tabs_through_this_machines_shell_never_the_saved_one() {
+    const PROMPT: &str = "R1848-WRAP> ";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let mark = dir.join("ran-saved-shell");
+        let there = saved_shell(&dir, &mark);
+        let here = dir.join("here");
+        std::fs::create_dir_all(&here).expect("make the claude's directory");
+        fake_agent(&here, "claude");
+        let mut built = elsewhere::built_tab("claude --resume", &dir);
+        built.agent_kind = crate::state::sessions::AgentKind::Claude;
+        let tabs = vec![elsewhere::plain_tab("sh", &dir), built];
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
+        set_on_project(
+            &path,
+            "env",
+            serde_json::json!({ "SHELL": there, "PS1": PROMPT }),
+        );
+        let mut app = App::test_app(dir.clone());
+        crate::app::session_restore::shell_tab::with_login_shell(Some("/bin/sh"), || {
+            crate::mcp::with_search_path(&here.join("bin"), || {
+                app.show_session_picker();
+                press(&mut app, KeyCode::Enter);
+                press(&mut app, KeyCode::Char('c'));
+            });
+        });
+        assert!(restored(&app), "premise: the copy was restored");
+        for (idx, what) in ["the shell", "the agent spyc built"].into_iter().enumerate() {
+            assert!(!unstarted(&mut app, idx), "premise: {what} started");
+        }
+        super::super::jar_start::tabs(&mut app).switch_to(0);
+        super::super::jar_start::shows(&mut app, "R1848-WRAP");
+        let argv = here.join("claude.argv");
+        super::super::jar_start::eventually("the copy's claude to start", || argv.exists());
+        assert!(
+            !mark.exists(),
+            "the copy started its tabs through the saved $SHELL {there}, not this machine's /bin/sh"
+        );
+    });
+}
+
+/// The owner's ruling of 2026-12-14 on #1848: a held tab is unchanged. `^a R`
+/// starts its saved command as saved, in the project's saved environment,
+/// through the `$SHELL` the project saved with `:setenv -p`.
+#[test]
+fn a_held_tab_restarts_through_the_saved_shell() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let mark = dir.join("ran-saved-shell");
+        let there = saved_shell(&dir, &mark);
+        let runs = dir.join("runs");
+        let command = format!("sh -c 'echo $$ >> {}; exec cat'", runs.display());
+        let tabs = vec![elsewhere::plain_tab(&command, &dir)];
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
+        set_on_project(&path, "env", serde_json::json!({ "SHELL": there }));
+        let mut app = copy_with_shell(&dir, "/bin/sh");
+        assert!(unstarted(&mut app, 0), "premise: the copy held the command");
+        assert!(!mark.exists(), "premise: nothing ran before ^a R");
+        super::super::jar_start::tabs(&mut app).switch_to(0);
+        app.restart_active_tab();
+        assert!(
+            !unstarted(&mut app, 0),
+            "^a R didn't start the held tab: {:?}",
+            app.flash_text()
+        );
+        super::super::jar_start::eventually("the held command to run", || runs.exists());
+        assert!(
+            mark.exists(),
+            "^a R on a held tab didn't start it through the saved $SHELL {there}"
+        );
+        assert_eq!(
+            super::super::jar_start::tabs(&mut app).tabs()[0]
+                .info
+                .command,
+            command,
+            "^a R changed the held tab's command"
+        );
+    });
+}
+
 /// A copy of the session saved at `1`, by the picker and `c`, with this
 /// machine's `$SHELL` `shell`.
 fn copy_with_shell(dir: &std::path::Path, shell: &str) -> App {
