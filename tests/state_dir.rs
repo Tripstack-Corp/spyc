@@ -8,6 +8,8 @@
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 use fork_lock::Fork;
 
 #[test]
@@ -23,6 +25,7 @@ fn a_state_directory_that_is_a_link_stops_spyc() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_spyc"))
         .current_dir(root)
         .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
         .env("HOME", root.join("home"))
         .env("XDG_STATE_HOME", &state)
         .env("XDG_RUNTIME_DIR", root.join("run"))
