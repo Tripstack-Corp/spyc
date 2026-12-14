@@ -398,6 +398,27 @@ fn a_state_root_swapped_after_its_check_redirects_no_write() {
     );
 }
 
+/// A folder above the state root and below `$HOME` that is another user's
+/// stops spyc, naming it and its owner: that user could swap the state root
+/// for a link (refuter round 1, F1).
+#[test]
+fn a_folder_above_the_state_root_of_another_users_stops_spyc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let state = home.join(".local").join("state");
+    let root = state.join("spyc");
+    std::fs::create_dir_all(&root).unwrap();
+    let e = as_uid(another_user(), || {
+        crate::state::private::settle_root_in(&root, Some(&home))
+    })
+    .expect_err("another user's folder above the state root");
+    let said = format!("{e:#}");
+    assert!(
+        said.contains(&format!("{} above it belongs to", state.display())),
+        "it doesn't name the folder and its owner: {said}"
+    );
+}
+
 /// A state directory of this user's, and a folder in it, left open to others
 /// is closed to `0700`.
 #[test]

@@ -13,6 +13,7 @@
 //! that `spyc -r` would run, or a consent that opens startup tabs unasked.
 
 use std::io;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -100,25 +101,14 @@ fn refused(e: anyhow::Error) -> io::Error {
 /// root down; elsewhere, `dir` and those made. One of this user's open to
 /// others is closed first ([`close`]).
 pub fn make_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    let root = crate::state::state_root();
-    let anchor = root.as_deref().filter(|r| dir.starts_with(r));
-    // The directories above the state root are the user's own, made `0700`
-    // as XDG asks when missing, and not checked.
-    if let Some(above) = anchor
-        .and_then(Path::parent)
-        .filter(|p| p.symlink_metadata().is_err())
-    {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(above)?;
+    if walk(dir, true)?.is_some() {
+        return Ok(());
     }
     let mut chain: Vec<PathBuf> = Vec::new();
     let mut at = Some(dir);
     while let Some(p) = at {
         chain.push(p.to_path_buf());
-        if anchor == Some(p) || (anchor.is_none() && p.symlink_metadata().is_ok()) {
+        if p.symlink_metadata().is_ok() {
             break;
         }
         at = p.parent();
@@ -127,6 +117,168 @@ pub fn make_dir(dir: &Path) -> io::Result<()> {
         make_one(p)?;
     }
     Ok(())
+}
+
+/// The state roots spyc checked at its start ([`settle_root`]), each held
+/// open. An open under one walks down from its handle, a directory at a
+/// time, so a link swapped in for the root, or for a folder above it, once
+/// it was checked redirects nothing.
+static HELD: std::sync::Mutex<Vec<(PathBuf, std::sync::Arc<OwnedFd>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn hold(root: &Path, fd: OwnedFd) {
+    let mut held = HELD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    held.retain(|(r, _)| r != root);
+    held.push((root.to_path_buf(), std::sync::Arc::new(fd)));
+}
+
+/// The handle of the state root `dir` is under, and that root: the one held
+/// since the start, or else the state root opened now as a step of
+/// [`walk`] is. `None` for a directory outside the state root.
+fn anchor(dir: &Path, create: bool) -> io::Result<Option<(OwnedFd, PathBuf)>> {
+    let held = HELD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter(|(r, _)| dir.starts_with(r))
+        .max_by_key(|(r, _)| r.as_os_str().len())
+        .map(|(r, fd)| (r.clone(), fd.clone()));
+    if let Some((root, fd)) = held
+        // A root removed since spyc started is looked up again.
+        && rustix::fs::fstat(&*fd)?.st_nlink > 0
+    {
+        return Ok(Some((rustix::io::fcntl_dupfd_cloexec(&*fd, 0)?, root)));
+    }
+    let Some(root) = crate::state::state_root().filter(|r| dir.starts_with(r)) else {
+        return Ok(None);
+    };
+    Ok(Some((open_root(&root, create)?, root)))
+}
+
+/// The state root, opened as [`step`] opens a folder in it. The folders
+/// above it are the user's own, made `0700` as XDG asks when missing;
+/// [`settle_root`] checks them at the start.
+fn open_root(root: &Path, create: bool) -> io::Result<OwnedFd> {
+    use std::os::unix::fs::DirBuilderExt;
+    let above = root
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = root
+        .file_name()
+        .ok_or_else(|| refused(anyhow::anyhow!("{} names no folder", root.display())))?;
+    if create && above.symlink_metadata().is_err() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(above)?;
+    }
+    let at = rustix::fs::open(
+        above,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    step(&at, name, root, create)
+}
+
+/// The folder `name` in the directory `at` (at `path`), made `0700` when
+/// missing and `create`: opened without following a link, and only one of
+/// this user's ([`spyc_jar::store::trusted`]), closed to everyone else
+/// if it was open, said once.
+fn step(at: &OwnedFd, name: &std::ffi::OsStr, path: &Path, create: bool) -> io::Result<OwnedFd> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let opened = match rustix::fs::openat(at, name, flags, Mode::empty()) {
+        Err(rustix::io::Errno::NOENT) if create => {
+            match rustix::fs::mkdirat(at, name, Mode::RWXU) {
+                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                Err(e) => return Err(e.into()),
+            }
+            rustix::fs::openat(at, name, flags, Mode::empty())
+        }
+        other => other,
+    };
+    let fd = match opened {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR) => {
+            let owner = rustix::fs::statat(at, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+                .map(|st| st.st_uid);
+            return Err(refused(match owner {
+                Ok(owner) => anyhow::anyhow!(
+                    "{} isn't a directory (a link?), made by {}; spyc doesn't trust it",
+                    path.display(),
+                    owner_name(owner)
+                ),
+                Err(_) => untrusted(path, Untrusted::NotADirectory, this_uid()),
+            }));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let st = rustix::fs::fstat(&fd)?;
+    let uid = this_uid();
+    let is_dir = FileType::from_raw_mode(st.st_mode) == FileType::Directory;
+    match spyc_jar::store::trusted(is_dir, st.st_uid, mode_of(&st), uid) {
+        Ok(()) => {}
+        Err(Untrusted::Open(was)) => {
+            rustix::fs::fchmod(&fd, Mode::RWXU)?;
+            said_closed(path, was);
+        }
+        Err(why) => return Err(refused(untrusted(path, why, uid))),
+    }
+    Ok(fd)
+}
+
+/// The directory `dir` under the state root, opened by walking down from the
+/// root's handle a folder at a time ([`step`]), made when `create`.
+/// `None` for a directory outside the state root.
+fn walk(dir: &Path, create: bool) -> io::Result<Option<OwnedFd>> {
+    let Some((mut fd, root)) = anchor(dir, create)? else {
+        return Ok(None);
+    };
+    let below = dir
+        .strip_prefix(&root)
+        .expect("anchor's root is a prefix of the directory");
+    let mut at = root;
+    for part in below.components() {
+        let std::path::Component::Normal(name) = part else {
+            return Err(refused(anyhow::anyhow!(
+                "{} leaves the state directory; spyc doesn't use it",
+                dir.display()
+            )));
+        };
+        at.push(name);
+        fd = step(&fd, name, &at, create)?;
+    }
+    Ok(Some(fd))
+}
+
+/// `dir` opened: under the state root by [`walk`]; elsewhere by its path,
+/// made first by [`make_dir`] when `create`.
+fn dir_fd(dir: &Path, create: bool) -> io::Result<OwnedFd> {
+    if let Some(fd) = walk(dir, create)? {
+        return Ok(fd);
+    }
+    if create {
+        make_dir(dir)?;
+    }
+    Ok(rustix::fs::open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?)
+}
+
+/// `path`'s directory, opened by [`dir_fd`], and its name in it.
+fn split(path: &Path, create: bool) -> io::Result<(OwnedFd, &std::ffi::OsStr)> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| refused(anyhow::anyhow!("{} names no file", path.display())))?;
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    Ok((dir_fd(dir, create)?, name))
 }
 
 fn make_one(dir: &Path) -> io::Result<()> {
@@ -166,14 +318,25 @@ fn close(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     rustix::fs::fchmod(&fd, Mode::RWXU)?;
+    said_closed(dir, mode_of(&st));
+    Ok(())
+}
+
+/// `st`'s mode as a `u32`: `mode_t` is 16 bits on macOS.
+#[allow(clippy::useless_conversion)]
+fn mode_of(st: &rustix::fs::Stat) -> u32 {
+    u32::from(st.st_mode)
+}
+
+fn said_closed(dir: &Path, was: u32) {
     say_once(
         dir,
         &format!(
-            "spyc: {} was open to other users (mode {was:o}); it is 0700 now",
-            dir.display()
+            "spyc: {} was open to other users (mode {:o}); it is 0700 now",
+            dir.display(),
+            was & 0o777
         ),
     );
-    Ok(())
 }
 
 /// Say `line` on stderr, once a run for `path`.
@@ -232,11 +395,10 @@ pub fn open_executable(path: &Path, more: OFlags) -> io::Result<std::fs::File> {
 }
 
 fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
-    if let Some(dir) = path.parent() {
-        make_dir(dir)?;
-    }
-    let fd = match rustix::fs::open(
-        path,
+    let (dir, name) = split(path, true)?;
+    let fd = match rustix::fs::openat(
+        &dir,
+        name,
         OFlags::CREATE
             | OFlags::WRONLY
             | OFlags::NOFOLLOW
@@ -270,8 +432,10 @@ pub fn open_read_write(path: &Path) -> io::Result<std::fs::File> {
 }
 
 fn open_existing(path: &Path, access: OFlags) -> io::Result<std::fs::File> {
-    let fd = rustix::fs::open(
-        path,
+    let (dir, name) = split(path, false)?;
+    let fd = rustix::fs::openat(
+        &dir,
+        name,
         access | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
@@ -302,24 +466,56 @@ pub fn read_to_string(path: &Path) -> io::Result<String> {
     Ok(out)
 }
 
-/// Replace `path` with `contents` whole (`crate::fs::write_atomic`, a new
-/// `0600` file renamed into place), its directory made by [`make_dir`].
+/// Replace `path` with `contents` whole: a new `0600` file in its
+/// directory, renamed into place, both through the directory's handle
+/// ([`dir_fd`]).
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        make_dir(dir)?;
-    }
-    crate::fs::write_atomic(path, contents)
+    use std::io::Write as _;
+    put_whole(path, |file| file.write_all(contents))
 }
 
 /// Copy the file `from` (the user's, wherever it is) to `to` in the state
 /// directory as a new `0600` file put in place whole.
 pub fn copy_in(from: &Path, to: &Path) -> io::Result<()> {
-    let dir = to.parent().unwrap_or_else(|| Path::new("."));
-    make_dir(dir)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    std::io::copy(&mut std::fs::File::open(from)?, tmp.as_file_mut())?;
-    tmp.persist(to).map_err(|e| e.error)?;
-    Ok(())
+    let mut source = std::fs::File::open(from)?;
+    put_whole(to, |file| std::io::copy(&mut source, file).map(drop))
+}
+
+/// A new `0600` file beside `path`, filled by `fill` and renamed over it,
+/// all through the handle of `path`'s directory.
+fn put_whole(
+    path: &Path,
+    fill: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (dir, name) = split(path, true)?;
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(name);
+    tmp_name.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let fd = rustix::fs::openat(
+        &dir,
+        tmp_name.as_os_str(),
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?;
+    let mut file = std::fs::File::from(fd);
+    let put = fill(&mut file).and_then(|()| {
+        Ok(rustix::fs::renameat(
+            &dir,
+            tmp_name.as_os_str(),
+            &dir,
+            name,
+        )?)
+    });
+    if put.is_err() {
+        let _ = rustix::fs::unlinkat(&dir, tmp_name.as_os_str(), rustix::fs::AtFlags::empty());
+    }
+    put
 }
 
 /// Connect to the Unix socket `sock`, a spyc's MCP socket in the state
@@ -386,6 +582,12 @@ pub fn temp_dir(prefix: &str) -> io::Result<tempfile::TempDir> {
 /// in it must be this user's. One of this user's open to others is closed
 /// ([`close`]); one that is another's, or a link, is an error naming it and
 /// its owner, and spyc stops: it runs nothing without its state.
+///
+/// The folders above the root up to `$HOME` are checked too: another user
+/// who can write in one could swap the root for a link after this check.
+/// One of this user's open to others is closed; another user's stops spyc.
+/// The root, checked, is then held open, and every open under it walks
+/// down from that handle.
 pub fn settle_root() -> anyhow::Result<()> {
     match crate::state::state_root() {
         Some(root) => settle_root_at(&root),
@@ -393,18 +595,66 @@ pub fn settle_root() -> anyhow::Result<()> {
     }
 }
 
-/// [`settle_root`] for the state root `root`.
+/// [`settle_root`] for the state root `root`, with `$HOME` from the
+/// environment.
 pub fn settle_root_at(root: &Path) -> anyhow::Result<()> {
+    settle_root_in(root, std::env::var_os("HOME").map(PathBuf::from).as_deref())
+}
+
+/// [`settle_root`] for the state root `root` and the home `home`.
+pub fn settle_root_in(root: &Path, home: Option<&Path>) -> anyhow::Result<()> {
+    settle_parents(root, home)?;
     if root.symlink_metadata().is_err() {
         return Ok(());
     }
     settle_dir(root)?;
+    let fd = open_root(root, false).with_context(|| {
+        format!(
+            "spyc's state directory isn't yours: {}. spyc stops here and runs nothing \
+             without its state; check who made it",
+            root.display()
+        )
+    })?;
+    hold(root, fd);
     for entry in std::fs::read_dir(root).with_context(|| format!("read {}", root.display()))? {
         let entry = entry.with_context(|| format!("read {}", root.display()))?;
         // A link is no folder here: spyc refuses one where it uses it.
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
             settle_dir(&entry.path())?;
         }
+    }
+    Ok(())
+}
+
+/// Each folder above `root` and below `home`: this user's own closed to
+/// others if it was open ([`close`]), another user's an error naming it and
+/// its owner. A missing one is made `0700` when spyc first writes. A root
+/// outside `home` is the user's own choice, and nothing above it is checked.
+fn settle_parents(root: &Path, home: Option<&Path>) -> anyhow::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(home) = home.filter(|h| root.starts_with(h)) else {
+        return Ok(());
+    };
+    let uid = this_uid();
+    let mut at = root.parent();
+    while let Some(dir) = at.filter(|d| *d != home && d.starts_with(home)) {
+        match dir.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("look at {}", dir.display())),
+            Ok(meta) if meta.uid() != uid => anyhow::bail!(
+                "spyc's state directory isn't safe: {} above it belongs to {}, not this user \
+                 (uid {uid}). spyc stops here and runs nothing without its state; check who \
+                 made it",
+                dir.display(),
+                owner_name(meta.uid())
+            ),
+            Ok(meta) if meta.file_type().is_dir() => {
+                close(dir).with_context(|| format!("close {} to other users", dir.display()))?;
+            }
+            // This user's own link: where it leads is theirs to choose.
+            Ok(_) => {}
+        }
+        at = dir.parent();
     }
     Ok(())
 }

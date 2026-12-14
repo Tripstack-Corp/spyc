@@ -1214,27 +1214,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/private.rs",
-        "make_dir",
-        "the state directory's write helper itself: a call to it counts as a write wherever it is",
-    ),
-    (
-        "src/state/private.rs",
         "make_one",
         "the state directory's write helper itself: a call to it counts as a write wherever it is",
     ),
     (
         "src/state/private.rs",
+        "open_root",
+        "the state directory's write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/state/private.rs",
         "temp_dir",
-        "the state directory's write helper itself: a call to it counts as a write wherever it is",
-    ),
-    (
-        "src/state/private.rs",
-        "write",
-        "the state directory's write helper itself: a call to it counts as a write wherever it is",
-    ),
-    (
-        "src/state/private.rs",
-        "copy_in",
         "the state directory's write helper itself: a call to it counts as a write wherever it is",
     ),
     (

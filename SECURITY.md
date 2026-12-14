@@ -343,6 +343,14 @@ stops spyc before it does anything else: it prints the path and its owner
 and exits, since it runs nothing without its state. Check who made that
 directory before you move it aside.
 
+spyc looks at the folders above the state directory too, up to your home.
+One of yours that is open to group or other is closed to `0700` and said
+once; one that belongs to another user stops spyc with its path and owner,
+since that user could put a link in place of the state directory once spyc
+had looked. spyc then holds the state directory open: every file it opens
+or makes there is reached from that handle a folder at a time, never
+through a link, so a link put in its place later leads nowhere.
+
 Files spyc writes for you in your own directories (a copy, a saved pager
 buffer, an extracted archive, a restored file) keep your umask.
 
