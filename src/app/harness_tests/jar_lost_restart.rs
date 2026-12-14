@@ -96,7 +96,7 @@ fn restart_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
         let started = tabs(&mut app)
             .active()
             .host
-            .jar_facts
+            .jar_facts()
             .process
             .expect("premise: the tab names the jar it started");
         rustix::process::kill_process(

@@ -36,6 +36,15 @@ fn a_respawned_codex_tab_runs_without_the_shared_daemon() {
         let cmd = fake_agent(&dir, "codex").display().to_string();
         let mut app = App::test_app(dir.clone());
         assert!(app.open_pane_tab_in("cat", &dir));
+        // As `:hooks on!` does: the program it replaces ends first (#1792).
+        app.runtime
+            .project_mut()
+            .pane_tabs
+            .as_mut()
+            .unwrap()
+            .tabs_mut()[0]
+            .pane
+            .end_for_restart();
 
         assert!(app.spawn_agent_into_tab(0, &cmd, &dir, None));
 

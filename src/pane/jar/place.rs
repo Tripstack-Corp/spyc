@@ -45,6 +45,31 @@ pub struct Place {
     pub repaint_hold: std::time::Duration,
 }
 
+/// The socket of the jar named `name` in `dir` (`Place::socket`).
+fn socket_in(dir: &Path, name: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let id = Sha256::digest(name.as_bytes())
+        .iter()
+        .take(8)
+        .fold(String::new(), |mut s, b| {
+            use std::fmt::Write as _;
+            let _ = write!(s, "{b:02x}");
+            s
+        });
+    dir.join(format!("{id}.sock"))
+}
+
+/// The socket of this user's jar named `name`, as [`Place::for_this_user`]
+/// names it, without readying the place.
+pub fn this_users_socket(name: &str) -> PathBuf {
+    let dirs = socket_dirs(
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        std::env::var_os("TMPDIR"),
+        rustix::process::getuid().as_raw(),
+    );
+    socket_in(dirs.last().map_or(Path::new("/"), PathBuf::as_path), name)
+}
+
 impl Place {
     /// This user's: the jar beside the running spyc, sockets in the runtime
     /// directory, tokens in spyc's state directory.
@@ -79,16 +104,7 @@ impl Place {
     /// the name's own: a tab's id is a v7 UUID, whose leading digits are its
     /// millisecond and a counter, the same for tabs made together.
     pub fn socket(&self, name: &str) -> PathBuf {
-        use sha2::{Digest, Sha256};
-        let id = Sha256::digest(name.as_bytes())
-            .iter()
-            .take(8)
-            .fold(String::new(), |mut s, b| {
-                use std::fmt::Write as _;
-                let _ = write!(s, "{b:02x}");
-                s
-            });
-        self.sockets().join(format!("{id}.sock"))
+        socket_in(self.sockets(), name)
     }
 
     /// Make the sessions' directory (`super::session`) this user's alone, and

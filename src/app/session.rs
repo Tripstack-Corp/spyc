@@ -206,10 +206,16 @@ pub(super) fn saved_tab(
         pane_id: t.info.id.clone(),
         agent_hint: t.info.agent_hint,
         unopened: false,
-        jar_socket: t.pane.jar_socket().map(std::path::Path::to_path_buf),
+        // A start that made the tab forget its program keeps its jar.
+        jar_socket: t
+            .pane
+            .jar_socket()
+            .or_else(|| t.pane.host.forget.kept_jar())
+            .map(std::path::Path::to_path_buf),
         live: None,
-        jar_process: t.pane.host.jar_facts.process,
-        jar_program: t.pane.host.jar_facts.program,
+        jar_process: t.pane.host.jar_facts().process,
+        jar_program: t.pane.host.jar_facts().program(),
+        program_state: t.pane.program_state(),
     }
 }
 
@@ -534,7 +540,7 @@ impl App {
                 t.info.id.hash(h);
                 // A tab's jar lands after the save its opening made.
                 t.pane.host.jar_socket().hash(h);
-                t.pane.host.jar_facts.process.hash(h);
+                t.pane.host.jar_facts().process.hash(h);
             }
         }
         let project = self.state.active_project();
@@ -1246,6 +1252,7 @@ mod tests {
                     live: None,
                     jar_process: None,
                     jar_program: None,
+                    program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1841,6 +1848,7 @@ mod tests {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         };
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
@@ -1917,6 +1925,7 @@ mod tests {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = super::picker_row(0, &one, false, false);

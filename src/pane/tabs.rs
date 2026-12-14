@@ -12,50 +12,12 @@ mod given;
 mod label;
 mod program_status;
 mod report;
+mod resume;
 pub use given::AsGiven;
 pub use label::TabLabel;
 pub use program_status::ProgramRecords;
 pub use report::{Away, ReportedStatus, RetiredReason};
-
-/// Three-phase scheduling for the `/resume <sid>` keystroke injection
-/// that session restore uses to recover a Claude conversation. Each
-/// variant carries the time the next write should fire so the App
-/// event loop can drain pending sends each tick without per-tab
-/// timers.
-pub enum PendingResumeSend {
-    /// Initial state right after spawn: wait for Claude's banner to
-    /// finish rendering before typing anything. When the deadline
-    /// passes we write `/resume <sid>` (no Enter) and transition to
-    /// [`Self::Enter`].
-    Text {
-        sid: String,
-        after: std::time::Instant,
-    },
-    /// Text written. After a short delay, send `\r` to submit — splitting the
-    /// write avoids the race where Claude's TUI drops a `\r` sent together with
-    /// text mid-render.
-    Enter {
-        sid: String,
-        after: std::time::Instant,
-    },
-    /// Enter written, but Claude's TUI can drop a `\r` that lands during its
-    /// async startup (component remounts). No fixed delay wins that race, so at
-    /// the deadline we scan the pane tail for the still-typed `/resume <sid>`
-    /// and re-send `\r` while it's visible. Safe to retry: once the prompt
-    /// submits the sid leaves the screen. Gives up after `retries_left` attempts.
-    Verify {
-        sid: String,
-        after: std::time::Instant,
-        retries_left: u8,
-    },
-}
-
-/// True when `/resume <sid>` is still unsubmitted — the sid is visible in the
-/// screen tail (Claude clears the input line on submit). A hard wrap mid-sid
-/// could miss the match, which just means no retry.
-pub fn resume_still_unsubmitted(tail_lines: &[String], sid: &str) -> bool {
-    tail_lines.iter().any(|l| l.contains(sid))
-}
+pub use resume::{PendingResumeSend, resume_still_unsubmitted};
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
@@ -326,6 +288,10 @@ pub struct TabInfo {
     /// report landed with one in front: once the shell is back, what the job
     /// reported has ended, as at a new prompt.
     pub fg_job: bool,
+    /// What the session's log says once this tab's start has started its
+    /// program, each flashed too when its flag is set: a stand-in's start may
+    /// start nothing (`app::pane_starts`).
+    pub when_started: Vec<(String, bool)>,
 }
 
 impl TabInfo {
@@ -519,6 +485,7 @@ impl TabInfo {
             fg_check_due: None,
             fg_checked_at: None,
             fg_job: false,
+            when_started: Vec::new(),
         }
     }
 
@@ -901,8 +868,17 @@ impl PaneTabs {
     ///
     /// Tears down the replaced tab's child tree the same way [`Self::remove_at`]
     /// does — dropping the `TabEntry` alone would orphan its grandchildren.
-    pub fn replace_at(&mut self, idx: usize, entry: TabEntry) {
+    pub fn replace_at(&mut self, idx: usize, mut entry: TabEntry) {
         if idx < self.tabs.len() {
+            // A restart's stand-in keeps a kill gone to the program in the
+            // jar it ends first (#1792); it names no program.
+            let was = &self.tabs[idx].pane;
+            if entry.pane.starting() && entry.pane.jar_socket() == was.jar_socket() {
+                entry
+                    .pane
+                    .host
+                    .set_told_to_end(was.host.jar_facts().told_to_end);
+            }
             let old = std::mem::replace(&mut self.tabs[idx], entry);
             old.pane
                 .shutdown_detached(std::time::Duration::from_millis(250));
@@ -976,45 +952,6 @@ impl PaneTabs {
 
     pub fn tabs(&self) -> &[TabEntry] {
         &self.tabs
-    }
-}
-
-#[cfg(test)]
-mod resume_verify_tests {
-    use super::resume_still_unsubmitted;
-
-    const SID: &str = "6b52fc7f-22f3-45e5-a3cd-32df70953197";
-
-    fn lines(v: &[&str]) -> Vec<String> {
-        v.iter().map(|s| (*s).to_string()).collect()
-    }
-
-    #[test]
-    fn detects_unsubmitted_prompt() {
-        let tail = lines(&[
-            "  You've used 79% of your usage credits",
-            "",
-            &format!("> /resume {SID}"),
-            "",
-            "  -- INSERT --",
-        ]);
-        assert!(resume_still_unsubmitted(&tail, SID));
-    }
-
-    #[test]
-    fn clear_prompt_means_submitted() {
-        // After submit the input line clears and the transcript
-        // renders — the sid is gone from the tail.
-        let tail = lines(&["  Resuming conversation…", "", "> ", "  -- INSERT --"]);
-        assert!(!resume_still_unsubmitted(&tail, SID));
-    }
-
-    #[test]
-    fn autocomplete_popup_without_sid_does_not_match() {
-        // The slash-command popup shows "/resume" but never the sid;
-        // only the input line carries it.
-        let tail = lines(&["> /res", "  /resume  Resume a conversation"]);
-        assert!(!resume_still_unsubmitted(&tail, SID));
     }
 }
 
@@ -1103,6 +1040,7 @@ mod tests {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         })
         .expect("SavedTab serializes");
         assert!(

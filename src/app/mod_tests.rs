@@ -814,6 +814,7 @@ mod guard_tests {
             "pager_handler",
             "harness_tests",
             "git_view_session",
+            "pane_starts",
         ];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

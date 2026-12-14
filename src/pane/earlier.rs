@@ -1,0 +1,444 @@
+//! The program a tab had before a start in its place, and the one check
+//! every start of a tab's program passes as it spawns (#1792, SPYC-TRAP
+//! `jar-never-twice`): [`start_program`] spawns a program on a PTY of
+//! spyc's or starts its jar, and first asks [`Earlier::shown_ended`] of the
+//! program the tab had, as it is at that moment. What a restart read of the
+//! tab's jar before, and the record it starts by, decide nothing here.
+//!
+//! A program has ended once its exit was seen, or once its exact process,
+//! by pid and start (`proc_group::left_of_exactly`, as #1708 judges a saved
+//! process), and what ran in its group, run no more. A tab that had a
+//! program spyc can't name, its end unseen, starts nothing. A start makes
+//! the tab forget its program first ([`Forget`]): only the start's welcome
+//! or its spawn's pid names the next one.
+
+use std::path::{Path, PathBuf};
+
+use super::jar::JarProcess;
+use crate::state::sessions::{SavedProgramState, SavedTab};
+
+/// The program a tab had before a start in its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Earlier {
+    /// It had none: a new tab, a capture, an overlay, a tab that never
+    /// started one, a tab restored from a session file written before spyc
+    /// saved what its tabs ran, or a restore's fresh copy of a tab another
+    /// spyc runs ([`Self::of_saved`]).
+    None,
+    /// Its exit was seen.
+    Ended,
+    /// It ran as `program`, its end unseen; `told` once a kill went to it,
+    /// `jarred` when it ran in a jar.
+    Ran {
+        program: JarProcess,
+        told: bool,
+        jarred: bool,
+    },
+    /// It ran, as a process nothing names, its end unseen; `saved` when a
+    /// restored tab's save named none.
+    Unknown { told: bool, saved: bool },
+    /// A start in its place is in flight: the program that start may have
+    /// started has nothing naming it yet.
+    Starting { told: bool },
+}
+
+impl Earlier {
+    /// Whether the program has ended, as it is now: [`Refused`] while what it
+    /// left runs, or while nothing can tell.
+    pub fn shown_ended(self) -> Result<(), Refused> {
+        match self {
+            Self::None | Self::Ended => Ok(()),
+            Self::Ran {
+                program,
+                told,
+                jarred,
+            } => {
+                let left =
+                    crate::proc_group::left_of_exactly(program.pid, program.started, program.exact);
+                if left.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Refused {
+                        left: crate::proc_group::commands(&left),
+                        told,
+                        jarred,
+                        saved: false,
+                        starting: false,
+                    })
+                }
+            }
+            Self::Unknown { told, saved } => Err(Refused {
+                left: Vec::new(),
+                told,
+                jarred: true,
+                saved,
+                starting: false,
+            }),
+            Self::Starting { told } => Err(Refused {
+                left: Vec::new(),
+                told,
+                jarred: true,
+                saved: false,
+                starting: true,
+            }),
+        }
+    }
+
+    /// What a restored tab had, as its save says (#1869). A save taken while
+    /// a start was in flight names a program that start replaced, not the
+    /// one it may have started: nothing can tell what runs. Only a file
+    /// written before spyc saved what its tabs ran, naming neither a jar nor
+    /// a program, has none that spyc can look for: its program was a child
+    /// of a spyc that has ended, and it starts as it did then.
+    pub const fn of_saved(saved: &SavedTab) -> Self {
+        use crate::state::sessions::SavedProgramState as State;
+        let told = matches!(saved.program_state, State::ToldToEnd | State::StartingTold);
+        match (saved.program_state, saved.jar_program, &saved.jar_socket) {
+            (State::Ended, ..) => Self::Ended,
+            (State::Fresh, ..) | (State::WrittenBefore, None, None) => Self::None,
+            (State::Starting | State::StartingTold, ..)
+            | (State::Running | State::ToldToEnd, None, _) => Self::Unknown { told, saved: true },
+            (_, Some(program), socket) => Self::Ran {
+                program,
+                told,
+                jarred: socket.is_some(),
+            },
+            (State::WrittenBefore, None, Some(_)) => Self::Unknown {
+                told: false,
+                saved: false,
+            },
+        }
+    }
+}
+
+/// A start refused because the program its tab had may still run: what it
+/// left that runs, each pid with its command (empty when nothing can tell),
+/// whether a kill went to it, whether it ran in a jar, whether a restored
+/// tab's save named none, and whether a start in its place was in flight.
+#[derive(Debug)]
+pub struct Refused {
+    pub left: Vec<(u32, Option<String>)>,
+    pub told: bool,
+    pub jarred: bool,
+    pub saved: bool,
+    pub starting: bool,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.left.is_empty() {
+            f.write_str(
+                "restart: nothing was started; this tab's program's end wasn't seen, so this tab \
+                 can't be restarted",
+            )
+        } else {
+            let pids: Vec<String> = self.left.iter().map(|(pid, _)| pid.to_string()).collect();
+            write!(
+                f,
+                "restart: nothing was started; what this tab's program left still runs (pid {}), \
+                 and this tab can't be restarted",
+                pids.join(" ")
+            )
+        }
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// How a tab's program starts: on a PTY of spyc's, or in a jar that runs it.
+pub enum How<'a> {
+    Pty(PtyStart<'a>),
+    Jar(JarStart<'a>),
+}
+
+/// A start on a PTY of spyc's: the PTY's slave, the program and its
+/// arguments, where it starts, and its environment over spyc's.
+pub struct PtyStart<'a> {
+    pub slave: &'a std::os::fd::OwnedFd,
+    pub argv: &'a [String],
+    pub cwd: &'a std::path::Path,
+    pub env: &'a [(String, String)],
+}
+
+/// A jar's start: its binary, the name `ps` shows, its arguments, its
+/// standard input and environment.
+pub struct JarStart<'a> {
+    pub binary: &'a std::path::Path,
+    pub arg0: String,
+    pub args: Vec<String>,
+    pub stdin: std::fs::File,
+    pub env: &'a [(String, String)],
+}
+
+/// What [`start_program`] started.
+pub enum Started {
+    Pty(Box<dyn portable_pty::Child + Send + Sync>),
+    Jar(spyc_jar::spawn::Child),
+}
+
+/// What a tab knows of the program a start in its place may have started:
+/// once [`start_program`] has run, it names none, and only the start's
+/// welcome or its spawn's pid names one (#1792, owner's option 1); a spawn
+/// the OS refused ran nothing (the owner's (B)). The tab and the start share
+/// it, so a save taken meanwhile says it too.
+#[derive(Clone, Debug, Default)]
+pub struct Forget(std::sync::Arc<(std::sync::atomic::AtomicU8, std::sync::OnceLock<PathBuf>)>);
+
+/// A [`Forget`] once the tab has forgotten its program.
+const FORGOT: u8 = 1;
+/// A [`Forget`] once its start's spawn failed: no process was made.
+const NOTHING_RAN: u8 = 2;
+
+impl Forget {
+    /// The tab forgets the program it had: it reads [`Earlier::Unknown`]
+    /// until a program is named.
+    pub fn forget(&self) {
+        self.0.0.store(FORGOT, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The start's spawn failed, and the OS made no process (a failed spawn
+    /// reaps the child it forked before it returns): nothing ran in the
+    /// tab's place. Written only at the spawn's `Err` arm in
+    /// [`start_program`] (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
+    fn nothing_ran(&self) {
+        self.0
+            .0
+            .store(NOTHING_RAN, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether a start in the tab's place has run, and nothing names what
+    /// it started.
+    #[must_use]
+    pub fn forgot(&self) -> bool {
+        self.0.0.load(std::sync::atomic::Ordering::Acquire) == FORGOT
+    }
+
+    /// Whether the start's spawn failed, so that nothing ran.
+    #[must_use]
+    pub fn ran_nothing(&self) -> bool {
+        self.0.0.load(std::sync::atomic::Ordering::Acquire) == NOTHING_RAN
+    }
+
+    /// The start asks for the jar at `jar`, which the tab keeps once it
+    /// has forgotten its program.
+    pub fn asks(&self, jar: PathBuf) {
+        let _ = self.0.1.set(jar);
+    }
+
+    /// The jar the start asked for, once it ran.
+    #[must_use]
+    pub fn kept_jar(&self) -> Option<&Path> {
+        self.0
+            .1
+            .get()
+            .map(PathBuf::as_path)
+            .filter(|_| self.forgot())
+    }
+}
+
+/// Start a tab's program as `how` says, once the program the tab had
+/// before, `earlier`, has ended as it is now: the one place a tab's program
+/// starts (`one_function_starts_a_tabs_program_and_checks_first`). The
+/// earlier program is looked at, then the tab forgets it, whatever the look
+/// found (`forget`), then the spawn: only its own error says nothing ran.
+pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow::Result<Started> {
+    let shown = earlier.shown_ended();
+    forget.forget();
+    shown?;
+    let spawned = match how {
+        How::Pty(pty) => super::pty_host::native::spawn(pty.slave, pty.argv, pty.cwd, pty.env)
+            .map(|child| Started::Pty(Box::new(child))),
+        How::Jar(jar) => {
+            let cmd = jar.env.iter().fold(
+                spyc_jar::spawn::Spawn::new(jar.binary)
+                    .arg0(jar.arg0)
+                    .args(jar.args)
+                    .stdin(jar.stdin),
+                |cmd, (k, v)| cmd.env(k, v),
+            );
+            // A test's jar ends once the test process has (`crate::test_jars`).
+            #[cfg(test)]
+            let cmd = cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
+            crate::fork_lock::forking(|| cmd.spawn())
+                .map(Started::Jar)
+                .map_err(anyhow::Error::from)
+        }
+    };
+    match spawned {
+        Ok(started) => Ok(started),
+        Err(e) => {
+            forget.nothing_ran();
+            Err(e)
+        }
+    }
+}
+
+impl super::Pane {
+    /// A restart's kill of the program this tab runs on a PTY of spyc's,
+    /// its exit seen within [`RESTART_REAP`] so the start in its place finds
+    /// it ended (`earlier`); a program in a jar the restart's start ends
+    /// there, and gets the kill alone.
+    pub fn end_for_restart(&mut self) {
+        self.try_kill();
+        if self.host.jarred() || self.jar_socket().is_some() {
+            return;
+        }
+        let until = std::time::Instant::now() + RESTART_REAP;
+        while self.host.exit_status.is_none() && std::time::Instant::now() < until {
+            match self.host.child.try_wait() {
+                Ok(Some(status)) => self.host.exit_status = Some(status),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(2)),
+                Err(_) => break,
+            }
+        }
+    }
+
+    /// What a save of this tab says of its program (#1869): one step with
+    /// the jar fields saved beside it. A start in flight is saved as one,
+    /// the program it replaces told to end or not, the start's own jar not
+    /// yet confirmed.
+    pub fn program_state(&self) -> SavedProgramState {
+        let earlier = self.earlier();
+        let told = matches!(
+            earlier,
+            Earlier::Ran { told: true, .. }
+                | Earlier::Unknown { told: true, .. }
+                | Earlier::Starting { told: true }
+        );
+        match earlier {
+            Earlier::Starting { .. } if told => SavedProgramState::StartingTold,
+            Earlier::Starting { .. } => SavedProgramState::Starting,
+            Earlier::None | Earlier::Ended => SavedProgramState::Ended,
+            _ if told => SavedProgramState::ToldToEnd,
+            Earlier::Ran { .. } | Earlier::Unknown { .. } => SavedProgramState::Running,
+        }
+    }
+
+    /// The program this tab had, as a start in its place looks for it, as
+    /// the tab knows it now.
+    pub fn earlier(&self) -> Earlier {
+        let facts = self.host.jar_facts();
+        let told = facts.told_to_end || self.restart_told_to_end().is_some();
+        // What the start in flight started, if anything, nothing names yet;
+        // the program it replaces is the start's own to look for.
+        if self.starting {
+            return Earlier::Starting { told };
+        }
+        let lost = self
+            .exit_status()
+            .and_then(portable_pty::ExitStatus::signal)
+            .and_then(|s| super::jar::Lost::ALL.into_iter().find(|l| l.label() == s));
+        if self.exit_status().is_some() && lost.is_none() {
+            return Earlier::Ended;
+        }
+        let jarred = self.host.jarred() || self.jar_socket().is_some() || lost.is_some();
+        if let Some(program) = facts.program() {
+            return Earlier::Ran {
+                program,
+                told,
+                jarred,
+            };
+        }
+        // A start ran in the tab's place and nothing named what it started.
+        if self.host.forget.forgot() {
+            return Earlier::Unknown { told, saved: false };
+        }
+        // A start whose spawn the OS refused ran nothing in the tab's place,
+        // its earlier program shown ended first.
+        if self.host.forget.ran_nothing() {
+            return Earlier::None;
+        }
+        match lost {
+            // A stand-in for a start that ran nothing.
+            Some(super::jar::Lost::Unstarted) if self.jar_socket().is_none() => Earlier::None,
+            _ if jarred => Earlier::Unknown { told, saved: false },
+            // A program on a PTY of spyc's, never reaped, is its child still:
+            // its pid names no other process. A pane with no pid and no exit
+            // seen (a stand-in not yet ended) names nothing.
+            _ => match self.host.process_id() {
+                None => Earlier::Unknown { told, saved: false },
+                Some(pid) => {
+                    super::jar::process_of(pid).map_or(Earlier::Ended, |program| Earlier::Ran {
+                        program,
+                        told,
+                        jarred: false,
+                    })
+                }
+            },
+        }
+    }
+}
+/// How long a restart waits for the program it killed on a PTY of spyc's
+/// to exit: a `SIGKILL`ed process is gone at once, so only a process stuck
+/// in the kernel outlasts it, and the start in its place then looks for it.
+const RESTART_REAP: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether `e` is a start [`start_program`] refused.
+pub fn refused(e: &anyhow::Error) -> Option<&Refused> {
+    e.downcast_ref::<Refused>()
+}
+
+#[cfg(test)]
+#[path = "earlier_guard_tests.rs"]
+mod guard_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::sessions::SavedProgramState as State;
+
+    const PROGRAM: JarProcess = JarProcess {
+        pid: 7,
+        started: 9,
+        exact: crate::proc_group::Exact::NONE,
+    };
+
+    fn saved(state: State, program: Option<JarProcess>, socket: bool) -> SavedTab {
+        let mut tab: SavedTab = serde_json::from_value(serde_json::json!({
+            "command": "sh", "label": "sh", "cwd": "/tmp"
+        }))
+        .unwrap();
+        tab.program_state = state;
+        tab.jar_program = program;
+        tab.jar_socket = socket.then(|| "/tmp/j.sock".into());
+        tab
+    }
+
+    /// What a restore looks for, as its save says (#1869): only a file written
+    /// before saves said it, naming nothing, has nothing to look for, and a
+    /// save taken mid-start names nothing that start began.
+    #[test]
+    fn a_restore_looks_for_what_its_save_names() {
+        let unknown = |told| Earlier::Unknown { told, saved: true };
+        let ran = |told, jarred| Earlier::Ran {
+            program: PROGRAM,
+            told,
+            jarred,
+        };
+        let before = Earlier::Unknown {
+            told: false,
+            saved: false,
+        };
+        for (state, program, socket, earlier) in [
+            (State::WrittenBefore, None, false, Earlier::None),
+            (State::WrittenBefore, None, true, before),
+            (State::WrittenBefore, Some(PROGRAM), true, ran(false, true)),
+            (State::Running, None, false, unknown(false)),
+            (State::Running, None, true, unknown(false)),
+            (State::Running, Some(PROGRAM), false, ran(false, false)),
+            (State::ToldToEnd, Some(PROGRAM), true, ran(true, true)),
+            (State::ToldToEnd, None, true, unknown(true)),
+            (State::Ended, Some(PROGRAM), true, Earlier::Ended),
+            (State::Starting, Some(PROGRAM), true, unknown(false)),
+            (State::StartingTold, Some(PROGRAM), true, unknown(true)),
+            (State::Fresh, None, false, Earlier::None),
+        ] {
+            let tab = saved(state, program, socket);
+            assert_eq!(
+                Earlier::of_saved(&tab),
+                earlier,
+                "{state:?} {program:?} {socket}"
+            );
+        }
+    }
+}

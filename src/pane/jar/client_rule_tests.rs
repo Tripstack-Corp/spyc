@@ -528,7 +528,7 @@ fn a_restart_whose_jar_sends_an_unknown_critical_kind_as_it_ends_starts_nothing(
     let socket = place.socket("kkkk");
     super::tokens::save(&place, &socket, b"t").unwrap();
     let jar = LaterJar::at(&socket, Later::WhenEnding);
-    let ended = super::end_held(&place, &socket, None, None);
+    let ended = super::end_held(&place, &socket, None, None, None);
     let refused = format!(
         "{:#}",
         ended.expect_err("the restart went on past a kind it doesn't know")

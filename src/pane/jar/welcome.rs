@@ -43,6 +43,15 @@ pub(super) fn closed_after_hello(e: &anyhow::Error) -> bool {
 
 impl std::error::Error for Unwelcomed {}
 
+/// Why a new jar's start failed once its socket was there, other than by
+/// its connection closing: the jar may have started the tab's program by
+/// then (#1792, refuter round 4b), so it is [`Unwelcomed`], what went wrong
+/// kept beside it.
+pub(super) fn unwelcomed_after(e: &anyhow::Error, socket: &std::path::Path) -> anyhow::Error {
+    anyhow::Error::new(Unwelcomed(None))
+        .context(format!("start a jar at {}: {e:#}", socket.display()))
+}
+
 /// Why a tab's jar that ended with `status` before it welcomed spyc failed
 /// the tab: one that doesn't speak this wire version is no usable jar.
 pub(super) fn jar_ended(status: std::process::ExitStatus) -> anyhow::Error {
