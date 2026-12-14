@@ -239,9 +239,19 @@ fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
 /// Open `path` to read: never through a link, and only a file of this user's
 /// that no one else can write.
 pub fn open_read(path: &Path) -> io::Result<std::fs::File> {
+    open_existing(path, OFlags::RDONLY)
+}
+
+/// [`open_read`], to write as well: a log spyc reads and empties, which is
+/// never emptied through a link or when it isn't this user's.
+pub fn open_read_write(path: &Path) -> io::Result<std::fs::File> {
+    open_existing(path, OFlags::RDWR)
+}
+
+fn open_existing(path: &Path, access: OFlags) -> io::Result<std::fs::File> {
     let fd = rustix::fs::open(
         path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        access | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
     let st = own_file(&fd, path)?;

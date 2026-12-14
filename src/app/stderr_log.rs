@@ -98,7 +98,8 @@ impl Follow {
 
     fn read_appended(&mut self) -> io::Result<()> {
         if self.file.is_none() {
-            let file = File::options().read(true).write(true).open(&self.path)?;
+            // Emptied below: never through a link, nor one not this user's.
+            let file = crate::state::private::open_read_write(&self.path)?;
             self.file = Some(file);
         }
         let Some(file) = self.file.as_mut() else {
@@ -186,7 +187,7 @@ impl App {
         };
         // From where this run began: lines before it are the earlier image's.
         let from = crate::stderr_capture::begun_at(&path)
-            .unwrap_or_else(|| std::fs::metadata(&path).map_or(0, |m| m.len()));
+            .unwrap_or_else(|| path.symlink_metadata().map_or(0, |m| m.len()));
         let follow = Follow::new(path.clone(), FILE_CAP, from);
         self.runtime.stderr_follow = Some(Subscription::start(path, follow, move || {
             let _ = wake.send(Message::Wake(Wake::Stderr));
