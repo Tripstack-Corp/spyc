@@ -148,8 +148,9 @@ impl App {
 
     /// A tab of a copy left unstarted (#1848): its stand-in says why and what
     /// `^a R` does, and the tab ends `[not started]`. It keeps `tab`'s saved
-    /// command, homes and agent hint, which a restart starts as they are, and
-    /// `host`, so a save records it held.
+    /// command, codex home and agent hint, which a restart starts as they are,
+    /// and `host`, so a save records it held. Its Claude home is set by
+    /// [`Self::restore_tab`], as every restored tab's is.
     fn open_unstarted_tab(
         &mut self,
         tab: &crate::state::sessions::SavedTab,
@@ -175,7 +176,6 @@ impl App {
         info.copy_of = Some(host.to_owned());
         info.agent_hint = tab.agent_hint;
         info.codex_home.clone_from(&tab.codex_home);
-        info.claude_home.clone_from(&tab.claude_home);
         let entry = super::TabEntry::new(pane, info);
         match self.runtime.project_mut().pane_tabs.as_mut() {
             Some(tabs) => tabs.push(entry),
