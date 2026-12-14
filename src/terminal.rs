@@ -299,6 +299,16 @@ fn terminal_restore_seq() -> String {
     s
 }
 
+/// Set while spyc waits for its own jar at start (`pane::jar::session`): a
+/// SIGTERM then stops that wait, which says where the jar is, and doesn't
+/// end spyc in [`signal_terminate`].
+static TERMINATE_STOPS_A_WAIT: AtomicBool = AtomicBool::new(false);
+
+/// Leave SIGTERM to spyc's wait for its own jar, or take it back.
+pub fn leave_terminate_to_a_wait(on: bool) {
+    TERMINATE_STOPS_A_WAIT.store(on, Ordering::SeqCst);
+}
+
 /// No-op handler for SIGINT / SIGQUIT. Replaces the default
 /// "terminate-the-process" disposition so spyc can survive a stray
 /// `^C` (or `^\`) that arrives while raw mode is off and the kernel
@@ -318,10 +328,15 @@ extern "C" fn signal_noop(_: libc::c_int) {}
 /// defaults on — with `?1000h` still armed, so every pointer move and click
 /// emits escape garbage into the shell for the rest of the session.
 ///
-/// Async-signal-safe by construction: one `write` of a string built at startup,
+/// Async-signal-safe by construction: an atomic read, one `write` of a string built at startup,
 /// one `tcsetattr`, then `_exit`. No allocation, no locks, no stdio (`exit`
 /// would run atexit handlers and flush buffers — neither is safe here).
 extern "C" fn signal_terminate(sig: libc::c_int) {
+    // A stop of spyc's wait for its own jar: signal-hook's handler calls this
+    // one first, then hands the signal to that wait.
+    if sig == libc::SIGTERM && TERMINATE_STOPS_A_WAIT.load(Ordering::SeqCst) {
+        return;
+    }
     // SAFETY: the only calls here are `write`, `tcsetattr` and `_exit`, all
     // async-signal-safe per POSIX. Both statics are read-only by now; an
     // uninitialized one (signal before `setup_terminal`) just skips its step.

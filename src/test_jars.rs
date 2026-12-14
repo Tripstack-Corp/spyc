@@ -37,6 +37,29 @@ pub fn groups_its_children_lead(parent: u32) -> Vec<Pid> {
         .collect()
 }
 
+/// When process `pid` started, as `ps` says while it runs (`lstart`),
+/// which names the process with its pid: a pid is reused once its process
+/// has gone. `None` once no process has that pid, or it is a zombie.
+pub fn started_at(pid: u32) -> Option<String> {
+    let said = ps_says(&["-o", "stat=", "-o", "lstart=", "-p", &pid.to_string()]);
+    let (stat, started) = said.trim().split_once(char::is_whitespace)?;
+    (!stat.starts_with('Z')).then(|| started.trim().to_string())
+}
+
+/// The pids of the processes whose parent is `parent`, sorted.
+pub fn children_of(parent: u32) -> Vec<u32> {
+    let mut children: Vec<u32> = ps_says(&["-A", "-o", "pid=", "-o", "ppid="])
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace().map(|w| w.parse::<u32>().ok());
+            let (pid, ppid) = (fields.next()??, fields.next()??);
+            (ppid == parent).then_some(pid)
+        })
+        .collect();
+    children.sort_unstable();
+    children
+}
+
 /// What `ps` says given `args`, read from a file: a pipe's reader waits
 /// for its end, which a child another thread spawns meanwhile can hold.
 fn ps_says(args: &[&str]) -> String {
