@@ -320,6 +320,27 @@ spyc is installed, `spyc/statusline` lets any process of yours set the
 figures a tab's status line shows, and `spyc/disconnected` makes spyc show
 a message naming a process id.
 
+### The state directory
+
+spyc keeps its state in `$XDG_STATE_HOME/spyc` (else
+`~/.local/state/spyc`): saved sessions, which `spyc -r` starts again, the
+startup-tab approvals, the jars' tokens, histories, logs and the graveyard.
+Whatever your umask, every directory spyc makes there is `0700` and every
+file `0600`. spyc trusts a directory there by the same check as the jars'
+socket directories: yours, not a link, and closed to group and other. It
+opens no file there through a link, and reads, restores or writes through
+none that isn't yours.
+
+When spyc starts, it looks at the state directory and each folder in it.
+One of yours that is open to group or other is closed to `0700`, and spyc
+says so once on stderr. One that belongs to another user, or is a link,
+stops spyc before it does anything else: it prints the path and its owner
+and exits, since it runs nothing without its state. Check who made that
+directory before you move it aside.
+
+Files spyc writes for you in your own directories (a copy, a saved pager
+buffer, an extracted archive, a restored file) keep your umask.
+
 ### Crash reports
 
 A spyc that panics writes a report, readable by you alone, to `crash/`

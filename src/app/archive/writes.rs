@@ -207,7 +207,7 @@ pub(in crate::app) fn hold_late_edits(late: &LateEdits, staging: &Path) -> Optio
 /// Move the file `from` to `to`, making `to`'s directory; whether it moved.
 fn move_file(from: &Path, to: &Path) -> bool {
     to.parent()
-        .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+        .is_some_and(|dir| crate::state::private::make_dir(dir).is_ok())
         && std::fs::rename(from, to).is_ok()
 }
 

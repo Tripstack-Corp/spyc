@@ -297,7 +297,7 @@ fn save_in(
     manifest: &Manifest,
     write: fn(&std::path::Path, &[u8]) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    crate::state::private::make_dir(dir)?;
     let path = dir.join(session_file_name(manifest.id));
     let json = serde_json::to_string_pretty(manifest).map_err(std::io::Error::other)?;
     write(&path, json.as_bytes())?;
@@ -339,7 +339,7 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
         .filter_map(Result::ok)
         .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
-            let text = std::fs::read_to_string(e.path()).ok()?;
+            let text = crate::state::private::read_to_string(&e.path()).ok()?;
             parse_manifest(serde_json::from_str(&text).ok()?)
         })
         .collect();

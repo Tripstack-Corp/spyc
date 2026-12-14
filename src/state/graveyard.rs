@@ -138,7 +138,7 @@ impl Graveyard {
     ) -> std::io::Result<Entry> {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
-        std::fs::create_dir_all(&dir)?;
+        crate::state::private::make_dir(&dir)?;
 
         let md = std::fs::symlink_metadata(src)?;
         let kind = if md.file_type().is_symlink() {
@@ -156,7 +156,7 @@ impl Graveyard {
         // Wrap an output file in zstd compressor in tar builder.
         // Default level (3) is a good speed/ratio balance for the
         // source-y files this typically holds.
-        let tar_file = std::fs::File::create(&tar_path)?;
+        let tar_file = crate::state::private::open_file(&tar_path, rustix::fs::OFlags::TRUNC)?;
         let zstd_writer = zstd::stream::write::Encoder::new(tar_file, 0)?.auto_finish();
         let mut builder = tar::Builder::new(zstd_writer);
         // Capture full metadata (mode, mtime, uid, gid). UID/GID
@@ -204,7 +204,7 @@ impl Graveyard {
         // orphan tarball (cleaned up by health check) rather than
         // an entry with no payload.
         let json = serde_json::to_string_pretty(&entry).map_err(std::io::Error::other)?;
-        crate::fs::write_atomic(&json_path, json.as_bytes())?;
+        crate::state::private::write(&json_path, json.as_bytes())?;
         Ok(entry)
     }
 
@@ -396,7 +396,7 @@ fn read_entries(dir: &Path) -> Vec<Entry> {
         .filter_map(Result::ok)
         .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
-            let text = std::fs::read_to_string(e.path()).ok()?;
+            let text = crate::state::private::read_to_string(&e.path()).ok()?;
             let entry: Entry = serde_json::from_str(&text).ok()?;
             // Drop entries whose tarball is missing — orphaned by a
             // mid-write crash or a manual rm. The next health check

@@ -584,7 +584,7 @@ pub fn name_file(socket: &Path) -> PathBuf {
 
 /// The name in `file`, as `:name` would spell it.
 fn read_name(file: &Path) -> Option<String> {
-    std::fs::read_to_string(file)
+    crate::state::private::read_to_string(file)
         .ok()
         .and_then(|s| crate::state::session_names::normalize(s.trim()))
 }
@@ -604,30 +604,12 @@ pub fn shown_name(socket: &Path) -> Option<String> {
 /// place so no reader sees half of it.
 #[track_caller]
 pub fn write_name(socket: &Path, name: &str) -> anyhow::Result<()> {
-    use std::io::Write as _;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let (Some(dir), Some(file)) = (names_dir(), name_path(socket)) else {
+    let Some(file) = name_path(socket) else {
         anyhow::bail!("no state directory for the session's name");
     };
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .with_context(|| format!("create {}", dir.display()))?;
-    // Hidden, so the sweep reads no address in it.
-    let mut part_name = std::ffi::OsString::from(".");
-    part_name.push(file.file_name().unwrap_or_default());
-    part_name.push(".part");
-    let part = dir.join(part_name);
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&part)
-        .and_then(|mut f| f.write_all(format!("{name}\n").as_bytes()))
-        .with_context(|| format!("write {}", part.display()))?;
-    std::fs::rename(&part, &file).with_context(|| format!("write {}", file.display()))?;
+    // Its draft is `tempfile`'s, hidden, so the sweep reads no address in it.
+    crate::state::private::write(&file, format!("{name}\n").as_bytes())
+        .with_context(|| format!("write {}", file.display()))?;
     // An older spyc's name beside the socket is this session's no longer.
     let _ = std::fs::remove_file(name_file(socket));
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Name);

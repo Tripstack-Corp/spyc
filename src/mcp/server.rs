@@ -115,7 +115,7 @@ pub(super) fn collect_project_pids_in(start: &Path, state_dir: &Path) -> Vec<u32
         else {
             continue;
         };
-        let Ok(recorded) = std::fs::read_to_string(entry.path()) else {
+        let Ok(recorded) = crate::state::private::read_to_string(&entry.path()) else {
             continue;
         };
         for line in recorded.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -153,7 +153,7 @@ fn write_root_marker(state_dir: &Path, roots: &[&Path]) {
     let path = root_marker_path_in(state_dir, std::process::id());
     // A non-UTF-8 root would be stored lossily and later fail the
     // canonical compare → refuse; an acceptable (and safe) edge.
-    if crate::fs::write_atomic(&path, lines.join("\n").as_bytes()).is_ok() {
+    if crate::state::private::write(&path, lines.join("\n").as_bytes()).is_ok() {
         // Match the socket's owner-only posture: the file only holds
         // directory paths, but no reason to expose project roots to other
         // local users.
@@ -400,9 +400,9 @@ pub fn start_socket_server(
         anyhow::bail!("no state directory ($XDG_STATE_HOME / $HOME unset) — MCP server disabled");
     };
 
-    // Ensure the parent directory exists.
+    // The state directory, made private.
     if let Some(parent) = sock.parent() {
-        std::fs::create_dir_all(parent)?;
+        crate::state::private::make_dir(parent)?;
     }
 
     // Remove stale socket from a previous run.

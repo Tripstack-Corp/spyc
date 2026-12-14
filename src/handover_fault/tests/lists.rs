@@ -901,11 +901,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the write helper itself: a call to it counts as a write wherever it is",
     ),
     (
-        "src/fs/atomic.rs",
-        "copy_atomic",
-        "the write helper itself: a call to it counts as a write wherever it is",
-    ),
-    (
         "src/fs/ops.rs",
         "remove_tree",
         "the file commander's copy, move, remove or chmod of the user's files",
@@ -1077,6 +1072,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/store.rs",
+        "hold",
+        "the lock file a spyc keeps on its store entry, which no handover writes",
+    ),
+    (
+        "src/pane/jar/store.rs",
         "put",
         "the store of spyc-jar binaries",
     ),
@@ -1211,6 +1211,26 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/state/pager_positions.rs",
         "save",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
+    ),
+    (
+        "src/state/private.rs",
+        "make_dir",
+        "the state directory's write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/state/private.rs",
+        "make_one",
+        "the state directory's write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/state/private.rs",
+        "write",
+        "the state directory's write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/state/private.rs",
+        "copy_in",
+        "the state directory's write helper itself: a call to it counts as a write wherever it is",
     ),
     (
         "src/state/sessions/mod.rs",

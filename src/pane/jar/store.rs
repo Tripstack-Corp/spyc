@@ -75,11 +75,7 @@ static HOLDING: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock
 /// [`HELD_FILE`], released only when the process ends. `None` when the file
 /// can't be made or locked, and the entry is protected by its age alone.
 pub(super) fn hold(dir: &Path) -> Option<std::fs::File> {
-    let file = std::fs::File::options()
-        .create(true)
-        .append(true)
-        .open(dir.join(HELD_FILE))
-        .ok()?;
+    let file = crate::state::private::open_file(&dir.join(HELD_FILE), rustix::fs::OFlags::APPEND).ok()?;
     rustix::fs::flock(&file, rustix::fs::FlockOperation::LockShared).ok()?;
     Some(file)
 }
@@ -148,16 +144,12 @@ fn another_build(source: &Path, (commit, built): &(String, String), build: Build
 
 /// The store's entry for `source`, written whole if it isn't there yet.
 fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-    match std::fs::DirBuilder::new().mode(0o700).create(root) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e).with_context(|| format!("create {}", root.display())),
-    }
-    spyc_jar::store::private_dir(root)?;
+    use std::os::unix::fs::PermissionsExt;
+    crate::state::private::make_dir(root).with_context(|| format!("create {}", root.display()))?;
     let marker = root.join(MARKER);
     if marker.symlink_metadata().is_err() {
-        std::fs::write(&marker, b"").with_context(|| format!("write {}", marker.display()))?;
+        crate::state::private::write(&marker, b"")
+            .with_context(|| format!("write {}", marker.display()))?;
     }
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -167,11 +159,7 @@ fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
     let hash = crate::fork_lock::writing(|| -> anyhow::Result<String> {
         let mut from =
             std::fs::File::open(source).with_context(|| format!("open {}", source.display()))?;
-        let mut to = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&incoming)
+        let mut to = crate::state::private::open_file(&incoming, rustix::fs::OFlags::EXCL)
             .with_context(|| format!("create {}", incoming.display()))?;
         let hash = copy_hashing(&mut from, &mut to)?;
         to.sync_all()?;
@@ -199,11 +187,8 @@ fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
         return Ok(file);
     }
     let placed = (|| -> anyhow::Result<()> {
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
-        }
+        crate::state::private::make_dir(&dir)
+            .with_context(|| format!("create {}", dir.display()))?;
         std::fs::set_permissions(&incoming, std::fs::Permissions::from_mode(0o555))?;
         std::fs::rename(&incoming, &file)
             .with_context(|| format!("rename into {}", file.display()))?;

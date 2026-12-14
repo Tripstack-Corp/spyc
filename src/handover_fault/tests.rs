@@ -1746,6 +1746,10 @@ const CHANGES: &[&str] = &[
     ".persist(",
     ".tempdir()",
     "tempfile::tempdir(",
+    "private::write(",
+    "private::make_dir(",
+    "private::open_file(",
+    "private::copy_in(",
 ];
 
 /// Whether line `i` of `func` changes a file: a call of [`CHANGES`], an

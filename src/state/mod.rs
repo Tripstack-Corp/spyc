@@ -123,16 +123,7 @@ pub fn state_file_path(name: &str) -> Option<PathBuf> {
 /// replaces it (one-shot dumps).
 #[cfg(unix)]
 fn open_state_file(name: &str, write: rustix::fs::OFlags) -> Option<std::fs::File> {
-    use rustix::fs::{Mode, OFlags};
-    let dir = state_root()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    let fd = rustix::fs::open(
-        dir.join(name),
-        OFlags::CREATE | OFlags::WRONLY | OFlags::NOFOLLOW | write,
-        Mode::RUSR | Mode::WUSR, // 0600 (applied only when CREATE makes the file)
-    )
-    .ok()?;
-    Some(std::fs::File::from(fd))
+    private::open_file(&state_root()?.join(name), write).ok()
 }
 
 #[cfg(unix)]

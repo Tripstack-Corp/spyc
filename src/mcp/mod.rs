@@ -489,9 +489,8 @@ const STATUS_TRACE_FILE: &str = "status-trace";
 /// (`spyc --status-trace`).
 pub fn start_status_trace() {
     if let Some(dir) = state_dir() {
-        let _ = std::fs::create_dir_all(&dir);
         let pid = std::process::id().to_string();
-        let _ = crate::fs::write_atomic(&dir.join(STATUS_TRACE_FILE), pid.as_bytes());
+        let _ = crate::state::private::write(&dir.join(STATUS_TRACE_FILE), pid.as_bytes());
     }
 }
 
@@ -505,7 +504,7 @@ pub fn stop_status_trace() {
 }
 
 fn status_trace_pid() -> Option<u32> {
-    let text = std::fs::read_to_string(state_dir()?.join(STATUS_TRACE_FILE)).ok()?;
+    let text = crate::state::private::read_to_string(&state_dir()?.join(STATUS_TRACE_FILE)).ok()?;
     text.trim().parse().ok()
 }
 

@@ -115,7 +115,7 @@ pub(super) fn boot_id() -> Option<String> {
 fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> anyhow::Result<u64> {
     use anyhow::Context;
     let path = dir.join(id);
-    match std::fs::read_to_string(&path) {
+    match crate::state::private::read_to_string(&path) {
         Ok(text) => {
             // Touched as it is read, so a boot a spyc started in lately is
             // never swept as untouched.
@@ -131,7 +131,7 @@ fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> anyhow::Result<
         Err(_) => {}
     }
     let secs = read().context("the boot time can't be read")?;
-    std::fs::create_dir_all(dir).context("making its directory")?;
+    crate::state::private::make_dir(dir).context("making its directory")?;
     let mut draft = tempfile::NamedTempFile::new_in(dir).context("making a draft")?;
     draft
         .write_all(secs.to_string().as_bytes())
@@ -140,7 +140,7 @@ fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> anyhow::Result<
     if draft.persist_noclobber(&path).is_ok() {
         prune(dir);
     }
-    secs_in(&std::fs::read_to_string(&path).context("reading it")?)
+    secs_in(&crate::state::private::read_to_string(&path).context("reading it")?)
 }
 
 /// The start a kept file holds; 0 is none.

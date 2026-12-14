@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::OFlags;
 
 /// The run's log, and the stderr spyc started with.
 struct Redirect {
@@ -89,26 +89,18 @@ fn start_in(dir: &Path, upgraded: bool) -> io::Result<PathBuf> {
         .clone())
 }
 
-/// Open this run's log in `dir`, `<pid>.log`, emptied unless `upgraded`.
+/// Open this run's log in `dir`, `<pid>.log`, emptied unless `upgraded`:
+/// through [`crate::state::private`], so `0600` in a `0700` directory, never
+/// through a link, and only a file of this user's.
 fn open_log(dir: &Path, upgraded: bool) -> io::Result<(PathBuf, OwnedFd)> {
-    std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.log", std::process::id()));
     let fresh = if upgraded {
         OFlags::empty()
     } else {
         OFlags::TRUNC
     };
-    let log = rustix::fs::open(
-        &path,
-        OFlags::CREATE
-            | OFlags::WRONLY
-            | OFlags::APPEND
-            | OFlags::NOFOLLOW
-            | OFlags::CLOEXEC
-            | fresh,
-        Mode::RUSR | Mode::WUSR,
-    )?;
-    Ok((path, log))
+    let log = crate::state::private::open_file(&path, OFlags::APPEND | fresh)?;
+    Ok((path, log.into()))
 }
 
 /// Where in the log at `path` this run began: the earlier image's lines
@@ -387,8 +379,15 @@ mod tests {
         std::fs::create_dir(&elsewhere).unwrap();
         let dir = tmp.path().join("stderr");
         std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
-        assert!(open_log(&dir, false).is_err(), "a log was opened through a link");
-        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "a log was written there");
+        assert!(
+            open_log(&dir, false).is_err(),
+            "a log was opened through a link"
+        );
+        assert_eq!(
+            std::fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "a log was written there"
+        );
     }
 
     /// A log planted as a link is never written through.
@@ -401,7 +400,10 @@ mod tests {
         std::fs::write(&target, "kept\n").unwrap();
         let log = dir.join(format!("{}.log", std::process::id()));
         std::os::unix::fs::symlink(&target, &log).unwrap();
-        assert!(open_log(&dir, false).is_err(), "a log was opened through a link");
+        assert!(
+            open_log(&dir, false).is_err(),
+            "a log was opened through a link"
+        );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept\n");
     }
 

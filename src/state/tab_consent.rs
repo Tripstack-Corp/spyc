@@ -68,7 +68,7 @@ fn disk_path() -> Option<PathBuf> {
 
 fn load() -> HashMap<String, Record> {
     disk_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| crate::state::private::read_to_string(&p).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
 }
@@ -77,11 +77,8 @@ fn save(map: &HashMap<String, Record>) {
     let Some(path) = disk_path() else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     if let Ok(text) = serde_json::to_string(map) {
-        let _ = crate::fs::write_atomic(&path, text.as_bytes());
+        let _ = crate::state::private::write(&path, text.as_bytes());
     }
 }
 

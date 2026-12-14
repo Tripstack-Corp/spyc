@@ -97,22 +97,14 @@ pub fn read_lines(path: &Path) -> Vec<String> {
 /// the file the rename replaced. A writer that gets the lock on a file a trim
 /// has since replaced opens the new one and locks that.
 pub fn append(dir: &Path, path: &Path, lines: &[String]) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
+    use std::os::unix::fs::MetadataExt;
+    crate::state::private::make_dir(dir)?;
     // Bounded: a peer stopped while it holds the lock (a spyc paused mid-
     // trim) can't hold up this writer, which spyc joins as it ends. Past
     // the wait it appends unlocked, as before the lock.
     let until = std::time::Instant::now() + LOCK_WAIT;
     let mut file = loop {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)?;
+        let file = crate::state::private::open_file(path, rustix::fs::OFlags::APPEND)?;
         if !lock_within(&file, until) {
             break file;
         }
@@ -155,13 +147,13 @@ fn lock_within(file: &std::fs::File, until: std::time::Instant) -> bool {
 
 /// Rewrite `path` as its last half, from a line's start.
 fn keep_newer_half(path: &Path) -> std::io::Result<()> {
-    let text = std::fs::read(path)?;
+    let text = crate::state::private::read(path)?;
     let half = text.len() - text.len() / 2;
     let start = text[half..]
         .iter()
         .position(|b| *b == b'\n')
         .map_or(text.len(), |n| half + n + 1);
-    crate::fs::write_atomic(path, &text[start..])
+    crate::state::private::write(path, &text[start..])
 }
 
 /// Move `from`'s lines to the end of `to`.

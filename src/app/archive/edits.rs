@@ -51,7 +51,7 @@ impl StagingWatch {
     /// runs out of watches: the mount's checks then stat every member it
     /// recorded.
     pub(in crate::app) fn start(staging_root: &Path, wake: Sender<Message>) -> Option<Self> {
-        std::fs::create_dir_all(staging_root).ok()?;
+        crate::state::private::make_dir(staging_root).ok()?;
         let root = std::fs::canonicalize(staging_root).ok()?;
         let (tx, seen) = std::sync::mpsc::channel();
         #[cfg(test)]

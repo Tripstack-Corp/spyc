@@ -455,6 +455,13 @@ pub fn run() -> Result<()> {
 
     let cli = Cli::parse_from(args);
 
+    // Before anything reads or writes spyc's state: a state directory, or a
+    // folder in it, that isn't this user's stops spyc here.
+    if let Err(e) = state::private::settle_root() {
+        eprintln!("spyc: {e:#}");
+        std::process::exit(1);
+    }
+
     // Disable the embedded Lua engine if requested (no worker thread spawned).
     lua::set_enabled(!cli.no_lua);
 

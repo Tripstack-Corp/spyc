@@ -35,6 +35,13 @@ fn a_state_directory_that_is_a_link_stops_spyc() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "spyc ran on: {said}");
     assert!(said.contains("isn't yours"), "it doesn't say why: {said}");
-    assert!(said.contains(&state.join("spyc").display().to_string()), "it doesn't say where: {said}");
-    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "spyc wrote through the link");
+    assert!(
+        said.contains(&state.join("spyc").display().to_string()),
+        "it doesn't say where: {said}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "spyc wrote through the link"
+    );
 }

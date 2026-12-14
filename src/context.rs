@@ -102,9 +102,12 @@ pub fn process_context_path(launch_dir: &Path, project: ProjectId) -> PathBuf {
 /// JSON.
 pub fn write_context_file(path: &Path, ctx: &SpycContext) -> std::io::Result<()> {
     let json = serde_json::to_string_pretty(ctx).map_err(std::io::Error::other)?;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    // Named after its target, so two projects' writes never share one.
+    if crate::state::state_root().is_some_and(|root| path.starts_with(root)) {
+        return crate::state::private::write(path, json.as_bytes());
+    }
+    // No state directory: `SPYC_CONTEXT`'s direct mode, beside the launch
+    // directory's files. Named after its target, so two projects' writes
+    // never share one.
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, json.as_bytes())?;
     std::fs::rename(&tmp, path)?;

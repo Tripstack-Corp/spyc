@@ -204,33 +204,9 @@ pub(super) fn sessions_dir(dirs: &[PathBuf]) -> PathBuf {
 }
 
 /// `dir` is a directory, not a link, owned by this user and closed to
-/// everyone else.
-pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = dir
-        .symlink_metadata()
-        .with_context(|| format!("look at {}", dir.display()))?;
-    anyhow::ensure!(
-        meta.file_type().is_dir(),
-        "{} isn't a directory (a link?); no jar is trusted there",
-        dir.display()
-    );
-    let uid = rustix::process::getuid().as_raw();
-    anyhow::ensure!(
-        meta.uid() == uid,
-        "{} belongs to uid {}, not this user's {uid}; no jar is trusted there",
-        dir.display(),
-        meta.uid()
-    );
-    let mode = meta.permissions().mode() & 0o777;
-    let others = mode & 0o077;
-    anyhow::ensure!(
-        others == 0,
-        "{} is open to others (mode {mode:o}); no jar is trusted there",
-        dir.display()
-    );
-    Ok(())
-}
+/// everyone else: the one check, which spyc's state directory goes through
+/// too.
+pub use crate::state::private::private_dir;
 
 /// The one check before a client trusts what a directory of jar sockets
 /// holds (finding 14, the 3.0 review's E2): `dir` and the directory it is in,

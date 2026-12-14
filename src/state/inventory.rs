@@ -24,6 +24,10 @@ pub struct CachedItem {
     pub timestamp: u64,
     /// File size in bytes.
     pub size: u64,
+    /// The file's permission bits when yanked, given back to it on put: the
+    /// kept copy itself is `0600`.
+    #[serde(default)]
+    pub mode: Option<u32>,
 }
 
 /// File-backed inventory. Items live in the cache directory as
@@ -118,16 +122,16 @@ impl Inventory {
             filename,
             timestamp: now_secs(),
             size: meta.len(),
+            mode: Some(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777),
         };
-        let _ = std::fs::create_dir_all(&dir);
+        let _ = crate::state::private::make_dir(&dir);
         let dat_path = dir.join(format!("{id}.dat"));
         let json_path = dir.join(format!("{id}.json"));
-        // Replaced, not written into: the copy keeps `read`'s mode, so a read-only
-        // file's earlier `.dat` refuses a write.
-        crate::fs::copy_atomic(read, &dat_path)
+        // Replaced, not written into: a new `0600` copy renamed into place.
+        crate::state::private::copy_in(read, &dat_path)
             .map_err(|e| format!("can't copy {} to the inventory: {e}", record_as.display()))?;
         let json = serde_json::to_string_pretty(&item).map_err(|e| format!("json: {e}"))?;
-        crate::fs::write_atomic(&json_path, json.as_bytes())
+        crate::state::private::write(&json_path, json.as_bytes())
             .map_err(|e| format!("write meta: {e}"))?;
         self.items.insert(id, item);
         Ok(())
@@ -149,6 +153,11 @@ impl Inventory {
             return Err(format!("{} already exists", dst.display()));
         }
         std::fs::copy(&src, &dst).map_err(|e| format!("put failed: {e}"))?;
+        if let Some(mode) = item.mode {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(mode))
+                .map_err(|e| format!("put failed: {}: {e}", dst.display()))?;
+        }
         Ok(dst)
     }
 
@@ -189,7 +198,7 @@ impl Inventory {
     pub fn read_content(&self, id: &str) -> Option<Vec<u8>> {
         let dir = inventory_dir()?;
         let path = dir.join(format!("{id}.dat"));
-        std::fs::read(&path).ok()
+        crate::state::private::read(&path).ok()
     }
 
     /// Remove an item by ID, moving it to the graveyard.
@@ -318,7 +327,7 @@ fn load_items(dir: &Path) -> BTreeMap<String, CachedItem> {
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = crate::state::private::read_to_string(&path) else {
             continue;
         };
         let Ok(item) = serde_json::from_str::<CachedItem>(&text) else {
