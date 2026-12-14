@@ -1954,65 +1954,26 @@ fn started_times(path: &Path) -> usize {
 
 /// #1923: a plain spyc with a startup tab detaches, and the session jar its
 /// `^d` starts is held at its first description, which the spyc there asks
-/// as it links to it, past the 20 s that spyc once waited. Once the jar goes
-/// on, that spyc takes the session's tab back from its jar, and the tab's
-/// program has started once: a spyc that took itself for a plain one started
-/// the startup tab again beside it.
+/// as it links to it, past the 20 s that spyc once waited. By then that spyc
+/// has said on its terminal that it waits for the jar. Once the jar goes on,
+/// that spyc carries on: it takes the session's tab back from its jar, and
+/// the tab's program has started once. A spyc that took itself for a plain
+/// one started the startup tab again beside it.
 #[test]
 fn a_session_jar_slow_past_spycs_link_wait_starts_no_program_twice() {
     let dirs = Dirs::new();
     let _sessions = EndSessions(&dirs);
-    let starts = dirs.root.path().join("starts");
-    std::fs::write(
-        dirs.home.join(".spycrc.toml"),
-        format!(
-            "[pane]\njars = true\ntabs = [\"sh -c 'echo started >> {}; exec cat'\"]\n",
-            starts.display()
-        ),
-    )
-    .unwrap();
-    let pause = dirs.root.path().join("pause");
-    std::fs::create_dir(&pause).unwrap();
-    let mut plain = Attached::start_env(
-        &dirs,
-        &[],
-        &[
-            ("SPYC_JAR_PAUSE", Path::new("describe-reads")),
-            ("SPYC_JAR_PAUSE_DIR", &pause),
-        ],
-    );
-    let mut socket = None;
-    eventually("the session records the tab's jar", || {
-        socket = saved_sessions::saved_jar_socket(&dirs.state);
-        socket.is_some()
-    });
-    let tab = EndTabJar(socket.expect("the wait saw it"));
-    // Described before the pause's FIFO is made, the tab's jar passes its
-    // first description freely: only the session's jar stops there.
-    eventually("the tab's program runs in its jar", || {
-        described(&tab.0, "program_pid").is_some()
-    });
-    eventually("the tab's program has started", || {
-        started_times(&starts) == 1
-    });
-    let fifo = pause.join("describe-reads");
-    let made = Command::new("mkfifo").arg(&fifo).fork_status().unwrap();
-    assert!(made.success(), "mkfifo");
-    plain.type_keys(b"\x04");
-    let status = plain.exit();
-    assert!(status.success(), "{:?}", plain.text());
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(fifo));
-    });
-    let mut patience = patience::Patience::new("the session jar at its first description");
-    let held = loop {
-        if let Ok(opened) = rx.recv_timeout(READ_POLL) {
-            break opened.unwrap();
-        }
-        patience.tick(String::new);
-    };
+    let (tab, held, starts, session) = detached_and_held(&dirs);
+    let name = session.file_stem().unwrap().to_string_lossy().into_owned();
+    let jar = jar_pid(&session);
+    let spyc = program_of(jar);
+    let token = std::fs::read(token_file(&dirs, &name)).expect("the session's token");
     std::thread::sleep(PAST_THE_LINK_WAIT);
+    let printed = printed_by(&session, &token);
+    assert!(
+        printed.contains(&format!("waiting for its session jar {name} (pid {jar})")),
+        "spyc held past its link wait didn't say it waits, before its jar went on: {printed:?}"
+    );
     drop(held);
     let owned = || described(&tab.0, "owner").as_deref() == Some("connected");
     eventually("the tab taken back, or its program started again", || {
@@ -2025,6 +1986,33 @@ fn a_session_jar_slow_past_spycs_link_wait_starts_no_program_twice() {
         "the tab's program started {times} times; its jar's owner: {:?}",
         described(&tab.0, "owner")
     );
+    assert!(
+        runs(spyc),
+        "the session's spyc didn't carry on once its jar went on: {:?}",
+        printed_by(&session, &token)
+    );
+}
+
+/// What the session jar at `socket` has printed from its start, read as a
+/// reader with `token`: its spyc's terminal, from the first byte to the
+/// jar's head as it welcomed the reader.
+fn printed_by(socket: &Path, token: &[u8]) -> String {
+    let (mut client, welcome) = connect_jar(socket, Role::Reader, token);
+    let Msg::Welcome { head, .. } = welcome else {
+        panic!("expected a welcome, got {welcome:?}");
+    };
+    client.send(&Msg::Replay { from: 0 }).unwrap();
+    let mut seen = Vec::new();
+    let mut end = 0;
+    let mut patience = patience::Patience::new("the session jar's log up to its head");
+    while end < head {
+        patience.tick(|| format!("read to {end} of {head}"));
+        if let Some(Msg::Output { offset, bytes }) = client.recv(READ_POLL).unwrap() {
+            end = offset + bytes.len() as u64;
+            seen.extend(bytes);
+        }
+    }
+    String::from_utf8_lossy(&seen).into_owned()
 }
 
 /// The jar at the pause point whose FIFO is `fifo`, held there: the FIFO
@@ -2362,4 +2350,61 @@ fn ctrl_c_stops_a_wait_on_a_stopped_session_jar_and_leaves_the_jar_as_it_was() {
 #[test]
 fn a_terminate_signal_stops_a_wait_on_a_stopped_session_jar_and_leaves_the_jar_as_it_was() {
     a_stopped_wait_leaves_the_session_jar_as_it_was(Stop::Terminate);
+}
+
+/// #1923, the jar's end mid-wait: a plain spyc with a startup tab detaches,
+/// and the session jar its `^d` starts stops at its first description, which
+/// the spyc there asks as it links. That spyc says on its terminal, which a
+/// terminal attached to the jar shows, that it waits. The jar is then
+/// killed, and the spyc that waited ends with it: its terminal was the
+/// jar's, which the kernel hangs up, and its hangup handler exits. Nothing is
+/// started twice: no session jar runs, and the tab's program has started
+/// once, its jar running on.
+#[test]
+fn a_session_jar_killed_while_its_spyc_waits_starts_nothing_twice() {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let (tab, held, starts, session) = detached_and_held(&dirs);
+    let name = session.file_stem().unwrap().to_string_lossy().into_owned();
+    let jar = jar_pid(&session);
+    let spyc = program_of(jar);
+    let token = std::fs::read(token_file(&dirs, &name)).expect("the session's token");
+    let terminal = Watching::attach(&session, &token);
+    terminal.wait_for(
+        "spyc to say it waits for its session jar",
+        &format!("waiting for its session jar {name} (pid {jar})"),
+    );
+    let before = Census::of(&dirs, &starts, jar);
+    assert_eq!(
+        before.session_jar_children,
+        vec![spyc],
+        "premise: {before:?}"
+    );
+    send_signal(jar, rustix::process::Signal::KILL);
+    let mut patience = patience::Patience::new("the waiting spyc to end with its jar");
+    while runs(spyc) {
+        patience.tick(String::new);
+        std::thread::sleep(READ_POLL);
+    }
+    let after = Census::of(&dirs, &starts, jar);
+    let live: Vec<PathBuf> = sockets_in(&dirs.runtime.join("spyc/sessions"))
+        .into_iter()
+        .filter(|s| spyc_jar::lock::state(s) == spyc_jar::lock::LockState::Held)
+        .collect();
+    assert!(
+        live.is_empty(),
+        "a session jar runs after the one spyc waited on was killed: {live:?}"
+    );
+    assert_eq!(
+        (after.tab_starts, after.tab_jars),
+        (1, before.tab_jars),
+        "a session jar killed mid-wait started something: before {before:?}, after {after:?}; \
+         the terminal was sent {:?}",
+        terminal.text()
+    );
+    assert!(
+        described(&tab.0, "program_pid").is_some(),
+        "the tab's jar ended with the session's"
+    );
+    drop(held);
 }

@@ -1208,6 +1208,11 @@ mod tests {
         /// Stop the wait as a `^C` does, and say how it ended.
         fn ctrl_c(self) -> String {
             let _ = self.stop.send(Heard::Stop(signal_hook::consts::SIGINT));
+            self.end()
+        }
+
+        /// How the wait ended, once it has.
+        fn end(self) -> String {
             crate::patience::until("the wait to end", Duration::from_millis(50), || {
                 self.wait.is_finished()
             });
@@ -1260,5 +1265,29 @@ mod tests {
             "a session jar whose socket refused, its lock held, wasn't waited for"
         );
         assert!(noticed, "a wait past the 20 s said nothing");
+    }
+
+    /// #1923, the jar's end mid-wait, as the link sees it: a session jar
+    /// stopped with its socket refusing (what macOS answers a stopped jar's
+    /// full backlog with) and its lock held is waited for, and the wait says
+    /// so. Then the jar is killed: its lock goes free and its socket file is
+    /// left, refusing. The wait ends, given up at the next refused connect,
+    /// rather than waiting on.
+    #[test]
+    fn a_stopped_session_jar_killed_mid_wait_ends_the_wait() {
+        let (state, _dir, sessions) = private_sessions();
+        let socket = sessions.join("KILLED.sock");
+        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        let lock = super::super::client_rule_tests::HeldLock::of(&socket);
+        let waiting = LinkWait::start(state.path(), &socket);
+        crate::patience::until("the wait's notice", Duration::from_millis(50), || {
+            waiting.noticed.load(Ordering::SeqCst)
+        });
+        drop(lock);
+        let ended = waiting.end();
+        assert!(
+            ended.starts_with("given up: ") && ended.contains("Connection refused"),
+            "a stopped session jar killed mid-wait: {ended}"
+        );
     }
 }
