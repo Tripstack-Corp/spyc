@@ -147,7 +147,8 @@ impl App {
             (None, Some(host)) if waits_in_a_copy(tab, shell.as_deref()) => Err(host),
             // What a copy starts by itself is found here, never on the PATH
             // its project saved, and runs through this machine's `$SHELL`,
-            // never the one its project saved (#1848).
+            // never the one its project saved, without the saved `ENV` and
+            // `ZDOTDIR` (#1848).
             (None, Some(host)) => shell_tab::started_here(command, tab, shell.as_deref())
                 .map(|command| (command, Some(here.as_str())))
                 .ok_or(host),

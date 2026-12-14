@@ -7,6 +7,7 @@
 //! sibling needs).
 
 use super::pane_starts::Record;
+use super::session_restore::shell_tab;
 use super::{App, Effect, Mode, PaneTabs, Prompt, PromptKind, TabEntry, TabInfo, state};
 use crate::pane::tabs::AsGiven;
 
@@ -277,9 +278,11 @@ impl App {
         self.spawn_pane_tab(cmd, cwd, TabSlot::Append, home, None, None)
     }
 
-    /// [`Self::spawn_pane_tab`], asking first the jar `record` names, its
-    /// command run by `wrapper` in place of the project's `$SHELL` when given
-    /// (`crate::pane::Launch::shell`).
+    /// [`Self::spawn_pane_tab`], asking first the jar `record` names. `here`
+    /// is this machine's `$SHELL` for what a copy starts by itself (#1848): it
+    /// runs the command in place of the project's (`crate::pane::Launch::shell`),
+    /// and the saved `ENV` and `ZDOTDIR` are left out
+    /// (`session_restore::shell_tab::saved_env`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_tab_for(
         &mut self,
@@ -289,7 +292,7 @@ impl App {
         home: Option<&std::path::Path>,
         record: Record,
         hint: Option<crate::state::sessions::AgentKind>,
-        wrapper: Option<&str>,
+        here: Option<&str>,
     ) -> bool {
         // A new pane is meant to be used — if the file list is zoomed (the
         // pane is collapsed to its tab bar), reveal the split so the pane
@@ -358,6 +361,7 @@ impl App {
         let command = self.spawn_command(cmd).into_owned();
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
+        let project_env = shell_tab::saved_env(&self.state.active_project().env, here.is_some());
         let launch = crate::pane::Launch {
             command: &command,
             rows,
@@ -365,8 +369,8 @@ impl App {
             cwd,
             context_path: &context_path,
             extra_env: &extra_env,
-            project_env: &self.state.active_project().env.pairs(),
-            shell: wrapper,
+            project_env: &project_env,
+            shell: here,
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
             record: None,
