@@ -870,3 +870,44 @@ fn a_fifo_in_the_state_directory_holds_up_no_read_or_write() {
         assert!(why.contains("isn't a plain file"), "{what}: {why}");
     }
 }
+
+/// A file in the state directory with a second link, as another user in its
+/// group can plant on macOS (which has no `protected_hardlinks`) to a file of
+/// this user's elsewhere, is never appended to or read: the file it shares
+/// stays as it was, and the next write starts a new one (refuter round 3,
+/// finding 3; condition 3's "refuses a link").
+#[test]
+fn a_state_file_with_a_second_link_is_never_written_through() {
+    use std::io::Write as _;
+    use std::os::unix::fs::MetadataExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let victim = tmp.path().join("victim-rc");
+    std::fs::write(&victim, "VICTIM RC\n").unwrap();
+    std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+    for name in ["mcp.log", "history"] {
+        std::fs::hard_link(&victim, root.join(name)).unwrap();
+    }
+    settle_root_at(&root).expect("this user's own state directory");
+    crate::state::with_state_root(&root, || {
+        if let Ok(mut log) =
+            crate::state::private::open_file(&root.join("mcp.log"), rustix::fs::OFlags::APPEND)
+        {
+            let _ = log.write_all(b"appended\n");
+        }
+        let read = crate::state::private::read(&root.join("history"));
+        assert!(read.is_err(), "a file with a second link was read: {read:?}");
+    });
+    assert_eq!(
+        std::fs::read_to_string(&victim).unwrap(),
+        "VICTIM RC\n",
+        "spyc wrote through a hard link into the file it shares"
+    );
+    let log = root.join("mcp.log");
+    assert!(
+        log.symlink_metadata().is_err() || log.metadata().unwrap().nlink() == 1,
+        "the linked name is still in use"
+    );
+}
