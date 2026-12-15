@@ -1,7 +1,7 @@
 //! A restart of a jarred tab still starting (#1825, case 1): `^a R` and
 //! `:hooks on!` start nothing beside the start in flight, whose program
-//! runs at most once and ends, and say why; and `^a x` on a starting tab
-//! takes its start with it.
+//! runs at most once and ends, and say why, `:hooks on!` with jars turned
+//! off meanwhile too; and `^a x` on a starting tab takes its start with it.
 
 use super::*;
 
@@ -158,5 +158,58 @@ fn closing_a_tab_still_starting_ends_its_start_and_lands_nothing() {
         eventually("the start's jar and program to end", || {
             !alive(jar) && starts(dir.path()).into_iter().all(|p| !alive(p))
         });
+    });
+}
+
+/// `:hooks on!` on a Claude tab still starting in a jar, jars turned off
+/// meanwhile: the start in its place, on a PTY of spyc's, is refused on the
+/// loop, since nothing names what the start in flight ran, so the tab names
+/// no process and is starting nothing. Nothing says Claude was restarted,
+/// and nothing starts beside the start in flight.
+#[test]
+fn a_hooks_restart_with_jars_off_of_a_tab_still_starting_never_says_it_restarted() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "program-spawn");
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(&claude_in(dir.path()), dir.path()));
+        let holding = reached(&dir.path().join("program-spawn"));
+        let jar = jar_pids(dir.path())[0];
+        let id = tabs(&mut app).active_info().id.clone();
+        assert!(
+            tabs(&mut app).active().starting(),
+            "premise: the tab is still starting"
+        );
+        app.state.active_project_mut().config.pane.jars = false;
+        app.state.flash = None;
+        app.restart_claude_tab(&id);
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        let shown = all_shown(&mut app);
+        let tab = tabs(&mut app);
+        let refused = tab.active_info().id != id
+            && !tab.active().starting()
+            && tab.active().process_id().is_none();
+        drop(holding);
+        assert!(
+            refused,
+            "premise: a start in its place, refused on the loop: {shown}"
+        );
+        eventually("the start's jar and program to end", || {
+            app.apply_pane_starts();
+            !alive(jar) && starts(dir.path()).into_iter().all(|p| !alive(p))
+        });
+        let later = app.flash_text().unwrap_or_default().to_string();
+        assert_eq!(
+            jars_started(dir.path()),
+            1,
+            "a jar was started beside the tab's start"
+        );
+        assert!(starts(dir.path()).len() <= 1, "its program ran twice");
+        for said in [&flash, &later] {
+            assert!(
+                !said.contains("restarting claude") && !said.contains("fresh claude"),
+                "a restart that started nothing says it restarted Claude: {said:?}"
+            );
+        }
     });
 }
