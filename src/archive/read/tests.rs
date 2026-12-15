@@ -1663,3 +1663,81 @@ fn a_member_cannot_squat_on_the_case_escape_namespace() {
         "a/readme must not be served the decoy's bytes"
     );
 }
+
+// --- the held state root ---
+
+/// The state root swapped for a link after spyc's start checked and held
+/// it: a member extracted into a mount's staging tree, on its own
+/// (`materialize`) or streamed (`stream_mount`), lands in the checked
+/// root, and nothing goes into the folder the link leads to.
+#[cfg(unix)]
+#[test]
+fn a_member_extracted_after_a_root_swap_lands_in_the_checked_root() {
+    use std::os::unix::fs::PermissionsExt;
+    fn everything_in(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.symlink_metadata().unwrap().is_dir() {
+                out.extend(everything_in(&path));
+            }
+            out.push(path);
+        }
+        out
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let mine = tmp.path().join("mine");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::create_dir(&mine).unwrap();
+    let seekable = tmp.path().join("one.zip");
+    zip_at(&seekable, &[("d/one.txt", b"one", 0o644)]);
+    let streamed = tmp.path().join("two.tar.gz");
+    tar_gz_at(&streamed, &[("e/two.txt", b"two", 0o644)]);
+    crate::state::private::settle_root_at(&root).unwrap();
+    std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+    std::os::unix::fs::symlink(&mine, &root).unwrap();
+    // A pid no process has: above any pid_max.
+    let staging = root.join("archives/2000000000-abc");
+    let (one, two) = crate::state::with_state_root(&root, || {
+        let indexed = index_seekable(&seekable, ArchiveFormat::Zip, 1000).unwrap();
+        let entry = indexed
+            .index
+            .entries
+            .iter()
+            .find(|e| e.inner == "d/one.txt")
+            .expect("member indexed");
+        let one = materialize(&seekable, entry, &staging);
+        let two = stream_mount(
+            &streamed,
+            ArchiveFormat::TarGz,
+            &staging,
+            u64::MAX,
+            1000,
+            &AtomicBool::new(false),
+        );
+        (one, two)
+    });
+    assert_eq!(
+        everything_in(&mine),
+        Vec::<PathBuf>::new(),
+        "an extraction went through the link swapped in for the state root"
+    );
+    // Only Linux names the held root by `/proc`; elsewhere a member's place
+    // can't be resolved once the root is swapped, and it is refused.
+    if cfg!(target_os = "linux") {
+        one.expect("premise: materialize extracts into the checked root");
+        two.expect("premise: stream_mount extracts into the checked root");
+        let checked = tmp.path().join("moved/archives/2000000000-abc");
+        for (member, bytes) in [("d/one.txt", "one"), ("e/two.txt", "two")] {
+            assert_eq!(
+                std::fs::read_to_string(checked.join(member))
+                    .ok()
+                    .as_deref(),
+                Some(bytes),
+                "premise: {member} is in the checked root"
+            );
+        }
+    }
+}
