@@ -129,8 +129,10 @@ impl App {
                 return;
             }
         };
-        // The fork starts in the environment its tab did (#1848).
-        if self.open_pane_tab_in_home(&command, &cwd, home.as_deref(), start) {
+        // The fork reuses its tab's home, and starts in the environment its
+        // tab did (#1848).
+        let (slot, record) = (super::pane_tabs::TabSlot::Append, super::pane_starts::Record::None);
+        if self.spawn_tab_for(&command, &cwd, slot, home.as_deref(), record, None, start) {
             // The fork runs the same command, so the same Claude home.
             if let Some(fork) = self
                 .runtime

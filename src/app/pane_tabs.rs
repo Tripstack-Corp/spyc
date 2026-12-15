@@ -270,16 +270,14 @@ impl App {
         self.spawn_pane_tab(cmd, cwd, TabSlot::Append, None, None, hint)
     }
 
-    /// A fork reuses its source pane's home instead of current overrides, and
-    /// starts in its environment, `start` (#1848).
+    /// Restore and fork reuse their source pane's home instead of current overrides.
     pub(super) fn open_pane_tab_in_home(
         &mut self,
         cmd: &str,
         cwd: &std::path::Path,
         home: Option<&std::path::Path>,
-        start: StartEnv,
     ) -> bool {
-        self.spawn_tab_for(cmd, cwd, TabSlot::Append, home, Record::None, None, start)
+        self.spawn_pane_tab(cmd, cwd, TabSlot::Append, home, None, None)
     }
 
     /// [`Self::spawn_pane_tab`], asking first the jar `record` names, in the
