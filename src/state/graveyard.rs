@@ -770,4 +770,37 @@ mod tests {
             assert!(scans <= 1, "expected 1 walk for a no-op, got {scans}");
         });
     }
+
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it: a new entry's compressed size is its tarball's in the checked root,
+    /// not what a look by path through the link finds (refuter round 3's
+    /// surviving mutant M61).
+    #[cfg(unix)]
+    #[test]
+    fn a_new_entrys_size_is_looked_at_in_the_checked_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::create_dir_all(mine.join("graveyard")).unwrap();
+        let src = tmp.path().join("buried.txt");
+        crate::fork_lock::write_file(&src, "bury me\n").unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        let entry =
+            crate::state::with_state_root(&root, || Graveyard::write_entry(&src)).unwrap();
+        let tarball = tmp
+            .path()
+            .join(format!("moved/graveyard/{}.tar.zst", entry.id));
+        let size = std::fs::metadata(&tarball).expect("premise: the tarball is in the checked root").len();
+        assert!(size > 0, "premise: a tarball has bytes");
+        assert_eq!(
+            entry.compressed_size, size,
+            "the size was looked at through the link swapped in for the state root"
+        );
+    }
+
 }

@@ -21,6 +21,8 @@ use spyc_jar::store::Untrusted;
 
 mod run;
 mod settle;
+#[cfg(test)]
+mod tests;
 pub use run::{held_path, jar_path, run_path};
 pub use settle::settle_root;
 #[cfg(test)]

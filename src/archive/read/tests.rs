@@ -1741,3 +1741,56 @@ fn a_member_extracted_after_a_root_swap_lands_in_the_checked_root() {
         }
     }
 }
+
+/// The state root swapped for a link after spyc's start checked and held
+/// it, the folder it leads to holding a member at its staged place: a refill
+/// looks for the member in the checked root, finds it missing and puts it
+/// back there (refuter round 3's surviving mutant M62).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refill_after_a_root_swap_looks_in_the_checked_root() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let archive = tmp.path().join("two.tar.gz");
+    tar_gz_at(&archive, &[("e/two.txt", b"two", 0o644)]);
+    // A pid no process has: above any pid_max.
+    let staging = root.join("archives/2000000000-abc");
+    crate::state::private::settle_root_at(&root).unwrap();
+    let indexed = crate::state::with_state_root(&root, || {
+        stream_mount(
+            &archive,
+            ArchiveFormat::TarGz,
+            &staging,
+            u64::MAX,
+            1000,
+            &AtomicBool::new(false),
+        )
+    })
+    .expect("premise: the mount streams into the checked root");
+    let member = Path::new("archives/2000000000-abc/e/two.txt");
+    std::fs::remove_file(root.join(member)).expect("something outside spyc reaps it");
+    let mine = tmp.path().join("mine");
+    std::fs::create_dir_all(mine.join(member).parent().unwrap()).unwrap();
+    std::fs::write(mine.join(member), "the user's").unwrap();
+    std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+    std::os::unix::fs::symlink(&mine, &root).unwrap();
+    let restored = crate::state::with_state_root(&root, || {
+        restage_missing(&archive, &indexed.index, &staging, 1000)
+    })
+    .expect("the refill");
+    assert_eq!(restored, 1, "the refill looked through the link and found the user's file");
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("moved").join(member))
+            .ok()
+            .as_deref(),
+        Some("two"),
+        "the member is back in the checked root"
+    );
+    assert_eq!(
+        std::fs::read_to_string(mine.join(member)).ok().as_deref(),
+        Some("the user's")
+    );
+}

@@ -577,4 +577,36 @@ mod tests {
             );
         });
     }
+
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it, the folder it leads to holding a longer log of the same name: the
+    /// follower starts at the end of the checked root's log (refuter round 3's
+    /// surviving mutant M60).
+    #[test]
+    fn the_follower_starts_at_the_checked_roots_log_after_a_root_swap() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        for (top, text) in [(&root, "short"), (&mine, "a much longer log of the user's own")] {
+            std::fs::create_dir_all(top.join("stderr")).unwrap();
+            std::fs::write(top.join("stderr/2000000000.log"), text).unwrap();
+        }
+        for dir in [root.clone(), root.join("stderr")] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        std::fs::set_permissions(
+            root.join("stderr/2000000000.log"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        let from = crate::state::with_state_root(&root, || {
+            super::follow_from(&root.join("stderr/2000000000.log"))
+        });
+        assert_eq!(from, 5, "the follower started at the end of the log the link leads to");
+    }
+
 }
