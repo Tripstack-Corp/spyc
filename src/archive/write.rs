@@ -1387,4 +1387,65 @@ mod tests {
             );
         });
     }
+
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it, the folder it leads to holding another file at each staged place:
+    /// `:archive write` packs the checked root's staged copies, an edited
+    /// member and an untouched one, never theirs (refuter round 3, finding 2).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_repack_after_a_root_swap_packs_the_checked_roots_copies() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let archive = tmp.path().join("pkg.tar.gz");
+        tar_at(
+            &archive,
+            &[("edited.txt", b"from the archive", 0o644), ("kept.txt", b"kept", 0o644)],
+            ArchiveFormat::TarGz,
+        );
+        // A pid no process has: above any pid_max.
+        let staging = root.join("archives/2000000000-abc");
+        crate::state::private::settle_root_at(&root).unwrap();
+        let indexed = crate::state::with_state_root(&root, || {
+            read::stream_mount(
+                &archive,
+                ArchiveFormat::TarGz,
+                &staging,
+                u64::MAX,
+                1000,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+        })
+        .unwrap();
+        std::fs::write(staging.join("edited.txt"), b"edited by the user").unwrap();
+        let mine = tmp.path().join("mine/archives/2000000000-abc");
+        std::fs::create_dir_all(&mine).unwrap();
+        for name in ["edited.txt", "kept.txt"] {
+            std::fs::write(mine.join(name), b"FORGED").unwrap();
+        }
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("mine"), &root).unwrap();
+        let mut journal = Journal::default();
+        journal.replace("edited.txt");
+        let steps = plan_repack(
+            &indexed.index,
+            &journal,
+            &StagedStats::new(),
+            &StagedStats::new(),
+        );
+        crate::state::with_state_root(&root, || {
+            repack(&indexed.index, &steps, &staging, &opts())
+        })
+        .unwrap();
+        let after = contents(&archive);
+        assert!(
+            after.contains(&("edited.txt".to_string(), b"edited by the user".to_vec()))
+                && after.contains(&("kept.txt".to_string(), b"kept".to_vec())),
+            "the repack read through the link swapped in for the state root: {after:?}"
+        );
+    }
+
 }
