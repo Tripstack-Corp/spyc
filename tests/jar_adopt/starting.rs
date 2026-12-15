@@ -3,7 +3,7 @@
 //! stopped (#1793).
 
 use super::*;
-use crate::programs::{Fork, copy_program, write_program};
+use crate::fork_lock::{Fork, copy_program, write_program};
 
 /// #1781: a spyc's one look for jars no spyc owns leaves alone a jar that
 /// another running spyc has started and not yet taken: it is that spyc's

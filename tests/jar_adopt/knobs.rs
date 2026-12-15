@@ -7,7 +7,7 @@
 //! environments has any knob.
 
 use super::*;
-use crate::programs::{copy_program, write_program};
+use crate::fork_lock::{copy_program, write_program};
 
 /// Every debug knob spyc or its jar reads (`scripts/binary-size.sh`'s
 /// list, `spyc_jar::knobs::NAMES`).
