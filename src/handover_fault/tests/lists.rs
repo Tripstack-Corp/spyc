@@ -741,6 +741,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/edits.rs",
+        "editor_target",
+        "a member's copy for the user's editor, in a private temporary directory",
+    ),
+    (
+        "src/app/archive/edits.rs",
+        "put_back_edits",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/edits.rs",
         "start",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
