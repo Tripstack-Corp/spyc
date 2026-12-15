@@ -536,21 +536,24 @@ fn a_jarred_copy_with_a_bare_shell_runs_the_sh_spycs_own_path_finds() {
             app.flash_text()
         );
         js::tabs(&mut app).switch_to(0);
-        let landed = |app: &mut App, what: &str, want: usize| {
+        // A jar that has landed, other than `before`'s, and its shell up.
+        let landed = |app: &mut App, what: &str, before: Option<PathBuf>| {
             js::eventually(what, || {
                 let _ = app
                     .runtime
                     .pane_starts
                     .wait(std::time::Duration::from_millis(20));
                 app.apply_pane_starts();
-                app.drain_pane_output();
-                lines(&m_here).len() >= want || exited(app, 0)
+                let socket = js::tabs(app).tabs()[0].pane.jar_socket().map(Path::to_path_buf);
+                (socket.is_some() && socket != before) || exited(app, 0)
             });
+            ran_a_line(app, 0);
+            js::tabs(app).tabs()[0].pane.jar_socket().map(Path::to_path_buf)
         };
-        landed(&mut app, "the copy's shell to land", 2);
-        let jarred = js::tabs(&mut app).tabs()[0].pane.jar_socket().is_some();
+        let first = landed(&mut app, "the copy's jar to land", None);
+        let jarred = first.is_some();
         crate::mcp::with_search_path(&here, || app.restart_active_tab_now());
-        landed(&mut app, "^a R's shell to land", 4);
+        landed(&mut app, "^a R's jar to land", first);
         let (here_ran, there_ran) = (lines(&m_here).len(), lines(&m_there).len());
         js::end(&mut app);
         assert!(jarred, "premise: the copy's shell runs in a jar");
