@@ -419,7 +419,8 @@ fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
     let st = own_file(&fd, path)?;
     if st.st_mode & 0o022 != 0 {
         drop(fd);
-        return set_aside(&dir, name, path, mode_of(&st), more, mode).map(std::fs::File::from);
+        set_aside(&dir, name, path, &st)?;
+        return start_anew(&dir, name, path, more, mode).map(std::fs::File::from);
     }
     if st.st_mode & 0o077 != 0 {
         rustix::fs::fchmod(&fd, mode)?;
@@ -428,35 +429,77 @@ fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
 }
 
 /// An existing file of this user's at `path` (`name` in `dir`) that group
-/// or other could write, `was` its mode: what they wrote isn't trusted, nor
-/// a handle one of them may still hold. It is moved to
-/// `<name>.open-to-others` and a new file started in its place, said once.
+/// or other could write, `st` what an open of it saw: what they wrote isn't
+/// trusted, nor a handle one of them may still hold, and it is never read,
+/// nor emptied or replaced, which would lose what is the user's own in it.
+/// It is moved to `<name>.open-to-others` (`.open-to-others.2` and on when
+/// that is taken: an earlier one is never replaced), said once.
+///
+/// Two spycs, or two threads, can find the same file at once: under a lock
+/// on the folder, only the file that open saw is moved, so one that another
+/// already moved, and the new file started in its place, stay.
 fn set_aside(
     dir: &OwnedFd,
     name: &std::ffi::OsStr,
     path: &Path,
-    was: u32,
-    more: OFlags,
-    mode: Mode,
-) -> io::Result<OwnedFd> {
-    let mut aside = name.to_os_string();
-    aside.push(".open-to-others");
-    rustix::fs::renameat(dir, name, dir, aside.as_os_str())?;
+    st: &rustix::fs::Stat,
+) -> io::Result<()> {
+    use rustix::fs::{AtFlags, FlockOperation};
+    static IN_PROCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = IN_PROCESS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    rustix::fs::flock(dir, FlockOperation::LockExclusive)?;
+    let _unlock = std::mem::DropGuard::new((), |()| {
+        let _ = rustix::fs::flock(dir, FlockOperation::Unlock);
+    });
+    match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(now) if now.st_dev == st.st_dev && now.st_ino == st.st_ino => {}
+        // Moved already, by another spyc or thread.
+        Ok(_) | Err(rustix::io::Errno::NOENT) => return Ok(()),
+        Err(e) => return Err(e.into()),
+    }
+    let mut n = 1;
+    let aside = loop {
+        let mut aside = name.to_os_string();
+        aside.push(".open-to-others");
+        if n > 1 {
+            aside.push(format!(".{n}"));
+        }
+        match rustix::fs::linkat(dir, name, dir, aside.as_os_str(), AtFlags::empty()) {
+            Ok(()) => break aside,
+            Err(rustix::io::Errno::EXIST) if n < 1000 => n += 1,
+            Err(e) => return Err(e.into()),
+        }
+    };
+    rustix::fs::unlinkat(dir, name, AtFlags::empty())?;
     say_once(
         path,
         &format!(
             "spyc: {} could be written by other users (mode {:o}); it is now {} and spyc \
              starts a new one",
             path.display(),
-            was & 0o777,
+            mode_of(st) & 0o777,
             path.with_file_name(&aside).display()
         ),
     );
+    Ok(())
+}
+
+/// A file at `path` (`name` in `dir`) to write, once one others could
+/// write was moved aside ([`set_aside`]): a new one, or the one another spyc
+/// started there meanwhile, if it is this user's own and closed to others.
+fn start_anew(
+    dir: &OwnedFd,
+    name: &std::ffi::OsStr,
+    path: &Path,
+    more: OFlags,
+    mode: Mode,
+) -> io::Result<OwnedFd> {
     let fd = rustix::fs::openat(
         dir,
         name,
         OFlags::CREATE
-            | OFlags::EXCL
             | OFlags::WRONLY
             | OFlags::NOFOLLOW
             | OFlags::NONBLOCK
@@ -464,7 +507,14 @@ fn set_aside(
             | more,
         mode,
     )?;
-    own_file(&fd, path)?;
+    let st = own_file(&fd, path)?;
+    if st.st_mode & 0o077 != 0 {
+        return Err(refused(anyhow::anyhow!(
+            "{} is open to others again (mode {:o}); spyc doesn't use it",
+            path.display(),
+            st.st_mode & 0o777
+        )));
+    }
     Ok(fd)
 }
 
@@ -490,11 +540,17 @@ fn open_existing(path: &Path, access: OFlags) -> io::Result<std::fs::File> {
     )?;
     let st = own_file(&fd, path)?;
     if st.st_mode & 0o022 != 0 {
-        return Err(refused(anyhow::anyhow!(
-            "{} can be written by other users (mode {:o}); spyc doesn't read it",
-            path.display(),
-            st.st_mode & 0o777
-        )));
+        // Never read; moved aside rather than refused, so a whole rewrite
+        // after this read, finding nothing, loses nothing of the user's.
+        drop(fd);
+        set_aside(&dir, name, path, &st)?;
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "{} could be written by other users; it was moved aside and spyc starts anew",
+                path.display()
+            ),
+        ));
     }
     Ok(std::fs::File::from(fd))
 }

@@ -1752,7 +1752,8 @@ fn a_store_copy_that_cant_be_used_falls_back_to_the_binary_beside_spyc() {
 
 /// An entry that is a link, or one other users can write, is never run,
 /// even when what it holds hashes to its name: jars start from the
-/// `spyc-jar` beside spyc instead.
+/// `spyc-jar` beside spyc instead. One other users can write is moved
+/// aside, and the next install makes the entry anew.
 #[test]
 fn an_entry_that_is_a_link_or_open_to_others_is_never_run() {
     use std::os::unix::fs::PermissionsExt;
@@ -1778,11 +1779,18 @@ fn an_entry_that_is_a_link_or_open_to_others_is_never_run() {
         matches!(got, store::Binary::Beside(..)),
         "an entry other users can write was run: {got:?}"
     );
-    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut aside = entry.file_name().unwrap().to_os_string();
+    aside.push(".open-to-others");
+    let aside = entry.with_file_name(aside);
+    assert!(
+        entry.symlink_metadata().is_err() && aside.is_file(),
+        "the entry other users could write wasn't moved aside to {}",
+        aside.display()
+    );
     assert_eq!(
         store::install(&root, &source, built_jars_build()),
         store::Binary::Entry(entry),
-        "premise: the entry is used once it is this user's alone again"
+        "premise: the next install makes the entry anew, this user's alone, and uses it"
     );
 }
 
