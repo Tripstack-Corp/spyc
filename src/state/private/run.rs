@@ -35,16 +35,40 @@ pub fn run_path(path: &Path) -> io::Result<PathBuf> {
 /// `/proc`, `path` itself.
 pub fn held_path(path: &Path) -> PathBuf {
     #[cfg(target_os = "linux")]
-    if let Some(via) = through_held(path) {
+    if let Some(via) = through_held(path, "self") {
         return via;
     }
     path.to_path_buf()
 }
 
+/// The path a jar of this user's reaches the store file at `path` by, to
+/// run it on an upgrade: checked as [`run_path`] checks it, and on Linux
+/// named through this spyc's held handle of the state root,
+/// `/proc/<pid>/fd/<fd>/...`, so a link swapped in for the root, or a folder
+/// above it, since spyc's start leads the jar to nothing of anyone's. The
+/// jar reads that path while this spyc runs, which it does for the whole
+/// upgrade, waiting for the answer. Outside the state root, and on macOS,
+/// which has no `/proc`, `path` itself.
+pub fn jar_path(path: &Path) -> io::Result<PathBuf> {
+    let Some(dir) = path.parent() else {
+        return Ok(path.to_path_buf());
+    };
+    if walk(dir, false)?.is_none() {
+        return Ok(path.to_path_buf());
+    }
+    drop(open_read(path)?);
+    #[cfg(target_os = "linux")]
+    if let Some(via) = through_held(path, &std::process::id().to_string()) {
+        return Ok(via);
+    }
+    Ok(path.to_path_buf())
+}
+
 /// `path`, under a held state root, named through the root's handle in
-/// `/proc/self/fd`, when `/proc` is there to name it.
+/// `/proc/<proc>/fd` (`self`, or this process's pid for another process
+/// to read), when `/proc` is there to name it.
 #[cfg(target_os = "linux")]
-fn through_held(path: &Path) -> Option<PathBuf> {
+fn through_held(path: &Path, proc: &str) -> Option<PathBuf> {
     use std::os::fd::AsRawFd;
     let (root, fd) = HELD
         .lock()
@@ -63,7 +87,7 @@ fn through_held(path: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let via = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+    let via = PathBuf::from(format!("/proc/{proc}/fd/{}", fd.as_raw_fd()));
     rustix::fs::stat(&via).ok()?;
     Some(via.join(below))
 }
