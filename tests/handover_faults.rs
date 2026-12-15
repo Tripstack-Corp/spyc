@@ -134,8 +134,9 @@ struct World {
     /// The jars' pause point every process here is started with
     /// (`SPYC_JAR_PAUSE`), its FIFO in `p/`.
     pausing: Option<&'static str>,
-    /// The spycs' pause point (`SPYC_PAUSE_AT`), with its FIFO.
-    spyc_pausing: Option<std::ffi::OsString>,
+    /// The spycs' pause point (`SPYC_PAUSE`), its FIFO in `sp/`
+    /// (`SPYC_PAUSE_DIR`).
+    spyc_pausing: Option<String>,
     /// How long a spyc that answered `spyc/release` waits for the word that
     /// its answer was written (`SPYC_RELEASE_ANSWER_WAIT_MS`).
     release_wait_ms: Option<&'static str>,
@@ -204,18 +205,20 @@ impl World {
         world
     }
 
-    /// A world whose spycs stop at `point` (`SPYC_PAUSE_AT`), and the FIFO
-    /// that lets one go on: one stands there once the FIFO can be opened to
-    /// write, and goes on as it closes.
+    /// A world whose spycs stop at their pause point `point` (`SPYC_PAUSE`,
+    /// `SPYC_PAUSE_DIR`), and the FIFO that lets one go on: one stands there
+    /// once the FIFO can be opened to write, and goes on as it closes.
     fn pausing_spyc_at(point: &str) -> (Self, PathBuf) {
         let mut world = Self::new();
-        let fifo = world.root.join("go");
+        let dir = world.root.join("sp");
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join(point);
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)
             .fork_status()
             .unwrap();
         assert!(made.success(), "mkfifo {}", fifo.display());
-        world.spyc_pausing = Some(format!("{point}:{}", fifo.display()).into());
+        world.spyc_pausing = Some(point.to_string());
         (world, fifo)
     }
 
@@ -318,7 +321,10 @@ impl World {
             env.push(("SPYC_JAR_PAUSE", point.into()));
             env.push(("SPYC_JAR_PAUSE_DIR", at("p")));
         }
-        env.extend(self.spyc_pausing.clone().map(|p| ("SPYC_PAUSE_AT", p)));
+        if let Some(point) = &self.spyc_pausing {
+            env.push(("SPYC_PAUSE", point.into()));
+            env.push(("SPYC_PAUSE_DIR", at("sp")));
+        }
         env.extend((self.release_wait_ms).map(|ms| ("SPYC_RELEASE_ANSWER_WAIT_MS", ms.into())));
         env.extend((self.release_loop_wait_ms).map(|ms| ("SPYC_RELEASE_LOOP_WAIT_MS", ms.into())));
         env.extend(self.knobs.iter().cloned());
