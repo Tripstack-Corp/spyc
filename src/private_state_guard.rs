@@ -224,11 +224,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "puts an inventory item in the user's chosen directory, at their umask",
     ),
     (
-        "src/pane/jar/store.rs",
-        "std::fs::rename(&incoming, &file)",
-        "puts a checked spyc-jar in place inside jar-bin, which state::private::make_dir made",
-    ),
-    (
         "src/app/archive/writes.rs",
         "std::fs::rename(from, to)",
         "moves a staged member inside an archive's staging directory, which state::private::make_dir made",
@@ -250,18 +245,8 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/mcp/server.rs",
-        "UnixListener::bind(&sock)",
-        "the MCP socket, bound at umask 077 in the state directory state::private::make_dir walked to and checked; a socket is bound by its path, and a client's connect checks its directory, the socket's owner and the listener's uid",
-    ),
-    (
-        "src/proc_group/boot.rs",
-        "NamedTempFile::new_in(dir)",
-        "the boot's start, drafted as tempfile's 0600 file in a directory state::private::make_dir made",
-    ),
-    (
-        "src/proc_group/boot.rs",
-        ".persist_noclobber(",
-        "the boot's start, kept without replacing another spyc's, inside a directory state::private::make_dir made",
+        "UnixListener::bind(crate::state::private::held_path(&sock))",
+        "the MCP socket, bound at umask 077 in the state directory state::private::make_dir walked to and checked, by a path through the root's held handle on Linux (state::private::held_path); a socket is bound only by a path, and a client's connect checks its directory, the socket's owner and the listener's uid",
     ),
 ];
 

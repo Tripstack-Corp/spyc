@@ -404,7 +404,7 @@ fn writes_here(func: &Func, line: &str) -> bool {
     let file = func.file.as_str();
     if file.starts_with("src/state/sessions/") || file == "src/pane/jar/tokens.rs" {
         // The state directory's write helper writes there too.
-        return fs || line.contains("private::write(");
+        return fs || line.contains("private::write(") || line.contains("private::remove(");
     }
     if file == "src/pane/jar/session.rs" && (fs || line.contains(".spawn()")) {
         return true;
@@ -1748,6 +1748,11 @@ const CHANGES: &[&str] = &[
     ".tempdir()",
     "tempfile::tempdir(",
     "private::write(",
+    "private::write_synced(",
+    "private::write_new(",
+    "private::remove(",
+    "private::remove_tree(",
+    "private::rename(",
     "private::make_dir(",
     "private::open_file(",
     "private::copy_in(",

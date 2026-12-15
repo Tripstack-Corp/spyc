@@ -111,9 +111,10 @@ pub fn write_context_file(path: &Path, ctx: &SpycContext) -> std::io::Result<()>
     crate::fs::write_atomic(path, json.as_bytes())
 }
 
-/// Remove the context file (best-effort, called on quit).
+/// Remove the context file (best-effort, called on quit), through its
+/// folder's handle (`crate::state::private::remove`).
 pub fn remove_context_file(path: &Path) {
-    let _ = std::fs::remove_file(path);
+    let _ = crate::state::private::remove(path);
 }
 
 /// The pid in a context file's name: `.spyc-context-<pid>.json`, a project's
@@ -141,20 +142,22 @@ pub fn context_file_pid(name: &str) -> Option<u32> {
 /// ([`crate::sysinfo::pid_alive`] — ESRCH only) and isn't `our_pid` (we write
 /// ours moments later). A live or reused PID is left alone. Returns the count
 /// removed. Best-effort — an unreadable dir or unparsable name is skipped.
+/// Listed and removed through the folder's handle
+/// (`crate::state::private`): in the state directory, the one walked down
+/// from the root spyc's start checked.
 pub fn sweep_orphan_context_files(dir: &Path, our_pid: u32) -> usize {
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let Ok(rd) = crate::state::private::list(dir) else {
         return 0;
     };
     let mut removed = 0;
-    for entry in rd.flatten() {
-        let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(context_file_pid) else {
+    for entry in rd {
+        let Some(pid) = entry.name.to_str().and_then(context_file_pid) else {
             continue;
         };
         if pid == our_pid || crate::sysinfo::pid_alive(pid) {
             continue;
         }
-        if std::fs::remove_file(entry.path()).is_ok() {
+        if crate::state::private::remove(&entry.path).is_ok() {
             removed += 1;
         }
     }

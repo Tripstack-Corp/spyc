@@ -512,7 +512,7 @@ pub fn stop_status_trace() {
     if status_trace_pid() == Some(std::process::id())
         && let Some(dir) = state_dir()
     {
-        let _ = std::fs::remove_file(dir.join(STATUS_TRACE_FILE));
+        let _ = crate::state::private::remove(&dir.join(STATUS_TRACE_FILE));
     }
 }
 

@@ -135,15 +135,16 @@ pub fn reclaim() {
 pub fn finish() -> Option<PathBuf> {
     let redirect = REDIRECT.get()?;
     release();
-    kept(&redirect.path)
+    kept(&redirect.path, &redirect.log)
 }
 
-/// `path`, unless it is empty, in which case it is deleted.
-fn kept(path: &Path) -> Option<PathBuf> {
-    if std::fs::metadata(path).ok()?.len() > 0 {
+/// `path`, unless the log open at `log` is empty, in which case it is
+/// deleted, through its folder's handle (`crate::state::private::remove`).
+fn kept(path: &Path, log: &OwnedFd) -> Option<PathBuf> {
+    if rustix::fs::fstat(log).ok()?.st_size > 0 {
         return Some(path.to_path_buf());
     }
-    let _ = std::fs::remove_file(path);
+    let _ = crate::state::private::remove(path);
     None
 }
 
@@ -177,19 +178,19 @@ fn stale(
 }
 
 /// Delete the logs [`stale`] picks. Directory IO, so it runs on the log's
-/// follower thread, never the loop.
+/// follower thread, never the loop. Listed and removed through the folder's
+/// handle (`crate::state::private`), walked down from the root spyc's start
+/// checked, so a link swapped in for the root since deletes nothing of
+/// anyone's.
 pub fn prune() {
     let Some(dir) = dir() else { return };
-    let Ok(read) = std::fs::read_dir(&dir) else {
+    let Ok(read) = crate::state::private::list(&dir) else {
         return;
     };
     let entries: Vec<Entry> = read
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "log"))
-        .filter_map(|entry| {
-            let meta = entry.metadata().ok()?;
-            Some((entry.path(), meta.modified().ok()?, meta.len()))
-        })
+        .into_iter()
+        .filter(|entry| entry.is_file() && entry.path.extension().is_some_and(|ext| ext == "log"))
+        .map(|entry| (entry.path.clone(), entry.modified(), entry.len()))
         .collect();
     let alive = |pid: u32| {
         i32::try_from(pid)
@@ -198,7 +199,7 @@ pub fn prune() {
             .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
     };
     for path in stale(&entries, std::process::id(), SystemTime::now(), alive) {
-        let _ = std::fs::remove_file(path);
+        let _ = crate::state::private::remove(&path);
     }
 }
 
@@ -412,12 +413,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let empty = dir.path().join("1.log");
         std::fs::write(&empty, "").unwrap();
-        assert_eq!(kept(&empty), None);
+        let log = |p: &Path| OwnedFd::from(std::fs::File::open(p).unwrap());
+        assert_eq!(kept(&empty, &log(&empty)), None);
         assert!(!empty.exists());
 
         let written = dir.path().join("2.log");
         std::fs::write(&written, "boom\n").unwrap();
-        assert_eq!(kept(&written), Some(written.clone()));
+        assert_eq!(kept(&written, &log(&written)), Some(written.clone()));
         assert!(written.exists());
     }
 

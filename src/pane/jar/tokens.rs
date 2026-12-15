@@ -198,32 +198,19 @@ pub(super) fn load(place: &Place, socket: &Path) -> Option<Vec<u8>> {
 }
 
 /// [`load`], from the tokens directory `dir`: only from this user's own
-/// regular file, never through a link. The file is opened without following
-/// a link and without waiting, so a FIFO put at the path can't hold the read,
-/// and checked on the open handle, so what is read is what was checked.
+/// regular file, never through a link, read by the state helper
+/// ([`crate::state::private::read`]): opened without waiting, checked on the
+/// open handle, and under the state root reached from the handle spyc's
+/// start checked, so a link swapped in for the root since reads nothing of
+/// anyone's.
 pub(super) fn load_in(dir: &Path, socket: &Path) -> Option<Vec<u8>> {
     read_own(&path_in(dir, socket)?)
 }
 
 /// What this user's own regular file at `path` holds, trimmed, read as
-/// [`load_in`] reads a token.
+/// [`load_in`] reads a token: by the state helper, never through a link.
 pub(super) fn read_own(path: &Path) -> Option<Vec<u8>> {
-    use rustix::fs::{FileType, Mode, OFlags};
-    use std::io::Read as _;
-    let fd = rustix::fs::open(
-        path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .ok()?;
-    let st = rustix::fs::fstat(&fd).ok()?;
-    if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile
-        || st.st_uid != rustix::process::getuid().as_raw()
-    {
-        return None;
-    }
-    let mut text = Vec::new();
-    std::fs::File::from(fd).read_to_end(&mut text).ok()?;
+    let text = crate::state::private::read(path).ok()?;
     Some(text.trim_ascii().to_vec())
 }
 
@@ -232,11 +219,12 @@ pub(super) fn forget(place: &Place, socket: &Path) {
     forget_in(&place.tokens, socket);
 }
 
-/// [`forget`], from the tokens directory `dir`.
+/// [`forget`], from the tokens directory `dir`, through its handle: under
+/// the state root, the one walked down from the root spyc's start checked.
 #[track_caller]
 pub(super) fn forget_in(dir: &Path, socket: &Path) {
     if let Some(p) = path_in(dir, socket) {
-        let _ = std::fs::remove_file(p);
+        let _ = crate::state::private::remove(&p);
         crate::handover_fault::wrote(crate::handover_fault::Wrote::TokenForgotten);
     }
     super::start_mark::forget_in(dir, socket);

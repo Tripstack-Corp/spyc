@@ -243,8 +243,8 @@ impl Inventory {
         match res {
             Ok(_entry) => {
                 // Archive succeeded; drop the inventory pair.
-                let _ = std::fs::remove_file(&dat);
-                let _ = std::fs::remove_file(&json);
+                let _ = crate::state::private::remove(&dat);
+                let _ = crate::state::private::remove(&json);
             }
             Err(e) => {
                 crate::spyc_debug!(
@@ -319,11 +319,11 @@ impl Inventory {
 /// Load all items from a cache directory.
 fn load_items(dir: &Path) -> BTreeMap<String, CachedItem> {
     let mut items = BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::state::private::list(dir) else {
         return items;
     };
-    for entry in entries.filter_map(Result::ok) {
-        let path = entry.path();
+    for entry in entries {
+        let path = entry.path;
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
@@ -335,7 +335,7 @@ fn load_items(dir: &Path) -> BTreeMap<String, CachedItem> {
         };
         // Verify the .dat file still exists.
         let dat = path.with_extension("dat");
-        if dat.exists() {
+        if crate::state::private::look(&dat).is_ok() {
             items.insert(item.id.clone(), item);
         }
     }

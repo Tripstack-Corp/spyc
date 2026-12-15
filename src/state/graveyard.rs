@@ -237,8 +237,8 @@ impl Graveyard {
         let Some(dir) = graveyard_dir() else {
             return;
         };
-        let _ = std::fs::remove_file(dir.join(format!("{}.json", entry.id)));
-        let _ = std::fs::remove_file(dir.join(format!("{}.tar.zst", entry.id)));
+        let _ = crate::state::private::remove(&dir.join(format!("{}.json", entry.id)));
+        let _ = crate::state::private::remove(&dir.join(format!("{}.tar.zst", entry.id)));
     }
 
     /// Push `entry` into the system trash by unpacking the tarball
@@ -389,21 +389,21 @@ pub fn reset_dir_scans() {
 fn read_entries(dir: &Path) -> Vec<Entry> {
     #[cfg(test)]
     DIR_SCANS.update(|n| n + 1);
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::state::private::list(dir) else {
         return Vec::new();
     };
     entries
-        .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+        .into_iter()
+        .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
-            let text = crate::state::private::read_to_string(&e.path()).ok()?;
+            let text = crate::state::private::read_to_string(&e.path).ok()?;
             let entry: Entry = serde_json::from_str(&text).ok()?;
             // Drop entries whose tarball is missing — orphaned by a
             // mid-write crash or a manual rm. The next health check
             // will clean these up; here we just don't surface them.
-            let dir = e.path().parent()?.to_path_buf();
+            let dir = e.path.parent()?.to_path_buf();
             let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-            if !tar_path.exists() {
+            if crate::state::private::look(&tar_path).is_err() {
                 return None;
             }
             Some(entry)

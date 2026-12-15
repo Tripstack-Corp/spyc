@@ -43,7 +43,7 @@ pub fn decline(fingerprint: &str) {
 /// Forget any decline, so the next launch offers again. Used by `:skill ask`.
 pub fn clear() {
     if let Some(path) = disk_path() {
-        let _ = std::fs::remove_file(path);
+        let _ = crate::state::private::remove(&path);
     }
 }
 

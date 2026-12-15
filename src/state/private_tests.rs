@@ -472,6 +472,62 @@ fn nothing_follows_a_link_swapped_in_for_the_held_state_root() {
     );
 }
 
+/// A jar's binary in the state directory's store is run through the root
+/// spyc's start checked and holds: with the root swapped for a link to a
+/// folder that holds another file in the same place, the path spyc runs
+/// names the checked file (refuter round 2, F3).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_store_binary_is_run_from_the_held_state_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let mine = tmp.path().join("mine");
+    let entry = Path::new("jar-bin/e/spyc-jar");
+    for (top, text) in [(&root, "checked"), (&mine, "planted")] {
+        std::fs::create_dir_all(top.join(entry).parent().unwrap()).unwrap();
+        std::fs::write(top.join(entry), text).unwrap();
+        std::fs::set_permissions(top.join(entry), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for dir in [root.clone(), root.join("jar-bin"), root.join("jar-bin/e")] {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    settle_root_at(&root).expect("this user's own state directory");
+    std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+    std::os::unix::fs::symlink(&mine, &root).unwrap();
+    let run =
+        crate::state::with_state_root(&root, || crate::state::private::run_path(&root.join(entry)))
+            .expect("the checked binary");
+    assert_eq!(
+        std::fs::read_to_string(&run).unwrap(),
+        "checked",
+        "spyc would run {} through the link swapped in for its state root",
+        run.display()
+    );
+}
+
+/// A binary in the state directory's store is never run when it, or a
+/// folder on its way, isn't this user's own: the run is refused.
+#[test]
+fn a_store_binary_not_this_users_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let entry = root.join("jar-bin/e/spyc-jar");
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(&entry, "a binary").unwrap();
+    for dir in [root.clone(), root.join("jar-bin"), root.join("jar-bin/e")] {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let e = crate::state::with_state_root(&root, || {
+        as_uid(another_user(), || crate::state::private::run_path(&entry))
+    });
+    let e = match e {
+        Ok(path) => panic!("another user's binary would run: {}", path.display()),
+        Err(e) => e,
+    };
+    assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}");
+}
+
 /// A folder above the state root and below `$HOME` that is another user's
 /// stops spyc, naming it and its owner: that user could swap the state root
 /// for a link (refuter round 1, F1).

@@ -92,7 +92,9 @@ fn check_paired_dir(
     label: &str,
     payload_suffixes: &[&str],
 ) -> (usize, u64) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    // Listed and removed through the folder's handle, walked down from the
+    // root spyc's start checked (`crate::state::private`).
+    let Ok(entries) = crate::state::private::list(dir) else {
         return (0, 0); // directory missing is fine — first run
     };
 
@@ -102,22 +104,21 @@ fn check_paired_dir(
     let mut corrupt_json = 0usize;
     let mut total_bytes = 0u64;
 
-    for entry in entries.filter_map(Result::ok) {
-        let path = entry.path();
+    for entry in entries {
+        let path = entry.path.clone();
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        // One `stat` per entry, reused for both the corrupt check and the size
-        // total. `DirEntry::metadata` does not follow symlinks and on most
-        // platforms is served from the directory read itself.
-        let len = entry.metadata().map_or_default(|m| m.len());
+        // One `lstat` per entry, from the listing, reused for both the
+        // corrupt check and the size total.
+        let len = entry.len();
         total_bytes += len;
         if let Some(stem) = name.strip_suffix(".json") {
             if len == 0 {
                 // An empty metadata file can never parse. Written atomically,
                 // so this should be unreachable; cheap to keep honest.
                 corrupt_json += 1;
-                let _ = std::fs::remove_file(&path);
+                let _ = crate::state::private::remove(&path);
             } else {
                 jsons.insert(stem.to_string());
             }
@@ -137,7 +138,7 @@ fn check_paired_dir(
     // clean them up.
     for stem in jsons.difference(&payload_stems) {
         let path = dir.join(format!("{stem}.json"));
-        let _ = std::fs::remove_file(&path);
+        let _ = crate::state::private::remove(&path);
         removed += 1;
     }
 
@@ -145,7 +146,7 @@ fn check_paired_dir(
     // entries whose metadata was already lost. Reclaim the disk.
     for (stem, path) in &payload_files {
         if !jsons.contains(stem) {
-            let _ = std::fs::remove_file(path);
+            let _ = crate::state::private::remove(path);
             removed += 1;
         }
     }
@@ -178,13 +179,13 @@ fn check_marks(path: &Path, warnings: &mut Vec<String>) {
 
 /// Check session files — warn about corrupt ones.
 fn check_sessions(dir: &Path, warnings: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::state::private::list(dir) else {
         return; // missing is fine
     };
 
     let mut corrupt = 0usize;
-    for entry in entries.filter_map(Result::ok) {
-        let path = entry.path();
+    for entry in entries {
+        let path = entry.path;
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
@@ -193,7 +194,7 @@ fn check_sessions(dir: &Path, warnings: &mut Vec<String>) {
             continue;
         };
         if serde_json::from_str::<serde_json::Value>(&text).is_err() {
-            let _ = std::fs::remove_file(&path);
+            let _ = crate::state::private::remove(&path);
             corrupt += 1;
         }
     }
@@ -239,9 +240,6 @@ const WARN_ABOVE_BYTES: u64 = GRAVEYARD_CAP_BYTES / 5 * 4;
 
 /// Validate the frecency database (JSON).
 fn check_frecency(path: &Path, warnings: &mut Vec<String>) {
-    if !path.exists() {
-        return;
-    }
     if let Ok(text) = crate::state::private::read_to_string(path)
         && serde_json::from_str::<crate::state::frecency::Frecency>(&text).is_err()
     {

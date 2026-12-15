@@ -164,7 +164,7 @@ fn carry(dir: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
     if !lines.is_empty() {
         append(dir, to, &lines)?;
     }
-    std::fs::remove_file(from)
+    crate::state::private::remove(from)
 }
 
 /// How often `spyc events -f` looks for more.
@@ -355,19 +355,12 @@ fn choose(
 
 /// The sessions with a log in `dir`, the one written last first.
 fn logs_newest_first(dir: &Path) -> Vec<String> {
-    let mut logs: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(dir)
+    let mut logs: Vec<(std::time::SystemTime, String)> = crate::state::private::list(dir)
         .into_iter()
         .flatten()
-        .flatten()
         .filter_map(|entry| {
-            let path = entry.path();
-            let name = path
-                .file_name()?
-                .to_str()?
-                .strip_suffix(".log")?
-                .to_string();
-            let written = entry.metadata().ok()?.modified().ok()?;
-            Some((written, name))
+            let name = entry.name.to_str()?.strip_suffix(".log")?.to_string();
+            Some((entry.modified(), name))
         })
         .collect();
     logs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));

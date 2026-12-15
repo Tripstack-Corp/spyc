@@ -516,22 +516,53 @@ pub fn read_to_string(path: &Path) -> io::Result<String> {
 /// ([`dir_fd`]).
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
-    put_whole(path, |file| file.write_all(contents))
+    put_whole(path, Put::Replace, |file| file.write_all(contents)).map(drop)
+}
+
+/// [`write`], on disk before it returns: the file synced before the rename,
+/// and its directory after it, so a crash or a power cut once it has
+/// returned can't lose it.
+pub fn write_synced(path: &Path, contents: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    put_whole(path, Put::Durable, |file| file.write_all(contents)).map(drop)
+}
+
+/// [`write`], only where no file is: `false`, and nothing changed, when
+/// `path` is there already. Another spyc's file is never replaced.
+pub fn write_new(path: &Path, contents: &[u8]) -> io::Result<bool> {
+    use std::io::Write as _;
+    put_whole(path, Put::New, |file| file.write_all(contents))
 }
 
 /// Copy the file `from` (the user's, wherever it is) to `to` in the state
 /// directory as a new `0600` file put in place whole.
 pub fn copy_in(from: &Path, to: &Path) -> io::Result<()> {
     let mut source = std::fs::File::open(from)?;
-    put_whole(to, |file| std::io::copy(&mut source, file).map(drop))
+    put_whole(to, Put::Replace, |file| {
+        std::io::copy(&mut source, file).map(drop)
+    })
+    .map(drop)
 }
 
-/// A new `0600` file beside `path`, filled by `fill` and renamed over it,
-/// all through the handle of `path`'s directory.
+/// How [`put_whole`] puts its file in place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Put {
+    /// Renamed over what is there.
+    Replace,
+    /// Renamed over what is there, the file and its directory synced.
+    Durable,
+    /// Linked in only where nothing is, never replacing a file.
+    New,
+}
+
+/// A new `0600` file beside `path`, filled by `fill` and put in place
+/// as `how` says, all through the handle of `path`'s directory. Whether
+/// it was put there: only [`Put::New`] finds a file in its way.
 fn put_whole(
     path: &Path,
+    how: Put,
     fill: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let (dir, name) = split(path, true)?;
@@ -549,18 +580,247 @@ fn put_whole(
         Mode::RUSR | Mode::WUSR,
     )?;
     let mut file = std::fs::File::from(fd);
+    let tmp = tmp_name.as_os_str();
     let put = fill(&mut file).and_then(|()| {
-        Ok(rustix::fs::renameat(
-            &dir,
-            tmp_name.as_os_str(),
-            &dir,
-            name,
-        )?)
+        if how == Put::Durable {
+            file.sync_all()?;
+        }
+        match how {
+            Put::Replace | Put::Durable => {
+                rustix::fs::renameat(&dir, tmp, &dir, name).map(|()| true)
+            }
+            Put::New => {
+                let linked =
+                    match rustix::fs::linkat(&dir, tmp, &dir, name, rustix::fs::AtFlags::empty()) {
+                        Ok(()) => Ok(true),
+                        Err(rustix::io::Errno::EXIST) => Ok(false),
+                        Err(e) => Err(e),
+                    };
+                let _ = rustix::fs::unlinkat(&dir, tmp, rustix::fs::AtFlags::empty());
+                linked
+            }
+        }
+        .map_err(io::Error::from)
     });
-    if put.is_err() {
-        let _ = rustix::fs::unlinkat(&dir, tmp_name.as_os_str(), rustix::fs::AtFlags::empty());
+    match put {
+        Ok(placed) => {
+            if how == Put::Durable {
+                rustix::fs::fsync(&dir)?;
+            }
+            Ok(placed)
+        }
+        Err(e) => {
+            let _ = rustix::fs::unlinkat(&dir, tmp, rustix::fs::AtFlags::empty());
+            Err(e)
+        }
     }
-    put
+}
+
+/// An entry of a directory [`list`] read: its name, its path, and what
+/// `lstat` saw of it, through the directory's handle.
+pub struct Listed {
+    pub name: std::ffi::OsString,
+    pub path: PathBuf,
+    stat: rustix::fs::Stat,
+}
+
+impl Listed {
+    /// A regular file, not a link.
+    pub fn is_file(&self) -> bool {
+        FileType::from_raw_mode(self.stat.st_mode) == FileType::RegularFile
+    }
+
+    /// A directory, not a link.
+    pub fn is_dir(&self) -> bool {
+        FileType::from_raw_mode(self.stat.st_mode) == FileType::Directory
+    }
+
+    /// Its size in bytes.
+    pub fn len(&self) -> u64 {
+        u64::try_from(self.stat.st_size).unwrap_or(0)
+    }
+
+    /// When it was last written.
+    pub fn modified(&self) -> std::time::SystemTime {
+        let secs = u64::try_from(i128::from(self.stat.st_mtime)).unwrap_or(0);
+        let nanos = u64::try_from(i128::from(self.stat.st_mtime_nsec)).unwrap_or(0);
+        std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs(secs)
+            + std::time::Duration::from_nanos(nanos)
+    }
+}
+
+/// The entries of the directory `dir`, read through its handle ([`dir_fd`]):
+/// under the state root, the one walked down from the root spyc's start
+/// checked, so a link swapped in for the root, or a folder above it, since
+/// lists nothing of anyone's. Each is looked at without following a link.
+pub fn list(dir: &Path) -> io::Result<Vec<Listed>> {
+    use std::os::unix::ffi::OsStringExt;
+    let fd = dir_fd(dir, false)?;
+    let mut out = Vec::new();
+    for entry in rustix::fs::Dir::read_from(&fd)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        let Ok(stat) = rustix::fs::statat(&fd, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) else {
+            continue;
+        };
+        let name = std::ffi::OsString::from_vec(name.to_bytes().to_vec());
+        out.push(Listed {
+            path: dir.join(&name),
+            name,
+            stat,
+        });
+    }
+    Ok(out)
+}
+
+/// What is at `path`, looked at through its directory's handle without
+/// following a link.
+pub fn look(path: &Path) -> io::Result<Listed> {
+    let (dir, name) = split(path, false)?;
+    let stat = rustix::fs::statat(&dir, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)?;
+    Ok(Listed {
+        name: name.to_os_string(),
+        path: path.to_path_buf(),
+        stat,
+    })
+}
+
+/// Remove the file `path` (a link itself, never what it leads to) through
+/// its directory's handle.
+pub fn remove(path: &Path) -> io::Result<()> {
+    let (dir, name) = split(path, false)?;
+    Ok(rustix::fs::unlinkat(
+        &dir,
+        name,
+        rustix::fs::AtFlags::empty(),
+    )?)
+}
+
+/// Remove the directory `path` and everything in it, a folder at a time
+/// through handles opened without following a link: a link in it goes
+/// itself, and nothing it leads to is touched.
+pub fn remove_tree(path: &Path) -> io::Result<()> {
+    let (dir, name) = split(path, false)?;
+    remove_tree_at(&dir, name)
+}
+
+fn remove_tree_at(at: &OwnedFd, name: &std::ffi::OsStr) -> io::Result<()> {
+    use rustix::fs::AtFlags;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = match rustix::fs::openat(at, name, flags, Mode::empty()) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::NOTDIR | rustix::io::Errno::LOOP) => {
+            return Ok(rustix::fs::unlinkat(at, name, AtFlags::empty())?);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let mut names = Vec::new();
+    for entry in rustix::fs::Dir::read_from(&fd)? {
+        let entry = entry?;
+        let n = entry.file_name();
+        if n != c"." && n != c".." {
+            use std::os::unix::ffi::OsStringExt;
+            names.push(std::ffi::OsString::from_vec(n.to_bytes().to_vec()));
+        }
+    }
+    for n in &names {
+        remove_tree_at(&fd, n)?;
+    }
+    Ok(rustix::fs::unlinkat(at, name, AtFlags::REMOVEDIR)?)
+}
+
+/// Mark `path` as just used, its access and change times now, through its
+/// folder's handle and never through a link.
+pub fn touch(path: &Path) -> io::Result<()> {
+    use rustix::fs::{AtFlags, Timespec, Timestamps, UTIME_NOW};
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: UTIME_NOW,
+    };
+    let (dir, name) = split(path, false)?;
+    let times = Timestamps {
+        last_access: now,
+        last_modification: now,
+    };
+    Ok(rustix::fs::utimensat(
+        &dir,
+        name,
+        &times,
+        AtFlags::SYMLINK_NOFOLLOW,
+    )?)
+}
+
+/// Move `from` to `to`, both in the state directory, through their
+/// directories' handles.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let (from_dir, from_name) = split(from, false)?;
+    let (to_dir, to_name) = split(to, false)?;
+    Ok(rustix::fs::renameat(
+        &from_dir, from_name, &to_dir, to_name,
+    )?)
+}
+
+/// The path spyc runs the program at `path` by, a jar's binary in the
+/// store. Under the state root it must be this user's own file that no one
+/// else can write ([`open_read`]), or it is refused; and on Linux it is
+/// run through the root's held handle (`/proc/self/fd/<fd>/...`), so a
+/// link swapped in for the root, or a folder above it, since spyc's start
+/// runs nothing of anyone's. macOS has neither `fexecve` nor `/proc`: there
+/// the checked path is run, and a folder above the root another user could
+/// write is refused at the start ([`settle_root`]). Elsewhere, `path`.
+pub fn run_path(path: &Path) -> io::Result<PathBuf> {
+    let Some(dir) = path.parent() else {
+        return Ok(path.to_path_buf());
+    };
+    if walk(dir, false)?.is_none() {
+        return Ok(path.to_path_buf());
+    }
+    drop(open_read(path)?);
+    Ok(held_path(path))
+}
+
+/// `path` named through the held handle of the state root it is under,
+/// `/proc/self/fd/<fd>/...` on Linux, so a link swapped in for the root, or
+/// a folder above it, since spyc's start leads nowhere: for what can only be
+/// made by its path, a socket bound. Elsewhere, and on macOS, which has no
+/// `/proc`, `path` itself.
+pub fn held_path(path: &Path) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if let Some(via) = through_held(path) {
+        return via;
+    }
+    path.to_path_buf()
+}
+
+/// `path`, under a held state root, named through the root's handle in
+/// `/proc/self/fd`, when `/proc` is there to name it.
+#[cfg(target_os = "linux")]
+fn through_held(path: &Path) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    let (root, fd) = HELD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter(|(r, _)| path.starts_with(r))
+        .max_by_key(|(r, _)| r.as_os_str().len())
+        .map(|(r, fd)| (r.clone(), fd.clone()))?;
+    if rustix::fs::fstat(&*fd).ok()?.st_nlink == 0 {
+        return None;
+    }
+    let below = path.strip_prefix(&root).ok()?;
+    if below
+        .components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let via = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+    rustix::fs::stat(&via).ok()?;
+    Some(via.join(below))
 }
 
 /// Connect to the Unix socket `sock`, a spyc's MCP socket in the state

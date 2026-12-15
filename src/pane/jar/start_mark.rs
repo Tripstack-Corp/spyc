@@ -121,7 +121,7 @@ pub(super) fn unmark(place: &Place, socket: &Path) {
 /// [`unmark`], in the tokens directory `dir`.
 pub(super) fn forget_in(dir: &Path, socket: &Path) {
     if let Some(mark) = path_in(dir, socket) {
-        let _ = std::fs::remove_file(mark);
+        let _ = crate::state::private::remove(&mark);
     }
 }
 

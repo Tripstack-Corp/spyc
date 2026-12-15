@@ -275,7 +275,7 @@ pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
     // Atomic write (temp + rename) so a SIGKILL mid-write can't leave a
     // truncated/corrupt `<id>.json` — the crash-sufficiency contract the P3-2
     // debounced autosave relies on (and a free win for the quit-time save).
-    save_in(&dir, manifest, crate::fs::write_atomic)?;
+    save_in(&dir, manifest, crate::state::private::write)?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
     Ok(())
 }
@@ -287,7 +287,7 @@ pub fn save_session(manifest: &Manifest) -> std::io::Result<()> {
 pub fn save_session_durably(manifest: &Manifest) -> std::io::Result<()> {
     let dir = sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to save the session in"))?;
-    save_in(&dir, manifest, crate::fs::write_durable)?;
+    save_in(&dir, manifest, crate::state::private::write_synced)?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Session);
     Ok(())
 }
@@ -315,14 +315,16 @@ fn session_file_name(id: u64) -> String {
 pub fn remove_session(id: u64) -> std::io::Result<()> {
     let dir = sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to remove the session from"))?;
-    std::fs::remove_file(dir.join(session_file_name(id)))?;
+    crate::state::private::remove(&dir.join(session_file_name(id)))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionRemoved);
     Ok(())
 }
 
 /// Whether a restore point is already saved under `id`.
 pub fn session_exists(id: u64) -> bool {
-    sessions_dir().is_some_and(|dir| dir.join(session_file_name(id)).is_file())
+    sessions_dir().is_some_and(|dir| {
+        crate::state::private::look(&dir.join(session_file_name(id))).is_ok_and(|f| f.is_file())
+    })
 }
 
 /// Every saved session this build can read, newest first.
@@ -332,14 +334,14 @@ pub fn load_manifests() -> Vec<Manifest> {
 
 /// [`load_manifests`] from `dir`, a [`sessions_dir`].
 pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::state::private::list(dir) else {
         return Vec::new();
     };
     let mut sessions: Vec<Manifest> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+        .into_iter()
+        .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
-            let text = crate::state::private::read_to_string(&e.path()).ok()?;
+            let text = crate::state::private::read_to_string(&e.path).ok()?;
             parse_manifest(serde_json::from_str(&text).ok()?)
         })
         .collect();
@@ -353,22 +355,22 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
 }
 
 fn prune_old(dir: &std::path::Path, just_saved: &std::path::Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    // Listed and removed through the folder's handle, walked down from the
+    // root spyc's start checked: a link swapped in for the root since prunes
+    // nothing of anyone's.
+    let Ok(entries) = crate::state::private::list(dir) else {
         return;
     };
     let files: Vec<(PathBuf, std::time::SystemTime)> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+        .into_iter()
+        .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
         .map(|e| {
-            let saved = e
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
-            (e.path(), saved)
+            let saved = e.modified();
+            (e.path, saved)
         })
         .collect();
     for path in prune_sparing(files, just_saved, MAX_SESSIONS, saved_by_a_running_spyc) {
-        let _ = std::fs::remove_file(path);
+        let _ = crate::state::private::remove(&path);
     }
 }
 
