@@ -108,6 +108,8 @@ A refuter is required for every PR in a campaign, and for any PR that touches `c
 
 It runs per PR because the author's gate doesn't find these. In the 3.0 remediation, refuters found defects in fixes that were green on both platforms: a connect that spun on the socket-trust fix, a release that dropped the owner's connection before clearing the owner (#1398), a retake that asked a jar again in a tight loop (#1399), and handover fault cases that never checked the jars that stayed put.
 
+A probe of the refuter's that breaks a change becomes a committed test in that change's series, so the break stays checked after the PR merges.
+
 ### A campaign builds its test tools first
 
 A campaign's first slice builds the tools its later tests need, before any feature slice relies on them:
