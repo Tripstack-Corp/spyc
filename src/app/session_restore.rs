@@ -9,24 +9,24 @@ use super::{
     RESTORE_RESUME_VERIFY_RETRIES, RESTORE_RESUME_VERIFY_TAIL,
 };
 use crate::agent::ResumeAction;
+use crate::pane::tabs::StartEnv;
 use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
 pub(super) mod shell_tab;
 mod take;
 
 impl App {
-    /// Restore's spawn: [`Self::open_pane_tab_in_home`], as the saved tab's
+    /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
     /// agent hint, taking back its saved `pane_id` (see `TabInfo::id`) unless
-    /// it is empty or a live tab in any project already holds it. `here`,
-    /// given for what a copy starts by itself, is this machine's `$SHELL`
-    /// (`Self::spawn_tab_for`).
+    /// it is empty or a live tab in any project already holds it, in the
+    /// environment `start` names (`Self::spawn_tab_for`).
     pub(super) fn open_restored_pane_tab(
         &mut self,
         cmd: &str,
         cwd: &std::path::Path,
         home: Option<&std::path::Path>,
         tab: &crate::state::sessions::SavedTab,
-        here: Option<&str>,
+        start: StartEnv,
     ) -> bool {
         let pane_id = tab.pane_id.as_str();
         // Any project's: an MCP call finds its tab by id across them all.
@@ -50,7 +50,7 @@ impl App {
             home,
             super::pane_starts::Record::Restoring(restoring),
             tab.agent_hint,
-            here,
+            start,
         )
     }
 
@@ -147,22 +147,34 @@ impl App {
             (Some(host), _) => Err(host),
             (None, Some(host)) if waits_in_a_copy(tab, shell.as_deref()) => Err(host),
             // What a copy starts by itself is found here, never on the PATH
-            // its project saved, and runs through this machine's `$SHELL`,
-            // never the one its project saved, with it as `SHELL` and without
-            // the saved `ENV` and `ZDOTDIR` (#1848).
+            // its project saved, and runs through this machine's `$SHELL` in
+            // this machine's environment (#1848).
             (None, Some(host)) => shell_tab::started_here(command, tab, shell.as_deref())
-                .map(|command| (command, Some(here)))
+                .map(|command| (command, StartEnv::Here(here.to_owned())))
                 .ok_or(host),
-            (None, None) => Ok((command.to_owned(), None)),
+            (None, None) => Ok((command.to_owned(), StartEnv::Project)),
         };
-        let (command, wrapper) = match start {
+        let (command, start) = match start {
             Ok(start) => start,
             Err(host) => return self.open_unstarted_tab(tab, cwd, host),
         };
         let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
             .then_some(tab.codex_home.as_deref())
             .flatten();
-        self.open_restored_pane_tab(&command, cwd, home, tab, wrapper)
+        self.open_restored_pane_tab(&command, cwd, home, tab, start)
+    }
+
+    /// Give each tab a copy of a session saved elsewhere held every variable
+    /// `project` saved where it ran, which it and what `^a R` starts from it
+    /// start with (#1848). The copy's project itself has none of them.
+    fn keep_the_saved_env_for_held_tabs(&mut self, project: &SavedProject) {
+        let saved = crate::envset::ProjectEnv::restored(&project.env).pairs();
+        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+        for entry in tabs.into_iter().flat_map(|tabs| tabs.tabs_mut().iter_mut()) {
+            if entry.info.copy_of.is_some() {
+                entry.info.start_env = StartEnv::Saved(saved.clone());
+            }
+        }
     }
 
     /// A tab of a copy left unstarted (#1848): its stand-in says why and what
@@ -307,13 +319,16 @@ impl App {
         plans: Vec<crate::agent::RestorePlan>,
         copy_of: Option<&str>,
     ) {
-        self.restore_project_settings(project);
+        self.restore_project_settings(project, copy_of);
         if !saved_tabs.is_empty() {
             self.runtime.project_mut().pane_tabs = None;
             let mut restored = Vec::new();
             for (index, (tab, plan)) in saved_tabs.iter().zip(plans).enumerate() {
                 let anchor = project.anchor();
                 self.restore_tab(index, tab, plan, anchor, copy_of, &mut restored);
+            }
+            if copy_of.is_some() {
+                self.keep_the_saved_env_for_held_tabs(project);
             }
             if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
                 tabs.switch_to(restored_active_index(&restored, project.active_tab));
@@ -625,13 +640,19 @@ impl App {
     }
 
     /// The restored project's own settings apart from its tabs and split.
-    fn restore_project_settings(&mut self, project: &SavedProject) {
+    fn restore_project_settings(&mut self, project: &SavedProject, copy_of: Option<&str>) {
         let restored = self.state.active_project_mut();
         restored.deferred_tabs.clear();
         restored.home = project.home.clone().filter(|p| p.is_dir());
         restored.pane.pane_height_pct = project.pane_height_pct;
-        // Before its tabs start, so they get them.
-        restored.env = crate::envset::ProjectEnv::restored(&project.env);
+        // Before its tabs start, so they get them. A copy of a session saved
+        // elsewhere has this machine's environment, which no `:setenv` here
+        // has added to yet: only its held tabs keep what was saved (#1848).
+        restored.env = if copy_of.is_some() {
+            crate::envset::ProjectEnv::default()
+        } else {
+            crate::envset::ProjectEnv::restored(&project.env)
+        };
         if let Some(mode) = project.agent_hud {
             restored.pane.agent_hud.choice = Some(mode);
         }

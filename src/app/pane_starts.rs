@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 
 use crate::pane::earlier::Earlier;
 use crate::pane::jar;
-use crate::pane::tabs::AsGiven;
+use crate::pane::tabs::{AsGiven, StartEnv};
 use crate::state::sessions::SavedTab;
 
 use super::landing::spawn_worker;
@@ -897,7 +897,7 @@ impl App {
         hint: Option<crate::state::sessions::AgentKind>,
     ) -> bool {
         let record = restoring.map_or(Record::None, Record::Restoring);
-        self.spawn_tab_for(cmd, cwd, slot, home, record, hint, None)
+        self.spawn_tab_for(cmd, cwd, slot, home, record, hint, StartEnv::Project)
     }
 }
 

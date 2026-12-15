@@ -63,6 +63,13 @@ impl App {
         };
         let active = tabs.active_index();
         let entry = &tabs.tabs()[active];
+        // A tab a copy held starts only by `^a R` (#1848).
+        if entry.info.copy_of.is_some() {
+            self.state
+                .flash_info("fork: this tab hasn't started: press ^a R first");
+            return;
+        }
+        let start = entry.info.start_env.clone();
         let profile = entry.info.agent();
         let home = entry.info.codex_home.clone();
         let built = entry.info.built_by_spyc;
@@ -122,7 +129,8 @@ impl App {
                 return;
             }
         };
-        if self.open_pane_tab_in_home(&command, &cwd, home.as_deref()) {
+        // The fork starts in the environment its tab did (#1848).
+        if self.open_pane_tab_in_home(&command, &cwd, home.as_deref(), start) {
             // The fork runs the same command, so the same Claude home.
             if let Some(fork) = self
                 .runtime
