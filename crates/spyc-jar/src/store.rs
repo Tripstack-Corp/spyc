@@ -865,10 +865,10 @@ mod tests {
         }
         for named in &theirs {
             for (into, label) in [(Some(store.as_path()), "the store"), (None, "its copies")] {
-                let copied = one_file(named, into, &copies, None);
+                let outcome = one_file(named, into, &copies, None);
                 assert!(
-                    copied.is_err(),
-                    "{} was copied into {label}: {copied:?}",
+                    outcome.is_err(),
+                    "{} was copied into {label}: {outcome:?}",
                     named.display()
                 );
             }
