@@ -2176,9 +2176,6 @@ fn answered_at(
     })
 }
 
-/// Ask on `client` for an upgrade to a copy of the jar's binary, and return
-/// the new build, or how the jar refused. Call it once a test: the copy is
-/// running afterwards.
 /// What `ps` shows as the command line of process `pid`.
 fn command_line(pid: u32) -> String {
     let out = Command::new("ps")
@@ -2188,11 +2185,19 @@ fn command_line(pid: u32) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+/// Ask on `client` for an upgrade to a copy of the jar's binary, and return
+/// the new build, or how the jar refused. Call it once a test: the copy is
+/// running afterwards.
 fn upgrade(jar: &Jar, client: &mut Client) -> Result<String, String> {
-    let next = next_binary(jar.dir.path());
+    upgrade_binary(client, &next_binary(jar.dir.path()))
+}
+
+/// Ask on `client` for an upgrade to `binary`, and return the new build, or
+/// how the jar refused.
+fn upgrade_binary(client: &mut Client, binary: &std::path::Path) -> Result<String, String> {
     client
         .send(&Msg::Upgrade {
-            binary: next.display().to_string(),
+            binary: binary.display().to_string(),
         })
         .map_err(|e| format!("send: {e}"))?;
     // The jar serves its program while it first validates the new binary,
