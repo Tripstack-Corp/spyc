@@ -2630,6 +2630,7 @@ cases! {
 /// it at and the file it is to say how it ran in), and `:upgrade` typed on
 /// an attached terminal: what the stand-in said, the pid of the spyc in the
 /// session's jar, and on Linux that spyc's arguments before the upgrade.
+/// It returns once the stand-in and the session's jar have both ended.
 fn upgraded_to(
     world: &World,
     stand_in: impl FnOnce(&Path, &Path),
@@ -2653,6 +2654,7 @@ fn upgraded_to(
     );
     let socket = world.sessions().remove(0);
     let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
+    let jar = pid_of(&socket, "pid").expect("the session's jar");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
     wait_owned(world, &jars, own);
     let argv = arguments_of(own);
@@ -2673,7 +2675,25 @@ fn upgraded_to(
         || std::fs::read_to_string(&said).is_ok_and(|s| s.ends_with('\n')),
         String::new,
     );
-    (std::fs::read_to_string(&said).unwrap(), own, argv)
+    let ran = std::fs::read_to_string(&said).unwrap();
+    // The stand-in ends once it has said, and the session's jar ends with
+    // it, but a debug jar's end gap (`SPYC_JAR_END_GAP`, one of
+    // `World::with_every_knob`'s) holds that end, its socket already gone,
+    // until its next socket check a minute on: `World`'s drop finds no
+    // socket to end it by. So the jar is ended here as that drop ends one,
+    // and the test goes on only once neither process is left.
+    drop(terminal);
+    let gone = |pid: i32| test_jars::started_at(pid.unsigned_abs()).is_none();
+    eventually("the stand-in ends", || gone(own), || format!("pid {own}"));
+    if let Some(p) = rustix::process::Pid::from_raw(jar) {
+        let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+    }
+    eventually(
+        "the session's jar ends",
+        || gone(jar),
+        || format!("pid {jar}"),
+    );
+    (ran, own, argv)
 }
 
 /// Process `pid`'s arguments, read from `/proc`: `None` where there is none.
