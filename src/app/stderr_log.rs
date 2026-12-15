@@ -173,6 +173,14 @@ fn stderr_view(reading: &StderrSnapshot, path: Option<&Path>) -> PagerView {
     view
 }
 
+/// Where the follower of the log at `path` starts: where this run began, as
+/// lines before it are the earlier image's, or else the log's end, looked
+/// at through the held state root.
+fn follow_from(path: &Path) -> u64 {
+    crate::stderr_capture::begun_at(path)
+        .unwrap_or_else(|| crate::state::private::look(path).map_or(0, |f| f.len()))
+}
+
 impl App {
     /// This run's stderr log, when [`crate::stderr_capture`] redirected
     /// stderr; `run` follows it.
@@ -185,10 +193,7 @@ impl App {
         let Some(path) = self.runtime.stderr_log.clone() else {
             return;
         };
-        // From where this run began: lines before it are the earlier image's.
-        let from = crate::stderr_capture::begun_at(&path)
-            .unwrap_or_else(|| crate::state::private::look(&path).map_or(0, |f| f.len()));
-        let follow = Follow::new(path.clone(), FILE_CAP, from);
+        let follow = Follow::new(path.clone(), FILE_CAP, follow_from(&path));
         self.runtime.stderr_follow = Some(Subscription::start(path, follow, move || {
             let _ = wake.send(Message::Wake(Wake::Stderr));
         }));
