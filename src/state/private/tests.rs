@@ -118,3 +118,23 @@ fn a_folder_above_the_root_is_trusted_only_when_no_one_else_can_change_it() {
         );
     }
 }
+
+/// A member's staged copy with a second link is never read: the other name
+/// may be a file of the user's elsewhere. One with a single link is read,
+/// whatever the archive's mode on it.
+#[test]
+fn a_staged_copy_with_a_second_link_is_never_read() {
+    let (_tmp, dir, _fd) = private_folder();
+    let member = dir.join("notes.txt");
+    std::fs::write(&member, b"the member").unwrap();
+    std::fs::set_permissions(&member, std::fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(
+        open_member(&member).is_ok(),
+        "premise: a member with one link is read"
+    );
+    std::fs::hard_link(&member, dir.join("elsewhere")).unwrap();
+    assert!(
+        open_member(&member).is_err(),
+        "a staged copy with a second link was read"
+    );
+}
