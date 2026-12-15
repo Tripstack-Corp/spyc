@@ -381,12 +381,9 @@ fn claude_tool_lines(s: &claude_metrics::Snapshot, tail_only: bool) -> Vec<Strin
     out
 }
 
-/// What `spyc --statusline` forwarded for Claude Code: this tab's report, and
-/// the plan windows from the newest report any Claude tab sent.
-fn statusline_lines(
-    tabs: &crate::pane::PaneTabs,
-    info: &crate::pane::tabs::TabInfo,
-) -> Vec<String> {
+/// What `spyc --statusline` forwarded for Claude Code: this tab's report,
+/// plan windows included.
+fn statusline_lines(info: &crate::pane::tabs::TabInfo) -> Vec<String> {
     let Some((report, at)) = info.statusline.as_ref() else {
         return vec![
             "statusline (spyc --statusline): no report from this tab. claude's statusLine runs it once spyc's wiring is in place (:hooks on claude).".to_owned(),
@@ -410,21 +407,15 @@ fn statusline_lines(
             )
         },
     ));
-    let newest = tabs
-        .tabs()
-        .iter()
-        .filter(|entry| entry.info.agent().kind() == AgentKind::Claude)
-        .filter_map(|entry| Some((&entry.info.id, entry.info.statusline.as_ref()?)))
-        .filter(|(_, (r, _))| r.five_hour.is_some() || r.seven_day.is_some())
-        .max_by_key(|(_, (_, at))| *at);
-    let Some((pane, (plan, at))) = newest else {
+    if report.five_hour.is_none() && report.seven_day.is_none() {
         out.push("  plan: no rate-limit windows reported (API-key sessions have none)".to_owned());
         return out;
-    };
-    out.push(format!(
-        "  plan, the newest report from any tab (pane {pane}, at {at}):"
-    ));
-    for (name, window) in [("five-hour", plan.five_hour), ("seven-day", plan.seven_day)] {
+    }
+    out.push("  plan, this tab's own (the input names no account):".to_owned());
+    for (name, window) in [
+        ("five-hour", report.five_hour),
+        ("seven-day", report.seven_day),
+    ] {
         out.push(window.map_or_else(
             || format!("    {name}: not reported"),
             |w| {
@@ -655,7 +646,7 @@ fn agent_info_lines(
                 crate::agent::claude_credential::Credential::label
             )
         ));
-        out.extend(statusline_lines(tabs, info));
+        out.extend(statusline_lines(info));
     } else if super::feed(info.agent().kind()) == Some(Feed::Agy) {
         out.push(format!(
             "reported session: {}",

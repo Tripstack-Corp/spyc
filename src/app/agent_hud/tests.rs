@@ -1249,7 +1249,7 @@ fn agent_hud_double_click_opens_the_dump_and_a_single_click_does_not() {
 }
 
 /// A tab shows its own context share only for its own session, and the plan's
-/// windows from the newest report any tab sent, since the plan is the account's.
+/// windows from its own report.
 #[test]
 fn statusline_reports_reach_the_strip_and_the_dump() {
     use crate::agent::claude_statusline::{ContextWindow, RateWindow, Statusline};
@@ -1332,8 +1332,8 @@ fn statusline_reports_reach_the_strip_and_the_dump() {
         let usage = app.agent_hud_lines(rect)[1].to_string();
         assert!(usage.contains("34%"), "its own session's share: {usage}");
         assert!(
-            usage.contains("5h 23%") && usage.contains("7d 61%"),
-            "the newest plan: {usage}"
+            usage.contains("5h 10%") && usage.contains("7d 20%"),
+            "its own plan: {usage}"
         );
         let info = app
             .runtime
@@ -1362,14 +1362,114 @@ fn statusline_reports_reach_the_strip_and_the_dump() {
         for expected in [
             "statusline (spyc --statusline): reported at",
             "context window: 1000000 tokens; 34% used",
-            "five-hour: 23% used; resets at",
-            "seven-day: 61% used",
+            "five-hour: 10% used; resets at",
+            "seven-day: 20% used",
         ] {
             assert!(
                 dump.iter().any(|l| l.contains(expected)),
                 "{expected:?} missing from {dump:?}"
             );
         }
+    });
+}
+
+/// Tabs can run under different accounts: one started before a `/login` to
+/// another keeps reporting the old account's windows. The statusline input
+/// names no account, so a tab shows the plan windows of its own report, never
+/// a newer one another tab sent, and a tab with no report shows none.
+#[test]
+fn a_tab_never_shows_another_tabs_plan_windows() {
+    use crate::agent::claude_statusline::{RateWindow, Statusline};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(std::env::current_dir().unwrap());
+        app.view.term_size = (120, 32);
+        app.state.active_project_mut().config.mouse.capture = false;
+        app.state.active_project_mut().pane.pane_height_pct = 50;
+        app.state.active_project_mut().pane.agent_hud.claude_home =
+            Some(tmp.path().join("claude-home"));
+        let shown = claude_entry(&mut app, tmp.path(), Some(SESSION));
+        let shown_id = shown.info.id.clone();
+        app.runtime.project_mut().pane_tabs = Some(PaneTabs::new(shown));
+        let other = claude_entry(&mut app, tmp.path(), None);
+        let other_id = other.info.id.clone();
+        let silent = claude_entry(&mut app, tmp.path(), None);
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.push(other);
+        tabs.push(silent);
+        app.cmd_agent_hud("full");
+        let window = |used_percent| RateWindow {
+            used_percent,
+            resets_at: None,
+        };
+        app.land_statusline(
+            &shown_id,
+            Statusline {
+                five_hour: Some(window(10)),
+                seven_day: Some(window(20)),
+                ..Statusline::default()
+            },
+        );
+        app.land_statusline(
+            &other_id,
+            Statusline {
+                five_hour: Some(window(63)),
+                seven_day: Some(window(78)),
+                ..Statusline::default()
+            },
+        );
+        // The shown tab's report is the older one. Explicit times: two
+        // landings can share a clock tick.
+        for (id, second) in [(&shown_id, 0), (&other_id, 1)] {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            let entry = tabs
+                .tabs_mut()
+                .iter_mut()
+                .find(|e| &e.info.id == id)
+                .unwrap();
+            entry.info.statusline.as_mut().unwrap().1 =
+                Timestamp::from_second(1_791_892_800 + second).unwrap();
+        }
+        let rect = app
+            .frame_layout(Rect::new(0, 0, 120, 32))
+            .agent_hud
+            .unwrap();
+        let usage_of = |app: &mut App, tab: usize| {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.switch_to(tab);
+            app.agent_hud_lines(rect)[1].to_string()
+        };
+        let usage = usage_of(&mut app, 0);
+        assert!(
+            usage.contains("5h 10%") && usage.contains("7d 20%"),
+            "its own account's windows: {usage}"
+        );
+        assert!(
+            !usage.contains("63%") && !usage.contains("78%"),
+            "another tab's windows: {usage}"
+        );
+        let usage = usage_of(&mut app, 2);
+        assert!(
+            !usage.contains("5h") && !usage.contains("7d"),
+            "a tab that never reported has no windows of its own: {usage}"
+        );
+        usage_of(&mut app, 0);
+        app.cmd_agent_hud("info");
+        let dump: Vec<String> = app
+            .view
+            .project()
+            .pager
+            .as_ref()
+            .unwrap()
+            .lines
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert!(
+            dump.iter().any(|l| l.contains("five-hour: 10% used"))
+                && !dump.iter().any(|l| l.contains("five-hour: 63% used")),
+            "the dump names this tab's windows: {dump:?}"
+        );
     });
 }
 

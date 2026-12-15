@@ -113,8 +113,8 @@ pub enum Metrics<'a> {
 pub struct Reported<'a> {
     /// This session's share of its context window.
     pub context_percent: Option<u8>,
-    /// The plan's rate-limit windows: the newest report any tab sent, since the
-    /// plan is the account's, not one session's.
+    /// The plan's rate-limit windows, from this tab's own report: the input
+    /// names no account, and another tab can run under another one.
     pub plan: Option<&'a crate::agent::claude_statusline::Statusline>,
     /// Which credential this tab's Claude Code sends its requests with.
     pub credential: Option<crate::agent::claude_credential::Credential>,

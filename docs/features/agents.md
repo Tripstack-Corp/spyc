@@ -291,7 +291,10 @@ Claude Code and Antigravity (`agy`), context is a token count followed by the
 agent's own window percentage and its five-hour and seven-day quota usage once
 spyc's `statusLine` wrapper forwards them, each with when it resets: local
 clock time (`↻3:40pm`, `↻Thu 9am`), or the time left with
-`[pane] agent_hud_resets = "countdown"`. Antigravity tabs also show Google AI
+`[pane] agent_hud_resets = "countdown"`. A Claude Code tab shows the
+five-hour and seven-day windows its own Claude Code last reported, never
+another tab's, since tabs can run under different accounts after a `/login`;
+a tab that hasn't reported yet shows none. Antigravity tabs also show Google AI
 Pro's `argon` weekly quota once half-spent (as `7d` on an Argon model), a
 pace run-out estimate
 (`~…`) in `countdown` mode when burning faster than linear window pace, step

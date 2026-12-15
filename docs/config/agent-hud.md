@@ -51,9 +51,11 @@ the next request. The transcript has no window size, so a share of the window
 comes only from Claude Code itself: with spyc's statusline wrapper in place
 (below), `context` is followed by Claude Code's own percentage for this
 session, then `5h` and `7d`, the plan's five-hour and seven-day rate-limit
-windows. Those are the account's, so every Claude tab shows the newest any tab
-reported. Each window is followed by when it resets, in your local time:
-`↻3:40pm` today, `↻Thu 9am` later this week, `↻Oct 22 9am` beyond that.
+windows. Each tab shows the windows its own Claude Code last reported: tabs can
+run under different accounts after a `/login` to another, and the statusline
+input names none, so a tab never shows another tab's, and one that hasn't
+reported yet shows none. Each window is followed by when it resets, in your
+local time: `↻3:40pm` today, `↻Thu 9am` later this week, `↻Oct 22 9am` beyond that.
 `agent_hud_resets = "countdown"` shows the time left instead (`↻2h05m`,
 `↻3d4h`), at the cost of a redraw each time the countdown ticks over: once a
 minute within a day of the reset, once an hour before that. Clock time needs
