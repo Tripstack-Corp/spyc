@@ -35,10 +35,10 @@ def run(budgets, binaries, summary=None):
 
 # Every debug knob a release build must not carry, as the refuter of #1793's
 # rounds 2 and 3 found them: R1, a release pause point reading only
-# SPYC_PAUSE; R2, the pause SPYC_PAUSE_AT compiled in. Neither names a
-# directory variable.
+# SPYC_PAUSE; R2, a point compiled in with the variable that asks for it.
+# Neither names a directory variable.
 KNOBS_FOUND = (
-    "SPYC_PAUSE", "SPYC_JAR_PAUSE", "SPYC_PAUSE_AT", "SPYC_PANIC_AT", "SPYC_JAR_PANIC_AT",
+    "SPYC_PAUSE", "SPYC_JAR_PAUSE", "SPYC_PANIC_AT", "SPYC_JAR_PANIC_AT",
 )
 
 NAME = re.compile(r"SPYC_[A-Z0-9_]+")

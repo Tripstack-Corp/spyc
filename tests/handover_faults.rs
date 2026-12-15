@@ -2736,7 +2736,6 @@ fn an_upgrade_hands_the_new_binary_no_knob() {
     });
     if let Some(argv) = argv {
         let missing: Vec<&str> = (spyc_jar::knobs::NAMES.iter().copied())
-            .filter(|k| !["SPYC_PAUSE", "SPYC_PAUSE_DIR"].contains(k))
             .filter(|k| {
                 let hidden = format!("--spyc-debug-knob={k}=");
                 !argv.iter().any(|a| a.starts_with(&hidden))

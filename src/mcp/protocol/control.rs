@@ -186,7 +186,7 @@ fn release(
 ) -> io::Result<()> {
     let (writer, answer) = ReleaseAnswer::new(conn);
     let asked = ask_within(tx, McpCommand::Release { answer }, loop_wait());
-    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseAnswer);
+    crate::pause::at("release.answer");
     let (written, word) = match asked {
         Ok(answer) => {
             if !writer.begin() {
@@ -211,7 +211,7 @@ fn release(
             (send_error(w, id.clone(), -32000, &why.to_string()), word)
         }
     };
-    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseWritten);
+    crate::pause::at("release.written");
     writer.say(word);
     written
 }

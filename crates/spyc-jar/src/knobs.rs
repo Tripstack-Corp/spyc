@@ -10,7 +10,7 @@
 //! [`var_os`]): from the snapshot in a spyc, from the environment in a
 //! process that took none (a jar, a test binary). A spyc hands a jar the
 //! jar's own knobs on its start ([`for_jar`]) and a spyc it runs in a jar
-//! its knobs as arguments ([`spyc_args`]); the jar passes none on to its
+//! every knob as arguments ([`spyc_args`]); the jar passes none on to its
 //! program ([`passed_on`], [`scrub`]). An `:upgrade` in place hands its new
 //! image no knob, in its environment or as a hidden argument ([`args_os`]):
 //! the image may be a build that doesn't take them, a release build or one
@@ -24,11 +24,10 @@ use std::sync::OnceLock;
 
 /// Every knob spyc or its jar reads.
 #[cfg(debug_assertions)]
-pub const NAMES: [&str; 25] = [
+pub const NAMES: [&str; 24] = [
     "SPYC_JAR_TEST_LIFELINE",
     "SPYC_PAUSE",
     "SPYC_PAUSE_DIR",
-    "SPYC_PAUSE_AT",
     "SPYC_PANIC_AT",
     "SPYC_HANDOVER_FAULT",
     "SPYC_JAR_PAUSE",
@@ -129,15 +128,16 @@ pub const fn for_jar() -> Vec<(String, std::ffi::OsString)> {
     Vec::new()
 }
 
-/// The hidden arguments that hand a spyc this one's knobs, but for its
-/// pause points' (`SPYC_PAUSE`, `SPYC_PAUSE_DIR`), which are this spyc's
-/// alone: for the spyc it runs in a jar, after `argv[0]`.
+/// The hidden arguments that hand a spyc this one's knobs: for the spyc it
+/// runs in a session's jar, after `argv[0]`.
+///
+/// Its pause points' are among them (`SPYC_PAUSE`, `SPYC_PAUSE_DIR`): that
+/// spyc is the one a test holds at `release.answer` as it gives its session
+/// up.
 #[cfg(debug_assertions)]
 pub fn spyc_args() -> Vec<String> {
-    let mine = [crate::pause::SPYC.points, crate::pause::SPYC.dir];
     NAMES
         .iter()
-        .filter(|k| !mine.contains(k))
         .filter_map(|k| var_os(k).map(|v| format!("{ARG}{k}={}", v.to_string_lossy())))
         .collect()
 }
