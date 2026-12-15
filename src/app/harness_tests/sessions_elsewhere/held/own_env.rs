@@ -544,11 +544,17 @@ fn a_jarred_copy_with_a_bare_shell_runs_the_sh_spycs_own_path_finds() {
                     .pane_starts
                     .wait(std::time::Duration::from_millis(20));
                 app.apply_pane_starts();
-                let socket = js::tabs(app).tabs()[0].pane.jar_socket().map(Path::to_path_buf);
+                let socket = js::tabs(app).tabs()[0]
+                    .pane
+                    .jar_socket()
+                    .map(Path::to_path_buf);
                 (socket.is_some() && socket != before) || exited(app, 0)
             });
             ran_a_line(app, 0);
-            js::tabs(app).tabs()[0].pane.jar_socket().map(Path::to_path_buf)
+            js::tabs(app).tabs()[0]
+                .pane
+                .jar_socket()
+                .map(Path::to_path_buf)
         };
         let first = landed(&mut app, "the copy's jar to land", None);
         let jarred = first.is_some();
