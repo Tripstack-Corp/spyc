@@ -204,7 +204,7 @@ pub enum Untrusted {
     Unseen(std::io::Error),
     /// It isn't a directory: a link, or anything else.
     NotADirectory,
-    /// It belongs to this uid.
+    /// It belongs to another uid, the one held.
     Owner(u32),
     /// Others can reach it: its mode.
     Open(u32),
