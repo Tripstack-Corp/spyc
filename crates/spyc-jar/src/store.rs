@@ -746,4 +746,76 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(&copies).unwrap().collect();
         assert!(left.is_empty(), "a refused file leaves nothing: {left:?}");
     }
+
+    /// A file of another user's, or one others can write, is never copied
+    /// for an upgrade, into a store or a jar's own copies: a folder on its
+    /// path swapped for a link to another user's leads to a file of theirs
+    /// (refuter round 3, finding 1). Root's `/etc/passwd` is another user's;
+    /// a file open to others stands in for one a test can't make without
+    /// root.
+    #[test]
+    fn a_file_of_another_user_or_open_to_others_is_never_copied() {
+        let tmp = Tmp::new("theirs");
+        let store = tmp.path().join("store");
+        private(&store);
+        std::fs::write(store.join(MARKER), b"").unwrap();
+        let copies = tmp.path().join("copies");
+        let open = tmp.path().join("open-to-others");
+        std::fs::write(&open, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let mut theirs = vec![open.clone()];
+        let passwd = Path::new("/etc/passwd");
+        if rustix::process::getuid().as_raw() != 0 && passwd.is_file() {
+            theirs.push(passwd.to_path_buf());
+        }
+        for named in &theirs {
+            for (into, label) in [(Some(store.as_path()), "the store"), (None, "its copies")] {
+                let copied = one_file(named, into, &copies, None);
+                assert!(
+                    copied.is_err(),
+                    "{} was copied into {label}: {copied:?}",
+                    named.display()
+                );
+            }
+        }
+        let left: Vec<_> = std::fs::read_dir(&store)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|n| n != MARKER)
+            .collect();
+        assert!(left.is_empty(), "a refused file leaves nothing: {left:?}");
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            one_file(&open, Some(&store), &copies, None).is_ok_and(|f| f.copied),
+            "premise: the user's own file is copied"
+        );
+    }
+
+    /// A copy is made through the handle of the folder it goes in, opened
+    /// without following a link: a link in that folder's place, as one
+    /// swapped in after its check, leads the copy nowhere.
+    #[test]
+    fn a_copy_is_never_written_through_a_link_in_its_folders_place() {
+        let tmp = Tmp::new("linked-store");
+        let real = tmp.path().join("real");
+        private(&real);
+        let linked = tmp.path().join("linked");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let source = tmp.path().join("jar-next");
+        std::fs::write(&source, b"the new binary").unwrap();
+        let written = write_whole(&source, &linked);
+        assert!(
+            written.is_err(),
+            "a copy went through the link: {written:?}"
+        );
+        assert_eq!(
+            std::fs::read_dir(&real).unwrap().count(),
+            0,
+            "nothing is made where the link leads"
+        );
+        assert!(
+            write_whole(&source, &real).is_ok(),
+            "premise: the folder itself takes the copy"
+        );
+    }
 }
