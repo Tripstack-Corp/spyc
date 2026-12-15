@@ -517,7 +517,6 @@ impl App {
         if *in_place {
             let err = std::process::Command::new(exe)
                 .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
-                .envs(spyc_jar::knobs::all())
                 .env(
                     crate::stderr_capture::UPGRADED_IN_PLACE,
                     std::process::id().to_string(),

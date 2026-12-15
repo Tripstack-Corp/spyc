@@ -12,9 +12,10 @@
 //! jar's own knobs on its start ([`for_jar`]) and a spyc it runs in a jar
 //! its knobs as arguments ([`spyc_args`]); the jar passes none on to its
 //! program ([`passed_on`], [`scrub`]). An `:upgrade` in place hands its new
-//! image the knobs in its environment and none of the hidden arguments
-//! ([`all`], [`args_os`]), as the image may be a build that knows none of
-//! them. A release build holds no knob's name and no hidden argument.
+//! image no knob, in its environment or as a hidden argument ([`args_os`]):
+//! the image may be a build that doesn't take them, a release build or one
+//! from before #1793, which would keep them and pass them on to all it
+//! starts. A release build holds no knob's name and no hidden argument.
 
 #[cfg(debug_assertions)]
 use std::ffi::{OsStr, OsString};
@@ -146,24 +147,9 @@ pub const fn spyc_args() -> Vec<String> {
     Vec::new()
 }
 
-/// Every knob this process has: for the new image an `:upgrade` in place
-/// `exec`s, in its environment, as a spyc started anew is handed them.
-#[cfg(debug_assertions)]
-pub fn all() -> Vec<(String, OsString)> {
-    NAMES
-        .iter()
-        .filter_map(|k| var_os(k).map(|v| ((*k).to_string(), v)))
-        .collect()
-}
-
-#[cfg(not(debug_assertions))]
-pub const fn all() -> Vec<(String, std::ffi::OsString)> {
-    Vec::new()
-}
-
 /// This process's arguments, `argv[0]` first, without the hidden ones
 /// that handed it its knobs: for an `:upgrade` in place, whose new image
-/// may be a build that knows none of them.
+/// is handed no knob.
 #[cfg(debug_assertions)]
 pub fn args_os() -> Vec<OsString> {
     use std::os::unix::ffi::OsStrExt;
