@@ -161,7 +161,7 @@ pub(super) fn request(
 /// environment for it.
 #[cfg(debug_assertions)]
 fn loop_wait() -> Duration {
-    std::env::var("SPYC_RELEASE_LOOP_WAIT_MS")
+    spyc_jar::knobs::var("SPYC_RELEASE_LOOP_WAIT_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(RELEASE_WAIT, Duration::from_millis)

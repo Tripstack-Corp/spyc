@@ -191,7 +191,7 @@ pub const RELEASE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_s
 /// write. A release build reads no environment for it.
 #[cfg(debug_assertions)]
 pub fn release_answer_wait() -> std::time::Duration {
-    std::env::var("SPYC_RELEASE_ANSWER_WAIT_MS")
+    spyc_jar::knobs::var("SPYC_RELEASE_ANSWER_WAIT_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(RELEASE_ANSWER_WAIT, std::time::Duration::from_millis)
