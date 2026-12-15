@@ -106,6 +106,16 @@ pub(in crate::app) fn start_env(
     }
 }
 
+impl crate::app::App {
+    /// [`start_env`] for a start in the active project.
+    pub(in crate::app) fn start_env_of(
+        &self,
+        start: &crate::pane::tabs::StartEnv,
+    ) -> (Vec<(String, String)>, Option<String>) {
+        start_env(&self.state.active_project().env, start)
+    }
+}
+
 /// `program` as spyc's own environment finds it: a path with a `/` as it
 /// is, a bare name on spyc's own `PATH`.
 fn found_here(program: &str) -> Option<String> {

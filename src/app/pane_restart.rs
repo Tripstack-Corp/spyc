@@ -312,6 +312,20 @@ impl App {
         }
     }
 
+    /// Whether the active project's tab at `tab_idx` runs codex whose launch
+    /// home isn't known yet.
+    fn codex_home_unknown(&self, tab_idx: usize) -> bool {
+        self.runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.tabs().get(tab_idx))
+            .is_some_and(|entry| {
+                entry.info.agent().kind() == crate::state::sessions::AgentKind::Codex
+                    && entry.info.codex_home.is_none()
+            })
+    }
+
     /// Respawn `cmd` (an agent) into the tab at `tab_idx`, replacing whatever
     /// is there, with the agent env (`SPYC_MCP_SOCK` + `SPYC_PANE_ID`) injected
     /// so the fresh process can report status — the same env `open_pane_tab_in`
@@ -328,17 +342,7 @@ impl App {
         cwd: &std::path::Path,
         resume_sid: Option<String>,
     ) -> bool {
-        if self
-            .runtime
-            .project()
-            .pane_tabs
-            .as_ref()
-            .and_then(|tabs| tabs.tabs().get(tab_idx))
-            .is_some_and(|entry| {
-                entry.info.agent().kind() == crate::state::sessions::AgentKind::Codex
-                    && entry.info.codex_home.is_none()
-            })
-        {
+        if self.codex_home_unknown(tab_idx) {
             self.state
                 .flash_info("restart: Codex launch home is not identified yet");
             return false;
@@ -393,10 +397,7 @@ impl App {
         let command = self.spawn_command(cmd).into_owned();
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
-        let (project_env, shell) = super::session_restore::shell_tab::start_env(
-            &self.state.active_project().env,
-            &info.start_env,
-        );
+        let (project_env, shell) = self.start_env_of(&info.start_env);
         let launch = crate::pane::Launch {
             command: &command,
             rows,
