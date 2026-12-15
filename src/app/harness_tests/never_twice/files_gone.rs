@@ -285,3 +285,71 @@ fn a_second_restart_while_the_first_pings_its_stopped_jar_never_says_the_jar_has
         );
     });
 }
+
+/// Until the active tab's restart has landed, or started a second copy; a
+/// pane that landed having started its program is waited on until that
+/// program has noted its pid.
+fn settle(app: &mut App, dir: &Path) {
+    eventually("the restart to land, or a second copy to start", || {
+        app.apply_pane_starts();
+        !tabs(app).active().starting() || starts(dir).len() > 1
+    });
+    if let Some(program) = tabs(app).active().host.jar_facts().program() {
+        eventually("the program it started to note its pid", || {
+            starts(dir)
+                .iter()
+                .any(|p| u32::try_from(*p) == Ok(program.pid))
+        });
+    }
+}
+
+/// A restart whose jar lost its files and names no jar process, the jar
+/// stopped, then SIGKILLed while the restart waits for its answer over the
+/// tab's own connection (the refuter's R2): the program, which ignores the
+/// hangup, outlives the jar, and nothing starts beside it, then or on the
+/// next `^a R`. A connection that has closed holds nothing.
+#[test]
+fn a_jar_killed_while_its_restart_pings_over_its_own_connection_starts_no_second_copy() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        tabs(&mut app).active_mut().host.forget_jar_process();
+        stop(jar);
+        files_gone(&socket);
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to ping its jar", || {
+            app.apply_pane_starts();
+            held_text(&mut app).contains("Ending its program in its jar first")
+        });
+        rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
+        settle(&mut app, dir.path());
+        let _started = Ends(starts(dir.path()));
+        let shown = all_shown(&mut app);
+        assert!(
+            runs(first),
+            "premise: the program outlived its jar: {shown}"
+        );
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "a second copy beside the program: {shown}"
+        );
+        app.state.flash = None;
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        settle(&mut app, dir.path());
+        let _again = Ends(starts(dir.path()));
+        let shown = all_shown(&mut app);
+        assert_eq!(
+            starts(dir.path()),
+            vec![first],
+            "the next ^a R started a second copy beside the program: {shown}"
+        );
+    });
+}
