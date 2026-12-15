@@ -1011,8 +1011,11 @@ fn a_copys_own_starts_leave_out_the_saved_env_and_zdotdir() {
         std::fs::create_dir_all(&zdotdir).expect("make the saved ZDOTDIR");
         let read_zdotdir = dir.join("read-saved-zdotdir");
         for rc in [".zshenv", ".zshrc"] {
-            std::fs::write(zdotdir.join(rc), format!("echo $$ >> {}\n", read_zdotdir.display()))
-                .expect("write the saved ZDOTDIR's start-up file");
+            std::fs::write(
+                zdotdir.join(rc),
+                format!("echo $$ >> {}\n", read_zdotdir.display()),
+            )
+            .expect("write the saved ZDOTDIR's start-up file");
         }
         let seen = dir.join("agent-env");
         let here = dir.join("here");
