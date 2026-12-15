@@ -1249,7 +1249,7 @@ fn agent_hud_double_click_opens_the_dump_and_a_single_click_does_not() {
 }
 
 /// A tab shows its own context share only for its own session, and the plan's
-/// windows from the newest report any tab sent, since the plan is the account's.
+/// windows from its own report.
 #[test]
 fn statusline_reports_reach_the_strip_and_the_dump() {
     use crate::agent::claude_statusline::{ContextWindow, RateWindow, Statusline};
@@ -1332,8 +1332,8 @@ fn statusline_reports_reach_the_strip_and_the_dump() {
         let usage = app.agent_hud_lines(rect)[1].to_string();
         assert!(usage.contains("34%"), "its own session's share: {usage}");
         assert!(
-            usage.contains("5h 23%") && usage.contains("7d 61%"),
-            "the newest plan: {usage}"
+            usage.contains("5h 10%") && usage.contains("7d 20%"),
+            "its own plan: {usage}"
         );
         let info = app
             .runtime
@@ -1362,8 +1362,8 @@ fn statusline_reports_reach_the_strip_and_the_dump() {
         for expected in [
             "statusline (spyc --statusline): reported at",
             "context window: 1000000 tokens; 34% used",
-            "five-hour: 23% used; resets at",
-            "seven-day: 61% used",
+            "five-hour: 10% used; resets at",
+            "seven-day: 20% used",
         ] {
             assert!(
                 dump.iter().any(|l| l.contains(expected)),
