@@ -40,7 +40,9 @@ fn a_file_replaced_since_its_open_is_not_moved_aside() {
         "the file started anew was moved aside"
     );
     assert!(
-        dir.join("history.open-to-others.2").symlink_metadata().is_err(),
+        dir.join("history.open-to-others.2")
+            .symlink_metadata()
+            .is_err(),
         "a second aside was made"
     );
 }
@@ -86,5 +88,9 @@ fn a_new_file_never_replaces_one_there() {
         !write_new(&path, b"second").unwrap(),
         "said it put a file over one there"
     );
-    assert_eq!(std::fs::read(&path).unwrap(), b"first", "the file there was replaced");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"first",
+        "the file there was replaced"
+    );
 }

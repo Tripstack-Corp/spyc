@@ -790,17 +790,17 @@ mod tests {
         crate::state::private::settle_root_at(&root).unwrap();
         std::fs::rename(&root, tmp.path().join("moved")).unwrap();
         std::os::unix::fs::symlink(&mine, &root).unwrap();
-        let entry =
-            crate::state::with_state_root(&root, || Graveyard::write_entry(&src)).unwrap();
+        let entry = crate::state::with_state_root(&root, || Graveyard::write_entry(&src)).unwrap();
         let tarball = tmp
             .path()
             .join(format!("moved/graveyard/{}.tar.zst", entry.id));
-        let size = std::fs::metadata(&tarball).expect("premise: the tarball is in the checked root").len();
+        let size = std::fs::metadata(&tarball)
+            .expect("premise: the tarball is in the checked root")
+            .len();
         assert!(size > 0, "premise: a tarball has bytes");
         assert_eq!(
             entry.compressed_size, size,
             "the size was looked at through the link swapped in for the state root"
         );
     }
-
 }

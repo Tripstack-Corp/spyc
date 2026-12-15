@@ -242,9 +242,11 @@ pub const fn trusted(is_dir: bool, owner: u32, mode: u32, uid: u32) -> Result<()
     Ok(())
 }
 
-/// The one rule before a jar runs or copies a file: given what `fstat` says
-/// of the file it opened, a regular file owned by `uid` that no one else
-/// can write. What it holds is then the user's, wherever its path led.
+/// The one rule before a jar runs or copies a file.
+///
+/// Given what `fstat` says of the file it opened: a regular file owned by
+/// `uid` that no one else can write. What it holds is then the user's,
+/// wherever its path led.
 pub const fn trusted_file(is_file: bool, owner: u32, mode: u32, uid: u32) -> Result<(), Untrusted> {
     if !is_file {
         return Err(Untrusted::NotAFile);

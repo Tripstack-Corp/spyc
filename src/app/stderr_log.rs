@@ -588,7 +588,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("spyc");
         let mine = tmp.path().join("mine");
-        for (top, text) in [(&root, "short"), (&mine, "a much longer log of the user's own")] {
+        for (top, text) in [
+            (&root, "short"),
+            (&mine, "a much longer log of the user's own"),
+        ] {
             std::fs::create_dir_all(top.join("stderr")).unwrap();
             std::fs::write(top.join("stderr/2000000000.log"), text).unwrap();
         }
@@ -606,7 +609,9 @@ mod tests {
         let from = crate::state::with_state_root(&root, || {
             super::follow_from(&root.join("stderr/2000000000.log"))
         });
-        assert_eq!(from, 5, "the follower started at the end of the log the link leads to");
+        assert_eq!(
+            from, 5,
+            "the follower started at the end of the log the link leads to"
+        );
     }
-
 }

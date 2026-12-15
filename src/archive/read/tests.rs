@@ -1781,7 +1781,10 @@ fn a_refill_after_a_root_swap_looks_in_the_checked_root() {
         restage_missing(&archive, &indexed.index, &staging, 1000)
     })
     .expect("the refill");
-    assert_eq!(restored, 1, "the refill looked through the link and found the user's file");
+    assert_eq!(
+        restored, 1,
+        "the refill looked through the link and found the user's file"
+    );
     assert_eq!(
         std::fs::read_to_string(tmp.path().join("moved").join(member))
             .ok()

@@ -898,7 +898,10 @@ fn a_state_file_with_a_second_link_is_never_written_through() {
             let _ = log.write_all(b"appended\n");
         }
         let read = crate::state::private::read(&root.join("history"));
-        assert!(read.is_err(), "a file with a second link was read: {read:?}");
+        assert!(
+            read.is_err(),
+            "a file with a second link was read: {read:?}"
+        );
     });
     assert_eq!(
         std::fs::read_to_string(&victim).unwrap(),

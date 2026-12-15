@@ -5,9 +5,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{open_read, walk};
 #[cfg(target_os = "linux")]
 use super::HELD;
+use super::{open_read, walk};
 
 /// The path spyc runs the program at `path` by, a jar's binary in the
 /// store. Under the state root it must be this user's own file that no one
