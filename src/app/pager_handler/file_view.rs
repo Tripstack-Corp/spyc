@@ -272,3 +272,55 @@ fn expand_tabs(s: &str) -> String {
     }
     out
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::os::unix::fs::DirBuilderExt;
+
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it, the folder it leads to holding another file at a member's staged
+    /// place: the pager shows the checked root's copy (refuter round 3,
+    /// finding 2).
+    #[test]
+    fn a_staged_member_is_paged_from_the_checked_root_after_a_root_swap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        let member = std::path::Path::new("archives/2000000000-abc/notes.txt");
+        for (top, text) in [(&root, "the member's own words"), (&mine, "FORGED")] {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(top.join(member).parent().unwrap())
+                .unwrap();
+            std::fs::write(top.join(member), text).unwrap();
+        }
+        crate::state::private::settle_root_at(&root).unwrap();
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+
+        let view = crate::state::with_state_root(&root, || {
+            super::build_pager_view(
+                &root.join(member),
+                &crate::ui::theme::Theme::default(),
+                false,
+                None,
+            )
+        })
+        .expect("the member is paged");
+        let shown: String = view
+            .lines
+            .iter()
+            .flat_map(|l| l.spans.iter().map(|s| s.content.to_string()))
+            .collect();
+        assert!(
+            shown.contains("the member's own words") && !shown.contains("FORGED"),
+            "the pager read through the link swapped in for the state root: {shown:?}"
+        );
+        assert_eq!(
+            view.source_path.as_deref(),
+            Some(root.join(member).as_path()),
+            "the view keeps the name the user knows the file by"
+        );
+    }
+}
