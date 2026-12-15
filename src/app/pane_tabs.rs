@@ -7,7 +7,6 @@
 //! sibling needs).
 
 use super::pane_starts::Record;
-use super::session_restore::shell_tab;
 use super::{App, Effect, Mode, PaneTabs, Prompt, PromptKind, TabEntry, TabInfo, state};
 use crate::pane::tabs::{AsGiven, StartEnv};
 
@@ -270,7 +269,9 @@ impl App {
         self.spawn_pane_tab(cmd, cwd, TabSlot::Append, None, None, hint)
     }
 
-    /// Restore and fork reuse their source pane's home instead of current overrides.
+    /// A tab with a source pane's `home` instead of current overrides, in its
+    /// project's environment: how tests open one.
+    #[cfg(test)]
     pub(super) fn open_pane_tab_in_home(
         &mut self,
         cmd: &str,
@@ -362,8 +363,7 @@ impl App {
         let command = self.spawn_command(cmd).into_owned();
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
-        let (project_env, wrapper) =
-            shell_tab::start_env(&self.state.active_project().env, &info.start_env);
+        let (project_env, wrapper) = self.start_env_of(&info.start_env);
         let launch = crate::pane::Launch {
             command: &command,
             rows,
