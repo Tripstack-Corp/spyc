@@ -1315,19 +1315,15 @@ fn a_held_tab_restarts_with_the_saved_shell_as_shell() {
 
 /// The owner's ruling of 2026-12-14 on #1848, by a zsh: neither the zsh a
 /// copy starts by itself nor its `^a R` reads the start-up files in the
-/// `ZDOTDIR` the project saved with `:setenv -p`; each reads the `.zshrc` in its
-/// home, which sets its prompt. Needs zsh, which GitHub's Ubuntu runners
-/// don't have: there it says so and checks nothing.
+/// `ZDOTDIR` the project saved with `:setenv -p`. This machine's zsh
+/// (`own_env::this_machines`) keeps the test's own home's from running. Needs
+/// zsh, which CI installs (`own_env::installed`).
 #[test]
 fn a_copys_own_zsh_never_reads_the_saved_zdotdir() {
-    const PROMPT: &str = "R1848-ZSH-HOME> ";
-    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"]
-        .into_iter()
-        .find(|zsh| std::path::Path::new(zsh).exists())
-    else {
-        eprintln!(
-            "a_copys_own_zsh_never_reads_the_saved_zdotdir: zsh isn't installed here, so nothing was checked"
-        );
+    let Some(zsh) = own_env::installed(
+        &["/bin/zsh", "/usr/bin/zsh"],
+        "a_copys_own_zsh_never_reads_the_saved_zdotdir",
+    ) else {
         return;
     };
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1343,30 +1339,15 @@ fn a_copys_own_zsh_never_reads_the_saved_zdotdir() {
             )
             .expect("write the saved ZDOTDIR's start-up file");
         }
-        // A home of the test's own, so no developer's rc runs.
-        let home = dir.join("zsh-home");
-        std::fs::create_dir_all(&home).expect("make the zsh's home");
-        std::fs::write(home.join(".zshrc"), format!("PS1='{PROMPT}'\n"))
-            .expect("write the home's .zshrc");
+        let shell = own_env::this_machines(&dir.join("here"), "zsh", zsh);
         let tabs = vec![elsewhere::plain_tab("zsh", &dir)];
         let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
-        set_on_project(
-            &path,
-            "env",
-            serde_json::json!({ "ZDOTDIR": zdotdir, "HOME": home }),
-        );
-        let mut app = copy_with_shell(&dir, zsh);
+        set_on_project(&path, "env", serde_json::json!({ "ZDOTDIR": zdotdir }));
+        let mut app = copy_with_shell(&dir, &shell.display().to_string());
         assert!(!unstarted(&mut app, 0), "premise: the copy started zsh");
         super::super::jar_start::tabs(&mut app).switch_to(0);
         for start in ["the copy's own start", "^a R"] {
-            super::super::jar_start::eventually("zsh to read a .zshrc", || {
-                app.drain_pane_output();
-                read_zdotdir.exists()
-                    || super::super::jar_start::tabs(&mut app)
-                        .active()
-                        .with_screen(crate::pane::engine::TerminalScreen::contents)
-                        .contains("R1848-ZSH-HOME")
-            });
+            own_env::ran_a_line(&mut app, 0);
             assert!(
                 !read_zdotdir.exists(),
                 "{start}: the copy's zsh read the start-up files in the ZDOTDIR the project saved"
@@ -1570,3 +1551,5 @@ fn a_fork_and_a_hooks_restart_keep_the_mark_they_had() {
         );
     });
 }
+
+mod own_env;
