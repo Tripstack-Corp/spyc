@@ -376,6 +376,34 @@ fn the_scan_reads_a_bind_and_a_link_as_creates() {
     }
 }
 
+/// A create named without a call, a function passed as a value, is read as
+/// one, and a name that only holds one of theirs isn't (refuter round 2,
+/// G1).
+#[test]
+fn the_scan_reads_a_create_named_without_a_call() {
+    for line in [
+        "save_in(&dir, manifest, crate::fs::write_atomic)?;",
+        "save_in(&dir, manifest, crate::fs::write_durable)?;",
+        "[dir].into_iter().try_for_each(std::fs::create_dir_all)?;",
+        "let made: Vec<_> = paths.iter().map(std::fs::File::create).collect();",
+        "let put = std::fs::write;",
+    ] {
+        assert_eq!(
+            creates_in(line).len(),
+            1,
+            "{line:?} wasn't read as a create"
+        );
+    }
+    for line in [
+        "let write_atomically = true;",
+        "fn create_directory_listing() {}",
+        "if allow_create_dir_all_later {",
+        "let f = std::fs::File::open(p)?;",
+    ] {
+        assert_eq!(creates_in(line).len(), 0, "{line:?} was read as a create");
+    }
+}
+
 /// The scan reads a plain create in production code as one, and none in a
 /// test module, a comment or a string.
 #[test]
