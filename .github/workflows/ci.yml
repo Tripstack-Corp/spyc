@@ -106,6 +106,9 @@ jobs:
       - name: Toolchain + C compiler
         run: rustc --version && cc --version
       - uses: Swatinem/rust-cache@v2
+      # A test of a copy's zsh needs one, and fails where CI is set without it.
+      - name: zsh
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
       - name: Tests
         run: make test
       - name: Build-directory script tests
@@ -153,6 +156,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target-cov"
+      # The tests run here too: see the test job's zsh step.
+      - name: zsh
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
       - name: Install cargo-llvm-cov (pinned, sha256-verified)
         run: |
           CARGO_LLVM_COV_VERSION=0.8.7
