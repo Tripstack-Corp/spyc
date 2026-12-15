@@ -529,6 +529,7 @@ mod handover;
 mod history_editor;
 mod hostile_label;
 mod jar_captures;
+mod jar_ends;
 // macOS only: Linux makes each descriptor close-on-exec as it makes it.
 #[cfg(target_os = "macos")]
 mod jar_fds;
