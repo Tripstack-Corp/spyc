@@ -99,7 +99,6 @@ pub fn read_lines(path: &Path) -> Vec<String> {
 /// the file the rename replaced. A writer that gets the lock on a file a trim
 /// has since replaced opens the new one and locks that.
 pub fn append(dir: &Path, path: &Path, lines: &[String]) -> std::io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
     crate::state::private::make_dir(dir)?;
     // Bounded: a peer stopped while it holds the lock (a spyc paused mid-
     // trim) can't hold up this writer, which spyc joins as it ends. Past
@@ -110,9 +109,7 @@ pub fn append(dir: &Path, path: &Path, lines: &[String]) -> std::io::Result<()> 
         if !lock_within(&file, until) {
             break file;
         }
-        let held = file.metadata()?;
-        let named = std::fs::symlink_metadata(path)?;
-        if (held.dev(), held.ino()) == (named.dev(), named.ino()) {
+        if crate::state::private::look(path)?.is_open_in(&file)? {
             break file;
         }
     };
@@ -193,7 +190,7 @@ pub fn print_cli(name: Option<&str>, last: Option<usize>, follow: bool) -> anyho
         )?
     };
     let path = file_for(&dir, &name).with_context(|| format!("{name:?} isn't a session's name"))?;
-    anyhow::ensure!(path.is_file(), "{name} has no event log");
+    anyhow::ensure!(inode_of(&path).is_some(), "{name} has no event log");
     let colour = std::io::IsTerminal::is_terminal(&std::io::stdout());
     let mut out = std::io::stdout().lock();
     let (lines, mut offset) = history(&path);
@@ -228,9 +225,13 @@ pub fn print_cli(name: Option<&str>, last: Option<usize>, follow: bool) -> anyho
     }
 }
 
+/// The inode of the plain file `path` names now, looked at through the held
+/// state root (`state::private::look`); `None` when there is none.
 fn inode_of(path: &Path) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| m.ino())
+    crate::state::private::look(path)
+        .ok()
+        .filter(crate::state::private::Listed::is_file)
+        .map(|f| f.ino())
 }
 
 /// The whole lines `path` holds now, and the offset just past them, from one

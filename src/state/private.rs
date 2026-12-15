@@ -700,6 +700,18 @@ impl Listed {
         u64::try_from(self.stat.st_size).unwrap_or(0)
     }
 
+    /// Its inode.
+    #[allow(clippy::useless_conversion)]
+    pub fn ino(&self) -> u64 {
+        u64::from(self.stat.st_ino)
+    }
+
+    /// Whether it is the file `file` has open: the same device and inode.
+    pub fn is_open_in(&self, file: &impl std::os::fd::AsFd) -> io::Result<bool> {
+        let held = rustix::fs::fstat(file)?;
+        Ok((held.st_dev, held.st_ino) == (self.stat.st_dev, self.stat.st_ino))
+    }
+
     /// When it was last written.
     pub fn modified(&self) -> std::time::SystemTime {
         let secs = u64::try_from(i128::from(self.stat.st_mtime)).unwrap_or(0);
