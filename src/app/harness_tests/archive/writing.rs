@@ -489,7 +489,12 @@ fn an_editor_is_handed_a_private_copy_and_its_save_is_put_back() {
             "the save is put back in the staged copy"
         );
         assert!(
-            app.state.mounts.get(&archive).unwrap().journal.is_replaced("README.md"),
+            app.state
+                .mounts
+                .get(&archive)
+                .unwrap()
+                .journal
+                .is_replaced("README.md"),
             "and is a pending edit"
         );
     });

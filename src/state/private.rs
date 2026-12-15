@@ -618,7 +618,9 @@ pub fn read_link(path: &Path) -> io::Result<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let (dir, name) = split(path, false)?;
     let target = rustix::fs::readlinkat(&dir, name, Vec::new())?;
-    Ok(PathBuf::from(std::ffi::OsString::from_vec(target.into_bytes())))
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(
+        target.into_bytes(),
+    )))
 }
 
 /// The bytes of `path`, opened by [`open_read`].

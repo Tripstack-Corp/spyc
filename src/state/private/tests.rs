@@ -103,14 +103,18 @@ fn a_new_file_never_replaces_one_there() {
 fn a_folder_above_the_root_is_trusted_only_when_no_one_else_can_change_it() {
     use super::run::loose_folder;
     let me = 501;
-    assert_eq!(loose_folder(true, me, 0o40755, me), None, "this user's");
-    assert_eq!(loose_folder(true, 0, 0o40755, me), None, "root's");
-    assert_eq!(loose_folder(true, 0, 0o41777, me), None, "a sticky folder such as /tmp");
+    assert_eq!(loose_folder(true, me, 0o40_755, me), None, "this user's");
+    assert_eq!(loose_folder(true, 0, 0o40_755, me), None, "root's");
+    assert_eq!(
+        loose_folder(true, 0, 0o41_777, me),
+        None,
+        "a sticky folder such as /tmp"
+    );
     for (is_dir, owner, mode, what) in [
-        (true, me, 0o40775, "open to its group"),
-        (true, me, 0o40757, "open to others"),
-        (true, 502, 0o40755, "another user's"),
-        (false, me, 0o120755, "a link"),
+        (true, me, 0o40_775, "open to its group"),
+        (true, me, 0o40_757, "open to others"),
+        (true, 502, 0o40_755, "another user's"),
+        (false, me, 0o120_755, "a link"),
     ] {
         assert!(
             loose_folder(is_dir, owner, mode, me).is_some(),

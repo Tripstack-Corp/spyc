@@ -179,7 +179,7 @@ impl App {
                 };
                 let argv = shell::resolve_pager();
                 let pager_cmd = argv.join(" ");
-                let path_quoted = super::file_view::quoted_for_pager(&src);
+                let path_quoted = super::file_view::quoted_for_pager(src);
                 self.clear_pager();
                 self.view.needs_full_repaint = true;
                 return sh_c(&format!("{pager_cmd} {path_quoted}"), false);

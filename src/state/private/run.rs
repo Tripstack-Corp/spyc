@@ -69,10 +69,7 @@ pub fn member_path(path: &Path) -> io::Result<PathBuf> {
 /// nowhere else; on macOS, which has no `/proc`, as
 /// [`through_owned_folders`] names it. Outside the state root, `path`
 /// itself.
-fn for_another(
-    path: &Path,
-    check: fn(&Path) -> io::Result<std::fs::File>,
-) -> io::Result<PathBuf> {
+fn for_another(path: &Path, check: fn(&Path) -> io::Result<std::fs::File>) -> io::Result<PathBuf> {
     let Some(dir) = path.parent() else {
         return Ok(path.to_path_buf());
     };
@@ -135,8 +132,8 @@ fn through_owned_folders(path: &Path) -> io::Result<Option<PathBuf>> {
     let mut at = now.parent();
     while let Some(dir) = at {
         let st = rustix::fs::lstat(dir)?;
-        let is_dir = rustix::fs::FileType::from_raw_mode(st.st_mode)
-            == rustix::fs::FileType::Directory;
+        let is_dir =
+            rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Directory;
         if let Some(why) = loose_folder(is_dir, st.st_uid, u32::from(st.st_mode), uid) {
             return Err(super::refused(anyhow::anyhow!(
                 "{} {why}; spyc uses nothing under it",

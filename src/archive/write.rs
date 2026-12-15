@@ -1398,7 +1398,10 @@ mod tests {
         let archive = tmp.path().join("pkg.tar.gz");
         tar_at(
             &archive,
-            &[("edited.txt", b"from the archive", 0o644), ("kept.txt", b"kept", 0o644)],
+            &[
+                ("edited.txt", b"from the archive", 0o644),
+                ("kept.txt", b"kept", 0o644),
+            ],
             ArchiveFormat::TarGz,
         );
         // A pid no process has: above any pid_max.
@@ -1431,10 +1434,8 @@ mod tests {
             &StagedStats::new(),
             &StagedStats::new(),
         );
-        crate::state::with_state_root(&root, || {
-            repack(&indexed.index, &steps, &staging, &opts())
-        })
-        .unwrap();
+        crate::state::with_state_root(&root, || repack(&indexed.index, &steps, &staging, &opts()))
+            .unwrap();
         let after = contents(&archive);
         assert!(
             after.contains(&("edited.txt".to_string(), b"edited by the user".to_vec()))
@@ -1442,5 +1443,4 @@ mod tests {
             "the repack read through the link swapped in for the state root: {after:?}"
         );
     }
-
 }

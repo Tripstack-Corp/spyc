@@ -25,9 +25,9 @@ mod writes;
 
 pub(super) use writes::{Held, LateEdits, hold_late_edits};
 
-pub(super) use edits::{EditorCopy, StagingWatch};
 use edits::differs;
 pub(super) use edits::on_disk_stats;
+pub(super) use edits::{EditorCopy, StagingWatch};
 #[cfg(test)]
 pub(super) use edits::{Seen, staged_stats_taken};
 
@@ -250,7 +250,10 @@ impl App {
                 let staged = mount.staging_root.join(rel);
                 // Looked at through the held state root, never by its path.
                 let seen = crate::state::private::look(&staged);
-                if seen.as_ref().is_ok_and(crate::state::private::Listed::is_dir) {
+                if seen
+                    .as_ref()
+                    .is_ok_and(crate::state::private::Listed::is_dir)
+                {
                     return Vec::new();
                 }
                 if seen.is_err() {
