@@ -68,6 +68,10 @@ fn untrusted(dir: &Path, why: Untrusted, uid: u32) -> anyhow::Error {
             "{} isn't a directory (a link?); spyc doesn't trust it",
             dir.display()
         ),
+        Untrusted::NotAFile => anyhow::anyhow!(
+            "{} isn't a plain file; spyc doesn't trust it",
+            dir.display()
+        ),
         Untrusted::Owner(owner) => anyhow::anyhow!(
             "{} belongs to {}, not this user (uid {uid}); spyc doesn't trust it",
             dir.display(),

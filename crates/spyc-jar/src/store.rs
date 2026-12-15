@@ -59,18 +59,24 @@ pub struct CopyLock {
 }
 
 impl CopyLock {
-    /// Lock the entry directory `entry`, never through a link.
+    /// Lock the entry directory `name` of the folder open at `at` (the
+    /// entry at `entry`), never through a link.
     ///
     /// `None` where the file system refuses a directory's lock, which fails
     /// the sweep's lock too, so the sweep leaves the copy alone. Any other
     /// failure is an error: a copy kept unlocked on a file system that
     /// takes locks would be swept by its age alone.
-    fn take(entry: &Path) -> anyhow::Result<Option<Self>> {
+    fn take_at(
+        at: std::os::fd::BorrowedFd<'_>,
+        name: &Path,
+        entry: &Path,
+    ) -> anyhow::Result<Option<Self>> {
         use rustix::fs::{FlockOperation, Mode, OFlags};
         let fd = lock_fault("open")
             .and_then(|()| {
-                rustix::fs::open(
-                    entry,
+                rustix::fs::openat(
+                    at,
+                    name,
                     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                     Mode::empty(),
                 )
@@ -92,6 +98,11 @@ impl CopyLock {
                 }
             }
         }
+    }
+    /// [`Self::take_at`] for the entry directory at `entry`.
+    #[cfg(test)]
+    fn take(entry: &Path) -> anyhow::Result<Option<Self>> {
+        Self::take_at(rustix::fs::CWD, entry, entry)
     }
 }
 
@@ -204,6 +215,8 @@ pub enum Untrusted {
     Unseen(std::io::Error),
     /// It isn't a directory: a link, or anything else.
     NotADirectory,
+    /// It isn't a regular file: a directory, a FIFO, a device.
+    NotAFile,
     /// It belongs to another uid, the one held.
     Owner(u32),
     /// Others can reach it: its mode.
@@ -224,6 +237,22 @@ pub const fn trusted(is_dir: bool, owner: u32, mode: u32, uid: u32) -> Result<()
         return Err(Untrusted::Owner(owner));
     }
     if mode & 0o077 != 0 {
+        return Err(Untrusted::Open(mode & 0o777));
+    }
+    Ok(())
+}
+
+/// The one rule before a jar runs or copies a file: given what `fstat` says
+/// of the file it opened, a regular file owned by `uid` that no one else
+/// can write. What it holds is then the user's, wherever its path led.
+pub const fn trusted_file(is_file: bool, owner: u32, mode: u32, uid: u32) -> Result<(), Untrusted> {
+    if !is_file {
+        return Err(Untrusted::NotAFile);
+    }
+    if owner != uid {
+        return Err(Untrusted::Owner(owner));
+    }
+    if mode & 0o022 != 0 {
         return Err(Untrusted::Open(mode & 0o777));
     }
     Ok(())
@@ -383,7 +412,7 @@ fn entry_file(file: &Path) -> anyhow::Result<()> {
     let meta = file
         .symlink_metadata()
         .with_context(|| format!("look at {}", file.display()))?;
-    if !meta.file_type().is_file() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
+    if trusted_file(meta.file_type().is_file(), meta.uid(), meta.mode(), uid).is_err() {
         bail!(
             "{} must be a regular file of uid {uid}'s that no one else can write, not a link; \
              the upgrade doesn't run it",
@@ -451,10 +480,14 @@ pub fn remove_copy(copy: &Path) {
 }
 
 /// `src`, open for reading if it is a regular file of at most
-/// [`MAX_BINARY`] bytes; opened without blocking, so a FIFO is refused
-/// rather than waited on.
+/// [`MAX_BINARY`] bytes that is this user's and no one else can write
+/// ([`trusted_file`]), judged by the file opened: a folder on its path
+/// swapped for a link to another user's leads to a file of theirs, which is
+/// refused. Opened without blocking, so a FIFO is refused rather than waited
+/// on.
 fn open_binary(src: &Path) -> anyhow::Result<(std::fs::File, u64)> {
     use rustix::fs::{Mode, OFlags};
+    use std::os::unix::fs::MetadataExt;
     let fd = rustix::fs::open(
         src,
         OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
@@ -468,6 +501,16 @@ fn open_binary(src: &Path) -> anyhow::Result<(std::fs::File, u64)> {
         .with_context(|| format!("look at {}", src.display()))?;
     if !meta.file_type().is_file() {
         bail!("{} isn't a regular file", src.display());
+    }
+    let uid = rustix::process::getuid().as_raw();
+    if trusted_file(true, meta.uid(), meta.mode(), uid).is_err() {
+        bail!(
+            "{} is a file of uid {}'s, mode {:o}: only a file of uid {uid}'s that no one else \
+             can write is copied or run",
+            src.display(),
+            meta.uid(),
+            meta.mode() & 0o777
+        );
     }
     if meta.len() > MAX_BINARY {
         bail!(
@@ -486,13 +529,43 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// `dir`, opened without following a link and held, if [`trusted`]: what
+/// is made in it goes through this handle, so a link swapped in for `dir`,
+/// or a folder above it, since redirects nothing.
+fn held_dir(dir: &Path) -> anyhow::Result<std::os::fd::OwnedFd> {
+    use rustix::fs::{FileType, Mode, OFlags};
+    let fd = rustix::fs::open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(std::io::Error::from)
+    .with_context(|| format!("open {}", dir.display()))?;
+    let st = rustix::fs::fstat(&fd).map_err(std::io::Error::from)?;
+    let is_dir = FileType::from_raw_mode(st.st_mode) == FileType::Directory;
+    #[allow(clippy::useless_conversion)]
+    let mode = u32::from(st.st_mode);
+    if trusted(is_dir, st.st_uid, mode, rustix::process::getuid().as_raw()).is_err() {
+        bail!(
+            "{} must be a directory of this user's, mode 0700 and not a link",
+            dir.display()
+        );
+    }
+    Ok(fd)
+}
+
+/// The name of an entry's binary while it is written.
+const PARTIAL: &str = ".spyc-jar.partial";
+
 /// Copy `src` into a new entry of `dir`, named after it and made unique:
 /// written to a temporary name, synced, made `0555`, then renamed, so no
 /// partial binary ever sits under an entry's name. The entry is made under
 /// a hidden name, and locked ([`CopyLock`]) before it takes its own, where
-/// the file system allows.
+/// the file system allows. Each step goes through `dir`'s handle
+/// ([`held_dir`]) and the new entry's, never by a path.
 fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<(PathBuf, Option<CopyLock>)> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use rustix::fs::{AtFlags, Mode, OFlags};
+    use std::os::fd::AsFd;
     let stem = src
         .file_name()
         .map_or_else(|| "jar".into(), |n| n.to_string_lossy().into_owned());
@@ -500,21 +573,37 @@ fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<(PathBuf, Option<CopyLo
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let name = format!("{stem}.{:x}.{nanos:x}", std::process::id());
-    let (entry, making) = (dir.join(&name), dir.join(format!(".{name}.making")));
+    let hidden = format!(".{name}.making");
+    let (entry, making) = (dir.join(&name), dir.join(&hidden));
     let (from, _) = open_binary(src)?;
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&making)
+    let held = held_dir(dir)?;
+    rustix::fs::mkdirat(&held, hidden.as_str(), Mode::RWXU)
+        .map_err(std::io::Error::from)
         .with_context(|| format!("create {}", making.display()))?;
+    let at = match rustix::fs::openat(
+        &held,
+        hidden.as_str(),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(at) => at,
+        Err(e) => {
+            let _ = rustix::fs::unlinkat(&held, hidden.as_str(), AtFlags::REMOVEDIR);
+            return Err(std::io::Error::from(e))
+                .with_context(|| format!("open {}", making.display()));
+        }
+    };
     let made = (|| -> anyhow::Result<Option<CopyLock>> {
-        let lock = CopyLock::take(&making)?;
-        let tmp = making.join(".spyc-jar.partial");
-        let mut to = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .with_context(|| format!("create {}", tmp.display()))?;
+        let lock = CopyLock::take_at(held.as_fd(), Path::new(&hidden), &making)?;
+        let fd = rustix::fs::openat(
+            &at,
+            PARTIAL,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map_err(std::io::Error::from)
+        .with_context(|| format!("create {}", making.join(PARTIAL).display()))?;
+        let mut to = std::fs::File::from(fd);
         // A file that grows while it is copied stops at the bound, refused.
         let n = std::io::copy(&mut from.take(MAX_BINARY + 1), &mut to)
             .with_context(|| format!("copy {}", src.display()))?;
@@ -526,18 +615,22 @@ fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<(PathBuf, Option<CopyLo
         }
         to.flush()?;
         to.sync_all()?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o555))?;
-        std::fs::rename(&tmp, making.join(ENTRY_FILE))?;
-        std::fs::rename(&making, &entry).with_context(|| format!("name {}", entry.display()))?;
-        if let Ok(d) = std::fs::File::open(dir) {
-            let _ = d.sync_all();
-        }
+        let readable = Mode::RUSR | Mode::XUSR | Mode::RGRP | Mode::XGRP | Mode::ROTH | Mode::XOTH;
+        rustix::fs::fchmod(&to, readable).map_err(std::io::Error::from)?;
+        rustix::fs::renameat(&at, PARTIAL, &at, ENTRY_FILE).map_err(std::io::Error::from)?;
+        let _ = rustix::fs::fsync(&at);
+        rustix::fs::renameat(&held, hidden.as_str(), &held, name.as_str())
+            .map_err(std::io::Error::from)
+            .with_context(|| format!("name {}", entry.display()))?;
+        let _ = rustix::fs::fsync(&held);
         Ok(lock)
     })();
     match made {
         Ok(lock) => Ok((entry.join(ENTRY_FILE), lock)),
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&making);
+            let _ = rustix::fs::unlinkat(&at, PARTIAL, AtFlags::empty());
+            let _ = rustix::fs::unlinkat(&at, ENTRY_FILE, AtFlags::empty());
+            let _ = rustix::fs::unlinkat(&held, hidden.as_str(), AtFlags::REMOVEDIR);
             Err(e)
         }
     }
