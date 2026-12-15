@@ -125,12 +125,12 @@ impl Reading {
         self.set(false);
     }
 
-    fn set(&self, held: bool) {
+    pub(super) fn set(&self, held: bool) {
         *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = held;
         self.0.1.notify_all();
     }
 
-    fn wait_while_held(&self) {
+    pub(super) fn wait_while_held(&self) {
         let held = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
         drop(
             self.0

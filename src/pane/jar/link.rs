@@ -62,6 +62,10 @@ pub(super) struct Link {
     /// The deadline the connection's close was last handed.
     #[cfg(test)]
     pub closed_until: Mutex<Option<std::time::Instant>>,
+    /// Holds the parser worker once its parsed bytes reach the jar's head,
+    /// before it notes the replay's end ([`super::SnapshotSink::hold_replay_note`]).
+    #[cfg(test)]
+    pub replay_note: super::fake::Reading,
     /// The critical kind the jar sent that spyc doesn't know, once the client
     /// rule closed this connection on it: the tab's fact, which keeps it from
     /// being taken back on spyc's own (SPYC-TRAP `jar-client-rule`).

@@ -78,12 +78,24 @@ impl SnapshotSink {
         if reached < gate.live_from() {
             return false;
         }
+        #[cfg(test)]
+        self.0.replay_note.wait_while_held();
         let flags = parser
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .kitty_keyboard_flags();
         gate.replay_ended(flags != 0);
         true
+    }
+
+    /// Hold the parser worker once its parsed bytes reach the jar's head,
+    /// before it notes the replay's end, as a loaded machine may: the pane
+    /// has shown those bytes by then. [`super::fake::Reading::go_on`] lets
+    /// it note the end.
+    #[cfg(test)]
+    pub fn hold_replay_note(&self) -> super::fake::Reading {
+        self.0.replay_note.set(true);
+        self.0.replay_note.clone()
     }
 
     /// Whether the pane has parsed up to the jar's head at take-back.

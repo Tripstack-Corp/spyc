@@ -668,6 +668,72 @@ mod kitty_answer_tests {
         );
     }
 
+    /// Decision B with the replay's end noted late (#2029): the parser worker
+    /// shows the replay's last bytes before it notes that the pane has
+    /// replayed to where the jar was, so the pane may look between the two.
+    /// Held there, the pane sees the replay with its end not yet noted, the
+    /// program pushes its flags past it, and the pane looks again only once
+    /// the push is parsed. The answer the replay made moot is dropped all the
+    /// same, and Shift+Enter goes by the flags at once. Here the jar never
+    /// answers.
+    #[test]
+    fn a_kitty_answer_is_dropped_when_the_replays_end_is_noted_after_the_pane_saw_it() {
+        let replay = b"replayed ";
+        let (mut jar, host) = host_in_fake_jar_at(std::process::id(), replay.len() as u64);
+        let note = host
+            .snapshot_sink()
+            .expect("a host around a jar has a snapshot sink")
+            .hold_replay_note();
+        let wake: PaneWake = std::sync::Arc::new(|| {});
+        let mut pane = Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake);
+        let note = Release(note);
+        let (_jar_busy, answer) = std::sync::mpsc::channel();
+        pane.kitty_owner_asked = Some(answer);
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: replay.to_vec(),
+        });
+        shown(&mut pane, "replayed");
+        assert!(
+            !pane.host.replay_ended(),
+            "premise: the pane saw the replay before its end was noted"
+        );
+        jar.send(&Msg::Output {
+            offset: replay.len() as u64,
+            bytes: b"\x1b[>1upushed".to_vec(),
+        });
+        note.0.go_on();
+        crate::patience::until("the push to be parsed", Duration::from_millis(10), || {
+            pane.kitty_keyboard_flags() != 0
+        });
+        shown(&mut pane, "pushed");
+        pane.send_key(shift_enter()).unwrap();
+        assert!(
+            !pane.kitty_owner_pending(),
+            "Shift+Enter was held for the jar's answer, though the replay ended with the flags \
+             off: the replay's end noted {}, the flags now {}, {} input held",
+            pane.host.replay_ended(),
+            pane.kitty_keyboard_flags(),
+            pane.held_input.0.len()
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&sent(&jar)),
+            "\x1b[13;2u",
+            "the program that pushed the flags got Shift+Enter the legacy way"
+        );
+    }
+
+    /// A held replay note, let go however the test ends: a failure while it
+    /// is held fails the test rather than hanging it on the parser worker's
+    /// join.
+    struct Release(crate::pane::jar::fake::Reading);
+
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.go_on();
+        }
+    }
+
     /// This process's group: one alive for as long as the test runs.
     fn own_group() -> u32 {
         u32::try_from(rustix::process::getpgrp().as_raw_nonzero().get()).unwrap()
