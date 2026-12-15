@@ -61,6 +61,46 @@ const BOUNDED_CREATES: &[&str] = &[
     "linkat(",
 ];
 
+/// What makes a file or directory, read where it is named without a call
+/// too, a function passed as a value (`save_in(dir, m, crate::fs::write_atomic)`,
+/// `try_for_each(std::fs::create_dir_all)`), as a whole name: no letter,
+/// digit or `_` right before or after it.
+const NAMED_CREATES: &[&str] = &[
+    "create_dir_all",
+    "create_dir",
+    "File::create",
+    "File::create_new",
+    "fs::write",
+    "fs::rename",
+    "fs::copy",
+    "write_atomic",
+    "write_atomic_with_permissions",
+    "write_durable",
+    "copy_atomic",
+];
+
+fn ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Whether `line` names `name`, one of [`NAMED_CREATES`], as a whole name,
+/// outside a `use`, which makes nothing.
+fn names(line: &str, name: &str) -> bool {
+    let item = line.trim_start();
+    let item = item
+        .strip_prefix("pub(crate) ")
+        .or_else(|| item.strip_prefix("pub(super) "))
+        .or_else(|| item.strip_prefix("pub "))
+        .unwrap_or(item);
+    if item.starts_with("use ") {
+        return false;
+    }
+    line.match_indices(name).any(|(at, _)| {
+        !line[..at].chars().next_back().is_some_and(ident)
+            && !line[at + name.len()..].chars().next().is_some_and(ident)
+    })
+}
+
 /// Whether `line` calls `call`, one of [`BOUNDED_CREATES`]: no letter,
 /// digit or `_` right before it.
 fn calls(line: &str, call: &str) -> bool {
@@ -181,7 +221,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "src/fs/atomic.rs",
         "",
-        "the atomic write itself: its temporary file is tempfile's 0600; private state reaches it through state::private::write",
+        "the atomic write itself, for a file of the user's outside the state directory, each caller listed here (cwd_file, skill, wiring, and context with no state directory); its temporary file is tempfile's 0600; no private state reaches it (no_private_state_reaches_the_atomic_write): state::private::write is that",
     ),
     (
         "src/pane/ssh_agent.rs",
@@ -269,6 +309,7 @@ fn creates_in(src: &str) -> Vec<(usize, String)> {
         .filter(|(_, line)| {
             CREATES.iter().any(|c| line.contains(c))
                 || BOUNDED_CREATES.iter().any(|c| calls(line, c))
+                || NAMED_CREATES.iter().any(|c| names(line, c))
         })
         .map(|(n, line)| (n + 1, line.trim().to_string()))
         .collect()
@@ -402,6 +443,50 @@ fn the_scan_reads_a_create_named_without_a_call() {
     ] {
         assert_eq!(creates_in(line).len(), 0, "{line:?} was read as a create");
     }
+}
+
+/// No module that keeps private state writes through `crate::fs`'s atomic
+/// write, so its exception's reason holds: what is in the state directory
+/// goes through `state::private`.
+#[test]
+fn no_private_state_reaches_the_atomic_write() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources = rust_sources(repo);
+    let state_modules = |path: &str| {
+        path.starts_with("src/state/")
+            || path.starts_with("src/pane/jar/")
+            || matches!(
+                path,
+                "src/proc_group/boot.rs" | "src/stderr_capture.rs" | "src/mcp/server.rs"
+            )
+    };
+    let mut scanned = 0;
+    let mut found = Vec::new();
+    for (path, src) in sources
+        .iter()
+        .filter(|(p, _)| state_modules(p) && !is_test_module(p))
+    {
+        scanned += 1;
+        for (n, line) in code_only(&production_half(src)).lines().enumerate() {
+            if [
+                "write_atomic",
+                "write_atomic_with_permissions",
+                "write_durable",
+                "copy_atomic",
+            ]
+            .iter()
+            .any(|w| names(line, w))
+            {
+                found.push(format!("{path}:{}: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(scanned > 20, "premise: {scanned} state modules read");
+    assert!(
+        found.is_empty(),
+        "private state written through crate::fs's atomic write, not state::private:\n{}",
+        found.join("\n")
+    );
 }
 
 /// The scan reads a plain create in production code as one, and none in a
