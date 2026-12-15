@@ -668,3 +668,174 @@ fn a_held_tab_keeps_every_saved_variable_at_each_ctrl_a_r() {
         }
     });
 }
+
+/// A command that notes `who|$SHELL|$R1848_SAVED` in `saw`, then waits.
+fn noting(who: &str, saw: &Path) -> String {
+    format!(
+        "sh -c 'printf \"%s|%s|%s\\n\" {who} \"${{SHELL-unset}}\" \"${{{SAVED}-unset}}\" >> {}; exec cat'",
+        saw.display()
+    )
+}
+
+/// The marks of a session saved on another process table, its pid among them.
+fn elsewhere_marks() -> serde_json::Map<String, serde_json::Value> {
+    let probe = elsewhere::save(1906, "R1848_MARKS", crate_root());
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&probe).expect("read the marks")).expect("json");
+    std::fs::remove_file(&probe).expect("remove the marks' session");
+    let mut marks = serde_json::Map::new();
+    for (k, v) in json.as_object().expect("object") {
+        if (k.starts_with("process_") && k.as_str() != "process_started") || k.as_str() == "pid" {
+            marks.insert(k.clone(), v.clone());
+        }
+    }
+    marks
+}
+
+/// Make the session at `path` read as saved on another process table, `host`.
+fn make_elsewhere(path: &Path, host: &str) {
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).expect("read the session")).expect("json");
+    let fields = json.as_object_mut().expect("object");
+    fields.retain(|k, _| !k.starts_with("process_") || k.as_str() == "process_started");
+    for (k, v) in elsewhere_marks() {
+        fields.insert(k, v);
+    }
+    fields.insert("process_host".into(), host.into());
+    std::fs::write(path, serde_json::to_vec_pretty(&json).expect("json"))
+        .expect("write the session");
+}
+
+/// A copy of two projects, each saving its own variable and holding one tab:
+/// neither project starts with a saved variable, nor does a tab opened in one
+/// from the other's view, and each held tab's `^a R` gets its own project's.
+#[test]
+fn a_two_project_copy_starts_neither_with_its_variables_and_each_held_tab_gets_its_own() {
+    use super::super::manifest_v2::{manifest, project, write_manifest};
+    const UA: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f1858";
+    const UB: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f1859";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |state_root| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).expect("make other");
+        let saw = dir.join("saw");
+        let tab = |who: &str, cwd: &Path| serde_json::json!({ "command": noting(who, &saw), "label": who, "cwd": cwd });
+        let mut a = project(UA, &other, &other, vec![tab("a1", &other)]);
+        a["env"] = serde_json::json!({ SAVED: "from-a" });
+        let root = crate_root().to_path_buf();
+        let mut b = project(UB, &root, &root, vec![tab("b1", &root)]);
+        b["env"] = serde_json::json!({ SAVED: "from-b" });
+        b["pane_height_pct"] = elsewhere::PANE_PCT.into();
+        write_manifest(
+            state_root,
+            505,
+            &manifest(
+                505,
+                "TWO_COPY",
+                crate::sysinfo::epoch_secs(),
+                UB,
+                vec![a, b],
+            ),
+        );
+        let path = crate::state::sessions::sessions_dir()
+            .expect("sessions dir")
+            .join("505.json");
+        make_elsewhere(&path, "elsewhere-two-1848");
+        let rec = record_at(&path);
+        assert!(
+            rec.saved_elsewhere(),
+            "premise: the record reads as saved elsewhere"
+        );
+        let mut app = App::test_app(dir.clone());
+        crate::app::session_restore::shell_tab::with_login_shell(Some("/bin/sh"), || {
+            let _ = app.restore_session(&rec);
+        });
+        let a_id = app
+            .state
+            .open_projects()
+            .find(|p| p.home.as_deref() == Some(other.as_path()))
+            .map(|p| p.id)
+            .expect("premise: project a opened");
+        let b_env = app.state.active_project().env.pairs();
+        let a_env = app.in_project(a_id, |app| app.state.active_project().env.pairs());
+        assert!(
+            b_env.is_empty(),
+            "the copy's project b has saved variables: {b_env:?}"
+        );
+        assert!(
+            a_env.is_empty(),
+            "the copy's project a has saved variables: {a_env:?}"
+        );
+        assert!(unstarted(&mut app, 0), "premise: the copy held b's tab");
+        let a_new = dir.join("saw-a-new");
+        let opened = app.in_project(a_id, |app| {
+            app.open_pane_tab_in(&noting("a-new", &a_new), &other)
+        });
+        assert!(opened, "premise: a tab opened in project a from b's view");
+        js::eventually("a new tab in a", || !lines(&a_new).is_empty());
+        assert!(
+            lines(&a_new).iter().all(|l| l.ends_with("|unset")),
+            "a new tab in a copy's project had a saved variable: {:?}",
+            lines(&a_new)
+        );
+        js::tabs(&mut app).switch_to(0);
+        app.restart_active_tab_now();
+        js::eventually("b's held tab to run by ^a R", || !lines(&saw).is_empty());
+        app.make_active(a_id);
+        assert!(unstarted(&mut app, 0), "premise: the copy held a's tab");
+        js::tabs(&mut app).switch_to(0);
+        app.restart_active_tab_now();
+        js::eventually("a's held tab to run by ^a R", || lines(&saw).len() >= 2);
+        let got = lines(&saw);
+        assert!(
+            got[0].starts_with("b1|") && got[0].ends_with("|from-b"),
+            "b1's ^a R: {got:?}"
+        );
+        assert!(
+            got[1].starts_with("a1|") && got[1].ends_with("|from-a"),
+            "a1's ^a R: {got:?}"
+        );
+    });
+}
+
+/// A person's own session, saved here with a `SHELL` and a variable on its
+/// project: its restored tab, and that tab's `^a R`, get both, the saved
+/// `SHELL` as `SHELL`.
+#[test]
+fn a_persons_own_restored_tab_and_its_ctrl_a_r_keep_the_shell_its_project_saved() {
+    use super::super::manifest_v2::{manifest, project, write_manifest};
+    const U: &str = "0192f0e4-7c3a-7b2e-9a51-3c1d2e4f1860";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |state_root| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let saw = dir.join("saw");
+        let saved_shell = dir.join("mine-bin").join("saved-shell");
+        prog(&saved_shell, "exec /bin/sh \"$@\"");
+        let root = crate_root().to_path_buf();
+        let command = noting("own", &saw);
+        let tab = serde_json::json!({ "command": command, "label": "own", "cwd": root });
+        let mut p = project(U, &root, &root, vec![tab]);
+        p["env"] = serde_json::json!({ "SHELL": saved_shell, SAVED: "mine" });
+        let now = crate::sysinfo::epoch_secs();
+        write_manifest(state_root, 507, &manifest(507, "OWN_1848", now, U, vec![p]));
+        let rec = crate::state::sessions::load_manifests()
+            .into_iter()
+            .find(|m| m.id == 507)
+            .expect("premise: the session reads");
+        let mut app = App::test_app(dir);
+        crate::app::session_restore::shell_tab::with_login_shell(Some("/bin/sh"), || {
+            let _ = app.restore_or_ask(rec);
+        });
+        js::eventually("the own tab to start", || !lines(&saw).is_empty());
+        js::tabs(&mut app).switch_to(0);
+        app.restart_active_tab_now();
+        js::eventually("its ^a R", || lines(&saw).len() >= 2);
+        let want = format!("own|{}|mine", saved_shell.display());
+        assert_eq!(
+            lines(&saw),
+            vec![want.clone(), want],
+            "a person's own restored tab, or its ^a R, lost the SHELL its project saved"
+        );
+    });
+}
