@@ -86,54 +86,89 @@ fn kept_until_refused(owner: &mut Client, budget: u64, send: impl Fn(u64) -> Msg
     kept
 }
 
-/// One MiB, the size of each pair and snapshot `s05_` gives the jar.
+/// One MiB.
 const MIB: usize = 1 << 20;
-/// What `s05_` gives the jar at most, in MiB: far under the 1 GiB a blob
-/// may carry, and past any limit the jar should keep.
-const S05_BUDGET: u64 = 64;
 
-/// S5, the owner's pairs: `set_info` keys can't be removed and there was no
-/// limit on them, so an owner could grow the blob past what any new image
-/// reads, and every upgrade after was refused for the jar's life. The jar
-/// refuses a pair past its limit.
+/// S5, the owner's pairs (#1723, the owner's ruling): `set_info` keys can't
+/// be removed and there was no limit on them, so an owner could grow the
+/// blob past what any new image reads, and every upgrade after was refused
+/// for the jar's life. The jar keeps 256 pairs at most and refuses the next,
+/// though a pair it has may still change; the jar upgrades after.
 #[test]
-#[ignore = "red until #1723: the owner's pairs have no limit (the limit is the owner's ruling)"]
-fn s05_the_owners_pairs_are_bounded() {
+fn s05_the_owner_keeps_256_pairs_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
-    let value = "x".repeat(MIB);
-    let kept = kept_until_refused(&mut owner, S05_BUDGET, |i| Msg::SetInfo {
+    let kept = kept_until_refused(&mut owner, 300, |i| Msg::SetInfo {
         key: format!("key-{i}"),
-        value: value.clone(),
+        value: "x".into(),
     });
-    assert!(
-        kept < S05_BUDGET,
-        "the jar kept all {kept} pairs of 1 MiB and refused none"
-    );
+    assert_eq!(kept, 256, "the jar keeps 256 pairs");
+    let changed = kept_until_refused(&mut owner, 1, |_| Msg::SetInfo {
+        key: "key-0".into(),
+        value: "changed".into(),
+    });
+    assert_eq!(changed, 1, "a pair the jar has may still change");
     upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
 }
 
-/// S5, the snapshots: one is kept for each format, and a format can be any
-/// u16, so their number had no limit either. The jar refuses a snapshot
-/// past its limit.
+/// S5, the owner's pairs by size: 1 MiB of keys and values at most. Pairs
+/// of 64 KiB: 15 fit, the 16th doesn't.
 #[test]
-#[ignore = "red until #1723: the snapshots kept have no limit (the limit is the owner's ruling)"]
-fn s05_the_snapshots_kept_are_bounded() {
+fn s05_the_owners_pairs_hold_1_mib_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
     let mut owner = jar.connect(Role::Owner);
-    let kept = kept_until_refused(&mut owner, S05_BUDGET, |i| {
+    let value = "x".repeat(64 << 10);
+    let kept = kept_until_refused(&mut owner, 64, |i| Msg::SetInfo {
+        key: format!("key-{i}"),
+        value: value.clone(),
+    });
+    assert_eq!(kept, 15, "1 MiB of pairs at most");
+    upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
+}
+
+/// S5, round 4: `owner_left` and `kitty_owner` are the jar's to set. Set
+/// by the owner, they were never counted, so each could hold 16 MiB, and the
+/// owner could overwrite the kitty flags' owner that the jar keeps. The
+/// owner's set of either is refused.
+#[test]
+fn s05_the_owner_cant_set_the_jars_own_pairs() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    for key in [spyc_jar::state::OWNER_LEFT, spyc_jar::state::KITTY_OWNER] {
+        let kept = kept_until_refused(&mut owner, 1, |_| Msg::SetInfo {
+            key: key.into(),
+            value: "1".into(),
+        });
+        assert_eq!(kept, 0, "the owner's {key} is refused");
+        // The refused round's pong, read before the next key's round.
+        owner.send(&Msg::Ping { n: 99 }).expect("ping");
+        recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 99 }));
+    }
+    upgrade(&jar, &mut owner).expect("the jar upgrades after the refusals");
+}
+
+/// S5, the snapshots: one is kept for each format, and a format can be any
+/// u16, so their number had no limit either. The jar keeps twice a frame's
+/// worth of snapshots (32 MiB) at most, of any formats, since it never
+/// reads one: of 1 MiB each, 32. One of a format it has may still be
+/// replaced.
+#[test]
+fn s05_the_snapshots_kept_hold_32_mib_at_most() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let snapshot = |format: u64| {
         Msg::StoreSnapshot(Snapshot {
-            format: u16::try_from(i + 3).expect("a format"),
+            format: u16::try_from(format).expect("a format"),
             offset: 0,
             rows: 24,
             cols: 80,
             blob: vec![0; MIB],
         })
-    });
-    assert!(
-        kept < S05_BUDGET,
-        "the jar kept all {kept} snapshots of 1 MiB and refused none"
-    );
+    };
+    let kept = kept_until_refused(&mut owner, 64, |i| snapshot(i + 3));
+    assert_eq!(kept, 32, "32 MiB of snapshots at most");
+    let replaced = kept_until_refused(&mut owner, 1, |_| snapshot(3));
+    assert_eq!(replaced, 1, "a format the jar has may still be replaced");
     upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
 }
 
@@ -148,33 +183,30 @@ fn allow_open_files(n: u64) {
     }
 }
 
-/// S7: a handover carries at most 200 connections. With an owner and 200
-/// readers the jar is busy (`upgrade::OVER_A_HANDOVER`), naming why, never
-/// rejected (6), on which spyc stops upgrading for the session; with one
-/// reader fewer it upgrades, and every connection crosses: the most
-/// descriptors a handover ever carries, run end to end.
+/// S7: a handover carries at most 200 connections (`handover::MAX_CONNS`),
+/// and the jar admits no more than that, one place kept for its owner, so
+/// an upgrade's connections always fit (S7(b), #1723). With 199 readers the
+/// 200th reader is refused, saying why; an owner is welcomed; and the
+/// upgrade carries all 200, each reader hearing it and answered after it.
 #[test]
-fn s07_a_handover_carries_200_connections_and_no_more() {
+fn s07_the_jar_admits_what_a_handover_carries_its_owner_included() {
     allow_open_files(2048);
     let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut readers: Vec<Client> = (0..199).map(|_| jar.connect(Role::Reader)).collect();
+    let refused = answered_at(&jar.socket, Role::Reader, TOKEN).map(|_| ());
+    let full = refused
+        .as_ref()
+        .err()
+        .and_then(|e| e.downcast_ref::<spyc_jar::client::Refusal>())
+        .is_some_and(|r| {
+            r.reason == reason::UNSPECIFIED
+                && r.why.contains("as many connections as an upgrade carries")
+        });
+    assert!(full, "the 200th reader is refused, saying why: {refused:?}");
     let mut owner = jar.connect(Role::Owner);
-    let mut readers: Vec<Client> = (0..200).map(|_| jar.connect(Role::Reader)).collect();
     let next = next_binary(jar.dir.path());
     let mut seen = Seen::default();
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
-    let too_many = |a: &Option<Msg>| matches!(a, Some(Msg::Refused { reason: reason::UPGRADE_BUSY, why }) if why.contains("more than a handover carries"));
-    assert!(too_many(&answer), "201 connections are busy: {answer:?}");
-    readers.pop();
-    // The jar sees the reader go on its own thread: until it has, it counts
-    // 201 still, and says so.
-    let mut patience = Patience::new("the jar to count one connection fewer");
-    let answer = loop {
-        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
-        if !too_many(&answer) {
-            break answer;
-        }
-        patience.tick(String::new);
-    };
     assert!(
         upgraded(answer.as_ref()),
         "200 connections cross: {answer:?}"
@@ -386,6 +418,58 @@ fn a_copies_directory_others_could_reach_is_closed_and_the_upgrade_runs() {
     assert_program_survives(&mut jar, owner, "a copies directory closed again");
 }
 
+/// Refuter round 3: the copies directory is closed through what was
+/// checked. Swapped for a link between the check and the close (held at
+/// `copies-closing`), the link's target is left as it was, where a close
+/// by name followed the link and changed the target's mode.
+#[test]
+fn a_copies_directory_swapped_for_a_link_as_it_is_closed_leaves_the_target_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let pause = super::pause_points::Pause::new(&["copies-closing"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let copies = copies_dir(&jar);
+    let elsewhere = jar.dir.path().join("elsewhere");
+    for dir in [&copies, &elsewhere] {
+        std::fs::create_dir(dir).expect("a directory");
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let fifo = pause.dir.path().join("copies-closing");
+    let (swapped, target) = (copies, elsewhere.clone());
+    let swap = std::thread::spawn(move || {
+        // The open returns once the jar is at the point; closing it lets
+        // the jar go.
+        let at = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&fifo)
+            .expect("the pause's FIFO");
+        std::fs::remove_dir(&swapped).expect("the checked directory goes");
+        std::os::unix::fs::symlink(&target, &swapped).expect("a link in its place");
+        drop(at);
+    });
+    let (answer, _) = upgrade_answer(
+        &mut owner,
+        &mut seen,
+        &next_binary(jar.dir.path()),
+        UPGRADE_AT_MOST,
+    );
+    swap.join().expect("the swap");
+    let mode = std::fs::metadata(&elsewhere)
+        .expect("the link's target")
+        .permissions()
+        .mode();
+    assert_eq!(
+        mode & 0o777,
+        0o755,
+        "the link's target is left alone: {mode:o}; the upgrade: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a copies directory swapped for a link");
+}
+
 /// A copies directory the jar can't make its own (here a link, which it
 /// never follows) refuses the upgrade (reason 6), naming the folder, and
 /// leaves it alone.
@@ -525,6 +609,148 @@ fn kept_after_busy(
     let kept = copy_entries(jar);
     assert_eq!(kept.len(), 1, "the busy upgrade's copy is kept: {kept:?}");
     kept[0].clone()
+}
+
+/// The owner's ruling on refuter round 3's sweep: a jar holds a lock on the
+/// copy it keeps after a busy upgrade, so a sweep that may remove only a
+/// copy it can lock leaves it, however long it goes untouched.
+#[test]
+fn a_kept_copy_is_locked_while_the_jar_keeps_it() {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+    let (mut jar, mut owner, mut seen) = counting();
+    let named = busy_once(&jar, "jar-busy-once", "locked");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    let entry = open(
+        copies_dir(&jar).join(&kept),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .expect("the kept copy's entry");
+    let free = flock(&entry, FlockOperation::NonBlockingLockExclusive).is_ok();
+    let _ = flock(&entry, FlockOperation::Unlock);
+    assert!(
+        !free,
+        "the kept copy {kept} is locked while the jar keeps it"
+    );
+    assert_program_survives(&mut jar, owner, "a kept copy locked");
+}
+
+/// A jar whose first lock of a copy fails with `fault`
+/// (`SPYC_JAR_LOCK_FAULT`), its owner, and what the owner has seen.
+fn lock_failing(fault: &str) -> (Jar, Client, Seen) {
+    let at: &std::path::Path = fault.as_ref();
+    let mut jar = Jar::start_env(&[("SPYC_JAR_LOCK_FAULT", at)], &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    (jar, owner, seen)
+}
+
+/// Whether someone holds a lock on the copy `kept`: no exclusive lock can
+/// be had on its entry.
+fn copy_locked(jar: &Jar, kept: &str) -> bool {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+    let entry = open(
+        copies_dir(jar).join(kept),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .expect("the kept copy's entry");
+    let free = flock(&entry, FlockOperation::NonBlockingLockExclusive).is_ok();
+    let _ = flock(&entry, FlockOperation::Unlock);
+    !free
+}
+
+/// An upgrade whose copy fails at `step` (`lock /` or `open /`, what its
+/// refusal names) with `fault` (`SPYC_JAR_LOCK_FAULT`), the machine's: it
+/// is busy (reason 5), to be asked again, never the binary rejected, and no
+/// copy is left.
+fn copy_fails_busy(fault: &str, step: &str) {
+    let (mut jar, mut owner, mut seen) = lock_failing(fault);
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_BUSY),
+        "the machine's failure is busy: {answer:?}"
+    );
+    assert!(
+        matches!(&answer, Some(Msg::Refused { why, .. }) if why.contains(step)),
+        "the refusal names the {step:?} that failed: {answer:?}"
+    );
+    let left = copy_entries(&jar);
+    assert!(left.is_empty(), "no copy is left: {left:?}");
+    assert_program_survives(&mut jar, owner, "a copy that failed");
+}
+
+/// A copy's lock that fails other than by its file system's refusal
+/// (`EMFILE`, injected) fails the copy, and the upgrade: a copy kept
+/// unlocked where locks are taken would be swept by its age alone. Running
+/// out of descriptors is the machine's, so the upgrade is busy.
+#[test]
+fn a_copys_lock_that_fails_otherwise_fails_the_copy() {
+    copy_fails_busy("MFILE", "lock /");
+}
+
+/// The entry a copy is locked through that can't be opened (`EMFILE`,
+/// injected) fails the copy as busy too.
+#[test]
+fn a_copys_entry_that_cant_be_opened_to_lock_fails_the_copy_as_busy() {
+    copy_fails_busy("open:MFILE", "open /");
+}
+
+/// A file system that refuses a directory's lock (`ENOLCK`, injected) lets
+/// the copy go on unlocked, as the sweep can't lock it there either: a busy
+/// upgrade's copy is kept, and nobody holds its lock.
+#[test]
+fn a_copy_goes_unlocked_where_its_file_system_refuses_locks() {
+    let (mut jar, mut owner, mut seen) = lock_failing("NOLCK");
+    let named = busy_once(&jar, "jar-busy-once", "refused");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    assert!(
+        !copy_locked(&jar, &kept),
+        "the copy {kept} is kept unlocked"
+    );
+    assert_program_survives(&mut jar, owner, "a copy kept unlocked");
+}
+
+/// A copy's lock that a signal interrupts (`EINTR`, injected) is taken
+/// again: a busy upgrade's copy is kept, locked.
+#[test]
+fn a_copys_lock_that_a_signal_interrupts_is_taken_again() {
+    let (mut jar, mut owner, mut seen) = lock_failing("INTR");
+    let named = busy_once(&jar, "jar-busy-once", "interrupted");
+    let kept = kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    assert!(copy_locked(&jar, &kept), "the copy {kept} is kept locked");
+    assert_program_survives(&mut jar, owner, "a copy's lock interrupted");
+}
+
+/// Refuter round 3's nit: an upgrade that took a kept copy and panicked
+/// (here at its second validation, the first upgrade's being the first)
+/// removes the copy as the panic unwinds, where it was left for a sweep.
+#[test]
+fn a_panic_after_taking_a_kept_copy_removes_it() {
+    let at: &std::path::Path = "upgrade-validated#2".as_ref();
+    let mut jar = Jar::start_env(&[("SPYC_JAR_PANIC_AT", at)], &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let named = busy_once(&jar, "jar-busy-once", "panics");
+    kept_after_busy(&jar, &mut owner, &mut seen, &named);
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &named, UPGRADE_AT_MOST);
+    assert_eq!(
+        reason_of(answer.as_ref()),
+        Some(reason::UPGRADE_FAILED),
+        "the panic is answered: {answer:?}"
+    );
+    eventually("the kept copy to go with the panic", || {
+        copy_entries(&jar).is_empty()
+    });
+    assert_program_survives(&mut jar, owner, "a panic after taking a kept copy");
 }
 
 /// The owner's ruling on the storeless copy (refuter round 2's R2): a busy

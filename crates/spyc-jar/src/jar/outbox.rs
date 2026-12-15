@@ -4,12 +4,14 @@
 //! Only a connection's writer writes to its socket, so no other thread waits
 //! on a client that has stopped reading, and no frame is ever written into
 //! the middle of another. A lookup has no writer: its one thread asks one
-//! thing and writes the answer itself. An upgrade's flush writes too, its
-//! writers parked.
+//! thing and writes the answer itself, with no time of its own, since the
+//! acceptor closes the lookup at its deadline whatever a write is doing. An
+//! upgrade's flush writes too, its writers parked.
 
 use std::collections::VecDeque;
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 use super::{Conn, Shared};
 use crate::proto::{self, Msg, Role};
@@ -33,8 +35,9 @@ impl Conn {
         // SPYC-TRAP(jar-one-writer): only the writer writes a connection's
         // socket; a thread that writes it under a lock wedges the jar.
         if self.role == Role::Lookup {
-            let mut sock = &*self.sock;
-            if proto::write_msg(&mut sock, msg).is_err() {
+            // No write timeout: one that won't take its answers is closed at
+            // its deadline by the acceptor, which ends the write (#1789).
+            if proto::write_msg(&mut &*self.sock, msg).is_err() {
                 self.close();
             }
             return;
@@ -44,6 +47,26 @@ impl Conn {
             // waits on the jar's condition: `wake` takes that lock, so the
             // wake can't fall between the two.
             shared.wake();
+        }
+    }
+
+    /// A lookup's deadline (`Conn::answer_by`); `None` for any other role.
+    pub(crate) fn answer_by(&self) -> Option<Instant> {
+        *self
+            .answer_by
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Start a lookup's deadline over at `at`, as the end of an upgrade's
+    /// park does (#1788). Any other role has none to start.
+    pub(crate) fn answer_from(&self, at: Instant) {
+        let mut by = self
+            .answer_by
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if by.is_some() {
+            *by = Some(at + super::conn::lookup_deadline());
         }
     }
 

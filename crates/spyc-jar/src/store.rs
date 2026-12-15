@@ -16,6 +16,10 @@
 //! copied, opened without blocking (a FIFO would wait for a writer, a device
 //! never ends), and a copy for an upgrade that didn't happen is removed
 //! ([`remove_copy`]): review finding A3.
+//!
+//! A debug build's first lock of a copy, or the open of its entry to lock,
+//! fails once with the error `SPYC_JAR_LOCK_FAULT` names ([`lock_fault`]); a
+//! release build has no such hook.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -35,10 +39,162 @@ pub const MAX_BINARY: u64 = 256 << 20;
 /// The one file an upgrade runs, and whether the jar made it for this
 /// upgrade (a copy, [`remove_copy`]'s once the upgrade fails) or found it
 /// (a store entry, never removed).
-#[derive(Debug, PartialEq, Eq)]
+///
+/// A copy made now comes with its lock.
+#[derive(Debug)]
 pub struct OneFile {
     pub path: PathBuf,
     pub copied: bool,
+    pub lock: Option<CopyLock>,
+}
+
+/// A shared lock on a copy's entry, held by the jar that made or keeps it.
+///
+/// It is held from the copy's making until its upgrade ends: spyc's sweep
+/// removes only a copy it can lock alone (the owner's ruling on refuter
+/// round 3's sweep). Let go when dropped, and at an `exec`.
+#[derive(Debug)]
+pub struct CopyLock {
+    _held: std::os::fd::OwnedFd,
+}
+
+impl CopyLock {
+    /// Lock the entry directory `entry`, never through a link.
+    ///
+    /// `None` where the file system refuses a directory's lock, which fails
+    /// the sweep's lock too, so the sweep leaves the copy alone. Any other
+    /// failure is an error: a copy kept unlocked on a file system that
+    /// takes locks would be swept by its age alone.
+    fn take(entry: &Path) -> anyhow::Result<Option<Self>> {
+        use rustix::fs::{FlockOperation, Mode, OFlags};
+        let fd = lock_fault("open")
+            .and_then(|()| {
+                rustix::fs::open(
+                    entry,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+            })
+            // A std error, which the upgrade reads for whose fault it is:
+            // running out of descriptors is the machine's (reason 5).
+            .map_err(std::io::Error::from)
+            .with_context(|| format!("open {}", entry.display()))?;
+        loop {
+            let locked = lock_fault("lock")
+                .and_then(|()| rustix::fs::flock(&fd, FlockOperation::LockShared));
+            match locked {
+                Ok(()) => return Ok(Some(Self { _held: fd })),
+                Err(rustix::io::Errno::INTR) => {}
+                Err(e) if locks_refused(e) => return Ok(None),
+                Err(e) => {
+                    return Err(std::io::Error::from(e))
+                        .with_context(|| format!("lock {}", entry.display()));
+                }
+            }
+        }
+    }
+}
+
+/// The error a debug build's first lock of a copy fails with, once, when
+/// `SPYC_JAR_LOCK_FAULT` names it (`INTR`, `NOLCK` or `MFILE`): a signal,
+/// a file system's refusal, and any other failure, which no test's file
+/// system gives at will. `open:MFILE` fails the open of the entry to lock
+/// instead, at `step` `open`; any other value is the lock's, `lock`.
+#[cfg(debug_assertions)]
+fn lock_fault(step: &str) -> rustix::io::Result<()> {
+    use rustix::io::Errno;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FAILED: AtomicBool = AtomicBool::new(false);
+    let asked = std::env::var("SPYC_JAR_LOCK_FAULT").unwrap_or_default();
+    let (at, name) = asked.split_once(':').unwrap_or(("lock", asked.as_str()));
+    if at != step {
+        return Ok(());
+    }
+    let e = match name {
+        "INTR" => Errno::INTR,
+        "NOLCK" => Errno::NOLCK,
+        "MFILE" => Errno::MFILE,
+        _ => return Ok(()),
+    };
+    if FAILED.swap(true, Ordering::SeqCst) {
+        Ok(())
+    } else {
+        Err(e)
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[allow(clippy::unnecessary_wraps)]
+const fn lock_fault(_: &str) -> rustix::io::Result<()> {
+    Ok(())
+}
+
+/// Whether `e` is a file system refusing a directory's lock: `ENOLCK`, or
+/// `EOPNOTSUPP` (Linux), or `ENOTSUP` (macOS, where the two differ).
+fn locks_refused(e: rustix::io::Errno) -> bool {
+    use rustix::io::Errno;
+    e == Errno::NOLCK || e == Errno::OPNOTSUPP || e == Errno::NOTSUP
+}
+
+/// Copies an upgrade made or took and hasn't kept, and the locks it holds.
+///
+/// The copies are removed and the locks let go when it is dropped, however
+/// the upgrade ends. Dropped by a panic's unwinding, it hands them to a thread
+/// of its own, so a removal a file system that hangs holds keeps neither
+/// the panic's answer nor anything the upgrade held.
+#[derive(Default)]
+pub struct Leftovers {
+    copies: Vec<PathBuf>,
+    locks: Vec<(PathBuf, CopyLock)>,
+}
+
+impl Leftovers {
+    /// `copy` goes when the upgrade ends.
+    pub fn add(&mut self, copy: &Path) {
+        if !self.copies.iter().any(|c| c == copy) {
+            self.copies.push(copy.to_path_buf());
+        }
+    }
+
+    /// `lock`, on `copy`, is let go when the upgrade ends.
+    pub fn hold(&mut self, copy: &Path, lock: CopyLock) {
+        self.locks.push((copy.to_path_buf(), lock));
+    }
+
+    /// `copy` is kept after all, and its lock with it.
+    pub fn keep(&mut self, copy: &Path) -> Option<CopyLock> {
+        self.copies.retain(|c| c != copy);
+        let at = self.locks.iter().position(|(c, _)| c == copy)?;
+        Some(self.locks.swap_remove(at).1)
+    }
+
+    /// Remove the copies, then let the locks go.
+    fn clear(copies: Vec<PathBuf>, locks: Vec<(PathBuf, CopyLock)>) {
+        for copy in copies {
+            // A debug build's removal may be held here, as a hung file
+            // system would hold it.
+            crate::pause::at("copy-removing");
+            remove_copy(&copy);
+        }
+        drop(locks);
+    }
+}
+
+impl Drop for Leftovers {
+    fn drop(&mut self) {
+        let (copies, locks) = (
+            std::mem::take(&mut self.copies),
+            std::mem::take(&mut self.locks),
+        );
+        if !std::thread::panicking() {
+            return Self::clear(copies, locks);
+        }
+        // A thread the OS refuses leaves the copies to a sweep, which takes
+        // them once their locks have gone with this process's descriptors.
+        let _ = crate::threads::start_contained("jar-copy-clear", move || {
+            Self::clear(copies, locks);
+        });
+    }
 }
 
 /// `dir` is a directory, not a link, owned by this user and closed to
@@ -62,16 +218,27 @@ pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
 /// link, that others could reach: the copies directory of a jar with no
 /// store, opened by someone since (the owner's ruling on #1723). One that
 /// isn't this user's, or is a link, is left alone for [`private_dir`] to
-/// refuse, naming it.
+/// refuse, naming it, and so is one its owner can't read, which can't be
+/// opened to close. Opened without following a link, it is checked and
+/// closed through that one descriptor: a link put in its place meanwhile is
+/// never followed.
 fn close_if_own(dir: &Path) {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let own = dir.symlink_metadata().is_ok_and(|m| {
-        m.file_type().is_dir()
-            && m.uid() == rustix::process::getuid().as_raw()
-            && m.mode() & 0o077 != 0
+    use rustix::fs::{Mode, OFlags};
+    let Ok(fd) = rustix::fs::open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) else {
+        return;
+    };
+    let own = rustix::fs::fstat(&fd).is_ok_and(|m| {
+        m.st_uid == rustix::process::getuid().as_raw()
+            && Mode::from_raw_mode(m.st_mode).intersects(Mode::RWXG | Mode::RWXO)
     });
     if own {
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        // Checked, not yet closed.
+        crate::pause::at("copies-closing");
+        let _ = rustix::fs::fchmod(&fd, Mode::RWXU);
     }
 }
 
@@ -124,6 +291,7 @@ pub fn one_file(
         return Ok(OneFile {
             path: named.to_path_buf(),
             copied: false,
+            lock: None,
         });
     }
     let dir = if let Some(s) = store {
@@ -144,9 +312,14 @@ pub fn one_file(
         return Ok(OneFile {
             path: kept.to_path_buf(),
             copied: true,
+            lock: None,
         });
     }
-    write_whole(named, &dir).map(|path| OneFile { path, copied: true })
+    write_whole(named, &dir).map(|(path, lock)| OneFile {
+        path,
+        copied: true,
+        lock,
+    })
 }
 
 /// Whether `kept`, a copy kept after a busy upgrade, may run for `named`.
@@ -244,8 +417,10 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 
 /// Copy `src` into a new entry of `dir`, named after it and made unique:
 /// written to a temporary name, synced, made `0555`, then renamed, so no
-/// partial binary ever sits under an entry's name.
-fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
+/// partial binary ever sits under an entry's name. The entry is made under
+/// a hidden name, and locked ([`CopyLock`]) before it takes its own, where
+/// the file system allows.
+fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<(PathBuf, Option<CopyLock>)> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let stem = src
         .file_name()
@@ -253,14 +428,16 @@ fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let entry = dir.join(format!("{stem}.{:x}.{nanos:x}", std::process::id()));
+    let name = format!("{stem}.{:x}.{nanos:x}", std::process::id());
+    let (entry, making) = (dir.join(&name), dir.join(format!(".{name}.making")));
     let (from, _) = open_binary(src)?;
     std::fs::DirBuilder::new()
         .mode(0o700)
-        .create(&entry)
-        .with_context(|| format!("create {}", entry.display()))?;
-    let tmp = entry.join(".spyc-jar.partial");
-    let copied = (|| -> anyhow::Result<()> {
+        .create(&making)
+        .with_context(|| format!("create {}", making.display()))?;
+    let made = (|| -> anyhow::Result<Option<CopyLock>> {
+        let lock = CopyLock::take(&making)?;
+        let tmp = making.join(".spyc-jar.partial");
         let mut to = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -279,19 +456,20 @@ fn write_whole(src: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
         to.flush()?;
         to.sync_all()?;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o555))?;
-        let file = entry.join(ENTRY_FILE);
-        std::fs::rename(&tmp, &file)?;
-        if let Ok(d) = std::fs::File::open(&entry) {
+        std::fs::rename(&tmp, making.join(ENTRY_FILE))?;
+        std::fs::rename(&making, &entry).with_context(|| format!("name {}", entry.display()))?;
+        if let Ok(d) = std::fs::File::open(dir) {
             let _ = d.sync_all();
         }
-        Ok(())
+        Ok(lock)
     })();
-    if let Err(e) = copied {
-        let _ = std::fs::remove_file(&tmp);
-        let _ = std::fs::remove_dir(&entry);
-        return Err(e);
+    match made {
+        Ok(lock) => Ok((entry.join(ENTRY_FILE), lock)),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&making);
+            Err(e)
+        }
     }
-    Ok(entry.join(ENTRY_FILE))
 }
 
 #[cfg(test)]
@@ -334,6 +512,32 @@ mod tests {
         std::fs::write(path, b"#!/bin/sh\n").unwrap();
     }
 
+    /// Refuter round 4: only a file system's refusal of directory locks lets
+    /// a copy go unlocked. Any other failure fails the copy, which unlocked
+    /// would go by its age alone.
+    #[test]
+    fn a_copy_goes_unlocked_only_where_its_file_system_refuses_locks() {
+        use rustix::io::Errno;
+        for e in [Errno::NOLCK, Errno::OPNOTSUPP, Errno::NOTSUP] {
+            assert!(locks_refused(e), "{e:?} is a refusal");
+        }
+        for e in [
+            Errno::MFILE,
+            Errno::NFILE,
+            Errno::NOMEM,
+            Errno::BADF,
+            Errno::IO,
+        ] {
+            assert!(!locks_refused(e), "{e:?} fails the copy");
+        }
+        let tmp = Tmp::new("unlockable");
+        assert!(
+            CopyLock::take(&tmp.path().join("gone")).is_err(),
+            "a lock that can't be opened fails the copy"
+        );
+        assert!(CopyLock::take(tmp.path()).expect("a lock").is_some());
+    }
+
     #[test]
     fn a_store_is_marked_private_and_two_levels_up() {
         let tmp = Tmp::new("marked");
@@ -369,13 +573,8 @@ mod tests {
         let entry = store.join("abc123").join(ENTRY_FILE);
         binary(&entry);
         let copies = tmp.path().join("copies");
-        assert_eq!(
-            one_file(&entry, Some(&store), &copies, None).unwrap(),
-            OneFile {
-                path: entry.clone(),
-                copied: false
-            }
-        );
+        let found = one_file(&entry, Some(&store), &copies, None).unwrap();
+        assert_eq!((found.path, found.copied), (entry, false));
 
         let loose = tmp.path().join("jar-next");
         std::fs::write(&loose, b"the new binary").unwrap();

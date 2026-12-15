@@ -120,7 +120,6 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
         Some(writer)
     };
     let send = |msg: &Msg| conn.send(shared, msg);
-    let lookup_deadline = crate::limits::stretched(crate::limits::Stretch::Lookup, LOOKUP_DEADLINE);
     let mut last_heard = Instant::now();
     loop {
         if shared.upgrading() {
@@ -128,15 +127,10 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             last_heard = Instant::now();
             continue;
         }
-        // Until the client sends, a park, or the client's deadline: an
-        // owner's lease, a lookup's one question. A reader has none.
-        let until = if owner {
-            Some(last_heard + shared.cfg.deadline)
-        } else if lookup {
-            Some(last_heard + lookup_deadline)
-        } else {
-            None
-        };
+        // Until the client sends, a park, or the owner's lease runs out. A
+        // lookup's 5 s are the acceptor's to keep (`close_lookups_due`), and
+        // a reader has none.
+        let until = owner.then(|| last_heard + shared.cfg.deadline);
         match wait_for(
             &*conn.sock,
             rustix::event::PollFlags::IN,
@@ -153,15 +147,17 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             }
         }
         // Silence between frames is timed by `last_heard`; a frame that
-        // has begun arrives whole by its deadline, which for the owner is its
-        // lease's: one paused mid-frame is waited for as long as a silent one
-        // (R21), and holds off an upgrade meanwhile, which is busy.
-        let mut frame = if owner {
-            By::until(&conn.sock, Instant::now() + shared.cfg.deadline)
-        } else {
-            By::frame(&conn.sock)
-        };
-        let msg = match proto::read_msg(&mut frame) {
+        // has begun arrives whole by its deadline (`frame_reads`).
+        let mut frame = frame_reads(shared, conn);
+        let read = proto::read_msg(&mut frame);
+        // Any whole frame is word from the owner, one of a kind the jar
+        // doesn't know included (#1789), and keeps its lease. A lookup's
+        // deadline is for its one question, which no frame moves. A read
+        // that ends the loop below never counts.
+        if owner {
+            last_heard = Instant::now();
+        }
+        let msg = match read {
             Ok(Some(m)) => m,
             Ok(None) => continue,
             Err(proto::ReadError::UnknownCritical(kind)) => {
@@ -175,7 +171,6 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             }
             Err(_) => break,
         };
-        last_heard = Instant::now();
         // R4: a job started without printing shows at the owner's next word,
         // a ping at most its interval away, rather than on a timer (#1425).
         if owner {
@@ -193,6 +188,11 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             });
             continue;
         }
+        // A test stops here: a lookup's question read, its answer not yet
+        // written.
+        if lookup {
+            crate::pause::at("lookup-asked");
+        }
         if matches!(act(shared, id, conn, msg), Next::End) {
             break;
         }
@@ -207,6 +207,19 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
     shared.wake();
     if let Some(writer) = writer {
         let _ = writer.join();
+    }
+}
+
+/// Reads of a frame `conn` has begun, given up at its deadline. For the
+/// owner it is its lease's: one paused mid-frame is waited for as long as a
+/// silent one (R21), and holds off an upgrade meanwhile, which is busy. For
+/// anyone else it is a frame's own; a lookup's question, however it
+/// trickles, ends sooner, when the acceptor closes the lookup at its 5 s.
+fn frame_reads<'a>(shared: &Shared, conn: &'a Conn) -> By<'a> {
+    if conn.role == Role::Owner {
+        By::until(&conn.sock, Instant::now() + shared.cfg.deadline)
+    } else {
+        By::frame(&conn.sock)
     }
 }
 
@@ -282,7 +295,20 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
             send(&Msg::Snapshot(None));
         }
         Msg::Upgrade { binary } => crate::upgrade::begin(shared, conn, binary),
-        Msg::SetInfo { key, value } if owner => set_info(&mut shared.lock(), &key, &value),
+        Msg::SetInfo { key, value } if owner => {
+            let mut st = shared.lock();
+            // S5 (#1723): a pair past what a jar keeps is refused.
+            match crate::state::pair_fits(&st.info, &key, &value) {
+                Ok(()) => set_info(&mut st, &key, &value),
+                Err(why) => {
+                    drop(st);
+                    send(&Msg::Refused {
+                        reason: reason::INVALID,
+                        why: why.into(),
+                    });
+                }
+            }
+        }
         Msg::Describe => {
             send(&Msg::Description {
                 fields: describe(shared),
@@ -384,6 +410,15 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
         }
         Msg::StoreSnapshot(snap) => {
             let mut st = shared.lock();
+            // S5 (#1723): snapshots past what a jar keeps are refused.
+            if let Err(why) = crate::state::snapshot_fits(&st.snapshots, &snap) {
+                drop(st);
+                send(&Msg::Refused {
+                    reason: reason::INVALID,
+                    why: why.into(),
+                });
+                return;
+            }
             st.snapshots.retain(|s| s.format != snap.format);
             st.snapshots.push(snap);
             // Keep the bytes after the oldest snapshot: either may be used.
@@ -443,8 +478,14 @@ pub(super) fn release(shared: &Shared, id: u64) {
     shared.wake_parked();
 }
 
-/// How long a lookup may wait to ask its one question, or to take its answer.
+/// How long a lookup has from its welcome to ask its one question and take
+/// every answer: each write to it gets only what is left (`Conn::send`).
 pub(super) const LOOKUP_DEADLINE: Duration = Duration::from_secs(5);
+
+/// [`LOOKUP_DEADLINE`], or what a debug build is told to stretch it to.
+pub(super) fn lookup_deadline() -> Duration {
+    crate::limits::stretched(crate::limits::Stretch::Lookup, LOOKUP_DEADLINE)
+}
 
 /// Stream the log to one connection from its cursor, after whatever waits in
 /// its outbox, then the exit once everything before it has gone out.

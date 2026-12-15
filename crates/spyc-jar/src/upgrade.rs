@@ -55,9 +55,11 @@ use anyhow::{Context, anyhow, bail};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage};
 
 use crate::handover;
+use crate::holder::{HolderWent, holder_went, write_until};
 use crate::jar::{Conn, Shared, Who};
 use crate::proto::{Msg, Role, reason};
 use crate::state::ConnState;
+use crate::threads::Unrun;
 
 /// How often an upgrade looks for every thread to have reached its park.
 const PARK_POLL: Duration = Duration::from_millis(20);
@@ -66,8 +68,6 @@ const PARK_POLL: Duration = Duration::from_millis(20);
 pub const FDS_TAG: &[u8; 8] = b"SPYCJARF";
 /// How long a holder has to say it holds the sockets, with the jar parked.
 pub(crate) const HOLDER_ANSWER: Duration = Duration::from_secs(5);
-/// How often a jar whose holder went unanswered looks for its exit status.
-const HOLDER_POLL: Duration = Duration::from_millis(5);
 /// A holder's exit status when the machine can't give it what it needs now.
 ///
 /// It goes before it answers (no thread, review finding A2), and the upgrade
@@ -145,14 +145,12 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
             if let Err(p) = ran
                 && !answered.load(Ordering::SeqCst)
             {
+                let (reason, err) = panicked(&crate::resume::panic_text(p.as_ref()));
                 reply.send(
                     &shared,
                     &Msg::Refused {
-                        reason: reason::UPGRADE_FAILED,
-                        why: format!(
-                            "upgrade refused: it panicked: {}",
-                            crate::resume::panic_text(p.as_ref())
-                        ),
+                        reason,
+                        why: format!("upgrade refused: {err:#}"),
                     },
                 );
             }
@@ -178,25 +176,49 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
 struct Kept {
     named: String,
     copy: PathBuf,
+    lock: Option<crate::store::CopyLock>,
 }
 
 /// The jar's socket, whose record (`record.rs`) says what an upgrade gave
 /// up waiting on: set as the first upgrade begins.
 static RECORD_AT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Write in the jar's record that an upgrade gave up waiting on `what`
-/// (`done` false), or that it has since finished (`done` true): a step a
-/// file system that hangs holds (the owner's ruling on a hung mount).
-fn note_waiting(what: &str, done: bool) {
+/// Where a step an upgrade waited on stands, for the jar's record.
+#[derive(Clone, Copy)]
+enum Waited {
+    /// The upgrade gave up waiting on it.
+    GaveUp,
+    /// Given up on, it has finished.
+    Finished,
+    /// Given up on, it panicked.
+    Panicked,
+}
+
+impl Waited {
+    /// A step given up on that has ended, as `late` hears it.
+    const fn landed<T>(late: &Result<T, String>) -> Self {
+        match late {
+            Ok(_) => Self::Finished,
+            Err(_) => Self::Panicked,
+        }
+    }
+}
+
+/// Write in the jar's record that an upgrade gave up waiting on `what`, or
+/// that it has since finished or panicked (`step`): a step a file system
+/// that hangs holds (the owner's ruling on a hung mount).
+fn note_waiting(what: &str, step: Waited) {
     if let Some(socket) = RECORD_AT.get() {
-        let line = if done {
-            format!(
-                "{what}, which an upgrade gave up waiting on, has finished; upgrades may run again"
-            )
-        } else {
-            format!(
+        let line = match step {
+            Waited::GaveUp => format!(
                 "an upgrade gave up waiting on {what} (a file system that hangs?); it goes on on a thread of its own, and every upgrade is busy until it ends"
-            )
+            ),
+            Waited::Finished => format!(
+                "{what}, which an upgrade gave up waiting on, has finished; upgrades may run again"
+            ),
+            Waited::Panicked => format!(
+                "{what}, which an upgrade gave up waiting on, panicked; upgrades may run again"
+            ),
         };
         crate::record::note(socket, crate::record::Kind::Note, &line);
     }
@@ -235,13 +257,21 @@ impl Drop for Claim {
 /// the claim go and tell `reply` why, then remove the copy it made.
 fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answered: &AtomicBool) {
     crate::threads::panic_if_asked("jar-upgrade");
+    // What the upgrade leaves goes as it ends, however it ends.
+    let mut gone = crate::store::Leftovers::default();
+    // Declared after `gone`, so a panic's unwinding lets the claim go, the
+    // jar unparked, before `gone` is dropped (refuter round 3's blocker).
+    let claim = claim;
     let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner).take();
     // A kept copy of another file goes; one of this file may run again.
-    let (reusable, mut gone) = match kept {
-        Some(k) if k.named == binary => (Some(k.copy), Vec::new()),
-        Some(k) => (None, vec![k.copy]),
-        None => (None, Vec::new()),
-    };
+    // Either's lock goes with `gone`, after the claim, unless kept again.
+    let reusable = kept.and_then(|k| {
+        gone.add(&k.copy);
+        if let Some(lock) = k.lock {
+            gone.hold(&k.copy, lock);
+        }
+        (k.named == binary).then_some(k.copy)
+    });
     let mut copied = None;
     // The blob always has a program (decision M): nothing is copied or run
     // for an upgrade asked before it has started.
@@ -254,32 +284,34 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
         // The copy and the first start share one deadline, paid while the
         // program is still served.
         let started_by = Instant::now() + FIRST_START;
-        match one_file_by(shared, binary, reusable.clone(), started_by) {
+        match one_file_by(shared, binary, reusable, started_by) {
             Ok(image) => {
-                let failed = run(shared, &image.path, started_by);
-                copied = image.copied.then_some(image.path);
-                failed
+                if image.copied {
+                    gone.add(&image.path);
+                    copied = Some(image.path.clone());
+                }
+                if let Some(lock) = image.lock {
+                    gone.hold(&image.path, lock);
+                }
+                run(shared, &image.path, started_by)
             }
             Err(e) => e,
         }
     };
     // Review finding A3: a copy made for an upgrade that didn't happen goes;
-    // a store entry stays. A busy upgrade's copy is kept for the next
-    // request, before the answer, which a request may follow at once (#1964).
-    if let Some(r) = reusable
-        && copied.as_ref() != Some(&r)
+    // a store entry stays. A busy upgrade's copy is kept, locked, for the
+    // next request instead, decided under the claim and before the answer,
+    // which a request may follow at once (#1964): no other upgrade can keep
+    // its own meanwhile, and this one emptied `KEPT` as it began.
+    if why == reason::UPGRADE_BUSY
+        && let Some(copy) = copied
     {
-        gone.push(r);
-    }
-    if let Some(path) = copied {
-        if why == reason::UPGRADE_BUSY {
-            *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept {
-                named: binary.to_string(),
-                copy: path,
-            });
-        } else {
-            gone.push(path);
-        }
+        let lock = gone.keep(&copy);
+        *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept {
+            named: binary.to_string(),
+            copy,
+            lock,
+        });
     }
     drop(claim);
     reply.send(
@@ -292,15 +324,12 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
     answered.store(true, Ordering::SeqCst);
     // A debug build may hold this thread here, just after the answer.
     crate::pause::at("upgrade-answered");
-    // Removed after the answer and the claim, which a hung file system can
-    // then hold neither of (#1721): it holds this thread alone, and the next
-    // request's copy, on the same file system, lingers and keeps later ones busy.
-    for path in gone {
-        // A debug build's removal may be held here, as a hung file system
-        // would hold it.
-        crate::pause::at("copy-removing");
-        crate::store::remove_copy(&path);
-    }
+    // What goes is removed, and the locks let go, after the answer and the
+    // claim, which a file system that hangs can then hold neither of
+    // (#1721). Such a removal holds this thread alone, and the next
+    // request's copy, on the same file system, lingers and keeps every
+    // later one busy.
+    drop(gone);
 }
 
 /// The file this jar runs from: an entry of its store, its own copy, or for
@@ -336,30 +365,36 @@ fn one_file_by(
             // A debug build's copy may be held here, as a hung file system
             // would hold it.
             crate::pause::at("upgrade-copying");
+            crate::pause::at("upgrade-copied");
             one_file(&named, &into, kept.as_deref())
         },
         {
-            let what = format!("the copy of {binary}");
-            move |late: Result<crate::store::OneFile, (u16, anyhow::Error)>| {
-                if let Ok(image) = late
+            let what = format!("reading {binary}");
+            move |late: Result<Result<crate::store::OneFile, (u16, anyhow::Error)>, String>| {
+                if let Ok(Ok(image)) = &late
                     && image.copied
                 {
                     crate::store::remove_copy(&image.path);
                 }
-                note_waiting(&what, true);
+                note_waiting(&what, Waited::landed(&late));
             }
         },
     );
     match copied {
         Ok(Some(done)) => done,
         Ok(None) => {
-            note_waiting(&format!("the copy of {binary}"), false);
-            Err(busy(anyhow!(
-                "{binary} wasn't copied within {FIRST_START:?}"
-            )))
+            note_waiting(&format!("reading {binary}"), Waited::GaveUp);
+            Err(busy(anyhow!("{binary} wasn't read within {FIRST_START:?}")))
         }
-        Err(e) => Err(busy(anyhow!("no thread to copy {binary}: {e}"))),
+        Err(Unrun::Refused(e)) => Err(busy(anyhow!("no thread to copy {binary}: {e}"))),
+        Err(Unrun::Panicked(text)) => Err(panicked(&text)),
     }
+}
+
+/// A panic in an upgrade, wherever it is, as its requester hears it: failed
+/// (7), which spyc doesn't ask again, since asking again repeats the bug.
+pub(crate) fn panicked(text: &str) -> (u16, anyhow::Error) {
+    (reason::UPGRADE_FAILED, anyhow!("it panicked: {text}"))
 }
 
 /// The one file an upgrade to `binary` runs (decision L, part 1), copied
@@ -459,7 +494,7 @@ fn try_run(
         .collect();
     // SPYC-TRAP(jar-upgrade-holder): without these copies, macOS flushes
     // every connection while it is in flight across the `exec`.
-    let holder = Group::new(hold(binary, &held, &blob)?);
+    let holder = hold(binary, &held, &blob)?;
     // The holder holds the sockets, the `exec` not yet made.
     crate::pause::at("upgrade-held");
     drop(blob_write);
@@ -668,7 +703,7 @@ fn hold(
     binary: &Path,
     held: &[BorrowedFd<'_>],
     blob: &[u8],
-) -> Result<std::process::Child, (u16, anyhow::Error)> {
+) -> Result<Group, (u16, anyhow::Error)> {
     let busy = |e: anyhow::Error| (reason::UPGRADE_BUSY, e);
     let (ours, theirs) = crate::jar::pair().context("socketpair").map_err(busy)?;
     // Its start is inside its deadline.
@@ -692,6 +727,9 @@ fn hold(
             e.context(format!("{} didn't hold the handover", binary.display())),
         )
     })?;
+    // The holder started, the sockets not yet sent: a debug build's pause
+    // point.
+    crate::pause::at("holder-started");
     let given = (|| -> anyhow::Result<()> {
         let mut space =
             vec![std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(held.len()))];
@@ -707,6 +745,10 @@ fn hold(
         )?;
         Ok(())
     })();
+    // The sockets sent, the holder not yet answered: a debug build's pause
+    // point, then its fault point.
+    crate::pause::at("holder-sent");
+    crate::pause::at("holder-answering");
     // A holder that closed its end first is judged as one gone unanswered.
     if let Err(e) = given {
         return Err(ended_unanswered(binary, child, until, &e));
@@ -727,7 +769,7 @@ fn hold(
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
             ) =>
         {
-            end_group(child);
+            child.end();
             Err((
                 reason::UPGRADE_BUSY,
                 anyhow!(
@@ -746,12 +788,12 @@ fn hold(
 /// group can't be a stranger's yet when it is ended.
 fn ended_unanswered(
     binary: &Path,
-    child: std::process::Child,
+    child: Group,
     until: Instant,
     e: &dyn std::fmt::Display,
 ) -> (u16, anyhow::Error) {
-    let went = holder_went(&child, until);
-    end_group(child);
+    let went = holder_went(child.child(), until);
+    child.end();
     match went {
         HolderWent::Busy => (
             reason::UPGRADE_BUSY,
@@ -776,63 +818,6 @@ fn ended_unanswered(
     }
 }
 
-/// How a holder whose socket ended before it answered went.
-enum HolderWent {
-    /// It exited [`HOLDER_BUSY`]: the machine couldn't give it what it needs.
-    Busy,
-    /// It exited otherwise, or its status can't be read.
-    Failed,
-    /// It hadn't gone by its deadline.
-    NotYet,
-}
-
-/// How `holder`, whose socket ended before it answered, went: its status
-/// read without reaping it, waited for until `until` at most.
-fn holder_went(holder: &std::process::Child, until: Instant) -> HolderWent {
-    use rustix::process::{WaitId, WaitIdOptions};
-    let pid = rustix::process::Pid::from_child(holder);
-    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    loop {
-        match rustix::process::waitid(WaitId::Pid(pid), options) {
-            Ok(Some(s)) if s.exit_status() == Some(HOLDER_BUSY) => return HolderWent::Busy,
-            Ok(None) | Err(rustix::io::Errno::INTR) => {}
-            Ok(Some(_)) | Err(_) => return HolderWent::Failed,
-        }
-        if Instant::now() >= until {
-            return HolderWent::NotYet;
-        }
-        std::thread::sleep(HOLDER_POLL);
-    }
-}
-
-/// Write all of `bytes` to `sock` by `until`. Written without blocking,
-/// each wait a poll bounded by what's left: a blocking write's timeout
-/// times each sleep inside it, so a reader taking a little at a time would
-/// start it over and over.
-fn write_until(sock: &UnixStream, bytes: &[u8], until: Instant) -> std::io::Result<()> {
-    sock.set_nonblocking(true)?;
-    let mut left = bytes;
-    let written = loop {
-        if left.is_empty() {
-            break Ok(());
-        }
-        match (&*sock).write(left) {
-            Ok(0) => break Err(std::io::ErrorKind::WriteZero.into()),
-            Ok(n) => left = &left[n..],
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                let time = until.saturating_duration_since(Instant::now());
-                if time.is_zero() || !crate::jar::ready(sock, rustix::event::PollFlags::OUT, time) {
-                    break Err(std::io::ErrorKind::TimedOut.into());
-                }
-            }
-            Err(e) => break Err(e),
-        }
-    };
-    let _ = sock.set_nonblocking(false);
-    written
-}
-
 /// What [`start_by`] starts: the subcommand, the debug pause point before it
 /// starts, and the thread that starts it.
 #[derive(Clone, Copy)]
@@ -850,13 +835,14 @@ impl Start {
 /// Start `binary`'s `what` with `stdio` (its standard input, output and
 /// error), leading a process group of its own, by `until`: a start that a
 /// file system that hangs holds is busy then (#1721), and ended if it ever
-/// starts. The OS's own refusal is the caller's to read.
+/// starts. The OS's own refusal is the caller's to read. What starts is a
+/// [`Group`] from its spawn on, so no way out leaves it running.
 pub(crate) fn start_by(
     binary: &Path,
     what: Start,
     stdio: [Stdio; 3],
     until: Instant,
-) -> Result<std::io::Result<std::process::Child>, (u16, anyhow::Error)> {
+) -> Result<std::io::Result<Group>, (u16, anyhow::Error)> {
     let Start(subcommand, point, thread) = what;
     let path = binary.to_path_buf();
     let started = crate::threads::within(
@@ -874,14 +860,14 @@ pub(crate) fn start_by(
                 .stdout(output)
                 .stderr(errors)
                 .spawn()
+                .map(Group::new)
         },
         {
             let what = format!("the start of {} {subcommand}", binary.display());
-            move |late| {
-                if let Ok(child) = late {
-                    end_group(child);
-                }
-                note_waiting(&what, true);
+            move |late: Result<std::io::Result<Group>, String>| {
+                let step = Waited::landed(&late);
+                drop(late);
+                note_waiting(&what, step);
             }
         },
     );
@@ -890,15 +876,16 @@ pub(crate) fn start_by(
         Ok(None) => {
             note_waiting(
                 &format!("the start of {} {subcommand}", binary.display()),
-                false,
+                Waited::GaveUp,
             );
             let check = subcommand == Start::VALIDATOR.0;
             Err(crate::validation::start_late(binary, subcommand, check))
         }
-        Err(e) => Err((
+        Err(Unrun::Refused(e)) => Err((
             reason::UPGRADE_BUSY,
             anyhow!("no thread to start {} {subcommand}: {e}", binary.display()),
         )),
+        Err(Unrun::Panicked(text)) => Err(panicked(&text)),
     }
 }
 

@@ -228,17 +228,21 @@ fn s16_a_panic_in_the_upgrade_gives_its_claim_back() {
     let next = next_binary(jar.dir.path());
     for round in 1..=2 {
         let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
-        let contained = matches!(
-            &answer,
-            Some(Msg::Refused { why, .. }) if why.contains("panic") && !why.contains("already under way")
-        );
-        assert!(
-            contained,
-            "round {round}: the upgrade's panic is refused, its claim given back: {answer:?}"
-        );
+        assert_panicked(answer.as_ref(), &format!("round {round}"));
         count_on(&mut owner, &mut seen, 20, "after the panic's refusal");
     }
     assert_program_survives(&mut jar, owner, "a panic in the upgrade");
+}
+
+/// An upgrade's panic, as the requester hears it: failed (7), saying so.
+fn assert_panicked(answer: Option<&Msg>, what: &str) {
+    assert!(
+        matches!(
+            answer,
+            Some(Msg::Refused { reason: reason::UPGRADE_FAILED, why }) if why.contains("panicked")
+        ),
+        "{what}: the panic is refused as failed: {answer:?}"
+    );
 }
 
 /// Refuter round 1 on #1721: a holder whose socket closes before its
@@ -458,11 +462,13 @@ fn a_copy_whose_removal_hangs_holds_neither_the_answer_nor_the_claim() {
 
 /// The upgrade's steps a panic is tried at: each a debug build's fault
 /// point (`SPYC_JAR_PANIC_AT`), on the upgrade's own thread or one it
-/// starts.
-const PANIC_POINTS: [&str; 8] = [
+/// starts. `validating#2` is the second time the point is reached: the
+/// parked validation's.
+const PANIC_POINTS: [&str; 9] = [
     "upgrade-copying",
     "validator-starting",
     "validating",
+    "validating#2",
     "upgrade-validated",
     "upgrade-rang",
     "upgrade-parked",
@@ -473,7 +479,9 @@ const PANIC_POINTS: [&str; 8] = [
 /// The owner's ruling on S16 (#1721): a panic in an upgrade's own threads is
 /// written to the jar's record and refused, the validator and holder it ran
 /// are ended, the program runs on, and the next request upgrades. A jar
-/// thread's panic ended the jar, the program with it.
+/// thread's panic ended the jar, the program with it. Refuter round 3: a
+/// panic has one answer wherever it is, failed (7), which spyc doesn't ask
+/// again; one in a step on a thread of its own was busy (5), "no thread".
 #[test]
 fn a_panic_at_any_upgrade_step_is_refused_and_the_jar_runs_on() {
     for point in PANIC_POINTS {
@@ -495,17 +503,15 @@ fn a_panic_at_any_upgrade_step_is_refused_and_the_jar_runs_on() {
             ),
         );
         let (answer, _) = upgrade_answer(&mut owner, &mut seen, &watched, UPGRADE_AT_MOST);
-        assert!(
-            matches!(answer, Some(Msg::Refused { .. })),
-            "{point}: the panic is refused: {answer:?}"
-        );
+        assert_panicked(answer.as_ref(), point);
+        let name = point.split('#').next().unwrap_or(point);
         let record = spyc_jar::record::path(&jar.socket);
         eventually(&format!("{point}: the panic in the jar's record"), || {
-            std::fs::read_to_string(&record).is_ok_and(|r| r.contains(point))
+            std::fs::read_to_string(&record).is_ok_and(|r| r.contains(name))
         });
         let text = std::fs::read_to_string(&record).unwrap_or_default();
         assert!(
-            noted_only(&text, point),
+            noted_only(&text, name),
             "{point}: the panic is a note in the jar's record: {text:?}"
         );
         for pid in std::fs::read_to_string(&pids).unwrap_or_default().lines() {
@@ -522,4 +528,184 @@ fn a_panic_at_any_upgrade_step_is_refused_and_the_jar_runs_on() {
         );
         assert_program_survives(&mut jar, owner, point);
     }
+}
+
+/// Refuter round 3: a panic removing a refused upgrade's copy, after the
+/// answer, is written down, and the jar runs on: the next request upgrades.
+#[test]
+fn a_panic_removing_a_copy_leaves_the_jar_running() {
+    let at: &std::path::Path = "copy-removing".as_ref();
+    let mut jar = Jar::start_env(&[("SPYC_JAR_PANIC_AT", at)], &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let refusing = jar_script(
+        jar.dir.path(),
+        "jar-refusing",
+        "validate-handover) exit 1;;",
+    );
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &refusing, UPGRADE_AT_MOST);
+    assert!(
+        matches!(
+            answer,
+            Some(Msg::Refused {
+                reason: reason::UPGRADE_REJECTED,
+                ..
+            })
+        ),
+        "the refusal comes first: {answer:?}"
+    );
+    let record = spyc_jar::record::path(&jar.socket);
+    eventually("the panic in the jar's record", || {
+        std::fs::read_to_string(&record).is_ok_and(|r| r.contains("copy-removing"))
+    });
+    count_on(&mut owner, &mut seen, 20, "after the panic");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "asked again, the upgrade goes through: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a panic removing a copy");
+}
+
+/// Refuter round 3: a step given up on (a copy held at its pause point, as
+/// a hung file system would hold it) that panics once let go
+/// (`upgrade-copied`), or whose clean-up panics (`step-landed`), is written
+/// down as `said`, and upgrades run again. A panic in the clean-up left
+/// every later request busy for the jar's life, and one in the step left
+/// the record without the step's end.
+fn a_step_given_up_on_panics(at: &str, said: &str) {
+    let pause = Pause::new(&["upgrade-copying"]);
+    let [paused, dir] = pause.env();
+    let mut jar = Jar::start_env(
+        &[paused, dir, ("SPYC_JAR_PANIC_AT", at.as_ref())],
+        &[],
+        &counter(),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let held = holding(&pause, "upgrade-copying");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_busy(answer.as_ref(), at);
+    drop(held);
+    let record = spyc_jar::record::path(&jar.socket);
+    eventually(&format!("{at}: the record says {said:?}"), || {
+        std::fs::read_to_string(&record).is_ok_and(|r| r.contains(said))
+    });
+    count_on(&mut owner, &mut seen, 20, "after the panic");
+    let mut patience = Patience::new("the next request to upgrade after the panic");
+    loop {
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        if matches!(answer, Some(Msg::Upgraded { .. })) {
+            break;
+        }
+        assert_busy(answer.as_ref(), at);
+        patience.tick(|| format!("{at}: still busy"));
+    }
+    assert_program_survives(&mut jar, owner, at);
+}
+
+#[test]
+fn a_step_given_up_on_that_panics_is_written_down() {
+    a_step_given_up_on_panics(
+        "upgrade-copied",
+        "which an upgrade gave up waiting on, panicked",
+    );
+}
+
+#[test]
+fn a_panic_after_a_step_given_up_on_lets_upgrades_run_again() {
+    a_step_given_up_on_panics("step-landed", "step-landed");
+}
+
+/// Refuter round 3: a holder is ended with its group from its start on. A
+/// panic after the sockets are sent to it, before it has answered
+/// (`holder-answering`), ends it: one that never reads its end held the
+/// jar's sockets until it chose to go. The jar is held at `holder-started`,
+/// the holder running and the sockets not yet sent, until the holder has
+/// written its pid, which it may do before the jar is there: the test lets
+/// go only once its open of the point's FIFO has returned, which says the
+/// jar is there. Let go before, the jar waited at the point for good.
+#[test]
+fn a_panic_before_the_holder_answers_ends_it() {
+    let pause = Pause::new(&["holder-started"]);
+    let [paused, dir] = pause.env();
+    let at: &std::path::Path = "holder-answering".as_ref();
+    let mut jar = Jar::start_env(&[paused, dir, ("SPYC_JAR_PANIC_AT", at)], &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let pids = jar.dir.path().join("holder.pid");
+    let _strays = Strays(vec![pids.clone()]);
+    let deaf = jar_script(
+        jar.dir.path(),
+        "jar-deaf-holder",
+        &format!(
+            "hold-handover) echo $$ >> {}; exec sleep 600;;",
+            pids.display()
+        ),
+    );
+    let answer = std::thread::scope(|s| {
+        let let_go = s.spawn(|| {
+            let started = pause.reached("holder-started");
+            eventually("the holder's pid", || {
+                std::fs::read_to_string(&pids).is_ok_and(|p| p.ends_with('\n'))
+            });
+            drop(started);
+        });
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &deaf, UPGRADE_AT_MOST);
+        let_go.join().expect("the thread that lets the jar go");
+        answer
+    });
+    assert_panicked(answer.as_ref(), "holder-answering");
+    let holder = std::fs::read_to_string(&pids).expect("the holder's pid");
+    let holder: u32 = holder.trim().parse().expect("a pid");
+    eventually("the holder to be ended", || !running(holder));
+    count_on(&mut owner, &mut seen, 20, "after the panic");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "asked again, the upgrade goes through: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a panic before the holder answered");
+}
+
+/// Refuter round 3 on the sweep: a panic unwinds through an upgrade whose
+/// copy's removal a file system that hangs holds (here at its pause point).
+/// The claim goes first, the jar unparked, and the panic is answered; the
+/// removal holds a thread of its own. Before, the removal ran first and
+/// held the jar parked, its program unserved, until the mount came back.
+#[test]
+fn a_panic_whose_copy_removal_hangs_is_answered_and_the_jar_runs_on() {
+    let pause = Pause::new(&["copy-removing"]);
+    let [paused, dir] = pause.env();
+    let at: &std::path::Path = "upgrade-parked".as_ref();
+    let mut jar = Jar::start_env(&[paused, dir, ("SPYC_JAR_PANIC_AT", at)], &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut seen = read_while_it_comes(&mut owner, true, |s| {
+        counts(s).last().is_some_and(|n| *n >= 5)
+    });
+    let held = holding(&pause, "copy-removing");
+    let next = next_binary(jar.dir.path());
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert_panicked(answer.as_ref(), "upgrade-parked");
+    count_on(&mut owner, &mut seen, 20, "while the copy's removal hangs");
+    drop(held);
+    let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "asked again, the upgrade goes through: {answer:?}"
+    );
+    assert_program_survives(&mut jar, owner, "a panic whose copy's removal hung");
 }
