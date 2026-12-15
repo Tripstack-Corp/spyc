@@ -889,6 +889,32 @@ fn display_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it: the start's sweep of staging trees deletes nothing in the folder
+    /// the link leads to (refuter round 2, F3).
+    #[test]
+    fn the_staging_sweep_follows_no_link_swapped_in_for_the_held_state_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // A pid no process has: above any pid_max.
+        let member = mine.join("archives/2000000000-abc/member");
+        std::fs::create_dir_all(member.parent().unwrap()).unwrap();
+        std::fs::write(&member, "the user's").unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        crate::state::with_state_root(&root, super::sweep_orphan_staging);
+        assert_eq!(
+            std::fs::read_to_string(&member).ok().as_deref(),
+            Some("the user's"),
+            "the sweep deleted through the link swapped in for the state root"
+        );
+    }
+
     use super::*;
 
     #[test]
