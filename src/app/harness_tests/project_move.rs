@@ -191,9 +191,11 @@ fn a_spyc_never_starts_with_a_running_sessions_name() {
 
 /// #1732, the refuter's: a running session's jar holds its lock, and the
 /// lock is what a launch reads; a dead session's name, its lock free, can
-/// be drawn again. The jar is held after it takes its lock and before it
-/// binds its socket (a debug build's `lock-taken` pause point), where a
-/// loaded machine can keep it (#2021).
+/// be drawn again. A launch lists the sessions by their sockets, and a
+/// session's start returns once its jar holds its lock, which the jar takes
+/// before it binds its socket: the test draws once the jar's socket is
+/// listed. The jar is held between the two (a debug build's `lock-taken`
+/// pause point), where a loaded machine can keep it (#2021).
 #[test]
 fn a_launch_reads_a_sessions_lock_and_draws_a_dead_ones_name_again() {
     use crate::fork_lock::Fork;
@@ -273,16 +275,14 @@ fn a_launch_reads_a_sessions_lock_and_draws_a_dead_ones_name_again() {
         crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
         name
     };
-    let past_the_live = draw(&["CLOVE_TARRAGON", "GINGER_MACE"]);
-    let the_dead = draw(&["SAGE_MACE", "GINGER_MACE"]);
     drop(holding);
-    // Bound, the jar's socket is where the test's directory finds the jar
-    // to end it.
     crate::patience::until(
         "the jar to bind its socket",
         Duration::from_millis(20),
         listed,
     );
+    let past_the_live = draw(&["CLOVE_TARRAGON", "GINGER_MACE"]);
+    let the_dead = draw(&["SAGE_MACE", "GINGER_MACE"]);
     assert_eq!(
         past_the_live, "GINGER_MACE",
         "a running session's name, by its lock"
