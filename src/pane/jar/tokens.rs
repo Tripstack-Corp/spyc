@@ -303,6 +303,44 @@ mod tests {
         );
     }
 
+    /// The state root swapped for a link after spyc's start checked it, to a
+    /// folder of the user's with a `jar-tokens/` in it (refuter round 2, F3):
+    /// a token is neither read nor forgotten through the link, and the one
+    /// saved in the root spyc checked is.
+    #[test]
+    fn a_token_is_read_and_forgotten_in_the_checked_state_root_not_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::create_dir_all(mine.join("jar-tokens")).unwrap();
+        std::fs::write(mine.join("jar-tokens").join("a1"), "not spyc's").unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        let place = place_in(&root);
+        let socket = place.sockets().join("a1.sock");
+        crate::state::with_state_root(&root, || super::save(&place, &socket, b"secret")).unwrap();
+        let checked = tmp.path().join("spyc.checked");
+        std::fs::rename(&root, &checked).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        let loaded = crate::state::with_state_root(&root, || super::load(&place, &socket));
+        assert_eq!(
+            loaded.as_deref(),
+            Some(&b"secret"[..]),
+            "the token wasn't read from the state root spyc checked"
+        );
+        crate::state::with_state_root(&root, || super::forget(&place, &socket));
+        assert_eq!(
+            std::fs::read_to_string(mine.join("jar-tokens").join("a1")).unwrap(),
+            "not spyc's",
+            "a file was forgotten through the link"
+        );
+        assert!(
+            !checked.join("jar-tokens").join("a1").exists(),
+            "the token in the state root spyc checked wasn't forgotten"
+        );
+    }
+
     /// A `jar-tokens/` of this user's that others can read, made by hand or
     /// put back from a backup, is closed again: `0700`, this user's tokens in
     /// it kept, and the new token written.

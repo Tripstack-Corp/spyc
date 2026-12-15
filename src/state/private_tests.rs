@@ -398,6 +398,80 @@ fn a_state_root_swapped_after_its_check_redirects_no_write() {
     );
 }
 
+/// Every file under `root`, a link listed and never followed, with what it
+/// holds: a folder's and a link's bytes are empty.
+fn contents(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    listing(root)
+        .into_iter()
+        .map(|(path, kind, _)| {
+            let bytes = if kind == "file" {
+                std::fs::read(&path).expect("a listed file")
+            } else {
+                Vec::new()
+            };
+            (path, bytes)
+        })
+        .collect()
+}
+
+/// The state root renamed away after spyc's start checked and held it, and a
+/// link to a folder of the user's put in its place (refuter round 2, F3): the
+/// session save and its prune, a session's removal, the stderr logs' sweep,
+/// the MCP sidecars' and context files' sweeps and the start's health check
+/// write, read and delete nothing in that folder. What they do goes to the
+/// root spyc checked.
+#[test]
+fn nothing_follows_a_link_swapped_in_for_the_held_state_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let moved = tmp.path().join("moved");
+    let mine = tmp.path().join("mine");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // A pid no process has: above any pid_max.
+    let gone = 2_000_000_000u32;
+    for dir in ["sessions", "stderr", "inventory"] {
+        std::fs::create_dir_all(mine.join(dir)).unwrap();
+    }
+    for n in 1..=24 {
+        std::fs::write(
+            mine.join(format!("sessions/data{n:02}.json")),
+            format!("{{\"n\":{n}}}"),
+        )
+        .unwrap();
+    }
+    std::fs::write(mine.join("sessions/7.json"), "{}").unwrap();
+    std::fs::write(mine.join(format!("stderr/{gone}.log")), "").unwrap();
+    std::fs::write(mine.join(format!("mcp-{gone}.root")), "/work").unwrap();
+    std::fs::write(mine.join(format!(".spyc-context-{gone}.json")), "{}").unwrap();
+    std::fs::write(mine.join("inventory/orphan.json"), "{}").unwrap();
+    std::fs::write(mine.join("sessions/bad.json"), "not json").unwrap();
+    settle_root_at(&root).expect("this user's own state directory");
+    std::fs::rename(&root, &moved).unwrap();
+    std::os::unix::fs::symlink(&mine, &root).unwrap();
+    let before = contents(&mine);
+    crate::state::with_state_root(&root, || {
+        for id in 1..=3 {
+            let _ = save_session(&session(id));
+        }
+        let _ = save_session_durably(&session(4));
+        let _ = crate::state::sessions::remove_session(7);
+        crate::stderr_capture::prune();
+        crate::mcp::sweep_orphan_root_markers(&root, std::process::id());
+        crate::context::sweep_orphan_context_files(&root, std::process::id());
+        crate::state::health::check(&root);
+    });
+    assert_eq!(
+        contents(&mine),
+        before,
+        "spyc wrote, or deleted, through the link swapped in for its state root"
+    );
+    assert!(
+        moved.join("sessions/4.json").is_file(),
+        "premise: the save went to the state root spyc checked"
+    );
+}
+
 /// A folder above the state root and below `$HOME` that is another user's
 /// stops spyc, naming it and its owner: that user could swap the state root
 /// for a link (refuter round 1, F1).
