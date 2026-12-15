@@ -22,6 +22,10 @@
 //! time can't say, since an upgrade in place keeps the pid; it is only the
 //! answer for a spyc that predates the question.
 //!
+//! A session whose spyc ends with no quit of its own, a crash or a panic,
+//! ends its jar; its tabs' jars run on, and `spyc attach`, its terminal given
+//! back, says that `spyc -r` brings the session back (`ended_hint`).
+//!
 //! The terminal's SSH agent goes with it: `spyc attach` names it, and the
 //! session's spyc points its tabs there (`pane::ssh_agent`).
 //!
@@ -38,6 +42,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 
 use super::place::{SocketState, socket_state, this_users_sessions, tokens_dir};
+use crate::state::sessions::Manifest;
 
 /// How long a takeover waits for the old client to let go: past the longest
 /// a jar is silent, parked for an upgrade (asserted in `super`), so a busy
@@ -119,6 +124,9 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     // the jar's lock, or the spyc it ran gone by its start time.
     if session_ended(&chosen.socket) || spyc.is_some_and(gone) {
         super::session::forget_token(&chosen.socket);
+        if let Some(hint) = ended_hint(&chosen.name) {
+            eprintln!("spyc: {hint}");
+        }
     }
     attached
 }
@@ -529,10 +537,62 @@ fn or_restore(
 /// no spyc owns it: a jar lingers a while with its program's exit, one that
 /// doesn't answer says nothing, and one another spyc took back stays with it
 /// (`spyc -r` leaves its tab detached), so none of them counts.
-fn restorable(manifests: &[crate::state::sessions::Manifest]) -> Vec<String> {
-    let mut names: Vec<String> = manifests
-        .iter()
-        .filter(|m| !m.running())
+fn restorable(manifests: &[Manifest]) -> Vec<String> {
+    let mut names = holding(manifests.iter(), Manifest::running, |socket| {
+        jar_said(socket).is_some_and(|fields| runs_unowned(&fields))
+    });
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// What `spyc attach` says as the session `name` it was attached to ends
+/// with no quit of its own, a crash or a panic: that `spyc -r` brings back
+/// what its tabs still run.
+fn ended_hint(name: &str) -> Option<String> {
+    ended_hint_in(&crate::state::sessions::load_manifests(), name)
+}
+
+/// [`ended_hint`], the saved sessions `manifests`.
+pub fn ended_hint_in(manifests: &[Manifest], name: &str) -> Option<String> {
+    restore_hint(&left_running(manifests, name, Manifest::running, jar_said))
+}
+
+/// The saved session `name` in `manifests`, when no spyc runs it (`running`)
+/// while a tab's or task's jar says (`said`) its program still runs. Its jars
+/// may not yet have heard their owner go, so one that names it still counts.
+fn left_running(
+    manifests: &[Manifest],
+    name: &str,
+    running: impl Fn(&Manifest) -> bool,
+    said: impl Fn(&Path) -> Option<Fields>,
+) -> Vec<String> {
+    let named = manifests.iter().filter(|m| m.name == name);
+    holding(named, running, |socket| {
+        said(socket).is_some_and(|fields| runs_on(&fields))
+    })
+}
+
+/// A jar's description, as `describe` gives it.
+type Fields = Vec<(String, String)>;
+
+/// What the jar at `socket` says of itself, when this spyc keeps its token
+/// and it answers.
+fn jar_said(socket: &Path) -> Option<Fields> {
+    super::token_known(None, socket)
+        .then(|| super::place::describe(socket).ok())
+        .flatten()
+}
+
+/// The names of `manifests` that no spyc runs (`running`) while a tab's or
+/// task's jar `runs`.
+fn holding<'a>(
+    manifests: impl Iterator<Item = &'a Manifest>,
+    running: impl Fn(&Manifest) -> bool,
+    runs: impl Fn(&Path) -> bool,
+) -> Vec<String> {
+    manifests
+        .filter(|m| !running(m))
         .filter(|m| {
             let tabs = m
                 .projects
@@ -540,24 +600,21 @@ fn restorable(manifests: &[crate::state::sessions::Manifest]) -> Vec<String> {
                 .flat_map(|p| &p.tabs)
                 .filter_map(|t| t.jar_socket.as_deref());
             let tasks = m.tasks.iter().map(|t| t.jar_socket.as_path());
-            tabs.chain(tasks)
-                .any(|socket| super::token_known(None, socket) && runs_unowned(socket))
+            tabs.chain(tasks).any(&runs)
         })
         .map(|m| m.name.clone())
-        .collect();
-    names.sort();
-    names.dedup();
-    names
+        .collect()
 }
 
-/// Whether the jar at `socket` says its program runs with no spyc owning it:
-/// it answers, holds no exit, and has no owner connected.
-fn runs_unowned(socket: &Path) -> bool {
-    super::place::describe(socket).is_ok_and(|fields| {
-        !fields
-            .iter()
-            .any(|(k, v)| k == "exit" || (k == "owner" && v == "connected"))
-    })
+/// Whether a jar that says `fields` runs its program: it holds no exit.
+fn runs_on(fields: &[(String, String)]) -> bool {
+    !fields.iter().any(|(k, _)| k == "exit")
+}
+
+/// Whether a jar that says `fields` runs its program with no spyc owning
+/// it: it holds no exit, and has no owner connected.
+fn runs_unowned(fields: &[(String, String)]) -> bool {
+    runs_on(fields) && !fields.iter().any(|(k, v)| k == "owner" && v == "connected")
 }
 
 /// What `spyc attach` adds for the saved sessions `names` (one unnamed is
@@ -670,6 +727,72 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::fork_lock::Fork;
+
+    /// A saved session `name` with one task, whose jar is at `/tmp/held.sock`.
+    fn saved(name: &str) -> Manifest {
+        let mut m = Manifest::one_project(1, 0, name, "/tmp", Vec::new());
+        m.tasks.push(crate::state::sessions::SavedTask {
+            title: "t".into(),
+            cmd_display: "t".into(),
+            jar_socket: PathBuf::from("/tmp/held.sock"),
+        });
+        m
+    }
+
+    /// What a jar says: `pairs` as its description.
+    fn says(pairs: &[(&str, &str)]) -> Fields {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect()
+    }
+
+    /// No session named.
+    const NONE: [String; 0] = [];
+
+    /// #1875: as an attached session's spyc crashes, its jars may still name
+    /// it as their owner, not having heard it go: the hint counts a jar whose
+    /// program runs, owned or not, and none that holds its program's exit.
+    #[test]
+    fn a_crashed_sessions_hint_counts_a_jar_that_still_names_its_owner() {
+        let manifests = [saved("ANISE"), saved("CLOVE")];
+        let ended_with = |fields: Option<Fields>| {
+            left_running(&manifests, "ANISE", |_| false, move |_| fields.clone())
+        };
+        assert_eq!(
+            ended_with(Some(says(&[("owner", "connected")]))),
+            ["ANISE"],
+            "a jar still owned by the crashed spyc isn't counted"
+        );
+        assert_eq!(ended_with(Some(says(&[("owner", "none")]))), ["ANISE"]);
+        assert_eq!(
+            ended_with(Some(says(&[("owner", "none"), ("exit", "0")]))),
+            NONE
+        );
+        assert_eq!(
+            ended_with(None),
+            NONE,
+            "a jar that doesn't answer is counted"
+        );
+    }
+
+    /// #1875: a saved session a spyc runs is no session to bring back, whatever
+    /// its jars say: neither the crash's hint nor the list `spyc attach` gives
+    /// with no session running names it.
+    #[test]
+    fn a_session_a_spyc_runs_is_never_one_to_bring_back() {
+        let manifests = [saved("ANISE")];
+        let running = |runs: bool| {
+            left_running(
+                &manifests,
+                "ANISE",
+                move |_| runs,
+                |_| Some(says(&[("owner", "none")])),
+            )
+        };
+        assert_eq!(running(false), ["ANISE"], "premise: its jar runs on");
+        assert_eq!(running(true), NONE, "a session a spyc runs is named");
+    }
 
     /// The start_of refuter's m1: a live spyc whose start can't be read just
     /// now hasn't gone, so `spyc attach` keeps its session's token rather
