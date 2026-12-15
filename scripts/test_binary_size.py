@@ -263,6 +263,18 @@ class BinarySizeBudget(unittest.TestCase):
         missing = sorted(f"{name} ({at})" for name, at in knobs.items() if name not in listed)
         self.assertEqual(missing, [], "debug knobs binary-size.sh doesn't look for")
 
+    def test_a_knob_named_in_a_raw_string_is_found(self):
+        # A knob read by its name in a raw string is found as one in a plain
+        # string is, so a new one can't stay off the list the check looks for
+        # (#1793, rref45's X8). A raw string that is not a whole name is
+        # still emptied, its lines kept.
+        for written in ('r"SPYC_NEW_KNOB"', 'r#"SPYC_NEW_KNOB"#'):
+            s = cleaned(f"#[cfg(debug_assertions)]\nfn f() {{ std::env::var_os({written}); }}\n")
+            self.assertIn('"SPYC_NEW_KNOB"', s, f"{written}: {s!r}")
+        s = cleaned('let a = r"SPYC_A and more\n";\nlet b = 1;\n')
+        self.assertNotIn("SPYC_A", s)
+        self.assertEqual(s.count("\n"), 3, repr(s))
+
     def test_each_knob_the_check_looks_for_is_read_by_a_debug_build_alone(self):
         # The other half, run before any release build: a name binary-size.sh
         # fails a release binary for is never in code a release build compiles.
