@@ -8,10 +8,11 @@
 //! spyc's own environment: the shell is this machine's `$SHELL` path, and a
 //! built tab's program is looked up on spyc's own `PATH`, never on the one
 //! the copy's project saved with `:setenv -p` where it ran. The tab records
-//! what it started, so `^a R` and a save run the same. Either runs through
-//! this machine's `$SHELL` ([`wrapper`]), never the one the project saved,
-//! and without the `ENV` and `ZDOTDIR` the project saved ([`saved_env`]), so
-//! its shell reads only this machine's own start-up files.
+//! what it started, so `^a R` and a save run the same. Either, and its
+//! `^a R`, runs through this machine's `$SHELL` ([`wrapper`]), never the one
+//! the project saved, with this machine's `$SHELL` as its `SHELL` and without
+//! the `ENV` and `ZDOTDIR` the project saved ([`start_env`]), so its shell
+//! reads only this machine's own start-up files.
 
 /// `$SHELL` as spyc's own environment has it on the machine the copy opens
 /// on. Never a project's `:setenv` (`crate::envset::var`): a restored
@@ -78,22 +79,28 @@ pub(super) fn wrapper(shell: Option<&str>) -> String {
         .unwrap_or_else(|| "/bin/sh".to_owned())
 }
 
-/// The `:setenv` variables of `env` a tab starts with: every one, but
-/// for what a copy starts by itself (`copys_own`) not `ENV` or `ZDOTDIR`,
-/// which name the start-up files a shell reads (the owner's ruling of
-/// 2026-12-14). A held tab and `^a R` keep them all.
-pub(in crate::app) fn saved_env(
+/// The `:setenv` variables of `env` a tab starts with, and the shell that
+/// runs its command in place of the project's `$SHELL`. `here` is given for
+/// what a copy starts by itself and that tab's `^a R`: this machine's
+/// `$SHELL` as the copy read it, empty when unset. It runs the command
+/// ([`wrapper`]) and is the program's `SHELL`, and the saved `ENV` and
+/// `ZDOTDIR`, which name the start-up files a shell reads, are left out (the
+/// owner's rulings of 2026-12-14 and 2026-12-15). Every other start, a held
+/// tab's `^a R` included, gets every variable and the project's `$SHELL`.
+pub(in crate::app) fn start_env(
     env: &crate::envset::ProjectEnv,
-    copys_own: bool,
-) -> Vec<(String, String)> {
+    here: Option<&str>,
+) -> (Vec<(String, String)>, Option<String>) {
     let pairs = env.pairs();
-    if !copys_own {
-        return pairs;
-    }
-    pairs
+    let Some(here) = here else {
+        return (pairs, None);
+    };
+    let pairs = pairs
         .into_iter()
-        .filter(|(name, _)| !matches!(name.as_str(), "ENV" | "ZDOTDIR"))
-        .collect()
+        .filter(|(name, _)| !matches!(name.as_str(), "ENV" | "ZDOTDIR" | "SHELL"))
+        .chain((!here.is_empty()).then(|| ("SHELL".to_owned(), here.to_owned())))
+        .collect();
+    (pairs, Some(wrapper(Some(here))))
 }
 
 /// `program` as spyc's own environment finds it: a path with a `/` as it

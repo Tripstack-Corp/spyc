@@ -898,9 +898,11 @@ so a save and `^a R` run the same. Either runs through this machine's `$SHELL`
 (`shell_tab::wrapper`), never through one the project saved: the shell that
 wraps a tab's command (`shell::pane_invocation`) is otherwise the starting
 project's own, read from the variables its start is given. It also starts
-without the `ENV` and `ZDOTDIR` the project saved (`shell_tab::saved_env`), so
-a shell reads only this machine's start-up files; every other saved variable
-applies. `^a R` starts the rest as saved, in the project's saved environment,
+with this machine's `$SHELL` as its `SHELL` and without the `ENV` and
+`ZDOTDIR` the project saved (`shell_tab::start_env`), so a shell reads only
+this machine's start-up files; every other saved variable applies. The tab
+keeps this machine's `$SHELL` (`TabInfo::machine_shell`, never saved), so its
+`^a R` starts the same way. `^a R` starts the rest as saved, in the project's saved environment,
 its `$SHELL`, `ENV` and `ZDOTDIR` included. Each tab it
 leaves unstarted is saved with the host (`SavedTab::copy_of`), and every later
 restore of that record, by any path, leaves it unstarted too: the copy's own

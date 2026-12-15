@@ -222,24 +222,27 @@ impl App {
         slot: TabSlot,
         record: Record,
     ) -> bool {
-        let (home, hint, claude_home, built) = match slot {
-            TabSlot::Append => (None, None, None, false),
+        let (home, hint, claude_home, built, here) = match slot {
+            TabSlot::Append => (None, None, None, false, None),
             TabSlot::Replace(idx) => self
                 .runtime
                 .project()
                 .pane_tabs
                 .as_ref()
                 .and_then(|tabs| tabs.tabs().get(idx))
-                .map_or((None, None, None, false), |entry| {
+                .map_or((None, None, None, false, None), |entry| {
                     (
                         entry.info.codex_home.clone(),
                         entry.info.agent_hint,
                         entry.info.claude_home.clone(),
                         entry.info.built_by_spyc,
+                        entry.info.machine_shell.clone(),
                     )
                 }),
         };
-        let spawned = self.spawn_tab_for(cmd, cwd, slot, home.as_deref(), record, hint, None);
+        // A tab a copy started by itself starts again as it first did (#1848).
+        let spawned =
+            self.spawn_tab_for(cmd, cwd, slot, home.as_deref(), record, hint, here.as_deref());
         // The same command again, so the same Claude home until it reports,
         // and built by whoever built it before (#1848).
         if spawned
@@ -279,10 +282,11 @@ impl App {
     }
 
     /// [`Self::spawn_pane_tab`], asking first the jar `record` names. `here`
-    /// is this machine's `$SHELL` for what a copy starts by itself (#1848): it
-    /// runs the command in place of the project's (`crate::pane::Launch::shell`),
-    /// and the saved `ENV` and `ZDOTDIR` are left out
-    /// (`session_restore::shell_tab::saved_env`).
+    /// is this machine's `$SHELL`, empty when unset, for what a copy starts by
+    /// itself and that tab's `^a R` (#1848): it runs the command in place of
+    /// the project's (`crate::pane::Launch::shell`) and is the program's
+    /// `SHELL`, and the saved `ENV` and `ZDOTDIR` are left out
+    /// (`session_restore::shell_tab::start_env`). The tab keeps it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_tab_for(
         &mut self,
@@ -321,6 +325,7 @@ impl App {
             info.id.clone_from(&saved.pane_id);
         }
         info.agent_hint = hint;
+        info.machine_shell = here.map(str::to_owned);
         info.status_hooks_at_spawn = super::wiring::hooks_present(kind);
         let is_agent = kind != crate::state::sessions::AgentKind::Other;
         match kind {
@@ -361,7 +366,7 @@ impl App {
         let command = self.spawn_command(cmd).into_owned();
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
-        let project_env = shell_tab::saved_env(&self.state.active_project().env, here.is_some());
+        let (project_env, wrapper) = shell_tab::start_env(&self.state.active_project().env, here);
         let launch = crate::pane::Launch {
             command: &command,
             rows,
@@ -370,7 +375,7 @@ impl App {
             context_path: &context_path,
             extra_env: &extra_env,
             project_env: &project_env,
-            shell: here,
+            shell: wrapper.as_deref(),
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
             record: None,

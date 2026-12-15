@@ -208,6 +208,11 @@ pub struct TabInfo {
     /// spyc built this tab's command itself (#1848): `Action::ResumePane`'s,
     /// or what a restart, fork or restore carries from such a tab.
     pub built_by_spyc: bool,
+    /// This machine's `$SHELL`, empty when unset, for a tab a copy of a
+    /// session saved elsewhere started by itself (#1848): it runs the tab's
+    /// command and is its program's `SHELL`, and the saved `ENV` and
+    /// `ZDOTDIR` are left out, at `^a R` too. Never saved.
+    pub machine_shell: Option<String>,
     /// Phase seed for the "spicy pulse" animation: a per-tab `u64` added
     /// (wrapping) to the shared anim frame before the colour lookup, so every
     /// tab starts at a distinct point in the 6-phase cycle and the dots don't
@@ -471,6 +476,7 @@ impl TabInfo {
             carried_live: None,
             copy_of: None,
             built_by_spyc: false,
+            machine_shell: None,
             anim_phase_offset,
             spawn_at: std::time::Instant::now(),
             spawn_epoch_secs: crate::sysinfo::epoch_secs(),
