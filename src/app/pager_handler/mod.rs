@@ -899,7 +899,7 @@ impl App {
         let cmd = format!(
             "{} {}",
             argv.join(" "),
-            shell::shell_quote(&path.display().to_string()),
+            file_view::quoted_for_pager(path)
         );
         self.spawn_top_overlay(&cmd);
     }

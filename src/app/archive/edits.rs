@@ -28,6 +28,18 @@ pub struct StagingWatch {
     tx: Sender<Seen>,
 }
 
+/// A member's staged copy handed to an editor as a copy in a private
+/// temporary folder (`App::editor_target`). The folder goes when this does.
+#[derive(Debug)]
+pub struct EditorCopy {
+    archive: PathBuf,
+    staged: PathBuf,
+    copy: PathBuf,
+    /// The copy's size and modification time when spyc last looked.
+    seen: Option<(u64, std::time::SystemTime)>,
+    _dir: tempfile::TempDir,
+}
+
 /// What a staging watch saw.
 pub(in crate::app) enum Seen {
     /// These paths changed.
@@ -143,6 +155,92 @@ impl App {
         }
     }
 
+    /// The file an editor is handed for `real`. A member's staged copy is
+    /// copied, read through the held state root, into a new private
+    /// temporary folder (`state::private::temp_dir`), so the editor never
+    /// writes into the state directory by a path; [`Self::put_back_edits`]
+    /// puts what it saves there back. Any other file is itself.
+    pub(in crate::app) fn editor_target(&mut self, real: &Path) -> anyhow::Result<PathBuf> {
+        use anyhow::Context as _;
+        let Some((archive, _)) = self.staged_owner(real) else {
+            return Ok(real.to_path_buf());
+        };
+        if let Some(open) = self.runtime.editor_copies.iter().find(|c| c.staged == real) {
+            return Ok(open.copy.clone());
+        }
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut crate::state::private::open_member(real)?, &mut bytes)
+            .with_context(|| format!("reading {}", real.display()))?;
+        let dir = crate::state::private::temp_dir("spyc-edit-")?;
+        let copy = dir
+            .path()
+            .join(real.file_name().context("a staged copy has a name")?);
+        crate::state::private::write(&copy, &bytes)
+            .with_context(|| format!("writing {}", copy.display()))?;
+        self.runtime.editor_copies.push(EditorCopy {
+            archive,
+            staged: real.to_path_buf(),
+            seen: stamp(&copy),
+            copy: copy.clone(),
+            _dir: dir,
+        });
+        Ok(copy)
+    }
+
+    /// The file an editor is handed for `real`, watched for edits when it is
+    /// a member's staged copy ([`Self::editor_target`]); `None`, and why
+    /// flashed, when it can't be made.
+    pub(in crate::app) fn editor_file(&mut self, real: &Path) -> Option<PathBuf> {
+        self.watch_for_edits(real);
+        match self.editor_target(real) {
+            Ok(target) => Some(target),
+            Err(e) => {
+                self.state.flash_error(format!("archive: {e:#}"));
+                None
+            }
+        }
+    }
+
+    /// Put each editor's copy whose size or time changed since spyc last
+    /// looked back in its staged copy, through the held state root, when
+    /// its bytes differ from the staged ones. A copy whose mount is gone is
+    /// dropped with its folder.
+    pub(in crate::app) fn put_back_edits(&mut self) {
+        if self.runtime.editor_copies.is_empty() {
+            return;
+        }
+        let mounts = &self.state.mounts;
+        self.runtime
+            .editor_copies
+            .retain(|c| mounts.get(&c.archive).is_some());
+        let mut failed = Vec::new();
+        for c in &mut self.runtime.editor_copies {
+            let now = stamp(&c.copy);
+            if now == c.seen {
+                continue;
+            }
+            c.seen = now;
+            let Ok(saved) = std::fs::read(&c.copy) else {
+                continue;
+            };
+            let mut staged = Vec::new();
+            let same = crate::state::private::open_member(&c.staged)
+                .and_then(|mut f| std::io::Read::read_to_end(&mut f, &mut staged))
+                .is_ok()
+                && staged == saved;
+            if !same && let Err(e) = crate::state::private::write(&c.staged, &saved) {
+                failed.push(format!(
+                    "archive: putting back {}: {e:#}; the edit is at {}",
+                    c.staged.display(),
+                    c.copy.display()
+                ));
+            }
+        }
+        for why in failed {
+            self.state.flash_error(why);
+        }
+    }
+
     /// Why the staged file `real` can't go to an editor: it is a member of a
     /// read-only mount, which could never take the edit back. `None` for any
     /// other file.
@@ -201,22 +299,11 @@ impl App {
     /// Open an already-extracted member. The pager's own planner takes it from
     /// here — by now it's an ordinary local file, so `D`'s top pane gets what
     /// `D` on a file gets.
-    ///
-    /// The pager reads it through the held state root
-    /// (`state::private::member_path`), so a link swapped in for the root
-    /// since spyc's start shows nothing of anyone's.
+    /// The pager reads it through the held state root (`build_pager_view`).
     pub(super) fn open_staged_in_pager(&mut self, real: &Path, dest: PagerDest) {
-        let real = match crate::state::private::member_path(real) {
-            Ok(held) => held,
-            Err(e) => {
-                self.state
-                    .flash_error(format!("archive: {}: {e:#}", real.display()));
-                return;
-            }
-        };
         let op = match dest {
-            PagerDest::TopPane => self.plan_display_in_pane(&real),
-            PagerDest::Overlay { .. } => self.plan_pager_open(&real, None, dest),
+            PagerDest::TopPane => self.plan_display_in_pane(real),
+            PagerDest::Overlay { .. } => self.plan_pager_open(real, None, dest),
         };
         if let Some(op) = op {
             self.spawn_file_op(op);
@@ -344,6 +431,7 @@ impl App {
     /// member it recorded when `every` is set, or it recorded at most
     /// [`AUTO_SCAN_MAX`].
     fn edit_candidates(&mut self, every: bool) -> Vec<(PathBuf, Vec<String>)> {
+        self.put_back_edits();
         self.note_staging_edits();
         let mut out = Vec::new();
         for m in self.state.mounts.iter() {
@@ -565,6 +653,12 @@ fn changed_among(mount: &ArchiveMount, candidates: &[String]) -> Vec<String> {
         })
         .cloned()
         .collect()
+}
+
+/// The size and modification time of the file at `path`.
+fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let md = std::fs::metadata(path).ok()?;
+    Some((md.len(), md.modified().ok()?))
 }
 
 /// Whether anything staged differs from what spyc recorded when it wrote it.

@@ -2876,6 +2876,18 @@ per-name check can see that composition. So:
 staged copy is owner-rw so spyc can read and rewrite its own cache; the mode a
 repack writes back comes from the index, never off disk.
 
+**A staged copy is reached through the held state root, never by its path**
+(`state::private`). The staging tree is under the state directory, and a link
+swapped in for the root after spyc's start must lead nowhere: the repack, the
+check of a late edit and the clean-up of an addition look, read, move and
+remove through the held handle; the pager reads a member at
+`state::private::member_path`, which on Linux names it through
+`/proc/<pid>/fd/<fd>`; and an editor is handed a copy in a new private
+temporary folder (`App::editor_target`), whose saves are put back through
+the held root at the next check for changes when their bytes differ from the
+staged copy's (`App::put_back_edits`). On macOS, which has no `/proc`, the
+pager and `$PAGER` get the plain path, checked just before.
+
 **Seekable vs streamed.** A zip or plain tar is indexed only and materialized
 per entry. A compressed tar cannot be listed without decompressing it, so it
 extracts as it streams under `[archive] extract_budget_mb` — the budget counts

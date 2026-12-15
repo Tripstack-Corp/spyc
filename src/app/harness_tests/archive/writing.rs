@@ -431,10 +431,11 @@ fn editing_a_member_opens_the_extracted_copy() {
             Effect::ForegroundExec { args, .. } => args.last().cloned(),
             _ => None,
         });
+        let target = target.expect("an editor");
         assert_eq!(
-            target.as_deref(),
-            Some(staging.join("README.md").to_string_lossy().as_ref()),
-            "the editor opens the extracted copy, not the member path"
+            std::fs::read(&target).ok(),
+            std::fs::read(staging.join("README.md")).ok(),
+            "the editor opens a copy of the extracted bytes, not the member path"
         );
     });
 }

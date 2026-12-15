@@ -25,7 +25,7 @@ mod writes;
 
 pub(super) use writes::{Held, LateEdits, hold_late_edits};
 
-pub(super) use edits::StagingWatch;
+pub(super) use edits::{EditorCopy, StagingWatch};
 use edits::differs;
 pub(super) use edits::on_disk_stats;
 #[cfg(test)]
@@ -673,14 +673,17 @@ impl App {
                 Vec::new()
             }
             MaterializeThen::Edit { in_pane } => {
-                // Watch it from here: whatever the editor writes to this copy is
-                // the only record that the member changed.
-                self.watch_for_edits(real);
                 let argv = crate::shell::resolve_editor();
                 if argv.is_empty() {
                     self.state.flash_error("no $VISUAL or $EDITOR set");
                     return Vec::new();
                 }
+                // The editor gets a private copy, put back when it saves; the
+                // staged copy is watched, as what it holds is the only record
+                // that the member changed.
+                let Some(real) = self.editor_file(real) else {
+                    return Vec::new();
+                };
                 self.state
                     .flash_info("editing the extracted copy — :archive write to put it back");
                 if in_pane {

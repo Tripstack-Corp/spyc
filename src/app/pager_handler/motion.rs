@@ -179,7 +179,7 @@ impl App {
                 };
                 let argv = shell::resolve_pager();
                 let pager_cmd = argv.join(" ");
-                let path_quoted = shell::shell_quote(&src.display().to_string());
+                let path_quoted = super::file_view::quoted_for_pager(&src);
                 self.clear_pager();
                 self.view.needs_full_repaint = true;
                 return sh_c(&format!("{pager_cmd} {path_quoted}"), false);
@@ -191,13 +191,11 @@ impl App {
                     return Vec::new();
                 }
                 let editor_cmd = argv.join(" ");
-                let scroll = view.scroll;
                 // Preserve the v1.5 mount + pane_scroll across the
                 // editor round-trip so a `v` from the lower-pane
                 // scrollback pager doesn't return as a centred
                 // overlay (reported as a regression).
-                let mount = view.mount;
-                let pane_scroll = view.pane_scroll;
+                let (scroll, mount, pane_scroll) = (view.scroll, view.mount, view.pane_scroll);
 
                 // Top-pane pager (D) with a real source path: route
                 // the editor through the same top-overlay path as `V`
@@ -210,8 +208,10 @@ impl App {
                 {
                     // The pager's source *is* the staged copy when it was opened on
                     // an archive member, so this hands a member to an editor
-                    // without going through `open_member`.
-                    self.watch_for_edits(&src);
+                    // without going through `open_member`: a private copy of it.
+                    let Some(src) = self.editor_file(&src) else {
+                        return Vec::new();
+                    };
                     let cmd = format!(
                         "{editor_cmd} {}",
                         shell::shell_quote(&src.display().to_string())
@@ -257,11 +257,11 @@ impl App {
                 };
                 // A pager opened on an archive member holds the staged copy as its
                 // source, so this hands a member to an editor without going through
-                // `open_member`. (After the `view` borrow, which the editor path
-                // above still needs.)
-                if source.is_some() {
-                    self.watch_for_edits(&edit_path);
-                }
+                // `open_member`: a private copy of it. (After the `view` borrow,
+                // which the editor path above still needs.)
+                let Some(edit_path) = self.editor_file(&edit_path) else {
+                    return Vec::new();
+                };
                 self.view.project_mut().pending_pager_return = Some(pager_return);
                 // A scrollback `v` lives in `view.scroll_pager`, which
                 // `clear_pager` (top slot only) wouldn't touch — clear ITS slot
