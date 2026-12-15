@@ -2058,11 +2058,14 @@ fn a_release_written_part_way_closes_the_asking_connection_itself() {
     a.type_keys(format!(":attach project {name}\r").as_bytes());
     let said = || log_of(&world, giver);
     let mut gate = None;
+    // The giving spyc says its handover wasn't confirmed only past the point,
+    // so that word ends the wait too: one that went past without standing
+    // fails on the assertion below, not at the hang guard.
     eventually(
-        "the giving spyc stands at release.written, or quits",
+        "the giving spyc stands at release.written, quits, or goes past it",
         || {
             gate = gate.take().or_else(|| opened_to_write(&fifo));
-            gate.is_some() || !alive(giver)
+            gate.is_some() || !alive(giver) || said().contains("wasn't confirmed")
         },
         || format!("its log {:?}; {}", said(), a.tail()),
     );
