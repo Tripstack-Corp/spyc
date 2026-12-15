@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
-# Hold each shipped binary to its size budget (#933), and to carrying no debug
-# knob: SPYC_JAR_TEST_LIFELINE, and each variable spyc's and the jar's pause
-# points and fault points read (#1793), are read and set by debug builds only,
-# as is the hidden argument --spyc-debug-knob that hands a debug spyc its knobs.
-# A pause or fault point compiled into a release build carries its knob's name.
-# scripts/test_binary_size.py holds this list to every name in debug-only code.
+# Hold each shipped binary, spyc's and the jar's alike, to its size budget
+# (#933), and to carrying no debug knob (#1793): SPYC_JAR_TEST_LIFELINE, and
+# each variable spyc's and the jar's pause points and fault points read, are
+# read and set by debug builds only, as is the hidden argument
+# --spyc-debug-knob that hands a debug spyc its knobs. One list serves both
+# binaries. scripts/test_binary_size.py holds it to every name in debug-only
+# code.
+#
+# What the check catches is a knob's name written out. A pause or fault point
+# compiled into a release build carries its knob's name as one run of bytes,
+# which this script finds in the binary; scripts/test_binary_size.py finds the
+# same name as one string in source a release build compiles, before any
+# release build. A name put together at run time (format!, concat, a join of
+# pieces) is in neither, so neither half sees it: that is for code review, and
+# the compiler's gate, every knob read only under #[cfg(debug_assertions)], is
+# the defence.
 #
 #   scripts/binary-size.sh NAME=PATH...
 #
