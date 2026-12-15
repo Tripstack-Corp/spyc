@@ -94,3 +94,27 @@ fn a_new_file_never_replaces_one_there() {
         "the file there was replaced"
     );
 }
+
+/// A folder above the state root that only root or this user can change is
+/// trusted on macOS, where a path is run by name; a sticky one too, as no
+/// one else can move what is in it. A link, another user's folder, or one
+/// others can write is not.
+#[test]
+fn a_folder_above_the_root_is_trusted_only_when_no_one_else_can_change_it() {
+    use super::run::loose_folder;
+    let me = 501;
+    assert_eq!(loose_folder(true, me, 0o40755, me), None, "this user's");
+    assert_eq!(loose_folder(true, 0, 0o40755, me), None, "root's");
+    assert_eq!(loose_folder(true, 0, 0o41777, me), None, "a sticky folder such as /tmp");
+    for (is_dir, owner, mode, what) in [
+        (true, me, 0o40775, "open to its group"),
+        (true, me, 0o40757, "open to others"),
+        (true, 502, 0o40755, "another user's"),
+        (false, me, 0o120755, "a link"),
+    ] {
+        assert!(
+            loose_folder(is_dir, owner, mode, me).is_some(),
+            "a folder {what} was trusted"
+        );
+    }
+}

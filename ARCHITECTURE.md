@@ -2886,7 +2886,9 @@ remove through the held handle; the pager reads a member at
 temporary folder (`App::editor_target`), whose saves are put back through
 the held root at the next check for changes when their bytes differ from the
 staged copy's (`App::put_back_edits`). On macOS, which has no `/proc`, the
-pager and `$PAGER` get the plain path, checked just before.
+pager, `$PAGER`, a jar's upgrade and a program run from the store get the
+path where the held root is now (`F_GETPATH`), once no folder above it is
+one another user could change (`state::private::run::loose_folder`).
 
 **Seekable vs streamed.** A zip or plain tar is indexed only and materialized
 per entry. A compressed tar cannot be listed without decompressing it, so it
