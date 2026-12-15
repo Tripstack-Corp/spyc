@@ -1,7 +1,8 @@
 //! A restart of a live jarred tab whose jar has lost its socket and lock
 //! file and names no jar process (#1825, case 2): the restart ends its
 //! program over the tab's own connection only once the jar answers there,
-//! and starts nothing until the program's end is seen.
+//! and starts nothing until the program's end is seen; and a refused restart
+//! promises no restart `^a R` won't make.
 
 use super::*;
 
@@ -19,6 +20,15 @@ fn files_gone(socket: &Path) {
         crate::pane::jar::place::SocketState::Missing,
         "premise: no socket and no lock file"
     );
+}
+
+/// Whether `shown` says `^a R` starts the tab's program again with no
+/// condition, however its lines wrap.
+fn promises_a_restart(shown: &str) -> bool {
+    let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+    shown
+        .match_indices("starts it again")
+        .any(|(at, _)| !shown[at..].starts_with("starts it again once"))
 }
 
 /// `SPYC_JAR_SOCKET_*` settings under which no look of the jar's at its
@@ -134,5 +144,84 @@ fn a_restart_whose_jar_lost_its_files_and_names_no_process_says_its_kill_went_if
         });
         let shown = all_shown(&mut app);
         assert!(!says_it_may_still_run(&shown), "{shown}");
+    });
+}
+
+/// The refuter's M1, refused: while its jar can't be reached, the tab
+/// promises no restart `^a R` won't make, and `^a R` again refuses at
+/// once, saying why, and starts nothing.
+#[test]
+fn a_restart_refused_as_its_jar_cant_be_reached_promises_nothing_r_wont_do() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (scene, _) = restart_asked_of(&mut app, dir.path());
+        stop(scene.jar_pid());
+        files_gone(&scene.socket);
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to refuse, its wait run out", || {
+            app.apply_pane_starts();
+            screen(&mut app).contains("can't be reached")
+        });
+        let shown = all_shown(&mut app);
+        assert!(!promises_a_restart(&shown), "{shown}");
+        app.restart_active_tab();
+        assert!(
+            !restart_asked(&app),
+            "^a R asked to end a program it can't reach"
+        );
+        app.apply_pane_starts();
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(
+            flash.contains("can't be reached") && flash.contains("nothing was started"),
+            "{flash}"
+        );
+        assert_eq!(
+            starts(dir.path()),
+            vec![scene.first],
+            "started beside its jar"
+        );
+    });
+}
+
+/// Once a restart whose jar lost its files and named no process refuses,
+/// its jar not answering, the tab promises no restart `^a R` won't make,
+/// and `^a R` again starts nothing beside the stopped jar, whose program
+/// still answers once the jar runs again.
+#[test]
+fn a_restart_refused_over_its_own_connection_leaves_a_tab_that_refuses_again() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        // Once it runs again, the jar binds its socket within a tenth of a second.
+        let checking = checking_every(dir.path(), 100);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        let (scene, token) = restart_asked_of(&mut app, dir.path());
+        tabs(&mut app).active_mut().host.forget_jar_process();
+        stop(scene.jar_pid());
+        files_gone(&scene.socket);
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to refuse", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
+        let shown = all_shown(&mut app);
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        eventually("the second restart to end one way or the other", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting() || starts(dir.path()).len() > 1
+        });
+        let started = starts(dir.path());
+        if started.len() > 1 {
+            end(&mut app);
+        }
+        assert_eq!(started, vec![scene.first], "started beside its stopped jar");
+        assert!(!promises_a_restart(&shown), "{shown}");
+        assert!(
+            still_answers(&scene, &token),
+            "its program was ended though its jar never answered"
+        );
     });
 }
