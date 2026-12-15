@@ -339,7 +339,7 @@ fn mode_of(st: &rustix::fs::Stat) -> u32 {
 }
 
 fn said_closed(dir: &Path, was: u32) {
-    say_once(
+    let _ = say_once(
         dir,
         &format!(
             "spyc: {} was open to other users (mode {:o}); it is 0700 now",
@@ -349,18 +349,19 @@ fn said_closed(dir: &Path, was: u32) {
     );
 }
 
-/// Say `line` on stderr, once a run for `path`.
-fn say_once(path: &Path, line: &str) {
+/// Say `line` on stderr, once a run for `path`: whether it said it now.
+fn say_once(path: &Path, line: &str) -> bool {
     static SAID: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
     let mut said = SAID
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if said.iter().any(|p| p == path) {
-        return;
+        return false;
     }
     said.push(path.to_path_buf());
     drop(said);
     eprintln!("{line}");
+    true
 }
 
 fn not_plain(path: &Path) -> io::Error {
@@ -500,7 +501,7 @@ fn set_aside(
         }
     };
     rustix::fs::unlinkat(dir, name, AtFlags::empty())?;
-    say_once(
+    let _ = say_once(
         path,
         &format!(
             "spyc: {} {why}; it is now {} and spyc starts a new one",
