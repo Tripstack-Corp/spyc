@@ -433,13 +433,23 @@ fn nothing_follows_a_link_swapped_in_for_the_held_state_root() {
     for dir in ["sessions", "stderr", "inventory"] {
         std::fs::create_dir_all(mine.join(dir)).unwrap();
     }
-    for n in 1..=24 {
-        std::fs::write(
-            mine.join(format!("sessions/data{n:02}.json")),
-            format!("{{\"n\":{n}}}"),
-        )
-        .unwrap();
+    // The same names in both, so a prune that went by path would remove the
+    // user's: more than MAX_SESSIONS in the checked root, so it prunes.
+    for top in [&root, &mine] {
+        std::fs::create_dir_all(top.join("sessions")).unwrap();
+        for n in 1..=24 {
+            std::fs::write(
+                top.join(format!("sessions/data{n:02}.json")),
+                format!("{{\"n\":{n}}}"),
+            )
+            .unwrap();
+        }
     }
+    std::fs::set_permissions(
+        root.join("sessions"),
+        std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
     std::fs::write(mine.join("sessions/7.json"), "{}").unwrap();
     std::fs::write(mine.join(format!("stderr/{gone}.log")), "").unwrap();
     std::fs::write(mine.join(format!("mcp-{gone}.root")), "/work").unwrap();
@@ -469,6 +479,10 @@ fn nothing_follows_a_link_swapped_in_for_the_held_state_root() {
     assert!(
         moved.join("sessions/4.json").is_file(),
         "premise: the save went to the state root spyc checked"
+    );
+    assert!(
+        std::fs::read_dir(moved.join("sessions")).unwrap().count() < 28,
+        "premise: the prune ran in the state root spyc checked"
     );
 }
 
