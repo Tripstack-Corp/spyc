@@ -395,6 +395,76 @@ mod tests {
         assert_eq!(visible("a\u{202e}b\u{200b}c"), r"a\u{202e}b\u{200b}c");
     }
 
+    /// A state root of this user's, checked and held at the start, then
+    /// swapped for a link to `mine`, a folder of the user's that holds an
+    /// `events/` folder: (the root's path, the folder the checked root is
+    /// at now).
+    fn swapped_root(tmp: &Path, mine: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let root = tmp.join("spyc");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join("events"))
+            .unwrap();
+        std::fs::create_dir_all(mine.join("events")).unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        let moved = tmp.join("moved");
+        std::fs::rename(&root, &moved).unwrap();
+        std::os::unix::fs::symlink(mine, &root).unwrap();
+        (root, moved)
+    }
+
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it: an append lands in the checked root's log, and its check that the
+    /// file it locked is still the log looks there too, not through the link
+    /// (refuter round 2, F3).
+    #[test]
+    fn an_append_lands_in_the_checked_root_not_through_a_link_swapped_in_for_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mine = tmp.path().join("mine");
+        let (root, moved) = swapped_root(tmp.path(), &mine);
+        let dir = root.join("events");
+        crate::state::with_state_root(&root, || {
+            append(&dir, &dir.join("S.log"), &["one".to_string()])
+                .expect("an append through the held root");
+        });
+        assert_eq!(
+            std::fs::read_to_string(moved.join("events/S.log")).unwrap(),
+            "one\n"
+        );
+        assert!(
+            std::fs::read_dir(mine.join("events"))
+                .unwrap()
+                .next()
+                .is_none(),
+            "an append went through the link swapped in for the state root"
+        );
+    }
+
+    /// `spyc events` finds the log, and sees a trim's rewrite of it, in the
+    /// checked root: a link swapped in for the root since leads it nowhere.
+    #[test]
+    fn spyc_events_looks_at_the_checked_roots_log_not_through_a_link() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mine = tmp.path().join("mine");
+        let (root, moved) = swapped_root(tmp.path(), &mine);
+        std::fs::write(moved.join("events/S.log"), "spyc's\n").unwrap();
+        std::fs::write(mine.join("events/S.log"), "the user's\n").unwrap();
+        std::fs::write(mine.join("events/T.log"), "the user's\n").unwrap();
+        let held = std::fs::metadata(moved.join("events/S.log")).unwrap().ino();
+        crate::state::with_state_root(&root, || {
+            assert_eq!(inode_of(&root.join("events/S.log")), Some(held));
+            assert_eq!(
+                inode_of(&root.join("events/T.log")),
+                None,
+                "a log only the folder the link leads to holds was found"
+            );
+        });
+    }
+
     #[test]
     fn a_session_reads_its_lines_back_then_appends_after_them() {
         let dir = tempfile::tempdir().unwrap();
