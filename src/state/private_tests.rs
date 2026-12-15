@@ -632,6 +632,70 @@ fn an_old_command_history_others_could_write_is_not_read_back() {
     );
 }
 
+/// An old `command_history` that group or other could write, as an older
+/// spyc left it at umask 002, read at a start and rewritten whole as the
+/// user adds to it, is moved aside, said once, never emptied: its lines are
+/// kept in `command_history.open-to-others`, and the new file holds none of
+/// them (refuter round 2, F4).
+#[test]
+fn an_old_command_history_others_could_write_is_moved_aside_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let history = root.join("command_history");
+    let old = "upgrade\nplanted by another member of the group\n";
+    std::fs::write(&history, old).unwrap();
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o664)).unwrap();
+    crate::state::with_state_root(&root, || {
+        crate::state::History::load_file("command_history").push("q");
+    });
+    let aside = root.join("command_history.open-to-others");
+    assert_eq!(
+        std::fs::read_to_string(&aside).ok().as_deref(),
+        Some(old),
+        "the old history wasn't kept whole beside the new one"
+    );
+    let now = std::fs::read_to_string(&history).expect("the new history");
+    assert!(
+        !now.contains("upgrade") && !now.contains("planted"),
+        "the new history holds the old one's lines: {now:?}"
+    );
+    assert!(now.contains('q'), "premise: the add was written: {now:?}");
+}
+
+/// A second file found open to others in the same place, at a later start,
+/// is moved aside beside the first, never over it: the first one's bytes are
+/// kept.
+#[test]
+fn a_second_file_moved_aside_never_replaces_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let log = root.join("mcp.log");
+    for text in ["the first\n", "the second\n"] {
+        std::fs::write(&log, text).unwrap();
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o664)).unwrap();
+        crate::state::with_state_root(&root, || {
+            crate::state::private::open_file(&log, rustix::fs::OFlags::APPEND)
+        })
+        .expect("an append");
+    }
+    let mut kept: Vec<String> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().contains(".open-to-others"))
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    kept.sort();
+    assert_eq!(
+        kept,
+        ["the first\n", "the second\n"],
+        "a file moved aside was replaced by a later one"
+    );
+}
+
 /// A state directory of this user's, and a folder in it, left open to others
 /// is closed to `0700`.
 #[test]
