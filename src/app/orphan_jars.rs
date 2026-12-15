@@ -66,6 +66,7 @@ impl App {
             results,
             move || {
                 let found = crate::pane::jar::orphans::find(place);
+                spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::OrphansFound);
                 let saved: Vec<(Manifest, bool)> = sessions
                     .as_deref()
                     .map_or_default(crate::state::sessions::load_manifests_in)

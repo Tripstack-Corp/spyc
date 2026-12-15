@@ -3,6 +3,13 @@
 //! them with no owner, and offers none of them as jars no spyc owns: `d` and
 //! `Y` there would end the moved tabs' programs, and `r` would take them
 //! from the new session.
+//!
+//! `^d` and `:upgrade` open the same window, and are held in it the same
+//! way. The look reads the jars before the saved sessions, and the order is
+//! held too: a look stopped between its two reads (`orphans.found`) while a
+//! detach lets its jars go, and a look that found the jars with no owner
+//! but reads the sessions only once their taker has saved the moved session
+//! as its own, a running spyc's.
 
 use super::*;
 
@@ -130,4 +137,313 @@ fn a_spyc_started_mid_detach_offers_none_of_the_moved_jars() {
         c.tail()
     );
     no_check_fired(&world, "after the detach");
+}
+
+/// The point between the look's two reads.
+const FOUND: &str = "orphans.found";
+
+/// A FIFO under the world's root, for a second spyc's pause.
+fn fifo(world: &World, name: &str) -> PathBuf {
+    let fifo = world.root.join(name);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", fifo.display());
+    fifo
+}
+
+/// The FIFO opened to write once a spyc stands at its pause: the spyc stays
+/// there until the file is dropped.
+fn hold(fifo: &Path, what: &str) -> std::fs::File {
+    let mut gate = None;
+    eventually(
+        what,
+        || {
+            gate = gate.take().or_else(|| opened_to_write(fifo));
+            gate.is_some()
+        },
+        String::new,
+    );
+    gate.unwrap()
+}
+
+/// `jars` are named by a session saved as no running spyc's, and each says
+/// it has no owner.
+fn handed_over(world: &World, jars: &[PathBuf], when: &str) {
+    let saved = world.saved();
+    assert!(
+        !jars.is_empty()
+            && saved
+                .iter()
+                .any(|m| m.pid.is_none() && jars.iter().all(|j| m.jars.contains(j))),
+        "premise ({when}): a session saved as no running spyc's names {jars:?}: {saved:?}"
+    );
+    eventually(
+        &format!("premise ({when}): every moved jar says it has no owner"),
+        || jars.iter().all(|s| ownerless(s)),
+        || {
+            format!(
+                "{:?}",
+                jars.iter()
+                    .map(|s| described(s, "owner"))
+                    .collect::<Vec<_>>()
+            )
+        },
+    );
+}
+
+/// A third spyc in `project`, its home with no tabs, logging its look
+/// (`SPYC_DEBUG`) and stopping at `pause` (`SPYC_PAUSE_AT`), or at none of
+/// the world's points.
+fn third_spyc(world: &World, project: &str, pause: Option<&str>) -> Spyc {
+    let home = world.home("hc", 0);
+    let dir = world.project(project);
+    Spyc::start_with(
+        world,
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        (&home, &dir),
+        &[],
+        &[
+            ("SPYC_DEBUG", "1"),
+            ("SPYC_PAUSE_AT", pause.unwrap_or("none:/nonexistent")),
+        ],
+    )
+}
+
+/// The third spyc's look line, once it lands.
+fn its_look(world: &World, c: &Spyc) -> String {
+    let mut said = None;
+    eventually(
+        "the third spyc's look for jars no spyc owns lands",
+        || {
+            said = looked(world);
+            said.is_some()
+        },
+        || c.tail(),
+    );
+    said.unwrap()
+}
+
+/// Spyc A in alpha and beta, `:detach project alpha` standing at
+/// `move.resaved`: A, what ran before, the gate holding A there, and the
+/// moved jars, each said to have no owner.
+fn detach_held(world: &World, fifo: &Path) -> (Spyc, Before, std::fs::File, Vec<PathBuf>) {
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (a, _) = plain(world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let beta = world.project("beta");
+    a.type_keys(b" n\x15");
+    a.type_keys(format!("{}\r", beta.display()).as_bytes());
+    a.wait_drawn("beta-files.txt");
+    let before = running(world, &[(a.pid(), 2 * TABS)]);
+    a.type_keys(b":detach project alpha\r");
+    let gate = hold(fifo, "the detaching spyc stands at move.resaved");
+    let moved: Vec<PathBuf> = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none())
+        .map_or_default(|m| m.jars);
+    assert_eq!(
+        moved.len(),
+        TABS,
+        "premise: the moved session names alpha's jars"
+    );
+    handed_over(world, &moved, "the detach held");
+    (a, before, gate, moved)
+}
+
+/// Let the detach go on: the moved session's own spyc takes every moved
+/// jar back, its program the one that ran.
+fn detach_ends(world: &World, a: &Spyc, gate: std::fs::File, moved: &[PathBuf]) -> i32 {
+    drop(gate);
+    eventually(
+        "the moved session's own jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        || a.tail(),
+    );
+    let taker = answered_pid(&world.sessions()[0], "program_pid");
+    wait_owned(world, moved, taker);
+    taker
+}
+
+/// A look stopped between its two reads (`orphans.found`) from before the
+/// detaching spyc starts until `:detach project alpha` stands at
+/// `move.resaved`: it read the jars before any was let go, and the sessions
+/// after the moved one was saved, so it offers none. Read the other way
+/// round, it would offer both.
+#[test]
+fn a_look_held_between_its_reads_offers_none_of_a_detachs_jars() {
+    let _turn = Turn::take();
+    let (world, go_a) = World::pausing_spyc_at("move.resaved");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_spyc"))
+        .arg("--version")
+        .fork_output();
+    let go_c = fifo(&world, "go-c");
+    let pause = format!("{FOUND}:{}", go_c.display());
+    let c = third_spyc(&world, "gamma", Some(pause.as_str()));
+    let gate_c = hold(&go_c, "the third spyc's look stands between its reads");
+    let (a, before, gate_a, moved) = detach_held(&world, &go_a);
+    drop(gate_c);
+    let said = its_look(&world, &c);
+    assert_eq!(
+        said,
+        format!("{LOOKED}0"),
+        "a look that read the jars before the detach let them go offered them; {}",
+        c.tail()
+    );
+    detach_ends(&world, &a, gate_a, &moved);
+    nothing_lost(&world, &before, "a look held between its reads");
+    no_check_fired(&world, "after the detach");
+}
+
+/// A look that found the moved jars with no owner, stopped there until the
+/// moved session's own spyc has taken them and saved that session as its
+/// own, reads them in a running spyc's session, and offers none of them.
+#[test]
+fn a_look_that_found_the_jars_before_their_taker_took_them_offers_none() {
+    let _turn = Turn::take();
+    let (world, go_a) = World::pausing_spyc_at("move.resaved");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_spyc"))
+        .arg("--version")
+        .fork_output();
+    let (a, before, gate_a, moved) = detach_held(&world, &go_a);
+    let go_c = fifo(&world, "go-c");
+    let pause = format!("{FOUND}:{}", go_c.display());
+    let c = third_spyc(&world, "gamma", Some(pause.as_str()));
+    let gate_c = hold(&go_c, "the third spyc's look has found the moved jars");
+    let taker = detach_ends(&world, &a, gate_a, &moved);
+    eventually(
+        "the moved session saved as its own spyc's, and as no running spyc's no more",
+        || {
+            let saved = world.saved();
+            saved
+                .iter()
+                .any(|m| m.pid == Some(taker) && moved.iter().all(|j| m.jars.contains(j)))
+                && !saved
+                    .iter()
+                    .any(|m| m.pid.is_none() && moved.iter().any(|j| m.jars.contains(j)))
+        },
+        || format!("{:?}", world.saved()),
+    );
+    drop(gate_c);
+    let said = its_look(&world, &c);
+    assert_eq!(
+        said,
+        format!("{LOOKED}0"),
+        "a look that found the moved jars before their taker took them offered them; {}",
+        c.tail()
+    );
+    nothing_lost(&world, &before, "a look held while the taker took the jars");
+    assert!(
+        !squeezed(&c.text()).contains("nospycowns"),
+        "the third spyc offered jars no spyc owns: {}",
+        c.tail()
+    );
+    no_check_fired(&world, "after the detach");
+}
+
+/// `^d` in a plain spyc, the session's own spyc held at `app.new`, before
+/// it takes anything back: a spyc started then offers none of the jars.
+#[test]
+fn a_spyc_started_mid_ctrl_d_offers_none_of_its_jars() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("app.new");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("ha", TABS);
+    let alpha = world.project("alpha");
+    let mut a = Spyc::start(&world, spyc, (&home, &alpha), &[], None);
+    drop(hold(&go, "the first spyc stands at app.new"));
+    a.wait_drawn("alpha-files.txt");
+    let before = running(&world, &[(a.pid(), TABS)]);
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    let gate = hold(&go, "the session jar's spyc stands at app.new");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    handed_over(&world, &jars, "^d held");
+    let c = third_spyc(&world, "gamma", None);
+    let said = its_look(&world, &c);
+    assert_eq!(
+        said,
+        format!("{LOOKED}0"),
+        "a spyc started while ^d handed the jars over offered them; {}",
+        c.tail()
+    );
+    drop(gate);
+    eventually(
+        "the session's jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        String::new,
+    );
+    let taker = answered_pid(&world.sessions()[0], "program_pid");
+    wait_owned(&world, &jars, taker);
+    nothing_lost(&world, &before, "a spyc started mid ^d");
+    no_check_fired(&world, "after the ^d");
+}
+
+/// `:upgrade` in a session's own jar, the upgraded image held at `app.new`,
+/// after the exec and before it takes anything back: a spyc started then
+/// offers none of the jars.
+#[test]
+fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("app.new");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let bin = world.root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let installed = bin.join("spyc");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let _ = std::process::Command::new(&installed)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("ha", TABS);
+    let alpha = world.project("alpha");
+    let mut a = Spyc::start(&world, &installed, (&home, &alpha), &[], None);
+    drop(hold(&go, "the first spyc stands at app.new"));
+    a.wait_drawn("alpha-files.txt");
+    let before = running(&world, &[(a.pid(), TABS)]);
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    drop(hold(&go, "the session jar's spyc stands at app.new"));
+    eventually(
+        "the session's jar runs",
+        || world.sessions().len() == 1,
+        String::new,
+    );
+    let socket = world.sessions().remove(0);
+    let own = answered_pid(&socket, "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, own);
+    std::fs::File::open(&installed)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + Duration::from_secs(3600))
+        .unwrap();
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    terminal.type_keys(b":upgrade\r");
+    let gate = hold(&go, "the upgraded image stands at app.new");
+    handed_over(&world, &jars, ":upgrade held");
+    let c = third_spyc(&world, "gamma", None);
+    let said = its_look(&world, &c);
+    assert_eq!(
+        said,
+        format!("{LOOKED}0"),
+        "a spyc started while :upgrade handed the jars over offered them; {}",
+        c.tail()
+    );
+    drop(gate);
+    drop(terminal);
+    wait_owned(&world, &jars, own);
+    nothing_lost(&world, &before, "a spyc started mid :upgrade");
+    no_check_fired(&world, "after the :upgrade");
 }

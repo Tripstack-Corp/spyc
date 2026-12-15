@@ -31,6 +31,8 @@
 //! - `move.resaved`: `:detach project`, every moved jar let go and this
 //!   session saved without the project, before the moved session's own jar
 //!   starts (#1965).
+//! - `orphans.found`: the look for jars no spyc owns, on its worker, between
+//!   reading the jars and reading the saved sessions (#1965).
 //!
 //! `app::mod_tests`' `every_panic_point_is_placed_and_tested` holds each point
 //! to one place in the code and a test that names it.
@@ -47,11 +49,12 @@ pub enum Point {
     ReleaseAnswer,
     ReleaseWritten,
     MoveResaved,
+    OrphansFound,
 }
 
 impl Point {
     /// Every point.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::AttachRelay,
         Self::AttachOutput,
         Self::TuiInput,
@@ -61,6 +64,7 @@ impl Point {
         Self::ReleaseAnswer,
         Self::ReleaseWritten,
         Self::MoveResaved,
+        Self::OrphansFound,
     ];
 
     /// The name `SPYC_PANIC_AT` gives it.
@@ -75,6 +79,7 @@ impl Point {
             Self::ReleaseAnswer => "release.answer",
             Self::ReleaseWritten => "release.written",
             Self::MoveResaved => "move.resaved",
+            Self::OrphansFound => "orphans.found",
         }
     }
 }
