@@ -11,7 +11,7 @@ use crate::fork_lock::{copy_program, write_program};
 
 /// Every debug knob spyc or its jar reads (`scripts/binary-size.sh`'s
 /// list, `spyc_jar::knobs::NAMES`).
-const KNOBS: [&str; 21] = [
+const KNOBS: [&str; 25] = [
     "SPYC_JAR_TEST_LIFELINE",
     "SPYC_PAUSE",
     "SPYC_PAUSE_DIR",
@@ -33,11 +33,17 @@ const KNOBS: [&str; 21] = [
     "SPYC_JAR_SOCKET_FIRST_CHECK_MS",
     "SPYC_JAR_START_NOTICE_MS",
     "SPYC_ATTACH_HOLD_INPUT",
+    "SPYC_JAR_REAP_FAULT",
+    "SPYC_JAR_LOCK_FAULT",
+    "SPYC_RELEASE_ANSWER_WAIT_MS",
+    "SPYC_RELEASE_LOOP_WAIT_MS",
 ];
 
 /// Each knob but the lifeline, which every test's spyc is started with,
 /// set to a value that asks for nothing: a point no code has, a directory
 /// with no FIFO in it, a file that isn't there, a wait that isn't a number.
+/// `SPYC_JAR_REAP_FAULT` asks with any value, for a jar to reap its program
+/// as it ends, and no program here ends while the test looks.
 fn knob_env(dirs: &Dirs) -> Vec<(&'static str, std::ffi::OsString)> {
     let empty = dirs.root.path().join("no-fifos");
     std::fs::create_dir_all(&empty).unwrap();
