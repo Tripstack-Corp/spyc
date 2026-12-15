@@ -1114,6 +1114,223 @@ fn a_held_tab_restarts_with_the_saved_env_and_zdotdir() {
     });
 }
 
+/// The owner's rulings of 2026-12-15 on #1848: a tab a copy started by
+/// itself keeps, at `^a R`, what its first start had. This machine's `$SHELL`
+/// runs it again, never the one the project saved with `:setenv -p`, and the
+/// saved `ENV` is left out again.
+#[test]
+fn a_copys_own_tab_restarts_through_this_machines_shell_without_the_saved_env() {
+    const PROMPT: &str = "R1848-AGAIN> ";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let mark = dir.join("ran-saved-shell");
+        let there = saved_shell(&dir, &mark);
+        let read_env = dir.join("read-saved-env");
+        let env_file = dir.join("saved-env.sh");
+        std::fs::write(&env_file, format!("echo $$ >> {}\n", read_env.display()))
+            .expect("write the saved ENV file");
+        let tabs = vec![elsewhere::plain_tab("sh", &dir)];
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
+        set_on_project(
+            &path,
+            "env",
+            serde_json::json!({ "SHELL": there, "ENV": env_file, "PS1": PROMPT }),
+        );
+        let mut app = copy_with_shell(&dir, "/bin/sh");
+        assert!(!unstarted(&mut app, 0), "premise: the copy started the shell");
+        super::super::jar_start::tabs(&mut app).switch_to(0);
+        super::super::jar_start::shows(&mut app, "R1848-AGAIN");
+        assert!(
+            !mark.exists() && !read_env.exists(),
+            "premise: the copy's own start used neither the saved $SHELL nor the saved ENV"
+        );
+        app.restart_active_tab_now();
+        assert!(
+            !unstarted(&mut app, 0),
+            "^a R didn't start the copy's shell again: {:?}",
+            app.flash_text()
+        );
+        super::super::jar_start::shows(&mut app, "R1848-AGAIN");
+        assert!(
+            !mark.exists(),
+            "^a R on a tab the copy started ran it through the saved $SHELL {there}, not this machine's /bin/sh"
+        );
+        assert!(
+            !read_env.exists(),
+            "^a R on a tab the copy started read the ENV file the project saved"
+        );
+    });
+}
+
+/// The lines in the file at `path`, none while it isn't there.
+fn lines_of(path: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The owner's rulings of 2026-12-15 on #1848: the program in a tab a copy
+/// started by itself, and in its `^a R`, has this machine's `$SHELL` as its
+/// `SHELL`, never the one the project saved with `:setenv -p`. This machine's
+/// shell here is a program that prints the `SHELL` it was given, as it wraps
+/// the tab's command and as the command.
+#[test]
+fn a_copys_own_tab_and_its_restart_have_this_machines_shell_as_shell() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let there = saved_shell(&dir, &dir.join("ran-saved-shell"));
+        let seen = dir.join("seen-shell");
+        let mine = planted(
+            &dir.join("here"),
+            "my-shell",
+            &dir.join("ran-my-shell"),
+            &format!(
+                "printf '%s\\n' \"$SHELL\" >> {}; exec /bin/sh \"$@\"",
+                seen.display()
+            ),
+        )
+        .join("my-shell")
+        .display()
+        .to_string();
+        let tabs = vec![elsewhere::plain_tab("my-shell", &dir)];
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
+        set_on_project(&path, "env", serde_json::json!({ "SHELL": there }));
+        let mut app = copy_with_shell(&dir, &mine);
+        assert!(
+            !unstarted(&mut app, 0),
+            "premise: the copy started this machine's shell"
+        );
+        for start in ["the copy's own start", "^a R"] {
+            super::super::jar_start::eventually("the shell to wrap and run the tab's command", || {
+                lines_of(&seen).len() >= 2
+            });
+            assert!(
+                lines_of(&seen).iter().all(|shell| *shell == mine),
+                "{start}: the program in a tab the copy started had SHELL {:?}, not this machine's {mine}",
+                lines_of(&seen)
+            );
+            if start == "^a R" {
+                break;
+            }
+            std::fs::remove_file(&seen).expect("clear what the shell saw");
+            super::super::jar_start::tabs(&mut app).switch_to(0);
+            app.restart_active_tab_now();
+            assert!(
+                !unstarted(&mut app, 0),
+                "^a R didn't start the copy's shell again: {:?}",
+                app.flash_text()
+            );
+        }
+    });
+}
+
+/// The owner's rulings of 2026-12-15 on #1848: a held tab is unchanged. `^a R`
+/// gives its program the `SHELL` the project saved with `:setenv -p`.
+#[test]
+fn a_held_tab_restarts_with_the_saved_shell_as_shell() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let there = saved_shell(&dir, &dir.join("ran-saved-shell"));
+        let seen = dir.join("held-shell");
+        let command = format!(
+            "sh -c 'printf \"%s\\n\" \"$SHELL\" > {s}.tmp; mv {s}.tmp {s}; exec cat'",
+            s = seen.display()
+        );
+        let tabs = vec![elsewhere::plain_tab(&command, &dir)];
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
+        set_on_project(&path, "env", serde_json::json!({ "SHELL": there }));
+        let mut app = copy_with_shell(&dir, "/bin/sh");
+        assert!(unstarted(&mut app, 0), "premise: the copy held the command");
+        super::super::jar_start::tabs(&mut app).switch_to(0);
+        app.restart_active_tab();
+        assert!(
+            !unstarted(&mut app, 0),
+            "^a R didn't start the held tab: {:?}",
+            app.flash_text()
+        );
+        super::super::jar_start::eventually("the held command to run", || seen.exists());
+        assert_eq!(
+            std::fs::read_to_string(&seen).expect("read what the held tab saw"),
+            format!("{there}\n"),
+            "^a R on a held tab didn't give its program the saved SHELL"
+        );
+    });
+}
+
+/// The owner's ruling of 2026-12-14 on #1848, by a zsh: neither the zsh a
+/// copy starts by itself nor its `^a R` reads the start-up files in the
+/// `ZDOTDIR` the project saved with `:setenv -p`; each reads the `.zshrc` in its
+/// home, which sets its prompt. Needs zsh, which GitHub's Ubuntu runners
+/// don't have: there it says so and checks nothing.
+#[test]
+fn a_copys_own_zsh_never_reads_the_saved_zdotdir() {
+    const PROMPT: &str = "R1848-ZSH-HOME> ";
+    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"]
+        .into_iter()
+        .find(|zsh| std::path::Path::new(zsh).exists())
+    else {
+        eprintln!("a_copys_own_zsh_never_reads_the_saved_zdotdir: zsh isn't installed here, so nothing was checked");
+        return;
+    };
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let zdotdir = dir.join("saved-zdotdir");
+        std::fs::create_dir_all(&zdotdir).expect("make the saved ZDOTDIR");
+        let read_zdotdir = dir.join("read-saved-zdotdir");
+        for rc in [".zshenv", ".zshrc"] {
+            std::fs::write(
+                zdotdir.join(rc),
+                format!("echo $$ >> {}\n", read_zdotdir.display()),
+            )
+            .expect("write the saved ZDOTDIR's start-up file");
+        }
+        // A home of the test's own, so no developer's rc runs.
+        let home = dir.join("zsh-home");
+        std::fs::create_dir_all(&home).expect("make the zsh's home");
+        std::fs::write(home.join(".zshrc"), format!("PS1='{PROMPT}'\n"))
+            .expect("write the home's .zshrc");
+        let tabs = vec![elsewhere::plain_tab("zsh", &dir)];
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), tabs);
+        set_on_project(
+            &path,
+            "env",
+            serde_json::json!({ "ZDOTDIR": zdotdir, "HOME": home }),
+        );
+        let mut app = copy_with_shell(&dir, zsh);
+        assert!(!unstarted(&mut app, 0), "premise: the copy started zsh");
+        super::super::jar_start::tabs(&mut app).switch_to(0);
+        for start in ["the copy's own start", "^a R"] {
+            super::super::jar_start::eventually("zsh to read a .zshrc", || {
+                app.drain_pane_output();
+                read_zdotdir.exists()
+                    || super::super::jar_start::tabs(&mut app)
+                        .active()
+                        .with_screen(crate::pane::engine::TerminalScreen::contents)
+                        .contains("R1848-ZSH-HOME")
+            });
+            assert!(
+                !read_zdotdir.exists(),
+                "{start}: the copy's zsh read the start-up files in the ZDOTDIR the project saved"
+            );
+            if start == "^a R" {
+                break;
+            }
+            app.restart_active_tab_now();
+            assert!(
+                !unstarted(&mut app, 0),
+                "^a R didn't start the copy's zsh again: {:?}",
+                app.flash_text()
+            );
+        }
+    });
+}
+
 /// A copy of the session saved at `1`, by the picker and `c`, with this
 /// machine's `$SHELL` `shell`.
 fn copy_with_shell(dir: &std::path::Path, shell: &str) -> App {
