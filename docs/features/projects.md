@@ -266,6 +266,8 @@ or at another size: `spyc attach NAME` takes a session by the name spyc shows (s
 `CORIANDER_CLOVE`), and with no name it takes the one running, or lists them and asks which.
 With none running, it names `spyc -r` when a saved session's programs still run in their jars,
 as they do after you quit the terminal a spyc not in a jar of its own ran in.
+If an attached session's spyc crashes, `spyc attach` gives your terminal back and says
+`spyc -r`, which brings the session back with its tabs' programs still running.
 A session attached somewhere else moves to the terminal you attach from. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside
 one of its own panes; `spyc attach --force` attaches anyway. Your tabs reach the SSH agent

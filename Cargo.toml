@@ -69,7 +69,7 @@ ratatui = "0.30"
 # jpeg/gif/webp are what a screenshot or an agent-pasted attachment actually
 # arrives as (the Claude transcript carries image/png and image/jpeg). All four
 # decoders are pure-Rust.
-ratatui-image = { version = "11", default-features = false, features = ["crossterm"] }
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 mermaid-rs-renderer = { version = "0.3", default-features = false, features = ["png"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # Rasterize the mermaid SVG → PNG (pure-Rust; same version mermaid-rs-renderer
@@ -141,7 +141,7 @@ spyc-vt-sys = { version = "0.2.0", path = "crates/spyc-vt-sys" }
 # moves this line with the two versions.
 spyc-jar = { version = "=2.5.0-CURRENT", path = "crates/spyc-jar" }
 ansi-to-tui = "9"
-pretty-hex = "0.4"
+pretty-hex = "0.5"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 unicode-width = "0.2"

@@ -280,6 +280,18 @@ pub fn ticks_until_told() -> String {
     ))
 }
 
+/// A pane's command that makes the FIFO `<pid>` under `pokes`, notes its
+/// pid and directory in `starts` (a line each start), then adds each line
+/// written to the FIFO to `pokes/<pid>.heard`: an answer shows it still runs.
+pub fn answers_pokes_at(pokes: &Path, starts: &Path) -> String {
+    sh_c(&capped(&format!(
+        "mkfifo {p}/$$ || exit 1; echo $$ $(pwd -P) >> {s} || exit 1; \
+         while :; do if read l < {p}/$$; then echo $l >> {p}/$$.heard || exit 1; fi; done",
+        p = pokes.display(),
+        s = starts.display()
+    )))
+}
+
 /// The line typed into a shell tab that runs the fake agent at `agent` in
 /// the foreground until `^C`. It draws a dot a second, as an agent's screen
 /// draws: a tab looks at its foreground only after output. Bash runs the
@@ -507,6 +519,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         ),
         p("marks_then_waits_for", marks_then_waits_for(&go), Term),
         p("ticks_until_told", ticks_until_told(), Term),
+        p("answers_pokes_at", answers_pokes_at(dir, &file), Term),
         // Typed into a shell, its line ends in the `\r` that enters it.
         p(
             "dots_until_interrupted",

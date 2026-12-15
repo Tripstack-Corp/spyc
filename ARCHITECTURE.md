@@ -1896,7 +1896,8 @@ that.
 The pid a jar reports is its program's when the jar says so, and only the jar
 knows when that stops being true: after the exit is recorded the kernel may
 give it to anyone. So `PtyHost` sends every signal for a jarred program, the
-shutdown's `TERM` and `KILL`, a drop's `KILL`, `^z`'s `STOP` and `CONT`, and
+shutdown's `TERM` and `KILL`, a drop's `KILL` (none in a panic: below),
+`^z`'s `STOP` and `CONT`, and
 a task's and a `!` capture's (`:pause`, `:resume`, `^C`, `^\`, and the
 `CONT` that `:fg` and `:task-to-pane` give a paused task), as a frame to its
 jar, and never to the pid (finding 10, the 3.0 review's E3). Nothing in
@@ -1914,6 +1915,58 @@ gives the jar a bystander's pid to report, and
 `app::harness_tests::jar_signals` does the same for each task and capture
 key, beside a guard that lists the only places spyc signals a process by its
 number.
+
+## A panic is a crash, not a quit
+
+<!-- SPYC-TRAP: panic-severs-jars -->
+The owner's rule (#1875): a panic is a crash, not a quit, and it leaves the
+tabs' jars running. A jar's program outlives spyc, and a crash is when that
+matters most. Only a panic that ends spyc is a crash.
+spyc's release build unwinds on a panic rather than aborting (a pane parser's
+panic is caught and its parser rebuilt), so a panic on the UI thread drops the
+whole `App`, and with it every `PtyHost`. A host's drop asks its jar to kill
+the program, which a quit relies on for a task or a `!` capture it never
+shuts down; done as a panic unwinds, that would end every tab's program,
+where a `kill -9` of spyc leaves them all for `spyc -r`. So a jarred host
+dropped while a panic that ends spyc unwinds ends its jar's connection as a
+crash would (`PtyHost::sever_jar`) and tells it nothing. The sever is what
+keeps the program: a Kill queued before it goes with the connection
+(`pty_host`'s `a_kill_queued_before_a_crash_goes_with_the_connection`). A host
+without a jar is still killed: its program can't outlive spyc's PTY. Setting
+`panic = "abort"` would leave the jars too, but loses the parser's recovery.
+A panic spyc outlives is no crash. A tab's start, or a `^a R`, that panics
+on its worker is caught there (`app::landing::spawn_worker`), and spyc runs
+on; severed, its program would run on in a jar no spyc knows. So the drop
+keys on the thread, not on `std::thread::panicking()` alone: the UI thread is
+marked as it installs the panic hook (`terminal::this_thread_runs_the_tui`),
+and a host dropped by any other thread's panic, caught or not, has its jar
+kill the program, as on a start that failed any other way. That start had
+run, so its tab names no program (#1792): `^a R` refuses on it, saying so,
+and `^a x` closes it.
+The input reader's panic doesn't unwind the loop: its thread's death ends
+the loop with a `ReaderPanicked` error, and `App::end_loop` then severs every
+tab's, task's and capture's jar where a quit or a read error runs
+`run_teardown`. A saved session names no capture, so `spyc -r` takes back
+the tabs and tasks, and the capture's jar is among the jars no spyc owns that
+the next spyc offers back. In a session's own jar (`spyc attach`) the
+owner's ruling for 3.0: the session's jar ends with its spyc's panic, and
+nothing starts spyc again, but its tabs' jars run on, and the attach client,
+the terminal given back, says `spyc -r` when the session's saved tabs still
+run (`pane::jar::attach`'s `ended_hint`). `tests/handover_faults/panics.rs` panics each: the UI
+thread (`a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running`,
+`SPYC_PANIC_AT=tui.command`), the input reader with tabs, a task and a
+capture (`an_input_reader_panic_is_a_crash_not_a_quit`,
+`an_input_reader_panic_leaves_a_tasks_jar_running`,
+`an_input_reader_panic_leaves_a_captures_jar_running`, `tui.input`), the UI
+thread of the spyc in a session's own jar
+(`a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit`,
+`a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r`,
+`a_panic_in_an_attached_session_restarts_nothing`), and a tab's start
+and a restart on their worker
+(`a_start_that_panics_on_its_worker_leaves_no_program_running`,
+`a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`);
+`a_quit_ends_every_tabs_program` is the control.
+
 
 ## A snapshot is stored at the jar's offset
 

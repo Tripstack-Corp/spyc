@@ -30,6 +30,9 @@ mod test_programs;
 mod fork_lock;
 use fork_lock::{Fork, copy_program, spawn_on, write_program};
 
+#[path = "handover_faults/panics.rs"]
+mod panics;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
@@ -471,6 +474,9 @@ fn holding(tty: Option<&Path>) -> String {
 /// terminal would. Killed when it drops.
 struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
+    /// Its PTY's master, open until it drops, so the PTY's modes can be read
+    /// once spyc has gone.
+    _master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
     /// Ends when its terminal's reader has read the PTY to its end.
@@ -486,6 +492,21 @@ impl Spyc {
         (home, cwd): (&Path, &Path),
         args: &[&str],
         fault: Option<&str>,
+    ) -> Self {
+        let fault: Vec<(&str, &str)> = fault
+            .map(|point| ("SPYC_HANDOVER_FAULT", point))
+            .into_iter()
+            .collect();
+        Self::start_with(world, exe, (home, cwd), args, &fault)
+    }
+
+    /// [`Self::start`], with `vars` set besides the world's.
+    fn start_with(
+        world: &World,
+        exe: &Path,
+        (home, cwd): (&Path, &Path),
+        args: &[&str],
+        vars: &[(&str, &str)],
     ) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -503,8 +524,8 @@ impl Spyc {
         for (k, v) in world.env(home) {
             cmd.env(k, v);
         }
-        if let Some(point) = fault {
-            cmd.env("SPYC_HANDOVER_FAULT", point);
+        for (k, v) in vars {
+            cmd.env(k, v);
         }
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
@@ -514,10 +535,12 @@ impl Spyc {
         let (reading, read_out) = mpsc::channel::<()>();
         let tty = pair.master.tty_name();
         let mut reader = pair.master.try_clone_reader().unwrap();
+        let master = Arc::new(Mutex::new(pair.master));
         {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
+            let kept = Arc::clone(&master);
             std::thread::spawn(move || {
-                let _master = pair.master;
+                let _master = kept;
                 let _reading = reading;
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
@@ -537,11 +560,25 @@ impl Spyc {
         }
         Self {
             child,
+            _master: master,
             seen,
             keys,
             read_out,
             tty,
         }
+    }
+
+    /// Whether its terminal is in raw mode: no line editing, no echo.
+    fn raw(&self) -> bool {
+        use rustix::fs::{Mode, OFlags};
+        use rustix::termios::LocalModes;
+        let tty = self.tty.as_deref().expect("the PTY's name");
+        let fd = rustix::fs::open(tty, OFlags::RDWR | OFlags::NOCTTY, Mode::empty())
+            .unwrap_or_else(|e| panic!("open {}: {e}", tty.display()));
+        let modes = rustix::termios::tcgetattr(&fd).expect("the PTY's modes");
+        !modes
+            .local_modes
+            .intersects(LocalModes::ICANON | LocalModes::ECHO)
     }
 
     fn pid(&self) -> i32 {
