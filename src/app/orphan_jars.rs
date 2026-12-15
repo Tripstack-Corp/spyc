@@ -100,17 +100,20 @@ impl App {
     pub(crate) fn apply_orphan_jars(&mut self) -> bool {
         let said = self.apply_orphan_discards();
         let landed = self.runtime.orphan_results.drain();
-        let landed: Vec<Orphan> = landed.into_iter().flatten().collect();
         if landed.is_empty() {
             return said;
         }
         let held = self.held_jar_sockets();
         self.runtime.orphan_jars.found = landed
             .into_iter()
+            .flatten()
             .filter(|o| !held.contains(&o.socket))
             .collect();
+        let offered = self.runtime.orphan_jars.found.len();
+        // The look's end: `tests/handover_faults/detach_window.rs` reads this line.
+        crate::spyc_debug!("orphan jars: the look offers {offered}");
         self.offer_orphan_jars();
-        true
+        offered > 0 || said
     }
 
     /// The jar sockets this spyc's tabs, capture and tasks hold.

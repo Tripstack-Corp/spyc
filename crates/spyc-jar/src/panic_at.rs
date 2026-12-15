@@ -28,6 +28,9 @@
 //!   `spyc/release` before it writes it to the spyc that asked (#1943).
 //! - `release.written`: the same thread once that write has returned,
 //!   before it tells the loop how it went.
+//! - `move.resaved`: `:detach project`, every moved jar let go and this
+//!   session saved without the project, before the moved session's own jar
+//!   starts (#1965).
 //!
 //! `app::mod_tests`' `every_panic_point_is_placed_and_tested` holds each point
 //! to one place in the code and a test that names it.
@@ -43,11 +46,12 @@ pub enum Point {
     AppNew,
     ReleaseAnswer,
     ReleaseWritten,
+    MoveResaved,
 }
 
 impl Point {
     /// Every point.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AttachRelay,
         Self::AttachOutput,
         Self::TuiInput,
@@ -56,6 +60,7 @@ impl Point {
         Self::AppNew,
         Self::ReleaseAnswer,
         Self::ReleaseWritten,
+        Self::MoveResaved,
     ];
 
     /// The name `SPYC_PANIC_AT` gives it.
@@ -69,6 +74,7 @@ impl Point {
             Self::AppNew => "app.new",
             Self::ReleaseAnswer => "release.answer",
             Self::ReleaseWritten => "release.written",
+            Self::MoveResaved => "move.resaved",
         }
     }
 }
