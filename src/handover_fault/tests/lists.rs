@@ -896,11 +896,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the write helper itself: a call to it counts as a write wherever it is",
     ),
     (
-        "src/fs/atomic.rs",
-        "write_durable",
-        "the write helper itself: a call to it counts as a write wherever it is",
-    ),
-    (
         "src/fs/ops.rs",
         "remove_tree",
         "the file commander's copy, move, remove or chmod of the user's files",
