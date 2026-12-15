@@ -151,6 +151,7 @@ mod tests {
     use std::time::Duration;
 
     use super::super::place::{HOLD, Place};
+    use crate::fork_lock::Fork;
 
     fn place_in(dir: &Path) -> Place {
         Place {
@@ -176,7 +177,7 @@ mod tests {
         assert_eq!(super::starter_running(&place, &socket), None, "no mark");
         let mut other = std::process::Command::new("sleep")
             .arg("30")
-            .spawn()
+            .fork_spawn()
             .unwrap();
         let pid = other.id();
         let mut started = None;
