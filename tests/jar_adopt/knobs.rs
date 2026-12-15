@@ -7,7 +7,7 @@
 //! environments has any knob.
 
 use super::*;
-use crate::fork_lock::{copy_program, write_program};
+use crate::fork_lock::{Fork, copy_program, write_program};
 
 /// Every debug knob spyc or its jar reads (`scripts/binary-size.sh`'s
 /// list, `spyc_jar::knobs::NAMES`).
@@ -294,4 +294,33 @@ fn spyc_jar_build_info_sees_no_debug_knob() {
         "spyc passed {knobs:?} on to spyc-jar build-info"
     );
     spyc.crash();
+}
+
+/// A debug spyc started with a knob in its environment `exec`s itself
+/// without it, keeping the name it was started by (`argv[0]`), which clap's
+/// usage names it by. Started through a link named `other-name`, with a
+/// knob and an argument it refuses, spyc's usage names `other-name`, not
+/// the file the link leads to, which the restart runs.
+#[test]
+fn a_spyc_restarted_without_its_knobs_keeps_its_argv0() {
+    let dirs = dirs();
+    let link = dirs.root.path().join("other-name");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_spyc"), &link).unwrap();
+    let out = std::process::Command::new(&link)
+        .arg("--no-such-flag")
+        .env_clear()
+        .env(crate::test_jars::LIFELINE, crate::test_jars::lifeline())
+        .env("SPYC_PANIC_AT", "none-such")
+        .fork_output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "premise: spyc refused the argument: {said}"
+    );
+    assert!(
+        said.contains("Usage: other-name "),
+        "spyc's restart without its knobs lost its argv[0]: {said}"
+    );
 }
