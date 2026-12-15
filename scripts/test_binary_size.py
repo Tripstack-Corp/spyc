@@ -53,9 +53,9 @@ MOD_DECL = re.compile(r"^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\
 
 
 def cleaned(text):
-    """`text` with comments and char literals dropped and each string emptied,
-    but for a string that is a whole `SPYC_` name or the hidden argument; its
-    lines kept."""
+    """`text` with comments and char literals dropped and each string, raw or
+    not, emptied, but for one that is a whole `SPYC_` name or the hidden
+    argument; its lines kept."""
     out, i, n = [], 0, len(text)
     while i < n:
         c = text[i]
@@ -79,7 +79,8 @@ def cleaned(text):
             end = '"' + raw.group(1)
             k = text.find(end, raw.end())
             k = n if k < 0 else k
-            out.append('""' + "\n" * text.count("\n", i, k))
+            body = text[raw.end():k]
+            out.append(f'"{body}"' if KEPT.fullmatch(body) else '""' + "\n" * body.count("\n"))
             i = k + len(end)
             continue
         if c == '"':
