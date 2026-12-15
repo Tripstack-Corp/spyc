@@ -1138,7 +1138,10 @@ fn a_copys_own_tab_restarts_through_this_machines_shell_without_the_saved_env() 
             serde_json::json!({ "SHELL": there, "ENV": env_file, "PS1": PROMPT }),
         );
         let mut app = copy_with_shell(&dir, "/bin/sh");
-        assert!(!unstarted(&mut app, 0), "premise: the copy started the shell");
+        assert!(
+            !unstarted(&mut app, 0),
+            "premise: the copy started the shell"
+        );
         super::super::jar_start::tabs(&mut app).switch_to(0);
         super::super::jar_start::shows(&mut app, "R1848-AGAIN");
         assert!(
@@ -1205,9 +1208,10 @@ fn a_copys_own_tab_and_its_restart_have_this_machines_shell_as_shell() {
             "premise: the copy started this machine's shell"
         );
         for start in ["the copy's own start", "^a R"] {
-            super::super::jar_start::eventually("the shell to wrap and run the tab's command", || {
-                lines_of(&seen).len() >= 2
-            });
+            super::super::jar_start::eventually(
+                "the shell to wrap and run the tab's command",
+                || lines_of(&seen).len() >= 2,
+            );
             assert!(
                 lines_of(&seen).iter().all(|shell| *shell == mine),
                 "{start}: the program in a tab the copy started had SHELL {:?}, not this machine's {mine}",
@@ -1274,7 +1278,9 @@ fn a_copys_own_zsh_never_reads_the_saved_zdotdir() {
         .into_iter()
         .find(|zsh| std::path::Path::new(zsh).exists())
     else {
-        eprintln!("a_copys_own_zsh_never_reads_the_saved_zdotdir: zsh isn't installed here, so nothing was checked");
+        eprintln!(
+            "a_copys_own_zsh_never_reads_the_saved_zdotdir: zsh isn't installed here, so nothing was checked"
+        );
         return;
     };
     let tmp = tempfile::tempdir().expect("tempdir");

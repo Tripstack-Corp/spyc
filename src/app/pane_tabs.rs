@@ -241,8 +241,15 @@ impl App {
                 }),
         };
         // A tab a copy started by itself starts again as it first did (#1848).
-        let spawned =
-            self.spawn_tab_for(cmd, cwd, slot, home.as_deref(), record, hint, here.as_deref());
+        let spawned = self.spawn_tab_for(
+            cmd,
+            cwd,
+            slot,
+            home.as_deref(),
+            record,
+            hint,
+            here.as_deref(),
+        );
         // The same command again, so the same Claude home until it reports,
         // and built by whoever built it before (#1848).
         if spawned
