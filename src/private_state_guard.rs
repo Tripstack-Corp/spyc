@@ -154,11 +154,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "the file commander's copy and move of the user's files, at the user's umask",
     ),
     (
-        "src/archive/read/mod.rs",
-        "",
-        "an archive's members, extracted into a staging directory state::private::make_dir made 0700, or where the user asked, at their umask",
-    ),
-    (
         "src/archive/write.rs",
         "",
         "an archive the user writes, beside its source, at the user's umask",

@@ -695,6 +695,11 @@ impl Listed {
         FileType::from_raw_mode(self.stat.st_mode) == FileType::Directory
     }
 
+    /// A link, itself.
+    pub fn is_link(&self) -> bool {
+        FileType::from_raw_mode(self.stat.st_mode) == FileType::Symlink
+    }
+
     /// Its size in bytes.
     pub fn len(&self) -> u64 {
         u64::try_from(self.stat.st_size).unwrap_or(0)
@@ -770,6 +775,13 @@ pub fn remove(path: &Path) -> io::Result<()> {
         name,
         rustix::fs::AtFlags::empty(),
     )?)
+}
+
+/// Make a link at `path` that leads to `target`, through its directory's
+/// handle, the directory made when missing ([`dir_fd`]).
+pub fn make_link(target: &Path, path: &Path) -> io::Result<()> {
+    let (dir, name) = split(path, true)?;
+    Ok(rustix::fs::symlinkat(target, &dir, name)?)
 }
 
 /// Remove the directory `path` and everything in it, a folder at a time

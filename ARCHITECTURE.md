@@ -2859,7 +2859,9 @@ per-name check can see that composition. So:
 
 - **Extraction never traverses a symlink.** `contained_dest` walks the
   destination one component at a time and refuses if any existing component is a
-  link.
+  link. Each look and each write goes through `state::private`, from the handle
+  of the state root spyc's start checked, a folder at a time, so a link swapped in
+  for the root since then sends no member elsewhere.
 - **A link target is judged the same way, and never folded on paper.**
   Cancelling `..` against the preceding component is a paper operation and is
   wrong the moment that component is itself a link: `d/link1/../x` reads as

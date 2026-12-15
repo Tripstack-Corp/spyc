@@ -841,12 +841,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "symlink",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/archive/read/mod.rs",
-        "apply_mode",
+        "link_member",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
