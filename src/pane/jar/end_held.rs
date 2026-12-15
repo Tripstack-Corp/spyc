@@ -233,7 +233,10 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
     let mut unanswered = false;
     loop {
         ending.wanted()?;
-        if held(Some(socket), process).is_none() {
+        // The tab's own connection, while it stands, holds the program
+        // whatever the jar's files say (#1825).
+        let standing = own.filter(|o| o.exit().is_none());
+        if held(Some(socket), process).is_none() && standing.is_none() {
             // Gone once a kill went, the program's exit unseen.
             if ending.killed || ending.told {
                 return Err(GoneUnseen(socket.to_path_buf()).into());
@@ -260,7 +263,7 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
             std::thread::sleep(LET_GO_POLL);
             continue;
         }
-        let own = own.filter(|o| o.exit().is_none());
+        let own = standing;
         let token = match (own, tokens::load(place, socket)) {
             (Some(_), _) => None,
             (None, Some(token)) => Some(token),
@@ -277,7 +280,8 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
         };
         // Nothing answers at a jar's path until its next socket check puts
         // the socket back: the wait runs on from now, within `REBIND_WAIT`.
-        if socket.symlink_metadata().is_err() {
+        // The tab's own connection needs no path.
+        if own.is_none() && socket.symlink_metadata().is_err() {
             ending.until = ending
                 .until
                 .max(Instant::now() + END_HELD_WAIT)

@@ -383,7 +383,13 @@ impl App {
         let jarred = jars && !self.runtime.jarless.chosen;
         // SPYC-TRAP(jar-never-twice): the jar the record names, asked before
         // any program starts.
-        let held = jar::held(record.socket(), record.process()).map(Path::to_path_buf);
+        let held = jar::held(record.socket(), record.process())
+            .or_else(|| match record {
+                // The replaced tab's own connection holds its program (#1825).
+                Record::Replacing(socket, _) => self.own_link_to(socket).map(|_| socket),
+                Record::None | Record::Restoring(_) | Record::Lost(..) => None,
+            })
+            .map(Path::to_path_buf);
         // #1582: a restored tab whose jar has gone while what its program
         // left still runs is left [detached], naming it.
         let size = (launch.rows, launch.cols);

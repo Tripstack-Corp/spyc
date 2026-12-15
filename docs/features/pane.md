@@ -408,7 +408,8 @@ this spyc runs tabs without jars. A jar can't be reached when its socket went wi
 directory, as a logout and a login within a minute leave it; it puts the socket back within a
 minute, and `^a R` on that tab then takes it back, its program untouched.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
-the jar to go before it starts the tab again, with or without jars. `^a R` refuses, and says why,
+the jar to go before it starts the tab again, with or without jars. A live tab whose jar has lost
+its socket and lock file is ended the same way, over the tab's own connection to the jar. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
 token for it, where its jar doesn't answer (stopped, say), and where nothing can tell whether it
 runs; a restart that refuses sends the program nothing. Once the program has been told to end,
