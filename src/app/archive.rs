@@ -897,7 +897,7 @@ mod tests {
     /// the link leads to (refuter round 2, F3).
     #[test]
     fn the_staging_sweep_follows_no_link_swapped_in_for_the_held_state_root() {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("spyc");
         let mine = tmp.path().join("mine");
@@ -907,6 +907,15 @@ mod tests {
         let member = mine.join("archives/2000000000-abc/member");
         std::fs::create_dir_all(member.parent().unwrap()).unwrap();
         std::fs::write(&member, "the user's").unwrap();
+        // The same orphan in the checked root, so the sweep removes a tree
+        // there: one removed by its path would be the user's, through the link.
+        let orphan = root.join("archives/2000000000-abc");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&orphan)
+            .unwrap();
+        std::fs::write(orphan.join("member"), "spyc's").unwrap();
         crate::state::private::settle_root_at(&root).unwrap();
         std::fs::rename(&root, tmp.path().join("moved")).unwrap();
         std::os::unix::fs::symlink(&mine, &root).unwrap();
@@ -915,6 +924,10 @@ mod tests {
             std::fs::read_to_string(&member).ok().as_deref(),
             Some("the user's"),
             "the sweep deleted through the link swapped in for the state root"
+        );
+        assert!(
+            !tmp.path().join("moved/archives/2000000000-abc").exists(),
+            "premise: the sweep removed the orphan in the checked root"
         );
     }
 
