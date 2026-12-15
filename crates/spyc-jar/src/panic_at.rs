@@ -84,7 +84,7 @@ pub fn reached(point: Point) {
     static ASKED: OnceLock<Option<(String, u32)>> = OnceLock::new();
     static HITS: AtomicU32 = AtomicU32::new(0);
     let asked = ASKED.get_or_init(|| {
-        std::env::var(VAR)
+        crate::knobs::var(VAR)
             .ok()
             .map(|v| asked_at(v.trim()))
             .filter(|(name, _)| !name.is_empty())
@@ -124,7 +124,7 @@ pub fn paused(point: Point) {
     use std::io::Read;
     use std::sync::atomic::{AtomicBool, Ordering};
     static DONE: AtomicBool = AtomicBool::new(false);
-    let Ok(asked) = std::env::var(PAUSE_VAR) else {
+    let Ok(asked) = crate::knobs::var(PAUSE_VAR) else {
         return;
     };
     let Some((name, path)) = asked.split_once(':') else {

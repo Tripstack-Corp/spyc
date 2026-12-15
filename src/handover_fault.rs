@@ -289,7 +289,7 @@ pub fn kept() {
 pub fn probe(name: &str) -> bool {
     #[cfg(debug_assertions)]
     {
-        std::env::var(VAR).is_ok_and(|v| v.trim() == format!("probe.{name}"))
+        spyc_jar::knobs::var(VAR).is_ok_and(|v| v.trim() == format!("probe.{name}"))
     }
     #[cfg(not(debug_assertions))]
     {
@@ -309,7 +309,8 @@ pub fn reached(point: Point) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static ASKED: OnceLock<Option<(String, usize)>> = OnceLock::new();
     static SEEN: AtomicUsize = AtomicUsize::new(0);
-    let Some((name, nth)) = ASKED.get_or_init(|| asked(std::env::var(VAR).ok().as_deref())) else {
+    let Some((name, nth)) = ASKED.get_or_init(|| asked(spyc_jar::knobs::var(VAR).ok().as_deref()))
+    else {
         return;
     };
     if point.name() != name || SEEN.fetch_add(1, Ordering::SeqCst) + 1 != *nth {

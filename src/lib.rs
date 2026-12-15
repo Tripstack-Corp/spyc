@@ -447,9 +447,13 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
 /// Binary entry point. `src/main.rs` is a thin shim that just calls this;
 /// all the real startup logic lives here so the crate can also be a library.
 pub fn run() -> Result<()> {
+    // First of all: a debug spyc started with a knob in its environment
+    // `exec`s itself without it (`spyc_jar::knobs`).
+    let args = spyc_jar::knobs::take(std::env::args_os().collect())
+        .map_err(|e| anyhow::anyhow!("restart without the debug knobs: {e}"))?;
     install_panic_hook();
 
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(args);
 
     // Disable the embedded Lua engine if requested (no worker thread spawned).
     lua::set_enabled(!cli.no_lua);

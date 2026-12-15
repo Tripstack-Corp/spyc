@@ -18,7 +18,7 @@
 //!
 //! spyc's pause points are the same mechanism ([`at_in`]) asked for by
 //! variables of its own ([`SPYC`]), which a spyc passes on to nothing it
-//! starts ([`passed_on`], [`scrub`]); the jar's ([`JAR`]) a spyc passes on to its jars.
+//! starts; the jar's ([`JAR`]) a spyc hands its jars (`crate::knobs`).
 //!
 //! Every point is also a fault point: `SPYC_JAR_PANIC_AT` names one where a
 //! debug build panics, once per process: the first time it is reached, or
@@ -37,8 +37,8 @@ static PREPARED: std::sync::Mutex<Vec<(String, std::fs::File, std::fs::File)>> =
 #[cfg(debug_assertions)]
 pub(crate) fn prepare() {
     use std::sync::PoisonError;
-    let asked = std::env::var(JAR.points).unwrap_or_default();
-    let Some(dir) = std::env::var_os(JAR.dir) else {
+    let asked = crate::knobs::var(JAR.points).unwrap_or_default();
+    let Some(dir) = crate::knobs::var_os(JAR.dir) else {
         return;
     };
     let open = |p: std::path::PathBuf| {
@@ -72,7 +72,7 @@ pub(crate) const fn prepare() {}
 fn panic_if_asked(name: &'static str) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static REACHED: AtomicUsize = AtomicUsize::new(0);
-    let Ok(asked) = std::env::var("SPYC_JAR_PANIC_AT") else {
+    let Ok(asked) = crate::knobs::var("SPYC_JAR_PANIC_AT") else {
         return;
     };
     let (point, nth) = asked
@@ -113,7 +113,7 @@ pub struct Vars {
     pub dir: &'static str,
 }
 
-/// The jar's, which a spyc passes on to the jars it starts.
+/// The jar's, which a spyc hands the jars it starts.
 #[cfg(debug_assertions)]
 pub const JAR: Vars = Vars {
     points: "SPYC_JAR_PAUSE",
@@ -127,30 +127,6 @@ pub const SPYC: Vars = Vars {
     dir: "SPYC_PAUSE_DIR",
 };
 
-/// Whether a process passes the variable `key` on to one it starts: never
-/// one of [`SPYC`]'s. A release build holds no pause variable's name.
-#[cfg(debug_assertions)]
-pub fn passed_on(key: &std::ffi::OsStr) -> bool {
-    key != SPYC.points && key != SPYC.dir
-}
-
-#[cfg(not(debug_assertions))]
-pub const fn passed_on(_: &std::ffi::OsStr) -> bool {
-    true
-}
-
-/// Take out of `cmd`'s environment each variable of this process's that it
-/// passes on to nothing ([`passed_on`]).
-#[cfg(debug_assertions)]
-pub fn scrub(cmd: &mut std::process::Command) {
-    for (kept, _) in std::env::vars_os().filter(|(k, _)| !passed_on(k)) {
-        cmd.env_remove(kept);
-    }
-}
-
-#[cfg(not(debug_assertions))]
-pub const fn scrub(_: &mut std::process::Command) {}
-
 /// Stop at the pause point `name`, once per process, when `vars` ask for
 /// it and the test has made its FIFO.
 #[cfg(debug_assertions)]
@@ -158,11 +134,11 @@ pub fn at_in(vars: &Vars, name: &'static str) {
     use std::os::unix::fs::FileTypeExt;
     use std::sync::{Mutex, PoisonError};
     static PASSED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
-    let asked = std::env::var(vars.points).unwrap_or_default();
+    let asked = crate::knobs::var(vars.points).unwrap_or_default();
     if !asked.split(',').any(|n| n.trim() == name) {
         return;
     }
-    let Some(dir) = std::env::var_os(vars.dir) else {
+    let Some(dir) = crate::knobs::var_os(vars.dir) else {
         return;
     };
     {
@@ -195,11 +171,11 @@ pub(crate) const fn at(_: &'static str) {}
 pub(crate) fn at_once_ready(name: &'static str) {
     use std::io::Read;
     use std::os::unix::fs::FileTypeExt;
-    let asked = std::env::var(JAR.points).unwrap_or_default();
+    let asked = crate::knobs::var(JAR.points).unwrap_or_default();
     if !asked.split(',').any(|n| n.trim() == name) {
         return;
     }
-    let Some(dir) = std::env::var_os(JAR.dir) else {
+    let Some(dir) = crate::knobs::var_os(JAR.dir) else {
         return;
     };
     let Ok(mut fifo) = std::fs::OpenOptions::new()
@@ -223,7 +199,7 @@ pub(crate) const fn at_once_ready(_: &'static str) {}
 #[cfg(debug_assertions)]
 pub(crate) fn refuses_timeout(sock: &std::os::unix::net::UnixStream) -> bool {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    if std::env::var("SPYC_JAR_TIMEOUT_FAULT").as_deref() != Ok("peer-closed") {
+    if crate::knobs::var("SPYC_JAR_TIMEOUT_FAULT").as_deref() != Ok("peer-closed") {
         return false;
     }
     let mut fds = [PollFd::new(sock, PollFlags::IN)];

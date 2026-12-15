@@ -371,7 +371,7 @@ impl Shared {
 /// writer park (#1368). A release build reads no environment for it.
 #[cfg(debug_assertions)]
 pub(super) fn writers_held() -> bool {
-    std::env::var_os("SPYC_JAR_HOLD_WRITERS").is_some_and(|f| std::path::Path::new(&f).exists())
+    crate::knobs::var_os("SPYC_JAR_HOLD_WRITERS").is_some_and(|f| Path::new(&f).exists())
 }
 
 #[cfg(not(debug_assertions))]
@@ -820,7 +820,7 @@ pub const SOCKET_CHECK: Duration = Duration::from_secs(60);
 /// release build reads no environment for it.
 #[cfg(debug_assertions)]
 fn socket_check() -> Duration {
-    std::env::var("SPYC_JAR_SOCKET_CHECK_MS")
+    crate::knobs::var("SPYC_JAR_SOCKET_CHECK_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(SOCKET_CHECK, Duration::from_millis)
@@ -836,7 +836,7 @@ const fn socket_check() -> Duration {
 /// for a test that needs one check soon and none after it for a long time.
 #[cfg(debug_assertions)]
 fn first_socket_check() -> Duration {
-    std::env::var("SPYC_JAR_SOCKET_FIRST_CHECK_MS")
+    crate::knobs::var("SPYC_JAR_SOCKET_FIRST_CHECK_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or_else(socket_check, Duration::from_millis)

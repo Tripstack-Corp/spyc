@@ -175,7 +175,7 @@ fn has_address() {
 /// is never waited for as one yet to begin (#1946).
 #[cfg(debug_assertions)]
 fn gap() {
-    if std::env::var_os("SPYC_JAR_END_GAP").is_none() {
+    if crate::knobs::var_os("SPYC_JAR_END_GAP").is_none() {
         return;
     }
     let next = BEGUN.load(SeqCst) + 1;

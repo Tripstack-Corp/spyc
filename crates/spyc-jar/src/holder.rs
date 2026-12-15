@@ -104,7 +104,7 @@ pub fn read_blob(r: &mut impl Read) -> anyhow::Result<Vec<u8>> {
 /// ends. A release build has no such hook.
 #[cfg(debug_assertions)]
 fn holder_fault(writer: std::thread::JoinHandle<()>) {
-    if std::env::var("SPYC_JAR_HOLDER_FAULT").as_deref() == Ok("stop") {
+    if crate::knobs::var("SPYC_JAR_HOLDER_FAULT").as_deref() == Ok("stop") {
         let _ = writer.join();
         let _ =
             rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::STOP);
