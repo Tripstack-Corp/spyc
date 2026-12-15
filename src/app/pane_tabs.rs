@@ -9,7 +9,7 @@
 use super::pane_starts::Record;
 use super::session_restore::shell_tab;
 use super::{App, Effect, Mode, PaneTabs, Prompt, PromptKind, TabEntry, TabInfo, state};
-use crate::pane::tabs::AsGiven;
+use crate::pane::tabs::{AsGiven, StartEnv};
 
 /// Where a freshly-spawned tab lands. `Replace` keeps the restarted tab's
 /// number: appending after a close is what shifted every later tab left (#151).
@@ -222,34 +222,26 @@ impl App {
         slot: TabSlot,
         record: Record,
     ) -> bool {
-        let (home, hint, claude_home, built, here) = match slot {
-            TabSlot::Append => (None, None, None, false, None),
+        let (home, hint, claude_home, built, start) = match slot {
+            TabSlot::Append => (None, None, None, false, StartEnv::Project),
             TabSlot::Replace(idx) => self
                 .runtime
                 .project()
                 .pane_tabs
                 .as_ref()
                 .and_then(|tabs| tabs.tabs().get(idx))
-                .map_or((None, None, None, false, None), |entry| {
+                .map_or((None, None, None, false, StartEnv::Project), |entry| {
                     (
                         entry.info.codex_home.clone(),
                         entry.info.agent_hint,
                         entry.info.claude_home.clone(),
                         entry.info.built_by_spyc,
-                        entry.info.machine_shell.clone(),
+                        entry.info.start_env.clone(),
                     )
                 }),
         };
-        // A tab a copy started by itself starts again as it first did (#1848).
-        let spawned = self.spawn_tab_for(
-            cmd,
-            cwd,
-            slot,
-            home.as_deref(),
-            record,
-            hint,
-            here.as_deref(),
-        );
+        // A tab starts again in the environment it first had (#1848).
+        let spawned = self.spawn_tab_for(cmd, cwd, slot, home.as_deref(), record, hint, start);
         // The same command again, so the same Claude home until it reports,
         // and built by whoever built it before (#1848).
         if spawned
@@ -278,22 +270,21 @@ impl App {
         self.spawn_pane_tab(cmd, cwd, TabSlot::Append, None, None, hint)
     }
 
-    /// Restore and fork reuse their source pane's home instead of current overrides.
+    /// A fork reuses its source pane's home instead of current overrides, and
+    /// starts in its environment, `start` (#1848).
     pub(super) fn open_pane_tab_in_home(
         &mut self,
         cmd: &str,
         cwd: &std::path::Path,
         home: Option<&std::path::Path>,
+        start: StartEnv,
     ) -> bool {
-        self.spawn_pane_tab(cmd, cwd, TabSlot::Append, home, None, None)
+        self.spawn_tab_for(cmd, cwd, TabSlot::Append, home, Record::None, None, start)
     }
 
-    /// [`Self::spawn_pane_tab`], asking first the jar `record` names. `here`
-    /// is this machine's `$SHELL`, empty when unset, for what a copy starts by
-    /// itself and that tab's `^a R` (#1848): it runs the command in place of
-    /// the project's (`crate::pane::Launch::shell`) and is the program's
-    /// `SHELL`, and the saved `ENV` and `ZDOTDIR` are left out
-    /// (`session_restore::shell_tab::start_env`). The tab keeps it.
+    /// [`Self::spawn_pane_tab`], asking first the jar `record` names, in the
+    /// environment `start` names (#1848,
+    /// `session_restore::shell_tab::start_env`). The tab keeps it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_tab_for(
         &mut self,
@@ -303,7 +294,7 @@ impl App {
         home: Option<&std::path::Path>,
         record: Record,
         hint: Option<crate::state::sessions::AgentKind>,
-        here: Option<&str>,
+        start: StartEnv,
     ) -> bool {
         // A new pane is meant to be used — if the file list is zoomed (the
         // pane is collapsed to its tab bar), reveal the split so the pane
@@ -332,7 +323,7 @@ impl App {
             info.id.clone_from(&saved.pane_id);
         }
         info.agent_hint = hint;
-        info.machine_shell = here.map(str::to_owned);
+        info.start_env = start;
         info.status_hooks_at_spawn = super::wiring::hooks_present(kind);
         let is_agent = kind != crate::state::sessions::AgentKind::Other;
         match kind {
@@ -373,7 +364,8 @@ impl App {
         let command = self.spawn_command(cmd).into_owned();
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
-        let (project_env, wrapper) = shell_tab::start_env(&self.state.active_project().env, here);
+        let (project_env, wrapper) =
+            shell_tab::start_env(&self.state.active_project().env, &info.start_env);
         let launch = crate::pane::Launch {
             command: &command,
             rows,

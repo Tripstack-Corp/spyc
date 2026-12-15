@@ -255,17 +255,22 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     a copy starts by itself runs from this machine's environment: your shell
     starts as your `$SHELL` path, which the tab then keeps as its command,
     and a tab spyc built finds its program on spyc's own `PATH`, never on
-    one the project saved with `:setenv -p` there. Either runs through your
-    `$SHELL` here, never one the project saved, with that `$SHELL` as its
-    `SHELL`, and without the `ENV` and `ZDOTDIR` it saved, so your shell
-    reads only this machine's start-up files. `^a R` on such a tab starts
-    it the same way. A program spyc can't
-    find here isn't started. It
+    one the project saved with `:setenv -p` there. These tabs, and what
+    `^a R`, `:hooks on!` and `^a F` start from them, get this machine's
+    environment and none of the variables the project saved there
+    (`PATH`, `HOME`, `ENV`, `ZDOTDIR`, `BASH_ENV` and every other), and
+    run through your `$SHELL` here, which is also their `SHELL`. The
+    copy's project has none of those variables, and the copy saves this
+    machine's environment for it, so restoring the copy's own session later
+    brings none of them back. A program spyc can't find here isn't
+    started. It
     holds every other tab, whatever its command, `zsh -l`, another shell and
     `claude --model opus` included, since it may still run there:
     it says this is a copy and where the original may still run, and `^a R`
-    starts it. `^a R` starts the saved command exactly, argument for
-    argument, in the project's saved environment, its `$SHELL`, `ENV` and `ZDOTDIR` included: for an agent that continues its conversation, which the
+    starts it. Only `^a R` starts it: `^a F` on it says to press `^a R`
+    first, and `:hooks on!` leaves it as it is. `^a R` starts the saved
+    command exactly, argument for argument, with every variable the project
+    saved there, its `$SHELL` included: for an agent that continues its conversation, which the
     original may still be using, as its tab says. A fresh agent is a new tab. The copy saves that tab as not started, so it
     stays so, saying the same, wherever the copy comes back: `-r` after
     it quit or crashed, its own session jar, `Space j` or `:attach`.

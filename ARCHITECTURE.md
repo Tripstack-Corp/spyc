@@ -894,16 +894,22 @@ copy starts by itself runs from this machine's environment, never from the
 (`session_restore::shell_tab::started_here`): the shell starts as the
 `$SHELL` path, a built tab's program word is looked up on spyc's own `PATH`
 and the tab is held when it isn't there, and the tab records what it started,
-so a save and `^a R` run the same. Either runs through this machine's `$SHELL`
-(`shell_tab::wrapper`), never through one the project saved: the shell that
-wraps a tab's command (`shell::pane_invocation`) is otherwise the starting
-project's own, read from the variables its start is given. It also starts
-with this machine's `$SHELL` as its `SHELL` and without the `ENV` and
-`ZDOTDIR` the project saved (`shell_tab::start_env`), so a shell reads only
-this machine's start-up files; every other saved variable applies. The tab
-keeps this machine's `$SHELL` (`TabInfo::machine_shell`, never saved), so its
-`^a R` starts the same way. `^a R` starts the rest as saved, in the project's saved environment,
-its `$SHELL`, `ENV` and `ZDOTDIR` included. Each tab it
+so a save and `^a R` run the same. One rule covers the environment (the
+owner's ruling of 2026-12-15): what a copy starts by itself, and its restarts
+(`^a R`, `:hooks on!`, `^a F`), get this machine's environment and none of the
+variables the project saved where it ran. The copy's project starts with
+none of them (`restore_project_settings`), so whatever reads the project's
+environment reads this machine's, and the copy saves this machine's for the
+project: a later restore of the copy's own record brings none of the other
+machine's back, with no new saved field. Such a tab runs through this
+machine's `$SHELL` (`shell_tab::wrapper`), which is also its `SHELL`
+(`shell_tab::start_env`); the shell that wraps a tab's command
+(`shell::pane_invocation`) is otherwise the starting project's own, read
+from the variables its start is given. A tab keeps how it started
+(`TabInfo::start_env`, never saved), and its restarts and forks start the
+same way. A held tab alone keeps every variable the project saved
+(`StartEnv::Saved`), and only `^a R` starts it, as saved, its `$SHELL`
+among them: `^a F` on it refuses, and `:hooks on!` skips it. Each tab it
 leaves unstarted is saved with the host (`SavedTab::copy_of`), and every later
 restore of that record, by any path, leaves it unstarted too: the copy's own
 record is this table's, so nothing else would hold it. Taking it over, on the person's word

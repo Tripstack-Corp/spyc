@@ -79,7 +79,7 @@ impl App {
         else {
             return;
         };
-        let Some((cwd, kind, in_shell, owner, built)) = self
+        let Some((cwd, kind, in_shell, owner, built, held)) = self
             .runtime
             .project()
             .pane_tabs
@@ -93,12 +93,15 @@ impl App {
                     info.launched_agent().kind() != info.agent().kind(),
                     info.claim_owner.clone(),
                     info.built_by_spyc,
+                    info.copy_of.is_some(),
                 )
             })
         else {
             return;
         };
-        if kind != crate::state::sessions::AgentKind::Claude {
+        // A tab a copy held starts only by `^a R` (#1848), and reads the hooks
+        // when it does.
+        if kind != crate::state::sessions::AgentKind::Claude || held {
             return;
         }
         // Restarting the tab would restart its shell, not claude, and type
@@ -355,6 +358,7 @@ impl App {
         {
             info.agent_hint = entry.info.agent_hint;
             info.claude_home.clone_from(&entry.info.claude_home);
+            info.start_env.clone_from(&entry.info.start_env);
         }
         if let Some(sid) = resume_sid {
             info.pending_resume_send = Some(crate::pane::tabs::PendingResumeSend::Text {
@@ -389,6 +393,10 @@ impl App {
         let command = self.spawn_command(cmd).into_owned();
         let context_path = self.view.project().context_path.clone();
         let ssh_agent = self.tab_ssh_agent(&pane_id);
+        let (project_env, shell) = super::session_restore::shell_tab::start_env(
+            &self.state.active_project().env,
+            &info.start_env,
+        );
         let launch = crate::pane::Launch {
             command: &command,
             rows,
@@ -396,8 +404,8 @@ impl App {
             cwd,
             context_path: &context_path,
             extra_env: &extra_env,
-            project_env: &self.state.active_project().env.pairs(),
-            shell: None,
+            project_env: &project_env,
+            shell: shell.as_deref(),
             ssh_agent: ssh_agent.as_deref(),
             jar: None,
             record: None,
