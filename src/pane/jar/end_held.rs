@@ -511,6 +511,13 @@ impl OwnLink {
         self.handed = true;
     }
 
+    /// The jar at its other end, as the kernel recorded it when it
+    /// connected, while that process runs.
+    pub fn jar_process(&self) -> Option<super::JarProcess> {
+        let pid = self.link.out.peer_pid().ok().filter(|pid| *pid != 0)?;
+        super::process_of(pid)
+    }
+
     /// What came over it to end it: the program's exit, or the loss of the
     /// connection.
     pub(super) fn exit(&self) -> Option<ExitStatus> {

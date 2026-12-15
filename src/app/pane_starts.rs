@@ -638,6 +638,14 @@ impl App {
             move || {
                 before_launch(&tab);
                 let pane = launch.run(&tab, place, &taking, program, &watch, wake);
+                // A refused start knows its jar by the tab's own connection
+                // when nothing else names it (#1825).
+                let process = process.or_else(|| {
+                    taking
+                        .own()
+                        .filter(|_| pane.is_err())
+                        .and_then(jar::OwnLink::jar_process)
+                });
                 PaneStart {
                     project,
                     tab,
