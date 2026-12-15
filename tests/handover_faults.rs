@@ -142,6 +142,9 @@ struct World {
     /// How long a spyc's socket thread waits for its loop to take up
     /// `spyc/release` (`SPYC_RELEASE_LOOP_WAIT_MS`).
     release_loop_wait_ms: Option<&'static str>,
+    /// Knobs every spyc here is started with besides those above
+    /// ([`Self::with_every_knob`]).
+    knobs: Vec<(&'static str, std::ffi::OsString)>,
     _dir: tempfile::TempDir,
 }
 
@@ -168,8 +171,37 @@ impl World {
             spyc_pausing: None,
             release_wait_ms: None,
             release_loop_wait_ms: None,
+            knobs: Vec::new(),
             _dir: dir,
         }
+    }
+
+    /// A world whose spycs are started with every knob
+    /// (`spyc_jar::knobs::NAMES`) but the lifeline, which each has anyway,
+    /// each set to a value that asks for nothing: a point no code has, a
+    /// directory with no FIFO in it, a file that isn't there, a wait that
+    /// isn't a number. `SPYC_JAR_REAP_FAULT` asks with any value, for a jar
+    /// to reap its program as it ends.
+    #[cfg(debug_assertions)]
+    fn with_every_knob() -> Self {
+        let mut world = Self::new();
+        let empty = world.root.join("no-fifos");
+        std::fs::create_dir(&empty).unwrap();
+        let absent = world.root.join("not-there");
+        world.knobs = (spyc_jar::knobs::NAMES.iter())
+            .filter(|k| **k != test_jars::LIFELINE)
+            .map(|k| {
+                let v = match *k {
+                    k if k.ends_with("_DIR") => empty.clone().into_os_string(),
+                    "SPYC_JAR_HOLD_WRITERS" | "SPYC_ATTACH_HOLD_INPUT" => {
+                        absent.clone().into_os_string()
+                    }
+                    _ => "none-such".into(),
+                };
+                (*k, v)
+            })
+            .collect();
+        world
     }
 
     /// A world whose spycs stop at `point` (`SPYC_PAUSE_AT`), and the FIFO
@@ -289,6 +321,7 @@ impl World {
         env.extend(self.spyc_pausing.clone().map(|p| ("SPYC_PAUSE_AT", p)));
         env.extend((self.release_wait_ms).map(|ms| ("SPYC_RELEASE_ANSWER_WAIT_MS", ms.into())));
         env.extend((self.release_loop_wait_ms).map(|ms| ("SPYC_RELEASE_LOOP_WAIT_MS", ms.into())));
+        env.extend(self.knobs.iter().cloned());
         env
     }
 
@@ -2586,9 +2619,12 @@ cases! {
 /// A spyc moved into its session's own jar by `^d`, the binary installed
 /// then replaced by the stand-in `stand_in` writes (given the path to write
 /// it at and the file it is to say how it ran in), and `:upgrade` typed on
-/// an attached terminal: what the stand-in said, and the pid of the spyc in
-/// the session's jar.
-fn upgraded_to(world: &World, stand_in: impl FnOnce(&Path, &Path)) -> (String, i32) {
+/// an attached terminal: what the stand-in said, the pid of the spyc in the
+/// session's jar, and on Linux that spyc's arguments before the upgrade.
+fn upgraded_to(
+    world: &World,
+    stand_in: impl FnOnce(&Path, &Path),
+) -> (String, i32, Option<Vec<String>>) {
     let bin = world.root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let installed = bin.join("spyc");
@@ -2610,6 +2646,7 @@ fn upgraded_to(world: &World, stand_in: impl FnOnce(&Path, &Path)) -> (String, i
     let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
     wait_owned(world, &jars, own);
+    let argv = arguments_of(own);
     let said = world.root.join("stand-in.said");
     let new = bin.join("spyc.new");
     stand_in(&new, &said);
@@ -2627,7 +2664,17 @@ fn upgraded_to(world: &World, stand_in: impl FnOnce(&Path, &Path)) -> (String, i
         || std::fs::read_to_string(&said).is_ok_and(|s| s.ends_with('\n')),
         String::new,
     );
-    (std::fs::read_to_string(&said).unwrap(), own)
+    (std::fs::read_to_string(&said).unwrap(), own, argv)
+}
+
+/// Process `pid`'s arguments, read from `/proc`: `None` where there is none.
+fn arguments_of(pid: i32) -> Option<Vec<String>> {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut words = Vec::new();
+    for w in cmdline.split(|c| *c == 0) {
+        words.push(String::from_utf8_lossy(w).into_owned());
+    }
+    Some(words)
 }
 
 /// `:upgrade` in place runs the newer spyc with no argument an older one
@@ -2640,7 +2687,7 @@ fn upgraded_to(world: &World, stand_in: impl FnOnce(&Path, &Path)) -> (String, i
 fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     let _turn = Turn::take();
     let world = World::new();
-    let (ran, own) = upgraded_to(&world, |path, said| {
+    let (ran, own, _) = upgraded_to(&world, |path, said| {
         write_program(path, test_programs::spyc_refusing_all_but_restore(said)).unwrap();
     });
     assert!(
@@ -2654,18 +2701,21 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     );
 }
 
-/// `:upgrade` in place hands a debug spyc's knobs to the new binary in its
-/// environment, as a spyc started anew is handed them, and never as the
-/// hidden arguments the spyc in the session's jar was started with
-/// (`spyc_jar::knobs`). Every spyc here has the jar lifeline, a knob, which
-/// the spyc in the session's jar has only as a hidden argument: the jar
-/// passes no knob on to its program. The stand-in writes each argument it
-/// was run with, then its environment.
+/// `:upgrade` in place hands the new binary no knob, in its environment or
+/// as an argument (the owner's ruling on #1793). The binary installed may
+/// be a build that doesn't take knobs, a release build or a debug build from
+/// before #1793, which keeps every knob it is handed in its environment and
+/// passes it on to everything it starts: a release spyc handed four knobs
+/// passed all four on to `claude mcp` (rref45's finding 4.1). Every spyc
+/// here is started with every knob, which the spyc in the session's jar
+/// holds as hidden arguments; the stand-in writes each argument it was run
+/// with, then its environment.
+#[cfg(debug_assertions)]
 #[test]
-fn an_upgrade_hands_the_new_binary_its_knobs_in_its_environment() {
+fn an_upgrade_hands_the_new_binary_no_knob() {
     let _turn = Turn::take();
-    let world = World::new();
-    let (said, _) = upgraded_to(&world, |path, said| {
+    let world = World::with_every_knob();
+    let (said, _, argv) = upgraded_to(&world, |path, said| {
         write_program(
             path,
             format!(
@@ -2678,6 +2728,19 @@ fn an_upgrade_hands_the_new_binary_its_knobs_in_its_environment() {
         )
         .unwrap();
     });
+    if let Some(argv) = argv {
+        let missing: Vec<&str> = (spyc_jar::knobs::NAMES.iter().copied())
+            .filter(|k| !["SPYC_PAUSE", "SPYC_PAUSE_DIR"].contains(k))
+            .filter(|k| {
+                let hidden = format!("--spyc-debug-knob={k}=");
+                !argv.iter().any(|a| a.starts_with(&hidden))
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "premise: the spyc in the session's jar holds every knob, but not {missing:?}: {argv:?}"
+        );
+    }
     assert!(
         said.lines().any(|l| l.starts_with("HOME=")),
         "premise: the stand-in's environment is read: {said}"
@@ -2688,16 +2751,15 @@ fn an_upgrade_hands_the_new_binary_its_knobs_in_its_environment() {
         .collect();
     assert!(
         hidden.is_empty(),
-        "the upgrade handed the new binary its knobs as arguments: {hidden:?}"
+        "the upgrade handed the new binary knobs as arguments: {hidden:?}"
     );
-    let lifeline = format!(
-        "{}={}",
-        test_jars::LIFELINE,
-        test_jars::lifeline().display()
-    );
+    let knobs: Vec<&str> = said
+        .lines()
+        .filter(|l| (spyc_jar::knobs::NAMES.iter()).any(|k| l.starts_with(&format!("{k}="))))
+        .collect();
     assert!(
-        said.lines().any(|l| l == lifeline),
-        "the upgrade handed the new binary no knob in its environment ({lifeline} missing): {said}"
+        knobs.is_empty(),
+        "the upgrade handed the new binary knobs in its environment: {knobs:?}"
     );
 }
 
