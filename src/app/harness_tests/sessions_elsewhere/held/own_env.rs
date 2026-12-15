@@ -168,8 +168,14 @@ impl Started {
         );
         let my_shell = my_shell.display().to_string();
         let mut app = copy(dir, Some(&my_shell), Some(&bin));
-        assert!(!unstarted(&mut app, 0), "premise: the copy started the shell");
-        assert!(!unstarted(&mut app, 1), "premise: the copy started the claude");
+        assert!(
+            !unstarted(&mut app, 0),
+            "premise: the copy started the shell"
+        );
+        assert!(
+            !unstarted(&mut app, 1),
+            "premise: the copy started the claude"
+        );
         let started = Self {
             app,
             my_shell,
@@ -217,7 +223,10 @@ impl Started {
             "{what}: the program's SHELL wasn't this machine's ({line:?})"
         );
         let ran: Vec<&PathBuf> = self.marks.iter().filter(|mark| mark.exists()).collect();
-        assert!(ran.is_empty(), "{what}: the saved shell or ENV file ran: {ran:?}");
+        assert!(
+            ran.is_empty(),
+            "{what}: the saved shell or ENV file ran: {ran:?}"
+        );
     }
 }
 
@@ -264,7 +273,10 @@ fn hooks_on_restart_of_a_copys_claude_gets_none_of_the_saved_variables() {
             "premise: :hooks on! restarted the claude: {:?}",
             copy.app.flash_text()
         );
-        copy.fresh(":hooks on!'s restart of the copy's claude", &copy.claudes(2));
+        copy.fresh(
+            ":hooks on!'s restart of the copy's claude",
+            &copy.claudes(2),
+        );
     });
 }
 
@@ -321,7 +333,11 @@ fn a_copy_saves_this_machines_environment_and_its_record_brings_none_back() {
         assert!(restored(&again), "premise: -r restored the copy's record");
         js::eventually("the record's shell and claude to start again", || {
             lines(&saw_claude).len() >= 2
-                && lines(&saw_shell).iter().filter(|l| l.starts_with("0|")).count() >= 2
+                && lines(&saw_shell)
+                    .iter()
+                    .filter(|l| l.starts_with("0|"))
+                    .count()
+                    >= 2
         });
         for line in lines(&saw_shell).iter().chain(&lines(&saw_claude)) {
             assert!(
@@ -330,7 +346,10 @@ fn a_copy_saves_this_machines_environment_and_its_record_brings_none_back() {
             );
         }
         let ran: Vec<&PathBuf> = marks.iter().filter(|mark| mark.exists()).collect();
-        assert!(ran.is_empty(), "-r of the copy's own record ran the saved shell or ENV file: {ran:?}");
+        assert!(
+            ran.is_empty(),
+            "-r of the copy's own record ran the saved shell or ENV file: {ran:?}"
+        );
     });
 }
 
@@ -348,9 +367,13 @@ fn a_copys_agent_never_finds_its_interpreter_on_the_saved_path() {
             &there.join("r1848node"),
             &format!("echo $$ >> {}\nexec /bin/sh \"$@\"", m_there.display()),
         );
+        std::fs::create_dir_all(here.join("bin")).expect("make this machine's bin");
         crate::fork_lock::write_program(
             here.join("bin").join("claude"),
-            format!("#!/usr/bin/env r1848node\necho $$ >> {}\nexec cat\n", ran.display()),
+            format!(
+                "#!/usr/bin/env r1848node\necho $$ >> {}\nexec cat\n",
+                ran.display()
+            ),
         )
         .expect("write the claude");
         let mut built = elsewhere::built_tab("claude --resume", &dir);
@@ -359,7 +382,10 @@ fn a_copys_agent_never_finds_its_interpreter_on_the_saved_path() {
         let saved_path = format!("{}:/usr/bin:/bin", there.display());
         set_on_project(&path, "env", serde_json::json!({ "PATH": saved_path }));
         let mut app = copy(&dir, Some("/bin/sh"), Some(&here.join("bin")));
-        assert!(!unstarted(&mut app, 0), "premise: the claude spyc built started");
+        assert!(
+            !unstarted(&mut app, 0),
+            "premise: the claude spyc built started"
+        );
         js::eventually("the claude to run or end", || {
             ran.exists() || m_there.exists() || exited(&mut app, 0)
         });
@@ -403,8 +429,14 @@ fn a_copys_bash_never_runs_the_saved_bash_env_or_prompt_command() {
         prog(&planted, &format!("echo $$ >> {}", m_prompt.display()));
         let env = serde_json::json!({ "BASH_ENV": bash_env, "PROMPT_COMMAND": planted });
         let _app = copys_shell(&dir, "bash", bash, env);
-        assert!(!m_env.exists(), "the copy's bash ran the saved BASH_ENV file");
-        assert!(!m_prompt.exists(), "the copy's bash ran the saved PROMPT_COMMAND");
+        assert!(
+            !m_env.exists(),
+            "the copy's bash ran the saved BASH_ENV file"
+        );
+        assert!(
+            !m_prompt.exists(),
+            "the copy's bash ran the saved PROMPT_COMMAND"
+        );
     });
 }
 
@@ -461,7 +493,10 @@ fn a_bare_shell_is_found_on_spycs_own_path() {
         assert!(!unstarted(&mut app, 0), "premise: the copy started sh");
         js::tabs(&mut app).switch_to(0);
         ran_a_line(&mut app, 0);
-        assert!(!m_there.exists(), "with $SHELL sh, the copy ran the sh the saved PATH found");
+        assert!(
+            !m_there.exists(),
+            "with $SHELL sh, the copy ran the sh the saved PATH found"
+        );
         assert_eq!(
             lines(&m_here).len(),
             2,
@@ -489,11 +524,18 @@ fn a_jarred_copy_with_a_bare_shell_runs_the_sh_spycs_own_path_finds() {
                 let _ = app.restore_session(&manifest);
             });
         });
-        assert!(restored(&app), "premise: the copy was restored: {:?}", app.flash_text());
+        assert!(
+            restored(&app),
+            "premise: the copy was restored: {:?}",
+            app.flash_text()
+        );
         js::tabs(&mut app).switch_to(0);
         let landed = |app: &mut App, what: &str, want: usize| {
             js::eventually(what, || {
-                let _ = app.runtime.pane_starts.wait(std::time::Duration::from_millis(20));
+                let _ = app
+                    .runtime
+                    .pane_starts
+                    .wait(std::time::Duration::from_millis(20));
                 app.apply_pane_starts();
                 app.drain_pane_output();
                 lines(&m_here).len() >= want || exited(app, 0)
@@ -506,7 +548,10 @@ fn a_jarred_copy_with_a_bare_shell_runs_the_sh_spycs_own_path_finds() {
         let (here_ran, there_ran) = (lines(&m_here).len(), lines(&m_there).len());
         js::end(&mut app);
         assert!(jarred, "premise: the copy's shell runs in a jar");
-        assert_eq!(there_ran, 0, "a jarred copy with $SHELL sh ran the sh the saved PATH found");
+        assert_eq!(
+            there_ran, 0,
+            "a jarred copy with $SHELL sh ran the sh the saved PATH found"
+        );
         assert_eq!(
             here_ran, 4,
             "a jarred copy's start and ^a R weren't each the sh spyc's own PATH finds, as wrapper and shell"
@@ -533,7 +578,11 @@ fn a_fork_of_a_held_tab_refuses_and_says_to_press_ctrl_a_r_first() {
         let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
         let ran = dir.join("ran");
         let command = format!("sh -c 'echo $$ >> {}; exec cat'", ran.display());
-        let mut app = copy_holding(&dir, elsewhere::plain_tab(&command, &dir), serde_json::json!({}));
+        let mut app = copy_holding(
+            &dir,
+            elsewhere::plain_tab(&command, &dir),
+            serde_json::json!({}),
+        );
         app.fork_active_tab();
         let flash = app.flash_text().unwrap_or_default().to_owned();
         let n = js::tabs(&mut app).len();
@@ -543,7 +592,10 @@ fn a_fork_of_a_held_tab_refuses_and_says_to_press_ctrl_a_r_first() {
             });
         }
         assert_eq!(n, 1, "^a F on a held tab opened a tab: {flash:?}");
-        assert!(flash.contains("^a R"), "^a F on a held tab didn't say to press ^a R: {flash:?}");
+        assert!(
+            flash.contains("^a R"),
+            "^a F on a held tab didn't say to press ^a R: {flash:?}"
+        );
         assert!(!ran.exists(), "^a F on a held tab ran its program");
         assert!(unstarted(&mut app, 0), "^a F started the held tab");
     });
@@ -565,9 +617,15 @@ fn hooks_on_skips_a_held_claude() {
         app.restart_claude_tab(&id);
         let started = !unstarted(&mut app, 0);
         if started {
-            js::eventually("the claude to run or end", || ran.exists() || exited(&mut app, 0));
+            js::eventually("the claude to run or end", || {
+                ran.exists() || exited(&mut app, 0)
+            });
         }
-        assert!(!started, ":hooks on! started a claude a copy held: {:?}", app.flash_text());
+        assert!(
+            !started,
+            ":hooks on! started a claude a copy held: {:?}",
+            app.flash_text()
+        );
         assert!(!ran.exists(), ":hooks on! ran a claude a copy held");
     });
 }
@@ -591,7 +649,11 @@ fn a_held_tab_keeps_every_saved_variable_at_each_ctrl_a_r() {
         let want = format!("{}|there", saved_shell.display());
         for n in 1..=2 {
             app.restart_active_tab_now();
-            assert!(!unstarted(&mut app, 0), "^a R didn't start the held tab: {:?}", app.flash_text());
+            assert!(
+                !unstarted(&mut app, 0),
+                "^a R didn't start the held tab: {:?}",
+                app.flash_text()
+            );
             js::eventually("the held tab's program to run", || lines(&saw).len() >= n);
             assert_eq!(lines(&saw)[n - 1], want, "^a R number {n} on a held tab");
         }
