@@ -1,8 +1,9 @@
 //! A restart of a live jarred tab whose jar has lost its socket and lock
 //! file and names no jar process (#1825, case 2): the restart ends its
 //! program over the tab's own connection only once the jar answers there,
-//! and starts nothing until the program's end is seen; and a refused restart
-//! promises no restart `^a R` won't make.
+//! and starts nothing until the program's end is seen; a refused restart
+//! promises no restart `^a R` won't make; and a second `^a R` while the
+//! first waits on that jar says the program still runs there.
 
 use super::*;
 
@@ -222,6 +223,65 @@ fn a_restart_refused_over_its_own_connection_leaves_a_tab_that_refuses_again() {
         assert!(
             still_answers(&scene, &token),
             "its program was ended though its jar never answered"
+        );
+    });
+}
+
+/// Whether `shown` holds `needle`, however its lines wrap, a word split
+/// across two of them too.
+fn says(shown: &str, needle: &str) -> bool {
+    let bare = |s: &str| s.split_whitespace().collect::<String>();
+    bare(shown).contains(&bare(needle))
+}
+
+/// A second `^a R` while the first restart pings, over the tab's own
+/// connection, a stopped jar that lost its files and names no jar process
+/// (the refuter's R5) starts nothing beside it, and the tab never says its
+/// jar has gone while the jar runs and holds the program: it says the
+/// program still runs in its jar, and that `^a R` restarts it once the jar
+/// can be reached.
+#[test]
+fn a_second_restart_while_the_first_pings_its_stopped_jar_never_says_the_jar_has_gone() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        // Once it runs again, the jar binds its socket within a tenth of a second.
+        let checking = checking_every(dir.path(), 100);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        let (scene, token) = restart_asked_of(&mut app, dir.path());
+        tabs(&mut app).active_mut().host.forget_jar_process();
+        stop(scene.jar_pid());
+        files_gone(&scene.socket);
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to ping its jar", || {
+            app.apply_pane_starts();
+            held_text(&mut app).contains("Ending its program in its jar first")
+        });
+        app.restart_active_tab();
+        if restart_asked(&app) {
+            app.handle_key(key('y')).unwrap();
+        }
+        let shown = settled_shows(&mut app, dir.path());
+        let started = starts(dir.path());
+        if started.len() > 1 {
+            end(&mut app);
+        }
+        assert_eq!(
+            started,
+            vec![scene.first],
+            "started beside its stopped jar: {shown}"
+        );
+        assert!(
+            still_answers(&scene, &token),
+            "premise: its jar runs and holds its program: {shown}"
+        );
+        assert!(
+            !says(&shown, "jar has gone"),
+            "the tab says its jar has gone while its jar runs and holds its program: {shown}"
+        );
+        assert!(
+            says(&shown, "still runs in its jar") && says(&shown, "once its jar can be reached"),
+            "the tab doesn't say its program still runs in its jar and ^a R restarts it once \
+             the jar can be reached: {shown}"
         );
     });
 }
