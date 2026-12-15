@@ -554,7 +554,7 @@ pub fn run() -> Result<()> {
     // probes again on each attach, the reader parked. Best-effort.
     let picker = probe.then(detect_image_picker);
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
-    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::AppNew);
+    crate::pause::at("app.new");
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
