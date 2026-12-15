@@ -439,6 +439,61 @@ fn editing_a_member_opens_the_extracted_copy() {
     });
 }
 
+/// `e` on a member hands the editor a copy in a private temporary folder,
+/// not the staged copy in spyc's state directory, which a swap of the state
+/// root since spyc's start could put anywhere. What the editor saves there is
+/// put back in the staged copy, and is a pending edit.
+#[test]
+fn an_editor_is_handed_a_private_copy_and_its_save_is_put_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir.clone());
+        mount_inline(&mut app, &archive, &staging);
+        app.apply(&Action::Down(1)).unwrap();
+        let fx = app.apply(&Action::EnterOrEdit).unwrap();
+        for effect in fx {
+            if let Effect::Archive(op) = effect {
+                app.file_archive_outcome(run_archive_op(op));
+            }
+        }
+        let (_, follow) = app.apply_archive_outcomes();
+        let target = follow
+            .iter()
+            .find_map(|e| match e {
+                Effect::ForegroundExec { args, .. } => args.last().map(std::path::PathBuf::from),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no editor: {:?}", app.flash_text()));
+        let staged = staging.join("README.md");
+
+        assert!(
+            !target.starts_with(tmp.path()) && !target.starts_with(&dir),
+            "the editor is handed a copy outside the state directory: {}",
+            target.display()
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            std::fs::read(&staged).unwrap(),
+            "holding the member's bytes"
+        );
+        std::fs::write(&target, b"saved by the editor").unwrap();
+        app.settle_archive_edits();
+        assert_eq!(
+            std::fs::read(&staged).unwrap(),
+            b"saved by the editor",
+            "the save is put back in the staged copy"
+        );
+        assert!(
+            app.state.mounts.get(&archive).unwrap().journal.is_replaced("README.md"),
+            "and is a pending edit"
+        );
+    });
+}
+
 /// An edit spyc never performed is still noticed: the staged file no longer
 /// matches what spyc wrote when it extracted it.
 #[test]
