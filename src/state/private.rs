@@ -657,6 +657,7 @@ pub fn write_synced(path: &Path, contents: &[u8]) -> io::Result<()> {
 
 /// [`write`], only where no file is: `false`, and nothing changed, when
 /// `path` is there already. Another spyc's file is never replaced.
+#[cfg(any(target_os = "linux", test))]
 pub fn write_new(path: &Path, contents: &[u8]) -> io::Result<bool> {
     use std::io::Write as _;
     put_whole(path, Put::New, |file| file.write_all(contents))
@@ -680,6 +681,7 @@ enum Put {
     /// Renamed over what is there, the file and its directory synced.
     Durable,
     /// Linked in only where nothing is, never replacing a file.
+    #[cfg(any(target_os = "linux", test))]
     New,
 }
 
@@ -717,6 +719,7 @@ fn put_whole(
             Put::Replace | Put::Durable => {
                 rustix::fs::renameat(&dir, tmp, &dir, name).map(|()| true)
             }
+            #[cfg(any(target_os = "linux", test))]
             Put::New => {
                 let linked =
                     match rustix::fs::linkat(&dir, tmp, &dir, name, rustix::fs::AtFlags::empty()) {
