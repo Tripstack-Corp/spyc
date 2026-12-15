@@ -122,7 +122,7 @@ impl App {
             ));
             return;
         }
-        let _ = std::fs::remove_dir_all(&held.root);
+        let _ = crate::state::private::remove_tree(&held.root);
         if !pending.is_empty() {
             self.state.flash_info(format!(
                 "{} changed while {} was written — pending again",

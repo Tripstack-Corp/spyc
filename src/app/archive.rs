@@ -747,7 +747,7 @@ impl App {
     /// teardown; the startup sweep is the backstop for a process that died.
     pub(super) fn clean_all_staging(&mut self) {
         for root in self.state.mounts.drain_all() {
-            let _ = std::fs::remove_dir_all(root);
+            let _ = crate::state::private::remove_tree(&root);
         }
     }
 }
@@ -758,15 +758,18 @@ impl App {
 /// exists belongs to a crashed or killed run and nothing will ever come back for
 /// it. Runs at startup, off the hot path, and ignores every error — a stale
 /// directory is untidy, never fatal.
+///
+/// Listed and removed through the folder's handle (`crate::state::private`),
+/// walked down from the root spyc's start checked, so a link swapped in for
+/// the root since deletes nothing of anyone's.
 pub fn sweep_orphan_staging() {
     let Some(root) = archives_root() else { return };
-    let Ok(entries) = std::fs::read_dir(&root) else {
+    let Ok(entries) = crate::state::private::list(&root) else {
         return;
     };
     let me = std::process::id();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
+    for entry in entries {
+        let name = entry.name.to_string_lossy();
         let Some((pid, _)) = name.split_once('-') else {
             continue;
         };
@@ -774,7 +777,7 @@ pub fn sweep_orphan_staging() {
             continue;
         };
         if pid != me && !crate::sysinfo::pid_alive(pid) {
-            let _ = std::fs::remove_dir_all(entry.path());
+            let _ = crate::state::private::remove_tree(&entry.path);
         }
     }
 }
@@ -812,7 +815,7 @@ fn clean_effects(roots: Vec<PathBuf>) -> Vec<Effect> {
 /// is no tree there to clean. A tree that can't be moved is cleaned in place.
 fn set_aside(root: PathBuf) -> Option<PathBuf> {
     let aside = sibling_of(&root, "gone")?;
-    match std::fs::rename(&root, &aside) {
+    match crate::state::private::rename(&root, &aside) {
         Ok(()) => Some(aside),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => Some(root),

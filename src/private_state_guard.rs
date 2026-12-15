@@ -269,11 +269,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "moves a staged member inside an archive's staging directory, which state::private::make_dir made",
     ),
     (
-        "src/app/archive.rs",
-        "std::fs::rename(&root, &aside)",
-        "moves an archive's staging directory aside, inside the state directory, to remove it",
-    ),
-    (
         "src/proc_group/boot.rs",
         "tempfile::tempdir()",
         "a unit test's boot record with no state directory pinned, in the test's own temporary directory",
