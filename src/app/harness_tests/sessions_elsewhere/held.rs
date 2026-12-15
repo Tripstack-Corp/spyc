@@ -751,7 +751,8 @@ fn a_copys_shell_is_this_machines_shell_whatever_the_saved_path_finds() {
             !unstarted(&mut app, 0),
             "premise: sh, $SHELL /bin/sh's bare name, started"
         );
-        super::super::jar_start::shows(&mut app, "R1848-PROMPT");
+        // The saved PS1 is never given: a run line shows the shell is up.
+        own_env::ran_a_line(&mut app, 0);
         assert!(
             !mark.exists(),
             "the copy's shell ran {}/sh, which the saved PATH found, not $SHELL /bin/sh",
@@ -775,7 +776,8 @@ fn a_copys_shell_is_this_machines_shell_whatever_the_saved_path_finds() {
             !unstarted(&mut app, 0),
             "premise: ^a R started the shell again"
         );
-        super::super::jar_start::shows(&mut app, "R1848-PROMPT");
+        // The saved PS1 is never given: a run line shows the shell is up.
+        own_env::ran_a_line(&mut app, 0);
         assert!(
             !mark.exists(),
             "^a R on the copy's shell ran {}/sh, which the saved PATH found",
@@ -942,7 +944,8 @@ fn a_copy_starts_its_tabs_through_this_machines_shell_never_the_saved_one() {
             assert!(!unstarted(&mut app, idx), "premise: {what} started");
         }
         super::super::jar_start::tabs(&mut app).switch_to(0);
-        super::super::jar_start::shows(&mut app, "R1848-WRAP");
+        // The saved PS1 is never given: a run line shows the shell is up.
+        own_env::ran_a_line(&mut app, 0);
         let argv = here.join("claude.argv");
         super::super::jar_start::eventually("the copy's claude to start", || argv.exists());
         assert!(
@@ -1058,7 +1061,8 @@ fn a_copys_own_starts_leave_out_the_saved_env_and_zdotdir() {
             assert!(!unstarted(&mut app, idx), "premise: {what} started");
         }
         super::super::jar_start::tabs(&mut app).switch_to(0);
-        super::super::jar_start::shows(&mut app, "R1848-ENV");
+        // The saved PS1 is never given: a run line shows the shell is up.
+        own_env::ran_a_line(&mut app, 0);
         super::super::jar_start::eventually("the copy's claude to start", || seen.exists());
         assert!(
             !read_env.exists(),
@@ -1143,7 +1147,8 @@ fn a_copys_own_tab_restarts_through_this_machines_shell_without_the_saved_env() 
             "premise: the copy started the shell"
         );
         super::super::jar_start::tabs(&mut app).switch_to(0);
-        super::super::jar_start::shows(&mut app, "R1848-AGAIN");
+        // The saved PS1 is never given: a run line shows the shell is up.
+        own_env::ran_a_line(&mut app, 0);
         assert!(
             !mark.exists() && !read_env.exists(),
             "premise: the copy's own start used neither the saved $SHELL nor the saved ENV"
@@ -1154,7 +1159,8 @@ fn a_copys_own_tab_restarts_through_this_machines_shell_without_the_saved_env() 
             "^a R didn't start the copy's shell again: {:?}",
             app.flash_text()
         );
-        super::super::jar_start::shows(&mut app, "R1848-AGAIN");
+        // The saved PS1 is never given: a run line shows the shell is up.
+        own_env::ran_a_line(&mut app, 0);
         assert!(
             !mark.exists(),
             "^a R on a tab the copy started ran it through the saved $SHELL {there}, not this machine's /bin/sh"
