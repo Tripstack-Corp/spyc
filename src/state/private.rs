@@ -423,9 +423,9 @@ fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
         Err(e) => return Err(e.into()),
     };
     let st = own_file(&fd, path)?;
-    if st.st_mode & 0o022 != 0 {
+    if let Some(why) = exposed(&st) {
         drop(fd);
-        set_aside(&dir, name, path, &st)?;
+        set_aside(&dir, name, path, &st, &why)?;
         return start_anew(&dir, name, path, more, mode).map(std::fs::File::from);
     }
     if st.st_mode & 0o077 != 0 {
@@ -434,12 +434,32 @@ fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
     Ok(std::fs::File::from(fd))
 }
 
+/// Why a file of this user's that an open saw (`st`) isn't used as it is:
+/// group or other could write it, or it has a second link, which may be
+/// another file of the user's that someone who can write in its folder
+/// linked in (macOS has no `protected_hardlinks`). `None` when it is used.
+fn exposed(st: &rustix::fs::Stat) -> Option<String> {
+    if st.st_nlink > 1 {
+        return Some(format!(
+            "has {} links, so it may be a file of the user's elsewhere",
+            st.st_nlink
+        ));
+    }
+    (st.st_mode & 0o022 != 0).then(|| {
+        format!(
+            "could be written by other users (mode {:o})",
+            mode_of(st) & 0o777
+        )
+    })
+}
+
 /// An existing file of this user's at `path` (`name` in `dir`) that group
-/// or other could write, `st` what an open of it saw: what they wrote isn't
-/// trusted, nor a handle one of them may still hold, and it is never read,
-/// nor emptied or replaced, which would lose what is the user's own in it.
-/// It is moved to `<name>.open-to-others` (`.open-to-others.2` and on when
-/// that is taken: an earlier one is never replaced), said once.
+/// or other could write, or with a second link (`why`, from [`exposed`]),
+/// `st` what an open of it saw: what they wrote isn't trusted, nor a handle
+/// one of them may still hold, and it is never read, nor emptied or
+/// replaced, which would lose what is the user's own in it. It is moved to
+/// `<name>.open-to-others` (`.open-to-others.2` and on when that is taken:
+/// an earlier one is never replaced), said once.
 ///
 /// Two spycs, or two threads, can find the same file at once: under a lock
 /// on the folder, only the file that open saw is moved, so one that another
@@ -449,6 +469,7 @@ fn set_aside(
     name: &std::ffi::OsStr,
     path: &Path,
     st: &rustix::fs::Stat,
+    why: &str,
 ) -> io::Result<()> {
     use rustix::fs::{AtFlags, FlockOperation};
     static IN_PROCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -482,10 +503,8 @@ fn set_aside(
     say_once(
         path,
         &format!(
-            "spyc: {} could be written by other users (mode {:o}); it is now {} and spyc \
-             starts a new one",
+            "spyc: {} {why}; it is now {} and spyc starts a new one",
             path.display(),
-            mode_of(st) & 0o777,
             path.with_file_name(&aside).display()
         ),
     );
@@ -514,6 +533,12 @@ fn start_anew(
         mode,
     )?;
     let st = own_file(&fd, path)?;
+    if st.st_nlink > 1 {
+        return Err(refused(anyhow::anyhow!(
+            "{} has a second link again; spyc doesn't use it",
+            path.display()
+        )));
+    }
     if st.st_mode & 0o077 != 0 {
         return Err(refused(anyhow::anyhow!(
             "{} is open to others again (mode {:o}); spyc doesn't use it",
@@ -545,15 +570,15 @@ fn open_existing(path: &Path, access: OFlags) -> io::Result<std::fs::File> {
         Mode::empty(),
     )?;
     let st = own_file(&fd, path)?;
-    if st.st_mode & 0o022 != 0 {
+    if let Some(why) = exposed(&st) {
         // Never read; moved aside rather than refused, so a whole rewrite
         // after this read, finding nothing, loses nothing of the user's.
         drop(fd);
-        set_aside(&dir, name, path, &st)?;
+        set_aside(&dir, name, path, &st, &why)?;
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!(
-                "{} could be written by other users; it was moved aside and spyc starts anew",
+                "{} {why}; it was moved aside and spyc starts anew",
                 path.display()
             ),
         ));
