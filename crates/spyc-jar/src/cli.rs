@@ -244,6 +244,9 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
     rustix::process::setsid().context(
         "spyc-jar: can't start its own session (started as a process group leader?); refusing to run",
     )?;
+    // A debug build's test can stop the jar here: its lock taken, its socket
+    // not yet bound.
+    crate::pause::at("lock-taken");
     if cfg.socket.exists() {
         if UnixStream::connect(&cfg.socket).is_ok() {
             return Err(Answered(cfg.socket.clone()).into());
