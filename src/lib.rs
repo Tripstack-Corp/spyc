@@ -771,6 +771,9 @@ mod version_guard;
 mod ci_platform_guard;
 
 #[cfg(test)]
+mod knob_guard;
+
+#[cfg(test)]
 mod pages_artifact_guards {
     use std::path::{Path, PathBuf};
 
