@@ -797,7 +797,7 @@ fn a_path_into_patience_is_seen_in_each_form() {
 /// State and readers that only a test uses, each named only where a test
 /// gate holds it: `(file, name)`. Ungated, each still builds and fails
 /// nothing, and every shipping connection carries it.
-const TEST_ONLY: [(&str, &str); 10] = [
+const TEST_ONLY: [(&str, &str); 11] = [
     ("src/pane/jar/link.rs", "closed_until"),
     ("src/pane/jar/link.rs", "replay_note"),
     ("src/pane/jar/mod.rs", "closed_until"),
@@ -808,6 +808,7 @@ const TEST_ONLY: [(&str, &str); 10] = [
     ("src/pane/jar/closing.rs", "closing"),
     ("crates/spyc-jar/src/client.rs", "queued_kinds"),
     ("crates/spyc-jar/src/client.rs", "closing"),
+    ("src/pane/kitty.rs", "BETWEEN_READS"),
 ];
 
 /// Each line of `src` that an item or block gated to tests holds: the item

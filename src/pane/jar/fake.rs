@@ -86,8 +86,13 @@ impl FakeJar {
     /// closed: waited for through [`crate::patience`], whose hang guard is
     /// no verdict, so only a frame or the close decides.
     pub fn heard(&self) -> Heard {
+        self.heard_for("a frame")
+    }
+
+    /// [`Self::heard`], its hang guard naming `frame`, the frame waited for.
+    pub fn heard_for(&self, frame: &str) -> Heard {
         let mut patience =
-            crate::patience::Patience::new("a frame, or the owner's connection to close");
+            crate::patience::Patience::new(format!("{frame}, or the owner's connection to close"));
         loop {
             match self.frames.recv_timeout(HEARD_POLL) {
                 Ok(Msg::Ping { .. }) | Err(mpsc::RecvTimeoutError::Timeout) => {}

@@ -103,6 +103,12 @@ impl SnapshotSink {
         self.0.gate.has_ended()
     }
 
+    /// Whether the pane has parsed up to the jar's head at take-back and found
+    /// the kitty keyboard flags off there.
+    pub fn replay_ended_with_flags_off(&self) -> bool {
+        self.0.gate.ended_with_flags_off()
+    }
+
     /// Whether the jar is behind on what was sent: a snapshot waits.
     fn backlogged(&self) -> bool {
         self.0.out.queued() > BACKLOG

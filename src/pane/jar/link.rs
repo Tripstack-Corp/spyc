@@ -191,6 +191,16 @@ impl ReplayGate {
             .unwrap_or_else(PoisonError::into_inner)
             .is_some()
     }
+
+    /// Whether the pane has parsed up to the head and found the flags off
+    /// there.
+    pub(super) fn ended_with_flags_off(&self) -> bool {
+        *self
+            .ended_with_flags
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            == Some(false)
+    }
 }
 
 impl Link {

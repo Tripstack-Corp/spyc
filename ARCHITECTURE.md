@@ -2148,9 +2148,10 @@ on drawing; the asking thread wakes the loop when it is done, and the pane
 then sends what it held, each key encoded by the owner named. No answer within
 the jar's describe bound falls back to the group in front, and the event log
 says so. Input is held only while the flags are on or the replay runs: once
-the pane has replayed to where the jar was, flags that are off drop the
-question and the wait. A confirmed file-pipe waits in the same queue, and a tab
-taken back again hands what it held, through its stand-in, to the next pane.
+the pane has replayed to where the jar was, flags that were off there, or are
+off now, drop the question and the wait. A confirmed file-pipe waits in the
+same queue, and a tab taken back again hands what it held, through its
+stand-in, to the next pane.
 
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
