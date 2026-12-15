@@ -10,7 +10,7 @@
 
 use anyhow::Result;
 
-use crate::pane::pty_host::{ProgramEnd, PtyHost};
+use crate::pane::pty_host::{ProgramEnd, PtyHost, Verdict};
 use crate::pane::tabs::AsGiven;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::ui::pager::PagerView;
@@ -122,11 +122,55 @@ impl BackgroundTasks {
             .count()
     }
 
-    pub fn done_count(&self) -> usize {
-        self.tasks
-            .iter()
-            .filter(|t| !matches!(t.status, TaskStatus::Running))
-            .count()
+    /// The finished tasks, counted by how they ended.
+    pub fn done_counts(&self) -> DoneCounts {
+        let mut counts = DoneCounts::default();
+        for task in &self.tasks {
+            let verdict = match &task.status {
+                TaskStatus::Running => continue,
+                TaskStatus::Exited(end) => end.verdict(),
+                TaskStatus::Crashed(_) => Verdict::Failed,
+            };
+            match verdict {
+                Verdict::Succeeded => counts.succeeded += 1,
+                Verdict::Failed => counts.failed += 1,
+                Verdict::Unknown => counts.unknown += 1,
+            }
+        }
+        counts
+    }
+}
+
+/// How many finished tasks ended each way: succeeded, failed (a code, a
+/// signal, or a wait that failed), or with no exit to judge by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DoneCounts {
+    pub succeeded: usize,
+    pub failed: usize,
+    pub unknown: usize,
+}
+
+impl DoneCounts {
+    pub const fn total(self) -> usize {
+        self.succeeded + self.failed + self.unknown
+    }
+
+    /// Each count with its verdict's glyph, `M✓K✗J?`, a count of 0 left out.
+    /// An end with no exit to judge by is counted under `?`, apart from both
+    /// others, so its glyph and number say so without colour.
+    pub fn tag(self) -> String {
+        [
+            (self.succeeded, Verdict::Succeeded),
+            (self.failed, Verdict::Failed),
+            (self.unknown, Verdict::Unknown),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .fold(String::new(), |mut tag, (n, verdict)| {
+            use std::fmt::Write as _;
+            let _ = write!(tag, "{n}{}", verdict.glyph());
+            tag
+        })
     }
 }
 
@@ -894,7 +938,8 @@ mod spill_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{BackgroundTasks, TaskStatus, status_glyph};
+    use super::{BackgroundTasks, DoneCounts, TaskStatus, status_glyph};
+    use crate::pane::jar::Lost;
     use crate::pane::pty_host::ProgramEnd;
 
     #[test]
@@ -965,15 +1010,49 @@ mod tests {
     }
 
     /// The status line counts the tasks still running apart from the ones
-    /// that have finished, however they finished.
+    /// that have finished, and those by how they finished: a signal or a
+    /// wait that failed is a failure, an end with no exit neither a success
+    /// nor a failure.
     #[test]
     fn running_and_finished_tasks_are_counted_apart() {
-        with_background_cats(3, |app| {
+        with_background_cats(6, |app| {
             let tasks = &mut app.runtime.background_tasks;
             tasks.tasks[0].status = TaskStatus::Exited(ProgramEnd::Code(0));
-            tasks.tasks[1].status = TaskStatus::Crashed("signal".into());
-            assert_eq!((tasks.running_count(), tasks.done_count()), (1, 2));
+            tasks.tasks[1].status = TaskStatus::Exited(ProgramEnd::Signal(9));
+            tasks.tasks[2].status = TaskStatus::Crashed("signal".into());
+            tasks.tasks[3].status = TaskStatus::Exited(ProgramEnd::Unknown);
+            tasks.tasks[4].status = TaskStatus::Exited(ProgramEnd::Lost(Lost::Gone));
+            assert_eq!(
+                (tasks.running_count(), tasks.done_counts()),
+                (
+                    1,
+                    DoneCounts {
+                        succeeded: 1,
+                        failed: 2,
+                        unknown: 2
+                    }
+                )
+            );
         });
+    }
+
+    /// The finished tasks' tag: each count under its own glyph, `?` apart
+    /// from `✓` and `✗`, and a count of 0 left out.
+    #[test]
+    fn the_done_tag_counts_each_end_under_its_own_glyph() {
+        let tag = |succeeded, failed, unknown| {
+            DoneCounts {
+                succeeded,
+                failed,
+                unknown,
+            }
+            .tag()
+        };
+        assert_eq!(tag(0, 0, 0), "");
+        assert_eq!(tag(2, 0, 0), "2\u{2713}");
+        assert_eq!(tag(0, 0, 1), "1?");
+        assert_eq!(tag(0, 3, 0), "3\u{2717}");
+        assert_eq!(tag(1, 3, 2), "1\u{2713}3\u{2717}2?");
     }
 }
 

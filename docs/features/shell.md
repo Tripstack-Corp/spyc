@@ -20,6 +20,8 @@ Three modes of running commands, each for a different use case:
   where it keeps capturing its output (resume with `:fg` -- see
   Background tasks). When the command ends, the pager's title and its
   `[EOF]` line say how: `exit N`, or `signal N` when a signal ended it.
+  On Linux, a command run without a jar names the signal instead, as the
+  system words it (`Killed`, `Segmentation fault`).
   A command in a jar can end with no exit to show: `exit unknown` when
   its jar couldn't learn how it ended, `jar lost` when its jar went, and
   `detached` or `not started` as a tab says them. The title's glyph is
@@ -250,7 +252,10 @@ a capture runs, as it is for a tab.
   (blue), `[N✓]` exited cleanly (green), `[N✗]` a non-zero exit or a
   signal (red), `[N?]` no exit to judge by, its jar having lost it or
   never learned it (lavender). When the pane is hidden, falls back to a status-bar
-  `bg:N●M✓` suffix. A click on the tags (or on `bg:`) opens the task
+  `bg:N●` suffix, N running, then the finished ones by how they ended:
+  `bg:0●2✓1✗1?` is two that exited cleanly, one that failed and one with
+  no exit to judge by (a count of 0 is left out). The `A` overlay counts
+  them the same way. A click on the tags (or on `bg:`) opens the task
   viewer, as `gB` does; a right-click lists each task with the `:fg N`
   that brings it back, and a click on one brings it back.
 - **`:fg`** resumes the most-recently-backgrounded task; **`:fg N`**

@@ -58,12 +58,19 @@ impl ProgramEnd {
         }
     }
 
-    /// `✓` for success, `✗` for a failure, `?` with no exit to judge by.
+    /// Its verdict's glyph.
     pub const fn glyph(&self) -> &'static str {
-        match self.verdict() {
-            Verdict::Succeeded => "\u{2713}",
-            Verdict::Failed => "\u{2717}",
-            Verdict::Unknown => "?",
+        self.verdict().glyph()
+    }
+}
+
+impl Verdict {
+    /// `✓` for success, `✗` for a failure, `?` with no exit to judge by.
+    pub const fn glyph(self) -> &'static str {
+        match self {
+            Self::Succeeded => "\u{2713}",
+            Self::Failed => "\u{2717}",
+            Self::Unknown => "?",
         }
     }
 }

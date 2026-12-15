@@ -614,23 +614,18 @@ impl App {
         )
     }
 
-    /// The background tasks' tag the status bar's suffix carries, `bg:N●` or
-    /// `bg:N●M✓` once some are done. Bg tasks normally render in the divider
-    /// line above the pane (distinct colour, right-aligned); `None` while
-    /// there is one, or no task.
+    /// The background tasks' tag the status bar's suffix carries, `bg:N●`,
+    /// then the finished ones by how they ended (`bg:N●M✓K✗J?`, a count of 0
+    /// left out). Bg tasks normally render in the divider line above the pane
+    /// (distinct colour, right-aligned); `None` while there is one, or no
+    /// task.
     fn status_bar_tasks_tag(&self) -> Option<String> {
         if self.runtime.project().pane_tabs.is_some() {
             return None;
         }
         let running = self.runtime.background_tasks.running_count();
-        let done = self.runtime.background_tasks.done_count();
-        if running == 0 && done == 0 {
-            None
-        } else if done == 0 {
-            Some(format!("bg:{running}\u{25cf}"))
-        } else {
-            Some(format!("bg:{running}\u{25cf}{done}\u{2713}"))
-        }
+        let done = self.runtime.background_tasks.done_counts();
+        (running > 0 || done.total() > 0).then(|| format!("bg:{running}\u{25cf}{}", done.tag()))
     }
 
     /// Record where the status bar drew the tasks' tag, given where the bar

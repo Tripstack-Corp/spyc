@@ -160,10 +160,14 @@ impl App {
                 // task's record names no jar process: it is only ever taken
                 // back, never started again (`retake_jar`).
                 let held = jar::held(socket.as_deref(), None);
+                // A start with a socket took back a jar whose program ran
+                // before (a restored task, or a host whose lease lapsed), so
+                // a jar it couldn't take back has gone with it.
+                let retake = socket.is_some();
                 let lost = if held.is_some() {
                     jar::Lost::Held
-                } else if e.downcast_ref::<jar::Unwelcomed>().is_some() {
-                    // Ended unwelcomed, perhaps with its program (C11).
+                } else if retake || e.downcast_ref::<jar::Unwelcomed>().is_some() {
+                    // Or ended unwelcomed, perhaps with its program (C11).
                     jar::Lost::Gone
                 } else {
                     jar::Lost::Unstarted

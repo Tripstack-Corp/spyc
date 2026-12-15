@@ -51,7 +51,7 @@ impl App {
 
         // Line 2 — internals digest.
         let bg_running = self.runtime.background_tasks.running_count();
-        let bg_done = self.runtime.background_tasks.done_count();
+        let bg_done = self.runtime.background_tasks.done_counts().tag();
         let bg_paused = self
             .runtime
             .background_tasks
@@ -74,7 +74,7 @@ impl App {
             format!("{}ms", self.view.activity.git_last_ms)
         };
         let l2 = format!(
-            " bg:{bg_running}\u{25cf}{bg_done}\u{2713}{}  git:{}/s last:{}  fs:{}/s  mcp:{}/s  list:{}  pager:{} ",
+            " bg:{bg_running}\u{25cf}{bg_done}{}  git:{}/s last:{}  fs:{}/s  mcp:{}/s  list:{}  pager:{} ",
             if bg_paused > 0 {
                 format!(" {bg_paused}\u{23f8}")
             } else {
