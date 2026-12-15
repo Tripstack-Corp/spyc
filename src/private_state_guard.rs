@@ -301,6 +301,16 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "a copy's entry, made and locked under a hidden name, given its own within the handle held_dir opened",
     ),
     (
+        "crates/spyc-jar/src/handover.rs",
+        "std::fs::write(PathBuf::from(dir).join(",
+        "an ignored test run by hand writes the fuzz seed into the folder SPYC_JAR_SEED_DIR names",
+    ),
+    (
+        "crates/spyc-jar/src/proto.rs",
+        "std::fs::write(",
+        "an ignored test run by hand writes the fuzz seed into the folder SPYC_JAR_SEED_DIR names",
+    ),
+    (
         "crates/spyc-jar/src/jar/mod.rs",
         "",
         "the jar's socket folder in the runtime directory, 0700 and checked with private_dir, and its socket bound there again when a cleaner removed it",
