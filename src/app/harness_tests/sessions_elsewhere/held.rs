@@ -999,7 +999,8 @@ fn a_held_tab_restarts_through_the_saved_shell() {
 /// `^a R` leaves out the `ENV` and `ZDOTDIR` the project saved with
 /// `:setenv -p`, so its shell reads only this machine's own start-up files.
 /// The copy's shell never reads the saved `ENV` file, and neither variable
-/// reaches the agent spyc built, while every other saved variable does.
+/// reaches the agent spyc built. Since the ruling of 2026-12-15 no other saved
+/// variable does either (`own_env`), so `R1848_KEPT` is left out too.
 #[test]
 fn a_copys_own_starts_leave_out_the_saved_env_and_zdotdir() {
     const PROMPT: &str = "R1848-ENV> ";
@@ -1074,8 +1075,8 @@ fn a_copys_own_starts_leave_out_the_saved_env_and_zdotdir() {
         );
         assert_eq!(
             std::fs::read_to_string(&seen).expect("read what the agent saw"),
-            "||kept\n",
-            "the copy's agent got the saved ENV or ZDOTDIR, or not the other saved variables"
+            "||\n",
+            "the copy's agent got a variable the project saved where it ran"
         );
     });
 }
