@@ -205,17 +205,25 @@ pub(in crate::app) fn hold_late_edits(late: &LateEdits, staging: &Path) -> Optio
 }
 
 /// Move the file `from` to `to`, making `to`'s directory; whether it moved.
+/// Both are in the state directory, moved through their folders' handles.
 fn move_file(from: &Path, to: &Path) -> bool {
     to.parent()
         .is_some_and(|dir| crate::state::private::make_dir(dir).is_ok())
-        && std::fs::rename(from, to).is_ok()
+        && crate::state::private::rename(from, to).is_ok()
 }
 
-/// Whether the files `a` and `b` both exist and hold the same bytes.
+/// Whether the staged files `a` and `b` both exist and hold the same
+/// bytes, each looked at and read through the held state root.
 fn same_bytes(a: &Path, b: &Path) -> bool {
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
+    use crate::state::private::{look, open_member};
+    let read = |p: &Path| -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut open_member(p).ok()?, &mut bytes).ok()?;
+        Some(bytes)
+    };
+    match (look(a), look(b)) {
         (Ok(x), Ok(y)) if x.len() == y.len() => {
-            matches!((std::fs::read(a), std::fs::read(b)), (Ok(x), Ok(y)) if x == y)
+            matches!((read(a), read(b)), (Some(x), Some(y)) if x == y)
         }
         _ => false,
     }

@@ -19,6 +19,7 @@ use anyhow::{Context, Result, bail};
 use super::index::{ArchiveEntryKind, ArchiveIndex, Locator};
 use super::journal::{RepackStep, StepSource};
 use super::{ArchiveFormat, read};
+use crate::state::private;
 
 /// Knobs for one write-back.
 #[derive(Debug, Clone, Copy)]
@@ -184,21 +185,23 @@ fn write_from_staging_zip<W: Write + Seek>(
     name: &str,
     archived_mode: Option<u32>,
 ) -> Result<()> {
-    let md = std::fs::symlink_metadata(staged)
-        .with_context(|| format!("reading {}", staged.display()))?;
+    // Each staged copy is looked at and read through the held state root,
+    // never by its path.
+    let md = private::look(staged).with_context(|| format!("reading {}", staged.display()))?;
     let opts = zip::write::SimpleFileOptions::default()
-        .unix_permissions(archived_mode.unwrap_or_else(|| mode_of(&md)));
+        .unix_permissions(archived_mode.unwrap_or_else(|| md.mode() & 0o777));
     if md.is_dir() {
         out.add_directory(name, opts)?;
         return Ok(());
     }
-    if md.file_type().is_symlink() {
-        let target = std::fs::read_link(staged)?;
+    if md.is_link() {
+        let target = private::read_link(staged)?;
         out.add_symlink(name, target.to_string_lossy().as_ref(), opts)?;
         return Ok(());
     }
     out.start_file(name, opts)?;
-    let mut f = File::open(staged).with_context(|| format!("reading {}", staged.display()))?;
+    let mut f =
+        private::open_member(staged).with_context(|| format!("reading {}", staged.display()))?;
     std::io::copy(&mut f, out).with_context(|| format!("copying {}", staged.display()))?;
     Ok(())
 }
@@ -259,8 +262,11 @@ fn write_tar(
                             // A streamed mount extracted everything, so its
                             // "archived" bytes are the staged copy.
                             Locator::Staged => {
-                                std::fs::read(staging_root.join(entry.staging_rel()))
-                                    .with_context(|| format!("reading staged {inner}"))?
+                                let mut bytes = Vec::new();
+                                private::open_member(&staging_root.join(entry.staging_rel()))
+                                    .and_then(|mut f| f.read_to_end(&mut bytes))
+                                    .with_context(|| format!("reading staged {inner}"))?;
+                                bytes
                             }
                             _ => bail!("{inner} has no readable tar source"),
                         };
@@ -271,11 +277,11 @@ fn write_tar(
             }
             StepSource::Staging { rel, mode } => {
                 let staged = staging_root.join(rel);
-                let md = std::fs::symlink_metadata(&staged)
+                let md = private::look(&staged)
                     .with_context(|| format!("reading {}", staged.display()))?;
-                let out_mode = mode.unwrap_or_else(|| mode_of(&md)) & 0o777;
-                if md.file_type().is_symlink() {
-                    let target = std::fs::read_link(&staged)?;
+                let out_mode = mode.unwrap_or_else(|| md.mode()) & 0o777;
+                if md.is_link() {
+                    let target = private::read_link(&staged)?;
                     let mut header = tar::Header::new_gnu();
                     header.set_entry_type(tar::EntryType::Symlink);
                     header.set_mode(out_mode);
@@ -291,10 +297,10 @@ fn write_tar(
                     // `set_metadata` is what `append_file` does internally; doing
                     // it here leaves room to override the one field that must not
                     // come off the staged copy, which is spyc's cache.
-                    let mut f = File::open(&staged)
+                    let mut f = private::open_member(&staged)
                         .with_context(|| format!("reading {}", staged.display()))?;
                     let mut header = tar::Header::new_gnu();
-                    header.set_metadata(&md);
+                    header.set_metadata(&f.metadata()?);
                     header.set_mode(out_mode);
                     builder.append_data(&mut header, &step.out, &mut f)?;
                 }
@@ -340,17 +346,6 @@ fn read_at(archive: &Path, offset: u64, size: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(read::reserve_for(size));
     f.take(size).read_to_end(&mut bytes)?;
     Ok(bytes)
-}
-
-#[cfg(unix)]
-fn mode_of(md: &std::fs::Metadata) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    md.permissions().mode() & 0o777
-}
-
-#[cfg(not(unix))]
-fn mode_of(_md: &std::fs::Metadata) -> u32 {
-    0o644
 }
 
 /// Read the archive we just wrote and check it holds exactly what was planned.

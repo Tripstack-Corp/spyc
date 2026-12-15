@@ -266,11 +266,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "puts an inventory item in the user's chosen directory, at their umask",
     ),
     (
-        "src/app/archive/writes.rs",
-        "std::fs::rename(from, to)",
-        "moves a staged member inside an archive's staging directory, which state::private::make_dir made",
-    ),
-    (
         "src/proc_group/boot.rs",
         "tempfile::tempdir()",
         "a unit test's boot record with no state directory pinned, in the test's own temporary directory",

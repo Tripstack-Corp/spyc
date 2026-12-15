@@ -248,10 +248,12 @@ impl App {
             // there is nothing to extract and nothing to fall through to.
             Some(crate::archive::mount::MemberRef::Added { rel, .. }) => {
                 let staged = mount.staging_root.join(rel);
-                if staged.is_dir() {
+                // Looked at through the held state root, never by its path.
+                let seen = crate::state::private::look(&staged);
+                if seen.as_ref().is_ok_and(crate::state::private::Listed::is_dir) {
                     return Vec::new();
                 }
-                if !staged.exists() {
+                if seen.is_err() {
                     self.state
                         .flash_error("archive: the added file's staged copy is gone");
                     return Vec::new();
@@ -267,7 +269,7 @@ impl App {
             return Vec::new();
         }
         let staged = mount.staging_path(&entry);
-        if staged.exists() {
+        if crate::state::private::look(&staged).is_ok() {
             return self.do_after_materialize(then, &staged);
         }
         if !entry.readable {

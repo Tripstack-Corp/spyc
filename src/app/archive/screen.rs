@@ -210,7 +210,7 @@ impl App {
                         deleted += 1;
                     }
                     if let Some(staged) = staged {
-                        let _ = std::fs::remove_file(&staged);
+                        let _ = crate::state::private::remove(&staged);
                     }
                 }
                 PendingChange::Rename { archive, from, to } => {

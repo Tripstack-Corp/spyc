@@ -42,21 +42,38 @@ pub fn held_path(path: &Path) -> PathBuf {
 }
 
 /// The path a jar of this user's reaches the store file at `path` by, to
-/// run it on an upgrade: checked as [`run_path`] checks it, and on Linux
-/// named through this spyc's held handle of the state root,
-/// `/proc/<pid>/fd/<fd>/...`, so a link swapped in for the root, or a folder
-/// above it, since spyc's start leads the jar to nothing of anyone's. The
-/// jar reads that path while this spyc runs, which it does for the whole
-/// upgrade, waiting for the answer. Outside the state root, and on macOS,
-/// which has no `/proc`, `path` itself.
+/// run it on an upgrade: checked as [`run_path`] checks it ([`open_read`]),
+/// and named as [`for_another`] names it. The jar reads that path while
+/// this spyc runs, which it does for the whole upgrade, waiting for the
+/// answer.
 pub fn jar_path(path: &Path) -> io::Result<PathBuf> {
+    for_another(path, open_read)
+}
+
+/// The path the pager, or a program spyc starts, reads an archive member
+/// staged at `path` by: checked by [`super::open_member`] and named as
+/// [`for_another`] names it.
+pub fn member_path(path: &Path) -> io::Result<PathBuf> {
+    for_another(path, super::open_member)
+}
+
+/// `path`, under the state root, once `check` opened it through the held
+/// root, named for this process or another of this user's: on Linux through
+/// this spyc's held handle of the root, `/proc/<pid>/fd/<fd>/...`, so a link
+/// swapped in for the root, or a folder above it, since spyc's start leads
+/// nowhere else. Outside the state root, and on macOS, which has no
+/// `/proc`, `path` itself.
+fn for_another(
+    path: &Path,
+    check: fn(&Path) -> io::Result<std::fs::File>,
+) -> io::Result<PathBuf> {
     let Some(dir) = path.parent() else {
         return Ok(path.to_path_buf());
     };
     if walk(dir, false)?.is_none() {
         return Ok(path.to_path_buf());
     }
-    drop(open_read(path)?);
+    drop(check(path)?);
     #[cfg(target_os = "linux")]
     if let Some(via) = through_held(path, &std::process::id().to_string()) {
         return Ok(via);

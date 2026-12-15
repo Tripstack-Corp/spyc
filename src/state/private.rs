@@ -23,7 +23,7 @@ mod run;
 mod settle;
 #[cfg(test)]
 mod tests;
-pub use run::{held_path, jar_path, run_path};
+pub use run::{held_path, jar_path, member_path, run_path};
 pub use settle::settle_root;
 #[cfg(test)]
 pub use settle::{settle_root_at, settle_root_in};
@@ -589,6 +589,38 @@ fn open_existing(path: &Path, access: OFlags) -> io::Result<std::fs::File> {
     Ok(std::fs::File::from(fd))
 }
 
+/// Open `path`, a file of this user's in a folder only this user can reach
+/// (an archive's staging tree, whose members keep the archive's modes), to
+/// read: through the held root, never through a link, and only a plain file
+/// of this user's with one link. Unlike [`open_read`], one others could
+/// write is read, not moved aside: no one else reaches it through its folder.
+pub fn open_member(path: &Path) -> io::Result<std::fs::File> {
+    let (dir, name) = split(path, false)?;
+    let fd = rustix::fs::openat(
+        &dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let st = own_file(&fd, path)?;
+    if st.st_nlink > 1 {
+        return Err(refused(anyhow::anyhow!(
+            "{} has {} links; spyc doesn't read it",
+            path.display(),
+            st.st_nlink
+        )));
+    }
+    Ok(std::fs::File::from(fd))
+}
+
+/// What the link at `path` leads to, read through its folder's handle.
+pub fn read_link(path: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let (dir, name) = split(path, false)?;
+    let target = rustix::fs::readlinkat(&dir, name, Vec::new())?;
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(target.into_bytes())))
+}
+
 /// The bytes of `path`, opened by [`open_read`].
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     use std::io::Read as _;
@@ -732,6 +764,11 @@ impl Listed {
     /// A link, itself.
     pub fn is_link(&self) -> bool {
         FileType::from_raw_mode(self.stat.st_mode) == FileType::Symlink
+    }
+
+    /// Its permission bits.
+    pub fn mode(&self) -> u32 {
+        mode_of(&self.stat) & 0o7777
     }
 
     /// Its size in bytes.
