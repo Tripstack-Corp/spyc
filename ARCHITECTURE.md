@@ -1327,7 +1327,13 @@ setting alike: nothing decides what a build does by its version
   task, through the same adoption a restore uses; `d` ends each, a hangup
   then a kill, its exit collected so the jar ends; `Esc` leaves them
   running. A jar whose token isn't here is another spyc's, and is never
-  offered.
+  offered. Nor is a jar a saved session still holds (#1965): one a session
+  saved as no running spyc's names, which a handover (`^d`, `:upgrade`,
+  `:detach`, `:attach`) lets go before the spyc that takes the session takes
+  it back, and one a running spyc's session names. The look reads the jars
+  before the sessions, and a handover saves the session it gives before it
+  lets any jar go, so a jar seen with no owner mid-handover is named by a
+  session the look then reads; no clock decides it.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
   stops reading holds up neither the event loop nor the parser.

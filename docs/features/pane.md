@@ -390,7 +390,8 @@ beside spyc for the session, and spyc says so once. `[pane] jars = false` runs e
 without one. Running without jars is deprecated in 3.0 and goes in 3.1, and
 spyc says so when your config turns jars off and when it offers. A tab sent
 to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash
-that no `spyc -r` took back, names them in a pop-up: `r` takes them back as
+that no `spyc -r` took back, names them in a pop-up (jars another spyc is
+taking over, as `:detach` or `^d` hands them on, are never among them): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
 `Y` (shift-y) does, and `Esc` leaves them running. Keys spyc had read
 before it drew the pop-up don't answer it, and no word typed by accident
