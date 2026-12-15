@@ -239,7 +239,7 @@ fn app_with_agent_tab(base: &Path, name: &str) -> App {
     let home = base.join("codex-home");
     let home = (name == "codex").then_some(home.as_path());
     assert!(
-        app.open_pane_tab_in_home(&cmd, &dir, home, crate::pane::tabs::StartEnv::Project),
+        app.open_pane_tab_in_home(&cmd, &dir, home),
         "premise: it runs"
     );
     let info = active_info(&mut app);
