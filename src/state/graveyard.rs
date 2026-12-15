@@ -187,7 +187,7 @@ impl Graveyard {
             EntryKind::File | EntryKind::Symlink => (1, md.len()),
             EntryKind::Dir => walk_size(src),
         };
-        let compressed_size = std::fs::metadata(&tar_path).map_or(0, |m| m.len());
+        let compressed_size = crate::state::private::look(&tar_path).map_or(0, |f| f.len());
 
         let entry = Entry {
             id,

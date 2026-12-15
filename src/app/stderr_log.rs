@@ -187,7 +187,7 @@ impl App {
         };
         // From where this run began: lines before it are the earlier image's.
         let from = crate::stderr_capture::begun_at(&path)
-            .unwrap_or_else(|| path.symlink_metadata().map_or(0, |m| m.len()));
+            .unwrap_or_else(|| crate::state::private::look(&path).map_or(0, |f| f.len()));
         let follow = Follow::new(path.clone(), FILE_CAP, from);
         self.runtime.stderr_follow = Some(Subscription::start(path, follow, move || {
             let _ = wake.send(Message::Wake(Wake::Stderr));
