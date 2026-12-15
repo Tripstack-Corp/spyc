@@ -28,6 +28,7 @@ on:
       - "tests/jar_*/**"
       - "tests/session_jar.rs"
       - "tests/handover_faults.rs"
+      - "tests/handover_faults/**"
       - .github/workflows/macos-test.yml
   push:
     tags: ["v*"]

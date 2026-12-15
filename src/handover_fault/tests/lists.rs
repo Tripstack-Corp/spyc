@@ -82,6 +82,26 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`STAGED_STATS` is a test's `Cell` counter: `Cell::update`",
     ),
     (
+        "src/app/detach.rs",
+        "let_released_jars_go",
+        "drop",
+        "`drop(answer)` drops the release's `ReleaseAnswer` once its word is in, not a `PtyHost`",
+    ),
+    (
+        "src/app/detach.rs",
+        "prepare_handover",
+        "drop",
+        "`.map(drop)` drops the session jar's socket path `session::start` returns, \
+         not a `PtyHost`",
+    ),
+    (
+        "src/app/project_move.rs",
+        "start_moved_session",
+        "drop",
+        "`.map(drop)` drops the session jar's socket path `session::start` returns, \
+         not a `PtyHost`",
+    ),
+    (
         "src/fs/disk_tree.rs",
         "walk",
         "run",

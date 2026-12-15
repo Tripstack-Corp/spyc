@@ -22,6 +22,17 @@ use crate::pane::pty_host::PtyHost;
 /// How long one frame may take to arrive.
 pub const WAIT: Duration = Duration::from_secs(5);
 
+/// How long [`FakeJar::heard`] waits for a frame between its patience's ticks.
+const HEARD_POLL: Duration = Duration::from_millis(200);
+
+/// What the jar heard next from its owner.
+#[derive(Debug)]
+pub enum Heard {
+    Frame(Msg),
+    /// The connection closed.
+    Closed,
+}
+
 /// The jar's side of the one connection, and its directory.
 pub struct FakeJar {
     frames: mpsc::Receiver<Msg>,
@@ -71,20 +82,35 @@ impl FakeJar {
         self.reading.clone()
     }
 
+    /// The next frame that isn't a ping, or that the owner's connection has
+    /// closed: waited for through [`crate::patience`], whose hang guard is
+    /// no verdict, so only a frame or the close decides.
+    pub fn heard(&self) -> Heard {
+        let mut patience =
+            crate::patience::Patience::new("a frame, or the owner's connection to close");
+        loop {
+            match self.frames.recv_timeout(HEARD_POLL) {
+                Ok(Msg::Ping { .. }) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Ok(m) => return Heard::Frame(m),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Heard::Closed,
+            }
+            patience.tick(|| "only pings, or nothing, the connection open".to_string());
+        }
+    }
+
     /// Every frame still to come, pings aside, until the connection ends:
-    /// waited for under the hang guard.
+    /// waited for under the hang guard, which a ping ticks too, since an
+    /// owner that pings and never closes is the hang it guards.
     pub fn rest(&self) -> Vec<Msg> {
         let mut got = Vec::new();
         let mut patience = crate::patience::Patience::new("the fake jar's connection to end");
         loop {
-            match self.frames.recv_timeout(WAIT) {
-                Ok(Msg::Ping { .. }) => {}
+            match self.frames.recv_timeout(HEARD_POLL) {
+                Ok(Msg::Ping { .. }) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Ok(m) => got.push(m),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return got,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    patience.tick(|| format!("{} frames came", got.len()));
-                }
             }
+            patience.tick(|| format!("{} frames came, the connection open", got.len()));
         }
     }
 }

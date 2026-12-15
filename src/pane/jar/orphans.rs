@@ -21,12 +21,17 @@ pub struct Orphan {
     pub label: String,
     /// What its tab or task ran; empty for a jar never told.
     pub command: String,
+    /// The program it runs, as the jar started it: for a tab, spyc's launch
+    /// wrapper, never a name to show.
+    pub program: String,
     pub agent: String,
     pub project: String,
     pub project_home: String,
     pub pane_id: String,
     /// Where its program started.
     pub cwd: String,
+    /// That directory has since gone.
+    pub cwd_gone: bool,
 }
 
 /// The jars in `place` (this user's when `None`) that no spyc owns. Waits
@@ -70,10 +75,15 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
         is: get("is"),
         label: get("label"),
         command: get("command"),
+        program: get("program"),
         agent: get("agent"),
         project: get("project"),
         project_home: get("project_home"),
         pane_id: get("pane_id"),
+        cwd_gone: {
+            let cwd = get("cwd");
+            !cwd.is_empty() && !Path::new(&cwd).is_dir()
+        },
         cwd: get("cwd"),
     })
 }

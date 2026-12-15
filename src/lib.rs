@@ -392,6 +392,7 @@ fn install_panic_hook() {
     // the panic message to stderr.
     let default_hook = std::panic::take_hook();
     let ui = std::thread::current().id();
+    terminal::this_thread_runs_the_tui();
     std::panic::set_hook(Box::new(move |info| {
         let ends_the_tui = terminal::panic_ends_the_tui(std::thread::current().id(), ui);
         if ends_the_tui {
@@ -581,7 +582,7 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         restore?;
         return app.hand_over(&handover);
     }
-    app.run_teardown();
+    app.end_loop(&result);
     for note in take_worker_panics() {
         eprintln!("spyc: {note}");
     }

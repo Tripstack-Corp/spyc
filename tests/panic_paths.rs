@@ -168,13 +168,13 @@ fn scratch() -> (tempfile::TempDir, PathBuf) {
 }
 
 /// The seam (`SPYC_PANIC_AT`) panics spyc's input reader at `tui.input`,
-/// as the first key arrives: spyc ends, saying its input reader panicked (the
+/// as the first F12 arrives: spyc ends, saying its input reader panicked (the
 /// error `ReaderDeath` gives a panic, and nothing else does).
 #[test]
 fn the_input_reader_panics_where_it_is_asked() {
     let (_dir, root) = scratch();
     let mut spyc = Spyc::start(&root, "tui.input");
-    spyc.press_until_it_ends(b"j");
+    spyc.press_until_it_ends(F12);
     spyc.wait_shown("the input reader panicked");
 }
 
@@ -184,7 +184,7 @@ fn the_input_reader_panics_where_it_is_asked() {
 fn an_input_reader_panic_leaves_a_crash_report() {
     let (_dir, root) = scratch();
     let mut spyc = Spyc::start(&root, "tui.input");
-    spyc.press_until_it_ends(b"j");
+    spyc.press_until_it_ends(F12);
     let crash = root.join("state/spyc/crash");
     let reports: Vec<String> = std::fs::read_dir(&crash).map_or_default(|d| {
         d.map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
@@ -247,6 +247,9 @@ fn keys_typed_while_spyc_starts_reach_it() {
 
 /// The point `App::new` waits at.
 const APP_NEW: &str = "app.new";
+
+/// F12, the key `tui.input` panics the input reader at.
+const F12: &[u8] = b"\x1b[24~";
 
 /// A FIFO in `root`, to let a pause go.
 fn fifo_in(root: &Path) -> PathBuf {

@@ -666,6 +666,25 @@ pub fn panic_ends_the_tui(thread: std::thread::ThreadId, ui: std::thread::Thread
     thread == ui
 }
 
+thread_local! {
+    /// Whether this thread runs the TUI: its panic ends spyc.
+    static RUNS_THE_TUI: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Mark this thread as the one that runs the TUI, whose panic ends spyc.
+pub fn this_thread_runs_the_tui() {
+    RUNS_THE_TUI.set(true);
+}
+
+/// Whether a panic on this thread ends spyc: only one on the thread that runs
+/// the TUI. spyc outlives any other: a worker's, caught by
+/// `app::landing::spawn_worker`, a pane parser's, or a thread's that just
+/// ends. The input reader's ends spyc through `App::end_loop`, which severs
+/// the jars itself.
+pub fn a_panic_here_ends_spyc() -> bool {
+    RUNS_THE_TUI.get()
+}
+
 /// The panic hook's half of [`restore_terminal`]: it has no `Tui` to write
 /// through, so it writes to stdout.
 pub fn restore_on_panic() {

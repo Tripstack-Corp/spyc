@@ -322,13 +322,29 @@ impl App {
     }
 }
 
-/// An orphan as the pop-up names it: each field as its jar described it,
-/// cleaned (#1868).
+/// An orphan as the pop-up names it: by what it was told, else by where its
+/// program started, marked when that has gone, else by its jar's name, each
+/// field cleaned (#1868). Never by the program it runs, which for a tab is
+/// spyc's launch wrapper.
 fn described(o: &Orphan) -> String {
-    let name = spyc_jar::clean::shown_name(if o.label.is_empty() {
-        &o.command
-    } else {
-        &o.label
+    let told = [
+        spyc_jar::clean::shown_name(&o.label),
+        spyc_jar::clean::shown_name(&o.command),
+    ]
+    .into_iter()
+    .find(|text| !text.is_empty());
+    let started_in = || {
+        let cwd = spyc_jar::clean::shown_path(&o.cwd, spyc_jar::clean::NAME_AT_MOST);
+        match (cwd.is_empty(), o.cwd_gone) {
+            (true, _) => None,
+            (false, true) => Some(format!("{cwd} (gone)")),
+            (false, false) => Some(cwd),
+        }
+    };
+    let name = told.or_else(started_in).unwrap_or_else(|| {
+        o.socket.file_stem().map_or_else(String::new, |stem| {
+            spyc_jar::clean::shown_path(&stem.to_string_lossy(), spyc_jar::clean::NAME_AT_MOST)
+        })
     });
     match (o.is.as_str(), o.project.is_empty()) {
         ("task" | "capture", _) => format!("{name} ({})", spyc_jar::clean::shown_name(&o.is)),
@@ -419,12 +435,114 @@ mod tests {
             is: "pane".into(),
             label: "sh".into(),
             command: "sh".into(),
+            program: "/bin/sh".into(),
             agent: String::new(),
             project: String::new(),
             project_home: home.path().display().to_string(),
             pane_id: String::new(),
             cwd: String::from_utf8_lossy(b"/home/u/caf\xe9").into_owned(),
+            cwd_gone: true,
         };
         assert_eq!(saved_tab(orphan).cwd, home.path());
+    }
+
+    /// An orphan told `label`, `command` and `project`, its program started by
+    /// spyc's launch wrapper in `cwd`.
+    fn orphan(label: &str, command: &str, project: &str, cwd: &str) -> Orphan {
+        Orphan {
+            socket: PathBuf::from("/tmp/0123abcd.sock"),
+            is: String::new(),
+            label: label.into(),
+            command: command.into(),
+            program: "/bin/sh -c command printf %s x > /tmp/spyc-launch-0123".into(),
+            agent: String::new(),
+            project: project.into(),
+            project_home: String::new(),
+            pane_id: String::new(),
+            cwd: cwd.into(),
+            cwd_gone: false,
+        }
+    }
+
+    /// The pop-up names each jar no spyc owns by what it was told, its label
+    /// else its command, on one line: a control character, a newline among
+    /// them, is escaped.
+    #[test]
+    fn an_orphan_is_named_on_one_line_by_what_it_was_told() {
+        assert_eq!(
+            described(&orphan("", "make\ttest\r\n", "", "")),
+            "make\\ttest"
+        );
+        assert_eq!(described(&orphan("build", "make", "", "")), "build");
+        assert_eq!(
+            described(&orphan("build", "make", "alpha", "")),
+            "build (in alpha)"
+        );
+    }
+
+    /// #1875: a jar never told what it holds (a start that ended before it
+    /// was) is named by where its program started, else by its jar, never by
+    /// the program it runs: spyc's launch wrapper, which no user wrote.
+    #[test]
+    fn an_orphan_never_told_is_named_by_where_it_ran_never_its_wrapper() {
+        assert_eq!(
+            described(&orphan("", "", "", "/home/u/alpha")),
+            "/home/u/alpha"
+        );
+        assert_eq!(described(&orphan("", "", "", "")), "0123abcd");
+    }
+
+    /// #1875: a jar named by where its program started, a directory that has
+    /// since gone, says so, rather than show it as if it were there.
+    #[test]
+    fn an_orphan_named_by_a_directory_that_has_gone_says_so() {
+        let gone = Orphan {
+            cwd_gone: true,
+            ..orphan("", "", "", "/home/u/alpha")
+        };
+        assert_eq!(described(&gone), "/home/u/alpha (gone)");
+        assert_eq!(
+            described(&orphan("", "", "", "/home/u/alpha")),
+            "/home/u/alpha"
+        );
+        assert_eq!(
+            described(&Orphan {
+                cwd_gone: true,
+                ..orphan("build", "", "", "/home/u/alpha")
+            }),
+            "build",
+            "only a name taken from the directory says it has gone"
+        );
+    }
+
+    /// #1875: a name fits the pop-up's line, however long the command: cut,
+    /// with what was cut counted, as a question shows any name.
+    #[test]
+    fn an_orphans_long_name_is_cut_to_a_line() {
+        let shown = described(&orphan("", &"x".repeat(5000), "", ""));
+        assert!(
+            shown.chars().count() <= 60,
+            "{} chars",
+            shown.chars().count()
+        );
+        assert!(shown.contains("more"), "the cut isn't counted: {shown}");
+    }
+
+    /// #1875: a label or project no spyc wrote shows as text that does
+    /// nothing: no escape sequence, no bidi override, no zero-width character
+    /// reaches the pop-up as itself.
+    #[test]
+    fn an_orphans_hostile_label_and_project_show_as_text() {
+        let unseen = |c: char| {
+            c.is_control()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        };
+        let hostile = "\u{1b}]0;pwn\u{7}\u{1b}[2J\u{202e}evil\u{200b}tab";
+        let shown = described(&orphan(hostile, "sh", "\u{202e}alpha\u{200b}", ""));
+        assert!(!shown.chars().any(unseen), "{shown:?}");
+        assert!(
+            shown.contains("evil") && shown.contains("alpha"),
+            "{shown:?}"
+        );
     }
 }
