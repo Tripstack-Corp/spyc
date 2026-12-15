@@ -256,9 +256,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     starts as your `$SHELL` path, which the tab then keeps as its command,
     and a tab spyc built finds its program on spyc's own `PATH`, never on
     one the project saved with `:setenv -p` there. Either runs through your
-    `$SHELL` here, never one the project saved, and without the `ENV` and
-    `ZDOTDIR` it saved, so your shell reads only this machine's start-up
-    files. A program spyc can't
+    `$SHELL` here, never one the project saved, with that `$SHELL` as its
+    `SHELL`, and without the `ENV` and `ZDOTDIR` it saved, so your shell
+    reads only this machine's start-up files. `^a R` on such a tab starts
+    it the same way. A program spyc can't
     find here isn't started. It
     holds every other tab, whatever its command, `zsh -l`, another shell and
     `claude --model opus` included, since it may still run there:
