@@ -1178,8 +1178,9 @@ fn lines_of(path: &std::path::Path) -> Vec<String> {
 /// The owner's rulings of 2026-12-15 on #1848: the program in a tab a copy
 /// started by itself, and in its `^a R`, has this machine's `$SHELL` as its
 /// `SHELL`, never the one the project saved with `:setenv -p`. This machine's
-/// shell here is a program that prints the `SHELL` it was given, as it wraps
-/// the tab's command and as the command.
+/// shell here is a program that prints how many arguments it was given and
+/// its `SHELL`, as it wraps the tab's command and as the command, which is
+/// given none.
 #[test]
 fn a_copys_own_tab_and_its_restart_have_this_machines_shell_as_shell() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1192,7 +1193,7 @@ fn a_copys_own_tab_and_its_restart_have_this_machines_shell_as_shell() {
             "my-shell",
             &dir.join("ran-my-shell"),
             &format!(
-                "printf '%s\\n' \"$SHELL\" >> {}; exec /bin/sh \"$@\"",
+                "printf '%s %s\\n' \"$#\" \"$SHELL\" >> {}; exec /bin/sh \"$@\"",
                 seen.display()
             ),
         )
@@ -1208,12 +1209,13 @@ fn a_copys_own_tab_and_its_restart_have_this_machines_shell_as_shell() {
             "premise: the copy started this machine's shell"
         );
         for start in ["the copy's own start", "^a R"] {
-            super::super::jar_start::eventually(
-                "the shell to wrap and run the tab's command",
-                || lines_of(&seen).len() >= 2,
-            );
+            super::super::jar_start::eventually("the tab's command to run", || {
+                lines_of(&seen).iter().any(|line| line.starts_with("0 "))
+            });
             assert!(
-                lines_of(&seen).iter().all(|shell| *shell == mine),
+                lines_of(&seen)
+                    .iter()
+                    .all(|line| line.split_once(' ').map(|(_, shell)| shell) == Some(mine.as_str())),
                 "{start}: the program in a tab the copy started had SHELL {:?}, not this machine's {mine}",
                 lines_of(&seen)
             );
@@ -1229,6 +1231,51 @@ fn a_copys_own_tab_and_its_restart_have_this_machines_shell_as_shell() {
                 app.flash_text()
             );
         }
+    });
+}
+
+/// The owner's rulings of 2026-12-15 on #1848: with no `$SHELL` on this
+/// machine, the program in a tab a copy started by itself still never has
+/// the `SHELL` the project saved with `:setenv -p`.
+#[test]
+fn with_no_shell_here_a_copys_own_tab_never_has_the_saved_shell() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    super::super::manifest_v2::in_temp_home(tmp.path(), |_| {
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        let there = saved_shell(&dir, &dir.join("ran-saved-shell"));
+        let seen = dir.join("agent-shell");
+        let bin = planted(
+            &dir.join("here"),
+            "claude",
+            &dir.join("ran-claude"),
+            &format!(
+                "printf '%s\\n' \"$SHELL\" > {s}.tmp; mv {s}.tmp {s}; exec tail -f /dev/null",
+                s = seen.display()
+            ),
+        );
+        let mut built = elsewhere::built_tab("claude --resume", &dir);
+        built.agent_kind = crate::state::sessions::AgentKind::Claude;
+        let path = elsewhere::save_with(1, "COPY_TEST", crate_root(), vec![built]);
+        set_on_project(&path, "env", serde_json::json!({ "SHELL": there }));
+        let mut app = App::test_app(dir);
+        crate::app::session_restore::shell_tab::with_login_shell(None, || {
+            crate::mcp::with_search_path(&bin, || {
+                app.show_session_picker();
+                press(&mut app, KeyCode::Enter);
+                press(&mut app, KeyCode::Char('c'));
+            });
+        });
+        assert!(restored(&app), "premise: the copy was restored");
+        assert!(
+            !unstarted(&mut app, 0),
+            "premise: the agent spyc built started"
+        );
+        super::super::jar_start::eventually("the copy's claude to start", || seen.exists());
+        assert_ne!(
+            std::fs::read_to_string(&seen).expect("read what the agent saw"),
+            format!("{there}\n"),
+            "with no $SHELL here, the program in a tab the copy started had the saved SHELL"
+        );
     });
 }
 
