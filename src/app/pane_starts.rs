@@ -575,7 +575,13 @@ impl App {
                     .map_or_else(|| jar::place::this_users_socket(tab), |p| p.socket(tab))
             }));
         }
-        let process = taking.process();
+        // The jar as the record names it, or as the replaced tab's own
+        // connection reaches it, read as the restart takes that connection
+        // over: the stand-in names it, so a restart in its place finds the jar
+        // while it runs, and a refused start says so (#1825).
+        let process = taking
+            .process()
+            .or_else(|| taking.own().and_then(jar::OwnLink::jar_process));
         let retake = matches!(taking, Taking::Retake(..));
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
         // What the tab knew of its program (#1582), and a kill an earlier
@@ -638,14 +644,6 @@ impl App {
             move || {
                 before_launch(&tab);
                 let pane = launch.run(&tab, place, &taking, program, &watch, wake);
-                // A refused start knows its jar by the tab's own connection
-                // when nothing else names it (#1825).
-                let process = process.or_else(|| {
-                    taking
-                        .own()
-                        .filter(|_| pane.is_err())
-                        .and_then(jar::OwnLink::jar_process)
-                });
                 PaneStart {
                     project,
                     tab,

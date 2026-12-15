@@ -425,7 +425,7 @@ waits for it, saying so on the tab's screen, and gives up after a little over a 
 starting anything. A jar that still runs with neither its socket nor its lock file (a jar ending
 removes both just before it goes) is waited on the same way, for a restart's usual while; one that
 outlasts it can't be reached, and `^a R` starts nothing; the tab says `^a R` starts it again once
-its jar can be reached.
+its jar can be reached. So does a second `^a R` made while the first waits on such a jar.
 
 A start names only the program it started: once its jar welcomes spyc, or spyc's own PTY has run
 it. A start that failed after that point, one left `[detached]` at the jar it asked for, and one
