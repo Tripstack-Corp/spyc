@@ -34,6 +34,7 @@ mod inherit_tests;
 mod input_writer;
 mod jarred;
 pub(super) mod native;
+mod program_end;
 mod reader;
 mod reap;
 #[cfg(test)]
@@ -45,6 +46,7 @@ use exit::digest_exit;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
 pub use input_writer::ReplyWriter;
+pub use program_end::{ProgramEnd, Verdict};
 use reader::reader_loop;
 
 /// How long [`PtyHost::reap_exit`] polls for a cleanly-exiting child after
@@ -1165,44 +1167,49 @@ mod tests {
     }
 
     /// MVU Phase 5 PR8: `digest_exit` (the logic `reap_exit` delegates to)
-    /// maps a clean status to `Exited { code: 0, success: true }`. Hermetic
-    /// — constructs `ExitStatus` directly, so it neither spawns through
-    /// `$SHELL -i` nor blocks on a real `wait()` (the spawn path here would
-    /// reintroduce the rc-file coupling the drain tests above deliberately
-    /// dropped).
+    /// maps a clean status to `Ended(Code(0))`. Hermetic — constructs
+    /// `ExitStatus` directly, so it neither spawns through `$SHELL -i` nor
+    /// blocks on a real `wait()` (the spawn path here would reintroduce the
+    /// rc-file coupling the drain tests above deliberately dropped).
     #[test]
     fn digest_exit_clean() {
         match digest_exit(Ok(portable_pty::ExitStatus::with_exit_code(0))) {
-            ExitOutcome::Exited { code, success } => {
-                assert_eq!(code, 0);
-                assert!(success);
-            }
+            ExitOutcome::Ended(end) => assert_eq!(end, ProgramEnd::Code(0)),
             ExitOutcome::Errored(e) => panic!("expected clean exit, got error: {e}"),
         }
     }
 
-    /// A non-zero code digests to `Exited { code, success: false }` — the
-    /// capture path renders `"exit {code}"`, the task path
-    /// `TaskStatus::Exited(code)`.
+    /// A non-zero code digests to its code: the capture path renders
+    /// `"exit {code}"`, the task path `TaskStatus::Exited`.
     #[test]
     fn digest_exit_nonzero() {
         match digest_exit(Ok(portable_pty::ExitStatus::with_exit_code(3))) {
-            ExitOutcome::Exited { code, success } => {
-                assert_eq!(code, 3);
-                assert!(!success);
-            }
+            ExitOutcome::Ended(end) => assert_eq!(end, ProgramEnd::Code(3)),
             ExitOutcome::Errored(e) => panic!("expected exit 3, got error: {e}"),
         }
     }
 
-    /// A signal death is `success() == false` — so it takes the same
-    /// `"exit {code}"` / `TaskStatus::Exited` branch as a non-zero exit,
-    /// matching the pre-PR8 `s.success()` test.
+    /// A signal death digests to its signal, a failure, never to the code 1
+    /// `exit_code()` gives it.
     #[test]
     fn digest_exit_signal_is_failure() {
-        match digest_exit(Ok(portable_pty::ExitStatus::with_signal("SIGKILL"))) {
-            ExitOutcome::Exited { success, .. } => assert!(!success),
+        match digest_exit(Ok(portable_pty::ExitStatus::with_signal("signal 9"))) {
+            ExitOutcome::Ended(end) => {
+                assert_eq!(end, ProgramEnd::Signal(9));
+                assert_eq!(end.verdict(), Verdict::Failed);
+            }
             ExitOutcome::Errored(e) => panic!("expected exited (signal), got error: {e}"),
+        }
+    }
+
+    /// #1934: an exit a jar couldn't learn digests to `Unknown`, never to
+    /// code 1, which a capture or a task showed as "exit 1".
+    #[test]
+    fn an_exit_a_jar_couldnt_learn_isnt_digested_as_code_1() {
+        let status = portable_pty::ExitStatus::with_signal(crate::pane::jar::EXIT_UNKNOWN);
+        match digest_exit(Ok(status)) {
+            ExitOutcome::Ended(end) => assert_eq!(end, ProgramEnd::Unknown),
+            ExitOutcome::Errored(e) => panic!("expected an unknown end, got error: {e}"),
         }
     }
 
@@ -1212,7 +1219,7 @@ mod tests {
     fn digest_exit_error() {
         match digest_exit(Err(std::io::Error::other("boom"))) {
             ExitOutcome::Errored(msg) => assert_eq!(msg, "boom"),
-            ExitOutcome::Exited { .. } => panic!("expected Errored"),
+            ExitOutcome::Ended(_) => panic!("expected Errored"),
         }
     }
 }

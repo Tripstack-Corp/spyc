@@ -18,7 +18,13 @@ Three modes of running commands, each for a different use case:
   spaces or shell characters stays one word. `^C`
   interrupts; `^\` hard-kills; `^Z` sends the task to the background,
   where it keeps capturing its output (resume with `:fg` -- see
-  Background tasks).
+  Background tasks). When the command ends, the pager's title and its
+  `[EOF]` line say how: `exit N`, or `signal N` when a signal ended it.
+  A command in a jar can end with no exit to show: `exit unknown` when
+  its jar couldn't learn how it ended, `jar lost` when its jar went, and
+  `detached` or `not started` as a tab says them. The title's glyph is
+  `✓` for `exit 0`, `✗` for any other code or a signal, and `?` when
+  there's no exit to judge by: never a number, never success.
 - **!!** — repeat the last captured command.
 - **!?** — history editor popup. Opens instantly (no Enter needed).
   Also reachable mid-prompt in a `!` or `;` prompt: after `Esc` puts the
@@ -241,16 +247,17 @@ a capture runs, as it is for a tab.
   it). Tasks render in the pane divider,
   right-aligned, in a distinct colour family from pane tabs:
   `[N+]` running with new output (teal), `[N●]` running quiescent
-  (blue), `[N✓]` exited cleanly (green), `[N✗]` non-zero / killed
-  (red). When the pane is hidden, falls back to a status-bar
+  (blue), `[N✓]` exited cleanly (green), `[N✗]` a non-zero exit or a
+  signal (red), `[N?]` no exit to judge by, its jar having lost it or
+  never learned it (lavender). When the pane is hidden, falls back to a status-bar
   `bg:N●M✓` suffix. A click on the tags (or on `bg:`) opens the task
   viewer, as `gB` does; a right-click lists each task with the `:fg N`
   that brings it back, and a click on one brings it back.
 - **`:fg`** resumes the most-recently-backgrounded task; **`:fg N`**
   targets a specific task id. Still-running tasks come back as a
   streaming pager seeded with everything captured so far; already-
-  exited tasks come back as a static pager titled with the final
-  exit code and elapsed time.
+  exited tasks come back as a static pager titled with how the task
+  ended, in a capture's words, and the time it ran.
 - **Task viewer (peek mode).** `gB` from the file list opens the
   most-recent task in a peek view. `[t`/`]t` while in any pager
   cycles through bg tasks by id; `:task N` jumps to a specific task.
@@ -271,7 +278,8 @@ a capture runs, as it is for a tab.
   equivalents. Paused tasks render as `[N⏸]` in the divider;
   `:fg` on a paused task auto-resumes before re-attaching.
 - A task that completes while in the background fires a flash:
-  `task #N: cmd — exit 0 (43s)`.
+  `task #N: cmd — exit 0 (43s)`, or `— signal 9`, `— exit unknown`,
+  `— jar lost` as it ended.
 - **`:task-to-pane`** / **`:task-to-pane N`** promotes a
   backgrounded task to a new pane tab. The process keeps running
   through the move, the tab opens showing what the task viewer

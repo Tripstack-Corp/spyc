@@ -10,7 +10,7 @@
 
 use anyhow::Result;
 
-use crate::pane::pty_host::PtyHost;
+use crate::pane::pty_host::{ProgramEnd, PtyHost};
 use crate::pane::tabs::AsGiven;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::ui::pager::PagerView;
@@ -23,21 +23,22 @@ use spyc_jar::proto::JarSignal;
 pub enum TaskStatus {
     /// Reader thread is still running; child has not exited.
     Running,
-    /// Child exited cleanly (or with non-zero status); inner is the code.
-    Exited(i32),
+    /// The child was reaped: how it ended.
+    Exited(ProgramEnd),
     /// `child.wait()` returned an error -- inner is the message.
     Crashed(String),
 }
 
 /// The status glyph for a background task's pager title: ✓ on a clean exit,
-/// ✗ on a non-zero exit or a crash, ⏳ while still running. Shared by the
-/// `:fg`/static exited pager and the `:task N` viewer so the mapping stays
-/// in one place (only the surrounding status *text* differs between them).
+/// ✗ on a non-zero exit, a signal or a crash, ? on an end with no exit to
+/// judge by, ⏳ while still running. Shared by the `:fg`/static exited pager
+/// and the `:task N` viewer so the mapping stays in one place (only the
+/// surrounding status *text* differs between them).
 const fn status_glyph(status: &TaskStatus) -> &'static str {
     match status {
-        TaskStatus::Running => "\u{23f3}",                            // ⏳
-        TaskStatus::Exited(0) => "\u{2713}",                          // ✓
-        TaskStatus::Exited(_) | TaskStatus::Crashed(_) => "\u{2717}", // ✗
+        TaskStatus::Running => "\u{23f3}", // ⏳
+        TaskStatus::Exited(end) => end.glyph(),
+        TaskStatus::Crashed(_) => "\u{2717}", // ✗
     }
 }
 
@@ -650,8 +651,7 @@ impl App {
                     .map_or_else(|| task.started.elapsed(), |f| f - task.started)
                     .as_secs();
                 let status_text = match &status {
-                    TaskStatus::Exited(0) => "exit 0".to_string(),
-                    TaskStatus::Exited(code) => format!("exit {code}"),
+                    TaskStatus::Exited(end) => end.to_string(),
                     TaskStatus::Crashed(msg) => format!("error: {msg}"),
                     TaskStatus::Running => unreachable!(),
                 };
@@ -691,8 +691,7 @@ impl App {
             .as_secs();
         let status_text = match &task.status {
             TaskStatus::Running => format!("running ({elapsed}s)"),
-            TaskStatus::Exited(0) => format!("exit 0 ({elapsed}s)"),
-            TaskStatus::Exited(code) => format!("exit {code} ({elapsed}s)"),
+            TaskStatus::Exited(end) => format!("{end} ({elapsed}s)"),
             TaskStatus::Crashed(msg) => format!("error: {msg} ({elapsed}s)"),
         };
         let title = format!(
@@ -896,12 +895,24 @@ mod spill_tests {
 #[cfg(test)]
 mod tests {
     use super::{BackgroundTasks, TaskStatus, status_glyph};
+    use crate::pane::pty_host::ProgramEnd;
 
     #[test]
     fn status_glyph_maps_each_state() {
         assert_eq!(status_glyph(&TaskStatus::Running), "\u{23f3}"); // ⏳
-        assert_eq!(status_glyph(&TaskStatus::Exited(0)), "\u{2713}"); // ✓
-        assert_eq!(status_glyph(&TaskStatus::Exited(1)), "\u{2717}"); // ✗
+        assert_eq!(
+            status_glyph(&TaskStatus::Exited(ProgramEnd::Code(0))),
+            "\u{2713}"
+        ); // ✓
+        assert_eq!(
+            status_glyph(&TaskStatus::Exited(ProgramEnd::Code(1))),
+            "\u{2717}"
+        ); // ✗
+        assert_eq!(
+            status_glyph(&TaskStatus::Exited(ProgramEnd::Signal(9))),
+            "\u{2717}"
+        ); // ✗
+        assert_eq!(status_glyph(&TaskStatus::Exited(ProgramEnd::Unknown)), "?");
         assert_eq!(
             status_glyph(&TaskStatus::Crashed("boom".into())),
             "\u{2717}" // ✗
@@ -959,7 +970,7 @@ mod tests {
     fn running_and_finished_tasks_are_counted_apart() {
         with_background_cats(3, |app| {
             let tasks = &mut app.runtime.background_tasks;
-            tasks.tasks[0].status = TaskStatus::Exited(0);
+            tasks.tasks[0].status = TaskStatus::Exited(ProgramEnd::Code(0));
             tasks.tasks[1].status = TaskStatus::Crashed("signal".into());
             assert_eq!((tasks.running_count(), tasks.done_count()), (1, 2));
         });

@@ -612,7 +612,7 @@ pub fn strip_exit_suffix(label: &str) -> String {
 
 /// The number in an exit status's signal text: a jar's `signal N`, or
 /// macOS's `strsignal` text, `Terminated: 15`. Linux's has none.
-fn signal_number(text: &str) -> Option<i32> {
+pub(super) fn signal_number(text: &str) -> Option<i32> {
     text.strip_prefix("signal ")
         .or_else(|| text.rsplit_once(": ").map(|(_, n)| n))?
         .trim()

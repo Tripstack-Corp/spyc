@@ -11,6 +11,8 @@ use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 use crate::app::{App, TaskStatus, state};
 use crate::pane::{
     AgentActivity, Pane,
+    jar::Lost,
+    pty_host::ProgramEnd,
     tabs::{PaneTabs, TabEntry, TabInfo},
 };
 
@@ -174,8 +176,8 @@ fn background_tasks_are_tagged_on_the_right_and_the_oldest_drop_first() {
         add_tasks(app, 5);
         let tasks = &mut app.runtime.background_tasks.tasks;
         tasks[1].has_unread_output = true;
-        tasks[2].status = TaskStatus::Exited(0);
-        tasks[3].status = TaskStatus::Exited(3);
+        tasks[2].status = TaskStatus::Exited(ProgramEnd::Code(0));
+        tasks[3].status = TaskStatus::Exited(ProgramEnd::Code(3));
         tasks[4].paused = true;
         tasks[4].has_unread_output = true;
         let text = row(app, 50);
@@ -191,6 +193,28 @@ fn background_tasks_are_tagged_on_the_right_and_the_oldest_drop_first() {
             text.ends_with("─ [3✓] [4✗] [5⏸]") && !text.contains("[2+]"),
             "out of room, the oldest go first: {text:?}"
         );
+    });
+}
+
+/// #1934: a task whose end has no exit to judge by, its jar having lost it
+/// or never learned it, is tagged `?` in lavender, never as a success; one a
+/// signal ended, `✗` in red.
+#[test]
+fn a_task_with_no_exit_to_judge_by_is_tagged_apart_from_success_and_failure() {
+    with_tabs(&["cat"], |app| {
+        add_tasks(app, 3);
+        let tasks = &mut app.runtime.background_tasks.tasks;
+        tasks[0].status = TaskStatus::Exited(ProgramEnd::Unknown);
+        tasks[1].status = TaskStatus::Exited(ProgramEnd::Lost(Lost::Gone));
+        tasks[2].status = TaskStatus::Exited(ProgramEnd::Signal(9));
+        let text = row(app, 50);
+        assert!(
+            text.ends_with("─ [1?] [2?] [3✗]"),
+            "unknown, lost, signal: {text:?}"
+        );
+        assert_eq!(style_at(app, 50, "[1?]").fg, Some(app.view.theme.symlink));
+        assert_eq!(style_at(app, 50, "[2?]").fg, Some(app.view.theme.symlink));
+        assert_eq!(style_at(app, 50, "[3✗]").fg, Some(ALARM));
     });
 }
 

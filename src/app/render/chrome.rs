@@ -11,6 +11,7 @@ use crate::ui::list_view::Row;
 use crate::ui::status_flags;
 
 use crate::app::{App, TaskStatus, View, state};
+use crate::pane::pty_host::Verdict;
 
 /// A listing row's pending-archive-change marker, mapped onto the gutter's
 /// vocabulary. `None` when the row isn't a member of a mount, or nothing about it
@@ -98,19 +99,28 @@ enum TaskTone {
     Unread,
     Ok,
     Failed,
+    /// An end with no exit to judge by.
+    Unknown,
 }
 
 /// A background task's divider glyph: `⏸` paused, `+` running with output
 /// arrived since the last `:fg`, `●` running quietly, `✓` exited cleanly, `✗`
-/// a non-zero exit, a kill or a crash.
+/// a non-zero exit, a signal or a crash, `?` an end with no exit to judge by.
 const fn task_glyph(status: &TaskStatus, paused: bool, unread: bool) -> (&'static str, TaskTone) {
     match (status, unread) {
         // Pausing is the user's explicit act, so it outranks unread output.
         (TaskStatus::Running, _) if paused => ("\u{23f8}", TaskTone::Running),
         (TaskStatus::Running, true) => ("+", TaskTone::Unread),
         (TaskStatus::Running, false) => ("\u{25cf}", TaskTone::Running),
-        (TaskStatus::Exited(0), _) => ("\u{2713}", TaskTone::Ok),
-        (TaskStatus::Exited(_) | TaskStatus::Crashed(_), _) => ("\u{2717}", TaskTone::Failed),
+        (TaskStatus::Exited(end), _) => (
+            end.glyph(),
+            match end.verdict() {
+                Verdict::Succeeded => TaskTone::Ok,
+                Verdict::Failed => TaskTone::Failed,
+                Verdict::Unknown => TaskTone::Unknown,
+            },
+        ),
+        (TaskStatus::Crashed(_), _) => ("\u{2717}", TaskTone::Failed),
     }
 }
 
@@ -202,6 +212,7 @@ impl App {
                 TaskTone::Unread => self.view.theme.take, // teal -- pulls the eye
                 TaskTone::Ok => self.view.theme.exec,     // soft green
                 TaskTone::Failed => ratatui::style::Color::Rgb(0xf7, 0x76, 0x8e), // tokyo red
+                TaskTone::Unknown => self.view.theme.symlink, // lavender -- no exit to judge by
             };
             spans.push(Span::styled(
                 text,
