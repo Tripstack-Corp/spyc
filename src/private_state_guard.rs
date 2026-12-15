@@ -5,7 +5,8 @@
 //! file written for the user in their own directory keeps the user's umask,
 //! and is listed.
 //!
-//! It reads the production code of every file under `src`
+//! It reads the production code of every file under `src` and the jar's
+//! `crates/spyc-jar/src`
 //! (`guard_support::production_half`, comments and strings blanked) for the
 //! calls that make a file or directory: a plain `create_dir_all` back in a
 //! state module fails it. An exception names its file and, for a file that
@@ -18,6 +19,10 @@ use crate::size_guard::{is_test_module, rust_sources};
 
 /// The one helper every private-state create goes through.
 const HELPER: &str = "src/state/private.rs";
+
+/// The jar's crate, which can't reach [`HELPER`]: each create there is
+/// listed, its store's by line (refuter round 3, finding 1).
+const JAR_SRC: &str = "crates/spyc-jar/src/";
 
 /// What makes a file or directory.
 const CREATES: &[&str] = &[
@@ -59,6 +64,8 @@ const BOUNDED_CREATES: &[&str] = &[
     "symlinkat(",
     "hard_link(",
     "linkat(",
+    "mkdirat(",
+    "renameat(",
 ];
 
 /// What makes a file or directory, read where it is named without a call
@@ -274,6 +281,61 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "test-only functions (cfg(test)): a test writes its programs under the fork lock",
     ),
     (
+        "crates/spyc-jar/src/store.rs",
+        "DirBuilder::new().mode(0o700).create(copies)",
+        "a jar's own copies folder beside its socket, 0700, checked with private_dir before a copy goes in",
+    ),
+    (
+        "crates/spyc-jar/src/store.rs",
+        "rustix::fs::mkdirat(&held,",
+        "a copy's entry, 0700, made through the handle of the folder held_dir opened without following a link and checked with trusted",
+    ),
+    (
+        "crates/spyc-jar/src/store.rs",
+        "OFlags::CREATE | OFlags::EXCL",
+        "a copy's partial file, 0600, made through its new entry's handle",
+    ),
+    (
+        "crates/spyc-jar/src/store.rs",
+        "rustix::fs::renameat(&at, PARTIAL, &at, ENTRY_FILE)",
+        "a copy renamed into place within its entry's handle",
+    ),
+    (
+        "crates/spyc-jar/src/store.rs",
+        "rustix::fs::renameat(&held, hidden.as_str(), &held, name.as_str())",
+        "a copy's entry, made and locked under a hidden name, given its own within the handle held_dir opened",
+    ),
+    (
+        "crates/spyc-jar/src/jar/mod.rs",
+        "",
+        "the jar's socket folder in the runtime directory, 0700 and checked with private_dir, and its socket bound there again when a cleaner removed it",
+    ),
+    (
+        "crates/spyc-jar/src/cli.rs",
+        "",
+        "the jar's socket folder at its start, 0700 and checked (socket_dir), and its socket, made 0600",
+    ),
+    (
+        "crates/spyc-jar/src/lock.rs",
+        "",
+        "the jar's lock file beside its socket, 0600, made again under a name of its own and linked into place",
+    ),
+    (
+        "crates/spyc-jar/src/record.rs",
+        "",
+        "the jar's record beside its socket, 0600, and its newer half put in its place",
+    ),
+    (
+        "crates/spyc-jar/src/attach.rs",
+        "",
+        "a debug build's test handshake files at the path SPYC_ATTACH_HOLD_INPUT names; a release build makes none",
+    ),
+    (
+        "crates/spyc-jar/src/patience/sampler.rs",
+        "",
+        "a hung test's process samples on a macOS CI runner, in $RUNNER_TEMP/hang-samples, which CI uploads",
+    ),
+    (
         "src/mcp/server.rs",
         "UnixListener::bind(crate::state::private::held_path(&sock))",
         "the MCP socket, bound at umask 077 in the state directory state::private::make_dir walked to and checked, by a path through the root's held handle on Linux (state::private::held_path); a socket is bound only by a path, and a client's connect checks its directory, the socket's owner and the listener's uid",
@@ -310,19 +372,23 @@ fn every_create_goes_through_the_state_helper_or_is_listed() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     let sources: Vec<(String, String)> = rust_sources(repo)
         .into_iter()
-        .filter(|(path, _)| path.starts_with("src/"))
+        .filter(|(path, _)| path.starts_with("src/") || path.starts_with(JAR_SRC))
         .collect();
     let tests = test_module_files(&sources, |p| is_test_module(p) || p.ends_with("_guard.rs"));
     let mut used = vec![false; EXCEPTIONS.len()];
     let (mut scanned, mut seen) = (0, 0);
+    let (mut jar_scanned, mut jar_seen) = (0, 0);
     let mut found = Vec::new();
     for (path, src) in &sources {
         if is_test_module(path) || tests.contains(path) || path == HELPER {
             continue;
         }
         scanned += 1;
+        let in_jar = path.starts_with(JAR_SRC);
+        jar_scanned += usize::from(in_jar);
         for (n, line) in creates_in(src) {
             seen += 1;
+            jar_seen += usize::from(in_jar);
             match excused_by(path, &line) {
                 Some(i) => used[i] = true,
                 None => found.push(format!("{path}:{n}: {line}")),
@@ -332,6 +398,10 @@ fn every_create_goes_through_the_state_helper_or_is_listed() {
     assert!(
         scanned > 100 && seen > 20,
         "premise: {scanned} files, {seen} creates read"
+    );
+    assert!(
+        jar_scanned > 10 && jar_seen > 10,
+        "premise: {jar_scanned} of the jar's files, {jar_seen} creates read"
     );
     assert!(
         found.is_empty(),
@@ -390,6 +460,8 @@ fn the_scan_reads_a_bind_and_a_link_as_creates() {
         "std::fs::hard_link(&from, &to)?;",
         "rustix::fs::symlinkat(&to, &dir, name)?;",
         "rustix::fs::linkat(&dir, a, &dir, b, flags)?;",
+        "rustix::fs::mkdirat(&held, name, Mode::RWXU)?;",
+        "rustix::fs::renameat(&at, from, &at, to)?;",
     ] {
         assert_eq!(
             creates_in(line).len(),
