@@ -246,7 +246,7 @@ fn an_upgrade_whose_threads_are_refused_is_busy_and_the_next_one_runs() {
         let mut jar = refusing(name, &sh("cat"));
         let mut owner = jar.connect(Role::Owner);
         owner.send(&Msg::Replay { from: 0 }).expect("replay");
-        let first = upgrade(&jar, &mut owner);
+        let first = upgrade_once(&jar, &mut owner);
         assert!(
             first.as_ref().is_err_and(|e| e.starts_with("refused (5)")),
             "{name} refused: the upgrade is busy: {first:?}"
@@ -269,7 +269,7 @@ fn a_holder_whose_thread_is_refused_is_busy_and_the_jar_runs_on() {
     let mut jar = refusing("jar-blob-out", &sh("cat"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
-    let answer = upgrade(&jar, &mut owner);
+    let answer = upgrade_once(&jar, &mut owner);
     assert!(
         answer.as_ref().is_err_and(|e| e.starts_with("refused (5)")),
         "{answer:?}"

@@ -1383,3 +1383,55 @@ fn a_jars_pause_for_an_upgrade_starts_a_lookups_5_s_over_and_nobody_elses() {
         "a reader that sat through a pause lost its connection: the pause starts a lookup's 5 s, and nobody else's"
     );
 }
+
+/// #2040: a slow machine's check of the new binary runs past its limit, and
+/// the jar answers busy (reason 5): the check didn't finish in time, and the
+/// upgrade can be tried again. The test's upgrade asks again and ends with
+/// the jar upgraded. Here the second check, the parked one, is held past its
+/// limit.
+#[test]
+fn an_upgrade_answered_busy_is_asked_again_and_upgrades_the_jar() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let dir = jar.dir.path().to_path_buf();
+    let checks = dir.join("checks");
+    let late = super::timers::on_call(&checks, 2, &held_until(&dir.join("go")));
+    let late_once = jar_script(
+        &dir,
+        "jar-late-once",
+        &format!("validate-handover) {late};;"),
+    );
+    let upgraded = upgrade_binary(&mut owner, &late_once);
+    assert!(
+        upgraded.is_ok(),
+        "answered busy once, the upgrade is asked again and goes ahead: {upgraded:?}"
+    );
+    let ran = std::fs::read_to_string(&checks).expect("the checks counted");
+    assert!(
+        ran.trim().parse::<u32>().is_ok_and(|n| n >= 4),
+        "the late check, then both checks of the upgrade asked again: {ran:?}"
+    );
+}
+
+/// #2040: only a busy answer is asked again. A binary whose check fails is
+/// rejected (reason 6), and that is the answer, its check run once.
+#[test]
+fn an_upgrade_refused_otherwise_is_not_asked_again() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let dir = jar.dir.path().to_path_buf();
+    let checks = dir.join("checks");
+    let fails = super::timers::on_call(&checks, 1, "exit 3");
+    let failing = jar_script(
+        &dir,
+        "jar-fails-once",
+        &format!("validate-handover) {fails};;"),
+    );
+    let answer = upgrade_binary(&mut owner, &failing);
+    assert!(
+        answer.as_ref().is_err_and(|e| e.starts_with("refused (6)")),
+        "a failed check is the answer: {answer:?}"
+    );
+    let ran = std::fs::read_to_string(&checks).expect("the checks counted");
+    assert_eq!(ran.trim(), "1", "the upgrade wasn't asked again");
+}
