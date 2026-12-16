@@ -370,6 +370,221 @@ mod tests {
         assert!(dated[0].0.primary, "{:?}", dated[0].0.path);
     }
 
+    // ── The list as the user drives it (#2098) ──
+
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(KeyEvent::new(code, KeyModifiers::empty()))
+            .expect("a key in the list");
+    }
+
+    fn cursor(app: &App) -> usize {
+        app.view
+            .project()
+            .pager
+            .as_ref()
+            .and_then(|v| v.picker_cursor)
+            .expect("the list is open")
+    }
+
+    /// A `W l` list of one row per `branches`, each a directory of its own,
+    /// the first the column's, as `W l` opens it. `test` gets the paths.
+    fn with_list(branches: &[&str], test: impl FnOnce(&mut App, &[PathBuf])) {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let paths: Vec<PathBuf> = (0..branches.len())
+                .map(|i| {
+                    let path = if i == 0 { dir.clone() } else { dir.join(format!("wt{i}")) };
+                    std::fs::create_dir_all(&path).unwrap();
+                    path
+                })
+                .collect();
+            let rows = paths
+                .iter()
+                .zip(branches)
+                .enumerate()
+                .map(|(i, (path, branch))| (path.clone(), format!("  [{}]  {branch}", i + 1)))
+                .collect();
+            let mut app = App::test_app(dir.clone());
+            app.runtime.worktree_rows_seq += 1;
+            let tx = app
+                .runtime
+                .worktree_rows_results
+                .sender(None, Wake::WorktreeRows);
+            let _ = tx.send(WorktreeRows {
+                seq: app.runtime.worktree_rows_seq,
+                project: app.state.active,
+                dir,
+                rows: Some(rows),
+            });
+            assert!(app.apply_worktree_rows(), "the list opens");
+            test(&mut app, &paths);
+        });
+    }
+
+    fn twelve() -> Vec<String> {
+        (1..=12).map(|i| format!("feat/item-{i:02}")).collect()
+    }
+
+    /// The screen, one string per row, drawn at 120 by 40.
+    fn screen(app: &mut App) -> Vec<(String, Vec<ratatui::style::Color>)> {
+        app.view.term_size = (120, 40);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..40u16)
+            .map(|y| {
+                let cells: Vec<_> = (0..120u16).map(|x| buffer[(x, y)].clone()).collect();
+                (
+                    cells.iter().map(ratatui::buffer::Cell::symbol).collect(),
+                    cells.iter().map(|c| c.bg).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn g_and_gg_take_the_cursor_to_the_last_and_first_rows() {
+        let branches = twelve();
+        let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
+        with_list(&branches, |app, _| {
+            press(app, KeyCode::Char('G'));
+            assert_eq!(cursor(app), 11, "G goes to the last row");
+            press(app, KeyCode::Char('g'));
+            press(app, KeyCode::Char('g'));
+            assert_eq!(cursor(app), 0, "gg goes to the first");
+            press(app, KeyCode::End);
+            assert_eq!(cursor(app), 11, "End as G");
+            press(app, KeyCode::Home);
+            assert_eq!(cursor(app), 0, "Home as gg");
+        });
+    }
+
+    /// After a search, moving the cursor leaves the first match drawn as a
+    /// match, not in the cursor's colour: one row looks selected.
+    #[test]
+    fn after_a_search_only_the_cursor_row_wears_the_cursor_colour() {
+        let branches = [
+            "main", "fix/one", "feat/a", "fix/two", "feat/b", "fix/three", "feat/c", "feat/d",
+            "feat/e", "fix/four", "feat/f", "feat/g",
+        ];
+        with_list(&branches, |app, _| {
+            for c in "/fix".chars() {
+                press(app, KeyCode::Char(c));
+            }
+            press(app, KeyCode::Enter);
+            assert_eq!(cursor(app), 1, "the search lands the cursor on its first match");
+            press(app, KeyCode::Char('j'));
+            assert_eq!(cursor(app), 2);
+            let cursor_bg = app.view.theme.cursor_bg;
+            let rows = screen(app);
+            let in_cursor_colour: Vec<&str> = branches
+                .iter()
+                .filter(|branch| {
+                    let label = format!("{branch} ");
+                    rows.iter().any(|(text, bgs)| {
+                        text.find(&label).is_some_and(|at| {
+                            bgs[text[..at].chars().count()] == cursor_bg
+                        })
+                    })
+                })
+                .copied()
+                .collect();
+            assert_eq!(in_cursor_colour, ["feat/a"], "only the cursor's row");
+        });
+    }
+
+    /// A number then Enter picks that row, past 9 too; the number shows while
+    /// it's typed, and Esc drops it.
+    #[test]
+    fn a_number_then_enter_switches_to_that_row() {
+        let branches = twelve();
+        let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
+        with_list(&branches, |app, paths| {
+            press(app, KeyCode::Char('1'));
+            press(app, KeyCode::Char('2'));
+            assert!(app.view.project().pager.is_some(), "a digit alone picks nothing");
+            assert!(
+                screen(app).iter().any(|(text, _)| text.contains("12_")),
+                "the typed number is shown"
+            );
+            press(app, KeyCode::Enter);
+            assert!(app.view.project().pager.is_none(), "Enter picks");
+            assert_eq!(app.state.cur().listing.dir, paths[11]);
+        });
+        with_list(&branches, |app, paths| {
+            press(app, KeyCode::Char('3'));
+            press(app, KeyCode::Esc);
+            assert!(app.view.project().pager.is_some(), "Esc drops the number, not the list");
+            assert!(
+                !screen(app).iter().any(|(text, _)| text.contains("3_")),
+                "and the number is gone"
+            );
+            press(app, KeyCode::Char('4'));
+            press(app, KeyCode::Enter);
+            assert_eq!(app.state.cur().listing.dir, paths[3], "one digit and Enter");
+        });
+        with_list(&branches, |app, paths| {
+            press(app, KeyCode::Char('9'));
+            press(app, KeyCode::Char('9'));
+            press(app, KeyCode::Enter);
+            assert!(app.view.project().pager.is_some(), "no row 99: the list stays");
+            assert_eq!(app.state.cur().listing.dir, paths[0]);
+        });
+    }
+
+    /// The rows for `worktrees`, each dated `updated`, as the list shows them.
+    fn rows_of(worktrees: &[Worktree], updated: &[&str], cur_dir: &Path) -> Vec<String> {
+        worktrees
+            .iter()
+            .zip(updated)
+            .enumerate()
+            .map(|(i, (wt, at))| worktree_row(i, wt, at, cur_dir))
+            .collect()
+    }
+
+    /// The column, in characters, where `part` starts in `row`.
+    fn column(row: &str, part: &str) -> usize {
+        let at = row.find(part).unwrap_or_else(|| panic!("{part:?} in {row:?}"));
+        row[..at].chars().count()
+    }
+
+    /// Number, branch, hash, date, age and path each start in one column on
+    /// every row, rows 10 on and a long branch included.
+    #[test]
+    fn every_rows_columns_line_up() {
+        let long = "feat/a-branch-name-much-longer-than-any-other-in-this-list-of-worktrees";
+        let worktrees: Vec<Worktree> = (0..12)
+            .map(|i| Worktree {
+                path: PathBuf::from(format!("/w/proj.worktrees/t{i}")),
+                head: format!("{:07x}", 0xabc_0000 + i),
+                branch: if i == 4 { long.to_string() } else { format!("b{i}") },
+                primary: false,
+            })
+            .collect();
+        let updated: Vec<&str> = (0..12)
+            .map(|i| match i % 3 {
+                0 => "2026-11-14 17:40  12m ago",
+                1 => "2026-11-02 09:05  40d ago",
+                _ => "—",
+            })
+            .collect();
+        let rows = rows_of(&worktrees, &updated, Path::new("/nope"));
+        let first = &rows[0];
+        for (i, (row, wt)) in rows.iter().zip(&worktrees).enumerate() {
+            assert_eq!(column(row, "]"), column(first, "]"), "number, row {}: {row}", i + 1);
+            assert_eq!(column(row, &wt.head), column(first, &worktrees[0].head), "hash, row {}: {row}", i + 1);
+            assert_eq!(column(row, "/w/"), column(first, "/w/"), "path, row {}: {row}", i + 1);
+            if row.contains(" ago") {
+                assert_eq!(column(row, " ago"), column(first, " ago"), "age, row {}: {row}", i + 1);
+            }
+        }
+        assert!(rows[4].contains('…'), "a long branch is cut: {}", rows[4]);
+    }
+
     #[test]
     fn the_updated_column_reads_local_time_then_how_long_ago() {
         let tz = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_hours(-5).unwrap());
