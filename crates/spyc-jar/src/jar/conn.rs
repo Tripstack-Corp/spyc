@@ -506,6 +506,10 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
         };
         let mut bytes = queued;
         if let Some((frames, _)) = &batch {
+            if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
+                // Taken and recorded as sent (`next_batch`), not yet written.
+                crate::pause::at("exit-taken");
+            }
             for f in frames {
                 bytes.extend(proto::encode(f));
             }
