@@ -426,7 +426,7 @@ mod tests {
         "src/config/default.spycrc.toml",
         "CONFIGURATION.md",
         "FEATURES.md",
-        "README.md",
+        "docs/TOUR.md",
         "AGENTS.md",
         "DESIGN.md",
         "docs/KEYBINDINGS.md",
