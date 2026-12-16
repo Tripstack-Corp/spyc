@@ -1580,6 +1580,19 @@ setting alike: nothing decides what a build does by its version
   `a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`,
   `a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy` and
   `a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`.
+  A refusal names less than it counts (#2048). It counts every process
+  under the program's session and group ids that started no earlier than
+  the program, but names one, with the `kill` that ends it, only while the
+  program itself runs at its pid as saved, judged by its start
+  (`proc_group::Left::tied`): no group or session id can be another's while
+  its leader holds the pid. Once the program has gone, a later process that
+  took its pid as its group's leader, left a member and ended reads just as
+  the program's own leftover would, so a restart refuses beside either and
+  names no pid. A screen is written once, so it names no pid at all: a
+  restored `[detached]` tab says its program outlived its jar. Guarded by
+  `what_runs_is_named_only_while_the_program_itself_runs_as_saved`,
+  `a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named`
+  and `a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

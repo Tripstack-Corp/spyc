@@ -264,7 +264,8 @@ fn restore_beside_what_outlived(dir: &Path, program: &str, end: bool) -> (i32, S
 /// Whether `text` names `pid`, as a word of digits of its own.
 fn names(text: &str, pid: i32) -> bool {
     let pid = pid.to_string();
-    text.split(|c: char| !c.is_ascii_digit()).any(|word| word == pid)
+    text.split(|c: char| !c.is_ascii_digit())
+        .any(|word| word == pid)
 }
 
 /// #2048: a `[detached]` tab's screen is written once, at `spyc -r`. Once
@@ -290,46 +291,37 @@ fn a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended() {
 
 /// #1582 at `spyc -r` (the refuter's probe): spyc crashed, then the tab's jar
 /// was killed while its program, ignoring the hangup, ran on. The restore
-/// starts no second copy: the tab stays `[detached]`, naming what still runs.
+/// starts no second copy: the tab stays `[detached]`, saying its program
+/// outlived its jar, and its screen, written once, names no pid (#2048).
 #[test]
 fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
     let dir = short_dir();
     let _ended = Starts(dir.path());
-    let (first, screen) = restore_beside_what_outlived(dir.path(), &hangup_proof(dir.path()), false);
+    let (first, screen) =
+        restore_beside_what_outlived(dir.path(), &hangup_proof(dir.path()), false);
     let shown: String = screen.split_whitespace().collect();
     assert!(
-        shown.contains(&format!("{first}:tail-f/dev/null")),
-        "the note names the pid without its command: {shown:?}"
+        shown.contains("outliveditsjar") && !names(&screen, first),
+        "the note doesn't say its program outlived its jar, or names pid {first}: {shown:?}"
     );
 }
 
 /// #1868 at `spyc -r`: what outlived the jar calls itself a bidi override
-/// and a forged `kill`. The `[detached]` tab shows the override escaped,
-/// never as itself, and the `kill` spyc gives stands on a line of its own.
+/// and a forged `kill`. The `[detached]` tab's screen is spyc's alone: it
+/// shows nothing the process supplied, and no `kill` (#2048).
 #[test]
-fn a_restored_tab_shows_a_survivors_bidi_override_escaped_and_its_own_kill_alone() {
+fn a_restored_tabs_screen_shows_nothing_a_survivor_calls_itself() {
     let dir = short_dir();
     let _ended = Starts(dir.path());
     let (first, screen) = restore_beside_what_outlived(dir.path(), &forging(dir.path()), false);
-    assert!(
-        !screen.contains('\u{202e}'),
-        "the override reached the screen: {screen:?}"
-    );
     let joined: String = screen.split_whitespace().collect();
     assert!(
-        joined.contains("\\u{202e}kill-9-1"),
-        "the name it gave itself is shown escaped: {screen:?}"
+        !screen.contains('\u{202e}') && !joined.contains("u{202e}") && !joined.contains("-9-1"),
+        "what the process calls itself reached the screen: {screen:?}"
     );
-    let line = screen
-        .lines()
-        .find(|line| spycs_kill(line).is_some())
-        .expect("the stand-in gives its kill")
-        .trim();
-    assert!(pids_after(line).contains(&first), "{screen:?}");
-    let pids = line.strip_prefix("kill ").unwrap_or_default();
     assert!(
-        pids.split(' ').all(|pid| pid.parse::<i32>().is_ok()),
-        "spyc's kill shares its line: {screen:?}"
+        spycs_kill(&screen).is_none() && !names(&screen, first),
+        "the screen offers a kill: {screen:?}"
     );
 }
 

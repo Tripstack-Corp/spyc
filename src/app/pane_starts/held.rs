@@ -144,9 +144,11 @@ impl App {
     /// refuses, naming them, rather than end them: with its jar gone spyc no
     /// longer holds them, and a process that chose to outlive the hangup may
     /// be work the user wants kept; the user ends it, or keeps it and closes
-    /// the tab. The program's pid, once a later process's, is never named
-    /// itself, but a later group of the same boot that reused it is
-    /// (`left_of`), and a restart then refuses with nothing of the program left.
+    /// the tab. The program's pid, once a later process's, is never named,
+    /// nor is anything once the program has gone (`proc_group::Left::tied`,
+    /// #2048): a later group of the same boot that reused its pid is counted,
+    /// so a restart then refuses with nothing of the program left, naming no
+    /// pid.
     fn left_by_a_lost_jar(&self, idx: usize) -> Option<String> {
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
         let facts = entry.pane.host.jar_facts();

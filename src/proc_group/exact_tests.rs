@@ -274,8 +274,8 @@ fn a_program_of_another_boot_left_nothing_here() {
         boot_id: Some(uuid::Uuid::from_u128(1)),
         ..program.exact
     };
-    let elsewhere = crate::proc_group::left_of_exactly(pgid, program.started, other);
-    let here = crate::proc_group::left_of_exactly(pgid, program.started, program.exact);
+    let elsewhere = crate::proc_group::left_of_exactly(pgid, program.started, other).pids;
+    let here = crate::proc_group::left_of_exactly(pgid, program.started, program.exact).pids;
     if let Some(p) = rustix::process::Pid::from_raw(i32::try_from(pgid).unwrap()) {
         let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
     }

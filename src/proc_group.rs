@@ -20,9 +20,10 @@
 //! check, and a process whose start can't be read is counted ([`left_by`]):
 //! a restart refuses rather than guess. A later group of the same boot whose
 //! leader reused the program's pid still counts, so a restart can refuse
-//! when nothing of the program is left. A program that runs as saved is of
-//! this boot, so passes the boot check whatever a clock step did to the boot
-//! time.
+//! when nothing of the program is left, but only what is tied to the
+//! program's own group by start time is named ([`Left::named`], #2048). A
+//! program that runs as saved is of this boot, so passes the boot check
+//! whatever a clock step did to the boot time.
 //!
 //! [`start_of`] reads a start that no clock step moves: macOS keeps the time
 //! a process forked, and Linux counts ticks after boot from the boot's start
@@ -584,6 +585,35 @@ fn session_pids(_sid: u32) -> Vec<u32> {
     Vec::new()
 }
 
+/// What runs under a program's session and group ids, as
+/// [`left_of_exactly`] finds it: every process counted, and whether they
+/// are tied to the program's own group by start time, which alone lets them
+/// be named (#2048).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Left {
+    /// Every process counted, sorted: a start beside any of them is refused.
+    pub pids: Vec<u32>,
+    /// The program itself runs at its pid, judged the one saved by its start
+    /// (`Saved::Ours`). A group or session id can't be another's while its
+    /// leader holds the pid, so then every process counted is the program's
+    /// own. Otherwise what runs may be a later group's whose leader took the
+    /// pid once the program had gone, which nothing that runs now tells apart.
+    pub tied: bool,
+}
+
+impl Left {
+    /// Whether nothing is counted.
+    pub const fn is_empty(&self) -> bool {
+        self.pids.is_empty()
+    }
+
+    /// What may be named, with the `kill` that ends it: every process
+    /// counted when tied to the program, else none.
+    pub const fn named(&self) -> &[u32] {
+        if self.tied { self.pids.as_slice() } else { &[] }
+    }
+}
+
 /// What still runs of a program that led its own session and group, saved as
 /// `pid` started at `started` (#1582): every process in that session or
 /// group, the program too while it is the one saved. Nothing when the pid is
@@ -594,25 +624,26 @@ fn session_pids(_sid: u32) -> Vec<u32> {
 /// one from an earlier boot, or one that started before the program, isn't
 /// counted ([`left_by`]), but one of the same boot is, so a restart can
 /// refuse when nothing of the program is left. By seconds alone: a record
-/// without an exact start.
+/// without an exact start. The pids counted.
 #[cfg(test)]
 pub fn left_of(pid: u32, started: u64) -> Vec<u32> {
-    left_of_exactly(pid, started, Exact::NONE)
+    left_of_exactly(pid, started, Exact::NONE).pids
 }
 
 /// [`left_of`], for a record that may carry the program's exact start
 /// (#1708). A program of another boot, by its boot id, left nothing here;
 /// one of this boot needs no boot time read; and a process's exact start
-/// orders it against the program's ([`left_by_exactly`]).
-pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Vec<u32> {
+/// orders it against the program's ([`left_by_exactly`]). Tied ([`Left`])
+/// only while the program runs as saved.
+pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     let read = read_of(pid);
     if exact::other_boot(exact, read.exact) == Some(true) {
-        return Vec::new();
+        return Left::default();
     }
     let gone = matches!(read.start, Start::Gone);
     let judged = (!gone).then(|| saved_exactly(pid, started, exact));
     if judged.is_some_and(|j| !matches!(j, Saved::Ours | Saved::Unconfirmed)) {
-        return Vec::new();
+        return Left::default();
     }
     // A program that runs as saved, or one of this boot by its id, is of
     // this boot, whatever the boot time reads after a clock step.
@@ -634,7 +665,10 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Vec<u32> {
     }
     left.sort_unstable();
     left.dedup();
-    left
+    Left {
+        pids: left,
+        tied: judged == Some(Saved::Ours),
+    }
 }
 
 /// [`left_by`], with the program's exact start and the process's read:
@@ -754,6 +788,67 @@ mod tests {
             "a process older than the program is counted as left by it: {after_member:?}"
         );
         assert_eq!(same_boot, vec![member], "its own survivor isn't found");
+    }
+
+    /// #2048: what runs under a program's ids is named only while the
+    /// program itself runs as saved, by its start. Once its pid reads gone,
+    /// what it left reads as a later group's would, one whose leader took
+    /// its pid with a later start: both are counted, neither named. A
+    /// program whose start can't be read just now is counted, not named.
+    #[test]
+    fn what_runs_is_named_only_while_the_program_itself_runs_as_saved() {
+        use std::io::BufRead;
+        let mut program = std::process::Command::new("sh")
+            .args(["-c", "sleep 60 & echo $!; read _"])
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .fork_spawn()
+            .expect("a program starts");
+        let pid = program.id();
+        let saved = crate::pane::jar::process_of(pid).expect("premise: the program's start reads");
+        let mut line = String::new();
+        std::io::BufReader::new(program.stdout.take().expect("piped"))
+            .read_line(&mut line)
+            .expect("the program names its member");
+        let member: u32 = line.trim().parse().expect("a pid");
+        let runs = super::left_of_exactly(pid, saved.started, saved.exact);
+        super::READ_FAILS.set(Some(rustix::io::Errno::PERM.raw_os_error()));
+        let unread = super::left_of_exactly(pid, saved.started, saved.exact);
+        super::READ_FAILS.set(None);
+        // The program waits on its stdin until here, so it runs as saved
+        // for each read above, and is reaped, gone, for each below.
+        drop(program.stdin.take());
+        let _ = program.wait();
+        let earlier = crate::pane::jar::process_of(std::process::id())
+            .expect("premise: this test's start reads");
+        let gone = super::left_of_exactly(pid, saved.started, saved.exact);
+        let later = super::left_of_exactly(pid, earlier.started, earlier.exact);
+        if let Some(p) = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()) {
+            let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+        }
+        let mut both = vec![pid, member];
+        both.sort_unstable();
+        assert_eq!(runs.pids, both, "premise: the program and its member");
+        assert_eq!(
+            runs.named(),
+            both.as_slice(),
+            "while the program runs as saved, what runs under its ids isn't named: {runs:?}"
+        );
+        assert!(
+            unread.pids.contains(&pid) && unread.named().is_empty(),
+            "a program whose start can't be read is named, or not counted: {unread:?}"
+        );
+        for (left, what) in [
+            (&gone, "its own member"),
+            (&later, "a later group's member"),
+        ] {
+            assert_eq!(left.pids, vec![member], "{what} isn't counted");
+            assert!(
+                left.named().is_empty(),
+                "once the program's pid reads gone, {what} is named: {left:?}"
+            );
+        }
     }
 
     /// #1582: the bounds of what a gone program can have left, each within
