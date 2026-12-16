@@ -16,14 +16,13 @@
 //! spyc's, stopped past its lease (#1793): it is named as held by that spyc,
 //! not answering, and is neither restored nor discarded here.
 //!
-//! A jar a saved session still holds is never offered (#1965): one a session
-//! saved as no running spyc's names, handed to the spyc that takes that
-//! session (`:detach`, `^d`, `:upgrade`, `:attach`), and one a running
-//! spyc's session names, named as held as above. Each says it has no owner
-//! for a while, as a handover lets it go before its taker takes it back. The
-//! look reads the jars before the sessions: a handover saves the session it
-//! gives before it lets any jar go, and the spyc that takes it saves it again
-//! as its own, a running spyc's.
+//! A jar a handover gives is never offered (#1965): one a session saved as no
+//! running spyc's names, handed to the spyc that takes that session
+//! (`:detach`, `^d`, `:upgrade`, `:attach`). It says it has no owner for a
+//! while, as a handover lets it go before its taker takes it back. The look
+//! reads the jars before the sessions: a handover saves the session it gives
+//! before it lets any jar go. Then it asks each jar it found again, and one a
+//! spyc has taken since, as a taker takes a session's, isn't offered either.
 //!
 //! The pop-ups come up while the user may be typing into what they take for
 //! their session (D1 of the 3.0 review), so typing must not answer them. A
@@ -77,22 +76,10 @@ impl App {
             results,
             move || {
                 let found = crate::pane::jar::orphans::find(place);
-                let saved: Vec<(Manifest, bool)> = sessions
+                let saved = sessions
                     .as_deref()
-                    .map_or_default(crate::state::sessions::load_manifests_in)
-                    .into_iter()
-                    .map(|manifest| {
-                        let running = manifest.running();
-                        (manifest, running)
-                    })
-                    .collect();
-                let held = held_by_sessions(&saved);
-                // A jar `find` found in a running spyc's session stays, to be
-                // named as that spyc's.
-                found
-                    .into_iter()
-                    .filter(|o| o.held_by.is_some() || !held.contains(&o.socket))
-                    .collect()
+                    .map_or_default(crate::state::sessions::load_manifests_in);
+                offered(found, &saved, crate::pane::jar::orphans::still_ownerless)
             },
             |_| Vec::new(),
         );
@@ -395,15 +382,32 @@ impl App {
     }
 }
 
-/// The jars a saved session in `saved` still holds, each session with
-/// whether its spyc runs: one saved as no running spyc's, which a handover
-/// gives to the spyc that takes it, and one whose spyc runs. A jar named only
-/// by a session whose spyc has gone is a crash's, and is offered.
-fn held_by_sessions(saved: &[(Manifest, bool)]) -> HashSet<PathBuf> {
+/// Of `found`, read with no owner before the sessions `saved` were, the
+/// jars to offer or name: each `find` found held by a running spyc, to be
+/// named as that spyc's, and of the rest none a handover gives
+/// (`held_by_sessions`), and only those `ownerless` says still have no
+/// owner, asked after that read.
+fn offered(
+    found: Vec<Orphan>,
+    saved: &[Manifest],
+    ownerless: impl Fn(&Path) -> bool,
+) -> Vec<Orphan> {
+    let held = held_by_sessions(saved);
+    found
+        .into_iter()
+        .filter(|o| o.held_by.is_some() || (!held.contains(&o.socket) && ownerless(&o.socket)))
+        .collect()
+}
+
+/// The jars a session in `saved` saved as no running spyc's names, which a
+/// handover gives to the spyc that takes it. A jar named only by a session
+/// whose spyc has gone is a crash's; one a running spyc's session names is
+/// found held by that spyc (`Orphan::held_by`).
+fn held_by_sessions(saved: &[Manifest]) -> HashSet<PathBuf> {
     saved
         .iter()
-        .filter(|(manifest, running)| manifest.pid.is_none() || *running)
-        .flat_map(|(manifest, _)| {
+        .filter(|manifest| manifest.pid.is_none())
+        .flat_map(|manifest| {
             let tabs = (manifest.projects.iter())
                 .flat_map(|p| &p.tabs)
                 .filter_map(|t| t.jar_socket.clone());
@@ -645,32 +649,49 @@ mod tests {
         manifest
     }
 
+    /// The jars the look found at `sockets`, each with no owner.
+    fn found_at(sockets: &[&str]) -> Vec<Orphan> {
+        sockets
+            .iter()
+            .map(|s| Orphan {
+                socket: PathBuf::from(s),
+                ..orphan("", "", "", "")
+            })
+            .collect()
+    }
+
     /// #1965: a session saved as no running spyc's is being handed to the
     /// spyc that takes it: its tabs' and tasks' jars are that spyc's, though
     /// each says it has no owner until then.
     #[test]
     fn a_handed_over_sessions_jars_are_held() {
-        let saved = saved_by(None, "/j/tab.sock", "/j/task.sock");
-        let held = held_by_sessions(&[(saved, false)]);
+        let saved = [saved_by(None, "/j/tab.sock", "/j/task.sock")];
+        let held = held_by_sessions(&saved);
         assert!(held.contains(Path::new("/j/tab.sock")), "{held:?}");
         assert!(held.contains(Path::new("/j/task.sock")), "{held:?}");
+        let found = found_at(&["/j/tab.sock", "/j/task.sock"]);
+        assert!(
+            offered(found, &saved, |_| true).is_empty(),
+            "still with no owner"
+        );
     }
 
-    /// A running spyc's session holds its jars, one it is taking back
-    /// included: a taker saves the session it took as its own.
+    /// #2037: a session saved by a spyc, running or gone, holds a jar only
+    /// while a spyc owns it, as asked after the sessions are read: one its
+    /// taker took meanwhile isn't offered, and one no spyc owns, as when the
+    /// spyc that took it from the session's own ended, is.
     #[test]
-    fn a_running_spycs_sessions_jars_are_held() {
-        let saved = saved_by(Some(4242), "/j/tab.sock", "/j/task.sock");
-        let held = held_by_sessions(&[(saved, true)]);
-        assert_eq!(held.len(), 2, "{held:?}");
-    }
-
-    /// The jars of a session whose spyc has gone are a crash's: offered.
-    #[test]
-    fn a_gone_spycs_sessions_jars_are_offered() {
-        let saved = saved_by(Some(4242), "/j/tab.sock", "/j/task.sock");
-        let held = held_by_sessions(&[(saved, false)]);
-        assert!(held.is_empty(), "{held:?}");
+    fn a_spycs_sessions_jars_are_offered_only_while_no_spyc_owns_them() {
+        let saved = [saved_by(Some(4242), "/j/tab.sock", "/j/task.sock")];
+        assert!(held_by_sessions(&saved).is_empty());
+        let found = || found_at(&["/j/tab.sock", "/j/task.sock"]);
+        assert!(
+            offered(found(), &saved, |_| false).is_empty(),
+            "taken since"
+        );
+        assert_eq!(offered(found(), &saved, |_| true), found(), "no owner");
+        let one = offered(found(), &saved, |s| s == Path::new("/j/task.sock"));
+        assert_eq!(one, found_at(&["/j/task.sock"]));
     }
 
     /// #1720: a jar's `describe` gives its program's directory as text, any

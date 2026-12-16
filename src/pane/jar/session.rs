@@ -236,6 +236,30 @@ pub fn lock_named(
     name: &str,
     own: Option<&Path>,
 ) -> Option<spyc_jar::lock::LockState> {
+    read_lock_named(sessions, name, own).map(|(state, _)| state)
+}
+
+/// Whether the session jar in `sessions` going by `name`, other than this
+/// spyc's own at `own`, holds its lock for a program that still runs: the
+/// spyc a handover gives its session to (#2037). A session jar lingers once
+/// its spyc has died, holding its exit and its lock (`exit_linger`): a jar
+/// holding its program's exit, or naming a program no process runs as (a
+/// zombie included, by its start's read), runs no spyc. A jar that can't be
+/// asked, or a program whose start can't be read, is taken to run one.
+pub fn runs_spyc_named(sessions: &Path, name: &str, own: Option<&Path>) -> bool {
+    matches!(
+        read_lock_named(sessions, name, own),
+        Some((spyc_jar::lock::LockState::Held, socket)) if !program_ended(&socket)
+    )
+}
+
+/// The first session jar in `sessions` going by `name` whose lock can be
+/// read, with what it says ([`lock_named`]).
+fn read_lock_named(
+    sessions: &Path,
+    name: &str,
+    own: Option<&Path>,
+) -> Option<(spyc_jar::lock::LockState, PathBuf)> {
     use spyc_jar::lock::LockState;
     super::place::trusted_dir(sessions).ok()?;
     let own = own.and_then(Path::file_name);
@@ -251,8 +275,30 @@ pub fn lock_named(
         })
         .filter(|socket| socket.file_name() != own)
         .filter(|socket| shown_name(socket).as_deref() == Some(name))
-        .map(|socket| spyc_jar::lock::state(&socket))
-        .find(|state| *state != LockState::Unknown)
+        .map(|socket| (spyc_jar::lock::state(&socket), socket))
+        .find(|(state, _)| *state != LockState::Unknown)
+}
+
+/// Whether the program of the jar at `socket` has ended, on evidence: the
+/// jar holds its exit, or no process runs as the pid it names. The jar is
+/// asked on each side of the read of that pid's start: it keeps the exit
+/// only once it has reaped the program, and only then can the pid be
+/// another process's.
+fn program_ended(socket: &Path) -> bool {
+    let exit = |fields: &[(String, String)]| fields.iter().any(|(k, _)| k == "exit");
+    let Ok(before) = super::place::describe(socket) else {
+        return false;
+    };
+    if exit(&before) {
+        return true;
+    }
+    let gone = before
+        .iter()
+        .find(|(k, _)| k == "program_pid")
+        .and_then(|(_, v)| v.parse::<u32>().ok())
+        .filter(|pid| *pid != 0)
+        .is_some_and(|pid| crate::proc_group::start_of(pid) == crate::proc_group::Start::Gone);
+    gone || super::place::describe(socket).is_ok_and(|after| exit(&after))
 }
 
 mod own_link;

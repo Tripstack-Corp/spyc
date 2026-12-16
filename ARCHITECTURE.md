@@ -1660,9 +1660,25 @@ setting alike: nothing decides what a build does by its version
   names, which the look names as that spyc's (#1793). The look reads the
   jars before the sessions, and a handover saves the session it gives before
   it lets any jar go, so a jar seen with no owner mid-handover is named by a
-  session the look then reads; no clock decides it. The pop-up says the
-  programs still run only when no jar it names says its program has ended,
-  and names each such one as ended (#2050).
+  session the look then reads; no clock decides it. Then it asks each jar
+  again, and one a spyc has taken since (a taker that has saved the session
+  as its own) is owned, not offered. The pop-up says the programs still run
+  only when no jar it names says its program has ended, and names each such
+  one as ended (#2050).
+- **A session a handover gives is its taker's at once** (#2037). `^d` and
+  `:upgrade` start, or keep, the session jar going by the session's name
+  before they let any jar go, and its lock is held while its spyc runs. So
+  a session saved as no running spyc's, whose session jar holds its lock and
+  still runs its program, is that jar's spyc's (`Manifest::taken`): the
+  `-r` picker marks it `running` and a restore of it is a copy, taking no
+  jar and leaving the file to its spyc. The lock alone doesn't say so: a
+  session jar lingers once its spyc has died, holding its exit and its lock
+  (`exit_linger`), as when an `:attach project` giver dies having saved its
+  session. A jar holding its program's exit, or naming a program no process
+  runs as (read by its pid and start, a zombie gone), runs no spyc, and
+  `spyc -r` takes that session whole; no clock decides it. `:detach project` and `:detach tab` start the moved
+  session's jar only after they let the jars go, so until it runs nothing
+  tells their session from a crash's, which `spyc -r` takes whole.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
   stops reading holds up neither the event loop nor the parser.
