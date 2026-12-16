@@ -106,7 +106,8 @@ pub struct Judged {
     /// The jars it names that another live process owns.
     pub held: HashSet<PathBuf>,
     /// The jars it names that may be live and didn't answer in time: nothing
-    /// is concluded of them, so a restore neither takes nor offers them.
+    /// is concluded of them, so a restore neither takes nor starts them, and
+    /// keeps the file whole for a later restore to ask again.
     pub unanswered: HashSet<PathBuf>,
 }
 

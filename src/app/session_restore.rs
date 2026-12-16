@@ -222,7 +222,8 @@ impl App {
     ///
     /// The restore adopts the file (its id and name, so later saves overwrite
     /// it) only when this spyc carries everything in it: every project opened,
-    /// and no other spyc still writing it or taking it ([`Manifest::taken`]).
+    /// every jar answered, and no other spyc still writing it or taking it
+    /// ([`Manifest::taken`]).
     /// Otherwise it is a copy and the file is left as it was, so nothing the
     /// restore didn't open is lost. What another live spyc owns, which a
     /// handover gave it before this session's spyc died, is left out of the
@@ -255,8 +256,9 @@ impl App {
         let running = manifest.saved_elsewhere() || judged.taken.is_some();
         // What another live process holds, which a handover gave it before
         // this session's spyc died, stays its own, never restored beside it;
-        // a jar that didn't answer is left alone, never taken as no one's
-        // (#2037).
+        // a jar that didn't answer is left alone, never taken as no one's or
+        // started again, and its tab stays in the file, which the restore
+        // then doesn't adopt, for a later one to try (#2037).
         let manifest = &manifest.without_jars(&judged.left_out());
         let Some(active) = manifest.active() else {
             self.state
@@ -302,7 +304,7 @@ impl App {
         self.restore_project(project, &saved_tabs, plans, copy_of.as_deref());
         let mut others = self.restore_other_projects(manifest, project, running, &held);
         others.held.extend(held_here);
-        let adopt = !running && others.unopened.is_empty();
+        let adopt = !running && others.unopened.is_empty() && judged.unanswered.is_empty();
         if adopt {
             self.adopt_session(manifest);
         }
@@ -699,6 +701,14 @@ impl App {
             spyc_jar::clean::shown_name(&manifest.name)
         };
         let total = manifest.projects.len();
+        // A copy of a session another spyc has takes no jar, so only a
+        // restore that isn't one says what it left alone.
+        let unanswered = (judged.taken.is_none() && !judged.unanswered.is_empty()).then(|| {
+            format!(
+                "{} jar(s) didn't answer, left alone and kept saved for a later restore",
+                judged.unanswered.len()
+            )
+        });
         let headline = if let Some(saved) = manifest.saved_where() {
             format!("restored a copy of {name}, {saved} — its agents start fresh here")
         } else if let Some(taken) = judged.taken {
@@ -718,6 +728,8 @@ impl App {
                 total - others.unopened.len(),
                 others.unopened.join(", ")
             )
+        } else if let Some(unanswered) = &unanswered {
+            format!("restored {name} as a copy: {unanswered}")
         } else if total > 1 {
             format!("session restored: {total} projects")
         } else {
@@ -729,11 +741,8 @@ impl App {
             .map(|p| p.deferred_tabs.len())
             .sum();
         let mut parts = self.restored_parts(headline, &manifest.name);
-        if !judged.unanswered.is_empty() {
-            parts.push(format!(
-                "{} jar(s) didn't answer and were left alone",
-                judged.unanswered.len()
-            ));
+        if let Some(unanswered) = unanswered.filter(|_| !others.unopened.is_empty()) {
+            parts.push(unanswered);
         }
         if !others.held.is_empty() {
             parts.push(format!(
