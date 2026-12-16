@@ -1,13 +1,15 @@
 //! The panes whose projects left this spyc (`:detach project`), as the MCP
 //! socket threads see them. A connection bound to one is closed on its next
 //! message, unanswered, so its proxy follows the pane's jar to the spyc that
-//! has it now (R30a) and sends the message there. A pane that comes back
-//! (`:attach project`) is answered here again.
+//! has it now (R30a). The proxy never sends that message again (#1989): the
+//! agent hears that its outcome is unknown, and its next call reaches the spyc
+//! that has the pane. A pane that comes back (`:attach project`) is answered
+//! here again.
 
 /// The panes whose projects moved to a session of their own (`:detach
 /// project`). A connection bound to one is closed on its next message,
 /// unanswered, so its proxy follows the pane's jar to the spyc that has it now
-/// (R30a) and sends the message there.
+/// (R30a); that message's outcome is unknown to the agent (#1989).
 static MOVED_PANES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Mark `panes` moved ([`MOVED_PANES`]).
