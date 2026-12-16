@@ -2186,20 +2186,44 @@ fn command_line(pid: u32) -> String {
 }
 
 /// Ask on `client` for an upgrade to a copy of the jar's binary, and return
-/// the new build, or how the jar refused. Call it once a test: the copy is
-/// running afterwards.
+/// the new build, or how the jar refused: [`upgrade_binary`]. Call it once a
+/// test: the copy is running afterwards.
 fn upgrade(jar: &Jar, client: &mut Client) -> Result<String, String> {
     upgrade_binary(client, &next_binary(jar.dir.path()))
 }
 
+/// [`upgrade`] asked once: a busy answer is the answer, for a test that
+/// makes the jar busy on purpose.
+fn upgrade_once(jar: &Jar, client: &mut Client) -> Result<String, String> {
+    upgrade_asked(client, &next_binary(jar.dir.path())).map_err(|(_, why)| why)
+}
+
 /// Ask on `client` for an upgrade to `binary`, and return the new build, or
-/// how the jar refused.
+/// how the jar refused. A busy answer (reason 5) is asked again, each time
+/// once the jar has answered: a slow machine's check of the new binary runs
+/// past its limit, and the jar says the upgrade can be tried again (#2040).
+/// Any other refusal is the answer.
 fn upgrade_binary(client: &mut Client, binary: &std::path::Path) -> Result<String, String> {
+    let mut patience = Patience::new("an upgrade the jar answers busy");
+    loop {
+        match upgrade_asked(client, binary) {
+            Err((Some(spyc_jar::proto::reason::UPGRADE_BUSY), why)) => patience.tick(|| why),
+            answer => return answer.map_err(|(_, why)| why),
+        }
+    }
+}
+
+/// One request on `client` for an upgrade to `binary`: the new build, or the
+/// refusal's reason, when it is one, and how the request failed.
+fn upgrade_asked(
+    client: &mut Client,
+    binary: &std::path::Path,
+) -> Result<String, (Option<u16>, String)> {
     client
         .send(&Msg::Upgrade {
             binary: binary.display().to_string(),
         })
-        .map_err(|e| format!("send: {e}"))?;
+        .map_err(|e| (None, format!("send: {e}")))?;
     // The jar serves its program while it first validates the new binary,
     // and keeps every deadline meanwhile: an owner waiting for the answer
     // still pings and acknowledges, as spyc does.
@@ -2211,7 +2235,7 @@ fn upgrade_binary(client: &mut Client, binary: &std::path::Path) -> Result<Strin
         match client.recv(Duration::from_millis(100)) {
             Ok(Some(Msg::Upgraded { build })) => return Ok(build),
             Ok(Some(Msg::Refused { reason, why })) => {
-                return Err(format!("refused ({reason}): {why}"));
+                return Err((Some(reason), format!("refused ({reason}): {why}")));
             }
             Ok(Some(Msg::Output { offset, bytes })) => {
                 let _ = client.send(&Msg::Ack {
@@ -2219,10 +2243,10 @@ fn upgrade_binary(client: &mut Client, binary: &std::path::Path) -> Result<Strin
                 });
             }
             Ok(_) => {}
-            Err(e) => return Err(format!("connection: {e:#}")),
+            Err(e) => return Err((None, format!("connection: {e:#}"))),
         }
     }
-    Err("no answer".into())
+    Err((None, "no answer".into()))
 }
 
 /// A lookup's `hello` as raw bytes, the frozen fixture: no token.
