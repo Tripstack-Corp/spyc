@@ -2640,9 +2640,11 @@ fn upgraded_to(
     let installed = bin.join("spyc");
     copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
     copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let warm = std::time::Instant::now();
     let _ = std::process::Command::new(&installed)
         .arg("--version")
         .fork_output();
+    eprintln!("DIAG-2095: the installed copy's first run took {:?}", warm.elapsed());
     let (mut a, jars) = plain(world, &installed, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(world, &[(a.pid(), jars)]);
     a.type_keys(b"\x04");
@@ -2662,6 +2664,16 @@ fn upgraded_to(
     let new = bin.join("spyc.new");
     stand_in(&new, &said);
     std::fs::rename(&new, &installed).unwrap();
+    if std::env::var_os("DIAG_2095_WARM").is_some() {
+        // DIAG-2095: the stand-in's first run paid here, untimed.
+        let warm = std::time::Instant::now();
+        let _ = std::process::Command::new(&installed)
+            .arg("--version")
+            .fork_output();
+        let _ = std::fs::remove_file(&said);
+        let _ = std::fs::remove_file(PathBuf::from(format!("{}.new", said.display())));
+        eprintln!("DIAG-2095: the stand-in's warm-up run took {:?}", warm.elapsed());
+    }
     let terminal = Terminal::attach(world, &socket);
     eventually(
         "spyc draws on the attached terminal",
@@ -2669,7 +2681,13 @@ fn upgraded_to(
         || terminal.text(),
     );
     terminal.type_keys(b":upgrade\r");
-    eventually("the stand-in runs", || said.exists(), || terminal.text());
+    let typed = std::time::Instant::now();
+    eventually(
+        "the stand-in runs",
+        || said.exists(),
+        || upgrade_seen(world, &[own, jar], &terminal),
+    );
+    eprintln!("DIAG-2095: the stand-in ran {:?} after :upgrade", typed.elapsed());
     eventually(
         "the stand-in says how it ran",
         || std::fs::read_to_string(&said).is_ok_and(|s| s.ends_with('\n')),
@@ -2694,6 +2712,103 @@ fn upgraded_to(
         || format!("pid {jar}"),
     );
     (ran, own, argv)
+}
+
+/// DIAG-2095: what a wait on an upgrade's stand-in saw when its hang guard
+/// ended it: the terminal's last bytes, each of `pids` as `ps` and
+/// `/proc` or `sample` show it, every log under the test's directory, and
+/// on macOS the exec checks' log lines.
+fn upgrade_seen(world: &World, pids: &[i32], terminal: &Terminal) -> String {
+    use std::fmt::Write as _;
+    fn tail(s: &str, n: usize) -> &str {
+        let mut at = s.len().saturating_sub(n);
+        while !s.is_char_boundary(at) {
+            at += 1;
+        }
+        &s[at..]
+    }
+    let run = |c: &mut std::process::Command| {
+        c.fork_output().map_or_else(
+            |e| format!("(not run: {e})"),
+            |o| {
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                )
+            },
+        )
+    };
+    let mut s = String::new();
+    let _ = writeln!(s, "\n=== DIAG-2095 terminal (tail) ===\n{}", tail(&terminal.text(), 3000));
+    let list: Vec<String> = pids.iter().map(i32::to_string).collect();
+    let _ = writeln!(
+        s,
+        "=== ps ===\n{}",
+        run(std::process::Command::new("ps").args([
+            "-o",
+            "pid,ppid,pgid,sess,stat,wchan,lstart,command",
+            "-p",
+            list.join(",").as_str(),
+        ]))
+    );
+    let _ = writeln!(
+        s,
+        "=== ps (all of this user's, trimmed) ===\n{}",
+        tail(
+            &run(std::process::Command::new("ps").args(["-x", "-o", "pid,ppid,stat,wchan,command"])),
+            6000
+        )
+    );
+    for pid in pids {
+        for f in ["status", "wchan", "cmdline", "syscall", "stack"] {
+            if let Ok(t) = std::fs::read(format!("/proc/{pid}/{f}")) {
+                let _ = writeln!(s, "=== /proc/{pid}/{f} ===\n{}", String::from_utf8_lossy(&t).replace('\0', " "));
+            }
+        }
+        if cfg!(target_os = "macos") {
+            let out = world.root.join(format!("sample-{pid}.txt"));
+            let mut said = run(std::process::Command::new("/usr/bin/sample")
+                .arg(pid.to_string())
+                .args(["2", "-mayDie", "-file"])
+                .arg(&out));
+            if !out.exists() {
+                said.push_str(&run(std::process::Command::new("/usr/bin/sudo")
+                    .args(["-n", "/usr/bin/sample"])
+                    .arg(pid.to_string())
+                    .args(["2", "-mayDie", "-file"])
+                    .arg(&out)));
+            }
+            let sample = std::fs::read_to_string(&out).unwrap_or_default();
+            let _ = writeln!(s, "=== sample {pid} ===\n{said}\n{}", &sample[..sample.len().min(8000)]);
+        }
+    }
+    let mut stack = vec![world.root.clone()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                stack.push(p);
+            } else if ft.is_file() && p.extension().is_some_and(|x| x == "log" || x == "txt") {
+                let t = std::fs::read_to_string(&p).unwrap_or_default();
+                let _ = writeln!(s, "=== {} ({} bytes) ===\n{}", p.display(), t.len(), tail(&t, 4000));
+            }
+        }
+    }
+    if cfg!(target_os = "macos") {
+        let log = run(std::process::Command::new("/usr/bin/log").args([
+            "show",
+            "--last",
+            "4m",
+            "--style",
+            "compact",
+            "--predicate",
+            "process == \"syspolicyd\" OR process == \"amfid\" OR process == \"XprotectService\" OR sender == \"AppleMobileFileIntegrity\" OR sender == \"Sandbox\"",
+        ]));
+        let _ = writeln!(s, "=== log show (tail) ===\n{}", tail(&log, 8000));
+    }
+    s
 }
 
 /// Process `pid`'s arguments, read from `/proc`: `None` where there is none.

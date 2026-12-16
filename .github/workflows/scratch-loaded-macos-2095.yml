@@ -1,0 +1,80 @@
+# Scratch, never merged: #2095 on GitHub's macOS runners. Only
+# tests/handover_faults.rs's two upgrade tests that failed in 3 of 3 loaded
+# runs (an_upgrade_hands_the_new_binary_no_knob and
+# an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags), at main plus the
+# DIAG-2095 probe: a hang guard there says what the spyc in the session's jar
+# was doing (ps, sample, its logs, syspolicyd's and amfid's log lines), and
+# DIAG_2095_WARM=1 pays the stand-in's first run, untimed, before `:upgrade`.
+# Each phase beside one busy loop per CPU, as the checklist's loaded runs: the
+# two tests as they are, then warmed, alternating, then the whole file once.
+# A failure is kept with its log and never re-run to green.
+name: scratch 2095 loaded macOS
+
+on:
+  push:
+    branches: [scratch/loaded-macos-2095]
+
+concurrency:
+  group: scratch-loaded-macos-2095
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: full
+  ROUNDS: "4"
+  TESTS: "an_upgrade_hands_the_new_binary_no_knob an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags"
+
+jobs:
+  loaded:
+    name: "2095 loaded"
+    runs-on: macos-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        shard: [1]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the tests
+        run: cargo build --locked --bins && cargo test --locked --test handover_faults --no-run
+      - name: Quiet, the two tests once
+        shell: bash
+        run: |
+          mkdir -p logs
+          if cargo test --locked --test handover_faults -- $TESTS --nocapture > logs/quiet.txt 2>&1; then r=pass; else r=FAIL; fi
+          echo "RUN quiet result=$r" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          grep -E "DIAG-2095|^test .* (ok|FAILED)$" logs/quiet.txt | tee -a "$GITHUB_STEP_SUMMARY" || true
+      - name: Loaded, the two tests, plain and warmed in turn
+        shell: bash
+        run: |
+          n=$(sysctl -n hw.ncpu)
+          for b in $(seq "$n"); do (while :; do :; done) & done
+          for i in $(seq "$ROUNDS"); do
+            for mode in plain warm; do
+              if [ $mode = warm ]; then export DIAG_2095_WARM=1; else unset DIAG_2095_WARM; fi
+              start=$(date +%s)
+              if cargo test --locked --test handover_faults -- $TESTS --nocapture > "logs/$mode-$i.txt" 2>&1; then r=pass; else r=FAIL; fi
+              echo "RUN $mode i=$i result=$r secs=$(( $(date +%s) - start )) load=$(sysctl -n vm.loadavg)" | tee -a "$GITHUB_STEP_SUMMARY" || true
+              grep -E "DIAG-2095|^test .* (ok|FAILED)$" "logs/$mode-$i.txt" | tee -a "$GITHUB_STEP_SUMMARY" || true
+            done
+          done
+          unset DIAG_2095_WARM
+          start=$(date +%s)
+          if cargo test --locked --test handover_faults > logs/whole.txt 2>&1; then r=pass; else r=FAIL; fi
+          echo "RUN whole result=$r secs=$(( $(date +%s) - start ))" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          grep -E "^test .* FAILED$|test result" logs/whole.txt | tee -a "$GITHUB_STEP_SUMMARY" || true
+          kill $(jobs -p) 2>/dev/null || true; wait 2>/dev/null || true
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: loaded-2095
+          path: |
+            logs
+            ${{ runner.temp }}/hang-samples
+          if-no-files-found: ignore
