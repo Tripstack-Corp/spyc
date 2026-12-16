@@ -1741,7 +1741,9 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
         .answering_spyc(3)
         .expect_err("the spyc it left answered a call after the move");
     assert!(
-        lost.contains("spyc's connection ended during this call, so whether the call took effect is unknown"),
+        lost.contains(
+            "spyc's connection ended during this call, so whether the call took effect is unknown"
+        ),
         "the call the spyc it left closed on: {lost}"
     );
     // Asked again, it reaches the new spyc, which has its claim.
@@ -1909,7 +1911,9 @@ fn detach_tab_moves_one_tab_into_a_session_and_attach_tab_brings_it_back() {
         .answering_spyc(3)
         .expect_err("the spyc it left answered a call after the move");
     assert!(
-        lost.contains("spyc's connection ended during this call, so whether the call took effect is unknown"),
+        lost.contains(
+            "spyc's connection ended during this call, so whether the call took effect is unknown"
+        ),
         "the call the spyc it left closed on: {lost}"
     );
     // Asked again, it reaches the new spyc, which has its claim.
