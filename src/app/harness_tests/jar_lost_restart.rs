@@ -199,46 +199,63 @@ fn held(app: &mut App) -> String {
 }
 
 /// `spyc -r` after spyc crashed and then the tab's jar was killed while
+/// `program`, ignoring the hangup, ran on, `before` run with the program's
+/// pid once the jar has gone. The program's pid, once a second copy has
+/// started or the tab says why none did.
+fn restore_once_its_jar_has_gone(
+    app: &mut App,
+    dir: &Path,
+    program: &str,
+    before: impl FnOnce(i32),
+) -> i32 {
+    assert!(app.open_pane_tab_in(program, dir));
+    land(app);
+    eventually("its program started", || !starts(dir).is_empty());
+    let first = starts(dir)[0];
+    let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
+    let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+    let mut saved = app.build_manifest();
+    saved.pid = None;
+    saved.process_started = None;
+    crate::state::sessions::save_session(&saved).unwrap();
+    // spyc crashes, its tab's connection with it; then the jar is killed.
+    let gone = app.runtime.project_mut().pane_tabs.take().unwrap();
+    gone.active().host.sever_jar();
+    drop(gone);
+    rustix::process::kill_process(
+        rustix::process::Pid::from_raw(jar).unwrap(),
+        rustix::process::Signal::KILL,
+    )
+    .unwrap();
+    eventually("the jar has gone", || !alive(jar));
+    assert!(alive(first), "premise: its program outlived its jar");
+    before(first);
+    let newest = crate::state::sessions::load_manifests()
+        .into_iter()
+        .max_by_key(|m| m.epoch_secs)
+        .expect("premise: the saved session");
+    app.restore_session(&newest);
+    eventually(
+        "a second copy started, or the tab says why none did",
+        || {
+            app.apply_pane_starts();
+            let shown: String = held(app).split_whitespace().collect();
+            starts(dir).len() > 1
+                || shown.contains("asthissessionwasrestored")
+                || shown.contains("nothingwasstarted")
+        },
+    );
+    first
+}
+
+/// `spyc -r` after spyc crashed and then the tab's jar was killed while
 /// `program`, ignoring the hangup, ran on: no second copy starts and the
 /// tab stays `[detached]`. With `end`, the program is then ended. The pid
 /// of the one start, and what the tab holds.
 fn restore_beside_what_outlived(dir: &Path, program: &str, end: bool) -> (i32, String) {
     crate::state::with_state_root(dir, || {
         let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
-        assert!(app.open_pane_tab_in(program, dir));
-        land(&mut app);
-        eventually("its program started", || !starts(dir).is_empty());
-        let first = starts(dir)[0];
-        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
-        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
-        let mut saved = app.build_manifest();
-        saved.pid = None;
-        saved.process_started = None;
-        crate::state::sessions::save_session(&saved).unwrap();
-        // spyc crashes, its tab's connection with it; then the jar is killed.
-        let gone = app.runtime.project_mut().pane_tabs.take().unwrap();
-        gone.active().host.sever_jar();
-        drop(gone);
-        rustix::process::kill_process(
-            rustix::process::Pid::from_raw(jar).unwrap(),
-            rustix::process::Signal::KILL,
-        )
-        .unwrap();
-        eventually("the jar has gone", || !alive(jar));
-        assert!(alive(first), "premise: its program outlived its jar");
-        let newest = crate::state::sessions::load_manifests()
-            .into_iter()
-            .max_by_key(|m| m.epoch_secs)
-            .expect("premise: the saved session");
-        app.restore_session(&newest);
-        eventually(
-            "a second copy started, or the tab says its program outlived its jar",
-            || {
-                app.apply_pane_starts();
-                let shown: String = held(&mut app).split_whitespace().collect();
-                starts(dir).len() > 1 || shown.contains("outliveditsjar")
-            },
-        );
+        let first = restore_once_its_jar_has_gone(&mut app, dir, program, |_| {});
         assert_eq!(
             starts(dir),
             vec![first],
@@ -287,6 +304,75 @@ fn a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended() {
         joined.contains("outliveditsjar"),
         "the screen doesn't say the program outlived its jar: {screen:?}"
     );
+    assert!(
+        joined.contains("^axclosesthetab"),
+        "the screen doesn't give the way out: {screen:?}"
+    );
+}
+
+/// The pid `dir/name` notes.
+fn noted(dir: &Path, name: &str) -> i32 {
+    std::fs::read_to_string(dir.join(name))
+        .unwrap_or_default()
+        .trim()
+        .parse()
+        .expect("premise: the program noted the pid")
+}
+
+/// #2048, the refuter's break 1: `spyc -r` once the program had gone, what
+/// it started still running under its group. That reads as a later process's
+/// group on its pid would, so the tab is left `[detached]` saying so, never
+/// that the program ran on, naming no pid and giving the way out.
+#[test]
+fn a_restore_after_the_program_has_gone_never_says_it_ran_on() {
+    let dir = short_dir();
+    let d = dir.path();
+    let _ended = Starts(d);
+    crate::state::with_state_root(d, || {
+        let mut app = jar_app(d, built_jar(), crate::pane::jar::place::HOLD);
+        let family = crate::test_programs::outlives_its_terminal_with_a_family(d);
+        let first = restore_once_its_jar_has_gone(&mut app, d, &family, |first| {
+            rustix::process::kill_process(
+                rustix::process::Pid::from_raw(first).unwrap(),
+                rustix::process::Signal::KILL,
+            )
+            .unwrap();
+            eventually("the program has gone", || !alive(first));
+        });
+        let (child, grandchild) = (noted(d, "child"), noted(d, "grandchild"));
+        assert!(alive(child), "premise: what the program started runs on");
+        assert_eq!(
+            starts(d),
+            vec![first],
+            "its program runs twice after spyc -r"
+        );
+        let screen = held(&mut app);
+        let joined: String = screen.split_whitespace().collect();
+        assert!(
+            !joined.contains("ranonasthissessionwasrestored"),
+            "the note says the program ran on, which had gone: {screen:?}"
+        );
+        assert!(
+            tabs(&mut app).active().detached(),
+            "the restore didn't leave the tab [detached]: {screen:?}"
+        );
+        assert!(
+            joined.contains("asthissessionwasrestored")
+                && joined.contains("can'ttieittotheprogram")
+                && joined.contains("^axclosesthetab"),
+            "the note doesn't say why nothing was started, or the way out: {screen:?}"
+        );
+        for pid in [first, child, grandchild] {
+            assert!(
+                !names(&screen, pid),
+                "the screen names pid {pid}: {screen:?}"
+            );
+        }
+        assert!(
+            spycs_kill(&screen).is_none(),
+            "the screen offers a kill: {screen:?}"
+        );
+    });
 }
 
 /// #1582 at `spyc -r` (the refuter's probe): spyc crashed, then the tab's jar

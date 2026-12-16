@@ -226,6 +226,21 @@ pub fn outlives_its_terminal_noting_pid(pid: &Path, dir: &Path) -> String {
     )))
 }
 
+/// A pane's command that ignores the hangup and starts a child (`sh`)
+/// that starts a grandchild (`sleep`), all in its group: it notes the
+/// child's pid in `dir/child` and the grandchild's in `dir/grandchild`,
+/// then its own in `dir/pid` (a line each start), and runs on past its
+/// terminal's end as `tail -f /dev/null` until a job it leaves behind sees
+/// `dir` gone and ends the whole group.
+pub fn outlives_its_terminal_with_a_family(dir: &Path) -> String {
+    let d = dir.display();
+    sh_c(&capped(&format!(
+        "trap \"\" HUP; sh -c \"echo \\$\\$ > {d}/child || exit 1; sleep 600 & echo \\$! > {d}/grandchild || exit 1; wait\" & n=0; while [ ! -s {d}/grandchild ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done; echo $$ >> {d}/pid || exit 1; ({gone}; kill 0) & exec tail -f /dev/null",
+        looks = looks(20),
+        gone = until_gone(dir)
+    )))
+}
+
 /// A pane's command whose program calls itself `name`, as any process can,
 /// so its command line starts with `name`: it ignores the hangup, notes its
 /// pid in `pid` and runs on past its terminal's end until `dir` goes. bash
@@ -520,6 +535,11 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p(
             "outlives_its_terminal_noting_pid",
             outlives_its_terminal_noting_pid(&file, dir),
+            Dir,
+        ),
+        p(
+            "outlives_its_terminal_with_a_family",
+            outlives_its_terminal_with_a_family(dir),
             Dir,
         ),
         p(

@@ -556,6 +556,12 @@ mod tests {
                 !names(&why, member),
                 "^a R names pid {member}, a later group's (lasts: {lasts}): {why}"
             );
+            // Once the start has run the tab names no program, so nothing
+            // makes it startable (the refuter's reading).
+            assert!(
+                !lasts || !why.contains("while"),
+                "a refusal that lasts says the tab starts once that has ended: {why}"
+            );
         }
         let refused = crate::pane::earlier::Earlier::Ran {
             program,
@@ -602,6 +608,12 @@ mod tests {
                     "{text}"
                 );
                 assert!(!text.contains("kill"), "{text}");
+                // A start refused has run, so its tab names no program and
+                // can't be restarted at all (the refuter's reading).
+                assert!(
+                    !text.contains("while"),
+                    "a refusal that lasts says the tab starts once that has ended: {text}"
+                );
             }
             assert!(
                 why.contains("can't be restarted") && why.contains("^a x"),
