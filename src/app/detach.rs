@@ -227,6 +227,7 @@ impl App {
             results,
             move || {
                 let _step = crate::handover_fault::step();
+                crate::pause::at("detach.jar-starting");
                 let started = crate::pane::jar::session::start_noting(
                     place,
                     &named,

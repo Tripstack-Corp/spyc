@@ -113,6 +113,7 @@ impl App {
             move || {
                 let _step = crate::handover_fault::step();
                 let argv = super::super::detach::handover_argv(&exe, None);
+                crate::pause::at("move.jar-starting");
                 let started =
                     crate::pane::jar::session::start_noting(place, &named, argv, &cwd, size, notes)
                         .map(drop)
