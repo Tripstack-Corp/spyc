@@ -1,0 +1,66 @@
+# Scratch, never merged: the 3.0 checklist's loaded runs on Linux ("20
+# loaded runs in a row"), on GitHub's Linux runners rather than the small local VM
+# (owner, 2026-12-16). Each run is the whole `make test` beside one busy loop
+# per CPU, RUST_BACKTRACE=full. A failure is kept with its log and never re-run
+# to green. This branch's first runs are a shakedown at current main; the
+# counted 20 run at the commit proposed for rc.1.
+name: scratch loaded Linux
+
+on:
+  push:
+    branches: [scratch/loaded-linux]
+
+concurrency:
+  group: scratch-loaded-linux
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: full
+  REF: "fd522aaf3a0ae81e16a68c2f396699f74618398f"
+  RUNS_PER_JOB: "4"
+
+jobs:
+  loaded:
+    name: "loaded shard ${{ matrix.shard }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.REF }}
+      - name: Build the tests
+        run: cargo test --locked --workspace --all-targets --no-run
+      - name: Loaded runs
+        shell: bash
+        run: |
+          mkdir -p logs
+          n=$(nproc)
+          pass=0; fail=0
+          for i in $(seq "$RUNS_PER_JOB"); do
+            for b in $(seq "$n"); do (while :; do :; done) & done
+            start=$(date +%s)
+            if make test > "logs/run-$i.txt" 2>&1; then pass=$((pass+1)); r=pass; else fail=$((fail+1)); r=FAIL; fi
+            kill $(jobs -p) 2>/dev/null; wait 2>/dev/null
+            echo "RUN shard=${{ matrix.shard }} i=$i result=$r secs=$(( $(date +%s) - start ))" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ $r = FAIL ]; then grep -E "^test .* FAILED|panicked at|EXEC-STALL-EVIDENCE|test result: FAILED" "logs/run-$i.txt" | head -20; fi
+          done
+          echo "RESULT shard=${{ matrix.shard }} pass=$pass fail=$fail" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: loaded-linux-logs-${{ matrix.shard }}
+          path: |
+            logs
+            ${{ runner.temp }}/hang-samples
+          if-no-files-found: ignore
