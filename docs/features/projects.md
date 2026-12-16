@@ -225,7 +225,8 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   the unopened tabs and why. If every saved tab is refused, the current
   session stays as it was.
 - **Running sessions** — a session another spyc is still writing is
-  marked `running` in the picker. Restoring it makes a copy with its own
+  marked `running` in the picker, and so is one `^d` or `:upgrade` is
+  handing to the spyc in its own jar, from the moment that jar runs. Restoring it makes a copy with its own
   file and name, whose agents start fresh rather than resuming the
   conversations that spyc still has open, and which leaves that spyc's
   scope claims alone.

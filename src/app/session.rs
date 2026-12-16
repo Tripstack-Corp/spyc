@@ -640,10 +640,12 @@ impl App {
             self.state.flash_info("no saved sessions");
             return;
         }
-        // A session saved elsewhere is marked as that, never as running.
+        // A session saved elsewhere is marked as that, never as running. A
+        // session a handover gives to its own jar's spyc is that spyc's
+        // already (#2037): marked, and restored only as a copy.
         let running: Vec<bool> = manifests
             .iter()
-            .map(|m| !m.saved_elsewhere() && m.running())
+            .map(|m| !m.saved_elsewhere() && m.taken())
             .collect();
         let running_column = running.contains(&true);
         let lines: Vec<String> = manifests

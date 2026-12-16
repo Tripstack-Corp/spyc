@@ -222,9 +222,10 @@ impl App {
     ///
     /// The restore adopts the file (its id and name, so later saves overwrite
     /// it) only when this spyc carries everything in it: every project opened,
-    /// and no other spyc still writing it. Otherwise it is a copy and the file
-    /// is left as it was, so nothing the restore didn't open is lost. A copy of
-    /// a running session also leaves that spyc's agents alone: their
+    /// and no other spyc still writing it or taking it ([`Manifest::taken`]).
+    /// Otherwise it is a copy and the file is left as it was, so nothing the
+    /// restore didn't open is lost. A copy of a session another spyc has also
+    /// leaves that spyc's agents alone: their
     /// conversations, tab ids and scope claims stay with it, and the copy's
     /// agents start fresh. So does any tab that would resume into a
     /// conversation another running spyc is in, whichever file saved it
@@ -248,8 +249,10 @@ impl App {
             return Vec::new();
         };
         // A session saved elsewhere comes back as a copy, as a running one's
-        // does: the other spyc's file and tab ids stay its own (#1848).
-        let running = manifest.saved_elsewhere() || manifest.running();
+        // does: the other spyc's file and tab ids stay its own (#1848). So
+        // does a session a handover gives to its own jar's spyc, which takes
+        // none of its jars (#2037).
+        let running = manifest.saved_elsewhere() || manifest.taken();
         let copy_of = copy_of(manifest);
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
@@ -672,10 +675,11 @@ impl App {
         let headline = if let Some(saved) = manifest.saved_where() {
             format!("restored a copy of {name}, {saved} — its agents start fresh here")
         } else if running {
-            format!(
-                "restored a copy of {name}, running in pid {} — its agents start fresh here",
-                manifest.pid.unwrap_or_default()
-            )
+            let whose = manifest.pid.map_or_else(
+                || "which its own jar's spyc is taking".to_owned(),
+                |pid| format!("running in pid {pid}"),
+            );
+            format!("restored a copy of {name}, {whose} — its agents start fresh here")
         } else if !others.unopened.is_empty() {
             format!(
                 "restored {} of {total} projects of {name} as a copy, without {}: the session keeps them all",

@@ -61,6 +61,14 @@ const fn running_on(
     )
 }
 
+/// Whether a spyc has a session saved by `pid`: one that runs (`running`),
+/// or, for a session saved as no running spyc's, the spyc its session jar
+/// runs, when `handed_over` says that jar holds its lock and its program
+/// runs.
+fn taken_on(running: bool, pid: Option<u32>, handed_over: impl FnOnce() -> bool) -> bool {
+    running || (pid.is_none() && handed_over())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: u32,
@@ -356,6 +364,29 @@ impl Manifest {
                 Some(host) => format!("saved on {host}, another machine"),
                 None => "saved on another machine".to_owned(),
             })
+    }
+
+    /// Whether a spyc has this session, so a restore of it from elsewhere is
+    /// a copy that takes none of its jars: its spyc runs ([`Self::running`]),
+    /// or it was saved as no running spyc's for the spyc in the session jar
+    /// going by its name, which holds its lock and whose program still runs
+    /// (#2037). `^d` and `:upgrade` save it so before they let any jar go,
+    /// and `:detach project` once its session jar runs; that jar's spyc takes
+    /// it. A crash leaves the lock free, or the jar holding only its spyc's
+    /// exit: `spyc -r` takes the session whole.
+    pub fn taken(&self) -> bool {
+        let own = crate::pane::jar::session::own_session();
+        self.taken_in(
+            &crate::pane::jar::place::this_users_sessions(),
+            own.as_deref(),
+        )
+    }
+
+    /// [`Self::taken`], the session jars in `sessions`, this spyc's own at
+    /// `own`.
+    pub fn taken_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
+        let handed_over = || crate::pane::jar::session::runs_spyc_named(sessions, &self.name, own);
+        taken_on(self.running_in(sessions, own), self.pid, handed_over)
     }
 
     fn from_v1(v1: ManifestV1) -> Self {
@@ -1006,6 +1037,113 @@ mod tests {
         let others = judge(Signalable::NotPermitted, Start::At(1), 1);
         assert!(!running_on(others, None));
         assert!(running_on(others, Some(LockState::Held)));
+    }
+
+    /// #2037: a session saved as no running spyc's is taken while the
+    /// session jar going by its name holds its lock, a handover's spyc on its
+    /// way, and isn't once nothing holds it, a crash's. A running spyc's is
+    /// taken whatever a lock says, and a gone spyc's isn't made taken by one:
+    /// `running_in` has read that lock already.
+    #[test]
+    fn a_handed_over_session_is_taken_while_its_session_jar_runs() {
+        assert!(taken_on(false, None, || true));
+        assert!(!taken_on(false, None, || false));
+        assert!(taken_on(true, Some(7), || false));
+        assert!(!taken_on(false, Some(7), || true));
+    }
+
+    /// #2037, end to end: a session saved as no running spyc's is taken while
+    /// the session jar going by its name runs its program, and isn't once
+    /// that program has ended, though the jar lingers holding its exit and
+    /// its lock, as a session jar does once its spyc has died.
+    #[test]
+    fn a_session_jar_holding_only_its_programs_exit_has_taken_nothing() {
+        use crate::pane::pty_host::{PtyHost, PtySpec};
+        use spyc_jar::lock::LockState;
+        use std::time::Duration;
+        let dir = crate::pane::jar::test_dir::TestDir::new("jmx");
+        let binary = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc-jar"))
+            .find(|j| j.is_file())
+            .expect("a built spyc-jar: make test builds it");
+        let place = crate::pane::jar::Place {
+            binary: crate::pane::jar::warmed(binary),
+            dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+            tokens: dir.path().join("tokens"),
+            hold: crate::pane::jar::place::HOLD,
+            repaint_hold: Duration::from_secs(2),
+        };
+        let host = PtyHost::spawn(PtySpec {
+            project_env: &[],
+            shell: None,
+            command: "exec cat",
+            rows: 24,
+            cols: 80,
+            cwd: dir.path(),
+            env: &[],
+            term: "dumb",
+            nudge_winch: false,
+            debug_dump: false,
+            exec_replace: false,
+            capture_launch_env: false,
+            jar: Some(crate::pane::jar::Spec {
+                place,
+                name: "session".into(),
+                adopt: None,
+                adopt_process: None,
+                retake: false,
+                replay_from: None,
+                exit_linger: Some(Duration::from_secs(3600)),
+                watch: None,
+            }),
+            record: None,
+            record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
+            forget: crate::pane::earlier::Forget::default(),
+            keep_unfinished: false,
+        })
+        .unwrap();
+        let socket = host.jar_socket().unwrap().to_path_buf();
+        std::fs::write(socket.with_extension("name"), "CLOVE\n").unwrap();
+        let sessions = socket.parent().unwrap().to_path_buf();
+        let mut m = parse_manifest(v1()).unwrap();
+        m.name = "CLOVE".into();
+        m.pid = None;
+        assert!(
+            m.taken_in(&sessions, None),
+            "the session jar going by its name runs its program"
+        );
+        let said = |key: &str| {
+            spyc_jar::client::describe(&socket)
+                .ok()?
+                .into_iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v)
+        };
+        let program = said("program_pid")
+            .and_then(|p| p.parse::<i32>().ok())
+            .and_then(rustix::process::Pid::from_raw)
+            .unwrap();
+        host.sever_jar();
+        std::mem::forget(host);
+        let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
+        crate::patience::until(
+            "premise: the session jar holds its program's exit",
+            Duration::from_millis(50),
+            || said("exit").is_some(),
+        );
+        assert_eq!(
+            spyc_jar::lock::state(&socket),
+            LockState::Held,
+            "premise: the jar lingers, holding its lock"
+        );
+        assert!(
+            !m.taken_in(&sessions, None),
+            "a session jar holding only its program's exit runs no spyc to take the session"
+        );
     }
 
     /// #1352's done-when, end to end on macOS, where launchd's start (pid 1)
