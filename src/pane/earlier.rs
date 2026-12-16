@@ -248,21 +248,27 @@ pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow:
     let spawned = match how {
         How::Pty(pty) => super::pty_host::native::spawn(pty.slave, pty.argv, pty.cwd, pty.env)
             .map(|child| Started::Pty(Box::new(child))),
-        How::Jar(jar) => {
-            let cmd = jar.env.iter().fold(
-                spyc_jar::spawn::Spawn::new(jar.binary)
-                    .arg0(jar.arg0)
-                    .args(jar.args)
-                    .stdin(jar.stdin),
-                |cmd, (k, v)| cmd.env(k, v),
-            );
-            // A test's jar ends once the test process has (`crate::test_jars`).
-            #[cfg(test)]
-            let cmd = cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
-            crate::fork_lock::forking(|| cmd.spawn())
-                .map(Started::Jar)
-                .map_err(anyhow::Error::from)
-        }
+        // Under the state root, run through its held handle, and only this
+        // user's own file no one else can write (`state::private::run_path`):
+        // a refusal is `PermissionDenied`, and nothing ran.
+        How::Jar(jar) => match crate::state::private::run_path(jar.binary) {
+            Err(e) => Err(anyhow::Error::from(e)),
+            Ok(binary) => {
+                let cmd = jar.env.iter().fold(
+                    spyc_jar::spawn::Spawn::new(&binary)
+                        .arg0(jar.arg0)
+                        .args(jar.args)
+                        .stdin(jar.stdin),
+                    |cmd, (k, v)| cmd.env(k, v),
+                );
+                // A test's jar ends once the test process has (`crate::test_jars`).
+                #[cfg(test)]
+                let cmd = cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
+                crate::fork_lock::forking(|| cmd.spawn())
+                    .map(Started::Jar)
+                    .map_err(anyhow::Error::from)
+            }
+        },
     };
     match spawned {
         Ok(started) => Ok(started),

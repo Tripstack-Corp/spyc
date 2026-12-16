@@ -25,9 +25,9 @@ mod writes;
 
 pub(super) use writes::{Held, LateEdits, hold_late_edits};
 
-pub(super) use edits::StagingWatch;
 use edits::differs;
 pub(super) use edits::on_disk_stats;
+pub(super) use edits::{EditorCopy, StagingWatch};
 #[cfg(test)]
 pub(super) use edits::{Seen, staged_stats_taken};
 
@@ -248,10 +248,15 @@ impl App {
             // there is nothing to extract and nothing to fall through to.
             Some(crate::archive::mount::MemberRef::Added { rel, .. }) => {
                 let staged = mount.staging_root.join(rel);
-                if staged.is_dir() {
+                // Looked at through the held state root, never by its path.
+                let seen = crate::state::private::look(&staged);
+                if seen
+                    .as_ref()
+                    .is_ok_and(crate::state::private::Listed::is_dir)
+                {
                     return Vec::new();
                 }
-                if !staged.exists() {
+                if seen.is_err() {
                     self.state
                         .flash_error("archive: the added file's staged copy is gone");
                     return Vec::new();
@@ -267,7 +272,7 @@ impl App {
             return Vec::new();
         }
         let staged = mount.staging_path(&entry);
-        if staged.exists() {
+        if crate::state::private::look(&staged).is_ok() {
             return self.do_after_materialize(then, &staged);
         }
         if !entry.readable {
@@ -671,14 +676,17 @@ impl App {
                 Vec::new()
             }
             MaterializeThen::Edit { in_pane } => {
-                // Watch it from here: whatever the editor writes to this copy is
-                // the only record that the member changed.
-                self.watch_for_edits(real);
                 let argv = crate::shell::resolve_editor();
                 if argv.is_empty() {
                     self.state.flash_error("no $VISUAL or $EDITOR set");
                     return Vec::new();
                 }
+                // The editor gets a private copy, put back when it saves; the
+                // staged copy is watched, as what it holds is the only record
+                // that the member changed.
+                let Some(real) = self.editor_file(real) else {
+                    return Vec::new();
+                };
                 self.state
                     .flash_info("editing the extracted copy — :archive write to put it back");
                 if in_pane {
@@ -747,7 +755,7 @@ impl App {
     /// teardown; the startup sweep is the backstop for a process that died.
     pub(super) fn clean_all_staging(&mut self) {
         for root in self.state.mounts.drain_all() {
-            let _ = std::fs::remove_dir_all(root);
+            let _ = crate::state::private::remove_tree(&root);
         }
     }
 }
@@ -758,15 +766,18 @@ impl App {
 /// exists belongs to a crashed or killed run and nothing will ever come back for
 /// it. Runs at startup, off the hot path, and ignores every error — a stale
 /// directory is untidy, never fatal.
+///
+/// Listed and removed through the folder's handle (`crate::state::private`),
+/// walked down from the root spyc's start checked, so a link swapped in for
+/// the root since deletes nothing of anyone's.
 pub fn sweep_orphan_staging() {
     let Some(root) = archives_root() else { return };
-    let Ok(entries) = std::fs::read_dir(&root) else {
+    let Ok(entries) = crate::state::private::list(&root) else {
         return;
     };
     let me = std::process::id();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
+    for entry in entries {
+        let name = entry.name.to_string_lossy();
         let Some((pid, _)) = name.split_once('-') else {
             continue;
         };
@@ -774,7 +785,7 @@ pub fn sweep_orphan_staging() {
             continue;
         };
         if pid != me && !crate::sysinfo::pid_alive(pid) {
-            let _ = std::fs::remove_dir_all(entry.path());
+            let _ = crate::state::private::remove_tree(&entry.path);
         }
     }
 }
@@ -812,7 +823,7 @@ fn clean_effects(roots: Vec<PathBuf>) -> Vec<Effect> {
 /// is no tree there to clean. A tree that can't be moved is cleaned in place.
 fn set_aside(root: PathBuf) -> Option<PathBuf> {
     let aside = sibling_of(&root, "gone")?;
-    match std::fs::rename(&root, &aside) {
+    match crate::state::private::rename(&root, &aside) {
         Ok(()) => Some(aside),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => Some(root),
@@ -889,6 +900,45 @@ fn display_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it: the start's sweep of staging trees deletes nothing in the folder
+    /// the link leads to (refuter round 2, F3).
+    #[test]
+    fn the_staging_sweep_follows_no_link_swapped_in_for_the_held_state_root() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // A pid no process has: above any pid_max.
+        let member = mine.join("archives/2000000000-abc/member");
+        std::fs::create_dir_all(member.parent().unwrap()).unwrap();
+        std::fs::write(&member, "the user's").unwrap();
+        // The same orphan in the checked root, so the sweep removes a tree
+        // there: one removed by its path would be the user's, through the link.
+        let orphan = root.join("archives/2000000000-abc");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&orphan)
+            .unwrap();
+        std::fs::write(orphan.join("member"), "spyc's").unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        crate::state::with_state_root(&root, super::sweep_orphan_staging);
+        assert_eq!(
+            std::fs::read_to_string(&member).ok().as_deref(),
+            Some("the user's"),
+            "the sweep deleted through the link swapped in for the state root"
+        );
+        assert!(
+            !tmp.path().join("moved/archives/2000000000-abc").exists(),
+            "premise: the sweep removed the orphan in the checked root"
+        );
+    }
+
     use super::*;
 
     #[test]

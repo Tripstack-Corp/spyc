@@ -85,14 +85,11 @@ fn open_png(source: &str, bytes: &[u8]) -> ImageOutcome {
     source.hash(&mut h);
     // Stable per source, but under a private 0700 dir — see
     // SPYC-TRAP(viewer-temp-symlink) in `image_ops::viewer_scratch_path`.
-    let path: PathBuf =
-        match image_ops::viewer_scratch_path(&format!("spyc-mermaid-{:016x}.png", h.finish())) {
-            Ok(p) => p,
-            Err(e) => return ImageOutcome::Failed(format!("mermaid render failed: {e}")),
-        };
-    if let Err(e) = std::fs::write(&path, bytes) {
-        return ImageOutcome::Failed(format!("mermaid render failed: write temp file: {e}"));
-    }
+    let name = format!("spyc-mermaid-{:016x}.png", h.finish());
+    let path: PathBuf = match image_ops::write_viewer_file(&name, bytes) {
+        Ok(p) => p,
+        Err(e) => return ImageOutcome::Failed(format!("mermaid render failed: {e}")),
+    };
     match open::that_detached(&path) {
         Ok(()) => ImageOutcome::Opened,
         Err(e) => ImageOutcome::Failed(format!("mermaid render failed: open: {e}")),

@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -90,8 +91,11 @@ fn run_reporter_with(
     env: &[(&str, &str)],
 ) -> (Value, String) {
     warm_binary();
+    // 0700, as spyc makes its state directory: the reporter reaches no
+    // socket in a directory open to others.
     let temp = tempfile::Builder::new()
         .prefix("spyc-hook-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
     let mut args = vec!["--report-status", state];
@@ -486,8 +490,11 @@ fn a_claude_stop_with_only_a_page_watch_reports_done() {
 #[test]
 fn status_hook_reporter_under_codex_shared_daemon_reports_nothing() {
     warm_binary();
+    // 0700, as spyc makes its state directory: the reporter reaches no
+    // socket in a directory open to others.
     let temp = tempfile::Builder::new()
         .prefix("spyc-hook-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
     let socket = temp.path().join("hook.sock");

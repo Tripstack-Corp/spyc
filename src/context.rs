@@ -102,18 +102,19 @@ pub fn process_context_path(launch_dir: &Path, project: ProjectId) -> PathBuf {
 /// JSON.
 pub fn write_context_file(path: &Path, ctx: &SpycContext) -> std::io::Result<()> {
     let json = serde_json::to_string_pretty(ctx).map_err(std::io::Error::other)?;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    // Named after its target, so two projects' writes never share one.
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, json.as_bytes())?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    if crate::state::state_root().is_some_and(|root| path.starts_with(root)) {
+        return crate::state::private::write(path, json.as_bytes());
+    }
+    // No state directory: `SPYC_CONTEXT`'s direct mode, beside the launch
+    // directory's files, `0600` whatever the umask: an agent's tools read
+    // only a context no one else can write.
+    crate::fs::write_atomic(path, json.as_bytes())
 }
 
-/// Remove the context file (best-effort, called on quit).
+/// Remove the context file (best-effort, called on quit), through its
+/// folder's handle (`crate::state::private::remove`).
 pub fn remove_context_file(path: &Path) {
-    let _ = std::fs::remove_file(path);
+    let _ = crate::state::private::remove(path);
 }
 
 /// The pid in a context file's name: `.spyc-context-<pid>.json`, a project's
@@ -141,20 +142,22 @@ pub fn context_file_pid(name: &str) -> Option<u32> {
 /// ([`crate::sysinfo::pid_alive`] — ESRCH only) and isn't `our_pid` (we write
 /// ours moments later). A live or reused PID is left alone. Returns the count
 /// removed. Best-effort — an unreadable dir or unparsable name is skipped.
+/// Listed and removed through the folder's handle
+/// (`crate::state::private`): in the state directory, the one walked down
+/// from the root spyc's start checked.
 pub fn sweep_orphan_context_files(dir: &Path, our_pid: u32) -> usize {
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let Ok(rd) = crate::state::private::list(dir) else {
         return 0;
     };
     let mut removed = 0;
-    for entry in rd.flatten() {
-        let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(context_file_pid) else {
+    for entry in rd {
+        let Some(pid) = entry.name.to_str().and_then(context_file_pid) else {
             continue;
         };
         if pid == our_pid || crate::sysinfo::pid_alive(pid) {
             continue;
         }
-        if std::fs::remove_file(entry.path()).is_ok() {
+        if crate::state::private::remove(&entry.path).is_ok() {
             removed += 1;
         }
     }
@@ -184,6 +187,39 @@ mod tests {
             assert_ne!(process_context_path(launch.path(), b), path);
             assert_eq!(context_file_pid(name), Some(std::process::id()));
         });
+    }
+
+    /// With no state directory, `SPYC_CONTEXT`'s direct mode, the context
+    /// file beside the launch directory's files is `0600` too, whatever the
+    /// umask (`state::private_tests` runs it at each): an agent's tools read
+    /// only a context no one else can write.
+    #[test]
+    fn a_context_file_beside_the_launch_directory_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let launch = tempfile::tempdir().unwrap();
+        let path = context_path(launch.path());
+        let ctx = SpycContext {
+            root: launch.path().to_path_buf(),
+            cwd: launch.path().to_path_buf(),
+            cursor_file: None,
+            picks: Vec::new(),
+            inventory: Vec::new(),
+            filter: None,
+            git_branch: None,
+            project_home: None,
+            search_root: None,
+            session_name: "S".into(),
+            pid: std::process::id(),
+            version: String::new(),
+            archive_mounts: Vec::new(),
+        };
+        write_context_file(&path, &ctx).unwrap();
+        let mode = std::fs::symlink_metadata(&path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "the context file is open to other users");
     }
 
     #[test]

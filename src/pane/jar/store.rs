@@ -10,7 +10,8 @@
 //! package upgrade landed meanwhile, and pays a new file's first run (about
 //! 263 ms on macOS, and seconds behind other new executables) away from any
 //! pane. The first jar waits for it. An entry
-//! that exists already is hashed again, never rewritten. The directory holds
+//! that exists already is hashed again, never rewritten, and only run when it
+//! is this user's own file that no one else can write and not a link. The directory holds
 //! `spyc_jar::store::MARKER`, which is how a jar knows it runs from a store.
 //!
 //! Then a sweep, which nothing waits on: an entry goes only when no live jar
@@ -75,22 +76,23 @@ static HOLDING: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock
 /// [`HELD_FILE`], released only when the process ends. `None` when the file
 /// can't be made or locked, and the entry is protected by its age alone.
 pub(super) fn hold(dir: &Path) -> Option<std::fs::File> {
-    let file = std::fs::File::options()
-        .create(true)
-        .append(true)
-        .open(dir.join(HELD_FILE))
-        .ok()?;
+    let file =
+        crate::state::private::open_file(&dir.join(HELD_FILE), rustix::fs::OFlags::APPEND).ok()?;
     rustix::fs::flock(&file, rustix::fs::FlockOperation::LockShared).ok()?;
     Some(file)
 }
 
-/// Whether a running spyc holds the entry directory `dir`: its
+/// Whether a running spyc may hold the entry directory `dir`: its
 /// [`HELD_FILE`] can't be locked alone. One with no such file is held by
-/// nobody. The lock, when taken, is let go on return.
+/// nobody. One that is a link, or isn't this user's own
+/// (`state::private::open_read`), is never opened, and counts as held: the
+/// sweep leaves what it can't account for. The lock, when taken, is let go
+/// on return.
 fn held_by_a_spyc(dir: &Path) -> bool {
     use rustix::fs::{FlockOperation, flock};
-    let Ok(file) = std::fs::File::open(dir.join(HELD_FILE)) else {
-        return false;
+    let file = match crate::state::private::open_read(&dir.join(HELD_FILE)) {
+        Ok(file) => file,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
     };
     let held = flock(&file, FlockOperation::NonBlockingLockExclusive).is_err();
     // Let go on every copy of the descriptor: a child forked meanwhile has
@@ -148,16 +150,11 @@ fn another_build(source: &Path, (commit, built): &(String, String), build: Build
 
 /// The store's entry for `source`, written whole if it isn't there yet.
 fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-    match std::fs::DirBuilder::new().mode(0o700).create(root) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e).with_context(|| format!("create {}", root.display())),
-    }
-    spyc_jar::store::private_dir(root)?;
+    crate::state::private::make_dir(root).with_context(|| format!("create {}", root.display()))?;
     let marker = root.join(MARKER);
-    if marker.symlink_metadata().is_err() {
-        std::fs::write(&marker, b"").with_context(|| format!("write {}", marker.display()))?;
+    if crate::state::private::look(&marker).is_err() {
+        crate::state::private::write(&marker, b"")
+            .with_context(|| format!("write {}", marker.display()))?;
     }
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -167,11 +164,7 @@ fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
     let hash = crate::fork_lock::writing(|| -> anyhow::Result<String> {
         let mut from =
             std::fs::File::open(source).with_context(|| format!("open {}", source.display()))?;
-        let mut to = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&incoming)
+        let mut to = crate::state::private::open_executable(&incoming, rustix::fs::OFlags::EXCL)
             .with_context(|| format!("create {}", incoming.display()))?;
         let hash = copy_hashing(&mut from, &mut to)?;
         to.sync_all()?;
@@ -180,16 +173,19 @@ fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
     let hash = match hash {
         Ok(h) => h,
         Err(e) => {
-            let _ = std::fs::remove_file(&incoming);
+            let _ = crate::state::private::remove(&incoming);
             return Err(e);
         }
     };
     let dir = root.join(entry_name(&hash));
     let file = dir.join(ENTRY_FILE);
-    if file.symlink_metadata().is_ok() {
-        let _ = std::fs::remove_file(&incoming);
+    if crate::state::private::look(&file).is_ok() {
+        let _ = crate::state::private::remove(&incoming);
+        // The entry is run once its hash holds: never one that is a link, is
+        // another user's, or another user could have written.
         let again = copy_hashing(
-            &mut std::fs::File::open(&file).with_context(|| format!("open {}", file.display()))?,
+            &mut crate::state::private::open_read(&file)
+                .with_context(|| format!("open {}", file.display()))?,
             &mut std::io::sink(),
         )?;
         if again != hash {
@@ -199,21 +195,17 @@ fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
         return Ok(file);
     }
     let placed = (|| -> anyhow::Result<()> {
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
-        }
-        std::fs::set_permissions(&incoming, std::fs::Permissions::from_mode(0o555))?;
-        std::fs::rename(&incoming, &file)
+        crate::state::private::make_dir(&dir)
+            .with_context(|| format!("create {}", dir.display()))?;
+        crate::state::private::rename(&incoming, &file)
             .with_context(|| format!("rename into {}", file.display()))?;
-        if let Ok(d) = std::fs::File::open(&dir) {
-            let _ = d.sync_all();
+        if let Ok(d) = crate::state::private::dir_fd(&dir, false) {
+            let _ = rustix::fs::fsync(&d);
         }
         Ok(())
     })();
     if let Err(e) = placed {
-        let _ = std::fs::remove_file(&incoming);
+        let _ = crate::state::private::remove(&incoming);
         return Err(e);
     }
     Ok(file)
@@ -259,7 +251,7 @@ pub(super) fn build_info(binary: &Path) -> anyhow::Result<(String, String)> {
     let (mut said, theirs) = crate::child_io::output().context("a file for build-info")?;
     // A copy just written into the store can be busy a moment (#1891).
     let mut child = crate::child_io::retry_text_busy(|| {
-        let mut command = std::process::Command::new(binary);
+        let mut command = std::process::Command::new(crate::state::private::run_path(binary)?);
         command
             .arg("build-info")
             .stdin(std::process::Stdio::null())
@@ -299,22 +291,10 @@ pub(super) fn build_info(binary: &Path) -> anyhow::Result<(String, String)> {
     ))
 }
 
-/// Mark the entry directory `dir` as just used, for the sweep.
+/// Mark the entry directory `dir` as just used, for the sweep, through its
+/// folder's handle (`crate::state::private::touch`).
 pub fn touch(dir: &Path) {
-    use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_NOW};
-    let now = Timespec {
-        tv_sec: 0,
-        tv_nsec: UTIME_NOW,
-    };
-    let _ = rustix::fs::utimensat(
-        CWD,
-        dir,
-        &Timestamps {
-            last_access: now,
-            last_modification: now,
-        },
-        AtFlags::empty(),
-    );
+    let _ = crate::state::private::touch(dir);
 }
 
 /// Remove the entries of the store at `root` that no live jar in `sockets`
@@ -374,28 +354,26 @@ fn sweep_entries(
     ours: &Path,
     untouched: Duration,
 ) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(root) else {
+    // Listed and removed through the folder's handle, walked down from the
+    // root spyc's start checked when it is under it (`crate::state::private`).
+    let Ok(entries) = crate::state::private::list(root) else {
         return Vec::new();
     };
     let mut removed = Vec::new();
-    for dir in entries.filter_map(Result::ok).map(|e| e.path()) {
-        let Some(name) = dir.file_name().map(|n| n.to_string_lossy().into_owned()) else {
-            continue;
-        };
+    for entry in entries {
+        let name = entry.name.to_string_lossy().into_owned();
         // A copy a jar was making when it was killed keeps its hidden
         // name: it goes like any other, old and lockable alone.
         let making = name.starts_with('.') && name.ends_with(".making");
-        if (name.starts_with('.') && !making) || !dir.is_dir() {
+        if (name.starts_with('.') && !making) || !entry.is_dir() {
             continue;
         }
+        let dir = entry.path.clone();
         if reported.contains(&name) {
             touch(&dir);
             continue;
         }
-        let old = dir
-            .symlink_metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= untouched));
+        let old = entry.modified().elapsed().is_ok_and(|age| age >= untouched);
         if !old || ours.parent() == Some(dir.as_path()) || held_by_a_spyc(&dir) {
             continue;
         }
@@ -404,7 +382,7 @@ fn sweep_entries(
         let Some(lock) = lock_alone(&dir) else {
             continue;
         };
-        if std::fs::remove_dir_all(&dir).is_ok() {
+        if crate::state::private::remove_tree(&dir).is_ok() {
             removed.push(dir);
         }
         let _ = rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock);

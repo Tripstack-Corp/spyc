@@ -37,9 +37,9 @@ fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
 }
 
 /// Keep `token` for the jar at `socket`: only in a `jar-tokens/` that is
-/// this user's alone, as a new `0600` file put in place whole, so neither a
-/// directory left open (by hand, or a restore from a backup) nor a file or
-/// link already at that path decides who can read it. A `jar-tokens/` of
+/// this user's alone, as a new `0600` file put in place whole by the state
+/// helper, so neither a directory left open (by hand, or a restore from a
+/// backup) nor a file or link already at that path decides who can read it. A `jar-tokens/` of
 /// this user's found open to others is closed again ([`repair`]).
 #[track_caller]
 pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result<()> {
@@ -48,18 +48,30 @@ pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result
 
 /// [`save`], a repair said in `notes`.
 fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> anyhow::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
     let path = path(place, socket).context("a socket without a name")?;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&place.tokens)
-        .with_context(|| format!("create {}", place.tokens.display()))?;
-    if super::place::private_dir(&place.tokens).is_err() {
-        repair(&place.tokens, notes)?;
-        super::place::private_dir(&place.tokens)?;
+    let (Some(above), Some(name)) = (place.tokens.parent(), place.tokens.file_name()) else {
+        anyhow::bail!("{} names no folder", place.tokens.display());
+    };
+    // Under the state root, the folder above and the token are reached from
+    // the handle spyc's start checked, so a link swapped in for the root
+    // since leads nowhere.
+    let at = crate::state::private::dir_fd(above, true)
+        .with_context(|| format!("open {}", above.display()))?;
+    match rustix::fs::openat(
+        &at,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => repair(&fd, &place.tokens, notes)?,
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => {}
+        Err(e) => return Err(e).with_context(|| format!("open {}", place.tokens.display())),
     }
-    crate::fs::write_atomic_with_permissions(&path, token, std::fs::Permissions::from_mode(0o600))
+    crate::state::private::make_dir(&place.tokens)
+        .with_context(|| format!("create {}", place.tokens.display()))?;
+    crate::state::private::write(&path, token)
         .with_context(|| format!("write {}", path.display()))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
     Ok(())
@@ -68,24 +80,15 @@ fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> 
 /// A `jar-tokens/` that is this user's own directory, not a link, but open
 /// to others: set it back to `0700`, then remove what in it isn't this
 /// user's regular file, which no token of spyc's is. All through one handle
-/// on the directory, opened without following a link, so nothing put in the
-/// path's place meanwhile is changed; an entry goes with `unlinkat`, a
+/// on the directory, `fd`, opened without following a link, so nothing put
+/// in the path's place meanwhile is changed; an entry goes with `unlinkat`, a
 /// directory only when empty, and nothing below an entry is touched. Said
 /// once for the directory: on stderr, the `:stderr` log, and as a flash
 /// ([`take_notes`]). A directory that is another's, or a link, is left for
 /// `place::private_dir` to refuse.
-fn repair(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
-    use rustix::fs::{AtFlags, FileType, Mode, OFlags};
-    let fd = match rustix::fs::open(
-        dir,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(fd) => fd,
-        Err(rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR) => return Ok(()),
-        Err(e) => return Err(e).with_context(|| format!("open {}", dir.display())),
-    };
-    let st = rustix::fs::fstat(&fd).with_context(|| format!("look at {}", dir.display()))?;
+fn repair(fd: &rustix::fd::OwnedFd, dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
+    use rustix::fs::{AtFlags, FileType, Mode};
+    let st = rustix::fs::fstat(fd).with_context(|| format!("look at {}", dir.display()))?;
     let uid = rustix::process::getuid().as_raw();
     let mode = Mode::from_raw_mode(st.st_mode);
     if FileType::from_raw_mode(st.st_mode) != FileType::Directory
@@ -94,17 +97,17 @@ fn repair(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
     {
         return Ok(());
     }
-    rustix::fs::fchmod(&fd, Mode::RWXU).with_context(|| format!("close {}", dir.display()))?;
+    rustix::fs::fchmod(fd, Mode::RWXU).with_context(|| format!("close {}", dir.display()))?;
     let (mut removed, mut left) = (0usize, 0usize);
     let entries =
-        rustix::fs::Dir::read_from(&fd).with_context(|| format!("read {}", dir.display()))?;
+        rustix::fs::Dir::read_from(fd).with_context(|| format!("read {}", dir.display()))?;
     for entry in entries {
         let entry = entry.with_context(|| format!("read {}", dir.display()))?;
         let name = entry.file_name();
         if name == c"." || name == c".." {
             continue;
         }
-        let Ok(st) = rustix::fs::statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
+        let Ok(st) = rustix::fs::statat(fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
             continue;
         };
         let kind = FileType::from_raw_mode(st.st_mode);
@@ -116,7 +119,7 @@ fn repair(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
         } else {
             AtFlags::empty()
         };
-        if rustix::fs::unlinkat(&fd, name, flags).is_ok() {
+        if rustix::fs::unlinkat(fd, name, flags).is_ok() {
             removed += 1;
         } else {
             left += 1;
@@ -195,32 +198,19 @@ pub(super) fn load(place: &Place, socket: &Path) -> Option<Vec<u8>> {
 }
 
 /// [`load`], from the tokens directory `dir`: only from this user's own
-/// regular file, never through a link. The file is opened without following
-/// a link and without waiting, so a FIFO put at the path can't hold the read,
-/// and checked on the open handle, so what is read is what was checked.
+/// regular file, never through a link, read by the state helper
+/// ([`crate::state::private::read`]): opened without waiting, checked on the
+/// open handle, and under the state root reached from the handle spyc's
+/// start checked, so a link swapped in for the root since reads nothing of
+/// anyone's.
 pub(super) fn load_in(dir: &Path, socket: &Path) -> Option<Vec<u8>> {
     read_own(&path_in(dir, socket)?)
 }
 
 /// What this user's own regular file at `path` holds, trimmed, read as
-/// [`load_in`] reads a token.
+/// [`load_in`] reads a token: by the state helper, never through a link.
 pub(super) fn read_own(path: &Path) -> Option<Vec<u8>> {
-    use rustix::fs::{FileType, Mode, OFlags};
-    use std::io::Read as _;
-    let fd = rustix::fs::open(
-        path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .ok()?;
-    let st = rustix::fs::fstat(&fd).ok()?;
-    if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile
-        || st.st_uid != rustix::process::getuid().as_raw()
-    {
-        return None;
-    }
-    let mut text = Vec::new();
-    std::fs::File::from(fd).read_to_end(&mut text).ok()?;
+    let text = crate::state::private::read(path).ok()?;
     Some(text.trim_ascii().to_vec())
 }
 
@@ -229,11 +219,12 @@ pub(super) fn forget(place: &Place, socket: &Path) {
     forget_in(&place.tokens, socket);
 }
 
-/// [`forget`], from the tokens directory `dir`.
+/// [`forget`], from the tokens directory `dir`, through its handle: under
+/// the state root, the one walked down from the root spyc's start checked.
 #[track_caller]
 pub(super) fn forget_in(dir: &Path, socket: &Path) {
     if let Some(p) = path_in(dir, socket) {
-        let _ = std::fs::remove_file(p);
+        let _ = crate::state::private::remove(&p);
         crate::handover_fault::wrote(crate::handover_fault::Wrote::TokenForgotten);
     }
     super::start_mark::forget_in(dir, socket);
@@ -264,6 +255,78 @@ mod tests {
             .permissions()
             .mode()
             & 0o777
+    }
+
+    /// The state root swapped for a link after spyc's start checked it: a
+    /// token saved after that goes into the directory spyc checked, never
+    /// through the link (refuter round 1, F1).
+    #[test]
+    fn a_token_goes_into_the_checked_state_root_not_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let victim = tmp.path().join("victim");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        let checked = tmp.path().join("spyc.checked");
+        std::fs::rename(&root, &checked).unwrap();
+        std::os::unix::fs::symlink(&victim, &root).unwrap();
+        let place = place_in(&root);
+        let saved = crate::state::with_state_root(&root, || {
+            super::save(&place, &place.sockets().join("a1.sock"), b"secret")
+        });
+        let wrote: Vec<_> = std::fs::read_dir(&victim)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            wrote.is_empty(),
+            "the token went through the link: {wrote:?} ({saved:?})"
+        );
+        assert_eq!(
+            std::fs::read(checked.join("jar-tokens").join("a1")).unwrap(),
+            b"secret",
+            "premise: the token was saved where spyc checked"
+        );
+    }
+
+    /// The state root swapped for a link after spyc's start checked it, to a
+    /// folder of the user's with a `jar-tokens/` in it (refuter round 2, F3):
+    /// a token is neither read nor forgotten through the link, and the one
+    /// saved in the root spyc checked is.
+    #[test]
+    fn a_token_is_read_and_forgotten_in_the_checked_state_root_not_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::create_dir_all(mine.join("jar-tokens")).unwrap();
+        std::fs::write(mine.join("jar-tokens").join("a1"), "not spyc's").unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        let place = place_in(&root);
+        let socket = place.sockets().join("a1.sock");
+        crate::state::with_state_root(&root, || super::save(&place, &socket, b"secret")).unwrap();
+        let checked = tmp.path().join("spyc.checked");
+        std::fs::rename(&root, &checked).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        let loaded = crate::state::with_state_root(&root, || super::load(&place, &socket));
+        assert_eq!(
+            loaded.as_deref(),
+            Some(&b"secret"[..]),
+            "the token wasn't read from the state root spyc checked"
+        );
+        crate::state::with_state_root(&root, || super::forget(&place, &socket));
+        assert_eq!(
+            std::fs::read_to_string(mine.join("jar-tokens").join("a1")).unwrap(),
+            "not spyc's",
+            "a file was forgotten through the link"
+        );
+        assert!(
+            !checked.join("jar-tokens").join("a1").exists(),
+            "the token in the state root spyc checked wasn't forgotten"
+        );
     }
 
     /// A `jar-tokens/` of this user's that others can read, made by hand or

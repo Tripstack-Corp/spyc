@@ -292,6 +292,9 @@ pub(super) struct Runtime {
     /// edits by statting every member it recorded.
     pub(super) staging_watches:
         std::collections::HashMap<std::path::PathBuf, super::archive::StagingWatch>,
+    /// Members' staged copies handed to an editor as private copies
+    /// (`App::editor_target`), put back by `App::put_back_edits`.
+    pub(super) editor_copies: Vec<super::archive::EditorCopy>,
     /// Where off-thread file operations land, each tagged with the project
     /// that started it (`App::spawn_file_op`).
     pub(super) file_results: Landing<(super::state::ProjectId, file_ops::FileOutcome)>,
@@ -498,6 +501,7 @@ impl Runtime {
             archive_writes: std::collections::HashMap::new(),
             archive_held: std::collections::HashMap::new(),
             staging_watches: std::collections::HashMap::new(),
+            editor_copies: Vec::new(),
             file_results: Landing::default(),
             clipboard_paste_results: Landing::default(),
             jump_default_results: Landing::default(),

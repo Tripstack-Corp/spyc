@@ -345,6 +345,9 @@ impl App {
     /// edit the same file, reopen it now that the child has exited. Moved
     /// out of `run_effects` to keep that function under its size pin.
     fn restore_pending_pager_return(&mut self) {
+        // An editor handed a member's private copy has exited: what it saved
+        // goes back in the staged copy before a pager shows it again.
+        self.put_back_edits();
         let Some(ret) = self.view.project_mut().pending_pager_return.take() else {
             return;
         };

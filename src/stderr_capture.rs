@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::OFlags;
 
 /// The run's log, and the stderr spyc started with.
 struct Redirect {
@@ -74,23 +74,7 @@ fn start_in(dir: &Path, upgraded: bool) -> io::Result<PathBuf> {
     if let Some(redirect) = REDIRECT.get() {
         return Ok(redirect.path.clone());
     }
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join(format!("{}.log", std::process::id()));
-    let fresh = if upgraded {
-        OFlags::empty()
-    } else {
-        OFlags::TRUNC
-    };
-    let log = rustix::fs::open(
-        &path,
-        OFlags::CREATE
-            | OFlags::WRONLY
-            | OFlags::APPEND
-            | OFlags::NOFOLLOW
-            | OFlags::CLOEXEC
-            | fresh,
-        Mode::RUSR | Mode::WUSR,
-    )?;
+    let (path, log) = open_log(dir, upgraded)?;
     let begun = rustix::fs::fstat(&log).map_or(0, |st| u64::try_from(st.st_size).unwrap_or(0));
     let original = io::stderr().as_fd().try_clone_to_owned()?;
     rustix::stdio::dup2_stderr(&log)?;
@@ -103,6 +87,20 @@ fn start_in(dir: &Path, upgraded: bool) -> io::Result<PathBuf> {
         })
         .path
         .clone())
+}
+
+/// Open this run's log in `dir`, `<pid>.log`, emptied unless `upgraded`:
+/// through [`crate::state::private`], so `0600` in a `0700` directory, never
+/// through a link, and only a file of this user's.
+fn open_log(dir: &Path, upgraded: bool) -> io::Result<(PathBuf, OwnedFd)> {
+    let path = dir.join(format!("{}.log", std::process::id()));
+    let fresh = if upgraded {
+        OFlags::empty()
+    } else {
+        OFlags::TRUNC
+    };
+    let log = crate::state::private::open_file(&path, OFlags::APPEND | fresh)?;
+    Ok((path, log.into()))
 }
 
 /// Where in the log at `path` this run began: the earlier image's lines
@@ -137,15 +135,16 @@ pub fn reclaim() {
 pub fn finish() -> Option<PathBuf> {
     let redirect = REDIRECT.get()?;
     release();
-    kept(&redirect.path)
+    kept(&redirect.path, &redirect.log)
 }
 
-/// `path`, unless it is empty, in which case it is deleted.
-fn kept(path: &Path) -> Option<PathBuf> {
-    if std::fs::metadata(path).ok()?.len() > 0 {
+/// `path`, unless the log open at `log` is empty, in which case it is
+/// deleted, through its folder's handle (`crate::state::private::remove`).
+fn kept(path: &Path, log: &OwnedFd) -> Option<PathBuf> {
+    if rustix::fs::fstat(log).ok()?.st_size > 0 {
         return Some(path.to_path_buf());
     }
-    let _ = std::fs::remove_file(path);
+    let _ = crate::state::private::remove(path);
     None
 }
 
@@ -179,19 +178,19 @@ fn stale(
 }
 
 /// Delete the logs [`stale`] picks. Directory IO, so it runs on the log's
-/// follower thread, never the loop.
+/// follower thread, never the loop. Listed and removed through the folder's
+/// handle (`crate::state::private`), walked down from the root spyc's start
+/// checked, so a link swapped in for the root since deletes nothing of
+/// anyone's.
 pub fn prune() {
     let Some(dir) = dir() else { return };
-    let Ok(read) = std::fs::read_dir(&dir) else {
+    let Ok(read) = crate::state::private::list(&dir) else {
         return;
     };
     let entries: Vec<Entry> = read
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "log"))
-        .filter_map(|entry| {
-            let meta = entry.metadata().ok()?;
-            Some((entry.path(), meta.modified().ok()?, meta.len()))
-        })
+        .into_iter()
+        .filter(|entry| entry.is_file() && entry.path.extension().is_some_and(|ext| ext == "log"))
+        .map(|entry| (entry.path.clone(), entry.modified(), entry.len()))
         .collect();
     let alive = |pid: u32| {
         i32::try_from(pid)
@@ -200,7 +199,7 @@ pub fn prune() {
             .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
     };
     for path in stale(&entries, std::process::id(), SystemTime::now(), alive) {
-        let _ = std::fs::remove_file(path);
+        let _ = crate::state::private::remove(&path);
     }
 }
 
@@ -372,17 +371,55 @@ mod tests {
         assert_eq!(log, "this run\n");
     }
 
+    /// A link put where the logs' directory goes takes no log: nothing is
+    /// written through it.
+    #[test]
+    fn a_link_in_place_of_the_logs_directory_takes_no_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let dir = tmp.path().join("stderr");
+        std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+        assert!(
+            open_log(&dir, false).is_err(),
+            "a log was opened through a link"
+        );
+        assert_eq!(
+            std::fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "a log was written there"
+        );
+    }
+
+    /// A log planted as a link is never written through.
+    #[test]
+    fn a_log_planted_as_a_link_is_never_written_through() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("stderr");
+        std::fs::create_dir(&dir).unwrap();
+        let target = tmp.path().join("target");
+        std::fs::write(&target, "kept\n").unwrap();
+        let log = dir.join(format!("{}.log", std::process::id()));
+        std::os::unix::fs::symlink(&target, &log).unwrap();
+        assert!(
+            open_log(&dir, false).is_err(),
+            "a log was opened through a link"
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept\n");
+    }
+
     #[test]
     fn an_empty_log_is_deleted_and_a_written_one_kept() {
         let dir = tempfile::tempdir().unwrap();
         let empty = dir.path().join("1.log");
         std::fs::write(&empty, "").unwrap();
-        assert_eq!(kept(&empty), None);
+        let log = |p: &Path| OwnedFd::from(std::fs::File::open(p).unwrap());
+        assert_eq!(kept(&empty, &log(&empty)), None);
         assert!(!empty.exists());
 
         let written = dir.path().join("2.log");
         std::fs::write(&written, "boom\n").unwrap();
-        assert_eq!(kept(&written), Some(written.clone()));
+        assert_eq!(kept(&written, &log(&written)), Some(written.clone()));
         assert!(written.exists());
     }
 
