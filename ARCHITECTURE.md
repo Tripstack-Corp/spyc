@@ -1179,7 +1179,10 @@ by its pid and, for a pid used again, its start (`src/mcp/resend.rs`,
 #1989): that spyc may have read it, and a call sent twice runs twice. When the
 jar leads back to the same spyc, or to one that can't be told from it, the
 agent hears that the call's outcome is unknown; only `initialize` goes again,
-as the follow replays it anyway. The
+as the follow replays it anyway. So does a request sent to the spyc that went
+when no spyc takes the pane back within its wait, or the proxy has no jar,
+and one lost again after a follow: never "try again" for a call that may have
+run. The
 status hooks and the statusline forward (`spyc --statusline`) ask the jar
 first too. A proxy that ended with its first spyc left
 the agent without spyc's tools for the rest of its session, and nothing said

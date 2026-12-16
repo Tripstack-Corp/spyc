@@ -5,7 +5,9 @@
 //! spyc that can't have read it, another process than the one it was sent
 //! to, told by its pid and, for a pid used again, by its start. To the same
 //! spyc, or one that can't be told from it, the agent hears that the call's
-//! outcome is unknown. No clock decides it.
+//! outcome is unknown, as it does for a call sent nowhere again: no spyc took
+//! the pane back in its wait, the proxy has no jar to follow, or the call was
+//! lost a second time after a follow. No clock decides it.
 
 use std::os::unix::net::UnixStream;
 
@@ -37,10 +39,23 @@ impl SpycId {
     }
 }
 
-/// What the agent hears for a call the proxy won't send again.
-pub(super) const OUTCOME_UNKNOWN: &str = "spyc's connection ended during this call and the \
-     same spyc still runs, so whether the call took effect is unknown: check before trying it \
-     again (list_worktrees and list_scopes show what it made)";
+/// What the agent hears for a call the proxy won't send again: `lost`, how
+/// its spyc went, and that the call's outcome is unknown.
+pub(super) fn outcome_unknown(lost: &str) -> String {
+    format!(
+        "{lost}, so whether the call took effect is unknown: check before trying it again \
+         (list_worktrees and list_scopes show what it made)"
+    )
+}
+
+/// The jar led back to the same spyc, or one that can't be told from it.
+pub(super) const SAME_SPYC: &str =
+    "spyc's connection ended during this call and the same spyc still runs";
+/// No spyc took the pane back within the call's wait.
+pub(super) const NO_SPYC: &str =
+    "spyc's connection ended during this call and no spyc took this pane back in time";
+/// The proxy has no jar to follow, or the call was sent after a follow.
+pub(super) const ENDED: &str = "spyc's connection ended during this call";
 
 /// Whether a call sent to `sent_to` may be sent to `now`: only when they
 /// are two processes, by their pids or, for one pid, by their starts. One

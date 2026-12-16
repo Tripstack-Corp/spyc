@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::follow::{Binding, Outgoing, PaneJar, Upstream};
-use super::resend::{OUTCOME_UNKNOWN, another};
+use super::resend::{ENDED, NO_SPYC, SAME_SPYC, another, outcome_unknown};
 use super::server::annotate_initialize;
 use super::{log_bodies, mcp_log};
 
@@ -288,11 +288,12 @@ impl<W: Write> Proxy<'_, W> {
 
     /// The spyc went: follow the pane's jar to the next, and send it again
     /// what the agent waits on when the next is another spyc than the one
-    /// that went, which may have read it (#1989). A request already sent
-    /// again after a follow, and every request with no jar to follow, gets an
-    /// error; so does one the jar leads back to the same spyc, or to one that
-    /// can't be told from it, but `initialize`, which a follow replays to
-    /// every spyc it reaches. One the agent cancelled is let go.
+    /// that went, which may have read it (#1989). Every other request gets
+    /// an error saying its outcome is unknown: one sent after a follow, one
+    /// with no jar to follow, one no spyc takes back within its wait, and one
+    /// the jar leads back to the same spyc, or to one that can't be told from
+    /// it, but `initialize`, which a follow replays to every spyc it reaches.
+    /// One the agent cancelled is let go.
     fn gone(&mut self, error: &io::Error) -> io::Result<()> {
         mcp_log(&format!("proxy: the spyc went: {error}"));
         let went = self.upstream.take().and_then(|up| up.spyc());
@@ -302,7 +303,7 @@ impl<W: Write> Proxy<'_, W> {
                 continue;
             }
             if p.followed || self.jar.is_none() {
-                self.unanswered(&p.id, &format!("spyc MCP server went away ({error})"))?;
+                self.unanswered(&p.id, &outcome_unknown(ENDED))?;
             } else {
                 chased.push_back(p);
             }
@@ -313,17 +314,14 @@ impl<W: Write> Proxy<'_, W> {
                 break;
             }
             if let Some(p) = chased.pop_front() {
-                self.unanswered(
-                    &p.id,
-                    "spyc isn't running for this pane; the next call tries again",
-                )?;
+                self.unanswered(&p.id, &outcome_unknown(NO_SPYC))?;
             }
         }
         let again = another(went, self.upstream.as_ref().and_then(Upstream::spyc));
         for mut p in chased {
             if !again && !p.is_initialize() {
                 mcp_log("proxy: back at the spyc that had the call; it isn't sent again");
-                self.unanswered(&p.id, OUTCOME_UNKNOWN)?;
+                self.unanswered(&p.id, &outcome_unknown(SAME_SPYC))?;
                 continue;
             }
             p.followed = true;
