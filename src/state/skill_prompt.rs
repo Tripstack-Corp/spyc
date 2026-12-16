@@ -18,7 +18,7 @@ fn disk_path() -> Option<PathBuf> {
 #[must_use]
 pub fn declined(fingerprint: &str) -> bool {
     disk_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| crate::state::private::read_to_string(&p).ok())
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| {
             v.get("declined_fingerprint")
@@ -34,19 +34,16 @@ pub fn decline(fingerprint: &str) {
     let Some(path) = disk_path() else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     let body = serde_json::json!({ "declined_fingerprint": fingerprint });
     if let Ok(text) = serde_json::to_string(&body) {
-        let _ = crate::fs::write_atomic(&path, text.as_bytes());
+        let _ = crate::state::private::write(&path, text.as_bytes());
     }
 }
 
 /// Forget any decline, so the next launch offers again. Used by `:skill ask`.
 pub fn clear() {
     if let Some(path) = disk_path() {
-        let _ = std::fs::remove_file(path);
+        let _ = crate::state::private::remove(&path);
     }
 }
 

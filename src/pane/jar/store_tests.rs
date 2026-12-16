@@ -80,6 +80,34 @@ mod checks {
         drop(held);
     }
 
+    /// An entry whose `held` file is a link is judged by no file the link
+    /// names: the sweep leaves it, as it leaves one it can't tell is held.
+    #[test]
+    fn an_entry_whose_held_file_is_a_link_is_left() {
+        let dir = TestDir::new("jst");
+        let root = dir.path().join("jar-bin");
+        let sockets = sockets(dir.path());
+        let ours = entry(&root, "2.5.0-aaaaaaaaaaaa");
+        let linked = entry(&root, "2.5.0-eeeeeeeeeeee");
+        let elsewhere = dir.path().join("held-elsewhere");
+        std::fs::write(&elsewhere, b"").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, linked.join(store::HELD_FILE)).unwrap();
+        age(&linked);
+        let removed = store::sweep(&root, &sockets, &ours.join("spyc-jar"), store::UNTOUCHED);
+        assert_eq!(
+            removed,
+            [] as [PathBuf; 0],
+            "an entry was swept on what its held file's link names"
+        );
+        std::fs::remove_file(linked.join(store::HELD_FILE)).unwrap();
+        age(&linked);
+        assert_eq!(
+            store::sweep(&root, &sockets, &ours.join("spyc-jar"), store::UNTOUCHED),
+            [linked],
+            "premise: an old entry with no held file goes"
+        );
+    }
+
     /// What a spyc does with the entry it starts jars from (`store::start`):
     /// held, it survives another's sweep past the sweep's age; let go, it
     /// doesn't.

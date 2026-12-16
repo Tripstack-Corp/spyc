@@ -23,6 +23,7 @@ mod coexistence;
 mod control;
 mod git_diff_base;
 mod later_server;
+mod private_state;
 mod slow_replies;
 mod status_events;
 

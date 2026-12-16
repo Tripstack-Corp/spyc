@@ -187,7 +187,7 @@ pub fn archive_container(data: &[u8]) {
     let Some(format) = crate::archive::detect(name, body) else {
         return;
     };
-    let Ok(sandbox) = tempfile::tempdir() else {
+    let Ok(sandbox) = crate::state::private::temp_dir("spyc-fuzz-") else {
         return;
     };
     let root = sandbox.path();

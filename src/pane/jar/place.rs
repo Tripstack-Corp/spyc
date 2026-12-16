@@ -204,33 +204,9 @@ pub(super) fn sessions_dir(dirs: &[PathBuf]) -> PathBuf {
 }
 
 /// `dir` is a directory, not a link, owned by this user and closed to
-/// everyone else.
-pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = dir
-        .symlink_metadata()
-        .with_context(|| format!("look at {}", dir.display()))?;
-    anyhow::ensure!(
-        meta.file_type().is_dir(),
-        "{} isn't a directory (a link?); no jar is trusted there",
-        dir.display()
-    );
-    let uid = rustix::process::getuid().as_raw();
-    anyhow::ensure!(
-        meta.uid() == uid,
-        "{} belongs to uid {}, not this user's {uid}; no jar is trusted there",
-        dir.display(),
-        meta.uid()
-    );
-    let mode = meta.permissions().mode() & 0o777;
-    let others = mode & 0o077;
-    anyhow::ensure!(
-        others == 0,
-        "{} is open to others (mode {mode:o}); no jar is trusted there",
-        dir.display()
-    );
-    Ok(())
-}
+/// everyone else: the one check, which spyc's state directory goes through
+/// too.
+pub use crate::state::private::private_dir;
 
 /// The one check before a client trusts what a directory of jar sockets
 /// holds (finding 14, the 3.0 review's E2): `dir` and the directory it is in,
@@ -479,14 +455,14 @@ pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
 /// directory. A pane jar's token, named by its socket's 16 hex digits, is
 /// the sockets' sweep's. How many.
 fn sweep_session_tokens(place: &Place) -> usize {
-    let Ok(entries) = std::fs::read_dir(&place.tokens) else {
+    let Ok(entries) = crate::state::private::list(&place.tokens) else {
         return 0;
     };
     let sessions = sessions_dir(&place.dirs);
     let pane_jars = |name: &str| name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit());
     entries
-        .filter_map(Result::ok)
-        .filter_map(|e| e.file_name().to_str().map(String::from))
+        .into_iter()
+        .filter_map(|e| e.name.to_str().map(String::from))
         .filter(|name| !name.starts_with('.') && !pane_jars(name))
         .map(|name| sessions.join(format!("{name}.sock")))
         .filter(|socket| super::session::gone_on_evidence(socket))
