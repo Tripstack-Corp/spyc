@@ -68,6 +68,68 @@ fn taken_on(running: bool, pid: Option<u32>, handed_over: impl FnOnce() -> bool)
     running || (pid.is_none() && handed_over())
 }
 
+/// Why a session is another spyc's, so a restore of it here is a copy that
+/// takes none of its jars (#2037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// The spyc that saved it runs ([`Manifest::running`]).
+    Running,
+    /// Saved as no running spyc's, the session jar going by its name runs
+    /// its spyc.
+    SessionJar,
+    /// Saved as no running spyc's, the spyc that saved it holds its handover
+    /// lock: a `:detach` whose moved session's jar hasn't run yet.
+    HandingOver,
+    /// Saved as no running spyc's, a live process other than this spyc owns
+    /// a jar it names, and no running spyc's saved session names that jar.
+    JarsHeld,
+}
+
+/// What a judge of a saved session reads besides its jars (#2037).
+#[derive(Debug, Clone, Copy)]
+pub struct Around<'a> {
+    /// The session jars' directory.
+    pub sessions: &'a Path,
+    /// This spyc's own session jar, when it runs in one.
+    pub own: Option<&'a Path>,
+    /// The saved sessions' directory, where a handover's lock is.
+    pub saved: Option<&'a Path>,
+    /// Every saved session.
+    pub all: &'a [Manifest],
+}
+
+/// What a saved session's jars said when they were asked, once, for the
+/// `-r` picker's row and the restore of it, off spyc's loop (#2037).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Judged {
+    pub taken: Option<Taken>,
+    /// The jars it names that another live process owns.
+    pub held: HashSet<PathBuf>,
+    /// The jars it names that may be live and didn't answer in time: nothing
+    /// is concluded of them, so a restore neither takes nor offers them.
+    pub unanswered: HashSet<PathBuf>,
+}
+
+impl Judged {
+    /// A session whose spyc runs.
+    pub fn running() -> Self {
+        Self {
+            taken: Some(Taken::Running),
+            ..Self::default()
+        }
+    }
+
+    /// What a restore leaves out: what another process holds and what didn't
+    /// answer. A copy, of a session another spyc has, takes no jar and starts
+    /// every tab fresh, so it leaves out nothing.
+    pub fn left_out(&self) -> HashSet<PathBuf> {
+        if self.taken.is_some() {
+            return HashSet::new();
+        }
+        self.held.union(&self.unanswered).cloned().collect()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: u32,
@@ -272,6 +334,19 @@ pub(super) fn judged(
     )
 }
 
+/// Whether a live spyc holds the handover lock of the session saved in
+/// `dir` under `id` ([`crate::state::handover_lock::hold`]). No file, or one that can't be
+/// read, says no.
+fn handover_held(dir: &std::path::Path, id: u64) -> bool {
+    let Ok(file) = std::fs::File::open(crate::state::handover_lock::path(dir, id)) else {
+        return false;
+    };
+    matches!(
+        rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared),
+        Err(rustix::io::Errno::AGAIN)
+    )
+}
+
 impl Manifest {
     /// Every jar this session lists: its projects' tabs', its closed
     /// projects' and its captures' and tasks'.
@@ -365,8 +440,8 @@ impl Manifest {
             })
     }
 
-    /// Whether a spyc has this session, so a restore of it from elsewhere is
-    /// a copy that takes none of its jars: its spyc runs ([`Self::running`]),
+    /// Whether a spyc has this session ([`Judged::taken`]), so a restore of
+    /// it from elsewhere is a copy that takes none of its jars: its spyc runs ([`Self::running`]),
     /// or it was saved as no running spyc's and is on its way to another
     /// (#2037). It is while the session jar going by its name holds its lock
     /// and still runs its program, that jar's spyc taking it, and while a
@@ -375,23 +450,102 @@ impl Manifest {
     /// before its session jar runs. A crash leaves its jars with no owner and
     /// the lock free, or the jar holding only its spyc's exit: `spyc -r` takes
     /// the session whole. This spyc's own session, by its own session jar's
-    /// name, is its to take whoever holds the jars meanwhile.
-    pub fn taken(&self) -> bool {
+    /// name, is its to take whoever holds the jars meanwhile. A jar that may
+    /// be live and doesn't answer in time says nothing: it is left alone.
+    ///
+    /// Every jar it names is asked, so this runs off spyc's loop: a jar
+    /// that doesn't answer holds its asker for the describe's wait.
+    pub fn judge(&self) -> Judged {
         let own = crate::pane::jar::session::own_session();
-        self.taken_in(
-            &crate::pane::jar::place::this_users_sessions(),
-            own.as_deref(),
-        )
+        let saved = super::sessions_dir();
+        let all = super::load_manifests();
+        self.judge_in(Around {
+            sessions: &crate::pane::jar::place::this_users_sessions(),
+            own: own.as_deref(),
+            saved: saved.as_deref(),
+            all: &all,
+        })
     }
 
-    /// [`Self::taken`], the session jars in `sessions`, this spyc's own at
-    /// `own`.
-    pub fn taken_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
-        let handed_over = || {
+    /// [`Self::judge`], with what is `around` it.
+    pub fn judge_in(&self, around: Around<'_>) -> Judged {
+        use crate::pane::jar::Owned;
+        let Around {
+            sessions,
+            own,
+            saved,
+            all,
+        } = around;
+        if self.running_in(sessions, own) {
+            return Judged::running();
+        }
+        if taken_on(false, self.pid, || {
             crate::pane::jar::session::runs_spyc_named(sessions, &self.name, own)
-                || (!self.is_own(own) && self.jar_sockets().any(crate::pane::jar::owned_by_another))
-        };
-        taken_on(self.running_in(sessions, own), self.pid, handed_over)
+        }) {
+            return Judged {
+                taken: Some(Taken::SessionJar),
+                ..Judged::default()
+            };
+        }
+        let mut judged = Judged::default();
+        if self.is_own(own) {
+            return judged;
+        }
+        // A jar another live process owns holds the session only while no
+        // running spyc's saved session names it: one that does has taken
+        // it, as a restore of a dead giver's file does.
+        let mut on_its_way = false;
+        for socket in self.jar_sockets() {
+            match crate::pane::jar::owned(socket) {
+                Owned::ByAnother(pid) => {
+                    on_its_way |= !all.iter().any(|m| {
+                        m.id != self.id
+                            && pid.is_some()
+                            && m.pid == pid
+                            && m.jar_sockets().any(|s| s == socket)
+                            && m.running_in(sessions, own)
+                    });
+                    judged.held.insert(socket.to_path_buf());
+                }
+                Owned::Unanswered => {
+                    judged.unanswered.insert(socket.to_path_buf());
+                }
+                Owned::NotByAnother => {}
+            }
+        }
+        let handing = || saved.is_some_and(|dir| handover_held(dir, self.id));
+        if taken_on(false, self.pid, handing) {
+            judged.taken = Some(Taken::HandingOver);
+        } else if taken_on(false, self.pid, || on_its_way) {
+            judged.taken = Some(Taken::JarsHeld);
+        }
+        judged
+    }
+
+    /// [`Self::judge_in`] when no jar needs asking: the session's spyc runs,
+    /// or no socket it names is there and no session jar by its name holds
+    /// its lock. `None` when a jar must be asked, off spyc's loop.
+    pub fn judged_without_asking(&self, sessions: &Path, own: Option<&Path>) -> Option<Judged> {
+        if self.running_in(sessions, own) {
+            return Some(Judged::running());
+        }
+        let no_jar = !self.jar_sockets().any(|s| s.symlink_metadata().is_ok());
+        let no_session_jar =
+            self.pid.is_some() || !crate::pane::jar::session::held_named(sessions, &self.name, own);
+        (no_jar && no_session_jar).then(Judged::default)
+    }
+
+    /// Whether [`Self::judge_in`] finds the session taken.
+    #[cfg(test)]
+    pub fn taken_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
+        self.judge_in(Around {
+            sessions,
+            own,
+            saved: None,
+            all: &[],
+        })
+        .taken
+        .is_some()
     }
 
     /// Whether this is the session of the session jar at `own`, this spyc's.
@@ -406,21 +560,6 @@ impl Manifest {
             .flat_map(|p| &p.tabs)
             .filter_map(|t| t.jar_socket.as_deref())
             .chain(self.tasks.iter().map(|t| t.jar_socket.as_path()))
-    }
-
-    /// The jars this session names that another live spyc owns
-    /// ([`crate::pane::jar::owned_by_another`]): what a handover gave the
-    /// spyc that took it, which this session's spyc died before saving
-    /// without (#2037). None for this spyc's own session.
-    pub fn owned_elsewhere(&self) -> HashSet<PathBuf> {
-        let own = crate::pane::jar::session::own_session();
-        if self.is_own(own.as_deref()) {
-            return HashSet::new();
-        }
-        self.jar_sockets()
-            .filter(|s| crate::pane::jar::owned_by_another(s))
-            .map(Path::to_path_buf)
-            .collect()
     }
 
     /// This session without the tabs and tasks whose jars are `gone`, and

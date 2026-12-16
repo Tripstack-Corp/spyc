@@ -41,9 +41,11 @@ impl App {
             ));
             return;
         };
+        self.hold_handover(manifest.id);
         // SPYC-TRAP(move-saved-before-release): the session is on disk before
         // any jar is let go; a spyc that dies in between strands nothing.
         if let Err(e) = crate::state::sessions::save_session_durably(&manifest) {
+            self.let_go_handover();
             self.state.flash_error(format!(
                 "detach tab {label}: it wasn't saved, so it stays: {e:#}"
             ));

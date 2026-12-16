@@ -234,20 +234,30 @@ impl App {
     /// conversation another running spyc is in, whichever file saved it
     /// ([`restore_plans`]): a copy leaves its file's pid behind, and restoring
     /// that file again would resume the conversations the copy runs.
+    ///
+    /// Its jars are asked here, on the caller's thread; the `-r` picker asks
+    /// them off the loop and restores through [`Self::restore_session_judged`].
     pub fn restore_session(&mut self, manifest: &Manifest) -> Vec<Effect> {
+        let judged = manifest.judge();
+        self.restore_session_judged(manifest, &judged)
+    }
+
+    /// [`Self::restore_session`], with what `manifest`'s jars said.
+    pub(super) fn restore_session_judged(
+        &mut self,
+        manifest: &Manifest,
+        judged: &crate::state::sessions::Judged,
+    ) -> Vec<Effect> {
         // A session saved elsewhere comes back as a copy, as a running one's
         // does: the other spyc's file and tab ids stay its own (#1848). So
         // does a session a handover gives to its own jar's spyc, which takes
         // none of its jars (#2037).
-        let running = manifest.saved_elsewhere() || manifest.taken();
-        // What a handover gave another spyc before this session's spyc died
-        // stays that spyc's, never restored beside it (#2037).
-        let gone = if running {
-            std::collections::HashSet::default()
-        } else {
-            manifest.owned_elsewhere()
-        };
-        let manifest = &manifest.without_jars(&gone);
+        let running = manifest.saved_elsewhere() || judged.taken.is_some();
+        // What another live process holds, which a handover gave it before
+        // this session's spyc died, stays its own, never restored beside it;
+        // a jar that didn't answer is left alone, never taken as no one's
+        // (#2037).
+        let manifest = &manifest.without_jars(&judged.left_out());
         let Some(active) = manifest.active() else {
             self.state
                 .flash_error("session restore: the session has no projects");
@@ -318,7 +328,7 @@ impl App {
                 .collect();
         }
         self.record_open_roots();
-        self.flash_restored(manifest, running, &others);
+        self.flash_restored(manifest, judged, &others);
         effects
     }
 
@@ -675,7 +685,13 @@ impl App {
     /// What the restore came to, in one flash: whether it was a copy and why,
     /// then any tabs kept unopened and anything that went wrong opening a
     /// project, so none of them hides another.
-    fn flash_restored(&mut self, manifest: &Manifest, running: bool, others: &RestoreOutcome) {
+    fn flash_restored(
+        &mut self,
+        manifest: &Manifest,
+        judged: &crate::state::sessions::Judged,
+        others: &RestoreOutcome,
+    ) {
+        use crate::state::sessions::Taken;
         // The name came off disk, perhaps another machine's (#1848).
         let name = if manifest.name.is_empty() {
             "(unnamed)".to_owned()
@@ -685,11 +701,16 @@ impl App {
         let total = manifest.projects.len();
         let headline = if let Some(saved) = manifest.saved_where() {
             format!("restored a copy of {name}, {saved} — its agents start fresh here")
-        } else if running {
-            let whose = manifest.pid.map_or_else(
-                || "which its own jar's spyc is taking".to_owned(),
-                |pid| format!("running in pid {pid}"),
-            );
+        } else if let Some(taken) = judged.taken {
+            // Each says only what was found: a running pid, a session jar
+            // running its spyc, or a jar another process owns.
+            let whose = match (taken, manifest.pid) {
+                (Taken::Running, Some(pid)) => format!("running in pid {pid}"),
+                (Taken::Running, None) => "which another spyc runs".to_owned(),
+                (Taken::SessionJar, _) => "which its own jar's spyc is taking".to_owned(),
+                (Taken::HandingOver, _) => "which its spyc is handing to its own jar".to_owned(),
+                (Taken::JarsHeld, _) => "a jar of which another process owns".to_owned(),
+            };
             format!("restored a copy of {name}, {whose} — its agents start fresh here")
         } else if !others.unopened.is_empty() {
             format!(
@@ -708,6 +729,12 @@ impl App {
             .map(|p| p.deferred_tabs.len())
             .sum();
         let mut parts = self.restored_parts(headline, &manifest.name);
+        if !judged.unanswered.is_empty() {
+            parts.push(format!(
+                "{} jar(s) didn't answer and were left alone",
+                judged.unanswered.len()
+            ));
+        }
         if !others.held.is_empty() {
             parts.push(format!(
                 "{} tab(s) start fresh: another spyc has their conversations",
@@ -1209,7 +1236,11 @@ mod tests {
             // The restore's own flash, once its session is restored, says the
             // rename in full too, apart from the rename's own.
             app.state.flash = None;
-            app.flash_restored(&saved, false, &RestoreOutcome::default());
+            app.flash_restored(
+                &saved,
+                &crate::state::sessions::Judged::default(),
+                &RestoreOutcome::default(),
+            );
             let restored = app.flash_text().unwrap_or_default().to_string();
             let note = format!("SAME_NAME is another session's; this one goes by {name}");
             assert!(

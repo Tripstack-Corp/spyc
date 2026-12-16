@@ -233,6 +233,11 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   scope claims alone. A session whose spyc died while it moved a project
   or tab out comes back without what moved, which the new session's spyc
   has.
+- **Checking a session's jars** — the picker asks each session's jars as it
+  opens, and a row says `checking` until they answer; picking it then waits
+  for them, saying so, while the picker stays drawn. A jar that doesn't
+  answer in time is left alone: its row says `no answer`, and restoring
+  the session leaves that tab out rather than take its jar.
 - **Conversations another spyc is in** — whichever session you restore,
   a tab that would resume a conversation another running spyc's agent is
   in starts its agent fresh instead, leaving that spyc its scope claims,

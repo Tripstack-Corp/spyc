@@ -215,6 +215,7 @@ impl App {
         self.state.pending_worktrees = None;
         self.state.pending_projects = None;
         self.state.pending_sessions = None;
+        self.state.session_pick = None;
         self.view.pending_history_pick = None;
         self.view.pending_jump_history = None;
     }
@@ -468,46 +469,31 @@ impl App {
                 }
                 KeyCode::Char(c @ '1'..='9') => {
                     // Direct selection by the `[N]` shown on the row.
-                    let sessions = self
-                        .state
-                        .pending_sessions
-                        .take()
-                        .expect("guarded by is_some check above");
                     let idx = (c as u8 - b'1') as usize;
-                    if let Some(session) = sessions.get(idx) {
-                        let session = session.clone();
-                        self.clear_pager();
-                        self.view.needs_full_repaint = true;
-                        return Some(self.restore_or_ask(session));
+                    if let Some(fx) = self.pick_session(idx) {
+                        return Some(fx);
                     }
-                    self.state.pending_sessions = Some(sessions);
                 }
                 KeyCode::Enter => {
                     let cursor = view.picker_cursor.unwrap_or(0);
-                    let sessions = self
-                        .state
-                        .pending_sessions
-                        .take()
-                        .expect("guarded by is_some check above");
                     if cursor < Self::SESSION_PICKER_HEADER_ROWS {
                         // "New session" header.
+                        self.state.pending_sessions = None;
+                        self.state.session_pick = None;
                         self.clear_pager();
                         self.view.needs_full_repaint = true;
                         self.state.flash_info("new session");
                         return Some(Vec::new());
                     }
                     let idx = cursor - Self::SESSION_PICKER_HEADER_ROWS;
-                    if let Some(session) = sessions.get(idx) {
-                        let session = session.clone();
-                        self.clear_pager();
-                        self.view.needs_full_repaint = true;
-                        return Some(self.restore_or_ask(session));
+                    if let Some(fx) = self.pick_session(idx) {
+                        return Some(fx);
                     }
-                    self.state.pending_sessions = Some(sessions);
                 }
                 KeyCode::Char('n' | 'N') => {
                     self.clear_pager();
                     self.state.pending_sessions = None;
+                    self.state.session_pick = None;
                     self.view.needs_full_repaint = true;
                     self.state.flash_info("new session");
                     return Some(Vec::new());

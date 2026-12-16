@@ -202,6 +202,11 @@ pub enum Wake {
     /// `apply_pane_starts` and `apply_capture_starts` drain it in the
     /// pre-recv scan.
     PaneStart,
+    /// A `-r` picker session's jars answered (`App::judge_sessions`), and
+    /// what they said landed on `runtime.sessions_judged`. Payloadless, same
+    /// shape as `JumpDefault`; `apply_sessions_judged` drains it in the
+    /// pre-recv scan.
+    SessionsJudged,
     /// The switcher's closed rows (`spawn_closed_rows`) were read and landed
     /// on `runtime.closed_rows_results`. Payloadless, same shape as
     /// `JumpDefault`; `apply_closed_rows` drains it in the pre-recv scan.

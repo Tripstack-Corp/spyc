@@ -133,7 +133,7 @@ pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use take::{
-    NoToken, OtherSpyc, OwnedElsewhere, held_says, owned_by_another, owned_elsewhere_now,
+    NoToken, OtherSpyc, Owned, OwnedElsewhere, held_says, owned, owned_elsewhere_now,
     took_over_from,
 };
 pub use tokens::{

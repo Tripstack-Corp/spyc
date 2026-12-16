@@ -17,8 +17,9 @@ mod resume_token;
 mod saved_path;
 mod spared;
 pub use manifest::{
-    ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
-    SavedTask, another_spyc_runs, label_of, parse_manifest, project_list_label,
+    Around, ClosedProject, Held, Judged, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive,
+    SavedProject, SavedTask, Taken, another_spyc_runs, label_of, parse_manifest,
+    project_list_label,
 };
 pub use program_state::SavedProgramState;
 pub use resume_token::{
