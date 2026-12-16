@@ -2883,9 +2883,14 @@ check of a late edit and the clean-up of an addition look, read, move and
 remove through the held handle; the pager reads a member at
 `state::private::member_path`, which on Linux names it through
 `/proc/<pid>/fd/<fd>`; and an editor is handed a copy in a new private
-temporary folder (`App::editor_target`), whose saves are put back through
-the held root at the next check for changes when their bytes differ from the
-staged copy's (`App::put_back_edits`). On macOS, which has no `/proc`, the
+folder under the state root, `edits/<pid>-<unique>`, named as the pager names
+a member (`App::editor_target`). spyc holds that folder open
+(`state::private::HeldFolder`) and reads a save back only through its handle,
+and only a plain file of the user's with one link, at most 256 MiB (it is
+read whole on the loop's thread): a folder swapped in for it, or a link or a
+FIFO planted as the copy, is never read. A save is put back through the held
+root at the next check for changes when its bytes differ from the staged
+copy's (`App::put_back_edits`). On macOS, which has no `/proc`, the
 pager, `$PAGER`, a jar's upgrade and a program run from the store get the
 path where the held root is now (`F_GETPATH`), once no folder above it is
 one another user could change (`state::private::run::loose_folder`).

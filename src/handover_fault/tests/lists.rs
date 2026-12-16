@@ -742,7 +742,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/app/archive/edits.rs",
         "editor_target",
-        "a member's copy for the user's editor, in a private temporary directory",
+        "a member's copy for the user's editor, in a private folder under the state directory",
     ),
     (
         "src/app/archive/edits.rs",

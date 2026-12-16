@@ -19,10 +19,12 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{FileType, Mode, OFlags};
 use spyc_jar::store::Untrusted;
 
+mod held_folder;
 mod run;
 mod settle;
 #[cfg(test)]
 mod tests;
+pub use held_folder::{HeldFolder, MAX_READ_BACK, edit_folder};
 pub use run::{held_path, jar_path, member_path, run_path};
 pub use settle::settle_root;
 #[cfg(test)]

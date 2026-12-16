@@ -28,16 +28,20 @@ pub struct StagingWatch {
     tx: Sender<Seen>,
 }
 
-/// A member's staged copy handed to an editor as a copy in a private
-/// temporary folder (`App::editor_target`). The folder goes when this does.
+/// A member's staged copy handed to an editor as a copy in a private folder
+/// under the state root that spyc holds open (`App::editor_target`). The
+/// folder goes when this does.
 #[derive(Debug)]
 pub struct EditorCopy {
     archive: PathBuf,
     staged: PathBuf,
+    /// The copy's path, by which a failed put-back names it.
     copy: PathBuf,
+    /// The copy's name in `folder`.
+    name: std::ffi::OsString,
     /// The copy's size and modification time when spyc last looked.
     seen: Option<(u64, std::time::SystemTime)>,
-    _dir: tempfile::TempDir,
+    folder: crate::state::private::HeldFolder,
 }
 
 /// What a staging watch saw.
@@ -156,35 +160,50 @@ impl App {
     }
 
     /// The file an editor is handed for `real`. A member's staged copy is
-    /// copied, read through the held state root, into a new private
-    /// temporary folder (`state::private::temp_dir`), so the editor never
-    /// writes into the state directory by a path; [`Self::put_back_edits`]
-    /// puts what it saves there back. Any other file is itself.
+    /// copied, read through the held state root, into a new private folder
+    /// under the state root that spyc holds open
+    /// (`state::private::edit_folder`), and named for the editor as the
+    /// pager names a member (`state::private::member_path`);
+    /// [`Self::put_back_edits`] reads what it saves there back through the
+    /// held folder. A member over `state::private::MAX_READ_BACK` bytes,
+    /// whose save spyc wouldn't read back, is refused. Any other file is
+    /// itself.
     pub(in crate::app) fn editor_target(&mut self, real: &Path) -> anyhow::Result<PathBuf> {
         use anyhow::Context as _;
+        use crate::state::private::{self, MAX_READ_BACK};
         let Some((archive, _)) = self.staged_owner(real) else {
             return Ok(real.to_path_buf());
         };
         if let Some(open) = self.runtime.editor_copies.iter().find(|c| c.staged == real) {
-            return Ok(open.copy.clone());
+            return Ok(private::member_path(&open.copy)?);
         }
+        let name = real.file_name().context("a staged copy has a name")?;
         let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut crate::state::private::open_member(real)?, &mut bytes)
-            .with_context(|| format!("reading {}", real.display()))?;
-        let dir = crate::state::private::temp_dir("spyc-edit-")?;
-        let copy = dir
-            .path()
-            .join(real.file_name().context("a staged copy has a name")?);
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(private::open_member(real)?, MAX_READ_BACK + 1),
+            &mut bytes,
+        )
+        .with_context(|| format!("reading {}", real.display()))?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_READ_BACK {
+            anyhow::bail!(
+                "{} is more than {MAX_READ_BACK} bytes, more than spyc reads back from an editor",
+                real.display()
+            );
+        }
+        let folder = private::edit_folder()?;
+        let copy = folder.path().join(name);
         crate::state::private::write(&copy, &bytes)
             .with_context(|| format!("writing {}", copy.display()))?;
+        let named = private::member_path(&copy)?;
         self.runtime.editor_copies.push(EditorCopy {
             archive,
             staged: real.to_path_buf(),
-            seen: stamp(&copy),
-            copy: copy.clone(),
-            _dir: dir,
+            seen: folder.stamp(name),
+            copy,
+            name: name.to_os_string(),
+            folder,
         });
-        Ok(copy)
+        Ok(named)
     }
 
     /// The file an editor is handed for `real`, watched for edits when it is
@@ -203,8 +222,11 @@ impl App {
 
     /// Put each editor's copy whose size or time changed since spyc last
     /// looked back in its staged copy, through the held state root, when
-    /// its bytes differ from the staged ones. A copy whose mount is gone is
-    /// dropped with its folder.
+    /// its bytes differ from the staged ones. The copy is read through its
+    /// held folder (`state::private::HeldFolder::read`): a link, a FIFO, a
+    /// file of another user's or one past its limit there is refused and
+    /// said, never read. A copy whose mount is gone is dropped with its
+    /// folder.
     pub(in crate::app) fn put_back_edits(&mut self) {
         if self.runtime.editor_copies.is_empty() {
             return;
@@ -215,13 +237,23 @@ impl App {
             .retain(|c| mounts.get(&c.archive).is_some());
         let mut failed = Vec::new();
         for c in &mut self.runtime.editor_copies {
-            let now = stamp(&c.copy);
+            let now = c.folder.stamp(&c.name);
             if now == c.seen {
                 continue;
             }
             c.seen = now;
-            let Ok(saved) = std::fs::read(&c.copy) else {
+            if now.is_none() {
                 continue;
+            }
+            let saved = match c
+                .folder
+                .read(&c.name, crate::state::private::MAX_READ_BACK)
+            {
+                Ok(saved) => saved,
+                Err(e) => {
+                    failed.push(format!("archive: {} isn't put back: {e:#}", c.copy.display()));
+                    continue;
+                }
             };
             let mut staged = Vec::new();
             let same = crate::state::private::open_member(&c.staged)
@@ -653,12 +685,6 @@ fn changed_among(mount: &ArchiveMount, candidates: &[String]) -> Vec<String> {
         })
         .cloned()
         .collect()
-}
-
-/// The size and modification time of the file at `path`.
-fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
-    let md = std::fs::metadata(path).ok()?;
-    Some((md.len(), md.modified().ok()?))
 }
 
 /// Whether anything staged differs from what spyc recorded when it wrote it.
