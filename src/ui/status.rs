@@ -157,6 +157,10 @@ const ELLIPSIS: &str = "...";
 /// segment gives way to it.
 const PATH_FLOOR: usize = 16;
 
+/// The columns the path keeps beside the suffix: with fewer, the suffix isn't
+/// drawn at all, so the terminal's edge never cuts it short.
+const SUFFIX_PATH_FLOOR: usize = 8;
+
 /// The status bar's mark for `unread` stderr lines, `⚠3` or `⚠99+`; `None`
 /// when there are none.
 pub fn stderr_notice(unread: u64) -> Option<String> {
@@ -402,12 +406,10 @@ impl StatusBar<'_> {
             self.session_text(avail.saturating_sub(emoji_w + project_w + git_w + agent_w + 1));
         let session_w = width_of(&session_text);
         // A suffix segment is ` text ` plus its separator; the path's is ` path `.
-        let (suffix, short) = self.fitting_suffix(
-            avail.saturating_sub(emoji_w + project_w + session_w + git_w + agent_w + 1),
-            |s| if s.is_empty() { 0 } else { dw(s) + 3 },
-            dw(self.path) + 2,
-        );
-        let suffix_text = (!suffix.is_empty()).then(|| format!(" {suffix} "));
+        let room = avail.saturating_sub(emoji_w + project_w + session_w + git_w + agent_w + 1);
+        let cost = |s: &str| if s.is_empty() { 0 } else { dw(s) + 3 };
+        let (suffix, short) = self.fitting_suffix(room, cost, dw(self.path) + 2);
+        let suffix_text = whole_suffix(suffix, room);
         let suffix_w = width_of(&suffix_text);
 
         // path_budget = avail − (emoji + optional segments + path-sep).
@@ -541,7 +543,7 @@ impl StatusBar<'_> {
         let suffix_w = cost(suffix);
 
         let path_budget = avail.saturating_sub(pre_w + suffix_w);
-        let (path_disp, suffix_disp) = if path_budget >= 8 {
+        let (path_disp, suffix_disp) = if path_budget >= SUFFIX_PATH_FLOOR {
             (truncate_middle(self.path, path_budget), suffix.to_string())
         } else {
             let budget = avail.saturating_sub(pre_w);
@@ -587,6 +589,15 @@ impl StatusBar<'_> {
             bar.push(Span::styled(": ", bold));
         }
     }
+}
+
+/// The suffix's segment, ` suffix `, when it fits whole in `room` with the
+/// path's padded text keeping [`SUFFIX_PATH_FLOOR`] columns beside it, as in
+/// mono; otherwise none, so the terminal's edge never cuts it short.
+fn whole_suffix(suffix: &str, room: usize) -> Option<String> {
+    let text = format!(" {suffix} ");
+    let need = dw(&text) + 1 + SUFFIX_PATH_FLOOR + 2;
+    (!suffix.is_empty() && room >= need).then_some(text)
 }
 
 /// The chips' room in an `avail`-wide bar: a third of it, less the powerline

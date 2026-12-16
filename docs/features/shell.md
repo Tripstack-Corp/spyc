@@ -24,7 +24,10 @@ Three modes of running commands, each for a different use case:
   system words it (`Killed`, `Segmentation fault`).
   A command in a jar can end with no exit to show: `exit unknown` when
   its jar couldn't learn how it ended, `jar lost` when its jar went, and
-  `detached` or `not started` as a tab says them. The title's glyph is
+  `detached` or `not started` as a tab says them. A task `spyc -r`
+  restores says `jar unreachable` when its jar can't be found or reached
+  and nothing shows that it ended, as when a logout has emptied the jars'
+  directory: its program may still run there. The title's glyph is
   `✓` for `exit 0`, `✗` for any other code or a signal, and `?` when
   there's no exit to judge by: never a number, never success.
 - **!!** — repeat the last captured command.
@@ -284,7 +287,7 @@ a capture runs, as it is for a tab.
   `:fg` on a paused task auto-resumes before re-attaching.
 - A task that completes while in the background fires a flash:
   `task #N: cmd — exit 0 (43s)`, or `— signal 9`, `— exit unknown`,
-  `— jar lost` as it ended.
+  `— jar lost`, `— jar unreachable` as it ended.
 - **`:task-to-pane`** / **`:task-to-pane N`** promotes a
   backgrounded task to a new pane tab. The process keeps running
   through the move, the tab opens showing what the task viewer
