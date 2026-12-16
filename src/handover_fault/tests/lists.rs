@@ -741,6 +741,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/edits.rs",
+        "editor_target",
+        "a member's copy for the user's editor, in a private folder under the state directory",
+    ),
+    (
+        "src/app/archive/edits.rs",
+        "put_back_edits",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/edits.rs",
         "start",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
@@ -790,13 +800,8 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a scratch or chosen file for viewing or saving what is shown",
     ),
     (
-        "src/app/mermaid_ops.rs",
-        "open_png",
-        "a scratch or chosen file for viewing or saving what is shown",
-    ),
-    (
-        "src/app/pager_handler/image.rs",
-        "open_image_externally",
+        "src/app/image_ops.rs",
+        "write_viewer_file",
         "a scratch or chosen file for viewing or saving what is shown",
     ),
     (
@@ -806,12 +811,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/tasks.rs",
-        "new_capture_spill",
+        "capture_spill_in",
         "a capture's spill file, in its own temporary directory",
     ),
     (
         "src/app/worktree_clean.rs",
         "archive_dirty",
+        "a git worktree's files and its admin files",
+    ),
+    (
+        "src/app/worktree_clean.rs",
+        "staging_dir",
         "a git worktree's files and its admin files",
     ),
     (
@@ -841,12 +851,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "symlink",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/archive/read/mod.rs",
-        "apply_mode",
+        "link_member",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -893,16 +898,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/fs/atomic.rs",
         "write_atomic_with_permissions",
-        "the write helper itself: a call to it counts as a write wherever it is",
-    ),
-    (
-        "src/fs/atomic.rs",
-        "write_durable",
-        "the write helper itself: a call to it counts as a write wherever it is",
-    ),
-    (
-        "src/fs/atomic.rs",
-        "copy_atomic",
         "the write helper itself: a call to it counts as a write wherever it is",
     ),
     (
@@ -1077,6 +1072,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/store.rs",
+        "hold",
+        "the lock file a spyc keeps on its store entry, which no handover writes",
+    ),
+    (
+        "src/pane/jar/store.rs",
         "put",
         "the store of spyc-jar binaries",
     ),
@@ -1213,6 +1213,21 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
     ),
     (
+        "src/state/private.rs",
+        "make_one",
+        "the state directory's write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/state/private.rs",
+        "open_root",
+        "the state directory's write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
+        "src/state/private.rs",
+        "temp_dir",
+        "the state directory's write helper itself: a call to it counts as a write wherever it is",
+    ),
+    (
         "src/state/sessions/mod.rs",
         "save_in",
         "the body of a session save: save_session and save_session_durably tell once it returns",
@@ -1244,7 +1259,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/stderr_capture.rs",
-        "start_in",
+        "open_log",
         "the per-run standard-error log",
     ),
     (

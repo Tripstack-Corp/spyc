@@ -4,7 +4,6 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io::Read;
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
@@ -62,10 +61,7 @@ impl RecordFile {
 /// Explicit per-pane home values outrank rc values, preserving restore/fork identity.
 /// The private file stays owned by the host and disappears when its pane closes.
 pub fn prepare(args: &mut [String], env: &[(&str, &str)]) -> anyhow::Result<RecordFile> {
-    let dir = tempfile::Builder::new()
-        .prefix("spyc-launch-")
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir()?;
+    let dir = crate::state::private::temp_dir("spyc-launch-")?;
     let record = tempfile::NamedTempFile::new_in(dir.path())?;
     let path = record
         .path()
@@ -100,6 +96,7 @@ pub fn prepare(args: &mut [String], env: &[(&str, &str)]) -> anyhow::Result<Reco
 mod tests {
     use super::*;
     use crate::fork_lock::Fork;
+    use std::os::unix::fs::PermissionsExt;
 
     /// A complete record is `HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR`, each
     /// ended by a NUL.

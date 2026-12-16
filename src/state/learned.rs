@@ -88,7 +88,7 @@ impl Learned {
         let Some(path) = Self::disk_path() else {
             return Self::default();
         };
-        let text = match std::fs::read_to_string(&path) {
+        let text = match crate::state::private::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
             Err(e) => {
@@ -107,11 +107,8 @@ impl Learned {
         let Some(path) = Self::disk_path() else {
             return Ok(());
         };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::fs::write_atomic(&path, text.as_bytes())
+        crate::state::private::write(&path, text.as_bytes())
     }
 }
 

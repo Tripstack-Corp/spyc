@@ -1659,8 +1659,9 @@ fn inode(path: &Path) -> u64 {
 
 /// Decision L: this build's `spyc-jar` goes into the store under its version
 /// and the first 12 hex digits of its SHA-256,
-/// written whole, `0555`, in a marked private directory a jar knows as a
-/// store; a second start uses that entry again, never writing it twice.
+/// written whole, `0700` (this user's alone, the owner's ruling of
+/// 2026-12-14), in a marked private directory a jar knows as a store; a
+/// second start uses that entry again, never writing it twice.
 #[test]
 fn the_store_holds_this_build_under_its_hash() {
     use std::os::unix::fs::PermissionsExt;
@@ -1679,7 +1680,7 @@ fn the_store_holds_this_build_under_its_hash() {
     assert_eq!(entry, root.join(name).join("spyc-jar"));
     assert_eq!(sha256_of(&entry), sha256_of(&source));
     let mode = std::fs::metadata(&entry).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o555);
+    assert_eq!(mode, 0o700, "a jar binary is open to other users");
     assert_eq!(
         spyc_jar::store::store_of(&entry),
         Some(root.clone()),
@@ -1747,6 +1748,50 @@ fn a_store_copy_that_cant_be_used_falls_back_to_the_binary_beside_spyc() {
     .unwrap();
     let got = store::install(&root, &source, built_jars_build());
     assert!(matches!(got, store::Binary::Beside(..)), "{got:?}");
+}
+
+/// An entry that is a link, or one other users can write, is never run,
+/// even when what it holds hashes to its name: jars start from the
+/// `spyc-jar` beside spyc instead. One other users can write is moved
+/// aside, and the next install makes the entry anew.
+#[test]
+fn an_entry_that_is_a_link_or_open_to_others_is_never_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = short_dir();
+    let root = dir.path().join("jar-bin");
+    let source = built_jar();
+    let store::Binary::Entry(entry) = store::install(&root, &source, built_jars_build()) else {
+        panic!("premise: the entry is made");
+    };
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::rename(&entry, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &entry).unwrap();
+    let got = store::install(&root, &source, built_jars_build());
+    assert!(
+        matches!(got, store::Binary::Beside(..)),
+        "an entry that is a link was run: {got:?}"
+    );
+    std::fs::remove_file(&entry).unwrap();
+    std::fs::rename(&elsewhere, &entry).unwrap();
+    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o770)).unwrap();
+    let got = store::install(&root, &source, built_jars_build());
+    assert!(
+        matches!(got, store::Binary::Beside(..)),
+        "an entry other users can write was run: {got:?}"
+    );
+    let mut aside = entry.file_name().unwrap().to_os_string();
+    aside.push(".open-to-others");
+    let aside = entry.with_file_name(aside);
+    assert!(
+        entry.symlink_metadata().is_err() && aside.is_file(),
+        "the entry other users could write wasn't moved aside to {}",
+        aside.display()
+    );
+    assert_eq!(
+        store::install(&root, &source, built_jars_build()),
+        store::Binary::Entry(entry),
+        "premise: the next install makes the entry anew, this user's alone, and uses it"
+    );
 }
 
 /// macOS scans a new executable before its first run and scans one at a

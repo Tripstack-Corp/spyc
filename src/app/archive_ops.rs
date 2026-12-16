@@ -210,7 +210,7 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             // Before the read, on this thread — see `reset_staging` and `hold`.
             let held = hold.and_then(|late| super::archive::hold_late_edits(&late, &staging_root));
             if reset_staging {
-                let _ = std::fs::remove_dir_all(&staging_root);
+                let _ = crate::state::private::remove_tree(&staging_root);
             }
             let outcome = carry_then(
                 readdress(
@@ -291,7 +291,7 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
         }
         ArchiveOp::Clean { staging_roots } => {
             for root in staging_roots {
-                let _ = std::fs::remove_dir_all(&root);
+                let _ = crate::state::private::remove_tree(&root);
             }
             ArchiveOutcome::Cleaned
         }

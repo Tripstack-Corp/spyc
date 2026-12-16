@@ -2,7 +2,10 @@
 //! streaming a compressed tar into staging, and materializing one member.
 //!
 //! Everything here runs on a worker thread — indexing a large tar means
-//! decompressing it, which must never happen on the event loop.
+//! decompressing it, which must never happen on the event loop. Every write
+//! into a staging tree, and every look at one, goes through
+//! `crate::state::private`, under the state root walked down from the handle
+//! of the root spyc's start checked.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
@@ -17,6 +20,7 @@ use super::index::{
     ArchiveEntryKind, ArchiveIndex, Draft, IndexBuilder, IndexEntry, Locator, Pushed, normalize,
 };
 use super::scan::IndexFacts;
+use crate::state::private;
 
 /// An indexed archive, plus what was odd about it.
 #[derive(Debug)]
@@ -147,7 +151,7 @@ pub fn stream_mount(
         ArchiveFormat::TarZst => Box::new(zstd::stream::read::Decoder::new(BufReader::new(file))?),
         _ => bail!("{} is not a streamed format", format.label()),
     };
-    std::fs::create_dir_all(staging_root)
+    private::make_dir(staging_root)
         .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
 
     let mut builder = IndexBuilder::new(cap);
@@ -250,7 +254,7 @@ pub fn restage_missing(
             continue;
         };
         let staged = entry_in_index.staging_rel();
-        if staging_root.join(&staged).exists() {
+        if private::look(&staging_root.join(&staged)).is_ok() {
             continue;
         }
         // Refilling a member that was already admitted at mount time — the
@@ -293,15 +297,14 @@ fn write_member<R: Read>(
     };
     match draft.kind {
         ArchiveEntryKind::Dir => {
-            std::fs::create_dir_all(&dest)
-                .with_context(|| format!("creating {}", dest.display()))?;
+            private::make_dir(&dest).with_context(|| format!("creating {}", dest.display()))?;
         }
         ArchiveEntryKind::Symlink => {
             let target = draft.link_target.as_deref().unwrap_or_default();
             create_parent(&dest)?;
             if link_target_contained(staging_root, &dest, target) {
-                let _ = std::fs::remove_file(&dest);
-                symlink(target, &dest)?;
+                let _ = private::remove(&dest);
+                link_member(target, &dest)?;
             } else {
                 // A link out of the mount is the tar-slip shape: list it, but
                 // don't create something that points at the real filesystem.
@@ -310,14 +313,14 @@ fn write_member<R: Read>(
         }
         ArchiveEntryKind::File => {
             create_parent(&dest)?;
-            let mut out =
-                File::create(&dest).with_context(|| format!("writing {}", dest.display()))?;
+            let mut out = private::open_file(&dest, rustix::fs::OFlags::TRUNC)
+                .with_context(|| format!("writing {}", dest.display()))?;
             // One byte past the allowance: enough for the caller to see the
             // budget was exceeded, without copying the rest of a bomb to find out.
             let wrote = std::io::copy(&mut entry.take(allowance.saturating_add(1)), &mut out)
                 .with_context(|| format!("writing {}", dest.display()))?;
             out.flush()?;
-            apply_mode(&dest, draft.mode);
+            apply_mode(&out, draft.mode);
             return Ok(wrote);
         }
     }
@@ -332,11 +335,11 @@ pub fn materialize(archive: &Path, entry: &IndexEntry, staging_root: &Path) -> R
     // skip — materialize is called for one member the user asked for, so the
     // refusal has somewhere to be reported.
     let dest = contained_dest(staging_root, entry.staging_rel())?;
-    if dest.exists() {
+    if private::look(&dest).is_ok() {
         return Ok(dest);
     }
     if entry.kind == ArchiveEntryKind::Dir {
-        std::fs::create_dir_all(&dest).with_context(|| format!("creating {}", dest.display()))?;
+        private::make_dir(&dest).with_context(|| format!("creating {}", dest.display()))?;
         return Ok(dest);
     }
     if !entry.readable {
@@ -362,21 +365,16 @@ pub fn materialize(archive: &Path, entry: &IndexEntry, staging_root: &Path) -> R
         if !link_target_contained(staging_root, &dest, &target) {
             bail!("{}: symlink points outside the archive", entry.inner);
         }
-        symlink(&target, &dest)?;
+        link_member(&target, &dest)?;
         return Ok(dest);
     }
-    // Write through a temp file in the destination directory: a failed or
-    // interrupted extraction must not leave a short file that later reads as
-    // materialized.
-    let dir = dest.parent().unwrap_or(staging_root);
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)
-        .with_context(|| format!("staging {}", dest.display()))?;
-    tmp.write_all(&bytes)
-        .with_context(|| format!("staging {}", dest.display()))?;
-    tmp.persist(&dest)
-        .map_err(|e| e.error)
-        .with_context(|| format!("staging {}", dest.display()))?;
-    apply_mode(&dest, entry.mode);
+    // Put in place whole, through a temp file in the destination directory:
+    // a failed or interrupted extraction must not leave a short file that
+    // later reads as materialized.
+    private::write(&dest, &bytes).with_context(|| format!("staging {}", dest.display()))?;
+    if let Ok(file) = private::open_read(&dest) {
+        apply_mode(&file, entry.mode);
+    }
     Ok(dest)
 }
 
@@ -529,11 +527,12 @@ fn tar_draft<R: Read>(
 /// directory is pathological, and its members are still listed and readable from
 /// the container.
 ///
-/// The alternative — per-component `openat`/`O_NOFOLLOW` — is airtight against a
-/// concurrent attacker racing the walk, but needs directory descriptors threaded
-/// through every write site and a new dependency for the `*at` family. Staging
-/// lives in spyc's own private directory, so the race needs local write access
-/// there; refusing links closes the archive-controlled hazard with std alone.
+/// Each step is looked at, and each write later made, through
+/// `crate::state::private`: under the state root, a folder at a time from the
+/// handle of the root spyc's start checked, never through a link, so a link
+/// swapped in for the root, or a folder above it, since then sends nothing
+/// elsewhere. The canonical check names the tree by that handle too
+/// ([`private::held_path`]).
 fn contained_dest(staging_root: &Path, inner: impl AsRef<Path>) -> Result<PathBuf> {
     let inner = inner.as_ref();
     let shown = inner.display();
@@ -541,9 +540,9 @@ fn contained_dest(staging_root: &Path, inner: impl AsRef<Path>) -> Result<PathBu
     // container nothing has created it yet — the old code brought it into being
     // as a side effect of `create_parent`. Creating it here keeps that, and it is
     // the one directory in the walk we know is ours rather than the archive's.
-    std::fs::create_dir_all(staging_root)
+    private::make_dir(staging_root)
         .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
-    let root = std::fs::canonicalize(staging_root)
+    let root = std::fs::canonicalize(private::held_path(staging_root))
         .with_context(|| format!("resolving staging root {}", staging_root.display()))?;
 
     // Only plain names may participate. `normalize` already rejects `..` and a
@@ -568,11 +567,11 @@ fn contained_dest(staging_root: &Path, inner: impl AsRef<Path>) -> Result<PathBu
     let mut parts = names.into_iter().peekable();
     while let Some(part) = parts.next() {
         let next = cur.join(part);
-        match std::fs::symlink_metadata(&next) {
-            Ok(md) if md.file_type().is_symlink() => {
+        match private::look(&next) {
+            Ok(at) if at.is_link() => {
                 bail!("{shown}: path traverses a symlink at {}", next.display());
             }
-            Ok(md) if md.is_dir() => cur = next,
+            Ok(at) if at.is_dir() => cur = next,
             Ok(_) => {
                 // A file where a directory is needed. Legal only as the last
                 // component — that's the member itself being replaced.
@@ -597,7 +596,7 @@ fn contained_dest(staging_root: &Path, inner: impl AsRef<Path>) -> Result<PathBu
     // here to fail loudly if that stops being true.
     let mut probe = cur.as_path();
     loop {
-        match crate::paths::canonical_contains(&root, probe) {
+        match crate::paths::canonical_contains(&root, &private::held_path(probe)) {
             Some(true) => break,
             Some(false) => bail!("{shown}: resolves outside the staging root"),
             None => match probe.parent() {
@@ -644,7 +643,7 @@ fn link_target_contained(staging_root: &Path, dest: &Path, target: &str) -> bool
     let Some(parent) = dest.parent() else {
         return false;
     };
-    let Ok(mut at) = std::fs::canonicalize(parent) else {
+    let Ok(mut at) = std::fs::canonicalize(private::held_path(parent)) else {
         return false;
     };
 
@@ -680,7 +679,10 @@ fn link_target_contained(staging_root: &Path, dest: &Path, target: &str) -> bool
                         // Only descent left, so the deepest resolved directory
                         // decides it.
                         at.pop();
-                        return crate::paths::canonical_contains(staging_root, &at) == Some(true);
+                        return crate::paths::canonical_contains(
+                            &private::held_path(staging_root),
+                            &at,
+                        ) == Some(true);
                     }
                 }
             }
@@ -688,26 +690,25 @@ fn link_target_contained(staging_root: &Path, dest: &Path, target: &str) -> bool
             _ => return false,
         }
     }
-    crate::paths::canonical_contains(staging_root, &at) == Some(true)
+    crate::paths::canonical_contains(&private::held_path(staging_root), &at) == Some(true)
 }
 
 fn create_parent(dest: &Path) -> Result<()> {
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
+        private::make_dir(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
     Ok(())
 }
 
 #[cfg(unix)]
-fn symlink(target: &str, dest: &Path) -> Result<()> {
-    std::os::unix::fs::symlink(target, dest)
+fn link_member(target: &str, dest: &Path) -> Result<()> {
+    private::make_link(Path::new(target), dest)
         .with_context(|| format!("linking {}", dest.display()))?;
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn symlink(_target: &str, _dest: &Path) -> Result<()> {
+fn link_member(_target: &str, _dest: &Path) -> Result<()> {
     bail!("symlinks are not supported on this platform")
 }
 
@@ -726,15 +727,15 @@ fn symlink(_target: &str, _dest: &Path) -> Result<()> {
 /// script that lost it would be a visible loss on copy-out. Ignoring failure is
 /// deliberate; a mode is not worth failing a mount over.
 #[cfg(unix)]
-fn apply_mode(dest: &Path, mode: Option<u32>) {
+fn apply_mode(file: &File, mode: Option<u32>) {
     use std::os::unix::fs::PermissionsExt;
     let Some(mode) = mode else { return };
     let perms = std::fs::Permissions::from_mode((mode & 0o700) | 0o600);
-    let _ = std::fs::set_permissions(dest, perms);
+    let _ = file.set_permissions(perms);
 }
 
 #[cfg(not(unix))]
-fn apply_mode(_dest: &Path, _mode: Option<u32>) {}
+fn apply_mode(_file: &File, _mode: Option<u32>) {}
 
 /// A zip's DOS timestamp carries no timezone; every tool reads it as local wall
 /// time. We take it as UTC so the same archive lists identically everywhere,

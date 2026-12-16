@@ -68,10 +68,7 @@ const PRODUCTION_WRITES: &[(&str, &[&str])] = &[(
     "src/pane/jar/store.rs",
     &[
         "open",
-        "new",
-        "write",
-        "create_new",
-        "mode",
+        "open_executable",
         "with_context",
         "format",
         "display",

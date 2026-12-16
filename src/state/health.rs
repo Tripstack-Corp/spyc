@@ -3,7 +3,9 @@
 //! Validates inventory, marks, sessions, graveyard, frecency and the menu
 //! hints' `learned.json` on launch.
 //! Cleans up orphaned files automatically and returns warnings for
-//! anything the user should know about.
+//! anything the user should know about. A file it reads goes through
+//! `state::private::open_read`: a link, or a file not this user's, is never
+//! read, warned about or removed.
 
 use std::path::{Path, PathBuf};
 
@@ -90,7 +92,9 @@ fn check_paired_dir(
     label: &str,
     payload_suffixes: &[&str],
 ) -> (usize, u64) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    // Listed and removed through the folder's handle, walked down from the
+    // root spyc's start checked (`crate::state::private`).
+    let Ok(entries) = crate::state::private::list(dir) else {
         return (0, 0); // directory missing is fine — first run
     };
 
@@ -100,22 +104,21 @@ fn check_paired_dir(
     let mut corrupt_json = 0usize;
     let mut total_bytes = 0u64;
 
-    for entry in entries.filter_map(Result::ok) {
-        let path = entry.path();
+    for entry in entries {
+        let path = entry.path.clone();
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        // One `stat` per entry, reused for both the corrupt check and the size
-        // total. `DirEntry::metadata` does not follow symlinks and on most
-        // platforms is served from the directory read itself.
-        let len = entry.metadata().map_or_default(|m| m.len());
+        // One `lstat` per entry, from the listing, reused for both the
+        // corrupt check and the size total.
+        let len = entry.len();
         total_bytes += len;
         if let Some(stem) = name.strip_suffix(".json") {
             if len == 0 {
                 // An empty metadata file can never parse. Written atomically,
                 // so this should be unreachable; cheap to keep honest.
                 corrupt_json += 1;
-                let _ = std::fs::remove_file(&path);
+                let _ = crate::state::private::remove(&path);
             } else {
                 jsons.insert(stem.to_string());
             }
@@ -135,7 +138,7 @@ fn check_paired_dir(
     // clean them up.
     for stem in jsons.difference(&payload_stems) {
         let path = dir.join(format!("{stem}.json"));
-        let _ = std::fs::remove_file(&path);
+        let _ = crate::state::private::remove(&path);
         removed += 1;
     }
 
@@ -143,7 +146,7 @@ fn check_paired_dir(
     // entries whose metadata was already lost. Reclaim the disk.
     for (stem, path) in &payload_files {
         if !jsons.contains(stem) {
-            let _ = std::fs::remove_file(path);
+            let _ = crate::state::private::remove(path);
             removed += 1;
         }
     }
@@ -163,8 +166,8 @@ fn check_paired_dir(
 
 /// Check marks.toml — warn if it exists but can't be parsed.
 fn check_marks(path: &Path, warnings: &mut Vec<String>) {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return; // missing is fine
+    let Ok(text) = crate::state::private::read_to_string(path) else {
+        return; // missing, or not this user's own file, which spyc doesn't read
     };
     if text.is_empty() {
         return;
@@ -176,21 +179,22 @@ fn check_marks(path: &Path, warnings: &mut Vec<String>) {
 
 /// Check session files — warn about corrupt ones.
 fn check_sessions(dir: &Path, warnings: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::state::private::list(dir) else {
         return; // missing is fine
     };
 
     let mut corrupt = 0usize;
-    for entry in entries.filter_map(Result::ok) {
-        let path = entry.path();
+    for entry in entries {
+        let path = entry.path;
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        // A link, or a file not this user's, is neither read nor removed.
+        let Ok(text) = crate::state::private::read_to_string(&path) else {
             continue;
         };
         if serde_json::from_str::<serde_json::Value>(&text).is_err() {
-            let _ = std::fs::remove_file(&path);
+            let _ = crate::state::private::remove(&path);
             corrupt += 1;
         }
     }
@@ -236,10 +240,7 @@ const WARN_ABOVE_BYTES: u64 = GRAVEYARD_CAP_BYTES / 5 * 4;
 
 /// Validate the frecency database (JSON).
 fn check_frecency(path: &Path, warnings: &mut Vec<String>) {
-    if !path.exists() {
-        return;
-    }
-    if let Ok(text) = std::fs::read_to_string(path)
+    if let Ok(text) = crate::state::private::read_to_string(path)
         && serde_json::from_str::<crate::state::frecency::Frecency>(&text).is_err()
     {
         warnings.push(format!("frecency: corrupt {}", path.display()));
@@ -249,7 +250,7 @@ fn check_frecency(path: &Path, warnings: &mut Vec<String>) {
 /// Validate `learned.json`: one that doesn't parse loads as empty, so the menu
 /// hints start over, and the user hears why.
 fn check_learned(path: &Path, warnings: &mut Vec<String>) {
-    if let Ok(text) = std::fs::read_to_string(path)
+    if let Ok(text) = crate::state::private::read_to_string(path)
         && crate::state::Learned::parse(&text).is_err()
     {
         warnings.push(format!(
@@ -522,5 +523,67 @@ mod tests {
         std::fs::write(tmp.path().join("frecency.json"), r#"{"entries":{}}"#).unwrap();
         let report = check(tmp.path());
         assert!(!report.warnings.iter().any(|w| w.contains("frecency")));
+    }
+
+    /// `path` holding `text`, `0600`: a file of this user's that only they
+    /// can write.
+    fn plant(path: &Path, text: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// The check at start reads a state file only when it is this user's own:
+    /// one that is a link, or another user's, is neither read, warned about as
+    /// corrupt, nor removed.
+    #[test]
+    fn a_state_file_that_is_a_link_or_another_users_is_never_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("spyc");
+        let sessions = state.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let corrupt = tmp.path().join("corrupt");
+        plant(&corrupt, "{{{ none of toml or json");
+        let files = [
+            state.join("marks.toml"),
+            state.join("frecency.json"),
+            state.join("learned.json"),
+            sessions.join("1.json"),
+        ];
+        for file in &files {
+            std::os::unix::fs::symlink(&corrupt, file).unwrap();
+        }
+        let report = check(&state);
+        assert_eq!(
+            report.warnings,
+            [] as [String; 0],
+            "a state file was read through a link"
+        );
+        assert!(
+            sessions.join("1.json").symlink_metadata().is_ok(),
+            "a session file was judged through a link and removed"
+        );
+        for file in &files {
+            std::fs::remove_file(file).unwrap();
+            plant(file, "{{{ none of toml or json");
+        }
+        let other = rustix::process::getuid().as_raw() + 1;
+        let report = crate::state::private::as_uid(other, || check(&state));
+        assert_eq!(
+            report.warnings,
+            [] as [String; 0],
+            "another user's state file was read"
+        );
+        assert!(
+            sessions.join("1.json").exists(),
+            "another user's session file was read and removed"
+        );
+        let report = check(&state);
+        assert_eq!(
+            report.warnings.len(),
+            4,
+            "premise: this user's corrupt files are each found: {:?}",
+            report.warnings
+        );
     }
 }

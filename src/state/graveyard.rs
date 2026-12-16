@@ -138,7 +138,7 @@ impl Graveyard {
     ) -> std::io::Result<Entry> {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
-        std::fs::create_dir_all(&dir)?;
+        crate::state::private::make_dir(&dir)?;
 
         let md = std::fs::symlink_metadata(src)?;
         let kind = if md.file_type().is_symlink() {
@@ -156,7 +156,7 @@ impl Graveyard {
         // Wrap an output file in zstd compressor in tar builder.
         // Default level (3) is a good speed/ratio balance for the
         // source-y files this typically holds.
-        let tar_file = std::fs::File::create(&tar_path)?;
+        let tar_file = crate::state::private::open_file(&tar_path, rustix::fs::OFlags::TRUNC)?;
         let zstd_writer = zstd::stream::write::Encoder::new(tar_file, 0)?.auto_finish();
         let mut builder = tar::Builder::new(zstd_writer);
         // Capture full metadata (mode, mtime, uid, gid). UID/GID
@@ -187,7 +187,7 @@ impl Graveyard {
             EntryKind::File | EntryKind::Symlink => (1, md.len()),
             EntryKind::Dir => walk_size(src),
         };
-        let compressed_size = std::fs::metadata(&tar_path).map_or(0, |m| m.len());
+        let compressed_size = crate::state::private::look(&tar_path).map_or(0, |f| f.len());
 
         let entry = Entry {
             id,
@@ -204,7 +204,7 @@ impl Graveyard {
         // orphan tarball (cleaned up by health check) rather than
         // an entry with no payload.
         let json = serde_json::to_string_pretty(&entry).map_err(std::io::Error::other)?;
-        crate::fs::write_atomic(&json_path, json.as_bytes())?;
+        crate::state::private::write(&json_path, json.as_bytes())?;
         Ok(entry)
     }
 
@@ -216,7 +216,7 @@ impl Graveyard {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-        let tar_file = std::fs::File::open(&tar_path)?;
+        let tar_file = crate::state::private::open_read(&tar_path)?;
         let zstd_reader = zstd::stream::read::Decoder::new(tar_file)?;
         let mut archive = tar::Archive::new(zstd_reader);
         archive.set_preserve_permissions(true);
@@ -237,8 +237,8 @@ impl Graveyard {
         let Some(dir) = graveyard_dir() else {
             return;
         };
-        let _ = std::fs::remove_file(dir.join(format!("{}.json", entry.id)));
-        let _ = std::fs::remove_file(dir.join(format!("{}.tar.zst", entry.id)));
+        let _ = crate::state::private::remove(&dir.join(format!("{}.json", entry.id)));
+        let _ = crate::state::private::remove(&dir.join(format!("{}.tar.zst", entry.id)));
     }
 
     /// Push `entry` into the system trash by unpacking the tarball
@@ -249,7 +249,7 @@ impl Graveyard {
     /// On success, the spyc artifacts are removed. On failure, the
     /// entry stays put so the user can retry.
     pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<()> {
-        let temp = tempfile::tempdir()?;
+        let temp = crate::state::private::temp_dir("spyc-trash-")?;
         Self::restore(entry, temp.path())?;
         // Hand each top-level path to the system trash. Usually
         // there's just one (the basename we tarred).
@@ -389,21 +389,21 @@ pub fn reset_dir_scans() {
 fn read_entries(dir: &Path) -> Vec<Entry> {
     #[cfg(test)]
     DIR_SCANS.update(|n| n + 1);
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::state::private::list(dir) else {
         return Vec::new();
     };
     entries
-        .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+        .into_iter()
+        .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
-            let text = std::fs::read_to_string(e.path()).ok()?;
+            let text = crate::state::private::read_to_string(&e.path).ok()?;
             let entry: Entry = serde_json::from_str(&text).ok()?;
             // Drop entries whose tarball is missing — orphaned by a
             // mid-write crash or a manual rm. The next health check
             // will clean these up; here we just don't surface them.
-            let dir = e.path().parent()?.to_path_buf();
+            let dir = e.path.parent()?.to_path_buf();
             let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-            if !tar_path.exists() {
+            if crate::state::private::look(&tar_path).is_err() {
                 return None;
             }
             Some(entry)
@@ -537,6 +537,47 @@ mod tests {
                 "DO NOT OVERWRITE",
                 "existing file was clobbered"
             );
+        });
+    }
+
+    /// A tarball in the graveyard that is a link, or isn't this user's, is
+    /// never restored: what it holds would land in the user's directory.
+    #[test]
+    fn restore_refuses_a_tarball_through_a_link_or_of_another_user() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let src = work.path().join("a.txt");
+            crate::fork_lock::write_file(&src, "alpha").unwrap();
+            let entry = Graveyard::write_entry(&src).unwrap();
+            let other = rustix::process::getuid().as_raw() + 1;
+            let theirs = tempdir().unwrap();
+            let restored =
+                crate::state::private::as_uid(other, || Graveyard::restore(&entry, theirs.path()));
+            assert!(restored.is_err(), "another user's tarball was restored");
+            assert!(
+                !theirs.path().join("a.txt").exists(),
+                "a file was restored from it"
+            );
+            let tar = graveyard_dir()
+                .unwrap()
+                .join(format!("{}.tar.zst", entry.id));
+            let moved = work.path().join("elsewhere.tar.zst");
+            std::fs::rename(&tar, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &tar).unwrap();
+            let dest = tempdir().unwrap();
+            assert!(
+                Graveyard::restore(&entry, dest.path()).is_err(),
+                "a tarball was restored through a link"
+            );
+            assert!(
+                !dest.path().join("a.txt").exists(),
+                "a file was restored through the link"
+            );
+            std::fs::remove_file(&tar).unwrap();
+            std::fs::rename(&moved, &tar).unwrap();
+            Graveyard::restore(&entry, dest.path())
+                .expect("premise: this user's own tarball restores");
         });
     }
 
@@ -728,5 +769,38 @@ mod tests {
             assert_eq!((trashed, errors), (0, 0), "nothing to do under cap");
             assert!(scans <= 1, "expected 1 walk for a no-op, got {scans}");
         });
+    }
+
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it: a new entry's compressed size is its tarball's in the checked root,
+    /// not what a look by path through the link finds (refuter round 3's
+    /// surviving mutant M61).
+    #[cfg(unix)]
+    #[test]
+    fn a_new_entrys_size_is_looked_at_in_the_checked_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::create_dir_all(mine.join("graveyard")).unwrap();
+        let src = tmp.path().join("buried.txt");
+        crate::fork_lock::write_file(&src, "bury me\n").unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        let entry = crate::state::with_state_root(&root, || Graveyard::write_entry(&src)).unwrap();
+        let tarball = tmp
+            .path()
+            .join(format!("moved/graveyard/{}.tar.zst", entry.id));
+        let size = std::fs::metadata(&tarball)
+            .expect("premise: the tarball is in the checked root")
+            .len();
+        assert!(size > 0, "premise: a tarball has bytes");
+        assert_eq!(
+            entry.compressed_size, size,
+            "the size was looked at through the link swapped in for the state root"
+        );
     }
 }

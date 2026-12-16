@@ -48,7 +48,7 @@ impl Marks {
         let Some(path) = Self::disk_path() else {
             return Self::default();
         };
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = crate::state::private::read_to_string(&path) else {
             return Self::default();
         };
         toml::from_str(&text).unwrap_or_default()
@@ -61,11 +61,8 @@ impl Marks {
         let Some(path) = Self::disk_path() else {
             return Ok(());
         };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let text = toml::to_string(self).unwrap_or_default();
-        crate::fs::write_atomic(&path, text.as_bytes())
+        crate::state::private::write(&path, text.as_bytes())
     }
 }
 

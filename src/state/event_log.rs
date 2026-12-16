@@ -82,9 +82,11 @@ pub fn file_for(dir: &Path, name: &str) -> Option<PathBuf> {
     ok.then(|| dir.join(format!("{name}.log")))
 }
 
-/// The lines of `path`, none when it can't be read.
+/// The lines of `path`, none when it can't be read, or isn't this user's own
+/// file (`state::private::open_read`: no link, nothing another user owns or
+/// can write).
 pub fn read_lines(path: &Path) -> Vec<String> {
-    std::fs::read_to_string(path).map_or_else(
+    crate::state::private::read_to_string(path).map_or_else(
         |_| Vec::new(),
         |text| text.lines().map(String::from).collect(),
     )
@@ -97,28 +99,17 @@ pub fn read_lines(path: &Path) -> Vec<String> {
 /// the file the rename replaced. A writer that gets the lock on a file a trim
 /// has since replaced opens the new one and locks that.
 pub fn append(dir: &Path, path: &Path, lines: &[String]) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
+    crate::state::private::make_dir(dir)?;
     // Bounded: a peer stopped while it holds the lock (a spyc paused mid-
     // trim) can't hold up this writer, which spyc joins as it ends. Past
     // the wait it appends unlocked, as before the lock.
     let until = std::time::Instant::now() + LOCK_WAIT;
     let mut file = loop {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)?;
+        let file = crate::state::private::open_file(path, rustix::fs::OFlags::APPEND)?;
         if !lock_within(&file, until) {
             break file;
         }
-        let held = file.metadata()?;
-        let named = std::fs::symlink_metadata(path)?;
-        if (held.dev(), held.ino()) == (named.dev(), named.ino()) {
+        if crate::state::private::look(path)?.is_open_in(&file)? {
             break file;
         }
     };
@@ -155,13 +146,13 @@ fn lock_within(file: &std::fs::File, until: std::time::Instant) -> bool {
 
 /// Rewrite `path` as its last half, from a line's start.
 fn keep_newer_half(path: &Path) -> std::io::Result<()> {
-    let text = std::fs::read(path)?;
+    let text = crate::state::private::read(path)?;
     let half = text.len() - text.len() / 2;
     let start = text[half..]
         .iter()
         .position(|b| *b == b'\n')
         .map_or(text.len(), |n| half + n + 1);
-    crate::fs::write_atomic(path, &text[start..])
+    crate::state::private::write(path, &text[start..])
 }
 
 /// Move `from`'s lines to the end of `to`.
@@ -170,7 +161,7 @@ fn carry(dir: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
     if !lines.is_empty() {
         append(dir, to, &lines)?;
     }
-    std::fs::remove_file(from)
+    crate::state::private::remove(from)
 }
 
 /// How often `spyc events -f` looks for more.
@@ -199,7 +190,7 @@ pub fn print_cli(name: Option<&str>, last: Option<usize>, follow: bool) -> anyho
         )?
     };
     let path = file_for(&dir, &name).with_context(|| format!("{name:?} isn't a session's name"))?;
-    anyhow::ensure!(path.is_file(), "{name} has no event log");
+    anyhow::ensure!(inode_of(&path).is_some(), "{name} has no event log");
     let colour = std::io::IsTerminal::is_terminal(&std::io::stdout());
     let mut out = std::io::stdout().lock();
     let (lines, mut offset) = history(&path);
@@ -234,9 +225,13 @@ pub fn print_cli(name: Option<&str>, last: Option<usize>, follow: bool) -> anyho
     }
 }
 
+/// The inode of the plain file `path` names now, looked at through the held
+/// state root (`state::private::look`); `None` when there is none.
 fn inode_of(path: &Path) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| m.ino())
+    crate::state::private::look(path)
+        .ok()
+        .filter(crate::state::private::Listed::is_file)
+        .map(|f| f.ino())
 }
 
 /// The whole lines `path` holds now, and the offset just past them, from one
@@ -258,10 +253,11 @@ fn after_trim(path: &Path, seen: Option<&String>) -> (Vec<String>, u64) {
     (all[from..].to_vec(), offset)
 }
 
-/// The whole lines appended to `path` past `offset`, which moves past them.
+/// The whole lines appended to `path` past `offset`, which moves past them;
+/// none from a file that isn't this user's own (`state::private::open_read`).
 fn appended(path: &Path, offset: &mut u64) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut file) = std::fs::File::open(path) else {
+    let Ok(mut file) = crate::state::private::open_read(path) else {
         return Vec::new();
     };
     let mut bytes = Vec::new();
@@ -360,19 +356,12 @@ fn choose(
 
 /// The sessions with a log in `dir`, the one written last first.
 fn logs_newest_first(dir: &Path) -> Vec<String> {
-    let mut logs: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(dir)
+    let mut logs: Vec<(std::time::SystemTime, String)> = crate::state::private::list(dir)
         .into_iter()
         .flatten()
-        .flatten()
         .filter_map(|entry| {
-            let path = entry.path();
-            let name = path
-                .file_name()?
-                .to_str()?
-                .strip_suffix(".log")?
-                .to_string();
-            let written = entry.metadata().ok()?.modified().ok()?;
-            Some((written, name))
+            let name = entry.name.to_str()?.strip_suffix(".log")?.to_string();
+            Some((entry.modified(), name))
         })
         .collect();
     logs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -405,6 +394,76 @@ mod tests {
     #[test]
     fn a_line_shows_its_format_characters_escaped() {
         assert_eq!(visible("a\u{202e}b\u{200b}c"), r"a\u{202e}b\u{200b}c");
+    }
+
+    /// A state root of this user's, checked and held at the start, then
+    /// swapped for a link to `mine`, a folder of the user's that holds an
+    /// `events/` folder: (the root's path, the folder the checked root is
+    /// at now).
+    fn swapped_root(tmp: &Path, mine: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let root = tmp.join("spyc");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join("events"))
+            .unwrap();
+        std::fs::create_dir_all(mine.join("events")).unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        let moved = tmp.join("moved");
+        std::fs::rename(&root, &moved).unwrap();
+        std::os::unix::fs::symlink(mine, &root).unwrap();
+        (root, moved)
+    }
+
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it: an append lands in the checked root's log, and its check that the
+    /// file it locked is still the log looks there too, not through the link
+    /// (refuter round 2, F3).
+    #[test]
+    fn an_append_lands_in_the_checked_root_not_through_a_link_swapped_in_for_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mine = tmp.path().join("mine");
+        let (root, moved) = swapped_root(tmp.path(), &mine);
+        let dir = root.join("events");
+        crate::state::with_state_root(&root, || {
+            append(&dir, &dir.join("S.log"), &["one".to_string()])
+                .expect("an append through the held root");
+        });
+        assert_eq!(
+            std::fs::read_to_string(moved.join("events/S.log")).unwrap(),
+            "one\n"
+        );
+        assert!(
+            std::fs::read_dir(mine.join("events"))
+                .unwrap()
+                .next()
+                .is_none(),
+            "an append went through the link swapped in for the state root"
+        );
+    }
+
+    /// `spyc events` finds the log, and sees a trim's rewrite of it, in the
+    /// checked root: a link swapped in for the root since leads it nowhere.
+    #[test]
+    fn spyc_events_looks_at_the_checked_roots_log_not_through_a_link() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mine = tmp.path().join("mine");
+        let (root, moved) = swapped_root(tmp.path(), &mine);
+        std::fs::write(moved.join("events/S.log"), "spyc's\n").unwrap();
+        std::fs::write(mine.join("events/S.log"), "the user's\n").unwrap();
+        std::fs::write(mine.join("events/T.log"), "the user's\n").unwrap();
+        let held = std::fs::metadata(moved.join("events/S.log")).unwrap().ino();
+        crate::state::with_state_root(&root, || {
+            assert_eq!(inode_of(&root.join("events/S.log")), Some(held));
+            assert_eq!(
+                inode_of(&root.join("events/T.log")),
+                None,
+                "a log only the folder the link leads to holds was found"
+            );
+        });
     }
 
     #[test]
@@ -643,5 +702,57 @@ mod tests {
         let kept = read_lines(&path);
         assert_eq!(kept.last(), lines.last(), "the newest stay");
         assert!(kept.iter().all(|l| l.len() == 108), "every line whole");
+    }
+
+    /// `path` holding `text`, `0600`: a file of this user's that only they
+    /// can write.
+    fn plant(path: &Path, text: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// A session's log is read only when it is this user's own file: one that
+    /// is a link, or another user's, gives the Model and `spyc events` no
+    /// line.
+    #[test]
+    fn a_log_that_is_a_link_or_another_users_is_never_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tmp.path().join("elsewhere.log");
+        plant(&elsewhere, "planted\n");
+        let linked = tmp.path().join("S.log");
+        std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
+        assert_eq!(
+            read_lines(&linked),
+            [] as [String; 0],
+            "a log was read through a link"
+        );
+        let mut offset = 0;
+        assert_eq!(
+            appended(&linked, &mut offset),
+            [] as [String; 0],
+            "`spyc events` read a log through a link"
+        );
+        let theirs = tmp.path().join("T.log");
+        plant(&theirs, "theirs\n");
+        assert_eq!(
+            read_lines(&theirs),
+            ["theirs"],
+            "premise: this user's log is read"
+        );
+        let other = rustix::process::getuid().as_raw() + 1;
+        crate::state::private::as_uid(other, || {
+            assert_eq!(
+                read_lines(&theirs),
+                [] as [String; 0],
+                "another user's log was read"
+            );
+            let mut offset = 0;
+            assert_eq!(
+                appended(&theirs, &mut offset),
+                [] as [String; 0],
+                "`spyc events` read another user's log"
+            );
+        });
     }
 }

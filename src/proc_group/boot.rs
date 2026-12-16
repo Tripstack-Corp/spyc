@@ -8,9 +8,8 @@
 //!
 //! So the first `btime` read in a boot is kept, in `<state>/boot/<boot_id>`,
 //! and every spyc of that boot counts starts from it. The file is made
-//! exclusively (`tempfile`'s `persist_noclobber`, a link or a rename that
-//! never replaces): the first spyc to make it wins, and no file there is
-//! ever replaced. Making it removes boot files untouched for 90 days, and
+//! exclusively (`state::private::write_new`, a link that never replaces):
+//! the first spyc to make it wins, and no file there is ever replaced. Making it removes boot files untouched for 90 days, and
 //! nothing else, so another machine's on a shared home stays; each spyc
 //! touches its boot's file as it first reads it, so a boot a spyc started in
 //! lately is never swept. The one way back to a moved start: a file that
@@ -33,7 +32,6 @@
 //! program already gone can read a step forward past its start as a boot
 //! after it.
 
-use std::io::Write;
 use std::path::Path;
 
 /// How long a boot file goes untouched before a later boot removes it.
@@ -115,14 +113,14 @@ pub(super) fn boot_id() -> Option<String> {
 fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> anyhow::Result<u64> {
     use anyhow::Context;
     let path = dir.join(id);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            // Touched as it is read, so a boot a spyc started in lately is
-            // never swept as untouched.
-            let _ = std::fs::File::options()
-                .write(true)
-                .open(&path)
-                .and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    match crate::state::private::open_read(&path) {
+        Ok(mut file) => {
+            use std::io::Read as _;
+            let mut text = String::new();
+            file.read_to_string(&mut text).context("reading it")?;
+            // Touched as it is read, through the handle it was read by, so a
+            // boot a spyc started in lately is never swept as untouched.
+            let _ = file.set_modified(std::time::SystemTime::now());
             return secs_in(&text);
         }
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -131,16 +129,12 @@ fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> anyhow::Result<
         Err(_) => {}
     }
     let secs = read().context("the boot time can't be read")?;
-    std::fs::create_dir_all(dir).context("making its directory")?;
-    let mut draft = tempfile::NamedTempFile::new_in(dir).context("making a draft")?;
-    draft
-        .write_all(secs.to_string().as_bytes())
-        .context("writing a draft")?;
+    crate::state::private::make_dir(dir).context("making its directory")?;
     // Never replaces a file: another spyc's start, kept first, stays.
-    if draft.persist_noclobber(&path).is_ok() {
+    if crate::state::private::write_new(&path, secs.to_string().as_bytes()).context("keeping it")? {
         prune(dir);
     }
-    secs_in(&std::fs::read_to_string(&path).context("reading it")?)
+    secs_in(&crate::state::private::read_to_string(&path).context("reading it")?)
 }
 
 /// The start a kept file holds; 0 is none.
@@ -152,25 +146,23 @@ fn secs_in(text: &str) -> anyhow::Result<u64> {
         .ok_or_else(|| anyhow::anyhow!("it holds no start"))
 }
 
-/// Removes each boot file in `dir` untouched for [`STALE`]. Another spyc's
-/// draft, which `tempfile` names with a leading `.`, is never one.
+/// Removes each boot file in `dir` untouched for [`STALE`], listed and
+/// removed through the folder's handle (`crate::state::private`). Another
+/// spyc's draft, named with a leading `.`, is never one.
 fn prune(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = crate::state::private::list(dir) else {
         return;
     };
     let now = std::time::SystemTime::now();
-    for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().starts_with('.') {
+    for entry in entries {
+        if entry.name.to_string_lossy().starts_with('.') {
             continue;
         }
-        let stale = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age > STALE);
+        let stale = now
+            .duration_since(entry.modified())
+            .is_ok_and(|age| age > STALE);
         if stale {
-            let _ = std::fs::remove_file(entry.path());
+            let _ = crate::state::private::remove(&entry.path);
         }
     }
 }
@@ -191,6 +183,17 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// A boot record this user didn't make is never read: the start it holds
+    /// decides which processes count as spyc's.
+    #[test]
+    fn a_boot_record_not_this_users_is_never_read() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        assert_eq!(kept(dir.path(), "a", || Some(1_000)), Some(1_000));
+        let other = rustix::process::getuid().as_raw() + 1;
+        let theirs = crate::state::private::as_uid(other, || kept(dir.path(), "a", || Some(2_000)));
+        assert_eq!(theirs, None, "another user's boot record was read");
     }
 
     /// #1697: a second spyc of the boot, reading `btime` after a clock step

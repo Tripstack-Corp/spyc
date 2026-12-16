@@ -311,11 +311,7 @@ fn write_report(snapshot: &Snapshot) -> Option<PathBuf> {
     use std::io::Write as _;
     let root = crate::state::state_root()?;
     let dir = root.join("crash");
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(&dir).ok()?;
+    crate::state::private::make_dir(&dir).ok()?;
     let stamp = jiff::Timestamp::now()
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .strftime("%Y%m%dT%H%M%SZ")

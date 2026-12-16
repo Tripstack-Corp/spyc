@@ -27,7 +27,7 @@ const fn key(kind: AgentKind) -> Option<&'static str> {
 
 fn load() -> Map<String, Value> {
     disk_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| crate::state::private::read_to_string(&p).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| match v {
             Value::Object(map) => Some(map),
@@ -58,11 +58,8 @@ pub fn set(kind: AgentKind, value: Option<bool>) {
         Some(v) => map.insert(key.to_string(), Value::Bool(v)),
         None => map.remove(key),
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     if let Ok(text) = serde_json::to_string(&Value::Object(map)) {
-        let _ = crate::fs::write_atomic(&path, text.as_bytes());
+        let _ = crate::state::private::write(&path, text.as_bytes());
     }
 }
 
