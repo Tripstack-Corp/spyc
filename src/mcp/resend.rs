@@ -162,6 +162,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_connection_names_a_listener_in_another_process() {
+        use crate::fork_lock::Fork as _;
         use std::io::BufRead as _;
         use std::process::{Command, Stdio};
         let dir = tempfile::Builder::new()
@@ -179,7 +180,7 @@ mod tests {
             .arg(&socket)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()
+            .fork_spawn()
             .expect("python3 runs");
         let mut said = String::new();
         std::io::BufReader::new(listener.stdout.take().expect("its output"))
