@@ -35,13 +35,18 @@ pub struct Spawn {
 }
 
 impl Spawn {
-    /// `program`, with this process's environment.
+    /// `program`, a jar, with this process's environment but for the debug
+    /// knobs (`knobs::passed_on`), and the jar's own knobs this process has
+    /// (`knobs::for_jar`), which a test asks a jar for through its spyc.
     pub fn new(program: impl AsRef<Path>) -> Self {
         Self {
             program: program.as_ref().to_path_buf(),
             arg0: None,
             args: Vec::new(),
-            env: Vec::new(),
+            env: crate::knobs::for_jar()
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
             stdio: [None, None, None],
         }
     }
@@ -66,9 +71,11 @@ impl Spawn {
         self
     }
 
-    /// `key` set to `value` in the child's environment.
+    /// `key` set to `value` in the child's environment, in place of any
+    /// value given it before.
     #[must_use]
     pub fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
+        self.env.retain(|(k, _)| k != key.as_ref());
         self.env
             .push((key.as_ref().to_os_string(), value.as_ref().to_os_string()));
         self
@@ -206,6 +213,7 @@ mod imp {
         }
         let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
             .filter(|(k, _)| !spawn.env.iter().any(|(set, _)| set == k))
+            .filter(|(k, _)| crate::knobs::passed_on(k))
             .collect();
         env.append(&mut spawn.env);
         let envp = env
@@ -287,6 +295,7 @@ mod imp {
         if let Some(arg0) = &spawn.arg0 {
             cmd.arg0(arg0);
         }
+        crate::knobs::scrub(&mut cmd);
         cmd.args(&spawn.args)
             .envs(spawn.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::from(stdin))

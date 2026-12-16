@@ -6,10 +6,10 @@
 //!
 //! `^d` and `:upgrade` open the same window, and are held in it the same
 //! way. The look reads the jars before the saved sessions, and the order is
-//! held too: a look stopped between its two reads (`orphans.found`) while a
-//! detach lets its jars go, and a look that found the jars with no owner
-//! but reads the sessions only once their taker has saved the moved session
-//! as its own, a running spyc's.
+//! held too: a look stopped between its two reads (`orphans-between-reads`)
+//! while a detach lets its jars go, and a look that found the jars with no
+//! owner but reads the sessions only once their taker has saved the moved
+//! session as its own, a running spyc's.
 
 use super::*;
 
@@ -140,11 +140,18 @@ fn a_spyc_started_mid_detach_offers_none_of_the_moved_jars() {
 }
 
 /// The point between the look's two reads.
-const FOUND: &str = "orphans.found";
+const FOUND: &str = "orphans-between-reads";
 
-/// A FIFO under the world's root, for a second spyc's pause.
-fn fifo(world: &World, name: &str) -> PathBuf {
-    let fifo = world.root.join(name);
+/// The third spyc's pause points' directory (`SPYC_PAUSE_DIR`).
+fn third_pauses(world: &World) -> PathBuf {
+    world.root.join("cp")
+}
+
+/// The FIFO that holds the third spyc's look between its reads.
+fn found_fifo(world: &World) -> PathBuf {
+    let dir = third_pauses(world);
+    std::fs::create_dir_all(&dir).unwrap();
+    let fifo = dir.join(FOUND);
     let made = std::process::Command::new("mkfifo")
         .arg(&fifo)
         .fork_status()
@@ -194,11 +201,13 @@ fn handed_over(world: &World, jars: &[PathBuf], when: &str) {
 }
 
 /// A third spyc in `project`, its home with no tabs, logging its look
-/// (`SPYC_DEBUG`) and stopping at `pause` (`SPYC_PAUSE_AT`), or at none of
-/// the world's points.
-fn third_spyc(world: &World, project: &str, pause: Option<&str>) -> Spyc {
+/// (`SPYC_DEBUG`) and, when `between`, stopping between the look's reads
+/// (`SPYC_PAUSE`, its FIFO from [`found_fifo`]): at none of the world's
+/// points.
+fn third_spyc(world: &World, project: &str, between: bool) -> Spyc {
     let home = world.home("hc", 0);
     let dir = world.project(project);
+    let pauses = third_pauses(world);
     Spyc::start_with(
         world,
         Path::new(env!("CARGO_BIN_EXE_spyc")),
@@ -206,7 +215,8 @@ fn third_spyc(world: &World, project: &str, pause: Option<&str>) -> Spyc {
         &[],
         &[
             ("SPYC_DEBUG", "1"),
-            ("SPYC_PAUSE_AT", pause.unwrap_or("none:/nonexistent")),
+            ("SPYC_PAUSE", if between { FOUND } else { "none-such" }),
+            ("SPYC_PAUSE_DIR", pauses.to_str().unwrap()),
         ],
     )
 }
@@ -266,8 +276,8 @@ fn detach_ends(world: &World, a: &Spyc, gate: std::fs::File, moved: &[PathBuf]) 
     taker
 }
 
-/// A look stopped between its two reads (`orphans.found`) from before the
-/// detaching spyc starts until `:detach project alpha` stands at
+/// A look stopped between its two reads (`orphans-between-reads`) from
+/// before the detaching spyc starts until `:detach project alpha` stands at
 /// `move.resaved`: it read the jars before any was let go, and the sessions
 /// after the moved one was saved, so it offers none. Read the other way
 /// round, it would offer both.
@@ -279,9 +289,8 @@ fn a_look_held_between_its_reads_offers_none_of_a_detachs_jars() {
     let _ = std::process::Command::new(env!("CARGO_BIN_EXE_spyc"))
         .arg("--version")
         .fork_output();
-    let go_c = fifo(&world, "go-c");
-    let pause = format!("{FOUND}:{}", go_c.display());
-    let c = third_spyc(&world, "gamma", Some(pause.as_str()));
+    let go_c = found_fifo(&world);
+    let c = third_spyc(&world, "gamma", true);
     let gate_c = hold(&go_c, "the third spyc's look stands between its reads");
     let (a, before, gate_a, moved) = detach_held(&world, &go_a);
     drop(gate_c);
@@ -309,9 +318,8 @@ fn a_look_that_found_the_jars_before_their_taker_took_them_offers_none() {
         .arg("--version")
         .fork_output();
     let (a, before, gate_a, moved) = detach_held(&world, &go_a);
-    let go_c = fifo(&world, "go-c");
-    let pause = format!("{FOUND}:{}", go_c.display());
-    let c = third_spyc(&world, "gamma", Some(pause.as_str()));
+    let go_c = found_fifo(&world);
+    let c = third_spyc(&world, "gamma", true);
     let gate_c = hold(&go_c, "the third spyc's look has found the moved jars");
     let taker = detach_ends(&world, &a, gate_a, &moved);
     eventually(
@@ -366,7 +374,7 @@ fn a_spyc_started_mid_ctrl_d_offers_none_of_its_jars() {
     let gate = hold(&go, "the session jar's spyc stands at app.new");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
     handed_over(&world, &jars, "^d held");
-    let c = third_spyc(&world, "gamma", None);
+    let c = third_spyc(&world, "gamma", false);
     let said = its_look(&world, &c);
     assert_eq!(
         said,
@@ -388,7 +396,9 @@ fn a_spyc_started_mid_ctrl_d_offers_none_of_its_jars() {
 
 /// `:upgrade` in a session's own jar, the upgraded image held at `app.new`,
 /// after the exec and before it takes anything back: a spyc started then
-/// offers none of the jars.
+/// offers none of the jars. An `:upgrade` hands its new image no knob
+/// (`spyc_jar::knobs`), so the install it runs is a stand-in that asks the
+/// image for `app.new` itself.
 #[test]
 fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
     let _turn = Turn::take();
@@ -399,6 +409,8 @@ fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
     let installed = bin.join("spyc");
     copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
     copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let image = bin.join("spyc-image");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &image).unwrap();
     let _ = std::process::Command::new(&installed)
         .arg("--version")
         .fork_output();
@@ -420,10 +432,17 @@ fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
     let own = answered_pid(&socket, "program_pid");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
     wait_owned(&world, &jars, own);
-    std::fs::File::open(&installed)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() + Duration::from_secs(3600))
-        .unwrap();
+    let new = bin.join("spyc.new");
+    write_program(
+        &new,
+        format!(
+            "#!/bin/sh\nexport SPYC_PAUSE=app.new SPYC_PAUSE_DIR='{}'\nexec '{}' \"$@\"\n",
+            go.parent().unwrap().display(),
+            image.display()
+        ),
+    )
+    .unwrap();
+    std::fs::rename(&new, &installed).unwrap();
     let terminal = Terminal::attach(&world, &socket);
     eventually(
         "spyc draws on the attached terminal",
@@ -433,7 +452,7 @@ fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
     terminal.type_keys(b":upgrade\r");
     let gate = hold(&go, "the upgraded image stands at app.new");
     handed_over(&world, &jars, ":upgrade held");
-    let c = third_spyc(&world, "gamma", None);
+    let c = third_spyc(&world, "gamma", false);
     let said = its_look(&world, &c);
     assert_eq!(
         said,

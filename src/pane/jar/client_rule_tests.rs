@@ -402,6 +402,8 @@ enum Later {
     AfterOneLookup,
     /// It sends it to every lookup.
     EveryLookup,
+    /// It welcomes its owner, and sends it once asked for its snapshots.
+    AtSnapshot,
 }
 
 /// A jar of a later version, with no lock file, so a look at it asks
@@ -464,6 +466,10 @@ impl LaterJar {
                         continue;
                     }
                     while let Ok(Some(msg)) = proto::read_msg(&mut conn) {
+                        if matches!(later, Later::AtSnapshot) && matches!(msg, Msg::FetchSnapshot) {
+                            meet(&mut conn);
+                            break;
+                        }
                         if matches!(msg, Msg::Signal { .. }) {
                             signals.fetch_add(1, SeqCst);
                             meet(&mut conn);
@@ -625,6 +631,63 @@ fn a_take_back_stops_at_the_first_lookup_that_meets_an_unknown_critical_kind() {
         (LaterJar::count(&jar.owners), LaterJar::count(&jar.lookups)),
         (1, 2),
         "the take-back asked the jar again after it met the kind"
+    );
+}
+
+/// #1793, the refuter's note 1: a take-back whose jar welcomes it and then
+/// sends a kind spyc doesn't know ends with its tab detached, the jar no
+/// spyc's. It leaves no mark naming this spyc as the jar's taker: such a mark
+/// would hide the jar from every other spyc's look for as long as this one
+/// runs, and no save of this spyc's would ever list the jar to take it.
+#[test]
+fn a_take_back_that_meets_an_unknown_kind_leaves_its_jar_unmarked() {
+    let dir = super::test_dir::TestDir::new("jk");
+    let place = place_in(dir.path());
+    place.prepare().unwrap();
+    let tokens = place.tokens.clone();
+    let socket = place.socket("mmmm");
+    super::tokens::save(&place, &socket, b"t").unwrap();
+    let jar = LaterJar::at(&socket, Later::AtSnapshot);
+    let spec = super::Spec {
+        place,
+        name: "mmmm".into(),
+        adopt: Some(socket.clone()),
+        adopt_process: None,
+        retake: true,
+        replay_from: None,
+        exit_linger: None,
+        watch: None,
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asked = socket;
+    std::thread::spawn(move || {
+        let back = super::take::back(&spec, &asked, (24, 80));
+        let _ = tx.send(back.map_err(|e| format!("{e:#}")));
+    });
+    let mut patience = crate::patience::Patience::new("the take-back to answer");
+    let answer = loop {
+        if let Ok(answer) = rx.try_recv() {
+            break answer;
+        }
+        patience.tick(|| format!("{} owners' hellos", LaterJar::count(&jar.owners)));
+        std::thread::sleep(LOOK_AGAIN);
+    };
+    let jarred = answer.expect("a take-back").expect("premise: the jar runs");
+    assert!(jarred.signals.is_none(), "the tab was taken back");
+    assert_eq!(
+        LaterJar::count(&jar.owners),
+        1,
+        "premise: the jar welcomed the take-back once"
+    );
+    let marks: Vec<String> = std::fs::read_dir(&tokens)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".starting"))
+        .collect();
+    assert!(
+        marks.is_empty(),
+        "a take-back that let the jar go left it marked as this spyc's: {marks:?}"
     );
 }
 

@@ -79,7 +79,8 @@ pub(crate) fn stretched(which: Stretch, deadline: Duration) -> Duration {
         Stretch::Lookup => "lookup",
         Stretch::Validation => "validation",
     };
-    let asked = std::env::var("SPYC_JAR_STRETCH").is_ok_and(|v| v.split(',').any(|w| w == name));
+    let asked =
+        crate::knobs::var("SPYC_JAR_STRETCH").is_ok_and(|v| v.split(',').any(|w| w == name));
     if asked { STRETCHED } else { deadline }
 }
 

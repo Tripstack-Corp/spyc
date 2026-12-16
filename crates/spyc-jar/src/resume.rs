@@ -240,7 +240,7 @@ enum Fault {
 /// none.
 #[cfg(debug_assertions)]
 fn fault(at: Fault) -> anyhow::Result<()> {
-    match (std::env::var("SPYC_JAR_RESUME_FAULT").as_deref(), at) {
+    match (crate::knobs::var("SPYC_JAR_RESUME_FAULT").as_deref(), at) {
         (Ok("head"), Fault::Head) => bail!("the handover's head unread, as asked"),
         (Ok("blob"), Fault::Blob) => bail!("the blob left unread, as asked"),
         (Ok("error"), Fault::Decode) => bail!("a decoding fault, as asked"),

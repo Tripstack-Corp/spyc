@@ -381,7 +381,7 @@ const HOLD_LOOK: Duration = Duration::from_millis(10);
 /// for it.
 #[cfg(debug_assertions)]
 fn held_input() {
-    if let Some(go) = std::env::var_os("SPYC_ATTACH_HOLD_INPUT") {
+    if let Some(go) = crate::knobs::var_os("SPYC_ATTACH_HOLD_INPUT") {
         let mut held = go.clone();
         held.push("-held");
         let _ = std::fs::write(held, "");

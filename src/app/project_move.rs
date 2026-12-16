@@ -254,7 +254,7 @@ impl App {
         if self.autosave_session() {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         }
-        spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::MoveResaved);
+        crate::pause::at("move.resaved");
         handover_fault::reached(Point::MoveResaved);
     }
 
@@ -284,7 +284,8 @@ impl App {
             results,
             move || {
                 let _step = crate::handover_fault::step();
-                let argv = vec![exe.display().to_string()];
+                let mut argv = vec![exe.display().to_string()];
+                argv.extend(spyc_jar::knobs::spyc_args());
                 let started = crate::pane::jar::session::start(place, &named, argv, &cwd, size)
                     .map(drop)
                     .map_err(|e| format!("{e:#}"));

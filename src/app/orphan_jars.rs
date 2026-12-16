@@ -7,15 +7,18 @@
 //! capture as a background task, or to discard them (`d`), ending their
 //! programs, which it asks about again (`PromptKind::OrphanJarsDiscard`): only
 //! `Y`, shift-y, there ends them. Not now leaves them running, for `spyc
-//! --jars` to list.
+//! --jars` to list. A jar a running spyc's saved session lists is that
+//! spyc's, stopped past its lease (#1793): it is named as held by that spyc,
+//! not answering, and is neither restored nor discarded here.
 //!
 //! A jar a saved session still holds is never offered (#1965): one a session
 //! saved as no running spyc's names, handed to the spyc that takes that
 //! session (`:detach`, `^d`, `:upgrade`, `:attach`), and one a running
-//! spyc's session names. Each says it has no owner for a while, as a handover
-//! lets it go before its taker takes it back. The look reads the jars before
-//! the sessions: a handover saves the session it gives before it lets any jar
-//! go, and the spyc that takes it saves it again as its own, a running spyc's.
+//! spyc's session names, named as held as above. Each says it has no owner
+//! for a while, as a handover lets it go before its taker takes it back. The
+//! look reads the jars before the sessions: a handover saves the session it
+//! gives before it lets any jar go, and the spyc that takes it saves it again
+//! as its own, a running spyc's.
 //!
 //! The pop-ups come up while the user may be typing into what they take for
 //! their session (D1 of the 3.0 review), so typing must not answer them. A
@@ -24,7 +27,7 @@
 //! keep), and ending programs takes a lowercase `d` followed by a capital
 //! `Y`, which no word typed at either case gives.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -42,6 +45,9 @@ pub(super) struct OrphanJars {
     looked: bool,
     /// What it found that this spyc doesn't hold, waiting on the answer.
     found: Vec<Orphan>,
+    /// What it found that a running spyc, not answering, holds: named, and
+    /// left to that spyc.
+    held: Vec<Orphan>,
     /// How many inputs the reader had sent when the pop-up up now was first
     /// drawn; `None` until it has been.
     shown_after: Option<u64>,
@@ -66,7 +72,6 @@ impl App {
             results,
             move || {
                 let found = crate::pane::jar::orphans::find(place);
-                spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::OrphansFound);
                 let saved: Vec<(Manifest, bool)> = sessions
                     .as_deref()
                     .map_or_default(crate::state::sessions::load_manifests_in)
@@ -77,9 +82,11 @@ impl App {
                     })
                     .collect();
                 let held = held_by_sessions(&saved);
+                // A jar `find` found in a running spyc's session stays, to be
+                // named as that spyc's.
                 found
                     .into_iter()
-                    .filter(|o| !held.contains(&o.socket))
+                    .filter(|o| o.held_by.is_some() || !held.contains(&o.socket))
                     .collect()
             },
             |_| Vec::new(),
@@ -130,17 +137,55 @@ impl App {
         if landed.is_empty() {
             return said;
         }
-        let held = self.held_jar_sockets();
-        self.runtime.orphan_jars.found = landed
+        let ours = self.held_jar_sockets();
+        let (held, found): (Vec<Orphan>, Vec<Orphan>) = landed
             .into_iter()
             .flatten()
-            .filter(|o| !held.contains(&o.socket))
-            .collect();
-        let offered = self.runtime.orphan_jars.found.len();
+            .filter(|o| !ours.contains(&o.socket))
+            .partition(|o| o.held_by.is_some());
+        let offered = found.len();
+        let named = offered > 0 || !held.is_empty();
+        self.runtime.orphan_jars.found = found;
+        self.runtime.orphan_jars.held = held;
         // The look's end: `tests/handover_faults/detach_window.rs` reads this line.
         crate::spyc_debug!("orphan jars: the look offers {offered}");
-        self.offer_orphan_jars();
-        offered > 0 || said
+        if !self.offer_orphan_jars() {
+            self.say_held_jars();
+        }
+        named || said
+    }
+
+    /// Name the jars a running spyc that isn't answering holds, when there
+    /// is no offer to name them in: each is that spyc's, left to it.
+    fn say_held_jars(&mut self) {
+        let held = std::mem::take(&mut self.runtime.orphan_jars.held);
+        if held.is_empty() {
+            return;
+        }
+        let mut by_spyc: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+        for o in held {
+            let pid = o.held_by.unwrap_or_default();
+            by_spyc.entry(pid).or_default().push(named(&o));
+        }
+        let said: Vec<String> = by_spyc
+            .into_iter()
+            .map(|(pid, names)| {
+                format!(
+                    "held by spyc {pid}, not answering, left to it: {}",
+                    names.join(", ")
+                )
+            })
+            .collect();
+        self.state.flash_info(format!("jars: {}", said.join("; ")));
+    }
+
+    /// A save of this spyc's session listed the jars in `manifest`: the
+    /// marks of their starts go (#1793).
+    pub(super) fn listed_in_a_save(&self, manifest: &crate::state::sessions::Manifest) {
+        crate::pane::jar::start_mark::listed_in_a_save(
+            self.runtime.jar_place.as_ref(),
+            manifest.jar_sockets(),
+        );
     }
 
     /// The jar sockets this spyc's tabs, capture and tasks hold.
@@ -173,9 +218,21 @@ impl App {
             return false;
         }
         let names: Vec<String> = found.iter().map(described).collect();
+        let held: Vec<String> = self
+            .runtime
+            .orphan_jars
+            .held
+            .iter()
+            .map(described)
+            .collect();
+        let left = if held.is_empty() {
+            String::new()
+        } else {
+            format!(" Left to their spyc: {}.", held.join(", "))
+        };
         let text = format!(
             "{} jar(s) no spyc owns, their programs still running: {}. Restore them \
-             here, or discard them, ending their programs?",
+             here, or discard them, ending their programs?{left}",
             found.len(),
             names.join(", ")
         );
@@ -225,6 +282,7 @@ impl App {
             KeyCode::Char('r' | 'R') => {
                 self.state.mode = Mode::Normal;
                 let found = std::mem::take(&mut self.runtime.orphan_jars.found);
+                self.runtime.orphan_jars.held.clear();
                 let n = found.len();
                 self.restore_orphans(found);
                 self.state
@@ -244,6 +302,7 @@ impl App {
             KeyCode::Esc => {
                 self.state.mode = Mode::Normal;
                 self.runtime.orphan_jars.found.clear();
+                self.runtime.orphan_jars.held.clear();
                 self.state
                     .flash_info("jars: left running (spyc --jars lists them)");
             }
@@ -268,6 +327,7 @@ impl App {
         }
         self.state.mode = Mode::Normal;
         let found = std::mem::take(&mut self.runtime.orphan_jars.found);
+        self.runtime.orphan_jars.held.clear();
         self.state
             .flash_info(format!("jars: ending {} no spyc owned", found.len()));
         // C13: ending them is the executor's.
@@ -369,11 +429,21 @@ fn held_by_sessions(saved: &[(Manifest, bool)]) -> HashSet<PathBuf> {
         .collect()
 }
 
-/// An orphan as the pop-up names it: by what it was told, else by where its
-/// program started, marked when that has gone, else by its jar's name, each
-/// field cleaned (#1868). Never by the program it runs, which for a tab is
-/// spyc's launch wrapper.
+/// An orphan as the pop-up names it; one a running spyc holds, by that
+/// spyc.
 fn described(o: &Orphan) -> String {
+    let what = named(o);
+    match o.held_by {
+        Some(pid) => format!("{what}, held by spyc {pid}, not answering"),
+        None => what,
+    }
+}
+
+/// An orphan by what it was told, else by where its program started,
+/// marked when that has gone, else by its jar's name, each field cleaned
+/// (#1868). Never by the program it runs, which for a tab is spyc's launch
+/// wrapper.
+fn named(o: &Orphan) -> String {
     let told = [
         spyc_jar::clean::shown_name(&o.label),
         spyc_jar::clean::shown_name(&o.command),
@@ -534,6 +604,7 @@ mod tests {
             pane_id: String::new(),
             cwd: String::from_utf8_lossy(b"/home/u/caf\xe9").into_owned(),
             cwd_gone: true,
+            held_by: None,
         };
         assert_eq!(saved_tab(orphan).cwd, home.path());
     }
@@ -553,6 +624,7 @@ mod tests {
             pane_id: String::new(),
             cwd: cwd.into(),
             cwd_gone: false,
+            held_by: None,
         }
     }
 

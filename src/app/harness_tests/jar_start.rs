@@ -719,6 +719,78 @@ pub(super) fn jar_says(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
+/// #1781, #1793: a tab's start stays marked until a save lists its jar, so
+/// no look takes the jar for one no spyc owns while this spyc runs, though it
+/// stops before it saves; the save that lists the jar takes the mark. Each
+/// save is the loop's own, so a take-back the loop doesn't save leaves its
+/// mark.
+#[test]
+fn a_tabs_start_mark_stays_until_a_save_lists_its_jar() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        live_tab(&mut app, dir.path());
+        let names = || -> Vec<String> {
+            std::fs::read_dir(dir.path().join("tokens"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        let kept = names();
+        assert!(
+            kept.iter().any(|n| !n.starts_with('.')),
+            "premise: its token is kept there: {kept:?}"
+        );
+        assert!(
+            kept.iter().any(|n| n.ends_with(".starting")),
+            "the start's mark went before a save listed its jar: {kept:?}"
+        );
+        // Another start's mark, of a jar no session here lists.
+        let other = dir.path().join("tokens").join(".0123456789abcdef.starting");
+        std::fs::write(&other, b"{}").unwrap();
+        saved_by_the_loop(&mut app);
+        assert!(
+            other.exists(),
+            "a save took a mark of a jar it doesn't list"
+        );
+        let saved = names();
+        assert_eq!(
+            saved.iter().filter(|n| n.ends_with(".starting")).count(),
+            1,
+            "the save that lists its jar left the start's mark: {saved:?}"
+        );
+        // Taken back once its lease lapsed, it is marked again until the
+        // next save lists it.
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "premise: the tab is taken back");
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise: taken back");
+        let retaken = names();
+        assert_eq!(
+            retaken.iter().filter(|n| n.ends_with(".starting")).count(),
+            2,
+            "a take-back left the jar unmarked before a save listed it: {retaken:?}"
+        );
+        saved_by_the_loop(&mut app);
+        let resaved = names();
+        assert_eq!(
+            resaved.iter().filter(|n| n.ends_with(".starting")).count(),
+            1,
+            "the save that lists the jar taken back left its mark: {resaved:?}"
+        );
+    });
+}
+
+/// The loop's own autosave: the change seen, then its debounce run out, on
+/// instants from the start of the app rather than the clock.
+fn saved_by_the_loop(app: &mut App) {
+    let mut ctx = RunCtx::for_test();
+    let at = app.view.started_at;
+    app.settle_autosave(at, &mut ctx);
+    app.settle_autosave(at + Duration::from_secs(3), &mut ctx);
+}
+
 /// R18: a tab's jar knows what it is, whose tab, in which project, so a
 /// spyc that finds it with no session describing it can say. A rename
 /// reaches the jar too.
