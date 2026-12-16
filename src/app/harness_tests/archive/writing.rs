@@ -519,7 +519,7 @@ fn a_copy_folder_swapped_since_the_editor_got_it_is_never_put_back() {
         let archive = dir.join("pkg.zip");
         let staging = tmp.path().join("staging");
         build_zip(&archive);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app(dir);
         mount_inline(&mut app, &archive, &staging);
         app.apply(&Action::Down(1)).unwrap();
         let fx = app.apply(&Action::EnterOrEdit).unwrap();
@@ -584,7 +584,7 @@ fn a_fifo_in_the_copys_place_is_never_put_back() {
         let archive = dir.join("pkg.zip");
         let staging = tmp.path().join("staging");
         build_zip(&archive);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app(dir);
         mount_inline(&mut app, &archive, &staging);
         let target = readme_to_editor(&mut app);
         let staged = staging.join("README.md");
@@ -660,7 +660,7 @@ fn a_copy_past_the_read_back_limit_is_never_put_back() {
         let archive = dir.join("pkg.zip");
         let staging = tmp.path().join("staging");
         build_zip(&archive);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app(dir);
         mount_inline(&mut app, &archive, &staging);
         let target = readme_to_editor(&mut app);
         let staged = staging.join("README.md");
@@ -678,10 +678,7 @@ fn a_copy_past_the_read_back_limit_is_never_put_back() {
             "a copy past the limit was put back"
         );
         let said = format!("{:?}", app.flash_text());
-        assert!(
-            said.contains("past the"),
-            "the refusal is said: {said}"
-        );
+        assert!(said.contains("past the"), "the refusal is said: {said}");
     });
 }
 

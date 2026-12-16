@@ -92,7 +92,9 @@ impl HeldFolder {
             return Err(too_big(&at, len, limit));
         }
         let mut out = Vec::new();
-        std::fs::File::from(fd).take(limit + 1).read_to_end(&mut out)?;
+        std::fs::File::from(fd)
+            .take(limit + 1)
+            .read_to_end(&mut out)?;
         let read = u64::try_from(out.len()).unwrap_or(u64::MAX);
         if read > limit {
             return Err(too_big(&at, read, limit));

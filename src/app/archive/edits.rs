@@ -169,8 +169,8 @@ impl App {
     /// whose save spyc wouldn't read back, is refused. Any other file is
     /// itself.
     pub(in crate::app) fn editor_target(&mut self, real: &Path) -> anyhow::Result<PathBuf> {
-        use anyhow::Context as _;
         use crate::state::private::{self, MAX_READ_BACK};
+        use anyhow::Context as _;
         let Some((archive, _)) = self.staged_owner(real) else {
             return Ok(real.to_path_buf());
         };
@@ -245,13 +245,13 @@ impl App {
             if now.is_none() {
                 continue;
             }
-            let saved = match c
-                .folder
-                .read(&c.name, crate::state::private::MAX_READ_BACK)
-            {
+            let saved = match c.folder.read(&c.name, crate::state::private::MAX_READ_BACK) {
                 Ok(saved) => saved,
                 Err(e) => {
-                    failed.push(format!("archive: {} isn't put back: {e:#}", c.copy.display()));
+                    failed.push(format!(
+                        "archive: {} isn't put back: {e:#}",
+                        c.copy.display()
+                    ));
                     continue;
                 }
             };
