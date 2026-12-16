@@ -408,7 +408,8 @@ this spyc runs tabs without jars. A jar can't be reached when its socket went wi
 directory, as a logout and a login within a minute leave it; it puts the socket back within a
 minute, and `^a R` on that tab then takes it back, its program untouched.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
-the jar to go before it starts the tab again, with or without jars. `^a R` refuses, and says why,
+the jar to go before it starts the tab again, with or without jars. A live tab whose jar has lost
+its socket and lock file is ended the same way, over the tab's own connection to the jar. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
 token for it, where its jar doesn't answer (stopped, say), and where nothing can tell whether it
 runs; a restart that refuses sends the program nothing. Once the program has been told to end,
@@ -423,7 +424,8 @@ of `$TMPDIR` has removed a running jar's socket file, the jar puts it back withi
 waits for it, saying so on the tab's screen, and gives up after a little over a minute without
 starting anything. A jar that still runs with neither its socket nor its lock file (a jar ending
 removes both just before it goes) is waited on the same way, for a restart's usual while; one that
-outlasts it can't be reached, and `^a R` starts nothing.
+outlasts it can't be reached, and `^a R` starts nothing; the tab says `^a R` starts it again once
+its jar can be reached. So does a second `^a R` made while the first waits on such a jar.
 
 A start names only the program it started: once its jar welcomes spyc, or spyc's own PTY has run
 it. A start that failed after that point, one left `[detached]` at the jar it asked for, and one

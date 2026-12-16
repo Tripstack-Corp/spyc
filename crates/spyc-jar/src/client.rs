@@ -514,6 +514,12 @@ impl Outbox {
         })
     }
 
+    /// The process at the jar's end of this connection, as
+    /// [`Client::peer_pid`] reads it.
+    pub fn peer_pid(&self) -> io::Result<u32> {
+        crate::jar::peer_pid(&self.sock)
+    }
+
     /// The bytes queued and not yet written.
     pub fn queued(&self) -> usize {
         self.queued.load(Ordering::Acquire)

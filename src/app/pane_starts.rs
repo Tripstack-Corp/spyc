@@ -383,7 +383,13 @@ impl App {
         let jarred = jars && !self.runtime.jarless.chosen;
         // SPYC-TRAP(jar-never-twice): the jar the record names, asked before
         // any program starts.
-        let held = jar::held(record.socket(), record.process()).map(Path::to_path_buf);
+        let held = jar::held(record.socket(), record.process())
+            .or_else(|| match record {
+                // The replaced tab's own connection holds its program (#1825).
+                Record::Replacing(socket, _) => self.own_link_to(socket).map(|_| socket),
+                Record::None | Record::Restoring(_) | Record::Lost(..) => None,
+            })
+            .map(Path::to_path_buf);
         // #1582: a restored tab whose jar has gone while what its program
         // left still runs is left [detached], naming it.
         let size = (launch.rows, launch.cols);
@@ -569,7 +575,13 @@ impl App {
                     .map_or_else(|| jar::place::this_users_socket(tab), |p| p.socket(tab))
             }));
         }
-        let process = taking.process();
+        // The jar as the record names it, or as the replaced tab's own
+        // connection reaches it, read as the restart takes that connection
+        // over: the stand-in names it, so a restart in its place finds the jar
+        // while it runs, and a refused start says so (#1825).
+        let process = taking
+            .process()
+            .or_else(|| taking.own().and_then(jar::OwnLink::jar_process));
         let retake = matches!(taking, Taking::Retake(..));
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
         // What the tab knew of its program (#1582), and a kill an earlier

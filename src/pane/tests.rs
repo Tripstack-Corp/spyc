@@ -605,7 +605,7 @@ mod kitty_answer_tests {
     use spyc_jar::proto::Msg;
 
     use crate::pane::engine::{Engine, TerminalScreen};
-    use crate::pane::jar::fake::{FakeJar, host_in_fake_jar, host_in_fake_jar_at};
+    use crate::pane::jar::fake::{FakeJar, Heard, host_in_fake_jar, host_in_fake_jar_at};
 
     /// The length of the replay `awaiting` sends: the push and its marker.
     const PUSHED_LEN: u64 = 11;
@@ -657,15 +657,283 @@ mod kitty_answer_tests {
             crossterm::event::KeyModifiers::SHIFT,
         ))
         .unwrap();
-        let sent = loop {
-            if let Msg::Input { bytes } = jar.next() {
-                break bytes;
-            }
-        };
         assert_eq!(
-            String::from_utf8_lossy(&sent),
+            String::from_utf8_lossy(&sent(&jar)),
             "\x1b[13;2u",
             "the program that pushed the flags got Shift+Enter the legacy way"
+        );
+    }
+
+    /// Decision B with the replay's end noted late (#2029): the parser worker
+    /// shows the replay's last bytes before it notes that the pane has
+    /// replayed to where the jar was, so the pane may look between the two.
+    /// Held there, the pane sees the replay with its end not yet noted, the
+    /// program pushes its flags past it, and the pane looks again only once
+    /// the push is parsed. The answer the replay made moot is dropped all the
+    /// same, and Shift+Enter goes by the flags at once. Here the jar never
+    /// answers.
+    #[test]
+    fn a_kitty_answer_is_dropped_when_the_replays_end_is_noted_after_the_pane_saw_it() {
+        let replay = b"replayed ";
+        let (mut jar, host) = host_in_fake_jar_at(std::process::id(), replay.len() as u64);
+        let note = host
+            .snapshot_sink()
+            .expect("a host around a jar has a snapshot sink")
+            .hold_replay_note();
+        let wake: PaneWake = std::sync::Arc::new(|| {});
+        let mut pane = Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake);
+        let note = Release(note);
+        let (_jar_busy, answer) = std::sync::mpsc::channel();
+        pane.kitty_owner_asked = Some(answer);
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: replay.to_vec(),
+        });
+        shown(&mut pane, "replayed");
+        assert!(
+            !pane.host.replay_ended(),
+            "premise: the pane saw the replay before its end was noted"
+        );
+        jar.send(&Msg::Output {
+            offset: replay.len() as u64,
+            bytes: b"\x1b[>1upushed".to_vec(),
+        });
+        note.0.go_on();
+        crate::patience::until("the push to be parsed", Duration::from_millis(10), || {
+            pane.kitty_keyboard_flags() != 0
+        });
+        shown(&mut pane, "pushed");
+        pane.send_key(shift_enter()).unwrap();
+        assert!(
+            !pane.kitty_owner_pending(),
+            "Shift+Enter was held for the jar's answer, though the replay ended with the flags \
+             off: the replay's end noted {}, the flags now {}, {} input held",
+            pane.host.replay_ended(),
+            pane.kitty_keyboard_flags(),
+            pane.held_input.0.len()
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&sent(&jar)),
+            "\x1b[13;2u",
+            "the program that pushed the flags got Shift+Enter the legacy way"
+        );
+    }
+
+    /// A held replay note, let go however the test ends: a failure while it
+    /// is held fails the test rather than hanging it on the parser worker's
+    /// join.
+    struct Release(crate::pane::jar::fake::Reading);
+
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.go_on();
+        }
+    }
+
+    /// The read order (#2029): the replay is parsed and its end noted between
+    /// `take_kitty_answer`'s two reads, the replay's end and the flags. The
+    /// replay pushed the flags, so the jar's answer is still needed. Read
+    /// flags first, the look would find them off and the end noted, and drop
+    /// it.
+    #[test]
+    fn a_replay_parsed_between_the_two_reads_keeps_the_answer() {
+        let agent = own_group();
+        let pushed: &'static [u8] = b"\x1b[>1upushed";
+        let (mut jar, host) = host_in_fake_jar_at(std::process::id(), PUSHED_LEN);
+        let sink = host
+            .snapshot_sink()
+            .expect("a host around a jar has a snapshot sink");
+        let wake: PaneWake = std::sync::Arc::new(|| {});
+        let mut pane = Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake);
+        let (answer_tx, answer) = std::sync::mpsc::channel();
+        pane.kitty_owner_asked = Some(answer);
+        jar.send(&Msg::Foreground { pgid: agent });
+        crate::patience::until("the jar's foreground", Duration::from_millis(10), || {
+            pane.foreground_pgrp() == Some(agent)
+        });
+        assert!(!pane.host.replay_ended(), "premise: no replay parsed yet");
+        assert_eq!(
+            pane.kitty_keyboard_flags(),
+            0,
+            "premise: the flags off before the replay"
+        );
+        let (back_tx, back) = std::sync::mpsc::channel();
+        let hold: Box<dyn FnOnce()> = Box::new(move || {
+            let mut jar = jar;
+            jar.send(&Msg::Output {
+                offset: 0,
+                bytes: pushed.to_vec(),
+            });
+            crate::patience::until("the replay's end noted", Duration::from_millis(10), || {
+                sink.replay_ended()
+            });
+            back_tx.send(jar).expect("the test holds the receiver");
+        });
+        crate::pane::kitty::BETWEEN_READS.with(|h| *h.borrow_mut() = Some(hold));
+        pane.drain_output();
+        let jar = back.try_recv().expect("the hold point ran inside the look");
+        assert!(
+            pane.kitty_answer_pending(),
+            "the jar's answer was dropped though the replay ended with the flags on: \
+             end noted {}, ended with the flags off {}, the flags now {}",
+            pane.host.replay_ended(),
+            pane.host.replay_ended_with_flags_off(),
+            pane.kitty_keyboard_flags()
+        );
+        pane.send_key(shift_enter()).unwrap();
+        answer_tx.send(Some(agent)).unwrap();
+        pane.drain_output();
+        assert_eq!(
+            String::from_utf8_lossy(&sent(&jar)),
+            "\x1b[13;2u",
+            "the agent that pushed the flags got Shift+Enter the legacy way"
+        );
+    }
+
+    /// #1833's case with the end noted late (#2029): the replay
+    /// pushes the flags, the pane looks while the note is held, the program
+    /// pops them live, and the end is noted before the pop is parsed, so with
+    /// the flags on. The pop still drops the answer, and a key goes at once.
+    #[test]
+    fn flags_popped_past_a_late_noted_replay_hold_nothing() {
+        let pushed = b"\x1b[>1upushed";
+        let (mut jar, host) = host_in_fake_jar_at(std::process::id(), PUSHED_LEN);
+        let note = host
+            .snapshot_sink()
+            .expect("a host around a jar has a snapshot sink")
+            .hold_replay_note();
+        let wake: PaneWake = std::sync::Arc::new(|| {});
+        let mut pane = Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake);
+        let note = Release(note);
+        let (_jar_busy, answer) = std::sync::mpsc::channel();
+        pane.kitty_owner_asked = Some(answer);
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: pushed.to_vec(),
+        });
+        shown(&mut pane, "pushed");
+        assert!(!pane.host.replay_ended(), "premise: the end not yet noted");
+        assert!(pane.kitty_owner_pending(), "premise: the answer awaited");
+        jar.send(&Msg::Output {
+            offset: PUSHED_LEN,
+            bytes: b"\x1b[<upopped".to_vec(),
+        });
+        note.0.go_on();
+        shown(&mut pane, "popped");
+        assert_eq!(
+            pane.kitty_keyboard_flags(),
+            0,
+            "the program popped its flags"
+        );
+        assert!(
+            pane.host.replay_ended() && !pane.host.replay_ended_with_flags_off(),
+            "premise: the end was noted with the flags on"
+        );
+        pane.send_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('a'),
+            crossterm::event::KeyModifiers::NONE,
+        ))
+        .unwrap();
+        assert!(!pane.kitty_owner_pending(), "the key was held past the pop");
+        assert_eq!(sent(&jar), b"a", "the key reached the program");
+    }
+
+    /// A replay that pushes and pops the flags ends with them off (#2029).
+    /// Seen before its end is noted, with a live push after it, the answer is
+    /// dropped: the fact is the flags at the end, not whether they were ever
+    /// on.
+    #[test]
+    fn a_replay_that_pushed_and_popped_ends_with_the_flags_off() {
+        let replay = b"\x1b[>1u\x1b[<ureplayed ";
+        let (mut jar, host) = host_in_fake_jar_at(std::process::id(), replay.len() as u64);
+        let note = host
+            .snapshot_sink()
+            .expect("a host around a jar has a snapshot sink")
+            .hold_replay_note();
+        let wake: PaneWake = std::sync::Arc::new(|| {});
+        let mut pane = Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake);
+        let note = Release(note);
+        let (_jar_busy, answer) = std::sync::mpsc::channel();
+        pane.kitty_owner_asked = Some(answer);
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: replay.to_vec(),
+        });
+        shown(&mut pane, "replayed");
+        assert!(!pane.host.replay_ended(), "premise: the end not yet noted");
+        jar.send(&Msg::Output {
+            offset: replay.len() as u64,
+            bytes: b"\x1b[>1upushed".to_vec(),
+        });
+        note.0.go_on();
+        crate::patience::until("the push to be parsed", Duration::from_millis(10), || {
+            pane.kitty_keyboard_flags() != 0
+        });
+        shown(&mut pane, "pushed");
+        assert!(
+            pane.host.replay_ended_with_flags_off(),
+            "premise: the end noted with the flags off"
+        );
+        pane.send_key(shift_enter()).unwrap();
+        assert!(
+            !pane.kitty_owner_pending(),
+            "Shift+Enter held for a moot answer"
+        );
+        assert_eq!(String::from_utf8_lossy(&sent(&jar)), "\x1b[13;2u");
+    }
+
+    /// The loop's look (#2029): once the worker notes the replay's
+    /// end it wakes the loop, so a pane that looked before the note looks
+    /// again and drops the moot answer without new output or a key.
+    #[test]
+    fn the_replays_end_wakes_the_loop() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let replay = b"replayed ";
+        let (mut jar, host) = host_in_fake_jar_at(std::process::id(), replay.len() as u64);
+        let sink = host
+            .snapshot_sink()
+            .expect("a host around a jar has a snapshot sink");
+        let note = sink.hold_replay_note();
+        let wakes = std::sync::Arc::new(AtomicUsize::new(0));
+        let woke_after_end = std::sync::Arc::new(AtomicBool::new(false));
+        let wake: PaneWake = {
+            let (wakes, woke_after_end, sink) = (
+                std::sync::Arc::clone(&wakes),
+                std::sync::Arc::clone(&woke_after_end),
+                sink,
+            );
+            std::sync::Arc::new(move || {
+                wakes.fetch_add(1, Ordering::SeqCst);
+                if sink.replay_ended() {
+                    woke_after_end.store(true, Ordering::SeqCst);
+                }
+            })
+        };
+        let mut pane = Pane::adopt(host, <PaneEngine as Engine>::new(24, 80, 100), wake);
+        let note = Release(note);
+        let (_jar_busy, answer) = std::sync::mpsc::channel();
+        pane.kitty_owner_asked = Some(answer);
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: replay.to_vec(),
+        });
+        crate::patience::until("the replay's wake", Duration::from_millis(10), || {
+            wakes.load(Ordering::SeqCst) >= 1
+        });
+        pane.clear_wake();
+        shown(&mut pane, "replayed");
+        assert!(!pane.host.replay_ended(), "premise: the end not yet noted");
+        assert!(pane.kitty_owner_pending(), "premise: the answer awaited");
+        note.0.go_on();
+        crate::patience::until(
+            "a wake after the replay's end was noted",
+            Duration::from_millis(10),
+            || woke_after_end.load(Ordering::SeqCst),
+        );
+        pane.drain_output();
+        assert!(
+            !pane.kitty_answer_pending(),
+            "the moot answer kept after the woken look"
         );
     }
 
@@ -698,11 +966,14 @@ mod kitty_answer_tests {
         (jar, pane, tx)
     }
 
-    /// The bytes the jar is sent next.
+    /// The bytes the jar is sent next, waited for through [`crate::patience`]:
+    /// only the input or the connection's close decides.
     fn sent(jar: &FakeJar) -> Vec<u8> {
         loop {
-            if let Msg::Input { bytes } = jar.next() {
-                return bytes;
+            match jar.heard_for("an Input frame, what the program is sent") {
+                Heard::Frame(Msg::Input { bytes }) => return bytes,
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the owner's connection closed before it sent any input"),
             }
         }
     }

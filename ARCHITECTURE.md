@@ -1772,9 +1772,11 @@ setting alike: nothing decides what a build does by its version
   reads, and for those the hook writes the panic down and lets it unwind.
   The upgrade catches it: its claim is given back and its validator and
   holder ended as they drop (`upgrade::Group`), the requester is refused
-  (reason 7), and the jar runs on, its program never touched. A step run
-  by `threads::within` that panics is reported to its waiter at once, so
-  it doesn't linger.
+  (reason 7, wherever the panic was), and the jar runs on, its program
+  never touched. A validator or holder is a `Group` from its spawn on. A
+  step run by `threads::within` that panics is reported to its waiter at
+  once, so it doesn't linger; one given up on that panics later is written
+  down, and stops counting as lingering however it and its clean-up end.
 <!-- SPYC-TRAP: jar-exit-without-eof -->
 - **A program's exit doesn't wait for end-of-file** (review finding B5).
   On Linux, a process the program started in a group of its own (`set -m;
@@ -1821,7 +1823,15 @@ setting alike: nothing decides what a build does by its version
   runs as this build; a `spyc-jar` missing, unable to run or of another
   build is no usable jar. Its
   sweep removes only an entry no live jar reports, not spyc's own, a day
-  untouched, and nothing while any live jar won't say what it runs.
+  untouched, and nothing while any live jar won't say what it runs. It
+  sweeps the copies an upgrade made in `jar-bin/` beside the pane jars'
+  sockets and the sessions' alike, and removes only a copy it can lock
+  alone: a jar holds a shared lock on a copy from its making (under a hidden
+  name, renamed once locked) until its upgrade ends, and on the copy it
+  keeps after a busy upgrade for as long as it keeps it (the owner's ruling
+  on refuter round 3's sweep). A copy goes unlocked only on a file system
+  that refuses a directory's lock, where the sweep can't lock it either;
+  any other failure to lock fails the copy.
 - **A pane's jar starts its program when spyc connects** (decision M, the
   start's `hold`): the jar opens the PTY and holds the program until its
   first owner's `hello` is accepted, then starts it before that owner's
@@ -2138,9 +2148,10 @@ on drawing; the asking thread wakes the loop when it is done, and the pane
 then sends what it held, each key encoded by the owner named. No answer within
 the jar's describe bound falls back to the group in front, and the event log
 says so. Input is held only while the flags are on or the replay runs: once
-the pane has replayed to where the jar was, flags that are off drop the
-question and the wait. A confirmed file-pipe waits in the same queue, and a tab
-taken back again hands what it held, through its stand-in, to the next pane.
+the pane has replayed to where the jar was, flags that were off there, or are
+off now, drop the question and the wait. A confirmed file-pipe waits in the
+same queue, and a tab taken back again hands what it held, through its
+stand-in, to the next pane.
 
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile

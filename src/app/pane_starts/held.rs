@@ -15,14 +15,17 @@ use super::{ASK_OWNER, unseen_refusal};
 /// on!`) never ends a program a detached tab's jar holds.
 impl App {
     /// The jar the active project's tab at `idx` names, when it may still
-    /// hold that tab's program.
+    /// hold that tab's program: as `jar::held` says, or while the tab's own
+    /// connection to it stands, whatever its files say (#1825).
     pub(in crate::app) fn held_jar_of(
         &self,
         idx: usize,
     ) -> Option<(PathBuf, Option<jar::JarProcess>)> {
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
         let process = entry.pane.host.jar_facts().process;
-        jar::held(entry.pane.jar_socket(), process).map(|s| (s.to_path_buf(), process))
+        let socket = entry.pane.jar_socket()?;
+        (jar::held(Some(socket), process).is_some() || entry.pane.host.own_link().is_some())
+            .then(|| (socket.to_path_buf(), process))
     }
 
     /// The jar of the active project's tab at `idx` when it has gone and

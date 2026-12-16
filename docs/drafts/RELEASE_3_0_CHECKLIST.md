@@ -55,6 +55,15 @@ Otherwise it goes to milestone 3.0.1 and doesn't block rc.1. 3.1 is for features
 - [ ] `release.yml`, `homebrew.yml`, `apt.yml` and the crates.io publish all succeed; each artifact installs and runs on macOS (Apple silicon) and Linux (x86_64, aarch64).
 - [ ] The soak: daily use with jars on, including `^d`, `:upgrade`, `spyc attach` and `spyc -r` across a logout and a reboot. A fix during the soak is a new rc.
 
+## Between rc.1 and 3.0.0: keeping the tests honest
+
+The 3.0 work added about 1,000 tests (1,978 at `v2.4.0`, 2,972 now), each seen failing before its fix. They guard the bugs found; these jobs keep them guarding as the code moves (owner, 2026-12-15). They run nightly, not on every pull request, and a finding becomes an issue sorted by the rule above.
+
+- [ ] **Mutation run.** `cargo-mutants` nightly on the modules where a silent break costs most: the jar handover (`src/handover_fault/`, `src/app/project_move/`, `crates/spyc-jar/src/jar/`), session restore (`src/app/session_restore/`) and the pane restart (`src/app/pane_restart.rs`, `src/app/pane_starts.rs`). A mutant that survives is filed with its diff; a test that only its hang guard kills counts as a survivor.
+- [ ] **Loaded run.** The whole suite three times beside busy loops, on Linux and on macOS, with `RUST_BACKTRACE=full`. A failure is filed with its log; it is never re-run to green.
+- [ ] **A refuter's probe that breaks a change becomes a committed test** in that change's series. [`CONTRIBUTING.md`](../../CONTRIBUTING.md) → "A refuter checks each risky PR" says so.
+- [ ] Each job has run clean for a week before the `v3.0.0` tag, or its findings are sorted.
+
 ## 3.0.0
 
 - [ ] The soak ends with no open blocker.
