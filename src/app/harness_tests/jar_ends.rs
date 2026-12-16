@@ -4,7 +4,9 @@
 //! lost (`jar lost`). None reads as `exit 1` or as success; an end with no
 //! exit to show is a third state, `?` in lavender. The tasks' counts, the
 //! status bar's `bg:` tag and the `A` overlay's, keep that state apart too,
-//! and a task restored after its jar went says its jar was lost.
+//! drawn whole or not at all however narrow the terminal. A task restored
+//! after its jar went says its jar was lost; one whose jar runs on where the
+//! restore can't find or reach it says that, never that the jar was lost.
 
 use super::jar_start::{built_jar, eventually, jar_app, jar_says, script, short_dir};
 use super::*;
@@ -24,6 +26,9 @@ enum End {
     Signal,
     /// Its jar is killed under it.
     Lost,
+    /// Its jar runs on, never looking at its socket within the test, while
+    /// a restore can't find or reach it.
+    Unreached,
 }
 
 impl End {
@@ -39,17 +44,26 @@ impl End {
                 ),
             ),
             Self::Signal | Self::Lost => built_jar(),
+            Self::Unreached => script(
+                dir,
+                "socket-unwatched-jar",
+                &format!(
+                    "SPYC_JAR_SOCKET_FIRST_CHECK_MS=3600000 SPYC_JAR_SOCKET_CHECK_MS=3600000 \
+                     exec '{}' \"$@\"\n",
+                    built_jar().display()
+                ),
+            ),
         }
     }
 
     /// The program: it notes its pid in `dir/pid`, reads a line, then ends
-    /// as `self` says. The lost one waits on the line until its jar goes.
+    /// as `self` says. The lost and the unreached ones wait on the line.
     fn program(self, dir: &Path) -> String {
         let pid = dir.join("pid");
         let then = match self {
             Self::Unknown => "; exit 3",
             Self::Signal => "; kill -KILL $$",
-            Self::Lost => "",
+            Self::Lost | Self::Unreached => "",
         };
         format!("echo $$ > '{}'; read go{then}", pid.display())
     }
@@ -60,6 +74,7 @@ impl End {
             Self::Unknown => "exit unknown",
             Self::Signal => "signal 9",
             Self::Lost => "jar lost",
+            Self::Unreached => "jar unreachable",
         }
     }
 
@@ -67,7 +82,7 @@ impl End {
     const fn glyph(self) -> &'static str {
         match self {
             Self::Signal => "\u{2717}",
-            Self::Unknown | Self::Lost => "?",
+            Self::Unknown | Self::Lost | Self::Unreached => "?",
         }
     }
 
@@ -75,7 +90,7 @@ impl End {
     const fn tone(self, theme: &crate::ui::theme::Theme) -> ratatui::style::Color {
         match self {
             Self::Signal => ALARM,
-            Self::Unknown | Self::Lost => theme.symlink,
+            Self::Unknown | Self::Lost | Self::Unreached => theme.symlink,
         }
     }
 }
@@ -144,6 +159,7 @@ fn bring_about(end: End, socket: &Path, host: &mut crate::pane::pty_host::PtyHos
     match end {
         End::Unknown | End::Signal => host.write_all(b"go\r").unwrap(),
         End::Lost => kill_jar(socket),
+        End::Unreached => panic!("an unreached jar is a restore's, never brought about"),
     }
 }
 
@@ -228,14 +244,7 @@ fn a_capture_ends(end: End) {
 /// The task's tag on the divider, drawn under a pane tab: its glyph and its
 /// colour.
 fn task_tag(app: &mut App, dir: &Path, id: u32) -> (String, Option<ratatui::style::Color>) {
-    let wake = app.make_pane_wake();
-    let pane = crate::pane::Pane::spawn("cat", 24, 80, dir, &app.view.project().context_path, wake)
-        .expect("spawn cat");
-    let entry = crate::pane::tabs::TabEntry::new(
-        pane,
-        crate::pane::tabs::TabInfo::new("cat", dir.to_path_buf()),
-    );
-    app.runtime.project_mut().pane_tabs = Some(crate::pane::tabs::PaneTabs::new(entry));
+    open_pane(app, dir);
     let (w, h) = (100, 30);
     app.view.term_size = (w, h);
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
@@ -259,6 +268,18 @@ fn task_tag(app: &mut App, dir: &Path, id: u32) -> (String, Option<ratatui::styl
         return (glyph, buf.cell((x, y)).and_then(|c| c.style().fg));
     }
     panic!("no tag for task #{id} on the screen");
+}
+
+/// Open a pane tab, a `cat` in `dir`, so the divider carries the tasks.
+fn open_pane(app: &mut App, dir: &Path) {
+    let wake = app.make_pane_wake();
+    let pane = crate::pane::Pane::spawn("cat", 24, 80, dir, &app.view.project().context_path, wake)
+        .expect("spawn cat");
+    let entry = crate::pane::tabs::TabEntry::new(
+        pane,
+        crate::pane::tabs::TabInfo::new("cat", dir.to_path_buf()),
+    );
+    app.runtime.project_mut().pane_tabs = Some(crate::pane::tabs::PaneTabs::new(entry));
 }
 
 /// Run `then` on a background task whose program has ended as `end` says,
@@ -338,7 +359,11 @@ fn a_task_ends(end: End) {
 
 /// The screen's rows, drawn at 160 by 30.
 fn screen(app: &mut App) -> Vec<String> {
-    let (w, h) = (160, 30);
+    screen_of(app, 160, 30)
+}
+
+/// The screen's rows, drawn at `w` by `h`.
+fn screen_of(app: &mut App, w: u16, h: u16) -> Vec<String> {
     app.view.term_size = (w, h);
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
@@ -355,18 +380,20 @@ fn screen(app: &mut App) -> Vec<String> {
 /// The `bg:` tag in the first of `rows` that `is_the_row` picks, up to the
 /// space or bracket that ends it.
 fn bg_tag(rows: &[String], what: &str, is_the_row: impl Fn(&str) -> bool) -> String {
-    rows.iter()
-        .filter(|r| is_the_row(r))
-        .find_map(|r| {
-            r.find("bg:").map(|at| {
-                r[at..]
-                    .split([']', ' '])
-                    .next()
-                    .unwrap_or_default()
-                    .to_string()
-            })
+    bg_in(rows, is_the_row).unwrap_or_else(|| panic!("no bg: on {what}: {rows:#?}"))
+}
+
+/// [`bg_tag`], or `None` when no row it picks has one.
+fn bg_in(rows: &[String], is_the_row: impl Fn(&str) -> bool) -> Option<String> {
+    rows.iter().filter(|r| is_the_row(r)).find_map(|r| {
+        r.find("bg:").map(|at| {
+            r[at..]
+                .split([']', ' '])
+                .next()
+                .unwrap_or_default()
+                .to_string()
         })
-        .unwrap_or_else(|| panic!("no bg: on {what}: {rows:#?}"))
+    })
 }
 
 #[test]
@@ -457,5 +484,149 @@ fn a_restored_task_whose_jar_went_says_jar_lost() {
         finished(&mut second);
         let id = second.runtime.background_tasks.tasks[0].id;
         assert_task_reads(&mut second, dir.path(), id, End::Lost);
+    });
+}
+
+/// The jar `jar` names and the program noted in `dir`, each ended with
+/// `SIGKILL` as the test ends, however it ends, while it runs: a test that
+/// leaves both running ends them itself.
+struct EndJarAndProgram<'a> {
+    jar: crate::pane::jar::JarProcess,
+    dir: &'a Path,
+}
+
+impl Drop for EndJarAndProgram<'_> {
+    fn drop(&mut self) {
+        let program = noted(self.dir).filter(|p| alive(*p));
+        let jar = i32::try_from(self.jar.pid)
+            .ok()
+            .filter(|_| crate::pane::jar::runs(self.jar));
+        for pid in program.into_iter().chain(jar) {
+            if let Some(p) = rustix::process::Pid::from_raw(pid) {
+                let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+            }
+        }
+    }
+}
+
+/// A task a session restores, whose jar runs on while the restore can't find
+/// or reach it, says so: `jar unreachable`, `?`, never `jar lost` or `not
+/// started`, since nothing shows that its jar ended. The scene is a logout
+/// and a login on Linux, which empty the jar's socket directory and make it
+/// again before the jar next looks at its socket: the socket and its lock file
+/// are gone, the jar and its program run on.
+#[test]
+fn a_restored_task_whose_jar_runs_unreached_never_says_jar_lost() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let binary = End::Unreached.jar(dir.path());
+        let mut first = jar_app(dir.path(), binary.clone(), crate::pane::jar::place::HOLD);
+        let socket = start(&mut first, dir.path(), End::Unreached);
+        let saved = first.build_manifest().tasks;
+        // As a crash of spyc leaves it: the jar and its program run on.
+        let capture = first.runtime.pending_capture.take().unwrap();
+        capture.host.sever_jar();
+        std::mem::forget(capture);
+        let jar = crate::pane::jar::process_of(u32::try_from(jar_pid(&socket)).unwrap())
+            .expect("the jar runs");
+        let _both = EndJarAndProgram {
+            jar,
+            dir: dir.path(),
+        };
+        let sockets = socket.parent().expect("the socket's directory");
+        std::fs::remove_dir_all(sockets).unwrap();
+        std::fs::create_dir(sockets).unwrap();
+        std::fs::set_permissions(sockets, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            crate::pane::jar::place::socket_state(&socket),
+            crate::pane::jar::place::SocketState::Missing,
+            "premise: no socket and no lock file"
+        );
+
+        let mut second = jar_app(dir.path(), binary, crate::pane::jar::place::HOLD);
+        second.restore_tasks(&saved);
+        land(&mut second);
+        finished(&mut second);
+        let id = second.runtime.background_tasks.tasks[0].id;
+        let output =
+            String::from_utf8_lossy(&second.runtime.background_tasks.tasks[0].buffer).into_owned();
+        assert_task_reads(&mut second, dir.path(), id, End::Unreached);
+        assert!(
+            output.contains("can't be found or reached") && !output.contains("has gone"),
+            "the task's output doesn't say its jar can't be found or reached: {output:?}"
+        );
+        assert!(
+            crate::pane::jar::runs(jar) && noted(dir.path()).is_some_and(alive),
+            "premise: the jar and its program run on"
+        );
+    });
+}
+
+/// Background tasks with every kind of end, no jars: two running, one that
+/// exited 0, one that exited 3, one with no exit to judge by. No pane is open.
+fn with_every_end(test: impl FnOnce(&mut App, &Path)) {
+    use crate::pane::pty_host::ProgramEnd;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = tmp.path().join("w");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = App::test_app(dir.clone());
+        let ends = [
+            None,
+            Some(ProgramEnd::Code(0)),
+            Some(ProgramEnd::Code(3)),
+            Some(ProgramEnd::Unknown),
+            None,
+        ];
+        for _ in &ends {
+            app.start_capture("cat", "cat", "cat");
+            app.background_capture();
+        }
+        let tasks = &mut app.runtime.background_tasks.tasks;
+        assert_eq!(tasks.len(), ends.len(), "premise: a task per end");
+        for (task, end) in tasks.iter_mut().zip(ends) {
+            if let Some(end) = end {
+                task.status = TaskStatus::Exited(end);
+            }
+        }
+        test(&mut app, &dir);
+    });
+}
+
+/// However narrow the terminal, the status bar shows the tasks' `bg:` tag
+/// whole or not at all, in colour and in mono: never the running and
+/// succeeded counts with the unknown one cut away. The `A` overlay's tag,
+/// with a pane open, the same.
+#[test]
+fn a_narrow_status_bar_shows_the_tasks_tag_whole_or_not_at_all() {
+    with_every_end(|app, dir| {
+        let whole = "bg:2\u{25cf}1\u{2713}1\u{2717}1?";
+        let mut cut = Vec::new();
+        for mono in [false, true] {
+            if app.view.theme.mono != mono {
+                app.view.theme = app.view.theme.toggled();
+            }
+            for w in 10..=80 {
+                if let Some(tag) = bg_in(&screen_of(app, w, 30), |_| true)
+                    && tag != whole
+                {
+                    cut.push(format!("the status bar, mono={mono}, {w} wide: {tag:?}"));
+                }
+            }
+        }
+        // The overlay is drawn only where its whole block fits, wider than
+        // the status bar needs.
+        open_pane(app, dir);
+        app.view.show_activity = true;
+        for w in 10..=160 {
+            if let Some(tag) = bg_in(&screen_of(app, w, 30), |_| true)
+                && tag != whole
+            {
+                cut.push(format!("the A overlay, {w} wide: {tag:?}"));
+            }
+        }
+        assert!(cut.is_empty(), "a bg: tag cut short of {whole:?}: {cut:#?}");
     });
 }
