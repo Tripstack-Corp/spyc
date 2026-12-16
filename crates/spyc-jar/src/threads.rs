@@ -57,6 +57,16 @@ pub fn contained() -> bool {
 /// Steps [`within`] gave up on that still run.
 static LINGERING: AtomicUsize = AtomicUsize::new(0);
 
+/// A step [`within`] gave up on, counted in [`LINGERING`] until dropped:
+/// however what follows its end goes, a panic included, it stops counting.
+struct Lingered;
+
+impl Drop for Lingered {
+    fn drop(&mut self) {
+        LINGERING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Whether a step [`within`] gave up on still runs.
 pub fn lingering() -> bool {
     LINGERING.load(Ordering::SeqCst) > 0
@@ -66,23 +76,37 @@ pub fn lingering() -> bool {
 enum Slot<T> {
     Waiting,
     Done(T),
-    Panicked,
+    Panicked(String),
     GaveUp,
+}
+
+/// Why [`within`] has no result from its step.
+pub enum Unrun {
+    /// The OS gave it no thread: the machine's, for now.
+    Refused(io::Error),
+    /// It panicked, saying this: the jar's bug, which asking again repeats.
+    Panicked(String),
 }
 
 /// Run `f` on a thread named `name` and wait for it until `until` at most:
 /// a step a file system that hangs could hold for good, which an upgrade
 /// can't wait on (#1721). `Ok(None)` when it hasn't finished by then: the
 /// wait ends, and its result, whenever it comes, goes to `late` on its own
-/// thread, so nothing it made (a copy, a child) is left behind. `Err` when
-/// the OS refused the thread, or the step panicked. A step given up on
-/// counts as [`lingering`] until it ends. It runs as one of an upgrade's own
-/// threads ([`start_contained`]).
-pub fn within<T, F, L>(name: &'static str, until: Instant, f: F, late: L) -> io::Result<Option<T>>
+/// thread, so nothing it made (a copy, a child) is left behind: `Err` with
+/// its text if it panicked. `Err` when the OS refused the thread, or the
+/// step panicked ([`Unrun`]). A step given up on counts as [`lingering`]
+/// until it and `late` end, however they end. It runs as one of an
+/// upgrade's own threads ([`start_contained`]).
+pub fn within<T, F, L>(
+    name: &'static str,
+    until: Instant,
+    f: F,
+    late: L,
+) -> Result<Option<T>, Unrun>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
-    L: FnOnce(T) + Send + 'static,
+    L: FnOnce(Result<T, String>) + Send + 'static,
 {
     let slot = Arc::new((Mutex::new(Slot::Waiting), Condvar::new()));
     let theirs = Arc::clone(&slot);
@@ -93,32 +117,34 @@ where
             let mut s = lock.lock().unwrap_or_else(PoisonError::into_inner);
             let gave_up = matches!(*s, Slot::GaveUp);
             match done {
-                Ok(done) if gave_up => Some(Some(done)),
-                Err(_) if gave_up => Some(None),
+                Ok(done) if gave_up => Some(Ok(done)),
+                Err(p) if gave_up => Some(Err(crate::resume::panic_text(p.as_ref()))),
                 Ok(done) => {
                     *s = Slot::Done(done);
                     None
                 }
-                Err(_) => {
-                    *s = Slot::Panicked;
+                Err(p) => {
+                    *s = Slot::Panicked(crate::resume::panic_text(p.as_ref()));
                     None
                 }
             }
         };
         cv.notify_all();
-        if let Some(done) = gave_up {
-            if let Some(done) = done {
-                late(done);
-            }
-            LINGERING.fetch_sub(1, Ordering::SeqCst);
+        if let Some(landed) = gave_up {
+            let _lingered = Lingered;
+            // A step given up on has ended: a debug build's fault point for
+            // a panic in what `late` does.
+            crate::pause::at("step-landed");
+            late(landed);
         }
-    })?;
+    })
+    .map_err(Unrun::Refused)?;
     let (lock, cv) = &*slot;
     let mut s = lock.lock().unwrap_or_else(PoisonError::into_inner);
     loop {
         match std::mem::replace(&mut *s, Slot::Waiting) {
             Slot::Done(done) => return Ok(Some(done)),
-            Slot::Panicked => return Err(io::Error::other(format!("the {name} thread panicked"))),
+            Slot::Panicked(text) => return Err(Unrun::Panicked(text)),
             _ => {}
         }
         let left = until.saturating_duration_since(Instant::now());
@@ -139,7 +165,7 @@ where
 fn fault(name: &'static str) -> io::Result<()> {
     use std::sync::{Mutex, PoisonError};
     static REFUSED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
-    let asked = std::env::var("SPYC_JAR_THREAD_FAULT").unwrap_or_default();
+    let asked = crate::knobs::var("SPYC_JAR_THREAD_FAULT").unwrap_or_default();
     if !asked.split(',').any(|n| n.trim() == name) {
         return Ok(());
     }
@@ -167,7 +193,7 @@ const fn fault(_: &'static str) -> io::Result<()> {
 #[cfg(debug_assertions)]
 pub fn panic_if_asked(name: &'static str) {
     assert!(
-        std::env::var("SPYC_JAR_PANIC").as_deref() != Ok(name),
+        crate::knobs::var("SPYC_JAR_PANIC").as_deref() != Ok(name),
         "a panic in {name}, as SPYC_JAR_PANIC asks"
     );
 }

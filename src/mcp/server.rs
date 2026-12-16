@@ -12,12 +12,11 @@ use serde_json::{Value, json};
 
 use crate::mcp_cmd::{McpCommand, McpRequest};
 
-use super::follow::{Failure, Upstream};
 use super::framing::read_lsp_message;
 use super::protocol::{CWD_META, Caller, PANE_ID_META, dispatch, dispatch_for};
+pub(super) use super::proxy::proxy_following;
 use super::{
-    PROXY_IO_TIMEOUT, log_bodies, mcp_log, root_marker_path_in, socket_path, socket_path_for,
-    state_dir,
+    PROXY_IO_TIMEOUT, mcp_log, root_marker_path_in, socket_path, socket_path_for, state_dir,
 };
 
 /// Project-scoped discovery: the running spycs whose root contains
@@ -335,7 +334,7 @@ pub(super) fn run_proxy(
     jar: Option<&Path>,
 ) -> anyhow::Result<()> {
     proxy_following(
-        io::stdin().lock(),
+        io::BufReader::new(io::stdin()),
         io::stdout().lock(),
         stream,
         (pane_id, cwd, jar),
@@ -348,7 +347,7 @@ pub(super) fn run_proxy(
 /// the server ([`PROXY_IO_TIMEOUT`] outside tests), with no jar to follow.
 #[cfg(test)]
 pub(super) fn proxy_io(
-    stdin_reader: impl BufRead,
+    stdin_reader: impl BufRead + Send + 'static,
     stdout_writer: impl Write,
     stream: UnixStream,
     pane_id: Option<&str>,
@@ -362,189 +361,6 @@ pub(super) fn proxy_io(
         (pane_id, cwd, None),
         io_timeout,
     )
-}
-
-/// [`proxy_io`], following the pane's jar (`follow`) to the spyc that owns it
-/// when the one it reaches goes.
-pub(super) fn proxy_following(
-    mut stdin_reader: impl BufRead,
-    mut stdout_writer: impl Write,
-    stream: UnixStream,
-    (pane_id, cwd, jar): (Option<&str>, Option<&Path>, Option<&Path>),
-    io_timeout: std::time::Duration,
-) -> anyhow::Result<()> {
-    let mut upstream = Some(Upstream::new(stream, io_timeout).map_err(|e| {
-        mcp_log(&format!("proxy: stream clone failed: {e}"));
-        e
-    })?);
-    // What this session sent to bind itself to its pane, replayed to the
-    // next spyc when it follows the jar.
-    let mut binding: Vec<String> = Vec::new();
-    let mut jar = jar.map(super::follow::PaneJar::new);
-    mcp_log("proxy: ready, waiting for stdin");
-
-    loop {
-        // Read a JSON-RPC message from stdin. Claude Code uses newline-
-        // delimited JSON (one JSON object per line), not Content-Length
-        // framing.
-        let mut line = String::new();
-        match stdin_reader.read_line(&mut line) {
-            Ok(0) => {
-                mcp_log("proxy: stdin closed");
-                break;
-            }
-            Ok(_) => {}
-            Err(e) => {
-                mcp_log(&format!("proxy: stdin read error: {e}"));
-                if e.kind() == io::ErrorKind::UnexpectedEof {
-                    break;
-                }
-                return Err(e.into());
-            }
-        }
-        let msg = line.trim();
-        if msg.is_empty() {
-            continue; // skip blank lines
-        }
-        let msg = &*annotate_initialize(msg, pane_id, cwd);
-        if log_bodies() {
-            mcp_log(&format!(
-                "proxy: stdin → socket ({} bytes): {}",
-                msg.len(),
-                msg
-            ));
-        } else {
-            mcp_log(&format!("proxy: stdin → socket ({} bytes)", msg.len()));
-        }
-        let parsed = serde_json::from_str::<Value>(msg).ok();
-        // Assume a request if it doesn't parse: only a request gets a reply.
-        let is_request = parsed.as_ref().is_none_or(|v| v.get("id").is_some());
-        let wait = if is_request {
-            super::deadline::proxy_wait(parsed.as_ref().unwrap_or(&Value::Null), io_timeout)
-        } else {
-            io_timeout
-        };
-        let reply = match forward(
-            &mut upstream,
-            msg,
-            is_request,
-            wait,
-            (jar.as_mut(), &binding, io_timeout),
-        ) {
-            Ok(reply) => reply,
-            Err(e) => {
-                // No spyc answered. Reply to the agent with a JSON-RPC error
-                // (reusing the request id so the client matches it) so its tool
-                // call returns an error instead of hanging.
-                if is_request {
-                    let id = parsed
-                        .as_ref()
-                        .and_then(|v| v.get("id").cloned())
-                        .unwrap_or(Value::Null);
-                    let err = json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "error": { "code": -32000, "message": e.message },
-                    });
-                    let _ = writeln!(stdout_writer, "{err}");
-                    let _ = stdout_writer.flush();
-                }
-                // A spyc that went silent mid-reply could still send it, and a
-                // late reply would desync the stream's framing: end. One that
-                // went is followed again on the next request.
-                if e.silent {
-                    break;
-                }
-                continue;
-            }
-        };
-        if parsed.as_ref().is_some_and(super::follow::binds) {
-            binding.push(msg.to_string());
-        }
-        if let Some(response) = reply {
-            if log_bodies() {
-                mcp_log(&format!(
-                    "proxy: socket → stdout ({} bytes): {}",
-                    response.len(),
-                    response
-                ));
-            } else {
-                mcp_log(&format!(
-                    "proxy: socket → stdout ({} bytes)",
-                    response.len()
-                ));
-            }
-            // Write back as newline-delimited JSON (what Claude Code expects).
-            writeln!(stdout_writer, "{response}")?;
-            stdout_writer.flush()?;
-        }
-    }
-    Ok(())
-}
-
-/// Why [`forward`] got no reply, said to the agent.
-struct Unanswered {
-    message: String,
-    /// The spyc is there and didn't answer, rather than gone.
-    silent: bool,
-}
-
-/// Send `msg` to the spyc `upstream` reaches, following the pane's jar to the
-/// one that owns it now when that spyc has gone, within `wait`.
-fn forward(
-    upstream: &mut Option<Upstream>,
-    msg: &str,
-    is_request: bool,
-    wait: std::time::Duration,
-    (mut jar, binding, io_timeout): (
-        Option<&mut super::follow::PaneJar<'_>>,
-        &[String],
-        std::time::Duration,
-    ),
-) -> Result<Option<String>, Unanswered> {
-    let until = std::time::Instant::now() + wait;
-    let mut followed = false;
-    loop {
-        if upstream.is_none() {
-            // A notification waits for no one: it goes to a spyc there now.
-            let until = if is_request {
-                until
-            } else {
-                std::time::Instant::now()
-            };
-            *upstream = jar
-                .as_deref_mut()
-                .and_then(|jar| jar.follow(binding, io_timeout, until, is_request));
-            followed = upstream.is_some();
-        }
-        let Some(up) = upstream.as_mut() else {
-            return Err(Unanswered {
-                message: "spyc isn't running for this pane; the next call tries again".into(),
-                silent: false,
-            });
-        };
-        match up.exchange(msg, is_request, wait) {
-            Ok(reply) => return Ok(reply),
-            Err(Failure::Silent(e)) => {
-                mcp_log(&format!("proxy: socket read timeout: {e}"));
-                return Err(Unanswered {
-                    message: format!("spyc MCP server did not respond ({e})"),
-                    silent: true,
-                });
-            }
-            Err(Failure::Gone(e)) => {
-                mcp_log(&format!("proxy: the spyc went: {e}"));
-                *upstream = None;
-                // One that went right after it was followed isn't chased again.
-                if followed || jar.is_none() {
-                    return Err(Unanswered {
-                        message: format!("spyc MCP server went away ({e})"),
-                        silent: false,
-                    });
-                }
-            }
-        }
-    }
 }
 
 // ── Unix socket server (background thread) ──────────────────────

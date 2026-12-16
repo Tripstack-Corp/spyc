@@ -184,7 +184,7 @@ const PINS: &[(&str, usize)] = &[
     ("tests/jar_process/ownership.rs", 5),
     ("tests/jar_process/sequences.rs", 6),
     ("tests/jar_process/timers.rs", 8),
-    ("tests/jar_process/upgrade.rs", 13),
+    ("tests/jar_process/upgrade.rs", 11),
     ("tests/mcp_proxy.rs", 2),
     ("tests/pane_roundtrip.rs", 2),
     ("tests/status_hook_reporter.rs", 6),

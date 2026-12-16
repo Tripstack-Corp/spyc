@@ -96,7 +96,7 @@ impl App {
                  spyc-jar belongs beside spyc. Run this session's tabs without jars? Their \
                  programs then end when spyc does. Running without jars is deprecated, and \
                  goes in 3.1.",
-                jarless.why
+                spyc_jar::clean::shown(&jarless.why, spyc_jar::client::SHOWN_AT_MOST)
             ),
         ));
         true

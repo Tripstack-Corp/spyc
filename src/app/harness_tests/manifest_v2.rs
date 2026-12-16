@@ -406,7 +406,15 @@ fn tab_labels(app: &mut App, id: crate::project_id::ProjectId) -> Vec<String> {
             .pane_tabs
             .as_ref()
             .map_or_else(Vec::new, |tabs| {
-                tabs.tabs().iter().map(|t| t.info.label.clone()).collect()
+                tabs.tabs()
+                    .iter()
+                    .map(|t| {
+                        t.info
+                            .label
+                            .as_given(crate::pane::tabs::AsGiven::ForTest)
+                            .to_owned()
+                    })
+                    .collect()
             })
     })
 }
@@ -1289,7 +1297,7 @@ fn a_conversation_another_running_spyc_holds_starts_fresh() {
         let in_view = tabs
             .tabs()
             .iter()
-            .find(|tab| tab.info.label == "in_view")
+            .find(|tab| tab.info.label.as_given(crate::pane::tabs::AsGiven::ForTest) == "in_view")
             .expect("the in_view tab");
         assert_ne!(in_view.info.id, "their-pane");
         assert_ne!(in_view.info.claim_owner, "their-owner");

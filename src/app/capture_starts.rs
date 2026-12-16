@@ -145,7 +145,12 @@ impl App {
     fn land_capture_start(&mut self, CaptureStart { id, host, socket }: CaptureStart) {
         let size = capture_size();
         let host = match host {
-            Ok(host) => host,
+            Ok(host) => {
+                if host.adopted() {
+                    self.runtime.jar_takes += 1;
+                }
+                host
+            }
             Err(e) => {
                 if let Some(why) = jar::no_usable_jar(&e) {
                     self.capture_has_no_usable_jar(why);
@@ -292,6 +297,8 @@ fn spawn_capture(
         // taken back, never started.
         record: None,
         record_process: None,
+        earlier: crate::pane::earlier::Earlier::None,
+        forget: crate::pane::earlier::Forget::default(),
         jar,
     })
 }

@@ -241,6 +241,41 @@ fn agent_registry_names_each_claims_project() {
     });
 }
 
+/// #1438: a claim whose intent a later spyc saved, one this spyc doesn't
+/// know, works as `editing` and blocks no one, but says `unknown`: in
+/// `:agent registry` and in `list_scopes`'s answer to an agent.
+#[test]
+fn a_claim_of_an_unknown_intent_says_unknown_and_blocks_no_one() {
+    with_two(|t| {
+        let pane = t.x_pane.clone();
+        claim_for(&mut t.app, &pane);
+        let mut saved = serde_json::to_value(&t.app.state.scope_registry[0]).unwrap();
+        saved["intent"] = serde_json::json!("a-later-intent");
+        t.app.state.scope_registry[0] =
+            serde_json::from_value(saved).expect("a claim of an unknown intent reads");
+        let lines = dump(&mut t.app, "agent", "registry");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("[1] claude in xproj — unknown")),
+            "{lines:#?}"
+        );
+        let crate::mcp_cmd::McpResponse::Ok { message } =
+            t.app.execute_mcp_command(McpCommand::ListScopes)
+        else {
+            panic!("list_scopes was refused");
+        };
+        let listed: serde_json::Value = serde_json::from_str(&message).unwrap();
+        assert_eq!(listed[0]["intent"], "unknown", "{listed:#}");
+        let blocking = crate::state::scope_registry::conflicts(
+            &t.app.state.scope_registry,
+            "another-agent",
+            &["src/lib.rs".to_string()],
+        );
+        assert!(blocking.is_empty(), "it blocks a merge: {blocking:?}");
+    });
+}
+
 /// The connection line for `conn` in `:activity dump`.
 fn connection_line(app: &mut App, conn: u64) -> String {
     let lines = dump(app, "activity", "dump");

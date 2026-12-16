@@ -24,6 +24,11 @@ pub struct Launch<'a> {
     pub record: Option<&'a Path>,
     /// That jar as a process, when the record names it.
     pub record_process: Option<jar::JarProcess>,
+    /// The program the tab had before, which must have ended before this
+    /// one starts (`super::earlier`).
+    pub earlier: super::earlier::Earlier,
+    /// What the tab knows of what this start starts (`super::earlier::Forget`).
+    pub forget: super::earlier::Forget,
 }
 
 impl Pane {
@@ -71,6 +76,8 @@ impl Pane {
                 jar: None,
                 record: None,
                 record_process: None,
+                earlier: super::earlier::Earlier::None,
+                forget: crate::pane::earlier::Forget::default(),
             },
             wake,
         )
@@ -91,6 +98,8 @@ impl Pane {
             jar,
             record,
             record_process,
+            earlier,
+            forget,
         } = launch;
         // Pane env: tell child processes (e.g. Claude CLI's MCP server)
         // where this spyc instance's context file lives, and advertise
@@ -128,7 +137,12 @@ impl Pane {
             jar,
             record,
             record_process,
+            earlier,
+            forget,
         })?;
+        if host.jarred() {
+            spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiStart);
+        }
         // A program taken back from its jar: its pane starts from the jar's
         // snapshot, and the replay brings it up to date; the jar says, when it
         // answers, who turned the kitty keyboard flags in force on.
@@ -143,6 +157,29 @@ impl Pane {
         let mut pane = Self::adopt(host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
         Ok(pane)
+    }
+
+    /// A stand-in, watched by the worker `start` starting its tab.
+    #[must_use]
+    pub fn started_by(mut self, start: jar::Watch) -> Self {
+        self.start = Some(start);
+        self
+    }
+
+    /// Whether this is the stand-in of the start `start` watches, still
+    /// starting: a landing lands only there, never on a later start in its
+    /// tab's place (#1792).
+    pub fn stands_in_for(&self, start: &jar::Watch) -> bool {
+        self.starting && self.start.as_ref().is_some_and(|own| own.same_start(start))
+    }
+
+    /// The jar whose program this stand-in's restart has told to end, its
+    /// end not yet seen.
+    pub fn restart_told_to_end(&self) -> Option<std::path::PathBuf> {
+        self.start
+            .as_ref()
+            .filter(|_| self.starting)
+            .and_then(jar::Watch::told_to_end_at)
     }
 
     /// A tab's stand-in pane, around `jar`'s stand-ins (`jar::starting`,

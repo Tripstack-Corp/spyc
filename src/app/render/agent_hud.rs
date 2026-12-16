@@ -195,13 +195,9 @@ fn activity_note(info: &crate::pane::tabs::TabInfo) -> Option<std::borrow::Cow<'
     }
 }
 
-/// What the tabs' statuslines reported for Claude Code: this tab's context
-/// share, when its report is about this tab's session, and the newest plan
-/// windows any Claude tab saw.
-fn reported<'a>(
-    tabs: &'a crate::pane::PaneTabs,
-    info: &'a crate::pane::tabs::TabInfo,
-) -> Reported<'a> {
+/// What this tab's statusline reported for Claude Code: its context share, when
+/// the report is about this tab's session, and its plan windows.
+fn reported(info: &crate::pane::tabs::TabInfo) -> Reported<'_> {
     let context_percent = info
         .statusline
         .as_ref()
@@ -209,14 +205,13 @@ fn reported<'a>(
             report.session_id.is_none() || report.session_id == info.live_session_id
         })
         .and_then(|(report, _)| report.context?.used_percent);
-    let plan = tabs
-        .tabs()
-        .iter()
-        .filter(|entry| entry.info.agent().kind() == AgentKind::Claude)
-        .filter_map(|entry| entry.info.statusline.as_ref())
-        .filter(|(report, _)| report.five_hour.is_some() || report.seven_day.is_some())
-        .max_by_key(|(_, at)| *at)
-        .map(|(report, _)| report);
+    // Only this tab's: the input names no account, and another tab can run
+    // under another one.
+    let plan = info
+        .statusline
+        .as_ref()
+        .map(|(report, _)| report)
+        .filter(|report| report.five_hour.is_some() || report.seven_day.is_some());
     Reported {
         context_percent,
         plan,
@@ -266,7 +261,7 @@ fn metrics_of<'a>(
         Some(Update::Claude(u)) => Metrics::Claude {
             snapshot: (u.availability == Availability::Available).then_some(&u.snapshot),
             tail_only: u.tail_only,
-            reported: reported(tabs, info),
+            reported: reported(info),
         },
         Some(Update::Agy(u)) => Metrics::Agy {
             snapshot: (u.availability == Availability::Available).then_some(&u.snapshot),
@@ -277,7 +272,7 @@ fn metrics_of<'a>(
             Some(Feed::Claude) => Metrics::Claude {
                 snapshot: None,
                 tail_only: false,
-                reported: reported(tabs, info),
+                reported: reported(info),
             },
             Some(Feed::Agy) => Metrics::Agy {
                 snapshot: None,

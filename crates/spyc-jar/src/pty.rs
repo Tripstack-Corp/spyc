@@ -133,6 +133,7 @@ fn spawn_exec(program: &str, words: &[&str]) -> nix::Result<nix::unistd::Pid> {
         .map(|w| c_string(w.as_bytes()))
         .collect::<nix::Result<Vec<_>>>()?;
     let envp = std::env::vars_os()
+        .filter(|(k, _)| crate::knobs::passed_on(k))
         .map(|(k, v)| c_string(&[k.as_bytes(), b"=", v.as_bytes()].concat()))
         .collect::<nix::Result<Vec<_>>>()?;
     let actions = PosixSpawnFileActions::init()?;
@@ -166,7 +167,13 @@ fn exec_at_defaults(program: &str, args: &[String]) -> std::io::Error {
             return errno.into();
         }
     }
-    Command::new(program).args(args).exec()
+    // Nothing ignored and nothing blocked, and no code of the program's own
+    // run yet: what a test reads as what the program starts with (#2023).
+    crate::pause::at("program-exec");
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    crate::knobs::scrub(&mut cmd);
+    cmd.exec()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -193,7 +200,7 @@ const START_NOTICE_AFTER: std::time::Duration = std::time::Duration::from_secs(1
 /// environment for it.
 #[cfg(debug_assertions)]
 pub(crate) fn start_notice_after() -> std::time::Duration {
-    std::env::var("SPYC_JAR_START_NOTICE_MS")
+    crate::knobs::var("SPYC_JAR_START_NOTICE_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(START_NOTICE_AFTER, std::time::Duration::from_millis)

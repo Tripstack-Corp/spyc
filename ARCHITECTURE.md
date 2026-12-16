@@ -922,9 +922,11 @@ every tab in a jar), so `spyc attach` says a refusal and attaches at once
 ## spyc outwaits a busy jar
 
 <!-- SPYC-TRAP: jar-outwait -->
-A jar parked for an upgrade reads and answers nothing for up to 17 s
+A jar parked for an upgrade reads and answers nothing for up to 15 s
 (`spyc_jar::limits::PARKED_AT_MOST`, the sum of the upgrade's own step
-deadlines, the new image's wait for the blob among them). spyc's owner connection gave up on a socket that took no bytes
+deadlines). The new image's read of the blob, after the `exec`, has no
+deadline: it lasts while the holder's end of the pipe is open (#1921), so a
+holder that stays alive and sends nothing parks the jar as long. spyc's owner connection gave up on a socket that took no bytes
 for 10 s, so typing into a tab while its jar upgraded cut the connection and
 lost the lease, though the jar was only busy. A number raised past 15 s would
 go stale the first time an upgrade step grew, so the rule is checked instead.
@@ -1051,6 +1053,51 @@ the first, and ends where its bytes do. The bytes the jar reads are the same.
 Every child whose input or output a reader waits on the end of gets a file
 the same way (`claude mcp`, a store jar's `build-info`); `no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold`
 guards it and names the exceptions.
+
+## A jar's start is marked before the jar runs
+
+<!-- SPYC-TRAP: jar-start-marked-first -->
+From the moment a jar binds its socket until the spyc starting it connects,
+the jar has no owner, and a new jar describes itself just as one whose owner
+went does ("none for 0 s"): version 1's description can't tell them apart.
+Another spyc's look for jars no spyc owns (S2c) ran into that window and
+offered the starting spyc's new tab as an orphan, where `d` then `Y` would
+end it (#1781). So `jar::spawn` writes a mark beside the jar's token
+(`jar::start_mark`), the starting spyc's pid and start, before it starts the
+jar. A start that fails or panics removes it; one that succeeds keeps it until
+a save of that spyc's session lists the jar (#1793), and a spyc that takes a
+jar back marks it the same way: a take-back counts as a change its next
+autosave writes, though nothing the session lists changed, and a take that
+fails removes its mark. The look skips a jar
+whose mark names a spyc that still runs, judged as a saved session's spyc is
+(`sessions::another_spyc_runs`, `proc_group::saved_exactly`), so a dead
+spyc's mark names nobody and its jar is offered as before. A jar a running
+spyc's saved session lists is that spyc's, though it stopped past its lease
+and the jar says it has no owner: the look names it as held by that spyc, not
+answering, and offers neither to restore nor to discard it. Between them the
+mark and the session cover a jar from before it runs for as long as its spyc
+runs, as long as that spyc's saves succeed: a save held back (a session
+handed on) or one that fails leaves the mark, which hides the jar rather
+than naming it. Written after the jar starts, or removed before a save lists
+the jar, the mark would leave a window open again:
+`a_look_while_a_start_is_held_past_its_jars_spawn_leaves_the_jar` holds a
+start in that window (the `jar-spawned` pause point, `src/pause.rs`) while
+another spyc looks.
+A mark a crashed spyc leaves goes with the jar's token (`tokens::forget`: a
+discard, an ending, the sweep of its stale socket), or when a spyc takes the
+jar back, whose mark takes its place.
+
+<!-- SPYC-TRAP: jar-look-reads-sessions-last -->
+The look asks each jar first, reads its mark next, and reads the running
+spycs' saved sessions last, once every jar has answered. A spyc drops a mark
+only after a save lists the jar, and a jar that says it has no owner belongs
+to a spyc stopped past its lease, which saves nothing more: so a jar found
+ownerless and then unmarked is in its running spyc's session by the time the
+sessions are read. Read in another order, a save made between two reads
+would leave the jar neither marked nor listed, offered as no spyc's:
+`a_look_held_between_its_reads_while_a_start_saves_and_stops_leaves_the_jar`
+holds a look between its reads (`orphans-between-reads`) while the spyc
+starting a jar saves it and stops.
 
 ## A jar's threads never wait on a peer under a lock
 
@@ -1325,7 +1372,8 @@ setting alike: nothing decides what a build does by its version
   task, through the same adoption a restore uses; `d` ends each, a hangup
   then a kill, its exit collected so the jar ends; `Esc` leaves them
   running. A jar whose token isn't here is another spyc's, and is never
-  offered.
+  offered, nor is one a running spyc is still starting (#1781, see "A jar's
+  start is marked before the jar runs").
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
   stops reading holds up neither the event loop nor the parser.
@@ -1384,6 +1432,38 @@ setting alike: nothing decides what a build does by its version
   spycs share: another user's process (`kill(pid, 0)` answers `EPERM`) or
   one whose start this user can't read is no jar of theirs. Such a tab is left `[detached]`, and `^a R` on it tries the
   take-back again once the jar answers.
+  What a start read of the jar before decides nothing at the spawn itself
+  (#1792, refuter round 4): a jar can go between a restart's read and its
+  start, leaving a program that ignored the hangup running. So one function,
+  `pane::earlier::start_program`, starts every tab's program, on a PTY of
+  spyc's or in a jar, and its first statement asks whether the program the
+  tab had before (`Earlier`) has ended as it is at that moment: its exit seen,
+  or its process, by pid and start time, and its group gone. A program spyc
+  can't name, its end unseen, starts nothing. Guarded by
+  `one_function_starts_a_tabs_program_and_checks_first`, which lists the
+  other primitives that start a program (the session's own jar, `exec`) and
+  why each starts no tab's.
+  A tab's saved jar and program change in one step (#1869): each saved tab
+  says what its save knew of its program (`SavedTab::program_state`): it
+  runs, was told to end, ended, or a start in its place was in flight, the jar
+  fields then naming what that start replaced. A restore of a save taken
+  mid-start takes the start's own jar back first, and nothing else names what
+  it may have started, so it starts nothing (`Earlier::of_saved`). Only a
+  file written before the field, which leaves it out, restores a tab naming
+  nothing as one that had no program.
+  A start names only what it starts (#1792, the owner's option 1, after
+  refuter round 4b's second round found a failed or detached start naming
+  the program it replaced): `start_program` makes the tab forget its program
+  before it checks and spawns (`earlier::Forget`, which the tab's stand-in
+  and a save read), and only the start's welcome (`jar::connect`) or its
+  spawn's pid names one, guarded by
+  `only_a_welcome_or_a_spawns_pid_names_a_tabs_program`. A failed start, a
+  start left `[detached]` and a crash mid-start each leave the tab
+  `Unknown`, keeping the jar the start asked for, and a restart of it
+  refuses, naming that jar and `^a x`. Only the spawn's own error, the OS
+  having made no process (a failed spawn reaps the child it forked), says
+  nothing ran, and that tab reads `None` (the owner's (B)):
+  `Forget::nothing_ran`, written once, at that error.
 <!-- SPYC-TRAP: jar-client-rule -->
 - **A client that meets a critical kind it doesn't know closes its connection,
   and connects again only when asked** (#1790, #1796, #1797, #1801). A version-1
@@ -1416,6 +1496,76 @@ setting alike: nothing decides what a build does by its version
   its connection ended takes one for the answer of a jar that runs
   (`state_after_end`). A retry before any welcome isn't covered. Guarded by
   `every_client_meets_an_unknown_critical_kind_through_the_one_rule`.
+<!-- SPYC-TRAP: restart-refuses-before-kill -->
+- **A restart that refuses sends the program nothing** (#1792). `^a R` on a
+  live jarred tab once killed the program over the tab's own connection
+  before `jar::end_held` decided whether to go ahead. A jar that was stopped
+  (its socket and lock file gone, as a logout leaves them) got the kill
+  queued, the restart refused, saying nothing was started, and the jar
+  carried the kill out once it ran again. Now the restart sends no signal of
+  its own: the tab's connection is handed to the start (`jar::OwnLink`), the
+  replaced pane signals nothing through it, and `end_held` kills over it
+  only past every check that can refuse, then sees the exit and the jar go
+  before anything starts. A restart that refuses drops the connection as a
+  crash would, and the jar holds the program. Guarded by
+  `a_restart_that_refuses_sends_its_program_nothing`.
+  A jar stopped with its socket in place passed every check, took the kill
+  queued, and was refused on a timer. So the jar must first answer a ping
+  over that connection (`link::RESTART_PING`); one that doesn't is refused
+  with nothing sent. Once the kill has gone, no timer refuses: the restart
+  waits for the exit and for the jar to go, saying so, and ends only when
+  the tab closes (its close says the kill was sent and the end wasn't seen,
+  naming the jar) or the connection is lost first (`jar::ToldToEnd`, nothing
+  started). That holds on the token path too: the restart pings while it
+  waits, so the jar keeps its connection past the jar's deadline, and a
+  connection that closes is looked at again only once the jar has taken
+  its socket away, as one ending does (#1695); a jar killed leaves its
+  socket. Guarded by `a_restart_whose_jar_doesnt_answer_sends_its_program_nothing`,
+  `a_restart_whose_jar_doesnt_answer_its_own_connection_sends_nothing`,
+  `a_restart_that_has_sent_its_kill_waits_for_its_program_to_end`,
+  `a_restart_closed_once_its_kill_is_sent_says_so_and_names_its_jar`,
+  `a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing` and
+  `a_restart_waiting_on_its_programs_end_keeps_its_connection`.
+  A tab left so keeps what it knew of its program through the restart's
+  stand-in (`PaneTabs::replace_at`), so once its jar has gone it reads
+  `[jar lost]`, and a second restart refuses while what the program left
+  outlives the jar, as any lost jar's does (#1582), or, knowing no program,
+  refuses outright. Guarded by
+  `a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy`.
+  It also keeps that the kill went (`JarFacts::told_to_end`), so what `^a R`
+  asks and `:hooks on!` says of it while its jar may still be there names
+  the kill and the unseen end, never that the program runs. Guarded by
+  `once_its_kill_went_neither_r_nor_hooks_says_its_program_still_runs`.
+  A second restart of such a tab carries the kill into its stand-in's
+  `Watch` (`Watch::told_to_end`), so whatever refuses it, `end_held` says
+  the kill went and the end wasn't seen (D6). Guarded by
+  `a_second_restart_once_a_kill_went_never_says_its_program_still_runs`.
+  A jar gone once the kill has gone, the exit unseen, is `jar::GoneUnseen`,
+  never the way clear: a jar that panics takes its socket and lock file
+  with it, and the program may outlive it. The start looks for what the
+  program left (#1582) and refuses while anything runs, or, knowing no
+  program, refuses outright; a restored tab's stand-in carries its saved
+  program for this. Guarded by
+  `a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second_copy`.
+  A restored tab left `[detached]` keeps that program as it lands, so once
+  its jar dies, `^a R` and `:hooks on!` look at the jar as it is, not at
+  the label, and refuse while what the program left outlives it (D8).
+  Guarded by `r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label`.
+  Every start in the place of a program whose end wasn't seen looks for
+  what it left as it starts, on the start's worker, whatever reached it
+  (`^a R`'s `y`, `:hooks on!`, the token path or the tab's own
+  connection); a question asked before decides nothing. `end_held` says a
+  jar gone before any kill went, with no exit seen over the tab's
+  connection, is `jar::GoneFirst`, and a restart of a tab whose jar has
+  already gone carries what the tab knew of its program
+  (`App::lost_jar_of`, `Record::Lost`). Either way the start refuses while
+  anything the program left runs (#1582), or, knowing no program, refuses
+  outright. Guarded by
+  `a_restart_confirmed_once_its_jar_died_starts_no_second_copy`,
+  `a_told_tabs_restart_confirmed_once_its_jar_is_seen_gone_starts_no_second_copy`,
+  `a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`,
+  `a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy` and
+  `a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).
@@ -1502,9 +1652,11 @@ setting alike: nothing decides what a build does by its version
   that ignored the signal held it for the holder's 600 s backstop, and a
   stopped one for good, the program's PTY undrained throughout. The holder
   holds nothing the new image needs once it has its descriptors, so
-  `resume::end_holder` sends `SIGKILL`, which ends a stopped process too;
-  and the blob's read gives up after 2 s without a byte (`BLOB_WAIT`, part
-  of `PARKED_AT_MOST`), after which the new image holds the program. A debug build's
+  `resume::end_holder` sends `SIGKILL`, which ends a stopped process too.
+  The blob is read for as long as the holder's end of the pipe is open
+  (#1921): a holder silent for `BLOB_NUDGE` (1 s) is sent `SIGCONT`, so a
+  stopped one goes on, and one that dies closes its end, after which the new
+  image holds the program. A debug build's
   `SPYC_JAR_HOLDER_FAULT=stop` stops a holder for
   `a_new_image_resumes_past_a_stopped_holder`.
 <!-- SPYC-TRAP: jar-upgrade-claim-released -->
@@ -1666,9 +1818,11 @@ setting alike: nothing decides what a build does by its version
   reads, and for those the hook writes the panic down and lets it unwind.
   The upgrade catches it: its claim is given back and its validator and
   holder ended as they drop (`upgrade::Group`), the requester is refused
-  (reason 7), and the jar runs on, its program never touched. A step run
-  by `threads::within` that panics is reported to its waiter at once, so
-  it doesn't linger.
+  (reason 7, wherever the panic was), and the jar runs on, its program
+  never touched. A validator or holder is a `Group` from its spawn on. A
+  step run by `threads::within` that panics is reported to its waiter at
+  once, so it doesn't linger; one given up on that panics later is written
+  down, and stops counting as lingering however it and its clean-up end.
 <!-- SPYC-TRAP: jar-exit-without-eof -->
 - **A program's exit doesn't wait for end-of-file** (review finding B5).
   On Linux, a process the program started in a group of its own (`set -m;
@@ -1715,7 +1869,15 @@ setting alike: nothing decides what a build does by its version
   runs as this build; a `spyc-jar` missing, unable to run or of another
   build is no usable jar. Its
   sweep removes only an entry no live jar reports, not spyc's own, a day
-  untouched, and nothing while any live jar won't say what it runs.
+  untouched, and nothing while any live jar won't say what it runs. It
+  sweeps the copies an upgrade made in `jar-bin/` beside the pane jars'
+  sockets and the sessions' alike, and removes only a copy it can lock
+  alone: a jar holds a shared lock on a copy from its making (under a hidden
+  name, renamed once locked) until its upgrade ends, and on the copy it
+  keeps after a busy upgrade for as long as it keeps it (the owner's ruling
+  on refuter round 3's sweep). A copy goes unlocked only on a file system
+  that refuses a directory's lock, where the sweep can't lock it either;
+  any other failure to lock fails the copy.
 - **A pane's jar starts its program when spyc connects** (decision M, the
   start's `hold`): the jar opens the PTY and holds the program until its
   first owner's `hello` is accepted, then starts it before that owner's
@@ -1736,7 +1898,7 @@ setting alike: nothing decides what a build does by its version
 Starting a tab's jar, or taking a restored tab's back, waits on the jar: the
 store's check of this session's first jar (up to 60 s a `build-info` run, and
 it may run two), a new binary's first run, the 30 s a jar holds its program,
-an upgrade it's parked in (up to 17 s).
+an upgrade it's parked in (up to 15 s).
 None of that may freeze the loop (finding 5), so `app::pane_starts` opens the
 tab at once on a stand-in pane that says it's starting, launches the real pane
 on a worker, and puts it in the stand-in's place when it lands. Only that
@@ -1790,7 +1952,8 @@ that.
 The pid a jar reports is its program's when the jar says so, and only the jar
 knows when that stops being true: after the exit is recorded the kernel may
 give it to anyone. So `PtyHost` sends every signal for a jarred program, the
-shutdown's `TERM` and `KILL`, a drop's `KILL`, `^z`'s `STOP` and `CONT`, and
+shutdown's `TERM` and `KILL`, a drop's `KILL` (none in a panic: below),
+`^z`'s `STOP` and `CONT`, and
 a task's and a `!` capture's (`:pause`, `:resume`, `^C`, `^\`, and the
 `CONT` that `:fg` and `:task-to-pane` give a paused task), as a frame to its
 jar, and never to the pid (finding 10, the 3.0 review's E3). Nothing in
@@ -1808,6 +1971,58 @@ gives the jar a bystander's pid to report, and
 `app::harness_tests::jar_signals` does the same for each task and capture
 key, beside a guard that lists the only places spyc signals a process by its
 number.
+
+## A panic is a crash, not a quit
+
+<!-- SPYC-TRAP: panic-severs-jars -->
+The owner's rule (#1875): a panic is a crash, not a quit, and it leaves the
+tabs' jars running. A jar's program outlives spyc, and a crash is when that
+matters most. Only a panic that ends spyc is a crash.
+spyc's release build unwinds on a panic rather than aborting (a pane parser's
+panic is caught and its parser rebuilt), so a panic on the UI thread drops the
+whole `App`, and with it every `PtyHost`. A host's drop asks its jar to kill
+the program, which a quit relies on for a task or a `!` capture it never
+shuts down; done as a panic unwinds, that would end every tab's program,
+where a `kill -9` of spyc leaves them all for `spyc -r`. So a jarred host
+dropped while a panic that ends spyc unwinds ends its jar's connection as a
+crash would (`PtyHost::sever_jar`) and tells it nothing. The sever is what
+keeps the program: a Kill queued before it goes with the connection
+(`pty_host`'s `a_kill_queued_before_a_crash_goes_with_the_connection`). A host
+without a jar is still killed: its program can't outlive spyc's PTY. Setting
+`panic = "abort"` would leave the jars too, but loses the parser's recovery.
+A panic spyc outlives is no crash. A tab's start, or a `^a R`, that panics
+on its worker is caught there (`app::landing::spawn_worker`), and spyc runs
+on; severed, its program would run on in a jar no spyc knows. So the drop
+keys on the thread, not on `std::thread::panicking()` alone: the UI thread is
+marked as it installs the panic hook (`terminal::this_thread_runs_the_tui`),
+and a host dropped by any other thread's panic, caught or not, has its jar
+kill the program, as on a start that failed any other way. That start had
+run, so its tab names no program (#1792): `^a R` refuses on it, saying so,
+and `^a x` closes it.
+The input reader's panic doesn't unwind the loop: its thread's death ends
+the loop with a `ReaderPanicked` error, and `App::end_loop` then severs every
+tab's, task's and capture's jar where a quit or a read error runs
+`run_teardown`. A saved session names no capture, so `spyc -r` takes back
+the tabs and tasks, and the capture's jar is among the jars no spyc owns that
+the next spyc offers back. In a session's own jar (`spyc attach`) the
+owner's ruling for 3.0: the session's jar ends with its spyc's panic, and
+nothing starts spyc again, but its tabs' jars run on, and the attach client,
+the terminal given back, says `spyc -r` when the session's saved tabs still
+run (`pane::jar::attach`'s `ended_hint`). `tests/handover_faults/panics.rs` panics each: the UI
+thread (`a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running`,
+`SPYC_PANIC_AT=tui.command`), the input reader with tabs, a task and a
+capture (`an_input_reader_panic_is_a_crash_not_a_quit`,
+`an_input_reader_panic_leaves_a_tasks_jar_running`,
+`an_input_reader_panic_leaves_a_captures_jar_running`, `tui.input`), the UI
+thread of the spyc in a session's own jar
+(`a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit`,
+`a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r`,
+`a_panic_in_an_attached_session_restarts_nothing`), and a tab's start
+and a restart on their worker
+(`a_start_that_panics_on_its_worker_leaves_no_program_running`,
+`a_restart_that_panics_on_its_worker_leaves_no_second_copy`, `tui.start`);
+`a_quit_ends_every_tabs_program` is the control.
+
 
 ## A snapshot is stored at the jar's offset
 
@@ -1979,9 +2194,10 @@ on drawing; the asking thread wakes the loop when it is done, and the pane
 then sends what it held, each key encoded by the owner named. No answer within
 the jar's describe bound falls back to the group in front, and the event log
 says so. Input is held only while the flags are on or the replay runs: once
-the pane has replayed to where the jar was, flags that are off drop the
-question and the wait. A confirmed file-pipe waits in the same queue, and a tab
-taken back again hands what it held, through its stand-in, to the next pane.
+the pane has replayed to where the jar was, flags that were off there, or are
+off now, drop the question and the wait. A confirmed file-pipe waits in the
+same queue, and a tab taken back again hands what it held, through its
+stand-in, to the next pane.
 
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
@@ -2308,13 +2524,124 @@ come from one place, `src/mcp/deadline.rs`. The server answers within
 - the requested wait plus 2 s for `wait_for_scope_clear`.
 
 The proxy waits that budget plus a margin, and never less than
-`PROXY_IO_TIMEOUT` (20 s).
+`PROXY_IO_TIMEOUT` (20 s). A proxy runs as long as its agent, so after an
+upgrade or a handover it waits on a later spyc: the server publishes its
+budgets in its answer to `initialize`, and the proxy waits on those of the
+spyc it is connected to, its own table filling only what they leave out.
+"What a running proxy relies on from a later spyc" below has the rule.
 
 While the proxy waited a flat 20 s, nothing reported the gap. A real scope
 wait, or a slow worktree removal, simply cut the agent off, which defeated the
 one tool meant for queueing merges. A budget set anywhere but `reply_budget`
 brings the gap back. `the_proxy_outwaits_every_tools_reply_budget` checks
 every tool in the list.
+
+## What a running proxy relies on from a later spyc
+
+An agent's MCP proxy, `spyc --mcp`, runs as long as its agent, through every
+upgrade and handover, so a later spyc serves a proxy an earlier spyc started.
+Each item below is what a 3.0.0 proxy does, and so what every later spyc keeps
+for as long as a 3.0.0 proxy may run (#1440):
+
+- **The lookup at the jar.** A proxy whose spyc has gone asks the jar that
+  `SPYC_JAR_SOCKET` names where its owner is, by a lookup, and connects to the
+  Unix socket the jar's `describe` names as `owner_mcp` (R30a;
+  `tests/jar_process/describe.rs` pins the key and its value). A later spyc
+  records its MCP socket in each pane jar it owns, and serves a proxy there
+  with Content-Length framing.
+- **The `initialize` replay.** On that connection the proxy replays the
+  `initialize` it began with and `notifications/initialized`, with the
+  pane's id under `params._meta` as `spyc/paneId` and its directory as
+  `spyc/cwd`. `initialize` asks for the protocol version the first answer to
+  it negotiated, whatever the agent first asked for: 2024-11-05, for a 3.0.0
+  proxy. A spyc asked for 2024-11-05 answers 2024-11-05 and binds the
+  connection to the pane the id names; it may negotiate newer versions with
+  clients that ask for them. The proxy keeps the answer from the agent.
+- **The budgets.** The answer to `initialize` carries the spyc's reply budgets
+  in its `_meta`, MCP's place for an extension, under
+  `io.github.tripstack-corp.spyc/replyBudgetsMs`: an object from a tool's
+  name to the most milliseconds the spyc takes to answer a `tools/call` of
+  it, with its result or an error, and `default` for a tool the proxy doesn't
+  know and for any request but a `tools/call`. The proxy waits a request's
+  entry plus 5 s, and never less than 20 s.
+  It falls back to its own table for a tool whose entry it can't use (anything
+  but a whole number above zero) and for a tool it knows that the object
+  doesn't name; a tool it doesn't know gets `default`, or, when that is
+  missing or unusable, 5 s. Any other request gets `default`, or, when that
+  is missing or unusable, 20 s. A tool whose budget depends on its arguments
+  (`wait_for_scope_clear`) has no entry, and the proxy reckons it from the
+  call; a later spyc that changes such a budget gives the tool an entry at its
+  longest. A proxy that waits out the budget of a request the agent hasn't
+  cancelled answers the agent with an error and ends.
+- **Staying in step.** The proxy passes each message on as it comes, both
+  ways, while a call waits too. What the agent sends goes to the spyc: a
+  request, a notification such as a cancel (`notifications/cancelled`), or
+  its answer to a request of the spyc's, a message with an `id` and no
+  `method`, which waits for no reply. What the spyc sends goes to the agent:
+  a message with a `method`, a notification or a request of its own, as it
+  is, and each reply. A reply answers the agent's request with its id, or,
+  with no id or a null one, the oldest request still waiting; a reply to no
+  waiting request is dropped. A request's wait starts once the requests
+  before it are answered, as the spyc answers them in turn, and nothing else
+  that passes lengthens it. A request the agent cancels gets no answer from
+  the proxy, and its reply is dropped, but it stays before the requests after
+  it until that reply comes or its own wait runs out, whichever is first: a
+  spyc that reads nothing while a call runs (3.0.0 is one) reaches the cancel
+  and the next request only when the cancelled call ends. So the spyc
+  need not answer a cancelled request, and a request waits at most its own
+  wait plus, for each request before it, what was left of a cancelled one's
+  wait or the time the spyc took over any other. After an Esc during a
+  `wait_for_scope_clear`, the next request may wait about 600 s: a 3.0 spyc
+  doesn't read its socket during a call, so it sees that request only when
+  the cancelled call ends. That follows from the 3.0 server, not from a
+  choice of the proxy. A follow starts each waiting request's wait again, so
+  that bound runs from the follow. The proxy writes to the
+  spyc on a thread of its own, so a write that waits on a spyc busy with a
+  call holds up nothing else, and it takes the spyc for gone only when the
+  spyc's side of the connection ends or breaks. So a later spyc may ask the
+  agent something in the middle of a call, and wait for the answer before it
+  replies; that wait counts within the budget it publishes for the call,
+  since the proxy lengthens no wait for it.
+
+The tests that pin these are `initialize_asked_for_2024_11_05_answers_it_with_the_reply_budgets`,
+`a_follow_asks_for_the_version_the_session_negotiated`,
+`after_a_follow_a_call_outlasting_the_old_budget_is_answered_within_the_new_one`,
+`a_later_spycs_unasked_messages_reach_the_agent_and_each_request_its_own_reply`,
+`an_agents_cancel_reaches_the_spyc_mid_call`,
+`a_spycs_request_mid_call_reaches_the_agent_and_its_answer_the_spyc`,
+`traffic_during_a_call_doesnt_extend_its_wait`,
+`a_backlog_of_the_spycs_messages_doesnt_extend_a_wait`,
+`a_backlog_doesnt_lengthen_a_cancelled_requests_hold`,
+`a_call_after_a_cancelled_one_is_answered_once_this_builds_server_reaches_it`,
+`a_cancelled_calls_wait_running_out_starts_the_next_ones_and_ends_nothing`,
+`a_cancelled_calls_reply_after_the_next_answer_is_dropped`,
+`a_large_request_mid_call_waits_on_the_server_and_every_request_is_answered` and those in
+`src/mcp/deadline.rs`.
+
+## What a pane's program keeps from the spyc that started it
+
+A pane's program, and whatever it starts, keeps the environment it started
+with through every upgrade, handover and project move, so a later spyc serves
+programs an earlier spyc started (#1449). spyc puts three names in that
+environment, and each keeps its name and its meaning for as long as a program
+a 3.0.0 spyc started may run:
+
+- **`SSH_AUTH_SOCK`** (`src/pane/launch.rs`): the tab's own link,
+  `<runtime>/spyc/ssh-agents/<pane id>` (`pane::ssh_agent`). A later spyc
+  keeps each tab's link at that path and points it at the agent of the
+  terminal it has now; a link that moved would leave a running program's
+  `git push` with no agent.
+- **`SPYC_PANE_ID`** (`src/app/pane_tabs.rs`): the tab's id, which a
+  restore, a handover, an upgrade and a project's move keep. A later spyc
+  binds a connection whose `initialize` names it to that tab, and counts a
+  status report naming it as that tab's.
+- **`SPYC_MCP_SOCK`** (`src/app/pane_tabs.rs`): the MCP socket of the spyc
+  that started the tab, `mcp-<pid>.sock` in spyc's state directory. It goes
+  with that spyc; a proxy holding it then follows the tab's jar (SPYC-TRAP
+  `mcp-follows-jar`), as "What a running proxy relies on from a later spyc"
+  says.
+
+The jar sets a fourth, `SPYC_JAR_SOCKET`; `docs/JAR_PROTOCOL.md` holds it.
 
 ## The agents' MCP entry names no instance
 

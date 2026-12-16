@@ -527,6 +527,7 @@ mod esc_guard;
 mod focused_column;
 mod handover;
 mod history_editor;
+mod hostile_label;
 mod jar_captures;
 // macOS only: Linux makes each descriptor close-on-exec as it makes it.
 #[cfg(target_os = "macos")]
@@ -547,6 +548,7 @@ mod kitty_keys;
 mod list_double_click;
 mod manifest_v2;
 mod mcp;
+mod mcp_answers;
 mod never_twice;
 mod pager_click_away;
 mod pager_tail;

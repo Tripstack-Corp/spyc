@@ -32,7 +32,8 @@ use super::PaneWake;
 mod inherit_tests;
 mod input_writer;
 mod jarred;
-mod native;
+pub(super) mod native;
+mod reader;
 mod reap;
 #[cfg(test)]
 mod reap_tests;
@@ -41,6 +42,7 @@ mod stray_tests;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
 pub use input_writer::ReplyWriter;
+use reader::reader_loop;
 
 /// How long [`PtyHost::reap_exit`] polls for a cleanly-exiting child after
 /// EOF before it concludes the child is the EOF-but-alive case and SIGKILLs
@@ -132,6 +134,10 @@ pub struct PtySpec<'a> {
     pub record: Option<&'a Path>,
     /// That jar as a process, when the record names it (R4-1).
     pub record_process: Option<super::jar::JarProcess>,
+    /// The program the tab had before (`super::earlier`).
+    pub earlier: super::earlier::Earlier,
+    /// What the tab knows of what this start starts.
+    pub forget: super::earlier::Forget,
 }
 
 pub use super::launch_env::LaunchEnvironment;
@@ -152,8 +158,12 @@ pub struct PtyHost {
     snapshots: Option<super::jar::SnapshotSink>,
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
-    /// That jar as a process, and whether it couldn't be reached (R4-1).
-    pub jar_facts: super::jar::JarFacts,
+    /// That jar as a process, whether it couldn't be reached (R4-1), and the
+    /// program it runs, which only a welcome or a spawn's pid names (#1792):
+    /// read through `jar_facts()`, never written outside this module.
+    jar_facts: super::jar::JarFacts,
+    /// Whether a start in the tab's place ran (`super::earlier::Forget`).
+    pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
     adopted: bool,
@@ -269,13 +279,19 @@ impl PtyHost {
                 spec.cwd,
                 (spec.rows, spec.cols),
                 &env,
+                (spec.earlier, &spec.forget),
             )?)?,
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
         let mut host = Self::running(spawned, (spec.rows, spec.cols), spec.debug_dump);
         host.launch_env = launch_env;
+        host.forget = spec.forget.clone();
         if let Some(jar) = jar {
             host.set_jar(jar);
+        } else {
+            // What a start in this tab's place looks for: the program itself,
+            // by pid and start.
+            host.jar_facts = super::jar::JarFacts::spawned(host.child.process_id());
         }
         if spec.nudge_winch {
             // Send SIGWINCH so rc-file shells re-query the pty size
@@ -339,6 +355,7 @@ impl PtyHost {
             snapshots: None,
             jar_socket: None,
             jar_facts: super::jar::JarFacts::NONE,
+            forget: super::earlier::Forget::default(),
             adoption: None,
             adopted: false,
             wake,
@@ -589,7 +606,9 @@ impl PtyHost {
         // SPYC-TRAP(jar-signals-through-the-jar): never `pid` for a jarred
         // program; after its exit the pid may be anyone's.
         if let Some(jar) = &self.jar {
-            let _ = jar.send(signal);
+            if !jar.handed_over() {
+                let _ = jar.send(signal);
+            }
             return;
         }
         kill_group(pid, local_signal(signal));
@@ -670,6 +689,14 @@ impl PtyHost {
             .is_none_or(super::jar::SnapshotSink::replay_ended)
     }
 
+    /// Whether the pane, taken back from its jar, has parsed up to where the
+    /// jar was and found the kitty keyboard flags off there.
+    pub fn replay_ended_with_flags_off(&self) -> bool {
+        self.snapshots
+            .as_ref()
+            .is_some_and(super::jar::SnapshotSink::replay_ended_with_flags_off)
+    }
+
     /// Orderly shutdown: SIGTERM the child's process group, wait up
     /// to `grace` for voluntary exit, then SIGKILL the group and
     /// reap. Mirrors `Pane::shutdown` from before the refactor —
@@ -686,6 +713,10 @@ impl PtyHost {
     /// is stalling the exit. `on_linger` never fires on a fast path
     /// (already-closed, no PID, or a child that exits promptly on SIGTERM).
     pub fn shutdown_reporting(&mut self, grace: std::time::Duration, on_linger: impl FnOnce()) {
+        if self.handed_to_restart() {
+            self.closed = true;
+            return;
+        }
         if self.closed {
             // Reader thread already saw EOF; harvest exit_status if
             // we haven't yet. Non-blocking.
@@ -748,6 +779,15 @@ const LINGER_NARRATE_AFTER: std::time::Duration = std::time::Duration::from_mill
 impl Drop for PtyHost {
     fn drop(&mut self) {
         if self.closed {
+            return;
+        }
+        // SPYC-TRAP(panic-severs-jars): a host dropped as a panic that ends
+        // spyc unwinds is in a crash, not a quit: its jar is told nothing, and
+        // keeps the program. The sever keeps it, not a Kill left unsent: one
+        // queued before the sever goes with the connection. A panic spyc
+        // outlives, a worker's it caught, ends the program as a quit does.
+        if std::thread::panicking() && crate::terminal::a_panic_here_ends_spyc() && self.jarred() {
+            self.sever_jar();
             return;
         }
         if let Some(pid) = self.child.process_id() {
@@ -830,6 +870,7 @@ struct JarFields {
 
 /// A jarred program's stand-ins, as a host holds them.
 fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawned)> {
+    let facts = super::jar::JarFacts::welcomed(&j);
     let reader = j.master.try_clone_reader()?;
     let input = InputWriter::with_replies(j.master.take_writer()?, Some(j.replies))?;
     let fields = JarFields {
@@ -837,11 +878,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         snapshots: j.snapshots,
         socket: j.socket,
         adoption: j.adoption,
-        facts: super::jar::JarFacts {
-            process: j.process,
-            unreached: j.unreached,
-            program: j.program,
-        },
+        facts,
     };
     Ok((Some(fields), (j.master, reader, input, j.child)))
 }
@@ -879,11 +916,23 @@ fn spawn_native(
     let input = InputWriter::new(master.take_writer()?)?;
     #[cfg(target_os = "macos")]
     settle_libnotify_before_fork();
-    let child = native::spawn(&slave, argv, spec.cwd, env)?;
+    let super::earlier::Started::Pty(child) = super::earlier::start_program(
+        spec.earlier,
+        &spec.forget,
+        super::earlier::How::Pty(super::earlier::PtyStart {
+            slave: &slave,
+            argv,
+            cwd: spec.cwd,
+            env,
+        }),
+    )?
+    else {
+        anyhow::bail!("a start on a PTY started no program there");
+    };
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.
     drop(slave);
-    Ok((Box::new(master), reader, input, Box::new(child)))
+    Ok((Box::new(master), reader, input, child))
 }
 
 /// Finish libnotify's one-time setup in this thread before
@@ -909,65 +958,6 @@ fn settle_libnotify_before_fork() {
     let _ = unsafe { notify_is_valid_token(0) };
 }
 
-/// Reader thread: pump bytes from the pty master into the channel
-/// until EOF or the channel is dropped. Same shape as the pre-v1.5
-/// `pane::reader_loop`.
-fn reader_loop(
-    mut reader: Box<dyn Read + Send>,
-    tx: &mpsc::SyncSender<PtyEvent>,
-    closed: &AtomicBool,
-    wake: &Arc<Mutex<Option<Wake>>>,
-) {
-    // Clone the installed Wake out of the slot (dropping the guard) so the
-    // CAS + fire() never run while holding the per-host lock — clippy
-    // nursery discipline + never hold a lock across the wake's msg_tx.send.
-    let load_wake = || {
-        wake.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    };
-    let mut buf = [0u8; 8192];
-    loop {
-        match reader.read(&mut buf) {
-            // Ok(0) is EOF; Err is any I/O failure. Both mean the
-            // child is gone.
-            Ok(0) | Err(_) => {
-                // Release (MVU Phase 3b, was Relaxed): publishes the close
-                // so `Pane::drain_output`'s Acquire load of `closed_atomic`
-                // observes it. The old 100 ms poll floor masked the missing
-                // edge by re-polling; once PR2 deletes the floor the close
-                // is observed ONLY when the worker's final wake drives a
-                // `drain_output`, so the happens-before must be real.
-                closed.store(true, Ordering::Release);
-                let _ = tx.send(PtyEvent::Closed);
-                // MVU Phase 3c: one final close-wake (AFTER the Release store
-                // + the Closed send) so the woken main-loop drain observes
-                // `newly_closed` within one wakeup. Fires through `None`
-                // (no-op) on a deliberate teardown that cleared the slot.
-                if let Some(w) = load_wake() {
-                    (w.fire)();
-                }
-                return;
-            }
-            Ok(n) => {
-                if tx.send(PtyEvent::Bytes(buf[..n].to_vec())).is_err() {
-                    return; // Parent dropped the host.
-                }
-                // MVU Phase 3c: wake on the 0→1 edge only (collapse a byte
-                // storm to one channel message); the main loop clears
-                // `pending` before its drain (clear-before-read).
-                if let Some(w) = load_wake()
-                    && w.pending
-                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-                        .is_ok()
-                {
-                    (w.fire)();
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -991,6 +981,8 @@ mod tests {
             jar: None,
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
+            forget: crate::pane::earlier::Forget::default(),
         }
     }
 
@@ -1253,5 +1245,154 @@ mod launch_env_tests {
                 Some(expected)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod panic_drop_tests {
+    //! #1875, the owner's rule: a panic is a crash, not a quit. A host dropped
+    //! as a panic that ends spyc unwinds ends its jar's connection as a crash
+    //! would and leaves the jar running; one dropped otherwise, as a quit
+    //! drops a task's or a caught panic a start's, has its jar kill the
+    //! program.
+
+    use spyc_jar::proto::{JarSignal, Msg};
+
+    use crate::pane::jar::fake::{Heard, host_in_fake_jar};
+
+    /// A process for the fake jar to name as its program, which nothing here
+    /// may signal, ended when the test ends.
+    struct Bystander(std::process::Child);
+
+    impl Bystander {
+        fn start() -> Self {
+            use crate::fork_lock::Fork;
+            Self(
+                std::process::Command::new("sleep")
+                    .arg("60")
+                    .fork_spawn()
+                    .expect("start a bystander"),
+            )
+        }
+    }
+
+    impl Drop for Bystander {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// A panic that ends spyc, the UI thread's, is a crash, not a quit: a
+    /// jarred host it drops tells the jar nothing. The connection closes, and
+    /// the jar runs on with its program for the next spyc to take back.
+    #[test]
+    fn a_host_dropped_as_its_thread_panics_tells_its_jar_nothing() {
+        let bystander = Bystander::start();
+        let (jar, host) = host_in_fake_jar(bystander.0.id());
+        let connection = host.jar_signals().expect("premise: the host is jarred");
+        let worker = std::thread::spawn(move || {
+            crate::terminal::this_thread_runs_the_tui();
+            let _host = host;
+            panic!("a bug, the host held");
+        });
+        assert!(worker.join().is_err(), "premise: the worker panicked");
+        assert!(
+            connection.closing(),
+            "a panic that ends spyc dropped the host without ending its jar's connection"
+        );
+        // Every frame until the connection closes, which the host's sever
+        // has begun.
+        let frames = jar.rest();
+        assert!(
+            !frames.iter().any(|m| matches!(m, Msg::Signal { .. })),
+            "a panic is a crash, not a quit, but the jar was told to signal its program: {frames:?}"
+        );
+    }
+
+    /// Only a panic that ends spyc is a crash. A worker's panic it catches (a
+    /// tab's start's, `app::landing::spawn_worker`) is a bug spyc outlives: a
+    /// host dropped as it unwinds has its jar kill the program, as when the
+    /// start fails any other way, so no program runs on that no spyc knows.
+    #[test]
+    fn a_host_dropped_in_a_panic_spyc_outlives_has_its_jar_kill_the_program() {
+        let bystander = Bystander::start();
+        let (jar, host) = host_in_fake_jar(bystander.0.id());
+        let worker = std::thread::spawn(move || {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _host = host;
+                panic!("a bug in a start, the host held");
+            }))
+        });
+        let caught = worker.join().expect("the worker catches its panic");
+        assert!(caught.is_err(), "premise: the worker panicked");
+        let frames = jar.rest();
+        assert!(
+            frames.iter().any(|m| matches!(
+                m,
+                Msg::Signal { signal } if JarSignal::from_wire(*signal) == Some(JarSignal::Kill)
+            )),
+            "spyc outlives this panic, but its jar wasn't told to kill the program: {frames:?}"
+        );
+    }
+
+    /// A crash's sever is what keeps the program, not only that no Kill is
+    /// sent: a Kill queued before the panic, behind frames the jar hasn't
+    /// read, is never written. A host dropped without its sever would write
+    /// what it had queued, the Kill too, once the jar reads again.
+    #[test]
+    fn a_kill_queued_before_a_crash_goes_with_the_connection() {
+        let bystander = Bystander::start();
+        let (jar, host) = host_in_fake_jar(bystander.0.id());
+        let connection = host.jar_signals().expect("premise: the host is jarred");
+        let held = jar.hold();
+        // More than the connection holds, so what is queued after waits in the
+        // outbox until the jar reads.
+        for _ in 0..200_000 {
+            host.signal(JarSignal::Continue)
+                .expect("premise: a frame is queued");
+        }
+        host.signal(JarSignal::Kill)
+            .expect("premise: the Kill is queued");
+        let worker = std::thread::spawn(move || {
+            crate::terminal::this_thread_runs_the_tui();
+            let _host = host;
+            panic!("a bug, a Kill queued");
+        });
+        assert!(worker.join().is_err(), "premise: the worker panicked");
+        assert!(
+            connection.closing(),
+            "a crash dropped the host without its sever: the connection stays open, and the Kill \
+             it had queued goes once the jar reads again"
+        );
+        held.go_on();
+        // Until the connection closes, which the sever has begun, or the Kill
+        // comes.
+        loop {
+            match jar.heard() {
+                Heard::Frame(Msg::Signal { signal })
+                    if JarSignal::from_wire(signal) == Some(JarSignal::Kill) =>
+                {
+                    panic!("a crash wrote the Kill it had queued");
+                }
+                Heard::Frame(_) => {}
+                Heard::Closed => break,
+            }
+        }
+    }
+
+    /// The control: a host dropped with no panic, as a quit drops one, has its
+    /// jar kill the program.
+    #[test]
+    fn a_host_dropped_otherwise_has_its_jar_kill_the_program() {
+        let bystander = Bystander::start();
+        let (jar, host) = host_in_fake_jar(bystander.0.id());
+        drop(host);
+        let signal = loop {
+            if let Msg::Signal { signal } = jar.next() {
+                break signal;
+            }
+        };
+        assert_eq!(JarSignal::from_wire(signal), Some(JarSignal::Kill));
     }
 }

@@ -307,7 +307,8 @@ stop a process of yours that reads the token file and sends it, as
 is no prompt to approve a request: a detached spyc has no one to ask. Each
 is answered, a refusal with why: `spyc attach` says why the session won't
 upgrade (no newer spyc where it runs from, a tab outside a jar) and attaches
-to it as it is.
+to it as it is. An answer that doesn't come in time is no refusal: the
+session may be upgrading, so `spyc attach` says so and doesn't attach.
 
 `spyc shutdown` and `spyc attach` refuse to run inside spyc, in a tab or
 in anything a spyc or a tab's program started, which they tell by the

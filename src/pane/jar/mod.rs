@@ -39,20 +39,26 @@
 
 pub mod attach;
 mod closing;
+mod confirmed;
+mod end_held;
 mod ending;
+mod facts;
 mod kitty_owner;
 mod link;
 pub mod listing;
 mod offsets;
 pub mod orphans;
 pub mod place;
+mod ps_name;
 mod repaint;
 pub mod session;
 pub mod shutdown;
 pub mod snapshots;
+pub mod start_mark;
 pub mod store;
 mod take;
 mod tokens;
+mod upgrade_answer;
 mod welcome;
 
 #[cfg(test)]
@@ -73,6 +79,8 @@ mod guard_tests;
 mod input_tests;
 #[cfg(test)]
 mod last_jar_tests;
+#[cfg(test)]
+mod own_link_tests;
 #[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
@@ -109,18 +117,26 @@ use std::path::PathBuf;
 
 pub use crate::state::sessions::JarProcess;
 use attach::TAKEOVER_WAIT;
+#[cfg(test)]
+pub use end_held::STOPS_ONCE_TOLD;
+pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held};
+pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
-pub use link::{Lost, Watch};
+pub use link::{EXIT_UNKNOWN, Lost, Watch};
 pub use place::Place;
 use session::LINK_WAIT;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use take::{NoToken, OtherSpyc, OwnedElsewhere, end_held, owned_elsewhere_now, took_over_from};
-pub use tokens::take_notes as take_token_notes;
+pub use take::{
+    NoToken, OtherSpyc, OwnedElsewhere, held_says, owned_elsewhere_now, took_over_from,
+};
+pub use tokens::{known as token_known, take_notes as take_token_notes};
+pub use upgrade_answer::UpgradeAnswer;
 pub use welcome::Unwelcomed;
-use welcome::{closed_after_hello, jar_ended};
+use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
 use place::{SocketState, socket_state};
+use ps_name::jar_name;
 
 /// No `spyc-jar` this session can start: none beside spyc, one that can't
 /// run, or another build's. Jars on, a tab fails with it, and spyc offers to
@@ -285,7 +301,7 @@ fn spec_in(place: Place, tab: &str, restoring: Option<&crate::state::sessions::S
         watch: None,
     };
     match restoring {
-        Some(saved) => spec.restoring(saved.jar_socket.clone(), saved.jar_process),
+        Some(saved) => spec.restoring(saved),
         None => spec,
     }
 }
@@ -318,13 +334,22 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// This spec for a restored tab whose jar was at `saved`, or, on a save
-    /// that didn't record it, at its own name's socket; `process`, that jar
-    /// as a process, when the save recorded it.
+    /// This spec for a restored tab: its jar is at the socket `saved` names,
+    /// or else at its own name's, and is the process it names. A save taken
+    /// mid-start names the jar that start replaced, so the start's own, at
+    /// the tab's name's socket, is taken back first while it runs (#1869).
     #[must_use]
-    pub fn restoring(mut self, saved: Option<PathBuf>, process: Option<JarProcess>) -> Self {
-        self.adopt_process = process.filter(|_| saved.is_some());
-        self.adopt = Some(saved.unwrap_or_else(|| self.place.socket(&self.name)));
+    pub fn restoring(mut self, saved: &crate::state::sessions::SavedTab) -> Self {
+        use crate::state::sessions::SavedProgramState as State;
+        let own = self.place.socket(&self.name);
+        if matches!(saved.program_state, State::Starting | State::StartingTold)
+            && held(Some(&own), None).is_some()
+        {
+            self.adopt = Some(own);
+            return self;
+        }
+        self.adopt_process = saved.jar_process.filter(|_| saved.jar_socket.is_some());
+        self.adopt = Some(saved.jar_socket.clone().unwrap_or(own));
         self
     }
 
@@ -375,27 +400,9 @@ pub struct Jarred {
     pub unreached: bool,
     /// The program the jar runs, as a process: what a restart looks for once
     /// the jar is lost, since a program that ignores the hangup outlives it
-    /// (#1582).
-    pub program: Option<JarProcess>,
-}
-
-/// What a pane knows of its jar as a process (R4-1): which it is, and
-/// whether the tab is detached because it runs but couldn't be reached, so
-/// `^a R` takes it back once it can be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct JarFacts {
-    pub process: Option<JarProcess>,
-    pub unreached: bool,
-    pub program: Option<JarProcess>,
-}
-
-impl JarFacts {
-    /// Nothing known.
-    pub const NONE: Self = Self {
-        process: None,
-        unreached: false,
-        program: None,
-    };
+    /// (#1582). Named only by the jar's welcome (`connect`), and carried to
+    /// the tab by [`JarFacts::welcomed`] (#1792).
+    program: Option<JarProcess>,
 }
 
 impl Jarred {
@@ -453,19 +460,10 @@ pub fn detached(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
     link::detached(socket, why, size)
 }
 
-/// Whether this spyc has the token of the jar at `socket`, kept in `place`
-/// (this user's when `None`): without it, it can neither take the jar back
-/// nor end its program.
-pub fn token_known(place: Option<&Place>, socket: &Path) -> bool {
-    match place {
-        Some(place) => tokens::load(place, socket).is_some(),
-        None => place::tokens_dir().is_ok_and(|dir| tokens::load_in(&dir, socket).is_some()),
-    }
-}
-
-/// The screen of a tab whose jar this spyc has no token for.
-pub fn no_token_screen(socket: &Path) -> String {
-    take::no_token(socket)
+/// The screen of a tab whose jar this spyc has no token for; `told` once a
+/// kill went to its program, its end unseen.
+pub fn no_token_screen(socket: &Path, told: bool) -> String {
+    take::no_token_told(socket, told)
 }
 
 /// `text`'s lines as a terminal shows them.
@@ -498,34 +496,6 @@ pub fn owner_mcp_answered(socket: &Path) -> anyhow::Result<Option<std::path::Pat
 pub const UPGRADE_WAIT: Duration =
     spyc_jar::limits::UPGRADE_AT_MOST.saturating_add(Duration::from_secs(10));
 const _: () = assert!(UPGRADE_WAIT.as_millis() > spyc_jar::limits::UPGRADE_AT_MOST.as_millis());
-
-/// A jar's answer to an upgrade spyc asked for (S3).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UpgradeAnswer {
-    /// It runs the new binary now, which names this build.
-    Upgraded(String),
-    /// It couldn't start or finish now and runs on: worth asking again.
-    Busy(String),
-    /// The new binary was rejected, or the upgrade failed: the jar runs on, or
-    /// holds its program and serves nothing else.
-    Refused(String),
-    /// The connection ended before an answer.
-    Lost,
-    /// No answer within [`UPGRADE_WAIT`].
-    NoAnswer,
-}
-
-impl UpgradeAnswer {
-    /// What a `refused` answers, when its reason is an upgrade's.
-    pub fn refused(reason: u16, why: String) -> Option<Self> {
-        use spyc_jar::proto::reason::{UPGRADE_BUSY, UPGRADE_FAILED, UPGRADE_REJECTED};
-        match reason {
-            UPGRADE_BUSY => Some(Self::Busy(why)),
-            UPGRADE_REJECTED | UPGRADE_FAILED => Some(Self::Refused(why)),
-            _ => None,
-        }
-    }
-}
 
 /// Signals to a jarred program's group, which only its jar sends.
 #[derive(Clone)]
@@ -700,6 +670,7 @@ pub fn spawn(
     cwd: &Path,
     (rows, cols): (u16, u16),
     env: &[(String, String)],
+    (earlier, forget): (crate::pane::earlier::Earlier, &crate::pane::earlier::Forget),
 ) -> anyhow::Result<Jarred> {
     let place = &spec.place;
     place.prepare().context("no place for the tab's jar")?;
@@ -722,6 +693,8 @@ pub fn spawn(
     }
     let token = tokens::new()?;
     tokens::save(place, &socket, &token)?;
+    // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, kept until a save lists it.
+    let marked = start_mark::mark(place, &socket);
     // SPYC-TRAP(jar-token-stdin): the token goes on the jar's standard input,
     // never in its arguments or environment; as a file, never a pipe
     // (`crate::child_io`).
@@ -746,30 +719,40 @@ pub fn spawn(
     // What `ps` shows: the program's name and the wire version. Everything
     // else goes on its standard input. Only that, of spyc's descriptors
     // (#1614).
-    let cmd = env.iter().fold(
-        spyc_jar::spawn::Spawn::new(&place.binary)
-            .arg0(jar_name(command, argv.first().map_or("", String::as_str)))
-            .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
-            .stdin(input),
-        |cmd, (k, v)| cmd.env(k, v),
-    );
-    // A test's jar ends once the test process has (`crate::test_jars`).
-    #[cfg(test)]
-    let cmd = cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());
-    let mut jar = match crate::fork_lock::forking(|| cmd.spawn()) {
-        Ok(jar) => jar,
+    let start = crate::pane::earlier::JarStart {
+        binary: &place.binary,
+        arg0: jar_name(command, argv.first().map_or("", String::as_str)),
+        args: vec!["--wire".into(), spyc_jar::proto::VERSION.to_string()],
+        stdin: input,
+        env,
+    };
+    let started =
+        crate::pane::earlier::start_program(earlier, forget, crate::pane::earlier::How::Jar(start));
+    let mut jar = match started {
+        Ok(crate::pane::earlier::Started::Jar(jar)) => jar,
+        Ok(crate::pane::earlier::Started::Pty(_)) => {
+            tokens::forget(place, &socket);
+            anyhow::bail!("a jar's start started no jar");
+        }
         Err(e) => {
             tokens::forget(place, &socket);
-            let why = format!("the tab's jar, {}, didn't start", place.binary.display());
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-            ) {
-                return Err(NoUsableJar(format!("{why}: {e}")).into());
+            if crate::pane::earlier::refused(&e).is_some() {
+                return Err(e);
             }
-            return Err(e).context(why);
+            let why = format!("the tab's jar, {}, didn't start", place.binary.display());
+            if let Some(io) = e.downcast_ref::<std::io::Error>()
+                && matches!(
+                    io.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+                )
+            {
+                return Err(NoUsableJar(format!("{why}: {io}")).into());
+            }
+            return Err(e.context(why));
         }
     };
+    // A test holds the start here, its jar running and unowned.
+    crate::pause::at("jar-spawned");
     let (client, welcome) = match answer(&mut jar, &socket, &token, place.hold, spec.watch.as_ref())
     {
         Ok(answered) => answered,
@@ -793,21 +776,19 @@ pub fn spawn(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
     };
-    connect(client, from, &socket, (rows, cols), place.repaint_hold)
-        .map(|jarred| jarred.or_process(process))
+    let jarred = connect(client, from, &socket, (rows, cols), place.repaint_hold)?;
+    marked.keep();
+    Ok(jarred.or_process(process))
 }
 
-/// Set aside the record the last jar at `socket` left when it failed
-/// (#1427), apart from the new jar's, which its good end removes, and say
-/// where on the starting tab's screen.
+/// Set aside the record the last jar at `socket` left (#1427), apart from
+/// the new jar's, which its good end removes, and say where on the starting
+/// tab's screen, and what it says (#1792).
 fn set_last_record_aside(socket: &Path, watch: Option<&Watch>) {
     if let Some(aside) = place::set_record_aside(socket)
         && let Some(w) = watch
     {
-        w.say(&format!(
-            "This tab's last jar failed; its record is now {}.",
-            aside.display()
-        ));
+        w.say(&link::aside_note(&aside));
     }
 }
 
@@ -855,36 +836,6 @@ struct Resume {
     replay: u64,
     offsets: offsets::Offsets,
     gate: ReplayGate,
-}
-
-/// The jar's name in `ps`: `spyc-jar` and the program the tab runs, `command`'s
-/// first word or, for a tab with none, `shell`, without its directory.
-fn jar_name(command: &str, shell: &str) -> String {
-    let words = shlex::split(command)
-        .unwrap_or_else(|| command.split_whitespace().map(String::from).collect());
-    let assignment = |w: &str| {
-        w.split_once('=').is_some_and(|(k, _)| {
-            !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        })
-    };
-    let word = words
-        .iter()
-        .map(String::as_str)
-        .find(|w| !matches!(*w, "exec" | "env" | "command") && !assignment(w))
-        .unwrap_or(shell);
-    let program: String = word
-        .rsplit('/')
-        .next()
-        .unwrap_or(word)
-        .chars()
-        .filter(|c| !c.is_control() && !c.is_whitespace())
-        .take(32)
-        .collect();
-    if program.is_empty() {
-        "spyc-jar".into()
-    } else {
-        format!("spyc-jar {program}")
-    }
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
@@ -941,7 +892,7 @@ fn answer(
         // been collected yet.
         Some(status) => Err(Unwelcomed(Some(status)).into()),
         None if closed_after_hello(&e) => Err(Unwelcomed(None).into()),
-        None => Err(e.context(format!("start a jar at {}", socket.display()))),
+        None => Err(unwelcomed_after(&e, socket)),
     })
 }
 
@@ -992,7 +943,11 @@ fn connect(
         silence_changed: std::sync::atomic::AtomicBool::new(false),
         #[cfg(test)]
         closed_until: Mutex::new(None),
+        #[cfg(test)]
+        replay_note: fake::Reading::default(),
         met: std::sync::OnceLock::new(),
+        handed: std::sync::atomic::AtomicBool::new(false),
+        answered: std::sync::atomic::AtomicBool::new(false),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

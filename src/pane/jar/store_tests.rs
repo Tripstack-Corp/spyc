@@ -94,8 +94,107 @@ mod checks {
         age(&this);
         let sweep = || store::sweep(&root, &sockets, &other.join("spyc-jar"), store::UNTOUCHED);
         assert!(sweep().is_empty(), "a held entry was swept");
+        // Let go on every copy of the descriptor, as spyc's end does: a
+        // test that forks meanwhile lends one to its child until its exec.
+        rustix::fs::flock(&holding, rustix::fs::FlockOperation::Unlock).unwrap();
         drop(holding);
         age(&this);
         assert_eq!(sweep(), [this], "an entry let go and old goes");
+    }
+
+    /// Refuter round 3 on #1721: a jar with no store keeps its copies in
+    /// `jar-bin` beside its socket, where one a jar kept after a busy
+    /// upgrade outlived it, swept by nothing. A session's sweep takes an old
+    /// copy there that no live jar runs, as it takes a store's entry.
+    #[test]
+    fn an_old_copy_beside_the_sockets_is_swept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("jst");
+        let root = dir.path().join("store");
+        let sockets = sockets(dir.path());
+        let copies = sockets.join(spyc_jar::store::COPIES);
+        std::fs::create_dir(&copies).unwrap();
+        std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let old = entry(&copies, "spyc-jar.1f.2a");
+        let fresh = entry(&copies, "spyc-jar.1f.2b");
+        age(&old);
+        let removed = store::sweep(&root, &sockets, Path::new(""), store::UNTOUCHED);
+        assert_eq!(removed, [old], "the old copy goes, the fresh one stays");
+        assert!(fresh.join("spyc-jar").exists(), "a fresh copy was swept");
+    }
+
+    /// The owner's ruling on refuter round 3's sweep: a copy an upgrade
+    /// made, in `jar-bin` beside the pane jars' sockets or the sessions',
+    /// goes only once the sweep can lock it. One its jar holds (kept after a
+    /// busy upgrade) stays however long untouched; an old one nobody holds
+    /// goes from either folder.
+    #[test]
+    fn a_copy_goes_only_when_the_sweep_can_lock_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("jst");
+        let root = dir.path().join("store");
+        let sockets = sockets(dir.path());
+        let sessions = sockets.parent().unwrap().join("sessions");
+        let mut held = Vec::new();
+        let mut goes = Vec::new();
+        for (i, jars) in [&sockets, &sessions].into_iter().enumerate() {
+            let copies = jars.join(spyc_jar::store::COPIES);
+            std::fs::create_dir_all(jars).unwrap();
+            std::fs::set_permissions(jars, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::create_dir_all(&copies).unwrap();
+            std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let kept = entry(&copies, &format!("spyc-jar.1f.{i}a"));
+            let nobodys = entry(&copies, &format!("spyc-jar.1f.{i}b"));
+            age(&kept);
+            age(&nobodys);
+            let lock = std::fs::File::open(&kept).unwrap();
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockShared).unwrap();
+            held.push((kept, lock));
+            goes.push(nobodys);
+        }
+        let mut removed = store::sweep(&root, &sockets, Path::new(""), store::UNTOUCHED);
+        removed.sort();
+        for (kept, lock) in held {
+            assert!(
+                kept.join("spyc-jar").exists(),
+                "a copy its jar holds was swept: {kept:?}"
+            );
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).unwrap();
+        }
+        assert_eq!(
+            removed, goes,
+            "an old copy nobody holds goes, from either folder"
+        );
+    }
+
+    /// Refuter round 3's nit: a copy a jar was making when it was killed
+    /// keeps its hidden `.<name>.making` name; old and lockable alone, it
+    /// goes, and one a jar is making (locked) stays.
+    #[test]
+    fn a_copy_left_half_made_goes_once_old_and_unlocked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("jst");
+        let sockets = sockets(dir.path());
+        let copies = sockets.join(spyc_jar::store::COPIES);
+        std::fs::create_dir_all(&copies).unwrap();
+        std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let left = entry(&copies, ".spyc-jar.1f.1a.making");
+        let making = entry(&copies, ".spyc-jar.1f.1b.making");
+        age(&left);
+        age(&making);
+        let lock = std::fs::File::open(&making).unwrap();
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockShared).unwrap();
+        let removed = store::sweep(
+            &dir.path().join("store"),
+            &sockets,
+            Path::new(""),
+            store::UNTOUCHED,
+        );
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).unwrap();
+        assert_eq!(
+            removed,
+            [left],
+            "the half-made copy nobody holds goes, not the one being made"
+        );
     }
 }

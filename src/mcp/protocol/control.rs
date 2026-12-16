@@ -15,8 +15,61 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::super::framing::{send_error, send_result};
-use super::{RELEASE_METHOD, RELEASE_WAIT, UPGRADE_METHOD, ask_within, tell};
-use crate::mcp_cmd::{McpCommand, McpRequest, ReleaseAnswer};
+use super::{RELEASE_METHOD, RELEASE_WAIT, UPGRADE_METHOD, tell};
+use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse, ReleaseAnswer};
+
+/// The error code of a control request whose loop didn't answer within the
+/// socket thread's wait, and may still act on it (#1492). `spyc attach`
+/// reads it as no answer, never as a refusal; a `spyc attach` of a later
+/// install reads it from this spyc, so the number is fixed.
+pub(in crate::mcp) const LOOP_DIDNT_ANSWER: i32 = -32001;
+
+/// Why the loop's answer to a command can't be used: it said why not, or it
+/// didn't answer within the wait, and may still act on the command.
+#[derive(Debug)]
+enum NotAnswered {
+    Said(String),
+    Late,
+}
+
+impl std::fmt::Display for NotAnswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Said(why) => f.write_str(why),
+            Self::Late => f.write_str("spyc didn't answer"),
+        }
+    }
+}
+
+impl From<NotAnswered> for String {
+    fn from(not: NotAnswered) -> Self {
+        not.to_string()
+    }
+}
+
+/// The loop's JSON answer to `command`, or why there is none, within `wait`.
+fn ask_within(
+    tx: &Sender<McpRequest>,
+    command: McpCommand,
+    wait: std::time::Duration,
+) -> Result<Value, NotAnswered> {
+    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    tx.send(McpRequest {
+        command,
+        reply: reply_tx,
+        project: None,
+        pane_id: None,
+        conn: None,
+    })
+    .map_err(|_| NotAnswered::Said("spyc's loop has gone".into()))?;
+    match reply_rx.recv_timeout(wait) {
+        Ok(McpResponse::Ok { message }) => {
+            serde_json::from_str(&message).map_err(|e| NotAnswered::Said(e.to_string()))
+        }
+        Ok(McpResponse::Error { message }) => Err(NotAnswered::Said(message)),
+        Err(_) => Err(NotAnswered::Late),
+    }
+}
 
 /// How long the socket thread waits for the loop's word on a token.
 const AUTHORIZE_WAIT: Duration = Duration::from_secs(5);
@@ -58,7 +111,7 @@ fn authorized(tx: &Sender<McpRequest>, method: &str, params: &Value) -> Result<(
     };
     // The loop says it, and answers with what it said; refused either way.
     match ask_within(tx, tell_loop, AUTHORIZE_WAIT) {
-        Err(said) => Err(said),
+        Err(said) => Err(said.into()),
         Ok(_) => Err(format!("refused {method}: {refused}")),
     }
 }
@@ -85,7 +138,15 @@ pub(super) fn request(
         RELEASE_METHOD => release(w, id, tx, conn),
         UPGRADE_METHOD => match ask_within(tx, McpCommand::Upgrade, UPGRADE_ANSWER_WAIT) {
             Ok(answer) => send_result(w, id, answer),
-            Err(why) => send_error(w, id.clone(), -32000, &why),
+            // The loop may yet take the upgrade up (`accept_upgrade`), so
+            // this is no refusal (#1492).
+            Err(NotAnswered::Late) => send_error(
+                w,
+                id.clone(),
+                LOOP_DIDNT_ANSWER,
+                "spyc's loop didn't answer spyc/upgrade in time, and may still upgrade",
+            ),
+            Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
         },
         _ => {
             tell(tx, McpCommand::Shutdown);
@@ -100,7 +161,7 @@ pub(super) fn request(
 /// environment for it.
 #[cfg(debug_assertions)]
 fn loop_wait() -> Duration {
-    std::env::var("SPYC_RELEASE_LOOP_WAIT_MS")
+    spyc_jar::knobs::var("SPYC_RELEASE_LOOP_WAIT_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(RELEASE_WAIT, Duration::from_millis)
@@ -125,7 +186,7 @@ fn release(
 ) -> io::Result<()> {
     let (writer, answer) = ReleaseAnswer::new(conn);
     let asked = ask_within(tx, McpCommand::Release { answer }, loop_wait());
-    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseAnswer);
+    crate::pause::at("release.answer");
     let (written, word) = match asked {
         Ok(answer) => {
             if !writer.begin() {
@@ -147,10 +208,10 @@ fn release(
         }
         Err(why) => {
             let word = Err(format!("the spyc that asked was told: {why}"));
-            (send_error(w, id.clone(), -32000, &why), word)
+            (send_error(w, id.clone(), -32000, &why.to_string()), word)
         }
     };
-    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseWritten);
+    crate::pause::at("release.written");
     writer.say(word);
     written
 }

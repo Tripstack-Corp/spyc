@@ -202,6 +202,24 @@ pub fn code_only(src: &str) -> String {
     out.into_iter().collect()
 }
 
+/// `src` with the contents of every comment blanked, each char a space and
+/// each line where it was; its literals kept.
+pub fn without_comments(src: &str) -> String {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = chars.clone();
+    for span in spans(&chars) {
+        if span.inner.is_some() || chars[span.from] != '/' {
+            continue;
+        }
+        for c in &mut out[span.from..span.to] {
+            if *c != '\n' {
+                *c = ' ';
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// Every string and raw string literal in `src`, outside comments: the
 /// 1-based line it starts on, and its text as source spells it, escapes
 /// and all.

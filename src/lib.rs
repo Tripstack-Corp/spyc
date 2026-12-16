@@ -46,6 +46,7 @@ mod pane;
 mod paths;
 #[cfg(test)]
 mod patience;
+mod pause;
 mod proc_cwd;
 mod proc_group;
 mod project_id;
@@ -392,6 +393,7 @@ fn install_panic_hook() {
     // the panic message to stderr.
     let default_hook = std::panic::take_hook();
     let ui = std::thread::current().id();
+    terminal::this_thread_runs_the_tui();
     std::panic::set_hook(Box::new(move |info| {
         let ends_the_tui = terminal::panic_ends_the_tui(std::thread::current().id(), ui);
         if ends_the_tui {
@@ -430,7 +432,12 @@ fn install_panic_hook() {
 /// its own jar may start with no terminal attached, and then nothing answers
 /// its probes: `false` with it, and they wait for the first attach.
 fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
-    let own_jar = pane::jar::session::link_own();
+    // A wait for its own jar that the person stopped: the jar is left as it
+    // was, and spyc goes having started nothing (#1923).
+    let own_jar = pane::jar::session::link_own().unwrap_or_else(|stopped| {
+        eprintln!("{}", stopped.line());
+        std::process::exit(stopped.status())
+    });
     let probe = own_jar
         .as_ref()
         .is_none_or(pane::jar::session::OwnJar::attached);
@@ -440,9 +447,13 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
 /// Binary entry point. `src/main.rs` is a thin shim that just calls this;
 /// all the real startup logic lives here so the crate can also be a library.
 pub fn run() -> Result<()> {
+    // First of all: a debug spyc started with a knob in its environment
+    // `exec`s itself without it (`spyc_jar::knobs`).
+    let args = spyc_jar::knobs::take(std::env::args_os().collect())
+        .map_err(|e| anyhow::anyhow!("restart without the debug knobs: {e}"))?;
     install_panic_hook();
 
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(args);
 
     // Disable the embedded Lua engine if requested (no worker thread spawned).
     lua::set_enabled(!cli.no_lua);
@@ -547,7 +558,7 @@ pub fn run() -> Result<()> {
     // probes again on each attach, the reader parked. Best-effort.
     let picker = probe.then(detect_image_picker);
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
-    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::AppNew);
+    crate::pause::at("app.new");
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
@@ -576,7 +587,7 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         restore?;
         return app.hand_over(&handover);
     }
-    app.run_teardown();
+    app.end_loop(&result);
     for note in take_worker_panics() {
         eprintln!("spyc: {note}");
     }
@@ -736,6 +747,15 @@ mod test_program_guard;
 mod lifeline_guard;
 
 #[cfg(test)]
+mod shown_guard;
+
+#[cfg(test)]
+mod label_guard;
+
+#[cfg(test)]
+mod mcp_answer_guard;
+
+#[cfg(test)]
 mod size_guard;
 
 #[cfg(test)]
@@ -749,6 +769,9 @@ mod version_guard;
 
 #[cfg(test)]
 mod ci_platform_guard;
+
+#[cfg(test)]
+mod knob_guard;
 
 #[cfg(test)]
 mod pages_artifact_guards {

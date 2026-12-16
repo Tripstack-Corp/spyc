@@ -7,16 +7,21 @@
 use std::io::Read;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::time::Instant;
+use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 
 use crate::handover;
 use crate::holder::read_blob;
-use crate::upgrade::{BLOB_WAIT, FDS_TAG};
+use crate::upgrade::FDS_TAG;
 
 /// The tag, then the holder's pid.
 const HEAD: usize = 8 + 4;
+/// How long a new image hears nothing of the blob before it sends the
+/// holder a continue signal, and again each time the silence lasts as long:
+/// a holder stopped mid-blob goes on. It paces the signal and never ends the
+/// read, which lasts while the holder's end of the pipe is open (#1921).
+const BLOB_NUDGE: Duration = Duration::from_secs(1);
 
 /// `spyc-jar resume-handover`: take over from the jar that just `exec`ed this
 /// binary, from the descriptors waiting on standard input.
@@ -35,7 +40,7 @@ pub fn resume() -> anyhow::Result<()> {
     let blob = holder
         .as_ref()
         .map_err(|e| anyhow!("{e:#}"))
-        .and_then(|_| take_blob(pipe));
+        .and_then(|&holder| take_blob(pipe, holder));
     // Every socket is ours now, and the blob if it came: the holder goes at
     // once, whether this image resumes or holds.
     if let Ok(holder) = holder {
@@ -61,43 +66,49 @@ pub fn resume() -> anyhow::Result<()> {
     }
 }
 
-/// The blob, from the pipe the holder writes it into, each read within
-/// [`BLOB_WAIT`] of the last that brought bytes.
-fn take_blob(pipe: Option<OwnedFd>) -> anyhow::Result<Vec<u8>> {
+/// The blob, from the pipe the holder writes it into, read for as long as
+/// the holder's end of it is open (#1921): a holder held mid-blob, stopped or
+/// on a machine that thrashes, still hands the program over. One silent for
+/// [`BLOB_NUDGE`] is sent a continue signal, so a stopped one goes on. One
+/// that goes closes its end, which ends the read, and the jar holds the
+/// program. The jar closed its own copy of that end before the `exec`, so
+/// the holder's is the only one.
+fn take_blob(pipe: Option<OwnedFd>, holder: u32) -> anyhow::Result<Vec<u8>> {
     fault(Fault::Blob)?;
     let pipe = std::fs::File::from(pipe.context("no blob pipe")?);
-    read_blob(&mut ReadBy {
+    read_blob(&mut Nudging {
         pipe: &pipe,
-        until: Instant::now() + BLOB_WAIT,
+        holder,
     })
 }
 
-/// Reads from a pipe that give up at `until`, which every read that brings
-/// bytes moves [`BLOB_WAIT`] on.
-struct ReadBy<'a> {
+/// Reads from the blob's pipe that wait while it is open, sending the
+/// holder a continue signal at each [`BLOB_NUDGE`] of silence.
+struct Nudging<'a> {
     pipe: &'a std::fs::File,
-    until: Instant,
+    holder: u32,
 }
 
-impl Read for ReadBy<'_> {
+impl Read for Nudging<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        loop {
-            let left = self.until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    format!("the holder sent nothing of the blob for {BLOB_WAIT:?}"),
-                ));
-            }
-            if crate::jar::ready(self.pipe, rustix::event::PollFlags::IN, left) {
-                let mut pipe = self.pipe;
-                let read = pipe.read(buf);
-                if matches!(read, Ok(n) if n > 0) {
-                    self.until = Instant::now() + BLOB_WAIT;
-                }
-                return read;
-            }
+        // A closed end polls ready, and its read returns 0: the end.
+        while !crate::jar::ready(self.pipe, rustix::event::PollFlags::IN, BLOB_NUDGE) {
+            continue_holder(self.holder);
         }
+        let mut pipe = self.pipe;
+        pipe.read(buf)
+    }
+}
+
+/// Send the holder `SIGCONT`, which a running process ignores. It is this
+/// image's child, unreaped until [`end_holder`], so its pid names no other
+/// process.
+fn continue_holder(pid: u32) {
+    if let Some(pid) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::CONT);
     }
 }
 
@@ -229,7 +240,7 @@ enum Fault {
 /// none.
 #[cfg(debug_assertions)]
 fn fault(at: Fault) -> anyhow::Result<()> {
-    match (std::env::var("SPYC_JAR_RESUME_FAULT").as_deref(), at) {
+    match (crate::knobs::var("SPYC_JAR_RESUME_FAULT").as_deref(), at) {
         (Ok("head"), Fault::Head) => bail!("the handover's head unread, as asked"),
         (Ok("blob"), Fault::Blob) => bail!("the blob left unread, as asked"),
         (Ok("error"), Fault::Decode) => bail!("a decoding fault, as asked"),

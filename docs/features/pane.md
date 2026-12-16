@@ -318,7 +318,7 @@ Multiple tabs, each running an independent pty:
   agent's tab) opens those tabs at launch, the
   config-driven version of pressing `^a c` once per tab. A tab whose `cwd`
   isn't a directory opens in the default one, and the message at launch
-  names it. `spyc -r` restores
+  names it; a long path is cut at its front, so its last folders show. `spyc -r` restores
   its saved tabs instead. Yours in `~/.spycrc.toml`, or in a project's own
   file under `~/.config/spyc/projects/`, open unasked. A
   project-local `.spycrc.toml` list runs only after you approve it in a
@@ -344,25 +344,44 @@ Multiple tabs, each running an independent pty:
   dir. Inside an archive, where no program can start, `"worktree_root"`
   and `"browse_dir"` open it in the directory holding the archive instead.
 
+A tab's command line isn't private. spyc saves each tab's command, with its
+arguments, so it can start the tab again after a crash, a `^d` or `spyc -r`.
+While the program runs, your system also shows its arguments to other users of
+the machine, in `ps` and tools like it. Put a token or password in the
+environment or in a file the program reads, not on its command line.
+
 ### Tabs in jars
 
 Each tab's program runs in a `spyc-jar`: a small process that holds its
-terminal, so the program outlives spyc. After a crash, `spyc -r` takes each
-tab's program back, still running, with what it printed meanwhile. A tab
+terminal, so the program outlives spyc. After a crash, a panic of spyc's
+included, `spyc -r` takes each tab's program back, still running, with what
+it printed meanwhile; a `!` capture that was running is offered back with
+the jars no spyc owns. A tab
 whose jar can't start says why and ends `[not started]`, and `^a R` starts
-it again. A program slow to start (macOS checking a new binary before its
+it again; a jar that started and then failed before spyc reached it leaves a
+tab that can't be restarted, which `^a x` closes. A program slow to start (macOS checking a new binary before its
 first run, a loaded machine) is waited for as long as its jar runs: after
 10 s the tab says it hasn't started yet, and it opens once it has. A
 program that ignores the hangup can outlive its jar: `^a R` on that
 `[jar lost]` tab then starts nothing and says so in one line: first the
 `kill` that ends what still runs, listing every pid, then up to three of
 them with their commands and "and N more" for the rest, for you to end or
-keep (closing the tab keeps them). `spyc -r` leaves such a tab `[detached]`
-with a note naming them the same way. A jar left with no spyc past its `--linger-ownerless-ms` (spyc
-itself never sets one) ends its program as closing its terminal would, but
-if the program still runs two seconds after the hangup, the jar kills its
-whole process group, so a job that ignores the hangup in that group ends
-with it. When no
+keep (closing the tab keeps them); once they have ended, `^a R` starts the
+tab. A restart whose jar is lost while it waits to end the program starts
+nothing either and gives the same `kill`, but that tab can't be restarted,
+and says so: ending what still runs doesn't make it startable, `^a x`
+closes it, and a new tab starts the program. Nothing says a tab started or
+restarted until its program has. `spyc -r` leaves such a tab `[detached]`
+with a note naming them the same way, its `kill` on a line of its own. A
+command is shown as the process gives it, so wherever spyc names a
+process, a tab or a program it didn't name itself, a control or invisible
+character in it (a bidi override, a zero-width space) is shown escaped,
+`\u{202e}`, and a long one is cut with a count of what's hidden, a path
+at its front so its end shows. A jar left with no spyc past its
+`--linger-ownerless-ms` (spyc itself never sets one) ends its program as
+closing its terminal would, but if the program still runs two seconds after
+the hangup, the jar kills its whole process group, so a job that ignores the
+hangup in that group ends with it. When no
 `spyc-jar`
 beside spyc is usable, spyc says to check its installation and offers, once
 a session, to run tabs without jars. When spyc's own copy of `spyc-jar` can't
@@ -373,7 +392,11 @@ spyc says so when your config turns jars off and when it offers. A tab sent
 to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash
 that no `spyc -r` took back, names them in a pop-up: `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
-`Y` (shift-y) does, and `Esc` leaves them running. Keys spyc had read
+`Y` (shift-y) does, and `Esc` leaves them running. A jar that
+another running spyc has saved in its session isn't offered, even when that
+spyc has stopped answering it (suspended, or held in a debugger): spyc names
+it as held by that spyc, by its pid, and leaves it to that spyc. One that
+spyc is still starting, or hasn't saved yet, is left out of the offer. Keys spyc had read
 before it drew the pop-up don't answer it, and no word typed by accident
 ends a program: that takes a lowercase `d`, then a capital `Y`. A letter
 typed with `Ctrl` or `Alt` held answers no pop-up of this kind, so `^d`
@@ -389,15 +412,29 @@ this spyc runs tabs without jars. A jar can't be reached when its socket went wi
 directory, as a logout and a login within a minute leave it; it puts the socket back within a
 minute, and `^a R` on that tab then takes it back, its program untouched.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
-the jar to go before it starts the tab again, with or without jars. `^a R` refuses, and says why,
+the jar to go before it starts the tab again, with or without jars. A live tab whose jar has lost
+its socket and lock file is ended the same way, over the tab's own connection to the jar. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
-token for it, and where nothing can tell whether it runs. With `[pane] jars = false`, `spyc -r`
+token for it, where its jar doesn't answer (stopped, say), and where nothing can tell whether it
+runs; a restart that refuses sends the program nothing. Once the program has been told to end,
+the tab says it waits for the program to end, then for its jar to go, for as long as that takes:
+`^a x` closes the tab and starts nothing, saying the program was told to end in its jar, which it
+names, and that its end wasn't seen. If the jar's connection closes before the program's end
+is seen, nothing starts and the tab says so; once that jar has gone, the tab reads `[jar lost]`,
+and `^a R` and `:hooks on!` refuse while anything the program left outlives the jar, naming it.
+Nothing `^a R` asks or `:hooks on!` says of such a tab says its program still runs, nor what a second `^a R` shows, whatever refuses it. If the jar dies once the kill has gone, taking its socket and lock file with it, the restart starts nothing while anything the program left outlives the jar, naming it. So it is when the jar dies before anything was sent, or has gone by the time you answer `^a R`'s question: nothing starts in the place of a program whose end wasn't seen while anything it left still runs. With `[pane] jars = false`, `spyc -r`
 leaves a tab whose jar still runs `[detached]` rather than start it a second time. When a cleaner
 of `$TMPDIR` has removed a running jar's socket file, the jar puts it back within a minute: `^a R`
 waits for it, saying so on the tab's screen, and gives up after a little over a minute without
 starting anything. A jar that still runs with neither its socket nor its lock file (a jar ending
 removes both just before it goes) is waited on the same way, for a restart's usual while; one that
-outlasts it can't be reached, and `^a R` starts nothing.
+outlasts it can't be reached, and `^a R` starts nothing; the tab says `^a R` starts it again once
+its jar can be reached. So does a second `^a R` made while the first waits on such a jar.
+
+A start names only the program it started: once its jar welcomes spyc, or spyc's own PTY has run
+it. A start that failed after that point, one left `[detached]` at the jar it asked for, and one
+spyc ended with before the jar welcomed it, leave a tab that names no program. `^a R` and
+`:hooks on!` refuse on such a tab, naming the jar it asked for; `^a x` closes it.
 
 A live tab whose jar answers nothing for a few seconds (stopped, or starved) reads
 `[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab
@@ -422,7 +459,9 @@ one, then fails without ending the agent's connection.
 
 A session saved by this version isn't one spyc 2.4.0 or older restores: going back to 2.4.0
 never starts a program a second time beside the jar that still runs it. `spyc -r` in this
-version still restores a session an older one saved.
+version still restores a session an older one saved. A tab restored from a session an older spyc
+saved, 2.x's included, isn't checked for anything of its program that still runs: it starts as it
+did then.
 
 A spyc started after you install a new one moves each tab's jar to the new build in place: the
 same program, still running. It takes one tab at a time, each between an agent's turns, and the
@@ -432,12 +471,18 @@ why, and the rest stay on the build they run.
 `spyc --jars` lists your jars: each tab's label, whether it's a pane, a task or a `!` capture, its
 agent and project, its program's pid, its jar's pid, the build its jar runs, and whether a spyc
 owns it, with that spyc's pid. A jar that failed keeps a record of why beside its socket
-(`<socket>.log`): `spyc --jars` names it, a tab whose jar failed says where it is, and `:stderr`
-gives the jar's exit. A gone jar's record stays until a tab's note or `spyc --jars` has shown
+(`<socket>.log`), as does a jar whose program has ended, until spyc collects the exit: it says
+how the program ended, its exit code or the signal that ended it. `spyc --jars` names the
+record, a tab whose jar failed says where it is, a tab whose jar went after its program ended
+says how the program ended, and `:stderr` gives the jar's exit. A tab whose jar couldn't learn
+how its program ended reads `[exit unknown]` and shows what the record says. A gone jar's record stays until a tab's note or `spyc --jars` has shown
 it to you, all of it; spyc's next sweep of gone jars then takes it. A line in `:stderr` doesn't
-count, and neither does a showing the record has outgrown. When a tab whose last jar failed
-starts a new one (`^a R`, or `spyc -r` starting it afresh), the old record is set aside as
-`<socket>.<n>.log`, the tab says where, and `spyc --jars` lists it until you've seen it.
+count, and neither does a showing the record has outgrown. When a tab whose last jar left a
+record starts a new one (`^a R`, or `spyc -r` starting it afresh), the old record is set aside as
+`<socket>.<n>.log`, and the tab says where: that the last jar failed when the record says so,
+how its program ended when the record says that instead. `spyc --jars` lists it the same way
+until you've seen it. A record also notes what happened as its jar ran on, such as an upgrade the
+jar refused: a tab may show a note, but never as why its jar failed or ended.
 
 spyc trusts a jar only in a directory that is yours alone, closed to everyone else. Where
 another user made the directory first or can write in it, as can happen on Linux with neither

@@ -7,6 +7,24 @@ use std::path::Path;
 use super::PtyHost;
 
 impl PtyHost {
+    /// That jar as a process, whether it couldn't be reached, the program it
+    /// runs as a welcome or a spawn's pid named it, and a kill gone to that.
+    pub const fn jar_facts(&self) -> crate::pane::jar::JarFacts {
+        self.jar_facts
+    }
+
+    /// Whether a kill went to the tab's program, its end unseen (#1792).
+    pub const fn set_told_to_end(&mut self, told: bool) {
+        self.jar_facts.told_to_end = told;
+    }
+
+    /// A test's tab whose jar no process names: one whose take-back read no
+    /// peer pid, or whose start couldn't read the jar's start time (#1825).
+    #[cfg(test)]
+    pub const fn forget_jar_process(&mut self) {
+        self.jar_facts.process = None;
+    }
+
     /// The jar's socket, when the program runs in one (or did, for a
     /// detached tab).
     pub fn jar_socket(&self) -> Option<&Path> {
@@ -92,6 +110,22 @@ impl PtyHost {
         if let Some(jar) = &self.jar {
             jar.sever();
         }
+    }
+
+    /// The program's connection to its jar, for the restart that replaces
+    /// the tab to end the program over once nothing refuses it
+    /// (`jar::OwnLink`); `None` without a jar, or once an exit or a loss came
+    /// over it.
+    pub fn own_link(&self) -> Option<crate::pane::jar::OwnLink> {
+        self.jar.as_ref().and_then(crate::pane::jar::OwnLink::of)
+    }
+
+    /// Whether the tab's restart holds its jar's connection: the restart
+    /// ends the program, if it goes ahead, and nothing here signals it.
+    pub(super) fn handed_to_restart(&self) -> bool {
+        self.jar
+            .as_ref()
+            .is_some_and(crate::pane::jar::Signals::handed_over)
     }
 
     /// Whether the tab's jar runs on for another spyc, and nothing runs here.

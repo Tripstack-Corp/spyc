@@ -64,8 +64,11 @@ impl Pane {
     /// group it names is the owner; none, or no answer in the jar's own time
     /// (the asking thread gave up, said when it held up what was typed),
     /// leaves the owner as the pane notes it. Once the pane has replayed to
-    /// where the jar was, flags that are off make the answer moot: it is
-    /// dropped, and with it any wait, so no input is ever held past that.
+    /// where the jar was, flags that were off there, or are off now, make the
+    /// answer moot: it is dropped, and with it any wait, so no input is ever
+    /// held past that. The fact noted at the replay's end counts as well as
+    /// the flags now, since the pane may look before that end is noted and
+    /// next only once the program has pushed its flags past it (#2029).
     pub(super) fn take_kitty_answer(&mut self) {
         use std::sync::mpsc::TryRecvError;
         if let Some(answer) = &self.kitty_owner_asked {
@@ -88,14 +91,29 @@ impl Pane {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        // The end first: once it is noted, the flags read after it are the
+        // replay's or later, never from before the replay was parsed.
+        let ended = self.host.replay_ended();
+        #[cfg(test)]
+        if let Some(hold) = BETWEEN_READS.with(|h| h.borrow_mut().take()) {
+            hold();
+        }
         let on = self.kitty_keyboard_flags() != 0;
-        if !on && self.host.replay_ended() {
+        if ended && (!on || self.host.replay_ended_with_flags_off()) {
             self.kitty_owner_asked = None;
             self.kitty_owner_named = None;
         } else if on && let Some(Answer(Some(owner))) = self.kitty_owner_named.take() {
             self.kitty_owner = Some(owner);
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's hold point (#2029): run once in [`Pane::take_kitty_answer`],
+    /// between its two reads, the replay's end and the flags.
+    pub(super) static BETWEEN_READS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The jar's answer, come: the group it names, if any.

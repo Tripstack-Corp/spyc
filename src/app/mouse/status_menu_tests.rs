@@ -622,7 +622,8 @@ fn a_right_click_on_the_agent_segment_opens_the_active_tabs_menu() {
             .expect("a tab")
             .active_info()
             .label
-            .clone();
+            .as_given(crate::pane::tabs::AsGiven::ForTest)
+            .to_owned();
         super::menu_tests::ctrl_a(&mut app);
         super::tests::press(&mut app, '.');
         let keyed = menu(&mut app, &label);

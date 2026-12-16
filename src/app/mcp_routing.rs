@@ -16,6 +16,7 @@ use serde_json::json;
 use super::App;
 use super::state::ProjectId;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
+use crate::pane::tabs::AsGiven;
 
 impl App {
     /// Run `f` with `id` as the project every handle resolves to, then put the
@@ -219,10 +220,20 @@ impl App {
         }
     }
 
-    /// `list_scopes`: every claim, as JSON.
+    /// `list_scopes`: every claim, as JSON, an intent this spyc doesn't know
+    /// as `unknown`.
     pub(super) fn mcp_list_scopes(&self) -> crate::mcp_cmd::McpResponse {
-        let json =
-            serde_json::to_string(&self.state.scope_registry).unwrap_or_else(|_| "[]".to_string());
+        let listed: Vec<serde_json::Value> = self
+            .state
+            .scope_registry
+            .iter()
+            .map(|claim| {
+                let mut listed = serde_json::to_value(claim).unwrap_or_default();
+                listed["intent"] = claim.intent.as_str().into();
+                listed
+            })
+            .collect();
+        let json = serde_json::to_string(&listed).unwrap_or_else(|_| "[]".to_string());
         crate::mcp_cmd::McpResponse::Ok { message: json }
     }
 
@@ -321,7 +332,7 @@ impl App {
         Some(json!({
             "id": pane_id,
             "tab": tab,
-            "label": entry.info.label,
+            "label": entry.info.label.as_given(AsGiven::PaneContextAnswer),
             "cwd": cwd,
             "worktree_root": worktree_root,
             "git_branch": git_branch,

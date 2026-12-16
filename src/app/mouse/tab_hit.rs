@@ -64,9 +64,9 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
             // change display width (ß → SS), so measure the label spyc will
             // actually paint rather than the stored one.
             let label = if i == active && is_scrolling {
-                entry.info.label.to_uppercase()
+                entry.info.shown_label().to_uppercase()
             } else {
-                entry.info.label.clone()
+                entry.info.shown_label()
             };
             // C3: a live tab whose jar answers nothing says so.
             let label = if entry.pane.not_answering() {

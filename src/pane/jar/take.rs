@@ -17,22 +17,22 @@
 //! jar that still names it is waited for in the same way: on the jar's own
 //! word that it has gone, never taken for another spyc's (#1549).
 //!
-//! A restart of a tab whose jar runs ends the program through the jar, and
-//! sees the jar go, before anything starts. A jar another spyc owns is never
-//! ended from here.
+//! A restart of a tab whose jar runs ends the program there first: that is
+//! `end_held`'s.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use portable_pty::PtySize;
 use spyc_jar::client::{Client, Refusal, UnknownKind};
-use spyc_jar::proto::{JarSignal, Msg, Role, reason};
+use spyc_jar::proto::{Msg, Role, reason};
 
+use super::confirmed::confirmed;
 use super::link::{self, Watch};
 use super::place::{SocketState, socket_state};
 use super::{
-    ADOPT_WAIT, Adoption, END_HELD_WAIT, ENDING_POLL, JarProcess, Jarred, Place, REBIND_WAIT,
-    ReplayGate, Resume, Spec, choose, connect, held, offsets, snapshots, tokens,
+    ADOPT_WAIT, Adoption, JarProcess, Jarred, Place, ReplayGate, Resume, Spec, choose, connect,
+    offsets, snapshots, tokens,
 };
 
 /// How often a wait for a jar to let a connection of this spyc's go asks it.
@@ -91,7 +91,7 @@ fn took_over_from_pid(pid: u32) -> bool {
 
 /// Who owns a jar, as the jar says.
 #[derive(Debug, PartialEq, Eq)]
-enum Holder {
+pub(super) enum Holder {
     /// A connection of this process: a tab's own, on its way out.
     This,
     /// A spyc this one took a session from (`took_over_from`), which lets its
@@ -110,7 +110,7 @@ enum Holder {
 }
 
 /// Who owns the jar at `socket`; `None` when it doesn't answer.
-fn holder(socket: &Path) -> Option<Holder> {
+pub(super) fn holder(socket: &Path) -> Option<Holder> {
     let fields = match super::place::describe(socket) {
         Ok(fields) => fields,
         Err(e) => return spyc_jar::client::met_in(&e).map(Holder::Met),
@@ -202,28 +202,6 @@ fn let_go_verdict(answer: Option<&Holder>, held: Duration, verdict: bool) -> Opt
     }
 }
 
-/// The jar `process` names, when it still runs as [`super::runs`] says: read
-/// afresh once it is judged the one saved, so a record without an exact
-/// start (#1708) gains one at its next save. One whose start can't be read
-/// just now is kept as recorded, never recorded afresh.
-pub fn confirmed(process: JarProcess) -> Option<JarProcess> {
-    use crate::proc_group::Saved;
-    match crate::proc_group::saved_exactly(process.pid, process.started, process.exact) {
-        Saved::Ours => Some(
-            super::process_of(process.pid)
-                .filter(|fresh| {
-                    crate::proc_group::exact_same(process.exact, fresh.exact).unwrap_or(
-                        fresh.started.abs_diff(process.started)
-                            <= crate::proc_group::START_SLACK_SECS,
-                    )
-                })
-                .unwrap_or(process),
-        ),
-        Saved::Unconfirmed => Some(process),
-        Saved::Gone | Saved::NotOurs => None,
-    }
-}
-
 /// One try at the jar at `socket`, as its owner.
 enum Try {
     Taken(Box<Jarred>),
@@ -270,6 +248,10 @@ fn try_once(
             };
         }
     };
+    // Its owner now, this spyc marks the jar as a start does, in place of a
+    // mark a starter that crashed left, until its own save lists the jar
+    // (#1793). A take that fails lets the jar go, and the mark with it.
+    let marked = super::start_mark::mark(place, socket);
     // The jar's pid from the connection itself: a lookup could go unanswered
     // under load, and would hold the adoption's replay back meanwhile.
     if known.is_none() {
@@ -280,7 +262,10 @@ fn try_once(
             .and_then(super::process_of);
     }
     match take(client, welcome, place, socket, size, from) {
-        Ok(jarred) => Try::Taken(Box::new(jarred.or_process(*known))),
+        Ok(jarred) => {
+            marked.keep();
+            Try::Taken(Box::new(jarred.or_process(*known)))
+        }
         Err(e) => silent_or_met(&e),
     }
 }
@@ -323,6 +308,8 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
     loop {
         if let Some(at) = asked {
             std::thread::sleep(LET_GO_POLL.saturating_sub(at.elapsed()));
+            // A test holds a take-back here, between two tries, its jar unmarked.
+            crate::pause::at("take-back-between-tries");
         }
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),
@@ -341,7 +328,7 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
         }
         match try_once(&spec.place, socket, size, spec.replay_from, &mut known) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
-            Try::NoToken => return Ok(Some(link::detached(socket, &no_token(socket), size))),
+            Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
             Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),
             Try::Refused(why) => return Ok(Some(refused_tab(socket, &why, size))),
             // One try, then no more on spyc's own: `^a R` is the person asking.
@@ -462,14 +449,41 @@ fn owned_elsewhere(pid: Option<u32>) -> String {
     )
 }
 
-/// A detached tab's screen when this spyc has no token for its jar.
-pub(super) fn no_token(socket: &Path) -> String {
+/// A detached tab whose jar this spyc has no token for, as the start `spec`
+/// asks for it: its screen says whether a kill went to its program.
+fn no_token(socket: &Path, spec: &Spec, size: (u16, u16)) -> Jarred {
+    let told = spec.watch.as_ref().is_some_and(Watch::told);
+    link::detached(socket, &no_token_told(socket, told), size)
+}
+
+/// [`no_token`]'s screen; `told` once a kill went to the program, its end
+/// unseen.
+pub(super) fn no_token_told(socket: &Path, told: bool) -> String {
     format!(
-        "This tab's program still runs in its jar at {}, but this spyc has no token for that \
-         jar, so it can't take it back or end it. Nothing was started here, and ^a R won't \
-         start it beside it.\n`spyc --jars` lists the jar and its pid; ^a x closes this tab.",
-        socket.display()
+        "{}, but this spyc has no token for that jar, so it can't take it back or end it. \
+         Nothing was started here, and ^a R won't start it beside it.\n`spyc --jars` lists the \
+         jar and its pid; ^a x closes this tab.",
+        held_says(socket, told)
     )
+}
+
+/// What a tab says of its program in the jar at `socket`, which still holds
+/// it: once a kill has gone to it (`told`), never that it still runs, but
+/// what is known, that the kill went, its end wasn't seen, and the jar is
+/// held (#1792).
+pub fn held_says(socket: &Path, told: bool) -> String {
+    if told {
+        format!(
+            "This tab's program was told to end in its jar at {}, and its end wasn't seen; the \
+             jar is held",
+            socket.display()
+        )
+    } else {
+        format!(
+            "This tab's program still runs in its jar at {}",
+            socket.display()
+        )
+    }
 }
 
 /// A detached tab's screen when nothing can tell whether its jar runs.
@@ -624,240 +638,6 @@ fn ask_kitty_owner(socket: &Path) -> (super::KittyOwnerAnswer, super::KittyWake)
     (rx, wake)
 }
 
-/// End the program the jar at `socket` holds, through the jar, and see the
-/// jar go: what a restart of its tab does before it starts anything (C2).
-/// A jar another spyc owns is never ended from here ([`OwnedElsewhere`]);
-/// one this spyc can't end in time leaves the restart undone. `process`
-/// is that jar as a process, when the tab's record names it: a jar that runs
-/// but can't be reached leaves the restart undone too (R4-1), once its end,
-/// if it is ending (its files go before its process does), has been waited
-/// out. A jar whose
-/// socket has gone is waited for until it binds it again (#1638).
-pub fn end_held(
-    place: &Place,
-    socket: &Path,
-    process: Option<JarProcess>,
-    watch: Option<&Watch>,
-) -> anyhow::Result<()> {
-    let start = Instant::now();
-    let mut until = start + END_HELD_WAIT;
-    let mut said_rebind = false;
-    let mut said_ending = false;
-    // Each connection closed unanswered: what the jar's program does, nobody
-    // has seen.
-    let mut unanswered = false;
-    if let Some(w) = watch {
-        w.say("Ending its program in its jar first…");
-    }
-    loop {
-        if held(Some(socket), process).is_none() {
-            return Ok(());
-        }
-        if let Some(jar) = super::unreached(socket, process) {
-            // A jar ending takes its socket and lock file away before its
-            // process exits: that end is waited out, as any jar's is, within
-            // the restart's wait. One that outlasts it can't be reached.
-            anyhow::ensure!(
-                Instant::now() < until,
-                "its jar still runs (pid {}) but can't be reached at {}; nothing was started",
-                jar.pid,
-                socket.display()
-            );
-            if let Some(w) = watch.filter(|_| !said_ending) {
-                w.say("Its jar runs without its socket and lock file: waiting for it to go…");
-                said_ending = true;
-            }
-            std::thread::sleep(LET_GO_POLL);
-            continue;
-        }
-        let left = until.saturating_duration_since(Instant::now());
-        let Some(token) = tokens::load(place, socket) else {
-            // This spyc can't end it, but a jar already ending (a live
-            // tab's restart has killed its program over the tab's own
-            // connection) goes by itself: wait for that, not for a token.
-            if left.is_zero() {
-                return Err(NoToken(socket.to_path_buf()).into());
-            }
-            std::thread::sleep(LET_GO_POLL);
-            continue;
-        };
-        // Nothing answers at a jar's path until its next socket check puts
-        // the socket back: the wait runs on from now, within `REBIND_WAIT`.
-        if socket.symlink_metadata().is_err() {
-            until = until
-                .max(Instant::now() + END_HELD_WAIT)
-                .min(start + REBIND_WAIT);
-            anyhow::ensure!(
-                Instant::now() < until,
-                "its jar at {} still runs, but its socket has gone and the jar didn't put it \
-                 back; nothing was started",
-                socket.display()
-            );
-            if let Some(w) = watch.filter(|_| !said_rebind) {
-                w.say("Its jar's socket has gone: waiting for the jar to put it back…");
-                said_rebind = true;
-            }
-            std::thread::sleep(LET_GO_POLL);
-            continue;
-        }
-        let left = until.saturating_duration_since(Instant::now());
-        anyhow::ensure!(
-            !left.is_zero(),
-            "{} in its jar at {}, so nothing was started",
-            if unanswered {
-                "can't tell whether its program still runs: the jar closed each connection unanswered"
-            } else {
-                "its program still runs"
-            },
-            socket.display()
-        );
-        match super::place::connect(socket, Role::Owner, left, &token) {
-            Ok((client, _)) => {
-                if end_through(client, socket, process, until)? {
-                    return Ok(());
-                }
-                // Closed before the exit came: the loop's head looks again, a
-                // poll on, so a jar that drops each owner isn't asked in a spin.
-                unanswered = true;
-                std::thread::sleep(LET_GO_POLL);
-            }
-            Err(e) => match e.downcast_ref::<Refusal>() {
-                Some(r) if r.reason == reason::OWNER_PRESENT => match holder(socket) {
-                    Some(Holder::Other(pid)) => return Err(OwnedElsewhere(pid).into()),
-                    Some(Holder::Met(met)) => return Err(end_met(met.into())),
-                    _ => std::thread::sleep(LET_GO_POLL),
-                },
-                _ if spyc_jar::client::met_in(&e).is_some() => return Err(end_met(e)),
-                // The jar went, or lost its socket, while this connected: the
-                // loop's head tells which.
-                _ if held(Some(socket), process).is_none()
-                    || socket.symlink_metadata().is_err() => {}
-                // A jar that closed the connection unanswered may be ending,
-                // its program's exit collected: the loop's head reads its lock
-                // again while time is left. A refusal is final.
-                None if closed_unanswered(&e) => {
-                    unanswered = true;
-                    std::thread::sleep(LET_GO_POLL);
-                }
-                _ => {
-                    return Err(e.context(format!(
-                        "end the program in the jar at {}; nothing was started",
-                        socket.display()
-                    )));
-                }
-            },
-        }
-    }
-}
-
-/// `e`, from a restart's end of its tab's program, said as the client rule's
-/// when it met a critical kind spyc doesn't know (SPYC-TRAP
-/// `jar-client-rule`): one try, and nothing started, since nobody saw the
-/// program end.
-fn end_met(e: anyhow::Error) -> anyhow::Error {
-    match spyc_jar::client::met_in(&e) {
-        Some(met) => e.context(format!(
-            "this tab's jar sent a message this spyc doesn't know (kind {}), so the restart let \
-             go of it: its program may still run in the jar, and nothing was started",
-            met.kind
-        )),
-        None => e,
-    }
-}
-
-/// Whether `e` is a connection the jar closed without answering, as a jar
-/// does once it is ending.
-fn closed_unanswered(e: &anyhow::Error) -> bool {
-    use std::io::ErrorKind;
-    e.chain().any(|cause| {
-        let io =
-            cause.downcast_ref::<std::io::Error>().or_else(|| {
-                match cause.downcast_ref::<spyc_jar::proto::ReadError>() {
-                    Some(spyc_jar::proto::ReadError::Io(e)) => Some(e),
-                    _ => None,
-                }
-            });
-        io.is_some_and(|e| {
-            matches!(
-                e.kind(),
-                ErrorKind::UnexpectedEof
-                    | ErrorKind::ConnectionReset
-                    | ErrorKind::BrokenPipe
-                    | ErrorKind::NotConnected
-            ) || peer_closing(e)
-        })
-    })
-}
-
-/// Whether `e` is XNU's `EPROTOTYPE`, which it gives a send to a Unix
-/// socket whose peer is closing.
-#[cfg(target_os = "macos")]
-fn peer_closing(e: &std::io::Error) -> bool {
-    e.raw_os_error() == Some(rustix::io::Errno::PROTOTYPE.raw_os_error())
-}
-
-#[cfg(not(target_os = "macos"))]
-const fn peer_closing(_: &std::io::Error) -> bool {
-    false
-}
-
-/// End the program of the jar `client` owns, and see the jar go, by
-/// `until`. False when the jar closed the connection before the program's
-/// exit came: a jar whose exit the replaced tab acknowledged ends at once,
-/// and can welcome this connection just before it does (#1695). The caller
-/// looks at it again; nothing here concludes the program ended.
-fn end_through(
-    mut client: Client,
-    socket: &Path,
-    process: Option<JarProcess>,
-    until: Instant,
-) -> anyhow::Result<bool> {
-    let asked = client
-        .send(&Msg::Signal {
-            signal: JarSignal::Kill as i32,
-        })
-        // From the newest byte: only the exit matters now.
-        .and_then(|()| client.send(&Msg::Replay { from: u64::MAX }));
-    if let Err(e) = asked {
-        let e = anyhow::Error::from(e);
-        if !closed_unanswered(&e) {
-            return Err(e);
-        }
-        return Ok(false);
-    }
-    loop {
-        let left = until.saturating_duration_since(Instant::now());
-        anyhow::ensure!(
-            !left.is_zero(),
-            "its program didn't end in its jar at {}; nothing was started",
-            socket.display()
-        );
-        match client.recv(left) {
-            Ok(Some(Msg::Exited { .. })) => break,
-            Ok(Some(Msg::Output { offset, bytes })) => {
-                let _ = client.send(&Msg::Ack {
-                    offset: offset + bytes.len() as u64,
-                });
-            }
-            Ok(Some(_) | None) => {}
-            Err(e) if closed_unanswered(&e) => return Ok(false),
-            Err(e) => return Err(end_met(e)),
-        }
-    }
-    // A jar already gone needs no ack: the wait below sees it went.
-    let _ = client.send(&Msg::AckExit);
-    // The jar ends once its exit is collected.
-    while held(Some(socket), process).is_some() {
-        anyhow::ensure!(
-            Instant::now() < until,
-            "its program ended, but its jar at {} still runs; nothing was started",
-            socket.display()
-        );
-        std::thread::sleep(ENDING_POLL);
-    }
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -976,46 +756,6 @@ mod tests {
         assert!(
             body("try_once").contains("peer_pid("),
             "the jar's pid comes from the owner connection's peer"
-        );
-    }
-}
-
-#[cfg(test)]
-mod confirmed_tests {
-    use super::confirmed;
-    use crate::fork_lock::Fork;
-    use crate::pane::jar::JarProcess;
-    use crate::proc_group::exact_tests::record;
-
-    /// #1708: a jar record without an exact start, judged the one saved, is
-    /// read afresh, so its next save carries one; one whose start can't be read
-    /// just now is kept as recorded; one gone is none.
-    #[test]
-    fn a_confirmed_jar_gains_its_exact_start() {
-        let me = std::process::id();
-        let older = record(me, serde_json::Map::new());
-        assert!(older.exact.is_unread(), "premise: an older record");
-        let fresh = confirmed(older).expect("a live jar");
-        assert!(
-            !fresh.exact.is_unread(),
-            "a confirmed jar gained no exact start"
-        );
-        assert_eq!((fresh.pid, fresh.started), (older.pid, older.started));
-        crate::proc_group::READ_FAILS.set(Some(rustix::io::Errno::AGAIN.raw_os_error()));
-        let unread = confirmed(older);
-        crate::proc_group::READ_FAILS.set(None);
-        assert_eq!(unread, Some(older), "an unconfirmed jar recorded afresh");
-        let mut gone = std::process::Command::new("true")
-            .fork_spawn()
-            .expect("spawn true");
-        let gone_pid = gone.id();
-        let _ = gone.wait();
-        assert_eq!(
-            confirmed(JarProcess {
-                pid: gone_pid,
-                ..older
-            }),
-            None
         );
     }
 }

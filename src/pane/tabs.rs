@@ -8,50 +8,16 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use super::Pane;
 
+mod given;
+mod label;
 mod program_status;
 mod report;
+mod resume;
+pub use given::AsGiven;
+pub use label::TabLabel;
 pub use program_status::ProgramRecords;
 pub use report::{Away, ReportedStatus, RetiredReason};
-
-/// Three-phase scheduling for the `/resume <sid>` keystroke injection
-/// that session restore uses to recover a Claude conversation. Each
-/// variant carries the time the next write should fire so the App
-/// event loop can drain pending sends each tick without per-tab
-/// timers.
-pub enum PendingResumeSend {
-    /// Initial state right after spawn: wait for Claude's banner to
-    /// finish rendering before typing anything. When the deadline
-    /// passes we write `/resume <sid>` (no Enter) and transition to
-    /// [`Self::Enter`].
-    Text {
-        sid: String,
-        after: std::time::Instant,
-    },
-    /// Text written. After a short delay, send `\r` to submit — splitting the
-    /// write avoids the race where Claude's TUI drops a `\r` sent together with
-    /// text mid-render.
-    Enter {
-        sid: String,
-        after: std::time::Instant,
-    },
-    /// Enter written, but Claude's TUI can drop a `\r` that lands during its
-    /// async startup (component remounts). No fixed delay wins that race, so at
-    /// the deadline we scan the pane tail for the still-typed `/resume <sid>`
-    /// and re-send `\r` while it's visible. Safe to retry: once the prompt
-    /// submits the sid leaves the screen. Gives up after `retries_left` attempts.
-    Verify {
-        sid: String,
-        after: std::time::Instant,
-        retries_left: u8,
-    },
-}
-
-/// True when `/resume <sid>` is still unsubmitted — the sid is visible in the
-/// screen tail (Claude clears the input line on submit). A hard wrap mid-sid
-/// could miss the match, which just means no retry.
-pub fn resume_still_unsubmitted(tail_lines: &[String], sid: &str) -> bool {
-    tail_lines.iter().any(|l| l.contains(sid))
-}
+pub use resume::{PendingResumeSend, resume_still_unsubmitted};
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
@@ -143,8 +109,9 @@ pub struct TabInfo {
     pub id: String,
     /// Full command string passed to `Pane::spawn`.
     pub command: String,
-    /// Short display name — defaults to first word of command, user can rename.
-    pub label: String,
+    /// Short name: the command's first word, or what the user, an agent or
+    /// a restore named it. Shown only through [`Self::shown_label`].
+    pub label: TabLabel,
     /// Working directory at spawn time.
     pub cwd: PathBuf,
     /// True when a background tab received output since last viewed.
@@ -321,6 +288,10 @@ pub struct TabInfo {
     /// report landed with one in front: once the shell is back, what the job
     /// reported has ended, as at a new prompt.
     pub fg_job: bool,
+    /// What the session's log says once this tab's start has started its
+    /// program, each flashed too when its flag is set: a stand-in's start may
+    /// start nothing (`app::pane_starts`).
+    pub when_started: Vec<(String, bool)>,
 }
 
 impl TabInfo {
@@ -428,6 +399,18 @@ impl TabInfo {
         )
     }
 
+    /// Label the tab `label`, as given: the label is data other code
+    /// compares, so it is cleaned only where it is shown ([`Self::shown_label`]).
+    pub fn relabel(&mut self, label: &str) {
+        self.label = TabLabel::new(label);
+    }
+
+    /// The tab's label as the tab bar, a question or a flash shows it
+    /// ([`shown_label`]).
+    pub fn shown_label(&self) -> String {
+        self.label.shown()
+    }
+
     /// Whether the tab's command wraps its agent: a hint the command doesn't
     /// name itself (`npx @openai/codex` as codex). spyc adds nothing to such a
     /// command: no resume or fork flags, no `--no-daemon`.
@@ -449,9 +432,8 @@ impl TabInfo {
 
     pub fn new(command: impl Into<String>, cwd: impl Into<PathBuf>) -> Self {
         let command = command.into();
-        let label = crate::shell::assignments::program_word(&command)
-            .unwrap_or("???")
-            .to_string();
+        let label =
+            TabLabel::new(crate::shell::assignments::program_word(&command).unwrap_or("???"));
         let cwd = cwd.into();
         let uid = uuid::Uuid::now_v7();
         // Phase seed = the UUID's low 64 bits. v7's high bits are a millisecond
@@ -503,6 +485,7 @@ impl TabInfo {
             fg_check_due: None,
             fg_checked_at: None,
             fg_job: false,
+            when_started: Vec::new(),
         }
     }
 
@@ -550,6 +533,18 @@ pub struct TabEntry {
 /// bounds how often a refresh thread is spawned, not any render cost.
 const LIVE_CWD_TTL: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// A tab's label as the tab bar, a question or a flash shows it (#1868):
+/// cleaned and cut there, never where it is set, since the label is data
+/// other code compares. One naming a path is cut at its front, so the
+/// program's name at its end still shows.
+pub fn shown_label(label: &str) -> String {
+    if label.contains('/') {
+        spyc_jar::clean::shown_path(label, spyc_jar::clean::NAME_AT_MOST)
+    } else {
+        spyc_jar::clean::shown_name(label)
+    }
+}
+
 /// Strip the ` [exited <N>]` suffix that [`PaneTabs::mark_exited`]
 /// appends to dead-tab labels for display purposes. Returns the
 /// label unchanged if no suffix is present.
@@ -569,8 +564,8 @@ const LIVE_CWD_TTL: std::time::Duration = std::time::Duration::from_secs(1);
 /// so older session files heal automatically the next time they
 /// load.
 pub fn strip_exit_suffix(label: &str) -> String {
-    // mark_exited writes `format!("{} [exited {}]", label, code)`
-    // where `code` is either a decimal integer or `"?"`. The
+    // mark_exited writes ` [exited N]`, where N is a decimal code,
+    // `signal` and its number, or `?` (`exit_suffix`). The
     // marker substring " [exited " is reserved (any user-set label
     // containing it is recovering display behaviour they likely
     // didn't intend anyway), and the suffix is always at the *end*
@@ -580,23 +575,43 @@ pub fn strip_exit_suffix(label: &str) -> String {
     {
         return base.to_string();
     }
-    for lost in super::jar::Lost::ALL {
-        if let Some(base) = label.strip_suffix(&format!(" [{}]", lost.label())) {
+    let words = super::jar::Lost::ALL.map(super::jar::Lost::label);
+    for word in words.into_iter().chain([super::jar::EXIT_UNKNOWN]) {
+        if let Some(base) = label.strip_suffix(&format!(" [{word}]")) {
             return base.to_string();
         }
     }
     label.to_string()
 }
 
-/// What a closed tab's label adds: `exited N`, or for a jarred program whose
-/// jar went or ended its lease, why there's no exit to show.
+/// The number in an exit status's signal text: a jar's `signal N`, or
+/// macOS's `strsignal` text, `Terminated: 15`. Linux's has none.
+fn signal_number(text: &str) -> Option<i32> {
+    text.strip_prefix("signal ")
+        .or_else(|| text.rsplit_once(": ").map(|(_, n)| n))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// What a closed tab's label adds: `exited N`, `exited signal N` for a
+/// program a signal ended when its number is known, or for a jarred program
+/// whose jar went or ended its lease, or couldn't learn how it ended, why
+/// there's no exit to show.
 fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
+    let signal = status.and_then(portable_pty::ExitStatus::signal);
     let lost = super::jar::Lost::ALL
         .into_iter()
-        .find(|l| status.and_then(portable_pty::ExitStatus::signal) == Some(l.label()));
+        .find(|l| signal == Some(l.label()));
     match (lost, status) {
         (Some(l), _) => l.label().to_string(),
-        (None, Some(s)) => format!("exited {}", s.exit_code()),
+        (None, _) if signal == Some(super::jar::EXIT_UNKNOWN) => {
+            super::jar::EXIT_UNKNOWN.to_string()
+        }
+        (None, Some(s)) => s.signal().and_then(signal_number).map_or_else(
+            || format!("exited {}", s.exit_code()),
+            |n| format!("exited signal {n}"),
+        ),
         (None, None) => "exited ?".to_string(),
     }
 }
@@ -825,18 +840,24 @@ impl PaneTabs {
         };
     }
 
-    /// Mark each tab whose program has ended `[exited N]`; the pane ids and
-    /// labels of those newly marked. [`strip_exit_suffix`] drops the suffix
-    /// from a label that is saved.
+    /// Mark each tab whose program has ended `[exited N]`; the pane id of
+    /// each newly marked, and its label as shown ([`shown_label`]) with the
+    /// mark. [`strip_exit_suffix`] drops the mark from a label that is saved.
     pub fn mark_exited(&mut self) -> Vec<(String, String)> {
         let mut marked = Vec::new();
         for entry in &mut self.tabs {
-            if entry.pane.is_closed() && strip_exit_suffix(&entry.info.label) == entry.info.label {
+            let given = entry.info.label.as_given(AsGiven::ExitMarkCheck);
+            if entry.pane.is_closed() && strip_exit_suffix(given) == given {
                 // Retry exit status harvest if drain_output missed it.
                 entry.pane.try_harvest_exit_status();
                 let suffix = exit_suffix(entry.pane.exit_status());
-                entry.info.label = format!("{} [{suffix}]", entry.info.label);
-                marked.push((entry.info.id.clone(), entry.info.label.clone()));
+                let shown = format!("{} [{suffix}]", entry.info.shown_label());
+                let marked_label = format!(
+                    "{} [{suffix}]",
+                    entry.info.label.as_given(AsGiven::ExitMarkStore)
+                );
+                entry.info.label = TabLabel::new(marked_label);
+                marked.push((entry.info.id.clone(), shown));
             }
         }
         marked
@@ -847,8 +868,17 @@ impl PaneTabs {
     ///
     /// Tears down the replaced tab's child tree the same way [`Self::remove_at`]
     /// does — dropping the `TabEntry` alone would orphan its grandchildren.
-    pub fn replace_at(&mut self, idx: usize, entry: TabEntry) {
+    pub fn replace_at(&mut self, idx: usize, mut entry: TabEntry) {
         if idx < self.tabs.len() {
+            // A restart's stand-in keeps a kill gone to the program in the
+            // jar it ends first (#1792); it names no program.
+            let was = &self.tabs[idx].pane;
+            if entry.pane.starting() && entry.pane.jar_socket() == was.jar_socket() {
+                entry
+                    .pane
+                    .host
+                    .set_told_to_end(was.host.jar_facts().told_to_end);
+            }
             let old = std::mem::replace(&mut self.tabs[idx], entry);
             old.pane
                 .shutdown_detached(std::time::Duration::from_millis(250));
@@ -922,45 +952,6 @@ impl PaneTabs {
 
     pub fn tabs(&self) -> &[TabEntry] {
         &self.tabs
-    }
-}
-
-#[cfg(test)]
-mod resume_verify_tests {
-    use super::resume_still_unsubmitted;
-
-    const SID: &str = "6b52fc7f-22f3-45e5-a3cd-32df70953197";
-
-    fn lines(v: &[&str]) -> Vec<String> {
-        v.iter().map(|s| (*s).to_string()).collect()
-    }
-
-    #[test]
-    fn detects_unsubmitted_prompt() {
-        let tail = lines(&[
-            "  You've used 79% of your usage credits",
-            "",
-            &format!("> /resume {SID}"),
-            "",
-            "  -- INSERT --",
-        ]);
-        assert!(resume_still_unsubmitted(&tail, SID));
-    }
-
-    #[test]
-    fn clear_prompt_means_submitted() {
-        // After submit the input line clears and the transcript
-        // renders — the sid is gone from the tail.
-        let tail = lines(&["  Resuming conversation…", "", "> ", "  -- INSERT --"]);
-        assert!(!resume_still_unsubmitted(&tail, SID));
-    }
-
-    #[test]
-    fn autocomplete_popup_without_sid_does_not_match() {
-        // The slash-command popup shows "/resume" but never the sid;
-        // only the input line carries it.
-        let tail = lines(&["> /res", "  /resume  Resume a conversation"]);
-        assert!(!resume_still_unsubmitted(&tail, SID));
     }
 }
 
@@ -1049,6 +1040,7 @@ mod tests {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         })
         .expect("SavedTab serializes");
         assert!(
@@ -1146,6 +1138,36 @@ mod tests {
         assert_eq!(label(None), "exited ?");
         assert_eq!(strip_exit_suffix("claude [jar lost]"), "claude");
         assert_eq!(strip_exit_suffix("claude [detached]"), "claude");
+    }
+
+    /// #1792, the refuter's round on c86eef869: a jarred tab whose jar
+    /// couldn't learn how its program ended says so in place of an exit
+    /// code, and the label strips back as an exit's does.
+    #[test]
+    fn a_tab_whose_programs_exit_is_unknown_says_so() {
+        let status = portable_pty::ExitStatus::with_signal("exit unknown");
+        assert_eq!(super::exit_suffix(Some(&status)), "exit unknown");
+        assert_eq!(strip_exit_suffix("sh [exit unknown]"), "sh");
+    }
+
+    /// #1792: a tab whose program a signal ended names the signal, never the
+    /// code 1 an exit status reads as without one.
+    #[test]
+    fn a_tab_ended_by_a_signal_names_it() {
+        let status = portable_pty::ExitStatus::with_signal("signal 15");
+        assert_eq!(super::exit_suffix(Some(&status)), "exited signal 15");
+        assert_eq!(strip_exit_suffix("cat [exited signal 15]"), "cat");
+    }
+
+    /// #1792: a jarless tab's signal reads as a jarred one's when its text
+    /// has the number, as macOS's `strsignal` gives it, and keeps the code
+    /// when it hasn't, as Linux's doesn't.
+    #[test]
+    fn a_jarless_tab_ended_by_a_signal_names_it_as_a_jarred_one_does() {
+        let label =
+            |text: &str| super::exit_suffix(Some(&portable_pty::ExitStatus::with_signal(text)));
+        assert_eq!(label("Terminated: 15"), "exited signal 15");
+        assert_eq!(label("Terminated"), "exited 1");
     }
 
     #[test]

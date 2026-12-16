@@ -113,8 +113,8 @@ pub enum Metrics<'a> {
 pub struct Reported<'a> {
     /// This session's share of its context window.
     pub context_percent: Option<u8>,
-    /// The plan's rate-limit windows: the newest report any tab sent, since the
-    /// plan is the account's, not one session's.
+    /// The plan's rate-limit windows, from this tab's own report: the input
+    /// names no account, and another tab can run under another one.
     pub plan: Option<&'a crate::agent::claude_statusline::Statusline>,
     /// Which credential this tab's Claude Code sends its requests with.
     pub credential: Option<crate::agent::claude_credential::Credential>,
@@ -864,17 +864,11 @@ fn source_label(source: Availability, file: &str) -> String {
     }
 }
 
-/// Paths and labels can contain control characters; never emit terminal commands.
+/// Paths and labels can contain control and format characters: each is
+/// escaped by the one cleaner, so none emits a terminal command or reorders
+/// the row. The HUD bounds its cells itself, so nothing is cut here.
 pub fn safe_label(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_control() {
-            out.extend(c.escape_default());
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    spyc_jar::clean::seen(text)
 }
 
 #[cfg(test)]
@@ -882,6 +876,12 @@ mod tests {
     use super::*;
     use crate::agent::claude_metrics::{self as claude, ToolCount};
     use crate::agent::codex_metrics::{Sample, Snapshot, Source, Tokens};
+
+    /// #1868: a HUD label or note shows a bidi override escaped.
+    #[test]
+    fn a_label_shows_its_format_characters_escaped() {
+        assert_eq!(safe_label("a\u{202e}b\u{2066}c"), r"a\u{202e}b\u{2066}c");
+    }
 
     fn codex_view(snapshot: Option<&Snapshot>) -> HudView<'_> {
         HudView {

@@ -1,6 +1,7 @@
 //! `spyc-jar hold-handover`, the holder: a child of the jar that keeps an
 //! upgrade's sockets alive across its `exec` (step 3 of [`crate::upgrade`]),
-//! and the blob's framing it and a new image share.
+//! the blob's framing it and a new image share, and how the jar writes to
+//! one and reads how one went.
 
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
@@ -21,6 +22,8 @@ const MAX_BLOB: u64 = 1 << 30;
 const HOLD_BACKSTOP: Duration = Duration::from_secs(600);
 /// How often a holder looks for the jar's process to have gone.
 const PARENT_CHECK: Duration = Duration::from_millis(100);
+/// How often a jar whose holder went unanswered looks for its exit status.
+const HOLDER_POLL: Duration = Duration::from_millis(5);
 
 /// `spyc-jar hold-handover`: keep an upgrade's sockets alive across `exec`.
 ///
@@ -64,6 +67,8 @@ pub fn hold_stdin() -> anyhow::Result<()> {
     let started = crate::threads::start("jar-blob-out", move || {
         let mut pipe = pipe;
         let _ = pipe.write_all(&(blob.len() as u64).to_be_bytes());
+        // A debug build may be held here, mid-blob, as a stopped holder is.
+        crate::pause::at("holder-blob");
         let _ = pipe.write_all(&blob);
     });
     let Ok(writer) = started else {
@@ -99,7 +104,7 @@ pub fn read_blob(r: &mut impl Read) -> anyhow::Result<Vec<u8>> {
 /// ends. A release build has no such hook.
 #[cfg(debug_assertions)]
 fn holder_fault(writer: std::thread::JoinHandle<()>) {
-    if std::env::var("SPYC_JAR_HOLDER_FAULT").as_deref() == Ok("stop") {
+    if crate::knobs::var("SPYC_JAR_HOLDER_FAULT").as_deref() == Ok("stop") {
         let _ = writer.join();
         let _ =
             rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::STOP);
@@ -108,3 +113,60 @@ fn holder_fault(writer: std::thread::JoinHandle<()>) {
 
 #[cfg(not(debug_assertions))]
 fn holder_fault(_: std::thread::JoinHandle<()>) {}
+
+/// How a holder whose socket ended before it answered went.
+pub enum HolderWent {
+    /// It exited [`HOLDER_BUSY`]: the machine couldn't give it what it needs.
+    Busy,
+    /// It exited otherwise, or its status can't be read.
+    Failed,
+    /// It hadn't gone by its deadline.
+    NotYet,
+}
+
+/// How `holder`, whose socket ended before it answered, went: its status
+/// read without reaping it, waited for until `until` at most.
+pub fn holder_went(holder: &std::process::Child, until: Instant) -> HolderWent {
+    use rustix::process::{WaitId, WaitIdOptions};
+    let pid = rustix::process::Pid::from_child(holder);
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    loop {
+        match rustix::process::waitid(WaitId::Pid(pid), options) {
+            Ok(Some(s)) if s.exit_status() == Some(HOLDER_BUSY) => return HolderWent::Busy,
+            Ok(None) | Err(rustix::io::Errno::INTR) => {}
+            Ok(Some(_)) | Err(_) => return HolderWent::Failed,
+        }
+        if Instant::now() >= until {
+            return HolderWent::NotYet;
+        }
+        std::thread::sleep(HOLDER_POLL);
+    }
+}
+
+/// Write all of `bytes` to `sock` by `until`. Written without blocking,
+/// each wait a poll bounded by what's left: a blocking write's timeout
+/// times each sleep inside it, so a reader taking a little at a time would
+/// start it over and over.
+pub fn write_until(sock: &UnixStream, bytes: &[u8], until: Instant) -> std::io::Result<()> {
+    sock.set_nonblocking(true)?;
+    let mut left = bytes;
+    let written = loop {
+        if left.is_empty() {
+            break Ok(());
+        }
+        match (&*sock).write(left) {
+            Ok(0) => break Err(std::io::ErrorKind::WriteZero.into()),
+            Ok(n) => left = &left[n..],
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                let time = until.saturating_duration_since(Instant::now());
+                if time.is_zero() || !crate::jar::ready(sock, rustix::event::PollFlags::OUT, time) {
+                    break Err(std::io::ErrorKind::TimedOut.into());
+                }
+            }
+            Err(e) => break Err(e),
+        }
+    };
+    let _ = sock.set_nonblocking(false);
+    written
+}

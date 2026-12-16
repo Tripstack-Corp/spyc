@@ -1148,7 +1148,7 @@ fn restarting_a_tab_keeps_its_number() {
             .as_mut()
             .expect("tabs exist");
         tabs.switch_to(1);
-        tabs.tabs_mut()[1].info.label = "renamed".to_string();
+        tabs.tabs_mut()[1].info.label = "renamed".into();
         app.restart_active_tab_now();
 
         let after = ids(&app);
@@ -1176,7 +1176,11 @@ fn restarting_a_tab_keeps_its_number() {
             .active_info();
         assert_eq!(info.command, "cat", "command survives");
         assert_eq!(info.cwd, dir, "cwd survives");
-        assert_eq!(info.label, "renamed", "a `^a r` rename survives");
+        assert_eq!(
+            info.label.as_given(crate::pane::tabs::AsGiven::ForTest),
+            "renamed",
+            "a `^a r` rename survives"
+        );
     });
 }
 
@@ -1201,7 +1205,7 @@ fn restarting_an_exited_tab_drops_the_exit_suffix() {
             .pane_tabs
             .as_mut()
             .expect("tabs exist");
-        tabs.active_info_mut().label = "cat [exited 0]".to_string();
+        tabs.active_info_mut().label = "cat [exited 0]".into();
 
         app.restart_active_tab_now();
 
@@ -1212,7 +1216,8 @@ fn restarting_an_exited_tab_drops_the_exit_suffix() {
                 .as_ref()
                 .expect("tabs exist")
                 .active_info()
-                .label,
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest),
             "cat",
             "the live replacement is not labelled exited"
         );
@@ -1235,7 +1240,7 @@ fn restarting_a_renamed_exited_tab_keeps_the_rename() {
             .pane_tabs
             .as_mut()
             .expect("tabs exist");
-        tabs.active_info_mut().label = "matrix [exited 130]".to_string();
+        tabs.active_info_mut().label = "matrix [exited 130]".into();
 
         app.restart_active_tab_now();
 
@@ -1246,7 +1251,8 @@ fn restarting_a_renamed_exited_tab_keeps_the_rename() {
                 .as_ref()
                 .expect("tabs exist")
                 .active_info()
-                .label,
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest),
             "matrix",
             "the rename survives, the annotation does not"
         );

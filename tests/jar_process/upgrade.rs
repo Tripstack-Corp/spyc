@@ -43,6 +43,41 @@ pub fn upgrade_answer(
     binary: &std::path::Path,
     wait: Duration,
 ) -> (Option<Msg>, Duration) {
+    let w = upgrade_wait(owner, seen, binary, wait);
+    (w.answer, w.took)
+}
+
+/// How an [`upgrade_wait`] ended.
+#[derive(Debug)]
+pub enum UpgradeEnd {
+    /// The jar answered `Upgraded` or `Refused`.
+    Answered,
+    /// No answer came within the wait.
+    TimedOut,
+    /// The connection failed: the I/O error's kind, when it is one, and the
+    /// error's whole chain.
+    Failed {
+        kind: Option<std::io::ErrorKind>,
+        error: String,
+    },
+}
+
+/// What an [`upgrade_wait`] saw.
+pub struct UpgradeWait {
+    pub answer: Option<Msg>,
+    pub took: Duration,
+    pub end: UpgradeEnd,
+    /// The frames read while waiting, the answer included.
+    pub frames: usize,
+}
+
+/// [`upgrade_answer`], saying how the wait ended and how many frames it read.
+pub fn upgrade_wait(
+    owner: &mut Client,
+    seen: &mut Seen,
+    binary: &std::path::Path,
+    wait: Duration,
+) -> UpgradeWait {
     let at = Instant::now();
     owner
         .send(&Msg::Upgrade {
@@ -51,6 +86,13 @@ pub fn upgrade_answer(
         .expect("upgrade");
     let mut n = 1 << 40;
     let mut pinged = at;
+    let mut frames = 0;
+    let ended = |answer, end, frames| UpgradeWait {
+        answer,
+        took: at.elapsed(),
+        end,
+        frames,
+    };
     while at.elapsed() < wait {
         // Pinging once a second, as spyc's owner does while it waits: one
         // silent past the jar's deadline loses its lease, and the answer.
@@ -59,9 +101,13 @@ pub fn upgrade_answer(
             let _ = owner.send(&Msg::Ping { n });
             pinged = Instant::now();
         }
-        match owner.recv(Duration::from_millis(200)) {
+        let got = owner.recv(Duration::from_millis(200));
+        if let Ok(Some(_)) = &got {
+            frames += 1;
+        }
+        match got {
             Ok(Some(m @ (Msg::Upgraded { .. } | Msg::Refused { .. }))) => {
-                return (Some(m), at.elapsed());
+                return ended(Some(m), UpgradeEnd::Answered, frames);
             }
             Ok(Some(Msg::Pong { .. }) | None) => {}
             Ok(Some(m)) => {
@@ -70,10 +116,16 @@ pub fn upgrade_answer(
                     let _ = owner.send(&Msg::Ack { offset: next });
                 }
             }
-            Err(_) => return (None, at.elapsed()),
+            Err(e) => {
+                let end = UpgradeEnd::Failed {
+                    kind: e.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
+                    error: format!("{e:#}"),
+                };
+                return ended(None, end, frames);
+            }
         }
     }
-    (None, at.elapsed())
+    ended(None, UpgradeEnd::TimedOut, frames)
 }
 
 pub use super::test_programs::held_until;
@@ -956,4 +1008,430 @@ fn input_typed_as_the_jar_parks_reaches_the_program_and_the_upgrade_goes_ahead()
         "an upgrade asked as the owner typed goes ahead: {answer:?}"
     );
     read_until(&mut owner, true, |s| s.contains("typed-as-it-parks"));
+}
+
+/// How long a test holds the holder mid-blob: past the 2 s a new image once
+/// waited for the blob's next byte (#1921). A lower bound on the hold, which
+/// load only lengthens.
+const HOLDER_HELD: Duration = Duration::from_secs(10);
+
+/// #1921: a holder held mid-blob, past the new image's wait for its next
+/// byte, still hands the program over once it goes on: its end of the pipe
+/// stays open, so the blob is still coming. The upgrade is answered
+/// `upgraded`, and the program outlives its owner.
+#[test]
+fn a_holder_held_mid_blob_still_hands_the_program_over() {
+    let pause = Pause::new(&["holder-blob"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &counter());
+    let mut owner = jar.connect(Role::Owner);
+    let program = jar.program.expect("the program's pid");
+    let next = next_binary(jar.dir.path());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asking = std::thread::spawn(move || {
+        let mut seen = Seen::default();
+        let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
+        let _ = tx.send(answer);
+        owner
+    });
+    let held = pause.reached("holder-blob");
+    std::thread::sleep(HOLDER_HELD);
+    drop(held);
+    let answer = received(&rx, "the upgrade's answer");
+    let owner = asking.join().expect("the asking thread");
+    assert!(
+        matches!(answer, Some(Msg::Upgraded { .. })),
+        "a holder held mid-blob lost the upgrade: {answer:?}"
+    );
+    drop(owner);
+    eventually("the jar's owner to have gone", || {
+        described(&jar, "owner") != "connected"
+    });
+    assert!(
+        running(program),
+        "the program ended with its owner after a holder was held mid-blob"
+    );
+}
+
+/// A counting jar's upgrade to its own binary, its holder held at
+/// `holder-blob`, mid-blob (the blob's length sent, its bytes not), and the
+/// new image started, reading the blob. The owner asks on a thread, which
+/// sends the answer and hands the owner back.
+struct MidBlob {
+    jar: Jar,
+    program: u32,
+    /// The holder, killed if the test ends before the new image reaps it.
+    holder: Holder,
+    /// The pause's end, which holds the holder there until dropped.
+    held: std::fs::File,
+    answer: std::sync::mpsc::Receiver<Option<Msg>>,
+    asking: std::thread::JoinHandle<Client>,
+    _pause: Pause,
+}
+
+impl MidBlob {
+    fn start() -> Self {
+        let pause = Pause::new(&["holder-blob"]);
+        let mut jar = Jar::start_env(&pause.env(), &[], &counter());
+        let mut owner = jar.connect(Role::Owner);
+        let program = jar.program.expect("the program's pid");
+        let pid_at = jar.dir.path().join("holder.pid");
+        let resumed = jar.dir.path().join("resumed");
+        let script = jar_script(
+            jar.dir.path(),
+            "jar-telling-holder",
+            &format!(
+                "hold-handover) echo $$ > {};;\nresume-handover) : > {};;",
+                pid_at.display(),
+                resumed.display()
+            ),
+        );
+        let (tx, answer) = std::sync::mpsc::channel();
+        let asking = std::thread::spawn(move || {
+            let mut seen = Seen::default();
+            let (answer, _) = upgrade_answer(&mut owner, &mut seen, &script, UPGRADE_AT_MOST);
+            let _ = tx.send(answer);
+            owner
+        });
+        let held = pause.reached("holder-blob");
+        // The jar `exec`s the new image only once the holder has answered:
+        // a holder stopped or killed before then fails the upgrade instead.
+        eventually("the new image to have started", || resumed.exists());
+        let holder = std::fs::read_to_string(&pid_at)
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .expect("the holder's pid, written before it ran");
+        Self {
+            jar,
+            program,
+            holder: Holder(Some(holder)),
+            held,
+            answer,
+            asking,
+            _pause: pause,
+        }
+    }
+
+    /// Send the holder `signal`.
+    fn signal_holder(&self, signal: rustix::process::Signal) {
+        if let Some(pid) = self
+            .holder
+            .0
+            .and_then(|p| i32::try_from(p).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, signal);
+        }
+    }
+
+    /// Let the holder go on, and want the upgrade answered `upgraded`, the
+    /// holder ended by the new image, and the program to outlive its owner.
+    fn assert_handed_over(self, what: &str) {
+        let Self {
+            jar,
+            program,
+            mut holder,
+            held,
+            answer,
+            asking,
+            _pause,
+        } = self;
+        drop(held);
+        let answer = received(&answer, "the upgrade's answer");
+        let owner = asking.join().expect("the asking thread");
+        assert!(
+            matches!(answer, Some(Msg::Upgraded { .. })),
+            "{what}: the upgrade was lost: {answer:?}"
+        );
+        // The new image ended and reaped it before it resumed.
+        holder.0 = None;
+        drop(owner);
+        eventually("the jar's owner to have gone", || {
+            described(&jar, "owner") != "connected"
+        });
+        assert!(running(program), "{what}: the program ended with its owner");
+    }
+}
+
+/// How long #1921's test keeps a holder stopped mid-blob: past the 2 s a new
+/// image once waited for the blob's next byte. A lower bound on the stop,
+/// which load only lengthens.
+const HOLDER_STOPPED: Duration = Duration::from_secs(5);
+
+/// #1921, the owner's test: a holder stopped mid-blob for 5 s, then
+/// continued, still hands the program over. For those 5 s it sends nothing
+/// of the blob: it is stopped, and held at `holder-blob` too, so a continue
+/// signal from the new image doesn't end its silence early. The upgrade is
+/// answered `upgraded`, and the program outlives its owner.
+#[test]
+fn a_holder_stopped_mid_blob_for_5_s_then_continued_hands_the_program_over() {
+    let mid = MidBlob::start();
+    mid.signal_holder(rustix::process::Signal::STOP);
+    std::thread::sleep(HOLDER_STOPPED);
+    mid.signal_holder(rustix::process::Signal::CONT);
+    mid.assert_handed_over("a holder stopped mid-blob for 5 s, then continued");
+}
+
+/// #1921: a holder stopped mid-blob that nothing else continues is
+/// continued by the new image, which sends it `SIGCONT` while the blob
+/// doesn't come. The upgrade is answered `upgraded`, and the program
+/// outlives its owner.
+#[test]
+fn a_holder_stopped_mid_blob_is_continued_by_the_new_image() {
+    let mid = MidBlob::start();
+    mid.signal_holder(rustix::process::Signal::STOP);
+    mid.assert_handed_over("a holder stopped mid-blob, continued only by the new image");
+}
+
+/// #1921, the way out: a holder that dies mid-blob (here killed, as the
+/// person who ends a holder does) closes its end of the pipe, which ends the
+/// new image's read, and the jar holds its program. The requester hears the
+/// upgrade failed (reason 7) and why; its pings are answered and anything
+/// else is refused the same way. A lookup is answered and says the jar is
+/// held, and a new reader is refused. The program lives while a connection
+/// that crossed is open, and ends once none is.
+#[test]
+fn a_holder_that_dies_mid_blob_leaves_the_program_held() {
+    use spyc_jar::proto::reason::UPGRADE_FAILED;
+    let mid = MidBlob::start();
+    mid.signal_holder(rustix::process::Signal::KILL);
+    let MidBlob {
+        jar,
+        program,
+        mut holder,
+        held,
+        answer,
+        asking,
+        _pause,
+    } = mid;
+    let answer = received(&answer, "the upgrade's answer");
+    // The new image reaped it as it took the program into its hold.
+    holder.0 = None;
+    drop(held);
+    let mut owner = asking.join().expect("the asking thread");
+    assert!(
+        matches!(
+            &answer,
+            Some(Msg::Refused { reason, why }) if *reason == UPGRADE_FAILED && why.contains("the blob")
+        ),
+        "a holder dead mid-blob: the requester hears the upgrade failed, with the blob's end: {answer:?}"
+    );
+    owner.send(&Msg::Ping { n: 9 }).expect("ping");
+    recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 9 }));
+    owner
+        .send(&Msg::Input {
+            bytes: b"x".to_vec(),
+        })
+        .expect("input");
+    recv_matching(
+        &mut owner,
+        |m| matches!(m, Msg::Refused { reason, .. } if *reason == UPGRADE_FAILED),
+    );
+    let fields = describe_within(&jar.socket).expect("a lookup is answered");
+    assert!(
+        !field(&fields, "held").is_empty(),
+        "the description says the jar is held: {fields:?}"
+    );
+    assert_eq!(
+        refusal(try_connect(&jar, Role::Reader, TOKEN)),
+        UPGRADE_FAILED,
+        "a new reader is told why it can't read"
+    );
+    assert!(
+        running(program),
+        "the program ended though its requester is still connected"
+    );
+    drop(owner);
+    eventually(
+        "the held jar to end its program once nobody is connected",
+        || !running(program),
+    );
+}
+
+/// A jar's own pause for an upgrade lengthens a lookup's time to ask
+/// (#1788): a lookup welcomed just before the jar parks, whose question
+/// comes only after its 5 s from the welcome have passed, while the jar is
+/// still parked, is answered once the park is over. That those 5 s have
+/// passed is a fact another jar reports: it closes, unasked, a lookup it
+/// welcomed after this one. The park is held at `upgrade-parked` until then,
+/// and ends with the parked validation's refusal, so the jar runs on.
+#[test]
+fn a_jars_pause_for_an_upgrade_lengthens_a_lookups_time_to_ask() {
+    use spyc_jar::limits::PARKED_AT_MOST;
+    use spyc_jar::proto::{self, reason};
+    let pause = Pause::new(&["upgrade-validated", "upgrade-parked"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
+    let other = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let runs = jar.dir.path().join("validations");
+    let refused_parked = jar_script(
+        jar.dir.path(),
+        "jar-refused-parked",
+        &format!(
+            "validate-handover) c=$(cat {f} 2>/dev/null || echo 0); c=$((c+1)); echo $c > {f}; [ $c -eq 1 ] || exit 1;;",
+            f = runs.display()
+        ),
+    );
+    let (answer, closed, reply) = std::thread::scope(|s| {
+        let mut seen = Seen::default();
+        let asked = s.spawn(move || {
+            upgrade_answer(&mut owner, &mut seen, &refused_parked, UPGRADE_AT_MOST).0
+        });
+        // The first run is done and nothing has parked: the lookup's 5 s
+        // start here, and the jar parks within its PARK_DEADLINE of them.
+        let validated = pause.reached_within("upgrade-validated", UPGRADE_AT_MOST);
+        let lookup = raw_lookup(&jar.socket);
+        let control = raw_lookup(&other.socket);
+        drop(validated);
+        let parked = pause.reached_within("upgrade-parked", PARKED_AT_MOST);
+        let closed = (&control).read(&mut [0u8; 1]).map_err(|e| e.kind());
+        (&lookup)
+            .write_all(&proto::encode(&Msg::Describe))
+            .expect("the question");
+        drop(parked);
+        lookup
+            .set_read_timeout(Some(PARKED_AT_MOST))
+            .expect("timeout");
+        let reply = proto::read_msg(&mut &lookup);
+        (
+            asked.join().expect("the upgrade's requester"),
+            closed,
+            reply,
+        )
+    });
+    assert!(
+        matches!(closed, Ok(0)),
+        "the other jar closes the lookup it welcomed later, unasked: {closed:?}"
+    );
+    assert!(
+        matches!(&answer, Some(Msg::Refused { reason: r, .. }) if *r == reason::UPGRADE_REJECTED),
+        "the park ends at the parked validation's refusal: {answer:?}"
+    );
+    assert!(
+        matches!(reply, Ok(Some(Msg::Description { .. }))),
+        "a question that came while the jar was parked, past 5 s from the welcome, is answered after the park: {reply:?}"
+    );
+}
+
+/// A jar's pause for an upgrade starts a lookup's 5 s over, and nobody
+/// else's (#1788). A lookup and a reader sit through a park held until
+/// another jar has closed, unasked, a lookup it welcomed after this one: the
+/// lookup's 5 s from its welcome have passed. Once the park is over the
+/// lookup is still open, and the jar closes it before a lookup it welcomed
+/// after the park is closed unasked: 5 s from the park's end, not from the
+/// welcome, nor any later. The reader, which has no 5 s, still has its ping
+/// answered then.
+#[test]
+fn a_jars_pause_for_an_upgrade_starts_a_lookups_5_s_over_and_nobody_elses() {
+    use spyc_jar::limits::PARKED_AT_MOST;
+    use spyc_jar::proto::reason;
+    let pause = Pause::new(&["upgrade-validated", "upgrade-parked"]);
+    let mut jar = Jar::start_env(&pause.env(), &[], &["/bin/cat"]);
+    let other = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let mut reader = jar.connect(Role::Reader);
+    let runs = jar.dir.path().join("validations");
+    let refused_parked = jar_script(
+        jar.dir.path(),
+        "jar-refused-parked",
+        &format!(
+            "validate-handover) c=$(cat {f} 2>/dev/null || echo 0); c=$((c+1)); echo $c > {f}; [ $c -eq 1 ] || exit 1;;",
+            f = runs.display()
+        ),
+    );
+    let (answer, open_after, shut_before) = std::thread::scope(|s| {
+        let mut seen = Seen::default();
+        let asked = s.spawn(move || {
+            upgrade_answer(&mut owner, &mut seen, &refused_parked, UPGRADE_AT_MOST).0
+        });
+        let validated = pause.reached_within("upgrade-validated", UPGRADE_AT_MOST);
+        let lookup = raw_lookup(&jar.socket);
+        let control = raw_lookup(&other.socket);
+        drop(validated);
+        let parked = pause.reached_within("upgrade-parked", PARKED_AT_MOST);
+        let closed = (&control).read(&mut [0u8; 1]);
+        assert!(
+            matches!(closed, Ok(0)),
+            "premise: the other jar closes the lookup it welcomed later, unasked: {closed:?}"
+        );
+        drop(parked);
+        let answer = asked.join().expect("the upgrade's requester");
+        let after = raw_lookup(&jar.socket);
+        let open_after = !shut_by_the_jar(&lookup);
+        let closed = (&after).read(&mut [0u8; 1]);
+        assert!(
+            matches!(closed, Ok(0)),
+            "premise: the jar closes the lookup it welcomed after the park, unasked: {closed:?}"
+        );
+        (answer, open_after, shut_by_the_jar(&lookup))
+    });
+    assert!(
+        matches!(&answer, Some(Msg::Refused { reason: r, .. }) if *r == reason::UPGRADE_REJECTED),
+        "the park ends at the parked validation's refusal: {answer:?}"
+    );
+    assert!(
+        open_after,
+        "a lookup that sat through a pause was closed as it ended: its 5 s start over"
+    );
+    assert!(
+        shut_before,
+        "a lookup that sat through a pause outlived one the jar welcomed after it: its 5 s are from the pause's end"
+    );
+    assert!(
+        answers_ping(&mut reader, 9),
+        "a reader that sat through a pause lost its connection: the pause starts a lookup's 5 s, and nobody else's"
+    );
+}
+
+/// #2040: a slow machine's check of the new binary runs past its limit, and
+/// the jar answers busy (reason 5): the check didn't finish in time, and the
+/// upgrade can be tried again. The test's upgrade asks again and ends with
+/// the jar upgraded. Here the second check, the parked one, is held past its
+/// limit.
+#[test]
+fn an_upgrade_answered_busy_is_asked_again_and_upgrades_the_jar() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let dir = jar.dir.path().to_path_buf();
+    let checks = dir.join("checks");
+    let late = super::timers::on_call(&checks, 2, &held_until(&dir.join("go")));
+    let late_once = jar_script(
+        &dir,
+        "jar-late-once",
+        &format!("validate-handover) {late};;"),
+    );
+    let upgraded = upgrade_binary(&mut owner, &late_once);
+    assert!(
+        upgraded.is_ok(),
+        "answered busy once, the upgrade is asked again and goes ahead: {upgraded:?}"
+    );
+    let ran = std::fs::read_to_string(&checks).expect("the checks counted");
+    assert!(
+        ran.trim().parse::<u32>().is_ok_and(|n| n >= 4),
+        "the late check, then both checks of the upgrade asked again: {ran:?}"
+    );
+}
+
+/// #2040: only a busy answer is asked again. A binary whose check fails is
+/// rejected (reason 6), and that is the answer, its check run once.
+#[test]
+fn an_upgrade_refused_otherwise_is_not_asked_again() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let dir = jar.dir.path().to_path_buf();
+    let checks = dir.join("checks");
+    let fails = super::timers::on_call(&checks, 1, "exit 3");
+    let failing = jar_script(
+        &dir,
+        "jar-fails-once",
+        &format!("validate-handover) {fails};;"),
+    );
+    let answer = upgrade_binary(&mut owner, &failing);
+    assert!(
+        answer.as_ref().is_err_and(|e| e.starts_with("refused (6)")),
+        "a failed check is the answer: {answer:?}"
+    );
+    let ran = std::fs::read_to_string(&checks).expect("the checks counted");
+    assert_eq!(ran.trim(), "1", "the upgrade wasn't asked again");
 }

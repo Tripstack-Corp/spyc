@@ -82,14 +82,16 @@ const fn winsize(size: PtySize) -> Winsize {
 
 /// Start `argv` on the PTY whose slave is `slave`, in `cwd` (home when it
 /// isn't a directory), with spyc's environment and `env` over it.
-pub(super) fn spawn(
+pub(in crate::pane) fn spawn(
     slave: &OwnedFd,
     argv: &[String],
     cwd: &Path,
     env: &[(String, String)],
 ) -> anyhow::Result<std::process::Child> {
     let program = argv.first().context("no program to start")?;
-    let mut vars: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let mut vars: Vec<(OsString, OsString)> = std::env::vars_os()
+        .filter(|(k, _)| spyc_jar::knobs::passed_on(k))
+        .collect();
     vars.extend(env.iter().map(|(k, v)| (k.into(), v.into())));
     if !vars.iter().any(|(k, _)| k == "SHELL") {
         let shell = portable_pty::CommandBuilder::new_default_prog().get_shell();

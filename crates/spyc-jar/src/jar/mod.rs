@@ -37,8 +37,9 @@
 //!
 //! Debug hooks, read only by a debug build, for tests to set up a moment no
 //! clock can: the pause points (`pause.rs`), `SPYC_JAR_HOLD_WRITERS`
-//! (writers take no new batch while a file exists) and `SPYC_JAR_END_GAP`
-//! (`end.rs`). A release jar reads none of them.
+//! (writers take no new batch while a file exists), `SPYC_JAR_END_GAP`
+//! (`end.rs`) and `SPYC_JAR_REAP_FAULT` (`life.rs`: the program reaped
+//! before the jar's own wait). A release jar reads none of them.
 
 mod accept;
 pub(crate) use accept::peer_pid;
@@ -92,6 +93,10 @@ pub(crate) struct Conn {
     /// Let go (`conn::release`): an owner's connection holds the lease from
     /// its welcome until then.
     pub(crate) released: AtomicBool,
+    /// A lookup's deadline: by when it asks its one question and takes every
+    /// answer, from its welcome or from the end of an upgrade's park, when
+    /// the acceptor closes it. `None` for every other role.
+    pub(crate) answer_by: Mutex<Option<Instant>>,
 }
 
 /// A thread that may hold bytes in flight, and so parks for an upgrade.
@@ -150,6 +155,9 @@ pub(crate) struct Shared {
     /// Readable while an upgrade has every thread park: what wakes a thread
     /// waiting on a descriptor for it (issue #1425).
     pub(crate) park_bell: Bell,
+    /// Rung as a lookup is welcomed: the acceptor, which closes each lookup
+    /// at its deadline, looks at the lookups again.
+    pub(crate) lookup_bell: Bell,
     /// Rung for the PTY pump alone: the program's exit is recorded, or a
     /// detach waits for its answer.
     pub(crate) pump_bell: Bell,
@@ -363,7 +371,7 @@ impl Shared {
 /// writer park (#1368). A release build reads no environment for it.
 #[cfg(debug_assertions)]
 pub(super) fn writers_held() -> bool {
-    std::env::var_os("SPYC_JAR_HOLD_WRITERS").is_some_and(|f| std::path::Path::new(&f).exists())
+    crate::knobs::var_os("SPYC_JAR_HOLD_WRITERS").is_some_and(|f| Path::new(&f).exists())
 }
 
 #[cfg(not(debug_assertions))]
@@ -587,6 +595,7 @@ pub(crate) fn prepare(
         waiter_done: AtomicBool::new(exited),
         drain: Mutex::new(Drain::default()),
         park_bell: Bell::new()?,
+        lookup_bell: Bell::new()?,
         pump_bell: Bell::new()?,
     });
     let conns = conns
@@ -725,8 +734,15 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
     loop {
         if shared.upgrading() {
             shared.park(Who::Acceptor);
+            // A jar's own pause for an upgrade starts a lookup's 5 s over
+            // (#1788).
+            accept::restart_lookups(shared, Instant::now());
             continue;
         }
+        // Hushed before the lookups are looked at, so one welcomed meanwhile
+        // rings it again.
+        shared.lookup_bell.hush();
+        let lookup_due = accept::close_lookups_due(shared);
         if Instant::now() >= next_check {
             crate::pause::at("socket-check");
             let (fresh, in_place) = check_address(&shared.cfg.socket, Some(&shared.fds));
@@ -745,12 +761,13 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
             .listener
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        // Until a connection comes, a park, or the next socket check.
+        // Until a connection comes, a park, a lookup's welcome or deadline,
+        // or the next socket check.
         let woke = wait_for(
             &*listener,
             rustix::event::PollFlags::IN,
-            &[&shared.park_bell],
-            Some(next_check),
+            &[&shared.park_bell, &shared.lookup_bell],
+            Some(lookup_due.map_or(next_check, |by| by.min(next_check))),
         );
         if woke != Woke::Ready {
             continue;
@@ -803,7 +820,7 @@ pub const SOCKET_CHECK: Duration = Duration::from_secs(60);
 /// release build reads no environment for it.
 #[cfg(debug_assertions)]
 fn socket_check() -> Duration {
-    std::env::var("SPYC_JAR_SOCKET_CHECK_MS")
+    crate::knobs::var("SPYC_JAR_SOCKET_CHECK_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(SOCKET_CHECK, Duration::from_millis)
@@ -819,7 +836,7 @@ const fn socket_check() -> Duration {
 /// for a test that needs one check soon and none after it for a long time.
 #[cfg(debug_assertions)]
 fn first_socket_check() -> Duration {
-    std::env::var("SPYC_JAR_SOCKET_FIRST_CHECK_MS")
+    crate::knobs::var("SPYC_JAR_SOCKET_FIRST_CHECK_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or_else(socket_check, Duration::from_millis)

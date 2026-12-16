@@ -467,14 +467,17 @@ impl App {
                 .iter()
                 .find(|e| !e.pane.is_closed() && !e.pane.host.jarred())
             {
-                return Some(format!("the tab {}", entry.info.label));
+                return Some(format!("the tab {}", entry.info.shown_label()));
             }
         }
         if let Some(capture) = &self.runtime.pending_capture
             && !capture.finished
             && !capture.host.jarred()
         {
-            return Some(format!("the capture {}", capture.title));
+            return Some(format!(
+                "the capture {}",
+                spyc_jar::clean::shown_name(&capture.title)
+            ));
         }
         self.runtime
             .background_tasks
@@ -513,7 +516,7 @@ impl App {
         self.release_jars(saved.clone(), released);
         if *in_place {
             let err = std::process::Command::new(exe)
-                .args(upgrade_args(std::env::args_os().skip(1)))
+                .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
                 .env(
                     crate::stderr_capture::UPGRADED_IN_PLACE,
                     std::process::id().to_string(),
@@ -799,13 +802,13 @@ pub(super) const MID_HANDOVER: &str =
     "spyc is moving into its session's own jar: ask again once it has";
 
 /// The command line of the spyc a `^d` starts in the session's own jar: the
-/// binary installed, told this spyc's pid, whose jars it waits for.
+/// binary installed, handed a debug build's knobs (`spyc_jar::knobs`), told
+/// this spyc's pid, whose jars it waits for.
 fn handover_argv(exe: &std::path::Path) -> Vec<String> {
-    vec![
-        exe.display().to_string(),
-        HANDED_OVER_BY.to_string(),
-        std::process::id().to_string(),
-    ]
+    let mut argv = vec![exe.display().to_string()];
+    argv.extend(spyc_jar::knobs::spyc_args());
+    argv.extend([HANDED_OVER_BY.to_string(), std::process::id().to_string()]);
+    argv
 }
 
 /// The arguments an `:upgrade` in place runs the new binary with: this

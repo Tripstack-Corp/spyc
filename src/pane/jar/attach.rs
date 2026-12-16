@@ -17,9 +17,14 @@
 //! taken: `spyc attach` asks it (`spyc/behind`) and offers to have it
 //! `:upgrade` first, by a request on its MCP socket, which it answers before
 //! anything starts: a refusal, with why, is said and the terminal attaches
-//! at once. Its start time
-//! can't say, since an upgrade in place keeps the pid; it is only the answer
-//! for a spyc that predates the question.
+//! at once. No answer in time is no refusal: the session may be upgrading,
+//! so `spyc attach` says it got none and leaves without attaching. Its start
+//! time can't say, since an upgrade in place keeps the pid; it is only the
+//! answer for a spyc that predates the question.
+//!
+//! A session whose spyc ends with no quit of its own, a crash or a panic,
+//! ends its jar; its tabs' jars run on, and `spyc attach`, its terminal given
+//! back, says that `spyc -r` brings the session back (`ended_hint`).
 //!
 //! The terminal's SSH agent goes with it: `spyc attach` names it, and the
 //! session's spyc points its tabs there (`pane::ssh_agent`).
@@ -37,6 +42,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 
 use super::place::{SocketState, socket_state, this_users_sessions, tokens_dir};
+use crate::state::sessions::Manifest;
 
 /// How long a takeover waits for the old client to let go: past the longest
 /// a jar is silent, parked for an upgrade (asserted in `super`), so a busy
@@ -100,13 +106,15 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
             &mut std::io::stderr(),
         )?
     {
-        // A refusal is said, and the terminal attaches to the session as it is.
-        if let Err(e) = upgrade_first(&chosen.name, program, &token) {
-            eprintln!(
-                "spyc: {} isn't upgrading: {e:#}; attaching as it is",
-                chosen.name
-            );
-        }
+        attach_after_asking(
+            &chosen.name,
+            upgrade_first(
+                &chosen.name,
+                program,
+                &token,
+                crate::mcp::UPGRADE_ANSWER_WAIT,
+            ),
+        )?;
     }
     crate::terminal::restore_on_signal();
     let spyc = session_spyc(&chosen.socket);
@@ -116,6 +124,9 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     // the jar's lock, or the spyc it ran gone by its start time.
     if session_ended(&chosen.socket) || spyc.is_some_and(gone) {
         super::session::forget_token(&chosen.socket);
+        if let Some(hint) = ended_hint(&chosen.name) {
+            eprintln!("spyc: {hint}");
+        }
     }
     attached
 }
@@ -258,7 +269,8 @@ const fn replaced_since(started: u64, installed: u64) -> bool {
 /// socket newer than the one there now, taking a connection, is the new spyc.
 /// The wait for it decides nothing: when it runs out, the terminal attaches,
 /// saying the upgrade was accepted and the new spyc hasn't shown yet.
-fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
+/// `answer_wait` bounds the wait for the answer itself.
+fn upgrade_first(name: &str, pid: u32, token: &[u8], answer_wait: Duration) -> anyhow::Result<()> {
     let socket =
         crate::mcp::socket_path_for(pid).context("no state directory for spyc's socket")?;
     let made = |path: &Path| {
@@ -268,7 +280,7 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
             .map(|m| (m.ino(), m.ctime(), m.ctime_nsec()))
     };
     let before = made(&socket);
-    crate::mcp::ask_upgrade(pid, token)?;
+    crate::mcp::ask_upgrade(pid, token, answer_wait)?;
     let until = Instant::now() + UPGRADE_WAIT;
     loop {
         let now = made(&socket);
@@ -285,6 +297,27 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8]) -> anyhow::Result<()> {
             return Ok(());
         }
         std::thread::sleep(TAKEOVER_POLL);
+    }
+}
+
+/// What `spyc attach` does once it has asked the session's spyc to upgrade,
+/// `asked` being [`upgrade_first`]'s outcome: `Ok` attaches, and an error
+/// ends `spyc attach` unattached, saying why.
+fn attach_after_asking(name: &str, asked: anyhow::Result<()>) -> anyhow::Result<()> {
+    match asked {
+        Ok(()) => Ok(()),
+        // A clock bounds the wait and decides nothing: with no answer, the
+        // session's spyc may be upgrading, and a terminal attached now would
+        // type into it as it restarts (#1492).
+        Err(e) if e.downcast_ref::<crate::mcp::NoAnswer>().is_some() => Err(anyhow::anyhow!(
+            "{e:#}; {name} may be upgrading, so this terminal hasn't attached: \
+             `spyc attach {name}` again in a moment"
+        )),
+        // A refusal is said, and the terminal attaches to the session as it is.
+        Err(e) => {
+            eprintln!("spyc: {name} isn't upgrading: {e:#}; attaching as it is");
+            Ok(())
+        }
     }
 }
 
@@ -504,10 +537,62 @@ fn or_restore(
 /// no spyc owns it: a jar lingers a while with its program's exit, one that
 /// doesn't answer says nothing, and one another spyc took back stays with it
 /// (`spyc -r` leaves its tab detached), so none of them counts.
-fn restorable(manifests: &[crate::state::sessions::Manifest]) -> Vec<String> {
-    let mut names: Vec<String> = manifests
-        .iter()
-        .filter(|m| !m.running())
+fn restorable(manifests: &[Manifest]) -> Vec<String> {
+    let mut names = holding(manifests.iter(), Manifest::running, |socket| {
+        jar_said(socket).is_some_and(|fields| runs_unowned(&fields))
+    });
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// What `spyc attach` says as the session `name` it was attached to ends
+/// with no quit of its own, a crash or a panic: that `spyc -r` brings back
+/// what its tabs still run.
+fn ended_hint(name: &str) -> Option<String> {
+    ended_hint_in(&crate::state::sessions::load_manifests(), name)
+}
+
+/// [`ended_hint`], the saved sessions `manifests`.
+pub fn ended_hint_in(manifests: &[Manifest], name: &str) -> Option<String> {
+    restore_hint(&left_running(manifests, name, Manifest::running, jar_said))
+}
+
+/// The saved session `name` in `manifests`, when no spyc runs it (`running`)
+/// while a tab's or task's jar says (`said`) its program still runs. Its jars
+/// may not yet have heard their owner go, so one that names it still counts.
+fn left_running(
+    manifests: &[Manifest],
+    name: &str,
+    running: impl Fn(&Manifest) -> bool,
+    said: impl Fn(&Path) -> Option<Fields>,
+) -> Vec<String> {
+    let named = manifests.iter().filter(|m| m.name == name);
+    holding(named, running, |socket| {
+        said(socket).is_some_and(|fields| runs_on(&fields))
+    })
+}
+
+/// A jar's description, as `describe` gives it.
+type Fields = Vec<(String, String)>;
+
+/// What the jar at `socket` says of itself, when this spyc keeps its token
+/// and it answers.
+fn jar_said(socket: &Path) -> Option<Fields> {
+    super::token_known(None, socket)
+        .then(|| super::place::describe(socket).ok())
+        .flatten()
+}
+
+/// The names of `manifests` that no spyc runs (`running`) while a tab's or
+/// task's jar `runs`.
+fn holding<'a>(
+    manifests: impl Iterator<Item = &'a Manifest>,
+    running: impl Fn(&Manifest) -> bool,
+    runs: impl Fn(&Path) -> bool,
+) -> Vec<String> {
+    manifests
+        .filter(|m| !running(m))
         .filter(|m| {
             let tabs = m
                 .projects
@@ -515,24 +600,21 @@ fn restorable(manifests: &[crate::state::sessions::Manifest]) -> Vec<String> {
                 .flat_map(|p| &p.tabs)
                 .filter_map(|t| t.jar_socket.as_deref());
             let tasks = m.tasks.iter().map(|t| t.jar_socket.as_path());
-            tabs.chain(tasks)
-                .any(|socket| super::token_known(None, socket) && runs_unowned(socket))
+            tabs.chain(tasks).any(&runs)
         })
         .map(|m| m.name.clone())
-        .collect();
-    names.sort();
-    names.dedup();
-    names
+        .collect()
 }
 
-/// Whether the jar at `socket` says its program runs with no spyc owning it:
-/// it answers, holds no exit, and has no owner connected.
-fn runs_unowned(socket: &Path) -> bool {
-    super::place::describe(socket).is_ok_and(|fields| {
-        !fields
-            .iter()
-            .any(|(k, v)| k == "exit" || (k == "owner" && v == "connected"))
-    })
+/// Whether a jar that says `fields` runs its program: it holds no exit.
+fn runs_on(fields: &[(String, String)]) -> bool {
+    !fields.iter().any(|(k, _)| k == "exit")
+}
+
+/// Whether a jar that says `fields` runs its program with no spyc owning
+/// it: it holds no exit, and has no owner connected.
+fn runs_unowned(fields: &[(String, String)]) -> bool {
+    runs_on(fields) && !fields.iter().any(|(k, v)| k == "owner" && v == "connected")
 }
 
 /// What `spyc attach` adds for the saved sessions `names` (one unnamed is
@@ -645,6 +727,72 @@ fn take_over(session: &Running) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::fork_lock::Fork;
+
+    /// A saved session `name` with one task, whose jar is at `/tmp/held.sock`.
+    fn saved(name: &str) -> Manifest {
+        let mut m = Manifest::one_project(1, 0, name, "/tmp", Vec::new());
+        m.tasks.push(crate::state::sessions::SavedTask {
+            title: "t".into(),
+            cmd_display: "t".into(),
+            jar_socket: PathBuf::from("/tmp/held.sock"),
+        });
+        m
+    }
+
+    /// What a jar says: `pairs` as its description.
+    fn says(pairs: &[(&str, &str)]) -> Fields {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect()
+    }
+
+    /// No session named.
+    const NONE: [String; 0] = [];
+
+    /// #1875: as an attached session's spyc crashes, its jars may still name
+    /// it as their owner, not having heard it go: the hint counts a jar whose
+    /// program runs, owned or not, and none that holds its program's exit.
+    #[test]
+    fn a_crashed_sessions_hint_counts_a_jar_that_still_names_its_owner() {
+        let manifests = [saved("ANISE"), saved("CLOVE")];
+        let ended_with = |fields: Option<Fields>| {
+            left_running(&manifests, "ANISE", |_| false, move |_| fields.clone())
+        };
+        assert_eq!(
+            ended_with(Some(says(&[("owner", "connected")]))),
+            ["ANISE"],
+            "a jar still owned by the crashed spyc isn't counted"
+        );
+        assert_eq!(ended_with(Some(says(&[("owner", "none")]))), ["ANISE"]);
+        assert_eq!(
+            ended_with(Some(says(&[("owner", "none"), ("exit", "0")]))),
+            NONE
+        );
+        assert_eq!(
+            ended_with(None),
+            NONE,
+            "a jar that doesn't answer is counted"
+        );
+    }
+
+    /// #1875: a saved session a spyc runs is no session to bring back, whatever
+    /// its jars say: neither the crash's hint nor the list `spyc attach` gives
+    /// with no session running names it.
+    #[test]
+    fn a_session_a_spyc_runs_is_never_one_to_bring_back() {
+        let manifests = [saved("ANISE")];
+        let running = |runs: bool| {
+            left_running(
+                &manifests,
+                "ANISE",
+                move |_| runs,
+                |_| Some(says(&[("owner", "none")])),
+            )
+        };
+        assert_eq!(running(false), ["ANISE"], "premise: its jar runs on");
+        assert_eq!(running(true), NONE, "a session a spyc runs is named");
+    }
 
     /// The start_of refuter's m1: a live spyc whose start can't be read just
     /// now hasn't gone, so `spyc attach` keeps its session's token rather
@@ -951,7 +1099,7 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32000, "message": "it won't upgrade: no newer spyc is installed" }),
             );
-            let heard = upgrade_first("CUMIN_TEST", pid, b"tok");
+            let heard = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT);
             let heard = heard.map_err(|e| format!("{e:#}"));
             assert!(
                 heard
@@ -974,10 +1122,92 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32601, "message": "Method not found: spyc/upgrade" }),
             );
-            let heard = upgrade_first("CUMIN_TEST", pid, b"tok").map_err(|e| format!("{e:#}"));
+            let heard = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT)
+                .map_err(|e| format!("{e:#}"));
             assert!(
                 heard.as_ref().is_err_and(|why| why.contains("predates")),
                 "an old spyc's silence taken for an upgrade: {heard:?}"
+            );
+        });
+    }
+
+    /// A refusal still attaches: `spyc attach` says why, and goes on.
+    #[test]
+    fn a_refused_upgrade_still_attaches() {
+        let dir = super::super::test_dir::TestDir::new("ar");
+        crate::state::with_state_root(dir.path(), || {
+            let pid = 999_003;
+            spyc_answering(
+                dir.path(),
+                pid,
+                serde_json::json!({ "code": -32000, "message": "it won't upgrade: a tab runs outside a jar" }),
+            );
+            let asked = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT);
+            let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
+            assert!(next.is_ok(), "a refusal ended `spyc attach`: {next:?}");
+        });
+    }
+
+    /// A spyc's MCP socket at `<state>/mcp-<pid>.sock` that reads the one
+    /// request it gets and never answers it, holding the connection open
+    /// until the client goes.
+    fn spyc_silent(state: &Path, pid: u32) {
+        use std::io::Read;
+        let listener =
+            std::os::unix::net::UnixListener::bind(state.join(format!("mcp-{pid}.sock"))).unwrap();
+        std::thread::spawn(move || {
+            let Ok((mut conn, _)) = listener.accept() else {
+                return;
+            };
+            let mut buf = [0u8; 4096];
+            while matches!(conn.read(&mut buf), Ok(n) if n > 0) {}
+        });
+    }
+
+    /// #1492: a session's spyc that doesn't answer the upgrade in time may be
+    /// upgrading all the same. `spyc attach` says it got no answer and what
+    /// to do next, and doesn't attach.
+    #[test]
+    fn no_answer_to_the_upgrade_is_said_and_nothing_attaches() {
+        let dir = super::super::test_dir::TestDir::new("an");
+        crate::state::with_state_root(dir.path(), || {
+            let pid = 999_004;
+            spyc_silent(dir.path(), pid);
+            let asked = upgrade_first("CUMIN_TEST", pid, b"tok", Duration::from_millis(300));
+            let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
+            let said = next
+                .as_ref()
+                .expect_err("`spyc attach` attached with no answer to its upgrade");
+            assert!(
+                said.contains("no answer")
+                    && said.contains("may be upgrading")
+                    && said.contains("spyc attach CUMIN_TEST"),
+                "what `spyc attach` said: {said}"
+            );
+        });
+    }
+
+    /// #1492: a session's spyc whose loop didn't answer the upgrade within
+    /// the socket thread's wait answers with -32001, and its loop may yet
+    /// upgrade: `spyc attach` takes that for no answer and doesn't attach.
+    #[test]
+    fn a_loop_that_didnt_answer_the_upgrade_in_time_attaches_nothing() {
+        let dir = super::super::test_dir::TestDir::new("aq");
+        crate::state::with_state_root(dir.path(), || {
+            let pid = 999_005;
+            spyc_answering(
+                dir.path(),
+                pid,
+                serde_json::json!({ "code": -32001, "message": "spyc's loop didn't answer spyc/upgrade in time" }),
+            );
+            let asked = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT);
+            let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
+            let said = next
+                .as_ref()
+                .expect_err("`spyc attach` attached though the loop may yet upgrade");
+            assert!(
+                said.contains("may be upgrading") && said.contains("spyc attach CUMIN_TEST"),
+                "what `spyc attach` said: {said}"
             );
         });
     }

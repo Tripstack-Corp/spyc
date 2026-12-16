@@ -74,6 +74,7 @@ impl App {
     /// terminal-touching arms (shell, pager, overlay) stay here.
     pub fn dispatch_command(&mut self, input: &str) -> Vec<Effect> {
         use super::state::Update;
+        spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiCommand);
 
         // A `spyc.command`-registered `:`-command (from init.lua) isn't in the
         // static COMMAND_TABLE, and the pure `AppState::dispatch_command` can't
@@ -538,7 +539,7 @@ fn agent_registry_lines(app: &App) -> Vec<String> {
         out.push(format!(
             "[{}] {}{named} — {}  (claimed {age}s ago)",
             c.id,
-            c.owner_label,
+            crate::pane::tabs::shown_label(&c.owner_label),
             c.intent.as_str(),
         ));
         out.push(format!("    paths: {}", c.paths.join(", ")));
@@ -603,7 +604,7 @@ fn agent_lines(app: &App, tabs: &crate::pane::PaneTabs) -> Vec<String> {
         out.push(format!(
             "{marker}[{}] {}  dot={}",
             i + 1,
-            info.label,
+            info.shown_label(),
             info.activity.name(),
         ));
         let claims: Vec<&str> = app

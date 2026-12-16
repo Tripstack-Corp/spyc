@@ -65,15 +65,16 @@ pub fn set(title: &str) -> io::Result<()> {
     ))
 }
 
-/// Strip control characters from a title before it goes into an OSC
-/// sequence. The title is derived from directory / session names, which an
-/// attacker controls; an embedded `\x07` (the OSC terminator), `\x1b`, or a
-/// newline could otherwise close the OSC early and inject arbitrary terminal
-/// escapes (title-report → fake input, clipboard writes via OSC 52, etc.).
-/// `char::is_control` covers C0/C1 + DEL; the emoji logo and `·` separator
-/// are not control chars, so legitimate titles are unchanged.
+/// Escape a title's control and format characters before it goes into an
+/// OSC sequence ([`spyc_jar::clean::seen`]). The title is derived from
+/// directory / session names, which an attacker controls; an embedded `\x07`
+/// (the OSC terminator), `\x1b`, or a newline could otherwise close the OSC
+/// early and inject arbitrary terminal escapes (title-report → fake input,
+/// clipboard writes via OSC 52, etc.), and a bidi override reorder the title.
+/// The emoji logo, its variation selector and the `·` separator are neither,
+/// so legitimate titles are unchanged.
 fn sanitize_title(title: &str) -> String {
-    title.chars().filter(|c| !c.is_control()).collect()
+    spyc_jar::clean::seen(title)
 }
 
 /// Compose the title from project + session info.
@@ -163,7 +164,8 @@ mod tests {
         let hostile = "proj\x07\x1b]52;c;ZXZpbA==\x07";
         let safe = sanitize_title(hostile);
         assert!(!safe.contains('\x07') && !safe.contains('\x1b'));
-        assert_eq!(safe, "proj]52;c;ZXZpbA==");
+        assert_eq!(safe, r"proj\u{7}\u{1b}]52;c;ZXZpbA==\u{7}");
+        assert_eq!(sanitize_title("proj\u{202e}x"), r"proj\u{202e}x");
         // The real composed title (emoji + middle dot) is untouched.
         assert_eq!(
             sanitize_title("\u{1f336}\u{fe0f}: spyc \u{b7} SAGE"),

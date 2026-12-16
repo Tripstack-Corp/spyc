@@ -42,13 +42,16 @@ const STREAM_BATCH: usize = 64;
 
 /// One match. `path` is repo-relative for display; `line` and
 /// `col` are 1-indexed (matches the path:line:col convention).
-/// `text` is the matching line with trailing newline stripped.
+/// `text` is the matching line with trailing newline stripped, as
+/// `sanitize_line` previews it; `cut` says it ran past
+/// `MAX_LINE_DISPLAY` and `text` stops there, at its `…`.
 #[derive(Debug, Clone)]
 pub struct GrepMatch {
     pub path: PathBuf,
     pub line: u64,
     pub col: u64,
     pub text: String,
+    pub cut: bool,
 }
 
 impl GrepMatch {
@@ -190,12 +193,16 @@ impl Sink for BatchSink<'_> {
             _ => 1,
         };
         let text = sanitize_line(bytes);
+        // `sanitize_line` writes at most `MAX_LINE_DISPLAY` chars, and one
+        // more, its `…`, only when it cut the line.
+        let cut = text.chars().count() > MAX_LINE_DISPLAY;
 
         self.batch.push(GrepMatch {
             path: self.path.to_path_buf(),
             line: line_no,
             col,
             text,
+            cut,
         });
         *self.count += 1;
         if *self.count >= MAX_MATCHES {
@@ -490,6 +497,7 @@ mod tests {
             line: 42,
             col: 1,
             text: "fn main() {".to_string(),
+            cut: false,
         };
         assert_eq!(m.render(), "src/main.rs:42:1: fn main() {");
     }

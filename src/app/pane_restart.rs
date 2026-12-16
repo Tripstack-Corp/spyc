@@ -26,8 +26,9 @@ pub(super) struct Restart {
 }
 
 impl Restart {
-    /// The flash once the tab has restarted, `cmd` its command before.
-    pub(super) fn note(&self, cmd: &str) -> String {
+    /// The flash once the tab has restarted, `command` its command before.
+    pub(super) fn note(&self, command: &str) -> String {
+        let cmd = spyc_jar::clean::shown_name(command);
         match (self.agent, self.resumes, &self.fresh_because) {
             (true, true, _) => format!("pane: restarted {cmd}, resuming its conversation"),
             (true, false, Some(why)) => format!("pane: restarted {cmd}, fresh: {why}"),
@@ -42,25 +43,26 @@ impl Restart {
 }
 
 impl App {
-    /// The confirm for restarting the running active tab, `label`: what `y`
-    /// does to its conversation, and that it loses a turn in progress.
-    pub(super) fn restart_question(&mut self, label: &str) -> String {
+    /// The confirm for restarting the running active tab, `shown` as its
+    /// label shows: what `y` does to its conversation, and that it loses a
+    /// turn in progress.
+    pub(super) fn restart_question(&mut self, shown: &str) -> String {
         let Some((idx, working)) = self.runtime.project().pane_tabs.as_ref().map(|tabs| {
             (
                 tabs.active_index(),
                 tabs.active_info().activity == AgentActivity::Working,
             )
         }) else {
-            return format!("restart running tab '{label}'? [y/N] ");
+            return format!("restart running tab '{shown}'? [y/N] ");
         };
         match self.restart_of(idx) {
             Ok(restart) if restart.resumes && working => {
-                format!("'{label}' is working: restart it and resume its conversation? [y/N] ")
+                format!("'{shown}' is working: restart it and resume its conversation? [y/N] ")
             }
             Ok(restart) if restart.resumes => {
-                format!("restart '{label}' and resume its conversation? [y/N] ")
+                format!("restart '{shown}' and resume its conversation? [y/N] ")
             }
-            _ => format!("restart running tab '{label}'? [y/N] "),
+            _ => format!("restart running tab '{shown}'? [y/N] "),
         }
     }
 
@@ -120,10 +122,13 @@ impl App {
         if self.refuses_restart_beside_its_jar(tab_idx) {
             return;
         }
-        if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
+        // A program in a jar is ended there by the start, once nothing
+        // refuses the restart (#1792).
+        if self.held_jar_of(tab_idx).is_none()
+            && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && let Some(entry) = tabs.tabs_mut().get_mut(tab_idx)
         {
-            entry.pane.try_kill();
+            entry.pane.end_for_restart();
         }
         if self.spawn_agent_into_tab(tab_idx, &restart.command, &cwd, sid.clone()) {
             if let Some((sid, entry)) = sid.zip(
@@ -138,11 +143,18 @@ impl App {
                 entry.info.claim_owner = owner;
             }
             self.state.active_project_mut().focus = state::Focus::Pane;
-            if resumed {
-                self.state.flash_info("restarting claude + resuming…");
+            let note = if resumed {
+                "restarting claude + resuming…"
             } else {
-                self.state
-                    .flash_info("fresh claude (no session found; type /resume)");
+                "fresh claude (no session found; type /resume)"
+            };
+            // A stand-in's restart is said once it has started its program; a
+            // start refused in the tab's place started nothing (#1825).
+            let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+            match tabs.and_then(|tabs| tabs.tabs_mut().get_mut(tab_idx)) {
+                Some(e) if e.pane.starting() => e.info.when_started.push((note.into(), true)),
+                Some(e) if e.pane.process_id().is_none() => {}
+                _ => self.state.flash_info(note),
             }
         }
     }

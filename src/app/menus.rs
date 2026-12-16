@@ -64,7 +64,8 @@ impl App {
         Some((Target::Entry(facts), name))
     }
 
-    /// The active pane tab as a menu target, with its label for the title.
+    /// The active pane tab as a menu target, with its label for the title as
+    /// `TabLabel::shown()` gives it, cleaned and cut.
     fn tab_target(&self) -> Option<(Target, String)> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let info = tabs.active_info();
@@ -74,7 +75,7 @@ impl App {
             fork_source: super::pane_fork::fork_source_known(info),
             exited: tabs.active().is_closed(),
         };
-        Some((Target::PaneTab(facts), info.label.clone()))
+        Some((Target::PaneTab(facts), info.shown_label()))
     }
 
     /// Open `target`'s menu, titled `title`. An entry's ends with the
@@ -428,15 +429,10 @@ impl App {
 /// How wide a task's row label may be before it is cut.
 const TASK_LABEL_WIDTH: usize = 40;
 
-/// A task's row label: its command, without anything a terminal would read as
-/// a control sequence, cut to [`TASK_LABEL_WIDTH`] columns.
+/// A task's row label: its command, cleaned (#1868) and cut to
+/// [`TASK_LABEL_WIDTH`] columns.
 fn task_label(command: &str) -> String {
-    let clean: String = command.chars().filter(|c| !c.is_control()).collect();
-    if crate::ui::display_width(&clean) <= TASK_LABEL_WIDTH {
-        return clean;
-    }
-    let cut = crate::ui::display_truncate(&clean, TASK_LABEL_WIDTH - 1);
-    format!("{cut}\u{2026}")
+    spyc_jar::clean::shown(command, TASK_LABEL_WIDTH)
 }
 
 #[cfg(test)]

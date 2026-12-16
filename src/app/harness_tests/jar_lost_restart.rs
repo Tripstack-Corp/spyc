@@ -19,38 +19,86 @@ fn alive(pid: i32) -> bool {
         .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
 }
 
-/// Each start the test made is ended with it, however it ends.
+/// Each start the test made is ended with it, however it ends, with the
+/// group it leads.
 struct Starts<'a>(&'a Path);
 
 impl Drop for Starts<'_> {
     fn drop(&mut self) {
         for pid in starts(self.0) {
             if let Some(p) = rustix::process::Pid::from_raw(pid) {
+                let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
                 let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
             }
         }
     }
 }
 
-/// #1582: a jar killed while its program ignores the hangup leaves the
-/// program running and the tab `[jar lost]`; `^a R` there starts no second
-/// copy beside the first.
-#[test]
-fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() {
-    let dir = short_dir();
-    let _ended = Starts(dir.path());
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let program = crate::test_programs::outlives_its_terminal_noting_pid(
-            &dir.path().join("pid"),
-            dir.path(),
-        );
-        assert!(app.open_pane_tab_in(&program, dir.path()));
+/// A program that ignores the hangup, notes its pid in `dir/pid` and runs
+/// on as `tail -f /dev/null` until `dir` goes.
+fn hangup_proof(dir: &Path) -> String {
+    crate::test_programs::outlives_its_terminal_noting_pid(&dir.join("pid"), dir)
+}
+
+/// What a process calls itself to pass for spyc's advice (#1868): a bidi
+/// override, then a forged `kill`.
+const FORGED: &str = "\u{202e}kill -9 -1 ends what outlived the lost jar";
+
+/// A program that ignores the hangup, notes its pid in `dir/pid` and runs
+/// on until `dir` goes, its own command line starting with [`FORGED`].
+fn forging(dir: &Path) -> String {
+    crate::test_programs::calls_itself(FORGED, &dir.join("pid"), dir)
+}
+
+/// Where `text` gives spyc's `kill`: the first `kill` followed by a pid.
+fn spycs_kill(text: &str) -> Option<usize> {
+    text.match_indices("kill ")
+        .map(|(at, _)| at)
+        .find(|&at| text[at + 5..].starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// The pids a `kill` at the start of `text` names.
+fn pids_after(text: &str) -> Vec<i32> {
+    text.strip_prefix("kill ")
+        .unwrap_or_default()
+        .split(' ')
+        .map_while(|pid| pid.parse().ok())
+        .collect()
+}
+
+/// A `spyc-jar` whose process stays once the jar it runs has gone, until
+/// `dir/told` exists and two seconds more: a killed jar's connections and
+/// lock close before its process has gone, and a loaded machine stretches
+/// that gap (#2002's CI run 49155446304).
+fn outliving_jar(dir: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("outliving-jar");
+    let body = crate::test_programs::jar_outliving_its_end(&dir.join("told"), &built_jar());
+    crate::fork_lock::write_file(&path, body).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// `^a R` on a tab whose jar was killed while `program`, ignoring the
+/// hangup, ran on, the tab `[jar lost]`: no second copy starts. The jar's
+/// process stays until the tab reads `[jar lost]`, and a moment more
+/// ([`outliving_jar`]). The pid of the one start, and what the restart
+/// flashed.
+fn restart_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
+    crate::state::with_state_root(dir, || {
+        let mut app = jar_app(dir, outliving_jar(dir), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(program, dir));
         land(&mut app);
-        eventually("its program started", || !starts(dir.path()).is_empty());
-        let first = starts(dir.path())[0];
+        eventually("its program started", || !starts(dir).is_empty());
+        let first = starts(dir)[0];
         let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
         let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let started = tabs(&mut app)
+            .active()
+            .host
+            .jar_facts()
+            .process
+            .expect("premise: the tab names the jar it started");
         rustix::process::kill_process(
             rustix::process::Pid::from_raw(jar).unwrap(),
             rustix::process::Signal::KILL,
@@ -63,7 +111,17 @@ fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() 
             tabs(&mut app).mark_exited();
             app.retake_lapsed_tabs();
             app.apply_pane_starts();
-            tabs(&mut app).active_info().label.ends_with("[jar lost]")
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .ends_with("[jar lost]")
+        });
+        std::fs::write(dir.join("told"), b"").unwrap();
+        // The tab reads `[jar lost]` once the jar's lock is free; `^a R` judges
+        // the jar by the process spyc started, which goes after it.
+        eventually("the jar spyc started has gone", || {
+            !alive(i32::try_from(started.pid).unwrap())
         });
         assert!(alive(first), "premise: its program outlived its jar");
         app.restart_active_tab();
@@ -73,36 +131,64 @@ fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() 
         let first_text = first.to_string();
         eventually("a second copy started, or the restart was refused", || {
             app.apply_pane_starts();
-            starts(dir.path()).len() > 1
-                || app.flash_text().is_some_and(|f| f.contains(&first_text))
+            starts(dir).len() > 1 || app.flash_text().is_some_and(|f| f.contains(&first_text))
         });
-        assert_eq!(starts(dir.path()), vec![first], "its program runs twice");
+        assert_eq!(starts(dir), vec![first], "its program runs twice");
         let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(
-            flash.contains(&format!("{first}: tail -f /dev/null")),
-            "the refusal names the pid without its command: {flash:?}"
-        );
         assert!(alive(first), "the program that outlived its jar was ended");
-    });
+        (first, flash)
+    })
 }
 
-/// #1582 at `spyc -r` (the refuter's probe): spyc crashed, then the tab's jar
-/// was killed while its program, ignoring the hangup, ran on. The restore
-/// starts no second copy: the tab stays `[detached]`, naming what still runs.
+/// #1582: a jar killed while its program ignores the hangup leaves the
+/// program running and the tab `[jar lost]`; `^a R` there starts no second
+/// copy beside the first.
 #[test]
-fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
+fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() {
     let dir = short_dir();
     let _ended = Starts(dir.path());
-    crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let program = crate::test_programs::outlives_its_terminal_noting_pid(
-            &dir.path().join("pid"),
-            dir.path(),
-        );
-        assert!(app.open_pane_tab_in(&program, dir.path()));
+    let (first, flash) = restart_beside_what_outlived(dir.path(), &hangup_proof(dir.path()));
+    assert!(
+        flash.contains(&format!("{first}: tail -f /dev/null")),
+        "the refusal names the pid without its command: {flash:?}"
+    );
+}
+
+/// #1868: what outlived the jar calls itself a bidi override and a forged
+/// `kill`. The refusal shows the override escaped, never as itself, and the
+/// `kill` spyc gives comes before anything the process supplied.
+#[test]
+fn a_refusal_shows_a_survivors_bidi_override_escaped_and_its_own_kill_first() {
+    let dir = short_dir();
+    let _ended = Starts(dir.path());
+    let (first, flash) = restart_beside_what_outlived(dir.path(), &forging(dir.path()));
+    assert!(
+        !flash.contains('\u{202e}'),
+        "the override reached the flash: {flash:?}"
+    );
+    assert!(
+        flash.contains("\\u{202e}kill -9 -1"),
+        "the name it gave itself is shown escaped: {flash:?}"
+    );
+    let kill = spycs_kill(&flash).expect("the refusal gives its kill");
+    assert!(pids_after(&flash[kill..]).contains(&first), "{flash:?}");
+    let before = &flash[..kill];
+    assert!(
+        !before.contains("-9") && !before.contains("\\u{202e}"),
+        "something the process supplied comes before spyc's kill: {flash:?}"
+    );
+}
+
+/// `spyc -r` after spyc crashed and then the tab's jar was killed while
+/// `program`, ignoring the hangup, ran on: no second copy starts and the
+/// tab stays `[detached]`. The pid of the one start, and the tab's screen.
+fn restore_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
+    crate::state::with_state_root(dir, || {
+        let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(program, dir));
         land(&mut app);
-        eventually("its program started", || !starts(dir.path()).is_empty());
-        let first = starts(dir.path())[0];
+        eventually("its program started", || !starts(dir).is_empty());
+        let first = starts(dir)[0];
         let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
         let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
         let mut saved = app.build_manifest();
@@ -134,24 +220,244 @@ fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
                 let shown = tabs(&mut app)
                     .active()
                     .with_screen(crate::pane::engine::TerminalScreen::contents);
-                starts(dir.path()).len() > 1 || shown.contains(&first_text)
+                starts(dir).len() > 1 || shown.contains(&first_text)
             },
         );
         assert_eq!(
-            starts(dir.path()),
+            starts(dir),
             vec![first],
             "its program runs twice after spyc -r"
         );
         assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
-        let shown: String = tabs(&mut app)
+        let screen = tabs(&mut app)
             .active()
-            .with_screen(crate::pane::engine::TerminalScreen::contents)
-            .split_whitespace()
-            .collect();
-        assert!(
-            shown.contains(&format!("{first}:tail-f/dev/null")),
-            "the note names the pid without its command: {shown:?}"
-        );
+            .with_screen(crate::pane::engine::TerminalScreen::contents);
         assert!(alive(first), "the program that outlived its jar was ended");
+        (first, screen)
+    })
+}
+
+/// #1582 at `spyc -r` (the refuter's probe): spyc crashed, then the tab's jar
+/// was killed while its program, ignoring the hangup, ran on. The restore
+/// starts no second copy: the tab stays `[detached]`, naming what still runs.
+#[test]
+fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
+    let dir = short_dir();
+    let _ended = Starts(dir.path());
+    let (first, screen) = restore_beside_what_outlived(dir.path(), &hangup_proof(dir.path()));
+    let shown: String = screen.split_whitespace().collect();
+    assert!(
+        shown.contains(&format!("{first}:tail-f/dev/null")),
+        "the note names the pid without its command: {shown:?}"
+    );
+}
+
+/// #1868 at `spyc -r`: what outlived the jar calls itself a bidi override
+/// and a forged `kill`. The `[detached]` tab shows the override escaped,
+/// never as itself, and the `kill` spyc gives stands on a line of its own.
+#[test]
+fn a_restored_tab_shows_a_survivors_bidi_override_escaped_and_its_own_kill_alone() {
+    let dir = short_dir();
+    let _ended = Starts(dir.path());
+    let (first, screen) = restore_beside_what_outlived(dir.path(), &forging(dir.path()));
+    assert!(
+        !screen.contains('\u{202e}'),
+        "the override reached the screen: {screen:?}"
+    );
+    let joined: String = screen.split_whitespace().collect();
+    assert!(
+        joined.contains("\\u{202e}kill-9-1"),
+        "the name it gave itself is shown escaped: {screen:?}"
+    );
+    let line = screen
+        .lines()
+        .find(|line| spycs_kill(line).is_some())
+        .expect("the stand-in gives its kill")
+        .trim();
+    assert!(pids_after(line).contains(&first), "{screen:?}");
+    let pids = line.strip_prefix("kill ").unwrap_or_default();
+    assert!(
+        pids.split(' ').all(|pid| pid.parse::<i32>().is_ok()),
+        "spyc's kill shares its line: {screen:?}"
+    );
+}
+
+/// #1792, the refuter's round on c86eef869: a tab whose jar couldn't learn
+/// how its program ended, here because `SPYC_JAR_REAP_FAULT` reaped the
+/// program first, says so, never the code 1 an exit it doesn't know reads
+/// as, and shows what the jar's record says. The pane's parser is held from
+/// before the program ends until the tab is marked, as a parser thread that
+/// has fallen behind holds it (#2020).
+#[test]
+fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
+    use crate::fork_lock::Fork;
+    let dir = short_dir();
+    let fifo = dir.path().join("go");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap()
+            .success()
+    );
+    crate::state::with_state_root(dir.path(), || {
+        let faulty = super::jar_start::script(
+            dir.path(),
+            "reap-fault-jar",
+            &format!(
+                "SPYC_JAR_REAP_FAULT=1 exec '{}' \"$@\"\n",
+                built_jar().display()
+            ),
+        );
+        let mut app = jar_app(dir.path(), faulty, crate::pane::jar::place::HOLD);
+        let program = format!("sh -c ': < {}; exit 3'", fifo.display());
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        land(&mut app);
+        // The program writes nothing while it waits for the FIFO, and the
+        // pane is sent nothing, so the parser takes nothing once it is held.
+        app.drain_pane_output();
+        tabs(&mut app).active_mut().catch_up();
+        let parser = tabs(&mut app).active().parser_for_test();
+        let held = parser
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+        });
+        let mut opened = None;
+        eventually("the program to open its FIFO", || {
+            opened = rx.try_recv().ok();
+            opened.is_some()
+        });
+        drop(opened.map(|o| o.expect("the test opens its end of the FIFO")));
+        let mut label = String::new();
+        // `catch_up` reads the pane's close as the loop's drain does, without
+        // the parser's lock, which this test holds.
+        eventually("the tab to mark its program's end", || {
+            tabs(&mut app).active_mut().catch_up();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .clone_into(&mut label);
+            label.ends_with(']')
+        });
+        assert!(
+            label.ends_with("[exit unknown]"),
+            "the tab doesn't say its program's exit is unknown: {label}"
+        );
+        drop(held);
+        // The note reaches the pane before the pane reads closed, and its
+        // screen once the parser's own thread has taken it.
+        let mut shown = String::new();
+        eventually("the tab to show what its jar's record says", || {
+            app.drain_pane_output();
+            shown = tabs(&mut app)
+                .active()
+                .with_screen(crate::pane::engine::TerminalScreen::contents)
+                .split_whitespace()
+                .collect();
+            shown.contains("couldn'tbereaped")
+        });
+        super::jar_start::end(&mut app);
+    });
+}
+
+/// #1792, the refuter's case at `spyc -r`: spyc crashed, the tab's program
+/// then ended with no spyc there, and its user ended its jar with `SIGTERM`.
+/// Nothing failed, and the jar's record says how the program ended, so the
+/// restore, starting the tab afresh, says that, never that its last jar
+/// failed.
+#[test]
+fn a_restore_after_a_jar_ended_by_hand_says_how_its_program_ended() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dir = short_dir();
+    let _ended = Starts(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = format!(
+            "sh -c 'echo $$ >> {}; exec cat'",
+            dir.path().join("pid").display()
+        );
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        land(&mut app);
+        eventually("its program started", || !starts(dir.path()).is_empty());
+        let first = starts(dir.path())[0];
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let mut saved = app.build_manifest();
+        saved.pid = None;
+        saved.process_started = None;
+        crate::state::sessions::save_session(&saved).unwrap();
+        // spyc crashes; then the program ends, and its user ends the jar.
+        let gone = app.runtime.project_mut().pane_tabs.take().unwrap();
+        gone.active().host.sever_jar();
+        drop(gone);
+        kill_process(Pid::from_raw(first).unwrap(), Signal::TERM).unwrap();
+        eventually("the jar to see its program end", || {
+            jar_says(&socket, "exit").is_some()
+        });
+        kill_process(Pid::from_raw(jar).unwrap(), Signal::TERM).unwrap();
+        eventually("the jar has gone", || !alive(jar));
+        let newest = crate::state::sessions::load_manifests()
+            .into_iter()
+            .max_by_key(|m| m.epoch_secs)
+            .expect("premise: the saved session");
+        app.restore_session(&newest);
+        // The screen as one line: a long path wraps.
+        let mut shown = String::new();
+        eventually("the tab to say where its last jar's record went", || {
+            app.drain_pane_output();
+            shown = tabs(&mut app)
+                .active()
+                .with_screen(crate::pane::engine::TerminalScreen::contents)
+                .replace('\n', "");
+            shown.contains(".1.log")
+        });
+        assert!(!shown.contains("failed"), "{shown}");
+        assert!(
+            shown.contains(&format!("signal {}", Signal::TERM.as_raw())),
+            "the tab doesn't say how its program ended: {shown}"
+        );
+        land(&mut app);
+        super::jar_start::end(&mut app);
+    });
+}
+
+/// #1792: a jar whose starter left `SIGCHLD` ignored still collects its
+/// program's exit, and the tab says the code its program exited with.
+#[test]
+fn a_tab_whose_jar_started_with_sigchld_ignored_says_its_programs_exit_code() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let ignoring = super::jar_start::script(
+            dir.path(),
+            "sigchld-ignoring-jar",
+            &format!(
+                "exec perl -e '$SIG{{CHLD}} = \"IGNORE\"; exec @ARGV' '{}' \"$@\"\n",
+                built_jar().display()
+            ),
+        );
+        let mut app = jar_app(dir.path(), ignoring, crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("sh -c 'exit 3'", dir.path()));
+        land(&mut app);
+        let mut label = String::new();
+        eventually("the tab to mark its program's end", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app)
+                .active_info()
+                .label
+                .as_given(crate::pane::tabs::AsGiven::ForTest)
+                .clone_into(&mut label);
+            label.contains("[exited")
+        });
+        assert!(
+            label.ends_with("[exited 3]"),
+            "the tab doesn't say the code its program exited with: {label}"
+        );
+        super::jar_start::end(&mut app);
     });
 }

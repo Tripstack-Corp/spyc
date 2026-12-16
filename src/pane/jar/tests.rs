@@ -49,6 +49,16 @@ pub(super) struct FakeJar {
 }
 
 impl FakeJar {
+    /// Every frame heard and not yet taken, pings and all.
+    pub(super) fn heard(&self) -> Vec<Msg> {
+        self.frames.try_iter().collect()
+    }
+
+    /// The jar's socket.
+    pub(super) fn socket(&self) -> &Path {
+        &self.socket
+    }
+
     /// The next frame that isn't a ping.
     pub(super) fn next(&self) -> Msg {
         let until = Instant::now() + WAIT;
@@ -409,13 +419,10 @@ fn spawn_marking(place: &Place, mark: &Path) -> anyhow::Result<PtyHost> {
 /// taken for hung, which is no verdict on the state.
 const HANG_GUARD: Duration = crate::patience::HANG_GUARD;
 
-/// With jars on, a tab's program runs in a jar or not at all: a jar that
-/// won't run (one that doesn't speak this wire version exits with 75) or
-/// isn't there fails the tab, says why, at once, and the program never runs.
-/// Either is no usable jar, which offers to run tabs without one. "At once"
-/// is the hour's hold: a tab that waited on it would still be waiting at the
-/// hang guard, so no clock decides it, a loaded machine's slow start of a new
-/// script included.
+/// With jars on, a tab's program runs in a jar or not at all: a jar that won't run (one of
+/// another wire version exits with 75) or isn't there fails the tab at once, saying why, and
+/// the program never runs; either offers to run tabs without one. "At once" is the hour's hold:
+/// a tab waiting on it would still wait at the hang guard, so no clock decides it.
 #[test]
 fn a_jar_that_wont_run_fails_the_tab_and_runs_nothing() {
     use std::os::unix::fs::PermissionsExt;
@@ -684,6 +691,8 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
         }),
         record: None,
         record_process: None,
+        earlier: crate::pane::earlier::Earlier::None,
+        forget: crate::pane::earlier::Forget::default(),
     })
 }
 
@@ -774,17 +783,33 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     assert!(!mark.exists(), "the program ran twice");
     first.write_all(b"still\n").unwrap();
     read_until(&first, "still");
+    let socket = place.socket("0123456789abcdef");
+    let program = u32::try_from(describe_field(&socket, "program_pid")).unwrap();
 
-    // As a tab's restart does: the kill over the tab's own connection
-    // (`Pane::try_kill`), then `end_held`, which waits for the jar to go on
-    // its lock (the worker's `Taking::Start` with the jar it replaces), then
-    // the new start. Started at once instead, a jar slow to end under load
-    // was taken for a running one (#1454).
+    // A program ended over the tab's own connection, then `end_held`, which
+    // waits for the jar to go on its lock (the worker's `Taking::Start` with
+    // the jar it replaces), then the new start. Started at once instead, a
+    // jar slow to end under load was taken for a running one (#1454).
     first.child.kill().unwrap();
-    end_held(&place, &place.socket("0123456789abcdef"), None, None)
-        .expect("the restart sees its last jar go");
+    // With no connection of the tab's given, its program's exit isn't seen
+    // here: a jar gone before any kill went is `GoneFirst`, on which the
+    // start looks for what the program left before it starts (#1792).
+    match end_held(&place, &socket, None, None, None) {
+        Ok(()) => {}
+        Err(e) if e.downcast_ref::<crate::pane::jar::GoneFirst>().is_some() => {}
+        Err(e) => panic!("the restart sees its last jar go: {e:#}"),
+    }
+    // Never two copies, as App's start sees to (`never_twice`).
+    crate::patience::until("the first copy to end", Duration::from_millis(20), || {
+        process_of(program).is_none()
+    });
     let mut restarted = spawn_in(&place, "exec cat", dir.path()).unwrap();
     assert!(restarted.jarred(), "a restart gets a jar");
+    restarted.write_all(b"again\n").unwrap();
+    read_until(&restarted, "again");
+    let second = u32::try_from(describe_field(&socket, "program_pid")).unwrap();
+    let one = second != program && process_of(second).is_some() && process_of(program).is_none();
+    assert!(one, "two copies: {program} and {second}");
     restarted.shutdown(END);
 }
 
@@ -1161,6 +1186,8 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
             }),
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
+            forget: crate::pane::earlier::Forget::default(),
         },
         std::sync::Arc::new(|| {}),
     )
@@ -1297,6 +1324,8 @@ fn pane_in(place: &Place, command: &str, cwd: &Path, adopt: Option<PathBuf>) -> 
             }),
             record: None,
             record_process: None,
+            earlier: crate::pane::earlier::Earlier::None,
+            forget: crate::pane::earlier::Forget::default(),
         },
         std::sync::Arc::new(|| {}),
     )

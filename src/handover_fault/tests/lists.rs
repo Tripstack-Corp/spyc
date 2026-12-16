@@ -82,10 +82,54 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`STAGED_STATS` is a test's `Cell` counter: `Cell::update`",
     ),
     (
+        "src/app/detach.rs",
+        "let_released_jars_go",
+        "drop",
+        "`drop(answer)` drops the release's `ReleaseAnswer` once its word is in, not a `PtyHost`",
+    ),
+    (
+        "src/app/detach.rs",
+        "prepare_handover",
+        "drop",
+        "`.map(drop)` drops the session jar's socket path `session::start` returns, \
+         not a `PtyHost`",
+    ),
+    (
+        "src/app/project_move.rs",
+        "start_moved_session",
+        "drop",
+        "`.map(drop)` drops the session jar's socket path `session::start` returns, \
+         not a `PtyHost`",
+    ),
+    (
         "src/fs/disk_tree.rs",
         "walk",
         "run",
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
+    ),
+    (
+        "src/pane/jar/link.rs",
+        "told",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/link.rs",
+        "told_before",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/link.rs",
+        "told_to_end",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/link.rs",
+        "told_to_end_at",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
         "src/pane/jar/store.rs",
@@ -337,10 +381,28 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "runs Lua, whose requests the loop applies (and drops during a handover)",
     ),
     (
+        "src/mcp/follow.rs",
+        "listen",
+        false,
+        "reads what a spyc sends an agent's MCP proxy, in `spyc --mcp`, not in spyc",
+    ),
+    (
+        "src/mcp/follow.rs",
+        "write_spyc",
+        false,
+        "writes what an agent's MCP proxy sends a spyc, to its socket, in `spyc --mcp`, not in spyc",
+    ),
+    (
         "src/mcp/protocol.rs",
         "call_with_timeout",
         false,
         "an MCP call's answer, read",
+    ),
+    (
+        "src/mcp/proxy.rs",
+        "read_agent",
+        false,
+        "reads what an agent sends its MCP proxy, in `spyc --mcp`, not in spyc",
     ),
     (
         "src/mcp/server.rs",
@@ -383,6 +445,18 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "watch",
         false,
         "watches spyc's own jar for a terminal: it reads, and writes nothing",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "wait_for_link",
+        false,
+        "links to spyc's own jar while spyc waits for it at its start: it connects and reads, and writes nothing",
+    ),
+    (
+        "src/pane/jar/session.rs",
+        "hear",
+        false,
+        "hears ^C and a terminate signal while spyc waits for its own jar at its start: it writes nothing",
     ),
     (
         "src/pane/jar/store.rs",
@@ -522,6 +596,12 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "one MCP read tool's answer, on its connection's thread: \
          `search_paths`, `search_content`, `list_worktrees`, `git_status`, \
          `git_log` or `git_diff`",
+    ),
+    (
+        "src/mcp/proxy.rs",
+        "read_agent",
+        "stdin",
+        "the agent's standard input, or a test's stand-in for it: read a line at a time",
     ),
     (
         "src/pane/mod.rs",
@@ -983,17 +1063,30 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "removes a gone jar's record once shown, and a trim's leftover: no session, token or socket",
     ),
     (
+        "src/pane/jar/start_mark.rs",
+        "mark",
+        "marks a jar's start, or its take-back, beside its token: no session, token or socket, \
+         and a mark names its spyc only while that spyc runs",
+    ),
+    (
+        "src/pane/jar/start_mark.rs",
+        "forget_in",
+        "removes a jar's start mark once a save lists the jar, its start fails, or its token is \
+         forgotten: no session, token or socket, and a mark left behind names its spyc only \
+         while that spyc runs",
+    ),
+    (
         "src/pane/jar/store.rs",
         "put",
         "the store of spyc-jar binaries",
     ),
     (
         "src/pane/jar/store.rs",
-        "sweep",
-        "the store of spyc-jar binaries",
+        "sweep_entries",
+        "the store of spyc-jar binaries, and the copies beside the sockets",
     ),
     (
-        "src/pane/mod.rs",
+        "src/pane/scroll.rs",
         "save_to_file",
         "a scratch or chosen file for viewing or saving what is shown",
     ),
@@ -1175,9 +1268,9 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an agent's own configuration (its MCP entry and hooks)",
     ),
     (
-        "src/pane/jar/mod.rs",
-        "spawn",
-        "starts a tab's jar, which no handover does: it starts only the session's own (session::start_in, which tells)",
+        "src/pane/earlier.rs",
+        "start_program",
+        "starts a tab's program or its jar, which no handover does: it starts only the session's own jar (session::start_in, which tells)",
     ),
     (
         "src/pane/jar/ending.rs",

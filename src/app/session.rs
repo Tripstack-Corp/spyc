@@ -13,15 +13,15 @@
 //! `pane_tabs.rs`.
 
 use crate::pane::PaneTabs;
+use crate::pane::tabs::AsGiven;
 use crate::state::History;
-use crate::state::sessions::{
-    AgentKind, ClosedProject, Manifest, SavedProject, SavedTab, SavedVsplit,
-};
+use crate::state::sessions::{ClosedProject, Manifest, SavedProject, SavedTab, SavedVsplit};
 use crate::ui::line_edit::LineEditor;
 use crate::ui::pager::{self, PagerView};
 
 use std::time::{Duration, Instant};
 
+use super::session_picker::picker_row;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 use super::{App, Deadline, RunCtx};
 
@@ -70,6 +70,9 @@ impl EditedHistory {
 /// navigation / tab churn — short enough to be recovery-sufficient, long enough
 /// not to write on every keystroke.
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_secs(2);
+
+/// The most of an unopened tab's command `:session` shows, in columns.
+const COMMAND_SHOWN: usize = 200;
 
 /// What `settle_autosave` should do this loop iteration — the pure half of the
 /// debounce, unit-tested below.
@@ -138,67 +141,6 @@ pub(super) fn tab_conversation(
     }
 }
 
-/// One `-r` picker row. With one project it reads as a session always has: the
-/// project's path, its tab labels and its agents' conversations. With several,
-/// the projects take the path's place. `running_column` makes room for the
-/// `running` mark when any row carries it.
-fn picker_row(index: usize, manifest: &Manifest, running: bool, running_column: bool) -> String {
-    let age = crate::state::sessions::format_relative_time(manifest.epoch_secs);
-    let name = if manifest.name.is_empty() {
-        "(unnamed)"
-    } else {
-        manifest.name.as_str()
-    };
-    let status = if running_column {
-        format!("{:<9}", if running { "running" } else { "" })
-    } else {
-        String::new()
-    };
-    let place = match manifest.projects.as_slice() {
-        [project] => project_row(project),
-        projects => crate::state::sessions::project_list_label(projects),
-    };
-    format!("  [{}]  {name:<22} {status}{age:<14} {place}", index + 1)
-}
-
-/// A one-project row's place: the project's path, its tab labels, and the
-/// conversations its agents were in.
-fn project_row(project: &SavedProject) -> String {
-    use crate::state::sessions;
-    let tab_count = project.tabs.len();
-    let names: Vec<&str> = project.tabs.iter().map(|t| t.label.as_str()).collect();
-    // Show agent session info (claude/codex) for tabs that have it.
-    // Picker tooltips group by kind so a session with mixed
-    // claude+codex panes is legible at a glance.
-    let agent_info: Vec<String> = project
-        .tabs
-        .iter()
-        .filter_map(|t| {
-            let sid = t.agent_session_id.as_deref()?;
-            let short_id = sessions::short_id(sid);
-            let kind = t.effective_kind();
-            if kind == AgentKind::Other {
-                return None;
-            }
-            Some(
-                crate::agent::profile_for(kind)
-                    .picker_label(&short_id, t.agent_session_name.as_deref()),
-            )
-        })
-        .collect();
-    let tab_info = if tab_count == 0 {
-        String::new()
-    } else {
-        format!("  [{}]", names.join(", "))
-    };
-    let agent_suffix = if agent_info.is_empty() {
-        String::new()
-    } else {
-        format!("  {}", agent_info.join(", "))
-    };
-    format!("{}{tab_info}{agent_suffix}", project.anchor().display())
-}
-
 /// `t` as a save records it: its conversation, never one in `claimed`, and the
 /// command a restore rebuilds from. `own_claude_home` is spyc's own, where a
 /// claude tab with none of its own keeps its conversations. `^a R` reads a
@@ -251,7 +193,7 @@ pub(super) fn saved_tab(
         // saw a tab exit at any point shows the
         // freshly-respawned process tagged with
         // a stale "exited" suffix.
-        label: crate::pane::tabs::strip_exit_suffix(&t.info.label),
+        label: crate::pane::tabs::strip_exit_suffix(t.info.label.as_given(AsGiven::SessionSave)),
         cwd,
         agent_kind: kind,
         agent_session_id,
@@ -264,10 +206,16 @@ pub(super) fn saved_tab(
         pane_id: t.info.id.clone(),
         agent_hint: t.info.agent_hint,
         unopened: false,
-        jar_socket: t.pane.jar_socket().map(std::path::Path::to_path_buf),
+        // A start that made the tab forget its program keeps its jar.
+        jar_socket: t
+            .pane
+            .jar_socket()
+            .or_else(|| t.pane.host.forget.kept_jar())
+            .map(std::path::Path::to_path_buf),
         live: None,
-        jar_process: t.pane.host.jar_facts.process,
-        jar_program: t.pane.host.jar_facts.program,
+        jar_process: t.pane.host.jar_facts().process,
+        jar_program: t.pane.host.jar_facts().program(),
+        program_state: t.pane.program_state(),
     }
 }
 
@@ -314,6 +262,7 @@ impl App {
         // `settle_autosave` doesn't immediately re-write the identical session.
         if save_result.is_ok() {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
+            self.listed_in_a_save(&manifest);
         }
         self.build_exit_summary(&manifest, &save_result);
     }
@@ -328,7 +277,11 @@ impl App {
             return false;
         }
         let manifest = self.build_manifest();
-        crate::state::sessions::save_session(&manifest).is_ok()
+        let saved = crate::state::sessions::save_session(&manifest).is_ok();
+        if saved {
+            self.listed_in_a_save(&manifest);
+        }
+        saved
     }
 
     /// Whether this spyc's session is no longer its own to save: let go to
@@ -566,6 +519,8 @@ impl App {
         // — it's exactly what must survive a crash mid-merge-train.
         self.state.scope_registry.hash(&mut h);
         self.hash_saved_tasks(&mut h);
+        // A take-back's mark goes only with a save that lists its jar (#1793).
+        self.runtime.jar_takes.hash(&mut h);
         for closed in &self.state.closed_projects {
             closed.project.anchor().hash(&mut h);
             closed.closed_secs.hash(&mut h);
@@ -592,7 +547,7 @@ impl App {
                 t.info.id.hash(h);
                 // A tab's jar lands after the save its opening made.
                 t.pane.host.jar_socket().hash(h);
-                t.pane.host.jar_facts.process.hash(h);
+                t.pane.host.jar_facts().process.hash(h);
             }
         }
         let project = self.state.active_project();
@@ -663,6 +618,9 @@ impl App {
             }
             AutosaveAction::Wait => {}
             AutosaveAction::Fire => {
+                // A test holds the save here, a jar being taken back not yet
+                // listed (#1793).
+                crate::pause::at("autosave");
                 self.autosave_session();
                 self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
                 self.runtime.autosave_due = None;
@@ -746,10 +704,13 @@ impl App {
                 lines.push(format!(
                     "  {whose}saved tab {} ({}) — {}",
                     deferred.saved_index + 1,
-                    deferred.tab.label,
+                    crate::pane::tabs::shown_label(&deferred.tab.label),
                     deferred.reason
                 ));
-                lines.push(format!("    {}", deferred.tab.command));
+                lines.push(format!(
+                    "    {}",
+                    spyc_jar::clean::shown(&deferred.tab.command, COMMAND_SHOWN)
+                ));
             }
         }
         if !self.state.active_project().config.sources.is_empty() {
@@ -1301,6 +1262,7 @@ mod tests {
                     live: None,
                     jar_process: None,
                     jar_program: None,
+                    program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1853,6 +1815,102 @@ mod tests {
         });
     }
 
+    /// #1868: a session's name and what its row says of its projects come off
+    /// disk, so the row shows their control and format characters escaped.
+    #[test]
+    fn a_picker_row_shows_its_names_escaped() {
+        use crate::state::sessions::Manifest;
+        let one = Manifest::one_project(1, 0, "A\u{202e}B\u{e0041}", "/w/s\u{200d}py", Vec::new());
+        let row = super::picker_row(0, &one, false, false);
+        assert!(row.contains(r"A\u{202e}B\u{e0041}"), "{row}");
+        assert!(row.contains(r"/w/s\u{200d}py"), "{row}");
+        assert!(
+            !row.contains(['\u{202e}', '\u{e0041}', '\u{200d}']),
+            "{row:?}"
+        );
+    }
+
+    /// #1868: one hostile saved session can't crowd the others out of the
+    /// `-r` picker. Each part of its row is bounded, so the row fits a wide
+    /// terminal on one line and the session saved before it stays in view.
+    #[test]
+    fn a_hostile_sessions_row_is_bounded_and_the_others_stay_in_view() {
+        use crate::state::sessions::{AgentKind, Manifest, SavedTab};
+        let hostile = format!(
+            "\u{1b}]0;pwn\u{7}\u{202e}\u{e0041}\u{fff9}{}",
+            "z".repeat(5000)
+        );
+        let tab = SavedTab {
+            command: "claude".into(),
+            label: hostile.clone(),
+            cwd: "/w".into(),
+            agent_kind: AgentKind::Claude,
+            agent_session_id: Some("0123456789abcdef0123".into()),
+            agent_session_name: Some(hostile.clone()),
+            codex_home: None,
+            codex_home_unresolved: false,
+            claude_home: None,
+            claim_owner: String::new(),
+            pane_id: String::new(),
+            agent_hint: None,
+            unopened: false,
+            jar_socket: None,
+            live: None,
+            jar_process: None,
+            jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+        };
+        let tmp = tempfile::tempdir().expect("tempdir");
+        crate::state::with_state_root(tmp.path(), || {
+            let bad = Manifest::one_project(
+                2,
+                1_700_000_200,
+                &hostile,
+                format!("/w/{hostile}/{hostile}"),
+                vec![tab.clone(), tab],
+            );
+            let mut many = Manifest::one_project(3, 1_700_000_100, &hostile, "/w/a", Vec::new());
+            let mut second = many.projects[0].clone();
+            second.label.clone_from(&hostile);
+            many.projects[0].label.clone_from(&hostile);
+            many.projects.push(second);
+            for manifest in [&bad, &many, &restorable(1, 1_700_000_000, "OTHER")] {
+                crate::state::sessions::save_session(manifest).expect("seed a session");
+            }
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.view.term_size = (200, 40);
+            app.show_session_picker();
+            let lines = app
+                .view
+                .project()
+                .pager
+                .as_ref()
+                .expect("picker")
+                .lines
+                .clone();
+            for line in &lines {
+                let line: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                let width = unicode_width::UnicodeWidthStr::width(line.as_str());
+                assert!(
+                    width <= 200,
+                    "{width} columns: {}",
+                    line.chars().take(120).collect::<String>()
+                );
+            }
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40))
+                .expect("terminal");
+            terminal.draw(|f| app.render(f)).expect("draw");
+            let screen: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            assert!(screen.contains("OTHER"), "the other session is out of view");
+        });
+    }
+
     /// A one-project row reads as a session's row always has; several projects
     /// take the path's place; the running column appears only when asked for,
     /// and keeps the rows aligned when it does.
@@ -1877,6 +1935,7 @@ mod tests {
             live: None,
             jar_process: None,
             jar_program: None,
+            program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = super::picker_row(0, &one, false, false);

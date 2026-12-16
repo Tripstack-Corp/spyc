@@ -12,40 +12,36 @@ pub const MAX_REPORT_TTL_MS: u64 = 300_000;
 /// `waiting`'s default and maximum lifetime: a CI run outlasts five minutes, and
 /// the agent re-reports each time its work wakes it.
 pub const MAX_WAITING_TTL_MS: u64 = 3_600_000;
-/// Cap on a report's note, in characters.
+/// Cap on a report's note, in columns.
 pub const REPORT_NOTE_CHARS: usize = 80;
 
-/// A report's note as spyc keeps and draws it. Control characters and the
-/// invisible format characters that reorder or hide text become spaces, runs
-/// of whitespace collapse to one, and anything past [`REPORT_NOTE_CHARS`] is
-/// cut with `…`. `None` when nothing printable is left.
+/// The state a `report_status` of `status` applies as (#1449 H11): `status`
+/// itself when this spyc knows it, Codex's question signals included, and
+/// `working`, the nearest known state, for a name it doesn't, which a status
+/// hook of a later install may send a spyc that predates it. `None` for an
+/// empty name and for `unknown`, a dot state no report sets. The socket and
+/// the loop both read a report through this, so neither refuses what the
+/// other would apply.
+pub fn applied_status(status: &str) -> Option<&str> {
+    use crate::agent::codex_recovery::{QUESTION_END, QUESTION_START};
+    use crate::pane::AgentActivity;
+    if status.is_empty() || status == AgentActivity::Unknown.name() {
+        None
+    } else if AgentActivity::reportable(status).is_some()
+        || matches!(status, QUESTION_START | QUESTION_END)
+    {
+        Some(status)
+    } else {
+        Some(AgentActivity::Working.name())
+    }
+}
+
+/// A report's note as spyc keeps and draws it: cleaned by the one cleaner,
+/// [`spyc_jar::clean::shown`], in at most [`REPORT_NOTE_CHARS`] columns.
+/// `None` when nothing is left.
 pub fn report_note(raw: &str) -> Option<String> {
-    let invisible = |c: char| {
-        matches!(
-            c,
-            '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
-        )
-    };
-    let printable: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_control() || invisible(c) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    let note = printable.split_whitespace().collect::<Vec<_>>().join(" ");
-    if note.is_empty() {
-        return None;
-    }
-    if note.chars().count() <= REPORT_NOTE_CHARS {
-        return Some(note);
-    }
-    let mut cut: String = note.chars().take(REPORT_NOTE_CHARS - 1).collect();
-    cut.push('…');
-    Some(cut)
+    let note = spyc_jar::clean::shown(raw, REPORT_NOTE_CHARS);
+    (!note.is_empty()).then_some(note)
 }
 
 use std::sync::mpsc;
@@ -511,18 +507,18 @@ mod tests {
         assert_eq!(report_note("CI on #641").as_deref(), Some("CI on #641"));
         assert_eq!(
             report_note("  CI\n\ton  #641\r\n").as_deref(),
-            Some("CI on #641")
+            Some(r"CI\n\ton #641")
         );
         assert_eq!(
             report_note("\u{1b}[31mred\u{1b}[0m \u{9b}2J").as_deref(),
-            Some("[31mred [0m 2J"),
+            Some(r"\u{1b}[31mred\u{1b}[0m \u{9b}2J"),
             "ESC and the C1 CSI are control characters"
         );
         assert_eq!(
             report_note("abc\u{202E}fed\u{200B}x\u{2066}y\u{FEFF}").as_deref(),
-            Some("abc fed x y")
+            Some(r"abc\u{202e}fed\u{200b}x\u{2066}y\u{feff}")
         );
-        for empty in ["", "   ", "\n\u{1b}\u{202E}"] {
+        for empty in ["", "   ", "\n\t "] {
             assert_eq!(report_note(empty), None, "{empty:?}");
         }
     }
@@ -532,8 +528,23 @@ mod tests {
         let exact = "é".repeat(REPORT_NOTE_CHARS);
         assert_eq!(report_note(&exact).as_deref(), Some(exact.as_str()));
         let cut = report_note(&"é".repeat(REPORT_NOTE_CHARS + 1)).unwrap();
-        assert_eq!(cut.chars().count(), REPORT_NOTE_CHARS);
-        assert!(cut.ends_with("é…"), "{cut}");
+        assert!(
+            unicode_width::UnicodeWidthStr::width(cut.as_str()) <= REPORT_NOTE_CHARS,
+            "{cut}"
+        );
+        assert!(
+            cut.starts_with("éé") && cut.ends_with(" more chars)"),
+            "{cut}"
+        );
+    }
+
+    /// #1868: the characters its own list missed, among them the Arabic letter
+    /// mark, an invisible operator, a deprecated format control, the soft
+    /// hyphen and a tag character.
+    #[test]
+    fn report_note_escapes_every_format_character() {
+        let note = report_note("a\u{061C}b\u{2064}c\u{206A}d\u{00AD}e\u{E0041}f").unwrap();
+        assert_eq!(note, r"a\u{61c}b\u{2064}c\u{206a}d\u{ad}e\u{e0041}f");
     }
 
     /// #1943: only the socket thread's word that it wrote the answer lets a

@@ -343,7 +343,7 @@ impl App {
             return;
         };
         let active_info = tabs.active_info();
-        let label = active_info.label.clone();
+        let label = active_info.shown_label();
         let command = active_info.command.clone();
         let cwd = active_info.cwd.clone();
         let codex_home = active_info.codex_home.clone();
@@ -497,7 +497,7 @@ impl App {
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             return;
         };
-        let label = tabs.active_info().label.clone();
+        let label = tabs.active_info().shown_label();
         let profile = tabs.active_info().agent();
         let spec = profile.transcript();
         let active = tabs.active_mut();
@@ -584,7 +584,7 @@ impl App {
             self.state.flash_info("thinking history: agy tabs only");
             return;
         }
-        let label = active_info.label.clone();
+        let label = active_info.shown_label();
         let command = active_info.command.clone();
         let cwd = active_info.cwd.clone();
         let spawn = active_info.agent_epoch_secs();

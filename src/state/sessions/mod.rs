@@ -11,11 +11,13 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 mod manifest;
+mod program_state;
 mod saved_path;
 pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedProject, SavedTask,
-    label_of, parse_manifest, project_list_label,
+    another_spyc_runs, label_of, parse_manifest, project_list_label,
 };
+pub use program_state::SavedProgramState;
 
 const MAX_SESSIONS: usize = 20;
 
@@ -135,6 +137,12 @@ pub struct SavedTab {
     /// spyc ignores; a restore then starts the tab as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jar_program: Option<JarProcess>,
+    /// What the save knew of that program (#1869): that it runs, was told to
+    /// end or ended, or that a start in its place was in flight, its jar not
+    /// yet confirmed. Absent on a file written before spyc saved it, the one
+    /// case a restore starts the tab without looking for what it left.
+    #[serde(default, skip_serializing_if = "SavedProgramState::unwritten")]
+    pub program_state: SavedProgramState,
     /// What the tab's agent last reported, saved only when its project moves
     /// to a session of its own (`:detach project`): an agent blocked on a
     /// prompt reports nothing more until it's answered, so the spyc that
@@ -985,6 +993,8 @@ pub fn format_relative_time(epoch_secs: u64) -> String {
     }
 }
 
+#[cfg(test)]
+mod cross_version_tests;
 #[cfg(test)]
 mod frozen_v3;
 #[cfg(test)]

@@ -1,0 +1,258 @@
+//! A restart of a tab whose jar may still hold its program (C2): what `^a R`
+//! and `:hooks on!` ask, or refuse, before the start ends that program
+//! there.
+
+use std::path::{Path, PathBuf};
+
+use crate::pane::jar;
+
+use super::super::{App, Mode, Prompt, PromptKind};
+use super::{ASK_OWNER, unseen_refusal};
+
+/// A restart of a tab whose jar may still hold its program (C2): `^a R`
+/// asks before it ends that program, and refuses, naming the other spyc,
+/// where another spyc owns the jar. A restart nobody confirmed (`:hooks
+/// on!`) never ends a program a detached tab's jar holds.
+impl App {
+    /// The jar the active project's tab at `idx` names, when it may still
+    /// hold that tab's program: as `jar::held` says, or while the tab's own
+    /// connection to it stands, whatever its files say (#1825).
+    pub(in crate::app) fn held_jar_of(
+        &self,
+        idx: usize,
+    ) -> Option<(PathBuf, Option<jar::JarProcess>)> {
+        let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
+        let process = entry.pane.host.jar_facts().process;
+        let socket = entry.pane.jar_socket()?;
+        (jar::held(Some(socket), process).is_some() || entry.pane.host.own_link().is_some())
+            .then(|| (socket.to_path_buf(), process))
+    }
+
+    /// The jar of the active project's tab at `idx` when it has gone and
+    /// nothing saw the tab's program end, and what the tab knew of that
+    /// program: a start in its place looks first for what the program left
+    /// (#1582, #1792).
+    pub(in crate::app) fn lost_jar_of(&self, idx: usize) -> Option<(PathBuf, jar::JarFacts)> {
+        let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
+        let facts = entry.pane.host.jar_facts();
+        let socket = entry.pane.jar_socket()?;
+        let unseen = facts.told_to_end
+            || entry.pane.detached()
+            || entry.pane.exit_status().is_none_or(|s| {
+                [jar::Lost::Held, jar::Lost::Gone]
+                    .iter()
+                    .any(|l| s.signal() == Some(l.label()))
+            });
+        (unseen && jar::held(Some(socket), facts.process).is_none())
+            .then(|| (socket.to_path_buf(), facts))
+    }
+
+    /// The connection of the active project's tab whose program runs in the
+    /// jar at `socket`, for the restart that replaces that tab to end the
+    /// program over.
+    pub(super) fn own_link_to(&self, socket: &Path) -> Option<jar::OwnLink> {
+        self.runtime
+            .project()
+            .pane_tabs
+            .as_ref()?
+            .tabs()
+            .iter()
+            .filter(|entry| entry.pane.jar_socket() == Some(socket))
+            .find_map(|entry| entry.pane.host.own_link())
+    }
+
+    /// The program the active project's tab at `idx` had, as a start in its
+    /// place looks for it (`crate::pane::earlier`).
+    pub(in crate::app) fn earlier_of(&self, idx: usize) -> crate::pane::earlier::Earlier {
+        self.runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.tabs().get(idx))
+            .map_or(crate::pane::earlier::Earlier::None, |entry| {
+                entry.pane.earlier()
+            })
+    }
+
+    /// What the active project's tab whose jar is at `socket` knows of it.
+    pub(super) fn facts_of(&self, socket: &Path) -> Option<jar::JarFacts> {
+        self.runtime
+            .project()
+            .pane_tabs
+            .as_ref()?
+            .tabs()
+            .iter()
+            .find(|entry| entry.pane.jar_socket() == Some(socket))
+            .map(|entry| entry.pane.host.jar_facts())
+    }
+
+    /// `^a R` on the active tab whose jar may still hold its program, with
+    /// no program running here: refused where another spyc owns the jar,
+    /// else asked. Whether it was either; a live tab is left to the usual
+    /// confirm.
+    pub(in crate::app) fn asked_to_restart_beside_its_jar(&mut self) -> bool {
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return false;
+        };
+        if let Some(why) = self.left_by_a_lost_jar(tabs.active_index()) {
+            self.state.flash_error(why);
+            return true;
+        }
+        let pane = tabs.active();
+        let live = !pane.is_closed() && pane.exit_status().is_none() && !pane.detached();
+        let process = pane.host.jar_facts().process;
+        let told = pane.host.jar_facts().told_to_end;
+        if live || jar::held(pane.jar_socket(), process).is_none() {
+            return false;
+        }
+        let socket = pane.jar_socket().map(Path::to_path_buf);
+        if let Some(why) = socket
+            .as_deref()
+            .and_then(|s| self.restart_refused(s, process, told))
+        {
+            self.state.flash_error(why);
+            return true;
+        }
+        if pane.host.jar_facts().unreached {
+            // R4-1: its jar answers again; the restore's take-back is tried
+            // again, its program untouched.
+            let tab = tabs.active_info().id.clone();
+            self.retake_tab(self.state.active, &tab);
+            return true;
+        }
+        if !matches!(self.state.mode, Mode::Normal) {
+            self.state.flash_info(format!(
+                "restart: its {}; ^a R again once nothing else is asked",
+                held_program(told)
+            ));
+            return true;
+        }
+        let label = self.active_tab_label();
+        self.state.mode = Mode::Prompting(Prompt::simple(
+            PromptKind::RestartPane,
+            format!(
+                "restart '{label}'? Its {}: y ends it there, then starts it again [y/N] ",
+                held_program(told)
+            ),
+        ));
+        true
+    }
+
+    /// Why a restart of the active project's tab at `idx` must start nothing
+    /// (#1582): its jar was lost, and its program, which ignored the hangup,
+    /// or a process of the program's session or group, still runs. A restart
+    /// refuses, naming them, rather than end them: with its jar gone spyc no
+    /// longer holds them, and a process that chose to outlive the hangup may
+    /// be work the user wants kept; the user ends it, or keeps it and closes
+    /// the tab. The program's pid, once a later process's, is never named
+    /// itself, but a later group of the same boot that reused it is
+    /// (`left_of`), and a restart then refuses with nothing of the program left.
+    fn left_by_a_lost_jar(&self, idx: usize) -> Option<String> {
+        let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
+        let facts = entry.pane.host.jar_facts();
+        let away = entry.pane.detached()
+            || entry
+                .pane
+                .exit_status()
+                .and_then(portable_pty::ExitStatus::signal)
+                == Some(jar::Lost::Gone.label());
+        let gone = jar::held(entry.pane.jar_socket(), facts.process).is_none();
+        if !(away && gone) {
+            return None;
+        }
+        unseen_refusal(
+            facts.program(),
+            facts.told_to_end,
+            entry.pane.jar_socket(),
+            false,
+        )
+    }
+
+    /// Why `^a R` can't end the program the jar at `socket` holds, if it
+    /// can't: nothing can tell whether the jar runs, this spyc has no token
+    /// for it, or another spyc owns it, as the jar says within [`ASK_OWNER`].
+    /// A jar that doesn't answer in time is asked again by the restart's
+    /// worker, which refuses the same way. With `told`, a kill went to the
+    /// program, and nothing here says it runs on (#1792).
+    fn restart_refused(
+        &self,
+        socket: &Path,
+        process: Option<jar::JarProcess>,
+        told: bool,
+    ) -> Option<String> {
+        if let Some(jar) = jar::unreached(socket, process) {
+            return Some(format!(
+                "restart: nothing was started; this tab's jar still runs (pid {}) but can't be \
+                 reached at {}. ^a R tries again once it can be reached",
+                jar.pid,
+                socket.display()
+            ));
+        }
+        if jar::place::socket_state(socket) == jar::place::SocketState::Unknown {
+            return Some(format!(
+                "restart: nothing was started; spyc can't tell whether this tab's jar at {} still runs",
+                socket.display()
+            ));
+        }
+        if !jar::token_known(self.runtime.jar_place.as_ref(), socket) {
+            return Some(
+                "restart: nothing was started; this spyc has no token for this tab's jar, so \
+                 can't end its program there"
+                    .into(),
+            );
+        }
+        let jar::OtherSpyc(owner) = jar::owned_elsewhere_now(socket, ASK_OWNER)?;
+        let pid = owner.map_or_else(String::new, |p| format!(" (pid {p})"));
+        let runs = if told {
+            ""
+        } else {
+            ", where its program runs on"
+        };
+        Some(format!(
+            "restart: nothing was started; another spyc{pid} owns this tab's jar{runs}"
+        ))
+    }
+
+    /// Whether a restart nobody confirmed leaves the tab at `idx` alone: its
+    /// jar may still hold its program, and nothing of it runs here.
+    pub(in crate::app) fn refuses_restart_beside_its_jar(&mut self, idx: usize) -> bool {
+        if let Some(why) = self.left_by_a_lost_jar(idx) {
+            self.state.flash_error(why);
+            return true;
+        }
+        let Some(entry) = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.tabs().get(idx))
+        else {
+            return false;
+        };
+        let away = entry.pane.detached() || entry.pane.is_closed();
+        if !away
+            || jar::held(entry.pane.jar_socket(), entry.pane.host.jar_facts().process).is_none()
+        {
+            return false;
+        }
+        let held = if entry.pane.host.jar_facts().told_to_end {
+            held_program(true)
+        } else {
+            "program still runs in its jar without this spyc"
+        };
+        self.state.flash_info(format!(
+            "restart: this tab's {held}; ^a R ends it there first"
+        ));
+        true
+    }
+}
+
+/// What a restart says of the program a tab's jar may still hold: once a
+/// kill went to it, never that it still runs (#1792).
+const fn held_program(told: bool) -> &'static str {
+    if told {
+        "program was told to end in its jar, and its end wasn't seen"
+    } else {
+        "program still runs in its jar"
+    }
+}

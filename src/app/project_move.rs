@@ -67,7 +67,8 @@ pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
 
 /// A detached project's session jar, started or not.
 pub(super) struct MovedStart {
-    label: String,
+    /// What moved, as its flashes name it.
+    shown: String,
     name: String,
     started: Result<(), String>,
 }
@@ -148,11 +149,19 @@ impl App {
             }
             let tabs = project.pane_tabs.as_ref()?.tabs();
             if let Some(e) = tabs.iter().find(|e| e.pane.starting()) {
-                return Some(format!("the tab {} is still starting", e.info.label));
+                return Some(format!(
+                    "the tab {} is still starting",
+                    e.info.shown_label()
+                ));
             }
             tabs.iter()
                 .find(|e| !e.pane.is_closed() && !e.pane.host.jarred())
-                .map(|e| format!("the tab {} runs outside a jar and would end", e.info.label))
+                .map(|e| {
+                    format!(
+                        "the tab {} runs outside a jar and would end",
+                        e.info.shown_label()
+                    )
+                })
         })
     }
 
@@ -249,14 +258,15 @@ impl App {
     }
 
     /// Start session `name`'s own jar, its spyc running at once in `cwd`, on a
-    /// worker: it waits for the jar's socket.
-    fn start_moved_session(&mut self, label: String, name: String, cwd: PathBuf) {
+    /// worker: it waits for the jar's socket. `shown` is what moved, as its
+    /// flashes name it.
+    fn start_moved_session(&mut self, shown: String, name: String, cwd: PathBuf) {
         let _step = crate::handover_fault::step();
         let exe = match crate::paths::installed_spyc() {
             Ok(exe) => exe,
             Err(e) => {
                 self.state.flash_error(format!(
-                    "{label}'s session {name} didn't start ({e:#}); \
+                    "{shown}'s session {name} didn't start ({e:#}); \
                      its tabs run on in their jars, and `spyc -r` takes them back"
                 ));
                 return;
@@ -267,13 +277,14 @@ impl App {
             .runtime
             .moved_starts
             .sender_waking(self.loop_waker(Wake::PaneStart));
-        let (for_work, named) = (label.clone(), name.clone());
+        let (for_work, named) = (shown.clone(), name.clone());
         let place = self.runtime.jar_place.clone();
         spawn_worker(
             results,
             move || {
                 let _step = crate::handover_fault::step();
-                let argv = vec![exe.display().to_string()];
+                let mut argv = vec![exe.display().to_string()];
+                argv.extend(spyc_jar::knobs::spyc_args());
                 let started = crate::pane::jar::session::start(place, &named, argv, &cwd, size)
                     .map(drop)
                     .map_err(|e| format!("{e:#}"));
@@ -288,13 +299,13 @@ impl App {
                     }
                 }
                 MovedStart {
-                    label: for_work,
+                    shown: for_work,
                     name: named,
                     started,
                 }
             },
             move |why| MovedStart {
-                label,
+                shown,
                 name,
                 started: Err(why),
             },
@@ -307,17 +318,17 @@ impl App {
         let landed = self.runtime.moved_starts.drain();
         let drawn = !landed.is_empty();
         for MovedStart {
-            label,
+            shown,
             name,
             started,
         } in landed
         {
             match started {
                 Ok(()) => self.state.flash_info(format!(
-                    "{label} runs on as session {name}: `spyc attach {name}` reaches it"
+                    "{shown} runs on as session {name}: `spyc attach {name}` reaches it"
                 )),
                 Err(why) => self.state.flash_error(format!(
-                    "{label}'s session {name} didn't start ({why}); \
+                    "{shown}'s session {name} didn't start ({why}); \
                      its tabs run on in their jars, and `spyc -r` takes them back"
                 )),
             }
@@ -338,7 +349,7 @@ impl App {
             let tabs = self.runtime.project().pane_tabs.as_ref();
             let info = &tabs.expect("tab_to_move found the tab").tabs()[index].info;
             (
-                info.label.clone(),
+                info.shown_label(),
                 info.id.clone(),
                 info.claim_owner.clone(),
             )
@@ -408,7 +419,7 @@ impl App {
         } else {
             return Some(index);
         };
-        let label = entry.info.label.clone();
+        let label = entry.info.shown_label();
         self.state
             .flash_error(format!("can't detach tab {label}: {why}"));
         None
@@ -955,7 +966,11 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
     let Some(live) = info.carried_live.take().filter(|_| adopted) else {
         return;
     };
-    let Some(status) = AgentActivity::reportable(&live.status) else {
+    // A state a later spyc knows and this one doesn't lands as working,
+    // as a report of it would (#1449 H11).
+    let Some(status) =
+        crate::mcp_cmd::applied_status(&live.status).and_then(AgentActivity::reportable)
+    else {
         return;
     };
     let now = Instant::now();
@@ -999,5 +1014,18 @@ mod tests {
         assert_eq!(info.activity, AgentActivity::Unknown);
         assert!(info.reported.is_none());
         assert!(info.carried_live.is_none());
+    }
+
+    /// #1449 H11 on the move path: a project moved from a later spyc carries
+    /// a state this spyc doesn't know, and it lands as working.
+    #[test]
+    fn a_carried_state_this_spyc_doesnt_know_lands_as_working() {
+        let mut info = carrying("a-later-state");
+        land_carried_status(&mut info, true);
+        assert_eq!(
+            info.activity,
+            AgentActivity::Working,
+            "the carried state was dropped"
+        );
     }
 }

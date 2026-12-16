@@ -2,6 +2,8 @@
 //! standard input and kept `0600` under spyc's state, by the socket's name, so
 //! a spyc after a crash can take its jars back. Never in an argument or the
 //! environment, where any process of the user's can read it.
+//!
+//! Forgetting a token takes the jar's start mark with it (`start_mark`).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -177,6 +179,16 @@ pub fn take_notes() -> Vec<String> {
     )
 }
 
+/// Whether this spyc has the token of the jar at `socket`, kept in `place`
+/// (this user's when `None`): without it, it can neither take the jar back
+/// nor end its program.
+pub fn known(place: Option<&Place>, socket: &Path) -> bool {
+    match place {
+        Some(place) => load(place, socket).is_some(),
+        None => super::place::tokens_dir().is_ok_and(|dir| load_in(&dir, socket).is_some()),
+    }
+}
+
 /// The token saved for the jar at `socket`.
 pub(super) fn load(place: &Place, socket: &Path) -> Option<Vec<u8>> {
     load_in(&place.tokens, socket)
@@ -187,11 +199,16 @@ pub(super) fn load(place: &Place, socket: &Path) -> Option<Vec<u8>> {
 /// a link and without waiting, so a FIFO put at the path can't hold the read,
 /// and checked on the open handle, so what is read is what was checked.
 pub(super) fn load_in(dir: &Path, socket: &Path) -> Option<Vec<u8>> {
+    read_own(&path_in(dir, socket)?)
+}
+
+/// What this user's own regular file at `path` holds, trimmed, read as
+/// [`load_in`] reads a token.
+pub(super) fn read_own(path: &Path) -> Option<Vec<u8>> {
     use rustix::fs::{FileType, Mode, OFlags};
     use std::io::Read as _;
-    let path = path_in(dir, socket)?;
     let fd = rustix::fs::open(
-        &path,
+        path,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )
@@ -219,6 +236,7 @@ pub(super) fn forget_in(dir: &Path, socket: &Path) {
         let _ = std::fs::remove_file(p);
         crate::handover_fault::wrote(crate::handover_fault::Wrote::TokenForgotten);
     }
+    super::start_mark::forget_in(dir, socket);
 }
 
 #[cfg(test)]

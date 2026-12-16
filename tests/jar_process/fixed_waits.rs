@@ -120,6 +120,10 @@ fn sources() -> Vec<Source> {
             include_str!("../handover_faults.rs"),
         ),
         whole(
+            "tests/handover_faults/panics.rs",
+            include_str!("../handover_faults/panics.rs"),
+        ),
+        whole(
             "crates/spyc-jar/tests/wire_v1.rs",
             include_str!("../../crates/spyc-jar/tests/wire_v1.rs"),
         ),
@@ -318,6 +322,14 @@ const KEPT: &[Kept] = &[
         "a reader the jar carried stays open and goes quiet once it has its upgraded: an absence nothing reports",
     ),
     kept(
+        "tests/jar_process/upgrade.rs",
+        "a_holder_held_mid_blob_still_hands_the_program_over",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(HOLDER_HELD);",
+        1,
+        "a holder held mid-blob past the 2 s a new image once waited for the blob's next byte: a new image that waits on reports nothing, and load only lengthens the hold",
+    ),
+    kept(
         "tests/jar_process/ownership.rs",
         "an_owner_that_pings_keeps_its_lease_while_it_stops_reading",
         Shape::Deadline,
@@ -359,6 +371,14 @@ const KEPT: &[Kept] = &[
     ),
     kept(
         "tests/jar_process.rs",
+        "a_lookup_that_wont_read_outlives_a_later_one",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(Duration::from_millis(1500));",
+        1,
+        "a flood late in a lookup's 5 s, after a later lookup's welcome: the clock is the case, and the order the jar closes the two in is the verdict",
+    ),
+    kept(
+        "tests/jar_process.rs",
         "tokenless_connections_cannot_exhaust_the_jars_descriptors",
         Shape::SleepThenAssert,
         "std::thread::sleep(Duration::from_secs(3));",
@@ -388,6 +408,46 @@ const KEPT: &[Kept] = &[
         "std::thread::sleep(Duration::from_secs(12));",
         1,
         "a CPU sample: the span is what is measured",
+    ),
+    kept(
+        "src/pane/jar/session.rs",
+        "a_missing_socket_beside_a_held_lock_is_waited_for_until_a_ctrl_c",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_ONE_LINK_WAIT);",
+        1,
+        "a session jar's socket missing past the 20 s spyc once gave up at, its lock held: a link waiting on a live jar reports nothing, and load only lengthens the hold",
+    ),
+    kept(
+        "src/pane/jar/session.rs",
+        "a_refusing_socket_beside_a_held_lock_is_waited_for_until_a_ctrl_c",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_ONE_LINK_WAIT);",
+        1,
+        "a session jar's socket refusing past the 20 s spyc once gave up at, its lock held: a link waiting on a live jar reports nothing, and load only lengthens the hold",
+    ),
+    kept(
+        "src/pane/jar/session.rs",
+        "a_session_jar_slow_to_welcome_is_waited_for_while_its_lock_is_held",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_ONE_LINK_WAIT);",
+        1,
+        "a session jar silent past the 20 s spyc once waited for its welcome: a link waiting on a live jar reports nothing, and load only lengthens the hold",
+    ),
+    kept(
+        "tests/session_jar.rs",
+        "ctrl_c_from_an_attached_terminal_ends_a_spyc_waiting_on_its_wedged_session_jar",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_ONE_LINK_WAIT);",
+        1,
+        "a session jar held past the 20 s spyc once waited to link to it, so the ^C reaches a spyc still waiting: the assertion after it is a premise, and load only lengthens the hold",
+    ),
+    kept(
+        "tests/session_jar.rs",
+        "a_session_jar_slow_past_spycs_link_wait_starts_no_program_twice",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(PAST_THE_LINK_WAIT);",
+        1,
+        "a session jar held past the 20 s spyc once waited to link to it: a spyc waiting on a live jar reports nothing, and load only lengthens the hold",
     ),
     kept(
         "tests/jar_adopt.rs",
@@ -554,9 +614,12 @@ fn compares(s: &str, what: &str) -> bool {
     false
 }
 
-/// Every site of the three shapes in `src`: (function, shape, line text,
-/// line number), and how many sleeps it read.
-fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
+/// A site: its function, its shape, its line's text, which of the
+/// function's lines with that text it is (from 1), and its line number.
+type Site = (String, Shape, String, usize, usize);
+
+/// Every site of the shapes in `src`, and how many sleeps it read.
+fn sites(src: &Source) -> (Vec<Site>, usize) {
     let lines: Vec<&str> = src.text.lines().collect();
     let mut found = Vec::new();
     let mut sleeps = 0;
@@ -566,6 +629,7 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
         }
         let t = line.trim();
         let (start, function) = function_at(&lines, i);
+        let nth = lines[start..=i].iter().filter(|l| l.trim() == t).count();
         if is_sleep(t) {
             sleeps += 1;
             let mut depth = indent(line);
@@ -599,6 +663,7 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
                             function.clone(),
                             Shape::SleepThenAssert,
                             t.to_string(),
+                            nth,
                             i + 1,
                         ));
                     }
@@ -645,14 +710,20 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
                 || s.contains(">= Duration::")
                 || clocks.iter().any(|v| !v.is_empty() && compares(&s, v))
             {
-                found.push((function.clone(), Shape::ClockVerdict, t.to_string(), i + 1));
+                found.push((
+                    function.clone(),
+                    Shape::ClockVerdict,
+                    t.to_string(),
+                    nth,
+                    i + 1,
+                ));
             }
         }
         if src.path.starts_with("tests/jar_process")
             && !t.starts_with("const WAIT")
             && (has_word(t, "WAIT") || (t.contains("Instant::now() +") && !t.contains("_AT_MOST")))
         {
-            found.push((function.clone(), Shape::Deadline, t.to_string(), i + 1));
+            found.push((function.clone(), Shape::Deadline, t.to_string(), nth, i + 1));
         }
         if let Some(rest) = t.strip_prefix("while Instant::now() < ")
             && let Some(w) = rest.strip_suffix(" {")
@@ -673,39 +744,30 @@ fn sites(src: &Source) -> (Vec<(String, Shape, String, usize)>, usize) {
                         || l.contains("=> return")
                 });
             if set && !leaves {
-                found.push((function, Shape::FixedWindow, t.to_string(), i + 1));
+                found.push((function, Shape::FixedWindow, t.to_string(), nth, i + 1));
             }
         }
     }
     (found, sleeps)
 }
 
-#[test]
-fn no_fixed_wait_concludes_a_jar_test() {
-    let sources = sources();
+/// What the guard finds in `sources` against `kept`: the sites no entry
+/// keeps, the entries no site matches, and how many sleeps it read.
+fn check(sources: &[Source], kept: &[Kept]) -> (Vec<String>, Vec<String>, usize) {
     let mut offenders = Vec::new();
-    let mut kept_seen = vec![false; KEPT.len()];
+    let mut kept_seen = vec![false; kept.len()];
     let mut sleeps = 0;
-    for src in &sources {
-        assert!(
-            src.text.contains("#[test]"),
-            "{}: no test read; the guard would check nothing",
-            src.path
-        );
+    for src in sources {
         let (found, n) = sites(src);
         sleeps += n;
-        for (i, (function, shape, text, line)) in found.iter().enumerate() {
+        for (function, shape, text, nth, line) in &found {
             let (function, shape, text) = (function.as_str(), *shape, text.as_str());
-            let count = found[..=i]
-                .iter()
-                .filter(|(f, s, t, _)| f == function && *s == shape && t == text)
-                .count();
-            match KEPT.iter().position(|k| {
+            match kept.iter().position(|k| {
                 k.path == src.path
                     && k.function == function
                     && k.shape == shape
                     && k.line == text
-                    && k.nth == count
+                    && k.nth == *nth
             }) {
                 Some(k) => kept_seen[k] = true,
                 None => offenders.push(format!(
@@ -715,6 +777,31 @@ fn no_fixed_wait_concludes_a_jar_test() {
             }
         }
     }
+    let stale = kept
+        .iter()
+        .zip(&kept_seen)
+        .filter(|(_, seen)| !**seen)
+        .map(|(k, _)| {
+            format!(
+                "{} {} {:?} {:?} #{}: {}",
+                k.path, k.function, k.shape, k.line, k.nth, k.why
+            )
+        })
+        .collect();
+    (offenders, stale, sleeps)
+}
+
+#[test]
+fn no_fixed_wait_concludes_a_jar_test() {
+    let sources = sources();
+    for src in &sources {
+        assert!(
+            src.text.contains("#[test]"),
+            "{}: no test read; the guard would check nothing",
+            src.path
+        );
+    }
+    let (offenders, stale, sleeps) = check(&sources, KEPT);
     // Fails closed: the files hold dozens of polling sleeps, so a guard that
     // counts few is reading the wrong thing.
     assert!(
@@ -727,19 +814,35 @@ fn no_fixed_wait_concludes_a_jar_test() {
          `Instant::now() < deadline`:\n{}",
         offenders.join("\n")
     );
-    let stale: Vec<_> = KEPT
-        .iter()
-        .zip(&kept_seen)
-        .filter(|(_, seen)| !**seen)
-        .map(|(k, _)| {
-            format!(
-                "{} {} {:?} {:?} #{}: {}",
-                k.path, k.function, k.shape, k.line, k.nth, k.why
-            )
-        })
-        .collect();
     assert!(
         stale.is_empty(),
         "kept sites that no longer match: {stale:?}"
+    );
+}
+
+/// An entry keeps the one line it names: a second sleep with the same text
+/// as a kept one, straight after it and before an assertion, is a site of
+/// its own.
+#[test]
+fn a_kept_site_keeps_only_its_own_line() {
+    let probe = [Source {
+        path: "tests/probe.rs",
+        text: "#[test]\nfn probe() {\n    std::thread::sleep(Duration::from_millis(1500));\n    std::thread::sleep(Duration::from_millis(1500));\n    assert!(done());\n}\n".to_string(),
+    }];
+    let entries = [kept(
+        "tests/probe.rs",
+        "probe",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(Duration::from_millis(1500));",
+        1,
+        "the probe's one kept sleep",
+    )];
+    let (offenders, stale, _) = check(&probe, &entries);
+    assert!(
+        offenders
+            .iter()
+            .any(|o| o.starts_with("tests/probe.rs:4 in probe:")),
+        "an entry for a function's first sleep kept a second one with the same text: \
+         offenders {offenders:?}, stale {stale:?}"
     );
 }

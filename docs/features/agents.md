@@ -63,6 +63,19 @@ claude side; codex has no equivalent enterprise hook.
 
 Claude can query and control the workspace through these tools:
 
+What a tool answers that spyc didn't write, such as a tab's label, a file,
+branch or worktree name, a commit's subject or another agent's scope claim,
+reaches the agent with its control and format characters escaped
+(`\u{202e}`), and each description says so; spyc keeps the text as given
+everywhere else. Nothing is cut, so a path or a name handed back still
+works, and one or two zero-width joiners between letters stay as they are,
+so an emoji sequence or a Persian word comes back as it is on disk. A
+file's own text, from `get_file_content` or the lines of a `git_diff`
+patch, comes as it is; the file names in the patch's headers are escaped.
+A content search hit's `text` is a preview of the line, not the line: at
+most 400 characters (`cut` says when it was cut), tabs widened and control
+characters drawn as `·`. `get_file_content` gives the line as it is.
+
 **Read tools:**
 - **`get_spyc_context`** -- returns cwd, cursor file, picks, inventory,
   active filter, git branch, `project_home`, `session_name`, plus the
@@ -153,7 +166,7 @@ a pane is never stranded.
   Returns repo-relative paths, fzf-style ranked.
 - **`search_content(pattern, [limit])`** -- regex content search,
   with the same matcher as `:grep`. Returns
-  `{path, line, col, text}` objects.
+  `{path, line, col, text, cut}` objects, `text` a preview of the line.
 - **`search_picks(pattern, [limit])`** -- *spyc-shaped*: content
   search restricted to the user's currently-picked files. Picks
   are TUI multi-select state Claude can't see otherwise, so this
@@ -278,7 +291,10 @@ Claude Code and Antigravity (`agy`), context is a token count followed by the
 agent's own window percentage and its five-hour and seven-day quota usage once
 spyc's `statusLine` wrapper forwards them, each with when it resets: local
 clock time (`↻3:40pm`, `↻Thu 9am`), or the time left with
-`[pane] agent_hud_resets = "countdown"`. Antigravity tabs also show Google AI
+`[pane] agent_hud_resets = "countdown"`. A Claude Code tab shows the
+five-hour and seven-day windows its own Claude Code last reported, never
+another tab's, since tabs can run under different accounts after a `/login`;
+a tab that hasn't reported yet shows none. Antigravity tabs also show Google AI
 Pro's `argon` weekly quota once half-spent (as `7d` on an Argon model), a
 pace run-out estimate
 (`~…`) in `countdown` mode when burning faster than linear window pace, step

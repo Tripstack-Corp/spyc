@@ -192,7 +192,7 @@ impl App {
             .find(|e| Some(e.info.id.as_str()) == chosen)?;
         Some((
             entry.info.id.clone(),
-            entry.info.label.clone(),
+            entry.info.shown_label(),
             entry.pane.host.jar_signals()?,
             entry.pane.jar_socket()?.to_path_buf(),
         ))
@@ -202,15 +202,15 @@ impl App {
     pub(crate) fn apply_jar_upgrades(&mut self) -> bool {
         let landed = self.runtime.jar_upgrade_results.drain();
         let mut drawn = false;
-        for (id, label, looked) in landed {
+        for (id, shown, looked) in landed {
             self.runtime.jar_upgrades.in_flight = None;
             let origin = (!id.is_empty()).then(|| self.tab_origin(&id));
-            drawn |= self.noting_from(origin, |app| app.land_jar_upgrade(id, &label, looked));
+            drawn |= self.noting_from(origin, |app| app.land_jar_upgrade(id, &shown, looked));
         }
         drawn
     }
 
-    fn land_jar_upgrade(&mut self, id: String, label: &str, looked: Looked) -> bool {
+    fn land_jar_upgrade(&mut self, id: String, shown: &str, looked: Looked) -> bool {
         let ups = &mut self.runtime.jar_upgrades;
         match looked {
             Looked::Current | Looked::Short(UpgradeAnswer::Lost) => {
@@ -222,7 +222,7 @@ impl App {
                 ups.busy.remove(&id);
                 ups.settled.insert(id);
                 self.state
-                    .flash_info(format!("{label}: its jar runs {build} now"));
+                    .flash_info(format!("{shown}: its jar runs {build} now"));
                 true
             }
             Looked::Short(UpgradeAnswer::Busy(why)) => {
@@ -230,7 +230,7 @@ impl App {
                 if let Some(pause) = BUSY_RETRY.get(tries) {
                     ups.busy.insert(id, (tries + 1, Instant::now() + *pause));
                 } else {
-                    crate::spyc_debug!("jar upgrade: {label} stayed busy ({why}); next start");
+                    crate::spyc_debug!("jar upgrade: {shown} stayed busy ({why}); next start");
                     ups.busy.remove(&id);
                     ups.settled.insert(id);
                 }
@@ -246,7 +246,7 @@ impl App {
                 };
                 ups.stopped = Some(why.clone());
                 self.state.flash_error(format!(
-                    "jar upgrade stopped: {label}'s jar: {why}; the other jars run on their build"
+                    "jar upgrade stopped: {shown}'s jar: {why}; the other jars run on their build"
                 ));
                 true
             }
@@ -406,9 +406,8 @@ mod tests {
                     if t.starts_with("//") {
                         continue;
                     }
-                    let built =
-                        t.contains("Msg::Upgrade {") && !t.contains("if let ") && !t.contains("=>");
-                    let asked = t.contains(".upgrade(") && t.contains(',');
+                    let built = builds_an_upgrade(t);
+                    let asked = t.contains(".upgrade(") && !t.contains(".upgrade()");
                     let looked = t.contains("look(&signals");
                     let chosen = t.contains("= upgrade_target(");
                     if built || asked || looked || chosen {
@@ -428,6 +427,41 @@ mod tests {
             ],
             "an upgrade spyc asks for names upgrade_target's entry"
         );
+    }
+
+    /// Whether `line` builds an `upgrade` request: any `Msg::Upgrade {` but
+    /// a pattern's, which follows a `let`, matches `{ .. }`, or opens a
+    /// match arm. A request built inside a call or an `if let` counts.
+    fn builds_an_upgrade(line: &str) -> bool {
+        const AT: &str = "Msg::Upgrade {";
+        line.match_indices(AT).any(|(i, _)| {
+            let before = line[..i].trim_end();
+            let after = line[i + AT.len()..].trim_start();
+            let arm = (before.is_empty() || before.ends_with('|')) && line.contains("=>");
+            !(before.ends_with("let") || after.starts_with("..") || arm)
+        })
+    }
+
+    /// Refuter round 3: a request built inside a call or an `if let` is
+    /// found; a pattern isn't.
+    #[test]
+    fn a_request_built_anywhere_is_found_and_a_pattern_isnt() {
+        for built in [
+            "if let Err(e) = link.out.send(&Msg::Upgrade { binary: beside }) {",
+            "let ask = Msg::Upgrade {",
+            "send(Msg::Upgrade { binary })",
+        ] {
+            assert!(builds_an_upgrade(built), "{built}");
+        }
+        for pattern in [
+            "if let Msg::Upgrade { binary } = msg {",
+            "Msg::Upgrade { binary } => begin(binary),",
+            "if let Msg::Upgrade { .. } = jar.next() {",
+            "matches!(m, Msg::Upgrade { .. })",
+            "| Msg::Upgrade { .. } => {}",
+        ] {
+            assert!(!builds_an_upgrade(pattern), "{pattern}");
+        }
     }
 
     /// C11: the store's fallback to the `spyc-jar` beside spyc is said to

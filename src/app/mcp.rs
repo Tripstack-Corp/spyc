@@ -8,6 +8,7 @@
 //! view + writable tools follow the column the user is working in.
 
 use super::App;
+use crate::pane::tabs::AsGiven;
 
 /// A report's backstop expiry: what it asked for, within its status's cap,
 /// which is also the default. Non-blocked reports fall back to output timing
@@ -258,12 +259,13 @@ impl App {
                 }
                 self.state.rebuild_rows();
                 let count = self.state.cur().rows.len();
+                // An agent's pattern, so cleaned before it is flashed (#1868).
                 let label = self
                     .state
                     .cur()
                     .temp_filter
                     .as_deref()
-                    .unwrap_or("(cleared)");
+                    .map_or_else(|| "(cleared)".to_owned(), spyc_jar::clean::shown_name);
                 self.state.flash_info(format!("[mcp] filter: {label}"));
                 self.write_context();
                 McpResponse::Ok {
@@ -383,7 +385,7 @@ impl App {
                 };
                 let info = &tabs.tabs()[idx].info;
                 let owner = info.claim_owner.clone();
-                let owner_label = info.label.clone();
+                let owner_label = info.label.as_given(AsGiven::ScopeClaimOwner).to_owned();
                 // Opaque monotonic-ish id (one past the current max). Reuse after a
                 // full release is harmless — waiters key on paths, not id.
                 let claim_id = self
@@ -736,6 +738,7 @@ impl App {
         } = report;
         let keep_detail = self.state.active_project().config.notify.blocked_detail;
         let detail = waiting::take_detail(hook_event.as_mut(), keep_detail);
+        let status = known_status(status);
         let Some(activity) = report_activity(&status) else {
             return McpResponse::Error {
                 message: format!("unknown status: {status}"),
@@ -818,23 +821,29 @@ impl App {
             entry.info.activity = live.status;
         }
         let pane_id = entry.info.id.clone();
-        let label = entry.info.label.clone();
+        let label = entry
+            .info
+            .label
+            .as_given(AsGiven::ReportStatusAnswer)
+            .to_owned();
         self.state.agent_hud_status_reported(&pane_id);
         report_answer(&status, idx + 1, &label, decision.err())
     }
 }
 
 /// What a status report answers: set, or recorded with why it wasn't applied.
+/// `tab` is the tab's label whole, which `mcp::answer` cleans on its way
+/// out, never cut (owner's ruling 6, #1977).
 fn report_answer(
     status: &str,
     pane: usize,
-    label: &str,
+    tab: &str,
     ignored: Option<&str>,
 ) -> crate::mcp_cmd::McpResponse {
     let message = match ignored {
-        None => format!("status '{status}' set for pane {pane} ({label})"),
+        None => format!("status '{status}' set for pane {pane} ({tab})"),
         Some(reason) => {
-            format!("status '{status}' recorded for pane {pane} ({label}); not applied: {reason}")
+            format!("status '{status}' recorded for pane {pane} ({tab}); not applied: {reason}")
         }
     };
     crate::mcp_cmd::McpResponse::Ok { message }
@@ -905,9 +914,20 @@ fn hold_waiting(
         message: format!(
             "status 'waiting' recorded for pane {} ({}); not applied: {HELD_FOR_TURN_END}",
             idx + 1,
-            info.label
+            info.label.as_given(AsGiven::HeldStatusAnswer)
         ),
     }
+}
+
+/// The state a report names, one this spyc doesn't know read as `working`,
+/// the nearest known state (#1449 H11): a status hook runs the installed
+/// spyc, which a later install may have taught a state this running spyc
+/// predates, and the tab's dot should move rather than stay where it was.
+/// An empty name, or `unknown`, stays as it is, and is refused
+/// ([`crate::mcp_cmd::applied_status`]).
+fn known_status(status: String) -> String {
+    let applied = crate::mcp_cmd::applied_status(&status).map(str::to_owned);
+    applied.unwrap_or(status)
 }
 
 /// The state a `report_status` name sets, Codex's correlated question

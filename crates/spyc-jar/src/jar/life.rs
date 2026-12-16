@@ -152,7 +152,8 @@ pub(super) fn wait_child(shared: &Shared) {
     let pid = i32::try_from(shared.child_pid())
         .ok()
         .and_then(Pid::from_raw);
-    let exit = loop {
+    let raw = pid.map_or(0, |p| p.as_raw_nonzero().get());
+    let (exit, how, kind) = loop {
         shared.parked().insert(Who::Waiter);
         shared.wake_parked();
         if let Some(pid) = pid {
@@ -175,20 +176,23 @@ pub(super) fn wait_child(shared: &Shared) {
             }
             parked.remove(&Who::Waiter);
         }
+        reap_first_if_asked(pid);
         match rustix::process::waitpid(pid, WaitOptions::NOHANG) {
             Ok(None) => {}
             Ok(Some((_, status))) => {
-                break match (status.exit_status(), status.terminating_signal()) {
-                    (Some(code), _) => (code, false),
-                    // As the frozen `exited` fixture has it: the code is the
-                    // signal's number.
-                    (None, Some(signal)) => (signal, true),
-                    _ => (-1, false),
-                };
+                let how = crate::record::program_ended(raw, status);
+                break (ended(status), how, crate::record::Kind::ProgramEnd);
             }
-            Err(_) => break (-1, false),
+            // How the program ended is unknown, and the exit kept for it
+            // made up: the jar failed to learn it.
+            Err(e) => {
+                let line = format!("its program, pid {raw}, couldn't be reaped: {e}");
+                break ((-1, false), line, crate::record::Kind::Failure);
+            }
         }
     };
+    // Before the exit is kept, so whoever sees the exit finds the line.
+    crate::record::note(&shared.cfg.socket, kind, &how);
     let mut st = shared.lock();
     st.exit = Some(exit);
     shared.waiter_done.store(true, Ordering::SeqCst);
@@ -196,6 +200,31 @@ pub(super) fn wait_child(shared: &Shared) {
     drop(st);
     shared.wake_parked();
     shared.pump_bell.ring();
+}
+
+/// A debug build reaps the program here, its exit thrown away, when
+/// `SPYC_JAR_REAP_FAULT` is set, so the jar's own wait finds no child
+/// (`ECHILD`) and the jar can't learn how its program ended.
+#[cfg(debug_assertions)]
+fn reap_first_if_asked(pid: Option<Pid>) {
+    if pid.is_some() && crate::knobs::var_os("SPYC_JAR_REAP_FAULT").is_some() {
+        let _ = rustix::process::waitpid(pid, WaitOptions::empty());
+    }
+}
+
+#[cfg(not(debug_assertions))]
+const fn reap_first_if_asked(_: Option<Pid>) {}
+
+/// How the program ended, as the jar keeps it: its code, or the signal
+/// that ended it.
+fn ended(status: rustix::process::WaitStatus) -> (i32, bool) {
+    match (status.exit_status(), status.terminating_signal()) {
+        (Some(code), _) => (code, false),
+        // As the frozen `exited` fixture has it: the code is the signal's
+        // number.
+        (None, Some(signal)) => (signal, true),
+        _ => (-1, false),
+    }
 }
 
 /// End the jar once its program has ended and the exit was collected, or

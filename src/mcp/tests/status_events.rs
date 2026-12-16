@@ -203,7 +203,7 @@ fn report_status_accepts_waiting_with_a_cleaned_note() {
     assert_ne!(accepted["result"]["isError"], json!(true), "{accepted}");
     let (status, note) = seen_receiver.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(status, "waiting");
-    assert_eq!(note.as_deref(), Some("CI on #641 [2J"));
+    assert_eq!(note.as_deref(), Some(r"CI on\n#641\u{1b}[2J"));
 
     let refused = call(json!({"status":"unknown"}));
     assert_eq!(refused["result"]["isError"], json!(true), "{refused}");
@@ -386,4 +386,44 @@ fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
     assert!(format!("{old:#}").contains("predates"), "{old:#}");
     let got = heard_until_now();
     assert!(got.is_empty(), "an old spyc's loop hears nothing: {got:?}");
+}
+
+/// #1449 H11: a status hook reaches spyc over its socket, so a state a
+/// later install added counts as working on that path too, not only once
+/// the loop has it: the socket passes the report on rather than refusing it.
+#[test]
+fn a_hooks_state_this_spyc_doesnt_know_reaches_the_loop_over_the_socket() {
+    let (sender, receiver) = mpsc::channel::<McpRequest>();
+    let (seen_sender, seen_receiver) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        for request in receiver {
+            if let McpCommand::ReportStatus { status, .. } = &request.command {
+                let _ = seen_sender.send(status.clone());
+            }
+            let _ = request.reply.send(McpResponse::Ok {
+                message: "ok".into(),
+            });
+        }
+    });
+    let request = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call",
+    "params":{"name":"report_status", "arguments":{
+        "status":"a-later-state", "pane_id":"pane-1"
+    }}});
+    let mut output = Vec::new();
+    dispatch(
+        &mut output,
+        &request.to_string(),
+        Path::new("/tmp"),
+        Some(&sender),
+    )
+    .unwrap();
+    let reply = parse_response(&output);
+    drop(sender);
+    worker.join().unwrap();
+    // The loop has taken every request `dispatch` sent it.
+    let seen = seen_receiver.try_recv();
+    assert!(
+        seen.is_ok(),
+        "a hook's state this spyc doesn't know never reached the loop: {reply}"
+    );
 }

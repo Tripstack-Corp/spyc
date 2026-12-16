@@ -103,10 +103,15 @@ impl Jar {
         Self::spawn(Some(prelude.to_string()), &[], None, &[], argv)
     }
 
-    /// [`Jar::start_after`], started from this thread with `blocked`
-    /// blocked, so the jar inherits them blocked; the thread's mask is put
-    /// back after.
-    fn start_blocking(blocked: &[nix::sys::signal::Signal], prelude: &str, argv: &[&str]) -> Self {
+    /// [`Jar::start_after`], with `env` in the jar's environment, started
+    /// from this thread with `blocked` blocked, so the jar inherits them
+    /// blocked; the thread's mask is put back after.
+    fn start_blocking(
+        blocked: &[nix::sys::signal::Signal],
+        prelude: &str,
+        env: &[(&str, &std::path::Path)],
+        argv: &[&str],
+    ) -> Self {
         use nix::sys::signal::{SigSet, SigmaskHow, pthread_sigmask};
         let mut set = SigSet::empty();
         for signal in blocked {
@@ -114,7 +119,7 @@ impl Jar {
         }
         let mut was = SigSet::empty();
         pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&set), Some(&mut was)).expect("block");
-        let jar = Self::start_after(prelude, argv);
+        let jar = Self::spawn(Some(prelude.to_string()), env, None, &[], argv);
         pthread_sigmask(SigmaskHow::SIG_SETMASK, Some(&was), None).expect("unblock");
         jar
     }
@@ -234,7 +239,13 @@ impl Jar {
             c
         };
         test_jars::tie(&mut command);
+        // A jar's standard error is a person's to read, and tests compare it
+        // exactly: with `RUST_BACKTRACE` or `RUST_LIB_BACKTRACE` set, as CI
+        // sets it, anyhow adds a backtrace after the `Error:` line. A test
+        // that wants one sets it in `env`.
         let process = command
+            .env_remove("RUST_BACKTRACE")
+            .env_remove("RUST_LIB_BACKTRACE")
             .env("SPYC_JAR_STRETCH", STRETCHED)
             .envs(env.iter().copied())
             .args(["--wire", "1"])
@@ -285,7 +296,11 @@ impl Jar {
         let waiting = || process.try_wait().ok().flatten().is_none() && !patience.over();
         let (client, welcome) =
             Client::connect_while(&socket, role, WAIT, TOKEN, waiting).expect("connect");
-        if let Msg::Welcome { child_pid, .. } = welcome {
+        // A held jar's lookup is welcomed with no program (pid 0): the jar's
+        // program stays the one this test's drop kills.
+        if let Msg::Welcome { child_pid, .. } = welcome
+            && child_pid != 0
+        {
             self.program = Some(child_pid);
         }
         (client, welcome)
@@ -2161,9 +2176,6 @@ fn answered_at(
     })
 }
 
-/// Ask on `client` for an upgrade to a copy of the jar's binary, and return
-/// the new build, or how the jar refused. Call it once a test: the copy is
-/// running afterwards.
 /// What `ps` shows as the command line of process `pid`.
 fn command_line(pid: u32) -> String {
     let out = Command::new("ps")
@@ -2173,13 +2185,45 @@ fn command_line(pid: u32) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+/// Ask on `client` for an upgrade to a copy of the jar's binary, and return
+/// the new build, or how the jar refused: [`upgrade_binary`]. Call it once a
+/// test: the copy is running afterwards.
 fn upgrade(jar: &Jar, client: &mut Client) -> Result<String, String> {
-    let next = next_binary(jar.dir.path());
+    upgrade_binary(client, &next_binary(jar.dir.path()))
+}
+
+/// [`upgrade`] asked once: a busy answer is the answer, for a test that
+/// makes the jar busy on purpose.
+fn upgrade_once(jar: &Jar, client: &mut Client) -> Result<String, String> {
+    upgrade_asked(client, &next_binary(jar.dir.path())).map_err(|(_, why)| why)
+}
+
+/// Ask on `client` for an upgrade to `binary`, and return the new build, or
+/// how the jar refused. A busy answer (reason 5) is asked again, each time
+/// once the jar has answered: a slow machine's check of the new binary runs
+/// past its limit, and the jar says the upgrade can be tried again (#2040).
+/// Any other refusal is the answer.
+fn upgrade_binary(client: &mut Client, binary: &std::path::Path) -> Result<String, String> {
+    let mut patience = Patience::new("an upgrade the jar answers busy");
+    loop {
+        match upgrade_asked(client, binary) {
+            Err((Some(spyc_jar::proto::reason::UPGRADE_BUSY), why)) => patience.tick(|| why),
+            answer => return answer.map_err(|(_, why)| why),
+        }
+    }
+}
+
+/// One request on `client` for an upgrade to `binary`: the new build, or the
+/// refusal's reason, when it is one, and how the request failed.
+fn upgrade_asked(
+    client: &mut Client,
+    binary: &std::path::Path,
+) -> Result<String, (Option<u16>, String)> {
     client
         .send(&Msg::Upgrade {
-            binary: next.display().to_string(),
+            binary: binary.display().to_string(),
         })
-        .map_err(|e| format!("send: {e}"))?;
+        .map_err(|e| (None, format!("send: {e}")))?;
     // The jar serves its program while it first validates the new binary,
     // and keeps every deadline meanwhile: an owner waiting for the answer
     // still pings and acknowledges, as spyc does.
@@ -2191,7 +2235,7 @@ fn upgrade(jar: &Jar, client: &mut Client) -> Result<String, String> {
         match client.recv(Duration::from_millis(100)) {
             Ok(Some(Msg::Upgraded { build })) => return Ok(build),
             Ok(Some(Msg::Refused { reason, why })) => {
-                return Err(format!("refused ({reason}): {why}"));
+                return Err((Some(reason), format!("refused ({reason}): {why}")));
             }
             Ok(Some(Msg::Output { offset, bytes })) => {
                 let _ = client.send(&Msg::Ack {
@@ -2199,14 +2243,25 @@ fn upgrade(jar: &Jar, client: &mut Client) -> Result<String, String> {
                 });
             }
             Ok(_) => {}
-            Err(e) => return Err(format!("connection: {e:#}")),
+            Err(e) => return Err((None, format!("connection: {e:#}"))),
         }
     }
-    Err("no answer".into())
+    Err((None, "no answer".into()))
 }
 
 /// A lookup's `hello` as raw bytes, the frozen fixture: no token.
 const LOOKUP_HELLO: [u8; 11] = [0, 0, 0, 7, 1, 0x80, 0, 1, 3, 0, 0];
+
+/// Write `bytes` to `s` a byte at a time, `pace` before each, while it
+/// takes them.
+fn trickled(s: &UnixStream, bytes: &[u8], pace: Duration) {
+    for b in bytes {
+        std::thread::sleep(pace);
+        if (&*s).write_all(&[*b]).is_err() {
+            return;
+        }
+    }
+}
 
 /// A connection that has said `hello` as a lookup and been welcomed, and
 /// that the test drives byte by byte from here.
@@ -2236,6 +2291,109 @@ fn describe_within(socket: &std::path::Path) -> Result<Vec<(String, String)>, St
         let _ = tx.send(spyc_jar::client::describe(&socket).map_err(|e| format!("{e:#}")));
     });
     received(&rx, "the jar's answer to a describe")
+}
+
+/// A whole frame of kind 250, which no version knows, with a byte of
+/// payload: critical (`proto::CRITICAL`), or ancillary.
+fn unknown_frame(critical: bool) -> Vec<u8> {
+    let flags = if critical {
+        spyc_jar::proto::CRITICAL
+    } else {
+        0
+    };
+    vec![0, 0, 0, 3, 250, flags, 0]
+}
+
+/// Whether the jar has shut `s`, the test's end of one of its connections,
+/// whatever of the jar's `s` still holds unread: told by the socket's state,
+/// looked at once, never by a read. Linux says so once the jar has shut both
+/// directions, macOS once its reads have ended; an error on it is an end too.
+fn shut_by_the_jar(s: &UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut fds = [PollFd::new(s, PollFlags::IN)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    matches!(poll(&mut fds, Some(&now)), Ok(n) if n > 0)
+        && fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR)
+}
+
+/// Whether `client`'s jar answers its ping `n`: false once the jar has ended
+/// its connection.
+fn answers_ping(client: &mut Client, n: u64) -> bool {
+    if client.send(&Msg::Ping { n }).is_err() {
+        return false;
+    }
+    loop {
+        match next_msg(client) {
+            Ok(Some(Msg::Pong { n: got })) if got == n => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+}
+
+/// What a lookup on `socket`'s jar is sent once its 5 s have run out while
+/// the jar worked on its answer: the jar, its question read, is held at
+/// `pause`'s point `at` until it has closed, unasked, a lookup it welcomed
+/// later, then let go, and the lookup reads to the end of its connection.
+fn sent_a_lookup_out_of_time(
+    socket: &std::path::Path,
+    pause: &pause_points::Pause,
+    at: &str,
+) -> Vec<u8> {
+    let asker = raw_lookup(socket);
+    (&asker)
+        .write_all(&spyc_jar::proto::encode(&Msg::Ping { n: 1 }))
+        .expect("the question");
+    let held = pause.reached(at);
+    let control = raw_lookup(socket);
+    let closed = (&control).read(&mut [0u8; 1]);
+    assert!(
+        matches!(closed, Ok(0)),
+        "premise: the jar closes the later lookup unasked: {closed:?}"
+    );
+    drop(held);
+    let mut sent = Vec::new();
+    let _ = (&asker).read_to_end(&mut sent);
+    sent
+}
+
+/// The refuter on #1789: whether a lookup on `socket`'s jar that sends
+/// critical frames of a kind the jar doesn't know, late in its 5 s, and never
+/// reads the `unsupported` answers, is still open when the jar closes,
+/// unasked, a lookup it welcomed 2 s after it. That the flooder's 5 s have
+/// passed is the fact the later lookup's end reports. A jar that gives each
+/// answer a whole write timeout of its own keeps the flooder open up to that
+/// timeout past its deadline: past the later lookup's end, though the
+/// flooder's deadline came first.
+fn a_lookup_that_wont_read_outlives_a_later_one(socket: &std::path::Path) -> bool {
+    let flooder = raw_lookup(socket);
+    // The two lookups' 5 s end 2 s apart, the flooder's first.
+    std::thread::sleep(Duration::from_secs(2));
+    let control = raw_lookup(socket);
+    // After the later lookup's welcome, so an answer's write that blocks with
+    // 5 s of its own would end past the later lookup's 5 s, and well inside
+    // the flooder's: more answers than the socket holds.
+    std::thread::sleep(Duration::from_millis(1500));
+    let flood: Vec<u8> = (0..5000).flat_map(|_| unknown_frame(true)).collect();
+    std::thread::scope(|s| {
+        // The jar reads the flood only as fast as its answers are taken, so
+        // it is written from a thread of its own, which ends as the flooder
+        // is shut.
+        s.spawn(|| {
+            let _ = (&flooder).write_all(&flood);
+        });
+        let closed = (&control).read(&mut [0u8; 1]);
+        assert!(
+            matches!(closed, Ok(0)),
+            "premise: the jar closes the later lookup unasked: {closed:?}"
+        );
+        let open = !shut_by_the_jar(&flooder);
+        let _ = flooder.shutdown(std::net::Shutdown::Both);
+        open
+    })
 }
 
 /// Whether process `pid` exists.

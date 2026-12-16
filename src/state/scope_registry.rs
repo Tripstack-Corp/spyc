@@ -12,11 +12,39 @@ use serde::{Deserialize, Serialize};
 /// What a claim is for. `Merging` is the state another agent's
 /// `wait_for_scope_clear` blocks on; `Editing` is informational (visible on
 /// `list_scopes` / the orchestration screen, doesn't block anyone).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ScopeIntent {
     Editing,
     Merging,
+    /// An intent a later spyc saved that this one doesn't know, as it was
+    /// read: it works as `Editing`, blocking no one, and says `unknown`
+    /// wherever it shows and in the answer to an agent. A session saves it
+    /// again as read, so the later spyc gets its own intent back. No agent
+    /// registers it.
+    Unknown(String),
+}
+
+/// Hand-written so an intent a later spyc added reads as
+/// [`ScopeIntent::Unknown`] rather than failing the parse: a claim reaches the
+/// session manifest, and one value no reader knows would lose the whole
+/// session (#1438). It keeps the claim on show and blocks no one, so no waiter
+/// waits on an intent this spyc can't judge. A non-string is a corrupt file
+/// and still errors.
+impl<'de> Deserialize<'de> for ScopeIntent {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let read = String::deserialize(d)?;
+        Ok(Self::parse(&read).unwrap_or(Self::Unknown(read)))
+    }
+}
+
+/// Written as `editing` or `merging`, and an unknown intent as it was read.
+impl Serialize for ScopeIntent {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Unknown(read) => s.serialize_str(read),
+            known => s.serialize_str(known.as_str()),
+        }
+    }
 }
 
 impl ScopeIntent {
@@ -28,10 +56,12 @@ impl ScopeIntent {
         }
     }
 
-    pub const fn as_str(self) -> &'static str {
+    /// The intent as it shows and as an agent is told it.
+    pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Editing => "editing",
             Self::Merging => "merging",
+            Self::Unknown(_) => "unknown",
         }
     }
 }

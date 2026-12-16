@@ -564,7 +564,7 @@ impl App {
         };
         for (_, tabs) in ending {
             for entry in tabs.tabs_mut() {
-                let label = entry.info.label.clone();
+                let label = entry.info.shown_label();
                 let pid = entry.pane.process_id();
                 entry
                     .pane
@@ -616,13 +616,36 @@ impl App {
         let tabs = self.runtime.every_tab_set().flat_map(|(_, tabs)| {
             tabs.tabs()
                 .iter()
-                .map(|e| (e.info.label.clone(), &e.pane.host))
+                .map(|e| (e.info.shown_label(), &e.pane.host))
         });
-        let tasks = (self.runtime.background_tasks.tasks.iter())
-            .map(|t| (format!("task {}", t.title), &t.host));
+        let tasks = (self.runtime.background_tasks.tasks.iter()).map(|t| {
+            (
+                format!("task {}", spyc_jar::clean::shown_name(&t.title)),
+                &t.host,
+            )
+        });
         let capture =
             (self.runtime.pending_capture.iter()).map(|c| ("the capture".to_string(), &c.host));
         tabs.chain(tasks).chain(capture)
+    }
+
+    /// After the loop: [`Self::run_teardown`], or, when the input reader's
+    /// panic ended it, a crash's end. A panic is a crash, not a quit: every
+    /// tab's, task's and capture's jar is left running, its connection
+    /// severed as a crash's is (SPYC-TRAP `panic-severs-jars`). `spyc -r`
+    /// takes back the tabs and tasks the saved session names. A saved session
+    /// names no capture: the next spyc offers the capture's jar among the jars
+    /// no spyc owns, to take back as a background task.
+    pub fn end_loop(&mut self, result: &Result<()>) {
+        if !super::proc::reader_panicked(result) {
+            return self.run_teardown();
+        }
+        for (_, host) in self.jar_hosts() {
+            host.sever_jar();
+        }
+        self.state
+            .note_event("the input reader panicked: every tab runs on in its jar");
+        self.close_event_log();
     }
 
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {

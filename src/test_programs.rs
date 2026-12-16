@@ -226,6 +226,24 @@ pub fn outlives_its_terminal_noting_pid(pid: &Path, dir: &Path) -> String {
     )))
 }
 
+/// A pane's command whose program calls itself `name`, as any process can,
+/// so its command line starts with `name`: it ignores the hangup, notes its
+/// pid in `pid` and runs on past its terminal's end until `dir` goes. bash
+/// takes the name, through `exec -a`: a multi-call binary (coreutils,
+/// busybox) runs by the name it is given, and has none called `name`.
+pub fn calls_itself(name: &str, pid: &Path, dir: &Path) -> String {
+    let script = capped(&format!(
+        "trap \"\" HUP; echo $$ >> {} || exit 1; {}",
+        pid.display(),
+        until_gone(dir)
+    ));
+    assert!(
+        !name.contains('\'') && !script.contains('\''),
+        "a name and script here hold no single quote: {name} {script}"
+    );
+    format!("bash -c 'exec -a \"$0\" bash -c \"$1\"' '{name}' '{script}'")
+}
+
 /// A wait until `dir` goes, or the cap: looks 0.1 s apart.
 fn until_gone(dir: &Path) -> String {
     format!(
@@ -245,6 +263,21 @@ pub fn leaves_a_job_on_its_terminal() -> String {
     )
 }
 
+/// A pane's command that starts a job in a process group of its own, in its
+/// session, which ignores the hangup and runs while `hold` exists, up to the
+/// cap; writes what it sees as `$name` to `out`, renamed into place; and
+/// waits for the job before it ends. A kill of the program's group leaves the
+/// job running. With `hold` in its test's directory, it ends once that goes.
+pub fn writes_a_variable_leaving_a_job(name: &str, out: &Path, hold: &Path) -> String {
+    sh_c(&format!(
+        "set -m; (trap \"\" HUP; n=0; while [ -e {hold} ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done) & \
+         printf %s \"${{{name}-unset}}\" > {out}.tmp || exit 1; mv {out}.tmp {out}; wait",
+        hold = hold.display(),
+        out = out.display(),
+        looks = looks(20)
+    ))
+}
+
 /// Prints `ready-mark`, waits for `go` to exist, prints
 /// `while-stopped-mark`, then copies its input to its output.
 pub fn marks_then_waits_for(go: &Path) -> String {
@@ -260,6 +293,18 @@ pub fn ticks_until_told() -> String {
     sh_c(&capped(
         "printf ready || exit 1; while [ -t 0 ]; do sleep 1; if [ -e go ]; then printf back || exit 1; rm go; fi; done",
     ))
+}
+
+/// A pane's command that makes the FIFO `<pid>` under `pokes`, notes its
+/// pid and directory in `starts` (a line each start), then adds each line
+/// written to the FIFO to `pokes/<pid>.heard`: an answer shows it still runs.
+pub fn answers_pokes_at(pokes: &Path, starts: &Path) -> String {
+    sh_c(&capped(&format!(
+        "mkfifo {p}/$$ || exit 1; echo $$ $(pwd -P) >> {s} || exit 1; \
+         while :; do if read l < {p}/$$; then echo $l >> {p}/$$.heard || exit 1; fi; done",
+        p = pokes.display(),
+        s = starts.display()
+    )))
 }
 
 /// The line typed into a shell tab that runs the fake agent at `agent` in
@@ -321,6 +366,21 @@ pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {
     )
 }
 
+/// A `spyc-jar` whose process outlives the jar it runs, as a killed jar's
+/// process can outlive its connections and its lock: it runs `jar` as its
+/// child, then stays until `told` exists and two seconds more, or until
+/// `told`'s directory or the test process has gone, or its cap.
+pub fn jar_outliving_its_end(told: &Path, jar: &Path) -> String {
+    format!(
+        "#!/bin/sh\n'{jar}' \"$@\"\nn=0; while [ $n -lt {looks} ] && [ -d '{dir}' ] && kill -0 {test} 2>/dev/null && [ ! -e '{told}' ]; do n=$((n+1)); sleep 0.05; done\nn=0; while [ $n -lt 40 ] && [ -d '{dir}' ] && kill -0 {test} 2>/dev/null; do n=$((n+1)); sleep 0.05; done\n",
+        jar = jar.display(),
+        looks = looks(20),
+        dir = told.parent().expect("a directory").display(),
+        test = std::process::id(),
+        told = told.display(),
+    )
+}
+
 /// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); a
 /// start notes its pid in `waiting` and waits for `go`, giving up once
 /// `root` or the test process has gone.
@@ -331,6 +391,21 @@ pub fn jar_starting_on_go(waiting: &Path, go: &Path, root: &Path, jar: &Path) ->
         waiting = waiting.display(),
         go = go.display(),
         root = root.display(),
+        test = std::process::id(),
+    )
+}
+
+/// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); each
+/// start adds its pid to `began` and waits for `go-N` beside it, N its
+/// start's number from 1. `run` there runs `jar`; `orphan` starts
+/// `program` in the background and holds the start, never answering. A
+/// start gives up once `began`'s directory or the test process has gone.
+pub fn jar_numbering_its_starts(began: &Path, program: &str, jar: &Path) -> String {
+    format!(
+        "#!/bin/sh\ncase \" $* \" in *\" --wire \"*) ;; *) exec '{jar}' \"$@\";; esac\n{CAP_JOB}\necho $$ >> '{began}' || exit 1\nn=$(wc -l < '{began}' | tr -d ' ')\nwhile [ ! -e '{dir}/go-'$n ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\ncase $(cat '{dir}/go-'$n) in orphan) {program} & exec tail -f /dev/null;; esac\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
+        jar = jar.display(),
+        began = began.display(),
+        dir = began.parent().expect("a directory").display(),
         test = std::process::id(),
     )
 }
@@ -400,7 +475,6 @@ fn p(name: &'static str, script: String, ends: Ends) -> Program {
 pub fn catalog(dir: &Path) -> Vec<Program> {
     use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
     let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
-    let jar = Path::new("/bin/true");
     let mut all = vec![
         p("echoes_lines", echoes_lines(), Term),
         p("echoes_lines_quietly", echoes_lines_quietly(), Term),
@@ -449,12 +523,23 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             Dir,
         ),
         p(
+            "calls_itself",
+            calls_itself("\u{202e}kill -9 -1", &file, dir),
+            Dir,
+        ),
+        p(
             "leaves_a_job_on_its_terminal",
             leaves_a_job_on_its_terminal(),
             Term,
         ),
+        p(
+            "writes_a_variable_leaving_a_job",
+            writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &file, dir),
+            Dir,
+        ),
         p("marks_then_waits_for", marks_then_waits_for(&go), Term),
         p("ticks_until_told", ticks_until_told(), Term),
+        p("answers_pokes_at", answers_pokes_at(dir, &file), Term),
         // Typed into a shell, its line ends in the `\r` that enters it.
         p(
             "dots_until_interrupted",
@@ -469,12 +554,37 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             Term,
         ),
     ];
-    all.extend([
-        p("held_until", held_until(&go), Dir),
+    all.push(p("held_until", held_until(&go), Dir));
+    all.extend(jars(dir));
+    all.push(p(
+        "spyc_refusing_all_but_restore",
+        spyc_refusing_all_but_restore(&file),
+        Term,
+    ));
+    all
+}
+
+/// The [`catalog`]'s stand-ins for `spyc-jar`, each running `/bin/true`
+/// as its jar, their paths under `dir` as the catalogue's.
+fn jars(dir: &Path) -> Vec<Program> {
+    use Ends::WithItsDirectory as Dir;
+    let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
+    let jar = Path::new("/bin/true");
+    vec![
         p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
+        p(
+            "jar_outliving_its_end",
+            jar_outliving_its_end(&go, jar),
+            Dir,
+        ),
         p(
             "jar_starting_on_go",
             jar_starting_on_go(&file, &go, dir, jar),
+            Dir,
+        ),
+        p(
+            "jar_numbering_its_starts",
+            jar_numbering_its_starts(&file, "true", jar),
             Dir,
         ),
         p(
@@ -482,11 +592,5 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             jar_stopping_its_spyc_once_saved(&file, dir, dir, &stop, jar),
             Dir,
         ),
-        p(
-            "spyc_refusing_all_but_restore",
-            spyc_refusing_all_but_restore(&file),
-            Term,
-        ),
-    ]);
-    all
+    ]
 }

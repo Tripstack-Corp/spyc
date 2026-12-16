@@ -133,6 +133,7 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
         std::process::exit(WIRE_NOT_SERVED);
     }
     crate::pause::prepare();
+    keep_children();
     let flags = all
         .iter()
         .skip(1)
@@ -142,13 +143,49 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     let start = read_start()?;
     let socket =
         std::env::current_dir().map_or_else(|_| start.socket.clone(), |d| d.join(&start.socket));
-    // A start that fails once its socket is known is written beside it, in
-    // a directory that is this user's alone.
+    // A start that fails once this process holds its socket's lock is
+    // written beside the socket, in a directory that is this user's alone.
+    // Only the lock's holder writes that record: a start that failed before,
+    // as at a live jar's socket, would write into that jar's. A start that
+    // found another jar answering there writes nothing either (`Answered`).
     start_jar(cfg, start).inspect_err(|e| {
-        if socket.parent().is_some_and(|d| private_dir(d).is_ok()) {
-            crate::record::note(&socket, &format!("didn't start: {e:#}"));
+        if crate::lock::taken()
+            && !e.is::<Answered>()
+            && socket.parent().is_some_and(|d| private_dir(d).is_ok())
+        {
+            crate::record::note(
+                &socket,
+                crate::record::Kind::Failure,
+                &format!("didn't start: {e:#}"),
+            );
         }
     })
+}
+
+/// A start that found another jar answering at its socket. Only a jar that
+/// holds no lock there can answer, as a jar from before the lock: this start
+/// took the lock, but the record beside the socket is the answering jar's,
+/// and this start writes nothing into it.
+#[derive(Debug)]
+struct Answered(PathBuf);
+
+impl std::fmt::Display for Answered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a jar is already listening on {}", self.0.display())
+    }
+}
+
+impl std::error::Error for Answered {}
+
+/// Catch `SIGCHLD`, which the jar's starter may have left ignored: then the
+/// kernel reaps the jar's program itself, and the program's exit, which the
+/// jar exists to keep, is lost (#1792). A handler that does nothing reaps
+/// nothing, as the default doesn't, and signal-hook sets one without
+/// `unsafe`; the program's `exec` resets it to the default. A handler that
+/// can't be set leaves the jar's wait to fail, which its record says.
+fn keep_children() {
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGCHLD, flag);
 }
 
 /// Run a jar from its `start`, its flags in `cfg`.
@@ -183,16 +220,6 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
     if let Some(linger) = start.exit_linger {
         cfg.linger_after_exit = linger;
     }
-    // Leave the session that started us, so closing that terminal or the end of
-    // the spyc that spawned us reaches neither the jar nor its program.
-    // A jar that can't leave its session would die with that terminal, which
-    // is the one thing it exists not to do, so it refuses to start rather than
-    // run in an indeterminate state. (`setsid` fails for a process group
-    // leader, such as a job a shell started with `&`.)
-    rustix::process::setsid().context(
-        "spyc-jar: can't start its own session (started as a process group leader?); refusing to run",
-    )?;
-
     if let Some(dir) = cfg.socket.parent() {
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -202,9 +229,27 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
     }
     // Before the socket: a jar whose lock is taken is a jar from then on.
     crate::lock::take(&cfg.socket)?;
+    // Taking the lock and leaving the starter's session come one right after
+    // the other: nothing between them blocks or writes to the terminal, and
+    // work that can do either comes before the lock. So a jar that can't
+    // leave its session holds the lock, and its record says why it didn't
+    // start.
+    //
+    // Leave the session that started us, so closing that terminal or the end of
+    // the spyc that spawned us reaches neither the jar nor its program.
+    // A jar that can't leave its session would die with that terminal, which
+    // is the one thing it exists not to do, so it refuses to start rather than
+    // run in an indeterminate state. (`setsid` fails for a process group
+    // leader, such as a job a shell started with `&`.)
+    rustix::process::setsid().context(
+        "spyc-jar: can't start its own session (started as a process group leader?); refusing to run",
+    )?;
+    // A debug build's test can stop the jar here: its lock taken, its socket
+    // not yet bound.
+    crate::pause::at("lock-taken");
     if cfg.socket.exists() {
         if UnixStream::connect(&cfg.socket).is_ok() {
-            bail!("a jar is already listening on {}", cfg.socket.display());
+            return Err(Answered(cfg.socket.clone()).into());
         }
         std::fs::remove_file(&cfg.socket)?;
     }
@@ -474,12 +519,16 @@ fn upgrade(socket: &std::path::Path, token: &[u8], binary: String) -> anyhow::Re
         match c.recv(left)? {
             Some(Msg::Upgraded { build }) => {
                 println!(
-                    "upgraded in {:.1} ms to {build}",
-                    t0.elapsed().as_secs_f64() * 1000.0
+                    "upgraded in {:.1} ms to {}",
+                    t0.elapsed().as_secs_f64() * 1000.0,
+                    crate::clean::shown(&build, crate::client::SHOWN_AT_MOST)
                 );
                 return Ok(());
             }
-            Some(Msg::Refused { why, .. }) => bail!("{}", crate::client::shown(&why)),
+            Some(Msg::Refused { why, .. }) => bail!(
+                "{}",
+                crate::clean::shown(&why, crate::client::SHOWN_AT_MOST)
+            ),
             Some(_) => {}
             None => bail!("no answer within {UPGRADE_ANSWER_WAIT:?}"),
         }

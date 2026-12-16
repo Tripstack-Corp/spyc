@@ -65,7 +65,11 @@ pub(super) fn end(socket: &Path, code: i32, why: &str) -> ! {
     if code == 0 {
         crate::record::forget(socket);
     } else {
-        crate::record::note(socket, &format!("ended with code {code}: {why}"));
+        crate::record::note(
+            socket,
+            crate::record::Kind::Failure,
+            &format!("ended with code {code}: {why}"),
+        );
     }
     let _address = leave(socket);
     // Its socket and lock file gone, its process not yet.
@@ -95,7 +99,9 @@ pub const PANICKED: i32 = 101;
 /// ended alone would leave it half-alive, its PTY undrained or its input
 /// unwritten, with nothing to say why. An upgrade's own threads
 /// ([`crate::threads::start_contained`]) are the exception: their panic is
-/// written down and unwinds to the upgrade, which refuses it.
+/// written down and unwinds to the thread's end, and the jar runs on. An
+/// upgrade that is still to answer refuses it then; a thread that reaps a
+/// child or reads a validator's output ends alone.
 // SPYC-TRAP(jar-panic-ends-the-jar): a jar thread's panic ends the jar and
 // is written down, but for an upgrade's own threads, whose upgrade
 // contains it; one that ends its thread alone leaves a jar half-alive.
@@ -106,16 +112,22 @@ pub(super) fn on_panic(socket: PathBuf) {
             |n| format!("thread {n}"),
         );
         // One of an upgrade's own threads (S16, #1721): the panic unwinds
-        // to the upgrade, which refuses it, its validator and holder ended
-        // with it, and the jar runs on.
+        // to the thread's end, its validator and holder ended with it, and
+        // the jar runs on. Whether an upgrade is refused for it is the
+        // upgrade's to say: one already answered, or a reaper's, isn't.
         if crate::threads::contained() {
             crate::record::note(
                 &socket,
-                &format!("{thread} {info}; the upgrade is refused and the jar runs on"),
+                crate::record::Kind::Note,
+                &format!("{thread} {info}; one of an upgrade's own threads, so the jar runs on"),
             );
             return;
         }
-        crate::record::note(&socket, &format!("{thread} {info}"));
+        crate::record::note(
+            &socket,
+            crate::record::Kind::Failure,
+            &format!("{thread} {info}"),
+        );
         end(&socket, PANICKED, &format!("{thread} panicked"));
     }));
 }
@@ -163,7 +175,7 @@ fn has_address() {
 /// is never waited for as one yet to begin (#1946).
 #[cfg(debug_assertions)]
 fn gap() {
-    if std::env::var_os("SPYC_JAR_END_GAP").is_none() {
+    if crate::knobs::var_os("SPYC_JAR_END_GAP").is_none() {
         return;
     }
     let next = BEGUN.load(SeqCst) + 1;
