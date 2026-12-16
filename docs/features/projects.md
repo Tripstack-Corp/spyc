@@ -226,10 +226,13 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   session stays as it was.
 - **Running sessions** — a session another spyc is still writing is
   marked `running` in the picker, and so is one `^d` or `:upgrade` is
-  handing to the spyc in its own jar, from the moment that jar runs. Restoring it makes a copy with its own
+  handing to the spyc in its own jar, from the moment it is saved for that
+  spyc, as is one `:detach project` or `:detach tab` moves out. Restoring it makes a copy with its own
   file and name, whose agents start fresh rather than resuming the
   conversations that spyc still has open, and which leaves that spyc's
-  scope claims alone.
+  scope claims alone. A session whose spyc died while it moved a project
+  or tab out comes back without what moved, which the new session's spyc
+  has.
 - **Conversations another spyc is in** — whichever session you restore,
   a tab that would resume a conversation another running spyc's agent is
   in starts its agent fresh instead, leaving that spyc its scope claims,

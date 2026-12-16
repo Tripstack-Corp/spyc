@@ -1157,7 +1157,10 @@ fn spyc_r_before_the_moved_sessions_jar_starts_restores_only_a_copy() {
     jars += TABS;
     let before = running(&world, &[(a.pid(), jars)]);
     a.type_keys(b":detach project alpha\r");
-    let gate = hold(&go, "the detaching spyc's worker stands before the jar starts");
+    let gate = hold(
+        &go,
+        "the detaching spyc's worker stands before the jar starts",
+    );
     let moved_session = world
         .saved()
         .into_iter()
