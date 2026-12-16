@@ -102,6 +102,9 @@ pub struct Pane {
     /// Most recent `parser_gen` value [`Pane::catch_up`] has observed: every
     /// other look at the output keeps its own, so none uses up the loop's.
     caught_up_gen: u64,
+    /// The generation a test holds every drain at ([`Pane::hold_output`]).
+    #[cfg(test)]
+    held_gen: Option<u64>,
     /// MVU Phase 3b: lost-wakeup-safe edge flag. The worker CASes it
     /// `false → true` after bumping `parser_gen` and fires the wake only on
     /// the 0→1 transition (so a byte storm collapses to one channel
@@ -206,6 +209,8 @@ impl Pane {
             parser_gen,
             last_seen_gen: 0,
             caught_up_gen: 0,
+            #[cfg(test)]
+            held_gen: None,
             wake_pending,
             worker: ParserWorker {
                 stop,
@@ -294,7 +299,7 @@ impl Pane {
                 self.host.exit_status = Some(status);
             }
         }
-        self.parser_gen.load(Ordering::Acquire)
+        seen_gen(self, self.parser_gen.load(Ordering::Acquire))
     }
 
     fn saw_output(&mut self) {
@@ -862,6 +867,34 @@ impl Drop for ParserWorker {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+}
+
+/// The generation a drain sees: the one published, or the one a test holds
+/// the pane at.
+#[cfg(test)]
+fn seen_gen(pane: &Pane, published: u64) -> u64 {
+    pane.held_gen.map_or(published, |held| published.min(held))
+}
+
+#[cfg(not(test))]
+const fn seen_gen(_: &Pane, published: u64) -> u64 {
+    published
+}
+
+#[cfg(test)]
+impl Pane {
+    /// Holds open, for a test, the window between the parser worker taking
+    /// output in and publishing it: until [`Self::release_output`], no drain
+    /// sees output newer than the drains had seen, while the screen shows all
+    /// of it.
+    pub(crate) fn hold_output(&mut self) {
+        self.held_gen = Some(self.last_seen_gen.min(self.caught_up_gen));
+    }
+
+    /// Ends [`Self::hold_output`]: the drains see what was published.
+    pub(crate) fn release_output(&mut self) {
+        self.held_gen = None;
     }
 }
 
