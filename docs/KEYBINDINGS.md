@@ -1,8 +1,8 @@
 # spyc keybindings
 
 The complete keymap. Press `?` inside spyc for the same reference as an
-overlay; this file is the browsable version. The survival subset lives in the
-[README](../README.md#keybindings).
+overlay; this file is the browsable version. The keys you'll use most are in the
+[tour](TOUR.md#keybindings).
 
 Binding tiers (see [DESIGN.md](../DESIGN.md) → "Binding taxonomy"): **frame**
 keys drive the file view (letters / `g` / `H` / `[`/`]`); **pane** keys use the
