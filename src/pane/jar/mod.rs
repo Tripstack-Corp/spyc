@@ -1021,3 +1021,10 @@ fn sweep_once(place: &Place) {
         crate::spyc_debug!("jar sweep: {n} stale socket(s) removed");
     });
 }
+
+/// The sweep a spyc's first jar start runs ([`sweep_once`]), for a test
+/// whose process has made its first start already. How many it removed.
+#[cfg(test)]
+pub fn sweep_as_a_first_start_does(place: &Place) -> usize {
+    place::sweep(place, place::SWEEP_AFTER)
+}

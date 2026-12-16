@@ -4,11 +4,16 @@
 //! lost (`jar lost`). None reads as `exit 1` or as success; an end with no
 //! exit to show is a third state, `?` in lavender. The tasks' counts, the
 //! status bar's `bg:` tag and the `A` overlay's, keep that state apart too,
-//! drawn whole or not at all however narrow the terminal. A task restored
-//! after its jar went says its jar was lost; one whose jar runs on where the
-//! restore can't find or reach it says that, never that the jar was lost.
+//! drawn whole or not at all however narrow the terminal, and whatever the
+//! `A` overlay covers. A task restored after its jar went says its jar was
+//! lost, even once a sweep has taken that jar's files; one whose jar runs on
+//! where the restore can't find or reach it says that, never that the jar was
+//! lost. A tab taken back once its jar went says so, and promises no restart
+//! that `^a R` refuses.
 
-use super::jar_start::{built_jar, eventually, jar_app, jar_says, script, short_dir};
+use super::jar_start::{
+    built_jar, eventually, jar_app, jar_says, live_tab, script, short_dir, tabs,
+};
 use super::*;
 use crate::app::TaskStatus;
 use std::path::{Path, PathBuf};
@@ -628,5 +633,236 @@ fn a_narrow_status_bar_shows_the_tasks_tag_whole_or_not_at_all() {
             }
         }
         assert!(cut.is_empty(), "a bg: tag cut short of {whole:?}: {cut:#?}");
+    });
+}
+
+/// A task a session restores, whose jar was killed while no spyc held it,
+/// says its jar was lost even once the restoring spyc's first jar start has
+/// swept that jar's socket and lock file, as it does for a restore ten
+/// seconds or more after the kill: the sweep took them because the lock was
+/// free, and that fact stands. Its output names the task, never a tab.
+#[test]
+fn a_restored_task_whose_killed_jar_a_first_start_swept_says_jar_lost() {
+    use crate::pane::jar::place::{SocketState, socket_state};
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut first = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let socket = start(&mut first, dir.path(), End::Lost);
+        let saved = first.build_manifest().tasks;
+        // As a crash of spyc leaves it: the jar and its program run on.
+        let capture = first.runtime.pending_capture.take().unwrap();
+        capture.host.sever_jar();
+        std::mem::forget(capture);
+        let process = crate::pane::jar::process_of(u32::try_from(jar_pid(&socket)).unwrap())
+            .expect("the jar runs");
+        kill_jar(&socket);
+        eventually("the jar is gone, its lock free", || {
+            !crate::pane::jar::runs(process) && socket_state(&socket) == SocketState::Stale
+        });
+
+        let mut second = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        backdate(&socket, 60);
+        let place = second.runtime.jar_place.clone().expect("a jar place");
+        assert!(
+            crate::pane::jar::sweep_as_a_first_start_does(&place) >= 1,
+            "premise: the first start's sweep took the killed jar's files"
+        );
+        assert_eq!(
+            socket_state(&socket),
+            SocketState::Missing,
+            "premise: no socket and no lock file"
+        );
+        second.restore_tasks(&saved);
+        land(&mut second);
+        finished(&mut second);
+        let id = second.runtime.background_tasks.tasks[0].id;
+        let output =
+            String::from_utf8_lossy(&second.runtime.background_tasks.tasks[0].buffer).into_owned();
+        assert_task_reads(&mut second, dir.path(), id, End::Lost);
+        assert!(
+            output.contains("this task's jar has gone") && !output.contains("tab"),
+            "the task's output doesn't name the task: {output:?}"
+        );
+    });
+}
+
+/// Set the times of the socket at `socket` `secs` into the past, as a jar
+/// that died that long ago leaves them: a running jar freshens them.
+fn backdate(socket: &Path, secs: u64) {
+    use rustix::fs::{AtFlags, CWD, Timespec, Timestamps};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let then = Timespec {
+        tv_sec: i64::try_from(now - secs).unwrap(),
+        tv_nsec: 0,
+    };
+    let times = Timestamps {
+        last_access: then,
+        last_modification: then,
+    };
+    rustix::fs::utimensat(CWD, socket, &times, AtFlags::SYMLINK_NOFOLLOW).unwrap();
+}
+
+/// Every `bg:` tag in `rows`, each as far as its counts and glyphs go.
+fn bg_all(rows: &[String]) -> Vec<String> {
+    let glyphs = ['\u{25cf}', '\u{2713}', '\u{2717}', '?'];
+    rows.iter()
+        .flat_map(|row| {
+            row.match_indices("bg:").map(move |(at, _)| {
+                let tail: String = row[at + 3..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || glyphs.contains(c))
+                    .collect();
+                format!("bg:{tail}")
+            })
+        })
+        .collect()
+}
+
+/// At every width from 10 to 200, in colour and in mono, with no pane open
+/// and with one, the `A` overlay off and on, every `bg:` tag on the screen
+/// is whole: the overlay drawn over the status bar never leaves the running
+/// and succeeded counts showing with the unknown one cut away.
+#[test]
+fn every_bg_tag_on_the_screen_is_whole_or_not_there() {
+    with_every_end(|app, dir| {
+        let whole = "bg:2\u{25cf}1\u{2713}1\u{2717}1?";
+        let mut cut = Vec::new();
+        let mut whole_seen = 0;
+        for pane in [false, true] {
+            if pane {
+                open_pane(app, dir);
+            }
+            for overlay in [false, true] {
+                app.view.show_activity = overlay;
+                for mono in [false, true] {
+                    if app.view.theme.mono != mono {
+                        app.view.theme = app.view.theme.toggled();
+                    }
+                    for w in 10..=200 {
+                        for tag in bg_all(&screen_of(app, w, 30)) {
+                            if tag == whole {
+                                whole_seen += 1;
+                            } else {
+                                cut.push(format!(
+                                    "pane={pane} A={overlay} mono={mono}, {w} wide: {tag:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(whole_seen > 0, "premise: the whole tag is drawn somewhere");
+        assert!(cut.is_empty(), "a bg: tag cut short of {whole:?}: {cut:#?}");
+    });
+}
+
+/// A live tab whose jar ended its lease, then went as a jar that ends does,
+/// its socket and lock file first, then its process, taken back: `test` gets
+/// the app, the tab's label and what its screen says once it has ended. The
+/// record names the jar's process, which runs no more: that is the fact.
+fn with_a_lapsed_tab_whose_jar_went(test: impl FnOnce(&mut App, &str, &str)) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        live_tab(&mut app, dir.path());
+        let socket = tabs(&mut app)
+            .active()
+            .jar_socket()
+            .expect("the tab runs in a jar")
+            .to_path_buf();
+        let jar = tabs(&mut app)
+            .active()
+            .host
+            .jar_facts()
+            .process
+            .expect("premise: the tab names its jar's process");
+        let _both = EndJarAndProgram {
+            jar,
+            dir: dir.path(),
+        };
+        let pid = jar_pid(&socket);
+        tabs(&mut app).active().host.sever_jar();
+        eventually("the tab's lease lapsed", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().lease_lapsed()
+        });
+        std::fs::remove_file(&socket).unwrap();
+        std::fs::remove_file(spyc_jar::lock::path(&socket)).unwrap();
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(pid).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        eventually("the jar is gone", || !crate::pane::jar::runs(jar));
+        assert!(app.retake_lapsed_tabs(), "premise: the tab is taken back");
+        super::jar_start::land(&mut app);
+        eventually("the tab ended, saying why", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app).active().exit_status().is_some() && tab_text(&mut app).contains("spyc:")
+        });
+        let label = tabs(&mut app)
+            .active_info()
+            .label
+            .as_given(crate::pane::tabs::AsGiven::ForTest)
+            .to_string();
+        let text = tab_text(&mut app);
+        test(&mut app, &label, &text);
+    });
+}
+
+/// What the active tab has shown, its scrollback and its screen, its
+/// whitespace taken out, so a line the pane wrapped or scrolled away still
+/// reads whole.
+fn tab_text(app: &mut App) -> String {
+    let lines = tabs(app)
+        .active()
+        .with_screen_mut(crate::ui::scrollback::lines_from_scrollback);
+    lines
+        .iter()
+        .flat_map(|line| line.spans.iter())
+        .flat_map(|span| span.content.chars())
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+/// A lapsed tab whose jar, named by its process, went with its socket and
+/// lock file says its jar has gone, never that its program may still run:
+/// the process its record names doesn't run, which is the fact.
+#[test]
+fn a_lapsed_tab_whose_named_jar_went_with_its_files_says_its_jar_has_gone() {
+    with_a_lapsed_tab_whose_jar_went(|_, label, text| {
+        assert!(
+            label.ends_with("[jar lost]"),
+            "premise: the tab reads jar lost: {label:?}"
+        );
+        assert!(
+            text.contains("hasgone") && !text.contains("maystillrun"),
+            "a tab whose named jar is gone doesn't say so: {text:?}"
+        );
+    });
+}
+
+/// That tab names no program once its take-back failed, so `^a R` refuses
+/// it and starts nothing; its screen says it can't be restarted, never that
+/// `^a R` starts it again.
+#[test]
+fn a_tab_whose_take_back_found_its_jar_gone_promises_no_restart() {
+    with_a_lapsed_tab_whose_jar_went(|app, _, text| {
+        app.restart_active_tab();
+        let flash = app.flash_text().unwrap_or_default().to_string();
+        assert!(
+            flash.contains("nothing was started") && !tabs(app).active().starting(),
+            "premise: ^a R refuses the tab: {flash:?}"
+        );
+        assert!(
+            !text.contains("^aRstartsitagain") && text.contains("can'tberestarted"),
+            "the tab's screen promises a restart ^a R refuses ({flash:?}): {text:?}"
+        );
     });
 }
