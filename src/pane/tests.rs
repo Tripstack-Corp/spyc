@@ -1,8 +1,9 @@
 //! Unit tests split out of `pane/mod.rs` (byte-debug preview, the parser
 //! worker's stop/reclaim/Drop contract, and the lost-wakeup-safe wake
-//! protocol). Relocated verbatim; `super::` references became `super::super::`
-//! one level deeper (these submodules now sit under `pane::tests`, so `super`
-//! is `tests` and `super::super` is `pane`).
+//! protocol), and a test's hold on a pane's parser. Relocated verbatim;
+//! `super::` references became `super::super::` one level deeper (these
+//! submodules now sit under `pane::tests`, so `super` is `tests` and
+//! `super::super` is `pane`).
 
 #[cfg(test)]
 mod preview_tests {
@@ -1106,5 +1107,14 @@ mod kitty_answer_tests {
             ["a", "b"],
             "what the first pane held reached the next one first"
         );
+    }
+}
+
+/// The pane's parser, for a test that holds it as a parser thread that has
+/// fallen behind does: what the pane was handed waits, unparsed, while it is
+/// held (#2020).
+impl super::Pane {
+    pub(crate) fn parser_for_test(&self) -> std::sync::Arc<std::sync::Mutex<super::PaneEngine>> {
+        std::sync::Arc::clone(&self.parser)
     }
 }
