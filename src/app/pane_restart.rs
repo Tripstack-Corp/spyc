@@ -143,11 +143,18 @@ impl App {
                 entry.info.claim_owner = owner;
             }
             self.state.active_project_mut().focus = state::Focus::Pane;
-            if resumed {
-                self.state.flash_info("restarting claude + resuming…");
+            let note = if resumed {
+                "restarting claude + resuming…"
             } else {
-                self.state
-                    .flash_info("fresh claude (no session found; type /resume)");
+                "fresh claude (no session found; type /resume)"
+            };
+            // A stand-in's restart is said once it has started its program; a
+            // start refused in the tab's place started nothing (#1825).
+            let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+            match tabs.and_then(|tabs| tabs.tabs_mut().get_mut(tab_idx)) {
+                Some(e) if e.pane.starting() => e.info.when_started.push((note.into(), true)),
+                Some(e) if e.pane.process_id().is_none() => {}
+                _ => self.state.flash_info(note),
             }
         }
     }

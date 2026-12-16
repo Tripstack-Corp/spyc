@@ -14,11 +14,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod earlier;
+mod files_gone;
 mod landed;
 mod refuted;
 mod replaced;
 mod said;
 mod saved;
+mod starting;
 
 /// A test's program is ended before the test is: a pane's jar outlives it.
 const END: Duration = Duration::from_millis(500);
@@ -1024,24 +1026,69 @@ fn a_restart_that_refuses_sends_its_program_nothing() {
 /// has made the FIFO this makes for it ([`reached`]), and notes each start
 /// in `dir/jars` before it runs ([`jars_started`]).
 fn pausing_at(dir: &Path, point: &str) -> PathBuf {
-    let fifo = dir.join(point);
+    fifo(&dir.join(point));
+    pausing_jar(dir, point, "")
+}
+
+/// Make a FIFO at `path`.
+fn fifo(path: &Path) {
     assert!(
         std::process::Command::new("mkfifo")
-            .arg(&fifo)
+            .arg(path)
             .fork_status()
             .unwrap()
             .success()
     );
+}
+
+/// A `spyc-jar` run with `env` set that stops once at its pause point
+/// `point` when the test has made its FIFO by then ([`fifo`]), and notes
+/// each start's pid in `dir/jars` before it runs ([`jars_started`]).
+fn pausing_jar(dir: &Path, point: &str, env: &str) -> PathBuf {
     super::jar_start::script(
         dir,
         "pausing-jar",
         &format!(
-            "echo $ >> '{}'\nSPYC_JAR_PAUSE={point} SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+            "echo $$ >> '{}'\n{env} SPYC_JAR_PAUSE={point} SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
             dir.join("jars").display(),
             dir.display(),
             built_jar().display()
         ),
     )
+}
+
+/// The pid of each jar [`pausing_jar`] has started, in order.
+fn jar_pids(dir: &Path) -> Vec<i32> {
+    std::fs::read_to_string(dir.join("jars"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect()
+}
+
+/// A Claude stand-in in `dir`: notes each start's pid in `dir/pid`, then
+/// echoes what's typed. Its command.
+fn claude_in(dir: &Path) -> String {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let body = format!("echo $$ >> '{}'\nexec cat\n", dir.join("pid").display());
+    super::jar_start::script(&bin, "claude", &body)
+        .display()
+        .to_string()
+}
+
+/// Everything spyc shows of the active tab: its label, the flash, and what
+/// it holds.
+fn all_shown(app: &mut App) -> String {
+    let shown = held_text(app);
+    let label = tabs(app).active_info().label.shown();
+    format!("{label}\n{}\n{shown}", app.flash_text().unwrap_or_default())
+}
+
+/// Whether `shown` says the tab's program still runs, or may: what a tab
+/// whose program was told to end never says.
+fn says_it_may_still_run(shown: &str) -> bool {
+    shown.contains("still runs") || shown.contains("may still run")
 }
 
 /// How many jars [`pausing_at`] has started: a launch waits for its jar,
