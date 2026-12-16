@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod claim;
 mod manifest;
+#[cfg(test)]
+pub mod mid_read;
 mod program_state;
 mod resume_token;
 mod saved_path;
@@ -26,7 +28,7 @@ pub use resume_token::{
 };
 pub use spared::kept_from_the_prune;
 
-const MAX_SESSIONS: usize = 20;
+pub const MAX_SESSIONS: usize = 20;
 
 /// Which interactive coding agent (if any) the tab is hosting.
 /// Drives session-save and resume-on-restore behaviour — claude uses
@@ -359,6 +361,8 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
         .into_iter()
         .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
+            #[cfg(test)]
+            mid_read::after_listing();
             let text = crate::state::private::read_to_string(&e.path).ok()?;
             parse_manifest(serde_json::from_str(&text).ok()?)
         })
