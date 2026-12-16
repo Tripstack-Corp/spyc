@@ -4,7 +4,7 @@
 //! And a spyc with no usable jar offers to run its tabs without one.
 //! Driven through the binary on a PTY of the test's own, with a stand-in
 //! agent, and every directory the test's own.
-// Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};

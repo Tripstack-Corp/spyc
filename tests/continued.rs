@@ -6,7 +6,7 @@
 //! link to each through the stop. Driven through the binary, started from an
 //! interactive `/bin/sh` on a PTY of the test's own, every directory the
 //! test's own.
-// Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};

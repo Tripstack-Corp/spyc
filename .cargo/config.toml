@@ -17,3 +17,8 @@ global-min-publish-age = "7 days"
 # from crates.io doesn't read this file.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "13.0"
+# Clippy's configuration is `.config/clippy.toml`. Cargo resolves this against
+# the checkout's root and passes it to every clippy run from the checkout,
+# `fuzz/` and `crates/*` included, and to rust-analyzer's, which runs cargo too.
+# An exported CLIPPY_CONF_DIR takes precedence.
+CLIPPY_CONF_DIR = { value = ".config", relative = true }
