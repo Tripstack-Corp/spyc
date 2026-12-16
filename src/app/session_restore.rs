@@ -224,7 +224,10 @@ impl App {
     /// it) only when this spyc carries everything in it: every project opened,
     /// and no other spyc still writing it or taking it ([`Manifest::taken`]).
     /// Otherwise it is a copy and the file is left as it was, so nothing the
-    /// restore didn't open is lost. A copy of a session another spyc has also
+    /// restore didn't open is lost. What another live spyc owns, which a
+    /// handover gave it before this session's spyc died, is left out of the
+    /// restore and of the file it adopts ([`Manifest::without_jars`]). A copy
+    /// of a session another spyc has also
     /// leaves that spyc's agents alone: their
     /// conversations, tab ids and scope claims stay with it, and the copy's
     /// agents start fresh. So does any tab that would resume into a
@@ -232,6 +235,19 @@ impl App {
     /// ([`restore_plans`]): a copy leaves its file's pid behind, and restoring
     /// that file again would resume the conversations the copy runs.
     pub fn restore_session(&mut self, manifest: &Manifest) -> Vec<Effect> {
+        // A session saved elsewhere comes back as a copy, as a running one's
+        // does: the other spyc's file and tab ids stay its own (#1848). So
+        // does a session a handover gives to its own jar's spyc, which takes
+        // none of its jars (#2037).
+        let running = manifest.saved_elsewhere() || manifest.taken();
+        // What a handover gave another spyc before this session's spyc died
+        // stays that spyc's, never restored beside it (#2037).
+        let gone = if running {
+            std::collections::HashSet::default()
+        } else {
+            manifest.owned_elsewhere()
+        };
+        let manifest = &manifest.without_jars(&gone);
         let Some(active) = manifest.active() else {
             self.state
                 .flash_error("session restore: the session has no projects");
@@ -248,11 +264,6 @@ impl App {
                 .flash_error(format!("session dir gone: {}", active.anchor().display()));
             return Vec::new();
         };
-        // A session saved elsewhere comes back as a copy, as a running one's
-        // does: the other spyc's file and tab ids stay its own (#1848). So
-        // does a session a handover gives to its own jar's spyc, which takes
-        // none of its jars (#2037).
-        let running = manifest.saved_elsewhere() || manifest.taken();
         let copy_of = copy_of(manifest);
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
