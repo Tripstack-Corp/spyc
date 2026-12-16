@@ -46,6 +46,7 @@ mod pane;
 mod paths;
 #[cfg(test)]
 mod patience;
+mod pause;
 mod proc_cwd;
 mod proc_group;
 mod project_id;
@@ -446,9 +447,13 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
 /// Binary entry point. `src/main.rs` is a thin shim that just calls this;
 /// all the real startup logic lives here so the crate can also be a library.
 pub fn run() -> Result<()> {
+    // First of all: a debug spyc started with a knob in its environment
+    // `exec`s itself without it (`spyc_jar::knobs`).
+    let args = spyc_jar::knobs::take(std::env::args_os().collect())
+        .map_err(|e| anyhow::anyhow!("restart without the debug knobs: {e}"))?;
     install_panic_hook();
 
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(args);
 
     // Disable the embedded Lua engine if requested (no worker thread spawned).
     lua::set_enabled(!cli.no_lua);
@@ -553,7 +558,7 @@ pub fn run() -> Result<()> {
     // probes again on each attach, the reader parked. Best-effort.
     let picker = probe.then(detect_image_picker);
     let stderr_log = stderr_capture::start(stderr_capture::upgraded_in_place());
-    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::AppNew);
+    crate::pause::at("app.new");
     let mut app = App::new(cli.resume, own_jar.is_some(), color_mode);
     app.set_cwd_file(cwd_file);
     app.set_stderr_log(stderr_log);
@@ -764,6 +769,9 @@ mod version_guard;
 
 #[cfg(test)]
 mod ci_platform_guard;
+
+#[cfg(test)]
+mod knob_guard;
 
 #[cfg(test)]
 mod pages_artifact_guards {

@@ -134,14 +134,18 @@ struct World {
     /// The jars' pause point every process here is started with
     /// (`SPYC_JAR_PAUSE`), its FIFO in `p/`.
     pausing: Option<&'static str>,
-    /// The spycs' pause point (`SPYC_PAUSE_AT`), with its FIFO.
-    spyc_pausing: Option<std::ffi::OsString>,
+    /// The spycs' pause point (`SPYC_PAUSE`), its FIFO in `sp/`
+    /// (`SPYC_PAUSE_DIR`).
+    spyc_pausing: Option<String>,
     /// How long a spyc that answered `spyc/release` waits for the word that
     /// its answer was written (`SPYC_RELEASE_ANSWER_WAIT_MS`).
     release_wait_ms: Option<&'static str>,
     /// How long a spyc's socket thread waits for its loop to take up
     /// `spyc/release` (`SPYC_RELEASE_LOOP_WAIT_MS`).
     release_loop_wait_ms: Option<&'static str>,
+    /// Knobs every spyc here is started with besides those above
+    /// ([`Self::with_every_knob`]).
+    knobs: Vec<(&'static str, std::ffi::OsString)>,
     _dir: tempfile::TempDir,
 }
 
@@ -168,22 +172,53 @@ impl World {
             spyc_pausing: None,
             release_wait_ms: None,
             release_loop_wait_ms: None,
+            knobs: Vec::new(),
             _dir: dir,
         }
     }
 
-    /// A world whose spycs stop at `point` (`SPYC_PAUSE_AT`), and the FIFO
-    /// that lets one go on: one stands there once the FIFO can be opened to
-    /// write, and goes on as it closes.
+    /// A world whose spycs are started with every knob
+    /// (`spyc_jar::knobs::NAMES`) but the lifeline, which each has anyway,
+    /// each set to a value that asks for nothing: a point no code has, a
+    /// directory with no FIFO in it, a file that isn't there, a wait that
+    /// isn't a number. `SPYC_JAR_REAP_FAULT` asks with any value, for a jar
+    /// to reap its program as it ends.
+    #[cfg(debug_assertions)]
+    fn with_every_knob() -> Self {
+        let mut world = Self::new();
+        let empty = world.root.join("no-fifos");
+        std::fs::create_dir(&empty).unwrap();
+        let absent = world.root.join("not-there");
+        world.knobs = (spyc_jar::knobs::NAMES.iter())
+            .filter(|k| **k != test_jars::LIFELINE)
+            .map(|k| {
+                let v = match *k {
+                    k if k.ends_with("_DIR") => empty.clone().into_os_string(),
+                    "SPYC_JAR_HOLD_WRITERS" | "SPYC_ATTACH_HOLD_INPUT" => {
+                        absent.clone().into_os_string()
+                    }
+                    _ => "none-such".into(),
+                };
+                (*k, v)
+            })
+            .collect();
+        world
+    }
+
+    /// A world whose spycs stop at their pause point `point` (`SPYC_PAUSE`,
+    /// `SPYC_PAUSE_DIR`), and the FIFO that lets one go on: one stands there
+    /// once the FIFO can be opened to write, and goes on as it closes.
     fn pausing_spyc_at(point: &str) -> (Self, PathBuf) {
         let mut world = Self::new();
-        let fifo = world.root.join("go");
+        let dir = world.root.join("sp");
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join(point);
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)
             .fork_status()
             .unwrap();
         assert!(made.success(), "mkfifo {}", fifo.display());
-        world.spyc_pausing = Some(format!("{point}:{}", fifo.display()).into());
+        world.spyc_pausing = Some(point.to_string());
         (world, fifo)
     }
 
@@ -286,9 +321,13 @@ impl World {
             env.push(("SPYC_JAR_PAUSE", point.into()));
             env.push(("SPYC_JAR_PAUSE_DIR", at("p")));
         }
-        env.extend(self.spyc_pausing.clone().map(|p| ("SPYC_PAUSE_AT", p)));
+        if let Some(point) = &self.spyc_pausing {
+            env.push(("SPYC_PAUSE", point.into()));
+            env.push(("SPYC_PAUSE_DIR", at("sp")));
+        }
         env.extend((self.release_wait_ms).map(|ms| ("SPYC_RELEASE_ANSWER_WAIT_MS", ms.into())));
         env.extend((self.release_loop_wait_ms).map(|ms| ("SPYC_RELEASE_LOOP_WAIT_MS", ms.into())));
+        env.extend(self.knobs.iter().cloned());
         env
     }
 
@@ -2019,11 +2058,14 @@ fn a_release_written_part_way_closes_the_asking_connection_itself() {
     a.type_keys(format!(":attach project {name}\r").as_bytes());
     let said = || log_of(&world, giver);
     let mut gate = None;
+    // The giving spyc says its handover wasn't confirmed only past the point,
+    // so that word ends the wait too: one that went past without standing
+    // fails on the assertion below, not at the hang guard.
     eventually(
-        "the giving spyc stands at release.written, or quits",
+        "the giving spyc stands at release.written, quits, or goes past it",
         || {
             gate = gate.take().or_else(|| opened_to_write(&fifo));
-            gate.is_some() || !alive(giver)
+            gate.is_some() || !alive(giver) || said().contains("wasn't confirmed")
         },
         || format!("its log {:?}; {}", said(), a.tail()),
     );
@@ -2583,16 +2625,16 @@ cases! {
     attach_tab_done: AttachTabTaker, "", Restore, Tabs;
 }
 
-/// `:upgrade` in place runs the newer spyc with no argument an older one
-/// would refuse: the binary installed may be any build, and a build that
-/// exits on an argument it doesn't know ends the session it was to take on.
-/// The stand-in installed here takes `-r` and nothing else, as a build that
-/// knows none of this one's own flags would, and says what it was run with
-/// and whether it was told it is the upgrade's image.
-#[test]
-fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
-    let _turn = Turn::take();
-    let world = World::new();
+/// A spyc moved into its session's own jar by `^d`, the binary installed
+/// then replaced by the stand-in `stand_in` writes (given the path to write
+/// it at and the file it is to say how it ran in), and `:upgrade` typed on
+/// an attached terminal: what the stand-in said, the pid of the spyc in the
+/// session's jar, and on Linux that spyc's arguments before the upgrade.
+/// It returns once the stand-in and the session's jar have both ended.
+fn upgraded_to(
+    world: &World,
+    stand_in: impl FnOnce(&Path, &Path),
+) -> (String, i32, Option<Vec<String>>) {
     let bin = world.root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let installed = bin.join("spyc");
@@ -2601,8 +2643,8 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     let _ = std::process::Command::new(&installed)
         .arg("--version")
         .fork_output();
-    let (mut a, jars) = plain(&world, &installed, ("ha", "alpha"), Runs::Tabs, None);
-    let before = running(&world, &[(a.pid(), jars)]);
+    let (mut a, jars) = plain(world, &installed, ("ha", "alpha"), Runs::Tabs, None);
+    let before = running(world, &[(a.pid(), jars)]);
     a.type_keys(b"\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
@@ -2612,17 +2654,15 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     );
     let socket = world.sessions().remove(0);
     let own = pid_of(&socket, "program_pid").expect("a spyc in the session's jar");
+    let jar = pid_of(&socket, "pid").expect("the session's jar");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
-    wait_owned(&world, &jars, own);
+    wait_owned(world, &jars, own);
+    let argv = arguments_of(own);
     let said = world.root.join("stand-in.said");
-    let stand_in = bin.join("spyc.new");
-    write_program(
-        &stand_in,
-        test_programs::spyc_refusing_all_but_restore(&said),
-    )
-    .unwrap();
-    std::fs::rename(&stand_in, &installed).unwrap();
-    let terminal = Terminal::attach(&world, &socket);
+    let new = bin.join("spyc.new");
+    stand_in(&new, &said);
+    std::fs::rename(&new, &installed).unwrap();
+    let terminal = Terminal::attach(world, &socket);
     eventually(
         "spyc draws on the attached terminal",
         || terminal.text().contains("alpha-files.txt"),
@@ -2636,6 +2676,49 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
         String::new,
     );
     let ran = std::fs::read_to_string(&said).unwrap();
+    // The stand-in ends once it has said, and the session's jar ends with
+    // it, but a debug jar's end gap (`SPYC_JAR_END_GAP`, one of
+    // `World::with_every_knob`'s) holds that end, its socket already gone,
+    // until its next socket check a minute on: `World`'s drop finds no
+    // socket to end it by. So the jar is ended here as that drop ends one,
+    // and the test goes on only once neither process is left.
+    drop(terminal);
+    let gone = |pid: i32| test_jars::started_at(pid.unsigned_abs()).is_none();
+    eventually("the stand-in ends", || gone(own), || format!("pid {own}"));
+    if let Some(p) = rustix::process::Pid::from_raw(jar) {
+        let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+    }
+    eventually(
+        "the session's jar ends",
+        || gone(jar),
+        || format!("pid {jar}"),
+    );
+    (ran, own, argv)
+}
+
+/// Process `pid`'s arguments, read from `/proc`: `None` where there is none.
+fn arguments_of(pid: i32) -> Option<Vec<String>> {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut words = Vec::new();
+    for w in cmdline.split(|c| *c == 0) {
+        words.push(String::from_utf8_lossy(w).into_owned());
+    }
+    Some(words)
+}
+
+/// `:upgrade` in place runs the newer spyc with no argument an older one
+/// would refuse: the binary installed may be any build, and a build that
+/// exits on an argument it doesn't know ends the session it was to take on.
+/// The stand-in installed here takes `-r` and nothing else, as a build that
+/// knows none of this one's own flags would, and says what it was run with
+/// and whether it was told it is the upgrade's image.
+#[test]
+fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let (ran, own, _) = upgraded_to(&world, |path, said| {
+        write_program(path, test_programs::spyc_refusing_all_but_restore(said)).unwrap();
+    });
     assert!(
         ran.starts_with("ran "),
         "the upgrade ran the stand-in with an argument an older spyc refuses: {ran:?}"
@@ -2644,6 +2727,67 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
         ran,
         format!("ran {own} told {own}\n"),
         "the stand-in wasn't told it is the upgrade's image"
+    );
+}
+
+/// `:upgrade` in place hands the new binary no knob, in its environment or
+/// as an argument (the owner's ruling on #1793). The binary installed may
+/// be a build that doesn't take knobs, a release build or a debug build from
+/// before #1793, which keeps every knob it is handed in its environment and
+/// passes it on to everything it starts: a release spyc handed four knobs
+/// passed all four on to `claude mcp` (rref45's finding 4.1). Every spyc
+/// here is started with every knob, which the spyc in the session's jar
+/// holds as hidden arguments; the stand-in writes each argument it was run
+/// with, then its environment.
+#[cfg(debug_assertions)]
+#[test]
+fn an_upgrade_hands_the_new_binary_no_knob() {
+    let _turn = Turn::take();
+    let world = World::with_every_knob();
+    let (said, _, argv) = upgraded_to(&world, |path, said| {
+        write_program(
+            path,
+            format!(
+                "#!/bin/sh\n\
+                 printf 'arg %s\\n' \"$@\" > {said}.new\n\
+                 env >> {said}.new\n\
+                 mv {said}.new {said}\n",
+                said = said.display()
+            ),
+        )
+        .unwrap();
+    });
+    if let Some(argv) = argv {
+        let missing: Vec<&str> = (spyc_jar::knobs::NAMES.iter().copied())
+            .filter(|k| {
+                let hidden = format!("--spyc-debug-knob={k}=");
+                !argv.iter().any(|a| a.starts_with(&hidden))
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "premise: the spyc in the session's jar holds every knob, but not {missing:?}: {argv:?}"
+        );
+    }
+    assert!(
+        said.lines().any(|l| l.starts_with("HOME=")),
+        "premise: the stand-in's environment is read: {said}"
+    );
+    let hidden: Vec<&str> = said
+        .lines()
+        .filter(|l| l.starts_with("arg --spyc-debug-knob"))
+        .collect();
+    assert!(
+        hidden.is_empty(),
+        "the upgrade handed the new binary knobs as arguments: {hidden:?}"
+    );
+    let knobs: Vec<&str> = said
+        .lines()
+        .filter(|l| (spyc_jar::knobs::NAMES.iter()).any(|k| l.starts_with(&format!("{k}="))))
+        .collect();
+    assert!(
+        knobs.is_empty(),
+        "the upgrade handed the new binary knobs in its environment: {knobs:?}"
     );
 }
 

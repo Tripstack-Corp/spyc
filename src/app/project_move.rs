@@ -283,7 +283,8 @@ impl App {
             results,
             move || {
                 let _step = crate::handover_fault::step();
-                let argv = vec![exe.display().to_string()];
+                let mut argv = vec![exe.display().to_string()];
+                argv.extend(spyc_jar::knobs::spyc_args());
                 let started = crate::pane::jar::session::start(place, &named, argv, &cwd, size)
                     .map(drop)
                     .map_err(|e| format!("{e:#}"));

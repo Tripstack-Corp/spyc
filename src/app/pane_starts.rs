@@ -761,7 +761,8 @@ impl App {
         // What the tab's start says once it has started the program.
         let ran = started && !pane.detached() && !pane.adopted();
         let notes = std::mem::take(&mut entry.info.when_started);
-        if pane.adopted() {
+        let adopted = pane.adopted();
+        if adopted {
             self.state.note_event(&format!(
                 "{}: taken back from its jar, still running",
                 crate::pane::tabs::shown_label(&crate::pane::tabs::strip_exit_suffix(
@@ -770,11 +771,12 @@ impl App {
             ));
         }
         settle_landed_tab(&mut entry.info, &pane, started);
-        super::project_move::land_carried_status(&mut entry.info, pane.adopted());
+        super::project_move::land_carried_status(&mut entry.info, adopted);
         let mut pane = pane;
         pane.carry_held_input(entry.pane.take_held_input());
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT);
+        self.runtime.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
         for (note, flash) in notes.into_iter().filter(|_| ran) {
             if flash {

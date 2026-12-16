@@ -161,7 +161,7 @@ pub(super) fn request(
 /// environment for it.
 #[cfg(debug_assertions)]
 fn loop_wait() -> Duration {
-    std::env::var("SPYC_RELEASE_LOOP_WAIT_MS")
+    spyc_jar::knobs::var("SPYC_RELEASE_LOOP_WAIT_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(RELEASE_WAIT, Duration::from_millis)
@@ -186,7 +186,7 @@ fn release(
 ) -> io::Result<()> {
     let (writer, answer) = ReleaseAnswer::new(conn);
     let asked = ask_within(tx, McpCommand::Release { answer }, loop_wait());
-    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseAnswer);
+    crate::pause::at("release.answer");
     let (written, word) = match asked {
         Ok(answer) => {
             if !writer.begin() {
@@ -211,7 +211,7 @@ fn release(
             (send_error(w, id.clone(), -32000, &why.to_string()), word)
         }
     };
-    spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::ReleaseWritten);
+    crate::pause::at("release.written");
     writer.say(word);
     written
 }

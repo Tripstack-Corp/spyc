@@ -262,6 +262,7 @@ impl App {
         // `settle_autosave` doesn't immediately re-write the identical session.
         if save_result.is_ok() {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
+            self.listed_in_a_save(&manifest);
         }
         self.build_exit_summary(&manifest, &save_result);
     }
@@ -276,7 +277,11 @@ impl App {
             return false;
         }
         let manifest = self.build_manifest();
-        crate::state::sessions::save_session(&manifest).is_ok()
+        let saved = crate::state::sessions::save_session(&manifest).is_ok();
+        if saved {
+            self.listed_in_a_save(&manifest);
+        }
+        saved
     }
 
     /// Whether this spyc's session is no longer its own to save: let go to
@@ -514,6 +519,8 @@ impl App {
         // — it's exactly what must survive a crash mid-merge-train.
         self.state.scope_registry.hash(&mut h);
         self.hash_saved_tasks(&mut h);
+        // A take-back's mark goes only with a save that lists its jar (#1793).
+        self.runtime.jar_takes.hash(&mut h);
         for closed in &self.state.closed_projects {
             closed.project.anchor().hash(&mut h);
             closed.closed_secs.hash(&mut h);
@@ -611,6 +618,9 @@ impl App {
             }
             AutosaveAction::Wait => {}
             AutosaveAction::Fire => {
+                // A test holds the save here, a jar being taken back not yet
+                // listed (#1793).
+                crate::pause::at("autosave");
                 self.autosave_session();
                 self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
                 self.runtime.autosave_due = None;

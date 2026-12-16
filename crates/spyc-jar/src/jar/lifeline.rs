@@ -22,7 +22,7 @@ const VAR: &str = "SPYC_JAR_TEST_LIFELINE";
 
 /// Tie the jar to the test that started it, when the test asked.
 pub(super) fn watch(shared: &Arc<Shared>) {
-    let Some(path) = std::env::var_os(VAR)
+    let Some(path) = crate::knobs::var_os(VAR)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
     else {

@@ -248,6 +248,10 @@ fn try_once(
             };
         }
     };
+    // Its owner now, this spyc marks the jar as a start does, in place of a
+    // mark a starter that crashed left, until its own save lists the jar
+    // (#1793). A take that fails lets the jar go, and the mark with it.
+    let marked = super::start_mark::mark(place, socket);
     // The jar's pid from the connection itself: a lookup could go unanswered
     // under load, and would hold the adoption's replay back meanwhile.
     if known.is_none() {
@@ -258,7 +262,10 @@ fn try_once(
             .and_then(super::process_of);
     }
     match take(client, welcome, place, socket, size, from) {
-        Ok(jarred) => Try::Taken(Box::new(jarred.or_process(*known))),
+        Ok(jarred) => {
+            marked.keep();
+            Try::Taken(Box::new(jarred.or_process(*known)))
+        }
         Err(e) => silent_or_met(&e),
     }
 }
@@ -301,6 +308,8 @@ fn back_or_left(spec: &Spec, socket: &Path, size: (u16, u16)) -> anyhow::Result<
     loop {
         if let Some(at) = asked {
             std::thread::sleep(LET_GO_POLL.saturating_sub(at.elapsed()));
+            // A test holds a take-back here, between two tries, its jar unmarked.
+            crate::pause::at("take-back-between-tries");
         }
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),

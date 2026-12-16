@@ -19,15 +19,7 @@
 //! - `tui.start`: a tab's start, on its worker, its program started in its
 //!   jar (#1875).
 //!
-//! `SPYC_PAUSE_AT=<point>:<path>` makes the thread that reaches `<point>`
-//! wait there, the first time, until `<path>` (a FIFO the test made) is
-//! opened for writing and closed: a test acts while spyc stands at that
-//! point, and lets it go on when it is done, with no clock deciding either.
-//! - `app.new`: just before `App::new`, the terminal already taken (G8i).
-//! - `release.answer`: spyc's socket thread, holding the loop's answer to
-//!   `spyc/release` before it writes it to the spyc that asked (#1943).
-//! - `release.written`: the same thread once that write has returned,
-//!   before it tells the loop how it went.
+//! A point to wait at is a pause point (`crate::pause`), spyc's or the jar's.
 //!
 //! `app::mod_tests`' `every_panic_point_is_placed_and_tested` holds each point
 //! to one place in the code and a test that names it.
@@ -40,22 +32,16 @@ pub enum Point {
     TuiInput,
     TuiCommand,
     TuiStart,
-    AppNew,
-    ReleaseAnswer,
-    ReleaseWritten,
 }
 
 impl Point {
     /// Every point.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 5] = [
         Self::AttachRelay,
         Self::AttachOutput,
         Self::TuiInput,
         Self::TuiCommand,
         Self::TuiStart,
-        Self::AppNew,
-        Self::ReleaseAnswer,
-        Self::ReleaseWritten,
     ];
 
     /// The name `SPYC_PANIC_AT` gives it.
@@ -66,14 +52,12 @@ impl Point {
             Self::TuiInput => "tui.input",
             Self::TuiCommand => "tui.command",
             Self::TuiStart => "tui.start",
-            Self::AppNew => "app.new",
-            Self::ReleaseAnswer => "release.answer",
-            Self::ReleaseWritten => "release.written",
         }
     }
 }
 
 /// The variable that names the point.
+#[cfg(debug_assertions)]
 pub const VAR: &str = "SPYC_PANIC_AT";
 
 /// `point` is reached: in a debug build, panic here the time
@@ -85,7 +69,7 @@ pub fn reached(point: Point) {
     static ASKED: OnceLock<Option<(String, u32)>> = OnceLock::new();
     static HITS: AtomicU32 = AtomicU32::new(0);
     let asked = ASKED.get_or_init(|| {
-        std::env::var(VAR)
+        crate::knobs::var(VAR)
             .ok()
             .map(|v| asked_at(v.trim()))
             .filter(|(name, _)| !name.is_empty())
@@ -114,35 +98,6 @@ fn asked_at(value: &str) -> (String, u32) {
 #[inline]
 pub const fn reached(_: Point) {}
 
-/// The variable that names a point to wait at, and the FIFO that lets it go.
-pub const PAUSE_VAR: &str = "SPYC_PAUSE_AT";
-
-/// `point` is reached: in a debug build, wait here the first time when
-/// `SPYC_PAUSE_AT` names it, until its FIFO is written to and closed.
-#[cfg(debug_assertions)]
-pub fn paused(point: Point) {
-    use std::io::Read;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static DONE: AtomicBool = AtomicBool::new(false);
-    let Ok(asked) = std::env::var(PAUSE_VAR) else {
-        return;
-    };
-    let Some((name, path)) = asked.split_once(':') else {
-        return;
-    };
-    if name != point.name() || DONE.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    // Opening a FIFO to read waits for its writer; reading ends as it closes.
-    if let Ok(mut fifo) = std::fs::File::open(path) {
-        let _ = fifo.read_to_end(&mut Vec::new());
-    }
-}
-
-#[cfg(not(debug_assertions))]
-#[inline]
-pub const fn paused(_: Point) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,12 +107,11 @@ mod tests {
     #[test]
     fn a_point_does_nothing_unasked() {
         assert!(
-            std::env::var_os(VAR).is_none() && std::env::var_os(PAUSE_VAR).is_none(),
-            "the test runs with them unset"
+            std::env::var_os(VAR).is_none(),
+            "the test runs with it unset"
         );
         for point in Point::ALL {
             reached(point);
-            paused(point);
         }
     }
 

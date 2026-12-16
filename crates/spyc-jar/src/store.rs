@@ -105,7 +105,7 @@ fn lock_fault(step: &str) -> rustix::io::Result<()> {
     use rustix::io::Errno;
     use std::sync::atomic::{AtomicBool, Ordering};
     static FAILED: AtomicBool = AtomicBool::new(false);
-    let asked = std::env::var("SPYC_JAR_LOCK_FAULT").unwrap_or_default();
+    let asked = crate::knobs::var("SPYC_JAR_LOCK_FAULT").unwrap_or_default();
     let (at, name) = asked.split_once(':').unwrap_or(("lock", asked.as_str()));
     if at != step {
         return Ok(());

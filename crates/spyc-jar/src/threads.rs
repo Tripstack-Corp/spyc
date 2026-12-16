@@ -165,7 +165,7 @@ where
 fn fault(name: &'static str) -> io::Result<()> {
     use std::sync::{Mutex, PoisonError};
     static REFUSED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
-    let asked = std::env::var("SPYC_JAR_THREAD_FAULT").unwrap_or_default();
+    let asked = crate::knobs::var("SPYC_JAR_THREAD_FAULT").unwrap_or_default();
     if !asked.split(',').any(|n| n.trim() == name) {
         return Ok(());
     }
@@ -193,7 +193,7 @@ const fn fault(_: &'static str) -> io::Result<()> {
 #[cfg(debug_assertions)]
 pub fn panic_if_asked(name: &'static str) {
     assert!(
-        std::env::var("SPYC_JAR_PANIC").as_deref() != Ok(name),
+        crate::knobs::var("SPYC_JAR_PANIC").as_deref() != Ok(name),
         "a panic in {name}, as SPYC_JAR_PANIC asks"
     );
 }

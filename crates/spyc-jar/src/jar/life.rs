@@ -207,7 +207,7 @@ pub(super) fn wait_child(shared: &Shared) {
 /// (`ECHILD`) and the jar can't learn how its program ended.
 #[cfg(debug_assertions)]
 fn reap_first_if_asked(pid: Option<Pid>) {
-    if pid.is_some() && std::env::var_os("SPYC_JAR_REAP_FAULT").is_some() {
+    if pid.is_some() && crate::knobs::var_os("SPYC_JAR_REAP_FAULT").is_some() {
         let _ = rustix::process::waitpid(pid, WaitOptions::empty());
     }
 }
