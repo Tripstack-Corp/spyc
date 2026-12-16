@@ -11,17 +11,21 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use spyc_jar::proto::Msg;
 
 use super::engine::Engine;
-use super::jar::fake::{FakeJar, host_in_fake_jar_at};
+use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at};
 use super::{Pane, PaneEngine};
 
 /// What the replay holds: the program's push, and a word to see it by.
 const REPLAY: &[u8] = b"\x1b[>1upushed";
 
-/// The bytes the jar is handed next as the program's input.
+/// The bytes the jar is handed next as the program's input, waited for
+/// through [`crate::patience`]: only the input or the connection's close
+/// decides.
 fn next_input(jar: &FakeJar) -> Vec<u8> {
     loop {
-        if let Msg::Input { bytes } = jar.next() {
-            return bytes;
+        match jar.heard_for("an Input frame, what the program is sent") {
+            Heard::Frame(Msg::Input { bytes }) => return bytes,
+            Heard::Frame(_) => {}
+            Heard::Closed => panic!("the owner's connection closed before it sent any input"),
         }
     }
 }
@@ -44,7 +48,9 @@ fn taken_back(fg: u32) -> (FakeJar, Pane, std::sync::mpsc::Sender<Option<u32>>) 
     (jar, pane, tx)
 }
 
-/// The replay comes, and the pane parses it.
+/// The replay comes, and the pane parses it and looks again, as the loop
+/// does on the wake the parse sends: the replay may be drawn after the
+/// pane's last look, and only a look after it lets the held key go.
 fn replay(jar: &mut FakeJar, pane: &mut Pane) {
     jar.send(&Msg::Output {
         offset: 0,
@@ -55,6 +61,11 @@ fn replay(jar: &mut FakeJar, pane: &mut Pane) {
         pane.with_screen(super::engine::TerminalScreen::contents)
             .contains("pushed")
     });
+    crate::patience::until(
+        "the key held for the answer let go",
+        Duration::from_millis(10),
+        || !pane.kitty_owner_pending(),
+    );
 }
 
 fn shift_enter() -> KeyEvent {

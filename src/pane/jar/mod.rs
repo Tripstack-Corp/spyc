@@ -947,6 +947,8 @@ fn connect(
         silence_changed: std::sync::atomic::AtomicBool::new(false),
         #[cfg(test)]
         closed_until: Mutex::new(None),
+        #[cfg(test)]
+        replay_note: fake::Reading::default(),
         met: std::sync::OnceLock::new(),
         handed: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
