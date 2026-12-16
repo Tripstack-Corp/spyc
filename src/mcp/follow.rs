@@ -1209,6 +1209,99 @@ mod tests {
         assert!(told_unknown(answer), "{answer}");
     }
 
+    /// #1989: a call the spyc that went may have read never reaches the spyc
+    /// that takes the pane back, though that one is another process: the
+    /// agent hears that its outcome is unknown. The spyc that went may have
+    /// run it, and a `create_worktree` sent again makes a second worktree.
+    #[test]
+    fn a_call_in_flight_when_its_spyc_went_never_reaches_the_spyc_that_takes_the_pane_back() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("later-spyc.sock");
+        let later = later_spyc(&mcp, &["2024-11-05"], json!({}), Duration::ZERO);
+        super::super::resend::test_seam::another_process_at(&mcp);
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (read, first) = through_a_follow(
+            dir.path(),
+            &jar,
+            json!({}),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "create_worktree", "arguments": {"branch": "b"}}}),
+            ],
+        );
+        // Wakes the later spyc's accept, at once ended, when the proxy never came.
+        drop(UnixStream::connect(&mcp));
+        let later = later.join().expect("the later spyc ends");
+        let calls = |heard: &[Value]| heard.iter().filter(|m| m["method"] == "tools/call").count();
+        assert_eq!(
+            calls(&first),
+            1,
+            "premise: the spyc that went read the call: {first:#?}"
+        );
+        assert!(
+            later.iter().any(|m| m["method"] == "initialize"),
+            "premise: the proxy followed the jar to the later spyc: {later:#?}"
+        );
+        assert_eq!(
+            calls(&later),
+            0,
+            "the call reached the spyc that took the pane back: {later:#?}"
+        );
+        let answer = answer_to(&read, 1);
+        assert!(told_unknown(answer), "{answer}");
+    }
+
+    /// #1989: a call whose wait runs out may still be running in the spyc, or
+    /// have run: the agent hears that its outcome is unknown, as for a call
+    /// lost with its spyc.
+    #[test]
+    fn a_call_whose_wait_ran_out_is_told_its_outcome_is_unknown() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let (first, server_side) = UnixStream::pair().unwrap();
+        // A spyc that answers `initialize`, then reads on and answers nothing.
+        let spyc = std::thread::spawn(move || {
+            let mut writer = server_side.try_clone().expect("the stand-in's writer");
+            let mut reader = BufReader::new(server_side);
+            while let Ok(msg) = read_lsp_message(&mut reader) {
+                let msg: Value = serde_json::from_str(&msg).expect("the proxy sends JSON");
+                if msg["method"] == "initialize" {
+                    let answer = initialized(&msg, &["2024-11-05"], &json!({}));
+                    let _ = send_message(&mut writer, &answer.to_string());
+                }
+            }
+        });
+        let stdin: String = [
+            json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+        ]
+        .iter()
+        .map(|m| m.to_string() + "\n")
+        .collect();
+        let mut stdout = Vec::new();
+        crate::state::with_state_root(dir.path(), || {
+            super::super::server::proxy_following(
+                std::io::Cursor::new(stdin),
+                &mut stdout,
+                first,
+                (None, None, None),
+                Duration::from_millis(200),
+            )
+        })
+        .unwrap();
+        spyc.join().expect("the stand-in spyc ends");
+        let answer = answer_to(&agent_read(&stdout), 1).clone();
+        assert!(told_unknown(&answer), "{answer}");
+    }
+
     #[test]
     fn initialize_and_initialized_bind_a_session_and_nothing_else_does() {
         let msg = |m: &str| serde_json::json!({ "jsonrpc": "2.0", "method": m });
