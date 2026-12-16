@@ -490,6 +490,93 @@ mod tests {
         );
     }
 
+    /// Whether `text` names `pid`, as a word of digits of its own.
+    fn names(text: &str, pid: u32) -> bool {
+        let pid = pid.to_string();
+        text.split(|c: char| !c.is_ascii_digit()).any(|word| word == pid)
+    }
+
+    /// Ends, with the test, the group it names.
+    struct Group(u32);
+
+    impl Drop for Group {
+        fn drop(&mut self) {
+            if let Some(p) = i32::try_from(self.0)
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+            {
+                let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+            }
+        }
+    }
+
+    /// A later process's group on a gone program's pid (#2048): a process
+    /// leads its own group, starts a member in it and ends, and the record
+    /// names its pid with an earlier start, this test's own. That is how the
+    /// record of a program that held the pid and went reads once a later
+    /// process has taken the pid, so no pid has to come round. The record,
+    /// the member's pid, and the group, ended with the test.
+    fn a_later_group_on_a_gone_programs_pid() -> (crate::pane::jar::JarProcess, u32, Group) {
+        use crate::fork_lock::Fork;
+        use std::io::BufRead;
+        use std::os::unix::process::CommandExt;
+        let mut leader = std::process::Command::new("sh")
+            .args(["-c", "sleep 60 & echo $!; read _"])
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .fork_spawn()
+            .expect("a leader starts");
+        let group = Group(leader.id());
+        let mut line = String::new();
+        std::io::BufReader::new(leader.stdout.take().expect("piped"))
+            .read_line(&mut line)
+            .expect("the leader names its member");
+        let member: u32 = line.trim().parse().expect("a pid");
+        drop(leader.stdin.take());
+        let _ = leader.wait();
+        let earlier = crate::pane::jar::process_of(std::process::id())
+            .expect("premise: this test's own start reads");
+        let program = crate::pane::jar::JarProcess {
+            pid: group.0,
+            ..earlier
+        };
+        (program, member, group)
+    }
+
+    /// #2048: a later process took a gone program's pid as its group's
+    /// leader, left a member in that group and ended. A restart refuses
+    /// beside the member, which nothing that runs now tells from one the
+    /// program left, and names it nowhere: its `kill` would end a process
+    /// that was never the program's.
+    #[test]
+    fn a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named() {
+        let (program, member, _group) = a_later_group_on_a_gone_programs_pid();
+        for lasts in [false, true] {
+            let why = super::unseen_refusal(Some(program), false, None, lasts)
+                .expect("a restart refuses beside what runs under the program's group id");
+            assert!(
+                !names(&why, member),
+                "^a R names pid {member}, a later group's (lasts: {lasts}): {why}"
+            );
+        }
+        let refused = crate::pane::earlier::Earlier::Ran {
+            program,
+            told: false,
+            jarred: true,
+        }
+        .shown_ended()
+        .expect_err("a start refuses beside what runs under the program's group id");
+        let carried = refused.to_string();
+        let why = super::said(refused.into(), None).to_string();
+        for text in [&carried, &why] {
+            assert!(
+                !names(text, member),
+                "a start's refusal names pid {member}, a later group's: {text}"
+            );
+        }
+    }
+
     /// A restored tab whose save names no program says how to get out of it
     /// (#1869): end what still runs, or close the tab.
     #[test]

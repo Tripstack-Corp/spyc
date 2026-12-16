@@ -179,10 +179,30 @@ fn a_refusal_shows_a_survivors_bidi_override_escaped_and_its_own_kill_first() {
     );
 }
 
+/// What the active tab holds, its scrollback before its screen: a note
+/// longer than the pane's rows scrolls its first rows off.
+fn held(app: &mut App) -> String {
+    app.drain_pane_output();
+    let lines = tabs(app)
+        .active()
+        .with_screen_mut(crate::ui::scrollback::lines_from_scrollback);
+    lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `spyc -r` after spyc crashed and then the tab's jar was killed while
 /// `program`, ignoring the hangup, ran on: no second copy starts and the
-/// tab stays `[detached]`. The pid of the one start, and the tab's screen.
-fn restore_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
+/// tab stays `[detached]`. With `end`, the program is then ended. The pid
+/// of the one start, and what the tab holds.
+fn restore_beside_what_outlived(dir: &Path, program: &str, end: bool) -> (i32, String) {
     crate::state::with_state_root(dir, || {
         let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
         assert!(app.open_pane_tab_in(program, dir));
@@ -211,16 +231,12 @@ fn restore_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
             .max_by_key(|m| m.epoch_secs)
             .expect("premise: the saved session");
         app.restore_session(&newest);
-        let first_text = first.to_string();
         eventually(
-            "a second copy started, or the tab named what still runs",
+            "a second copy started, or the tab says its program outlived its jar",
             || {
                 app.apply_pane_starts();
-                app.drain_pane_output();
-                let shown = tabs(&mut app)
-                    .active()
-                    .with_screen(crate::pane::engine::TerminalScreen::contents);
-                starts(dir).len() > 1 || shown.contains(&first_text)
+                let shown: String = held(&mut app).split_whitespace().collect();
+                starts(dir).len() > 1 || shown.contains("outliveditsjar")
             },
         );
         assert_eq!(
@@ -229,12 +245,47 @@ fn restore_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
             "its program runs twice after spyc -r"
         );
         assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
-        let screen = tabs(&mut app)
-            .active()
-            .with_screen(crate::pane::engine::TerminalScreen::contents);
+        let screen = held(&mut app);
         assert!(alive(first), "the program that outlived its jar was ended");
-        (first, screen)
+        if !end {
+            return (first, screen);
+        }
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(first).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        eventually("the program has gone", || !alive(first));
+        app.apply_pane_starts();
+        (first, held(&mut app))
     })
+}
+
+/// Whether `text` names `pid`, as a word of digits of its own.
+fn names(text: &str, pid: i32) -> bool {
+    let pid = pid.to_string();
+    text.split(|c: char| !c.is_ascii_digit()).any(|word| word == pid)
+}
+
+/// #2048: a `[detached]` tab's screen is written once, at `spyc -r`. Once
+/// the program it found has ended, a `kill` there names a pid that is no
+/// longer the program's, and once a later process takes that pid, a kill of
+/// that process. The screen says the program outlived its jar and offers no
+/// kill.
+#[test]
+fn a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended() {
+    let dir = short_dir();
+    let _ended = Starts(dir.path());
+    let (first, screen) = restore_beside_what_outlived(dir.path(), &hangup_proof(dir.path()), true);
+    assert!(
+        spycs_kill(&screen).is_none() && !names(&screen, first),
+        "the screen offers a kill for pid {first}, which the program no longer holds: {screen:?}"
+    );
+    let joined: String = screen.split_whitespace().collect();
+    assert!(
+        joined.contains("outliveditsjar"),
+        "the screen doesn't say the program outlived its jar: {screen:?}"
+    );
 }
 
 /// #1582 at `spyc -r` (the refuter's probe): spyc crashed, then the tab's jar
@@ -244,7 +295,7 @@ fn restore_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
 fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
     let dir = short_dir();
     let _ended = Starts(dir.path());
-    let (first, screen) = restore_beside_what_outlived(dir.path(), &hangup_proof(dir.path()));
+    let (first, screen) = restore_beside_what_outlived(dir.path(), &hangup_proof(dir.path()), false);
     let shown: String = screen.split_whitespace().collect();
     assert!(
         shown.contains(&format!("{first}:tail-f/dev/null")),
@@ -259,7 +310,7 @@ fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
 fn a_restored_tab_shows_a_survivors_bidi_override_escaped_and_its_own_kill_alone() {
     let dir = short_dir();
     let _ended = Starts(dir.path());
-    let (first, screen) = restore_beside_what_outlived(dir.path(), &forging(dir.path()));
+    let (first, screen) = restore_beside_what_outlived(dir.path(), &forging(dir.path()), false);
     assert!(
         !screen.contains('\u{202e}'),
         "the override reached the screen: {screen:?}"
