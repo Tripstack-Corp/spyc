@@ -1698,10 +1698,13 @@ setting alike: nothing decides what a build does by its version
   lock: its reader lets the lease go as it sees the end. The other is an
   ack of the exit (#1602): a lease let go another way, by a detach, before
   its reader reads the ack, so the owner's connection the exit was sent to
-  (`State::exit_sent_to`, recorded under the state's lock as the exit is
-  written) acks it while no other owner has taken the lease, decided under
-  one look at the lock. A debug build's
-  pause point `owner-closed` holds the reader just after the end, for
+  (`State::exit_sent_to`, recorded under the state's lock as its writer
+  takes the exit to write, before a byte of it goes, and only while that
+  connection holds the lease) acks it while no other owner has taken the
+  lease, decided under one look at the lock; an owner's connection whose
+  lease has gone is sent no exit, which the next owner is sent (#1939). A
+  debug build's pause point `owner-closed` holds the reader just after the
+  end, for
   `a_successor_is_welcomed_once_the_released_owners_connection_ends` and
   `a_detached_owner_is_gone_once_its_connection_ends`.
 <!-- SPYC-TRAP: owner-read-to-its-end -->
