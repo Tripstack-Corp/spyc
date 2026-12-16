@@ -60,20 +60,15 @@ pub(super) fn discover_live_socket(caller_cwd: &Path) -> Option<UnixStream> {
                 return Some(stream);
             }
             Err(e) => {
-                // Only delete on "no peer there" errors — connect
-                // can also fail under transient resource pressure
-                // (EAGAIN, EMFILE) where a live peer's socket
-                // would survive the next attempt. Pruning on those
-                // would race-delete a healthy peer.
-                let stale = matches!(
-                    e.kind(),
-                    std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound,
-                );
-                if stale {
+                // SPYC-TRAP(mcp-socket-gone-on-evidence): a refused connect
+                // proves nothing (macOS refuses past a full listen queue); a
+                // socket goes only once its pid names no process.
+                let gone = !crate::sysinfo::pid_alive(pid);
+                if gone {
                     let _ = crate::state::private::remove(&sock);
                 }
                 mcp_log(&format!(
-                    "stdio: discover skip {}: {} (stale={stale})",
+                    "stdio: discover skip {}: {} (its spyc gone={gone})",
                     sock.display(),
                     e.kind(),
                 ));
