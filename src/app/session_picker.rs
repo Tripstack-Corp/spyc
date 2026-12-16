@@ -1,8 +1,15 @@
 //! The `-r` picker's rows: a saved session as one line. Every part of a row
 //! came off disk, so each is cleaned and cut by the one cleaner, and one
 //! hostile session's row can't push the others out of view (#1868).
+//!
+//! A row's status comes from asking the session's jars, which a jar that
+//! doesn't answer holds for the describe's wait: so each session is asked on
+//! a worker of its own, the row says `checking` until its answers land, and
+//! a pick made meanwhile waits for them, the picker drawn throughout (#2037).
 
-use crate::state::sessions::{AgentKind, Manifest, SavedProject};
+use super::landing::spawn_worker;
+use super::{App, Effect, Wake};
+use crate::state::sessions::{AgentKind, Around, Judged, Manifest, SavedProject};
 
 /// The most columns of a `-r` picker row's session name, project path, tab
 /// labels and conversations, and of a several-project row's list: one hostile
@@ -15,13 +22,13 @@ const ROW_PROJECTS_COLS: usize = 110;
 
 /// One `-r` picker row. With one project it reads as a session always has: the
 /// project's path, its tab labels and its agents' conversations. With several,
-/// the projects take the path's place. `running_column` makes room for the
-/// `running` mark when any row carries it.
+/// the projects take the path's place. `status_column` makes room for the
+/// `status` ([`row_status`]) when any row carries one.
 pub(super) fn picker_row(
     index: usize,
     manifest: &Manifest,
-    running: bool,
-    running_column: bool,
+    status: &str,
+    status_column: bool,
 ) -> String {
     let age = crate::state::sessions::format_relative_time(manifest.epoch_secs);
     // A session's name and what it holds came off disk: each part cleaned
@@ -31,8 +38,8 @@ pub(super) fn picker_row(
     } else {
         spyc_jar::clean::shown(&manifest.name, ROW_NAME_COLS)
     };
-    let status = if running_column {
-        format!("{:<9}", if running { "running" } else { "" })
+    let status = if status_column {
+        format!("{status:<9}")
     } else {
         String::new()
     };
@@ -93,4 +100,184 @@ fn project_row(project: &SavedProject) -> String {
     };
     let path = spyc_jar::clean::shown_path(&project.anchor().display().to_string(), ROW_PATH_COLS);
     format!("{path}{tab_info}{agent_suffix}")
+}
+
+/// What a `-r` picker row says of its session: `checking` until its jars
+/// have answered, `running` when another spyc has it, `no answer` when a
+/// jar of it didn't answer in time, else nothing.
+pub(super) fn row_status(judged: Option<&Judged>) -> &'static str {
+    match judged {
+        None => "checking",
+        Some(j) if j.taken.is_some() => "running",
+        Some(j) if !j.unanswered.is_empty() => "no answer",
+        Some(_) => "",
+    }
+}
+
+/// The `-r` picker's lines: `[n] new session`, then a row per session.
+pub(super) fn picker_lines(manifests: &[Manifest], judged: &[Option<Judged>]) -> Vec<String> {
+    // A session saved elsewhere is marked as that, never as running (#1848).
+    let statuses: Vec<&str> = manifests
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            if m.saved_elsewhere() {
+                ""
+            } else {
+                row_status(judged.get(i).and_then(Option::as_ref))
+            }
+        })
+        .collect();
+    let status_column = statuses.iter().any(|s| !s.is_empty());
+    let mut lines = vec!["  [n]  new session".to_string()];
+    lines.extend(
+        manifests
+            .iter()
+            .zip(&statuses)
+            .enumerate()
+            .map(|(i, (manifest, status))| picker_row(i, manifest, status, status_column)),
+    );
+    lines
+}
+
+/// Where the `-r` picker's workers land what each session's jars said,
+/// tagged with the picker's generation and the session's row.
+#[derive(Default)]
+pub(super) struct Judging {
+    landed: super::landing::Landing<(u64, usize, Judged)>,
+    /// The picker shown last, by count: a landing for an older one is
+    /// dropped.
+    generation: u64,
+}
+
+impl App {
+    /// Ask the jars of each session in `manifests` on a worker of its own;
+    /// what each says lands on `runtime.sessions_judged`, tagged with this
+    /// picker's generation and the session's row. A session whose answer
+    /// needs no jar asked is judged here. What is judged at once, row by row.
+    pub(super) fn judge_sessions(&mut self, manifests: &[Manifest]) -> Vec<Option<Judged>> {
+        self.runtime.sessions_judged.generation += 1;
+        let generation = self.runtime.sessions_judged.generation;
+        let sessions = crate::pane::jar::place::this_users_sessions();
+        let own = crate::pane::jar::session::own_session();
+        // Read here: a test's state root is its own thread's.
+        let saved = crate::state::sessions::sessions_dir();
+        let all = std::sync::Arc::new(manifests.to_vec());
+        let mut judged = Vec::with_capacity(manifests.len());
+        for (row, manifest) in manifests.iter().enumerate() {
+            if let Some(now) = manifest.judged_without_asking(&sessions, own.as_deref()) {
+                judged.push(Some(now));
+                continue;
+            }
+            judged.push(None);
+            let results = self
+                .runtime
+                .sessions_judged
+                .landed
+                .sender_waking(self.loop_waker(Wake::SessionsJudged));
+            // A worker that stopped asked nothing: every jar is unanswered.
+            let stopped = Judged {
+                unanswered: manifest
+                    .jar_sockets()
+                    .map(std::path::Path::to_path_buf)
+                    .collect(),
+                ..Judged::default()
+            };
+            let (manifest, sessions, own) = (manifest.clone(), sessions.clone(), own.clone());
+            let (saved, all) = (saved.clone(), std::sync::Arc::clone(&all));
+            spawn_worker(
+                results,
+                move || {
+                    let around = Around {
+                        sessions: &sessions,
+                        own: own.as_deref(),
+                        saved: saved.as_deref(),
+                        all: &all,
+                    };
+                    (generation, row, manifest.judge_in(around))
+                },
+                move |_| (generation, row, stopped),
+            );
+        }
+        judged
+    }
+
+    /// Take in what the current picker's sessions' jars said: each row
+    /// redrawn, and a pick that waited on its row made. Whether the frame
+    /// changed, and the pick's effects.
+    pub(crate) fn apply_sessions_judged(&mut self) -> (bool, Vec<Effect>) {
+        let landed = self.runtime.sessions_judged.landed.drain();
+        let mut changed = false;
+        for (generation, row, judged) in landed {
+            if generation != self.runtime.sessions_judged.generation
+                || self.state.pending_sessions.is_none()
+            {
+                continue;
+            }
+            if let Some(slot) = self.state.session_verdicts.get_mut(row) {
+                *slot = Some(judged);
+                changed = true;
+            }
+        }
+        if !changed {
+            return (false, Vec::new());
+        }
+        self.redraw_session_picker();
+        let effects = match self.state.session_pick {
+            Some(row)
+                if self
+                    .state
+                    .session_verdicts
+                    .get(row)
+                    .is_some_and(Option::is_some) =>
+            {
+                self.pick_session(row).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        (true, effects)
+    }
+
+    /// Draw the `-r` picker's rows again, as its sessions' jars have said.
+    fn redraw_session_picker(&mut self) {
+        let Some(manifests) = &self.state.pending_sessions else {
+            return;
+        };
+        let lines = picker_lines(manifests, &self.state.session_verdicts);
+        let picker = self
+            .view
+            .project_mut()
+            .pager
+            .as_mut()
+            .filter(|v| v.picker == Some(crate::ui::pager::PickerKind::Sessions));
+        if let Some(view) = picker {
+            view.lines = crate::ui::pager::PagerView::new_plain("", lines).lines;
+            self.view.needs_full_repaint = true;
+        }
+    }
+
+    /// Restore the session on the picker's row `row` once its jars have
+    /// answered; until then the pick waits, said in a flash, and the picker
+    /// stays. `None` when there is no such row.
+    pub(super) fn pick_session(&mut self, row: usize) -> Option<Vec<Effect>> {
+        let session = self.state.pending_sessions.as_ref()?.get(row)?.clone();
+        let Some(judged) = self.state.session_verdicts.get(row).cloned().flatten() else {
+            self.state.session_pick = Some(row);
+            let name = spyc_jar::clean::shown(&session.name, ROW_NAME_COLS);
+            self.state
+                .flash_info(format!("checking {name}'s jars before restoring it…"));
+            return Some(Vec::new());
+        };
+        self.state.pending_sessions = None;
+        self.state.session_pick = None;
+        self.state.session_verdicts.clear();
+        self.clear_pager();
+        self.view.needs_full_repaint = true;
+        // One saved on another process table comes back on a person's
+        // answer (#1848).
+        if session.saved_where().is_some() {
+            return Some(self.restore_or_ask(session));
+        }
+        Some(self.restore_session_judged(&session, &judged))
+    }
 }

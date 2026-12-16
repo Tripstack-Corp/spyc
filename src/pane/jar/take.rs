@@ -205,12 +205,30 @@ pub(super) fn holder(socket: &Path) -> Option<Holder> {
     })
 }
 
-/// Whether another live spyc owns the jar at `socket`, as the jar says: one
-/// it names by a pid that isn't this spyc's, nor a spyc this one took a
-/// session from (#2037). A connection the jar names no pid for is passing
-/// (`Holder::Unnamed`), and a jar that doesn't answer says nothing.
-pub fn owned_by_another(socket: &Path) -> bool {
-    matches!(holder(socket), Some(Holder::Other(_)))
+/// What a jar says of its owner to a judge of a saved session (#2037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owned {
+    /// Another live process, by the pid the jar gives: neither this spyc
+    /// nor one it took a session from.
+    ByAnother(Option<u32>),
+    /// No other: no owner, this spyc, a spyc it took a session from, a
+    /// passing connection, or a jar whose lock says it is gone.
+    NotByAnother,
+    /// A jar that may be live and didn't answer in time: nothing is
+    /// concluded of it, never that no one owns it.
+    Unanswered,
+}
+
+/// What the jar at `socket` says of its owner ([`Owned`]).
+pub fn owned(socket: &Path) -> Owned {
+    match holder(socket) {
+        Some(Holder::Other(pid)) => Owned::ByAnother(pid),
+        Some(_) => Owned::NotByAnother,
+        None => match socket_state(socket) {
+            SocketState::Stale | SocketState::Missing => Owned::NotByAnother,
+            SocketState::Live | SocketState::Unknown => Owned::Unanswered,
+        },
+    }
 }
 
 /// How a wait for a jar to let go of this spyc's connection ended.

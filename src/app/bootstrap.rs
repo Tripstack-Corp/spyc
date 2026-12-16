@@ -197,6 +197,8 @@ impl App {
             pending_worktrees: None,
             pending_projects: None,
             pending_sessions: None,
+            session_verdicts: Vec::new(),
+            session_pick: None,
             startup_commands: Vec::new(),
             last_search: None,
             quit_pending: None,

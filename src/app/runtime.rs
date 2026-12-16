@@ -266,6 +266,14 @@ pub(super) struct Runtime {
     /// each land their own outcome, so no in-flight guard is needed.
     pub(super) graveyard_results:
         Landing<(super::state::ProjectId, graveyard_ops::GraveyardOutcome)>,
+    /// Where each `-r` picker session's worker lands what its jars said
+    /// (`App::judge_sessions`), before waking the loop with
+    /// `Wake::SessionsJudged`; `apply_sessions_judged` drains it every
+    /// pre-recv scan.
+    pub(super) sessions_judged: super::session_picker::Judging,
+    /// The handover lock of the session a `:detach` moves out, by its saved
+    /// id, held until its jars are let go (`state::handover_lock`).
+    pub(super) handover_lock: Option<(u64, std::fs::File)>,
     /// Where an agent-wiring worker (`App::start_wiring`) lands its outcome
     /// before waking the loop with `Wake::Wiring`; `apply_wiring_outcomes`
     /// drains it every pre-recv scan.
@@ -514,6 +522,8 @@ impl Runtime {
             codex_scan_in_flight: false,
             graveyard_results: Landing::default(),
             wiring_results: Landing::default(),
+            sessions_judged: super::session_picker::Judging::default(),
+            handover_lock: None,
             image_results: Landing::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             archive_results: Landing::default(),

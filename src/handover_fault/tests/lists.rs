@@ -691,6 +691,19 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a failed take-over giving up its claim: no handover takes one",
     ),
     (
+        "src/state/handover_lock.rs",
+        "hold",
+        "makes the handover lock's file, of which a reader takes only the `flock` as a fact \
+         (`handover_held`); the kernel lets the lock go when this spyc dies, so a file a \
+         crash leaves says nothing",
+    ),
+    (
+        "src/state/handover_lock.rs",
+        "let_go",
+        "removes the handover lock's file as it lets the lock go; a reader takes only the \
+         `flock` as a fact (`handover_held`), so the file there or gone says nothing",
+    ),
+    (
         "src/archive/write.rs",
         "repack",
         "an archive's repack, under the cache or the user's tree",
