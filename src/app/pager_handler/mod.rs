@@ -896,11 +896,7 @@ impl App {
             self.state.flash_error("no $PAGER set");
             return;
         }
-        let cmd = format!(
-            "{} {}",
-            argv.join(" "),
-            shell::shell_quote(&path.display().to_string()),
-        );
+        let cmd = format!("{} {}", argv.join(" "), file_view::quoted_for_pager(path));
         self.spawn_top_overlay(&cmd);
     }
 }

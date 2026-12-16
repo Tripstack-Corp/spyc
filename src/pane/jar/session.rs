@@ -584,7 +584,7 @@ pub fn name_file(socket: &Path) -> PathBuf {
 
 /// The name in `file`, as `:name` would spell it.
 fn read_name(file: &Path) -> Option<String> {
-    std::fs::read_to_string(file)
+    crate::state::private::read_to_string(file)
         .ok()
         .and_then(|s| crate::state::session_names::normalize(s.trim()))
 }
@@ -604,30 +604,12 @@ pub fn shown_name(socket: &Path) -> Option<String> {
 /// place so no reader sees half of it.
 #[track_caller]
 pub fn write_name(socket: &Path, name: &str) -> anyhow::Result<()> {
-    use std::io::Write as _;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let (Some(dir), Some(file)) = (names_dir(), name_path(socket)) else {
+    let Some(file) = name_path(socket) else {
         anyhow::bail!("no state directory for the session's name");
     };
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .with_context(|| format!("create {}", dir.display()))?;
-    // Hidden, so the sweep reads no address in it.
-    let mut part_name = std::ffi::OsString::from(".");
-    part_name.push(file.file_name().unwrap_or_default());
-    part_name.push(".part");
-    let part = dir.join(part_name);
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&part)
-        .and_then(|mut f| f.write_all(format!("{name}\n").as_bytes()))
-        .with_context(|| format!("write {}", part.display()))?;
-    std::fs::rename(&part, &file).with_context(|| format!("write {}", file.display()))?;
+    // Its draft is `tempfile`'s, hidden, so the sweep reads no address in it.
+    crate::state::private::write(&file, format!("{name}\n").as_bytes())
+        .with_context(|| format!("write {}", file.display()))?;
     // An older spyc's name beside the socket is this session's no longer.
     let _ = std::fs::remove_file(name_file(socket));
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Name);
@@ -637,7 +619,7 @@ pub fn write_name(socket: &Path, name: &str) -> anyhow::Result<()> {
 /// Forget the name the session at `socket` went by, wherever it was kept.
 pub(super) fn forget_name(socket: &Path) -> anyhow::Result<()> {
     for file in name_path(socket).into_iter().chain([name_file(socket)]) {
-        match std::fs::remove_file(&file) {
+        match crate::state::private::remove(&file) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e).with_context(|| format!("remove {}", file.display())),
@@ -650,7 +632,7 @@ pub(super) fn forget_name(socket: &Path) -> anyhow::Result<()> {
 /// a session renamed before #1572 keeps its name past the runtime
 /// directory's cleanup. Nothing to do when spyc's state holds one already.
 fn keep_name_in_state(socket: &Path) {
-    if name_path(socket).is_none_or(|kept| kept.exists()) {
+    if name_path(socket).is_none_or(|kept| crate::state::private::look(&kept).is_ok()) {
         return;
     }
     let Some(name) = read_name(&name_file(socket)) else {
@@ -664,12 +646,12 @@ fn keep_name_in_state(socket: &Path) {
 /// Forget the name of each session gone on evidence ([`gone_on_evidence`]),
 /// as its token is forgotten (`place::sweep`). How many.
 pub(super) fn sweep_names(sessions: &Path) -> usize {
-    let Some(entries) = names_dir().and_then(|dir| std::fs::read_dir(dir).ok()) else {
+    let Some(entries) = names_dir().and_then(|dir| crate::state::private::list(&dir).ok()) else {
         return 0;
     };
     entries
-        .filter_map(Result::ok)
-        .filter_map(|e| e.file_name().to_str().map(String::from))
+        .into_iter()
+        .filter_map(|e| e.name.to_str().map(String::from))
         .filter(|address| !address.starts_with('.'))
         .map(|address| sessions.join(format!("{address}.sock")))
         .filter(|socket| gone_on_evidence(socket))
@@ -744,8 +726,12 @@ pub(super) fn start_in(
     // (`crate::child_io`).
     let input = crate::child_io::input(&start.encode()).context("hand the jar its start")?;
     // Only its start, of spyc's descriptors (#1614).
+    // Under the state root, run through its held handle, and only this
+    // user's own file no one else can write (`state::private::run_path`).
+    let binary = crate::state::private::run_path(&place.binary)
+        .with_context(|| format!("start {}", place.binary.display()))?;
     let command = tied(
-        spyc_jar::spawn::Spawn::new(&place.binary)
+        spyc_jar::spawn::Spawn::new(&binary)
             .arg0(format!("spyc-jar {name}"))
             .args(["--wire", &spyc_jar::proto::VERSION.to_string()])
             .stdin(input),

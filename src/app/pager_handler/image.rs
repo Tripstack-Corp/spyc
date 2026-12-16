@@ -178,12 +178,13 @@ impl App {
                 // shared /tmp — SPYC-TRAP(viewer-temp-symlink).
                 let name = format!("spyc-agent-image-{seq}.{}", iv.ext);
                 iv.flash = Some(
-                    match crate::app::image_ops::viewer_scratch_path(&name).and_then(|path| {
-                        std::fs::write(&path, &iv.encoded)
-                            .and_then(|()| open::that_detached(&path))
-                            .map(|()| path.display().to_string())
-                            .map_err(|e| format!("{e}"))
-                    }) {
+                    match crate::app::image_ops::write_viewer_file(&name, &iv.encoded).and_then(
+                        |path| {
+                            open::that_detached(&path)
+                                .map(|()| path.display().to_string())
+                                .map_err(|e| format!("{e}"))
+                        },
+                    ) {
                         Ok(p) => format!("opened {p}"),
                         Err(e) => format!("open failed: {e}"),
                     },

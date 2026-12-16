@@ -431,11 +431,283 @@ fn editing_a_member_opens_the_extracted_copy() {
             Effect::ForegroundExec { args, .. } => args.last().cloned(),
             _ => None,
         });
+        let target = target.expect("an editor");
         assert_eq!(
-            target.as_deref(),
-            Some(staging.join("README.md").to_string_lossy().as_ref()),
-            "the editor opens the extracted copy, not the member path"
+            std::fs::read(&target).ok(),
+            std::fs::read(staging.join("README.md")).ok(),
+            "the editor opens a copy of the extracted bytes, not the member path"
         );
+    });
+}
+
+/// `e` on a member hands the editor a copy in a private folder under the
+/// state root that spyc holds, not the staged copy itself. What the editor
+/// saves there is put back in the staged copy, and is a pending edit.
+#[test]
+fn an_editor_is_handed_a_private_copy_and_its_save_is_put_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir.clone());
+        mount_inline(&mut app, &archive, &staging);
+        app.apply(&Action::Down(1)).unwrap();
+        let fx = app.apply(&Action::EnterOrEdit).unwrap();
+        for effect in fx {
+            if let Effect::Archive(op) = effect {
+                app.file_archive_outcome(run_archive_op(op));
+            }
+        }
+        let (_, follow) = app.apply_archive_outcomes();
+        let target = follow
+            .iter()
+            .find_map(|e| match e {
+                Effect::ForegroundExec { args, .. } => args.last().map(std::path::PathBuf::from),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no editor: {:?}", app.flash_text()));
+        let staged = staging.join("README.md");
+
+        let copy = std::fs::canonicalize(&target).unwrap();
+        assert!(
+            copy.starts_with(dir.join("edits")) && copy != std::fs::canonicalize(&staged).unwrap(),
+            "the editor is handed a copy in the state root's edits folder: {}",
+            target.display()
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            std::fs::read(&staged).unwrap(),
+            "holding the member's bytes"
+        );
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(&target).unwrap().permissions()
+            ) & 0o777,
+            0o600,
+            "the copy is the user's alone, whatever the umask"
+        );
+        std::fs::write(&target, b"saved by the editor").unwrap();
+        app.settle_archive_edits();
+        assert_eq!(
+            std::fs::read(&staged).unwrap(),
+            b"saved by the editor",
+            "the save is put back in the staged copy"
+        );
+        assert!(
+            app.state
+                .mounts
+                .get(&archive)
+                .unwrap()
+                .journal
+                .is_replaced("README.md"),
+            "and is a pending edit"
+        );
+    });
+}
+
+/// Refuter round 4: the editor's copy sits in a folder under TMPDIR. When
+/// that folder is swapped after the editor got it, as anyone who can write
+/// in a TMPDIR without the sticky bit can do, what is in its place is never
+/// put back in the staged copy: only the file spyc made is.
+#[test]
+fn a_copy_folder_swapped_since_the_editor_got_it_is_never_put_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir);
+        mount_inline(&mut app, &archive, &staging);
+        app.apply(&Action::Down(1)).unwrap();
+        let fx = app.apply(&Action::EnterOrEdit).unwrap();
+        for effect in fx {
+            if let Effect::Archive(op) = effect {
+                app.file_archive_outcome(run_archive_op(op));
+            }
+        }
+        let (_, follow) = app.apply_archive_outcomes();
+        let target = follow
+            .iter()
+            .find_map(|e| match e {
+                Effect::ForegroundExec { args, .. } => args.last().map(std::path::PathBuf::from),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no editor: {:?}", app.flash_text()));
+        let staged = staging.join("README.md");
+        let before = std::fs::read(&staged).unwrap();
+        let folder = target.parent().unwrap().to_path_buf();
+        let gone = folder.with_extension("gone");
+        std::fs::rename(&folder, &gone).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&target, b"PLANTED IN A SWAPPED FOLDER").unwrap();
+        app.settle_archive_edits();
+        let after = std::fs::read(&staged).unwrap();
+        let _ = std::fs::remove_dir_all(&gone);
+        assert_eq!(
+            String::from_utf8_lossy(&after),
+            String::from_utf8_lossy(&before),
+            "a file in a folder swapped in for the copy's folder was put back"
+        );
+    });
+}
+
+/// `README.md` handed to an editor in `app`: the path the editor gets.
+fn readme_to_editor(app: &mut App) -> std::path::PathBuf {
+    app.apply(&Action::Down(1)).unwrap();
+    let fx = app.apply(&Action::EnterOrEdit).unwrap();
+    for effect in fx {
+        if let Effect::Archive(op) = effect {
+            app.file_archive_outcome(run_archive_op(op));
+        }
+    }
+    let (_, follow) = app.apply_archive_outcomes();
+    follow
+        .iter()
+        .find_map(|e| match e {
+            Effect::ForegroundExec { args, .. } => args.last().map(std::path::PathBuf::from),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no editor: {:?}", app.flash_text()))
+}
+
+/// A save in the copy's own folder, held since the editor got it, is what is
+/// put back, even after that folder moved and another took its path: spyc
+/// reads the copy through the held folder, never by its path.
+#[test]
+fn a_save_is_read_through_the_held_folder_not_its_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir);
+        mount_inline(&mut app, &archive, &staging);
+        let target = readme_to_editor(&mut app);
+        let folder = target.parent().unwrap().to_path_buf();
+        let moved = folder.with_extension("moved");
+        std::fs::rename(&folder, &moved).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&target, b"PLANTED AT THE COPY'S PATH").unwrap();
+        std::fs::write(moved.join("README.md"), b"saved in the held folder").unwrap();
+        app.settle_archive_edits();
+        assert_eq!(
+            String::from_utf8_lossy(&std::fs::read(staging.join("README.md")).unwrap()),
+            "saved in the held folder",
+            "the copy was read by its path, not through its held folder"
+        );
+    });
+}
+
+/// A FIFO planted as the editor's copy is refused and said, never read: the
+/// check for changes doesn't wait on it, and the staged copy keeps its bytes.
+#[test]
+fn a_fifo_in_the_copys_place_is_never_put_back() {
+    use crate::fork_lock::Fork as _;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir);
+        mount_inline(&mut app, &archive, &staging);
+        let target = readme_to_editor(&mut app);
+        let staged = staging.join("README.md");
+        let before = std::fs::read(&staged).unwrap();
+        std::fs::remove_file(&target).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&target)
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        app.settle_archive_edits();
+        assert_eq!(
+            String::from_utf8_lossy(&std::fs::read(&staged).unwrap()),
+            String::from_utf8_lossy(&before),
+            "a FIFO in the copy's place was put back"
+        );
+        let said = format!("{:?}", app.flash_text());
+        assert!(
+            said.contains("isn't a plain file"),
+            "the refusal is said: {said}"
+        );
+    });
+}
+
+/// A link planted as the editor's copy, to another file of the user's, is
+/// never read: neither a symbolic link nor a second name for that file.
+#[test]
+fn a_link_in_the_copys_place_is_never_put_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir.clone());
+        mount_inline(&mut app, &archive, &staging);
+        let target = readme_to_editor(&mut app);
+        let staged = staging.join("README.md");
+        let before = std::fs::read(&staged).unwrap();
+        let elsewhere = dir.join("elsewhere.txt");
+        std::fs::write(&elsewhere, b"ANOTHER FILE OF THE USER'S").unwrap();
+        for hard in [false, true] {
+            std::fs::remove_file(&target).unwrap();
+            if hard {
+                std::fs::hard_link(&elsewhere, &target).unwrap();
+            } else {
+                std::os::unix::fs::symlink(&elsewhere, &target).unwrap();
+            }
+            app.settle_archive_edits();
+            let how = if hard {
+                "a second name for another file"
+            } else {
+                "a symbolic link"
+            };
+            assert_eq!(
+                String::from_utf8_lossy(&std::fs::read(&staged).unwrap()),
+                String::from_utf8_lossy(&before),
+                "{how} in the copy's place was put back"
+            );
+        }
+    });
+}
+
+/// A copy grown past what spyc reads back (`MAX_READ_BACK`) is refused and
+/// said, never read into memory, and the staged copy keeps its bytes.
+#[test]
+fn a_copy_past_the_read_back_limit_is_never_put_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir);
+        mount_inline(&mut app, &archive, &staging);
+        let target = readme_to_editor(&mut app);
+        let staged = staging.join("README.md");
+        let before = std::fs::read(&staged).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .unwrap()
+            .set_len(crate::state::private::MAX_READ_BACK + 1)
+            .unwrap();
+        app.settle_archive_edits();
+        assert_eq!(
+            String::from_utf8_lossy(&std::fs::read(&staged).unwrap()),
+            String::from_utf8_lossy(&before),
+            "a copy past the limit was put back"
+        );
+        let said = format!("{:?}", app.flash_text());
+        assert!(said.contains("past the"), "the refusal is said: {said}");
     });
 }
 

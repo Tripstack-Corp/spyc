@@ -2866,7 +2866,9 @@ per-name check can see that composition. So:
 
 - **Extraction never traverses a symlink.** `contained_dest` walks the
   destination one component at a time and refuses if any existing component is a
-  link.
+  link. Each look and each write goes through `state::private`, from the handle
+  of the state root spyc's start checked, a folder at a time, so a link swapped in
+  for the root since then sends no member elsewhere.
 - **A link target is judged the same way, and never folded on paper.**
   Cancelling `..` against the preceding component is a paper operation and is
   wrong the moment that component is itself a link: `d/link1/../x` reads as
@@ -2880,6 +2882,25 @@ per-name check can see that composition. So:
 **Staging carries spyc's permissions, the index carries the archive's.** A
 staged copy is owner-rw so spyc can read and rewrite its own cache; the mode a
 repack writes back comes from the index, never off disk.
+
+**A staged copy is reached through the held state root, never by its path**
+(`state::private`). The staging tree is under the state directory, and a link
+swapped in for the root after spyc's start must lead nowhere: the repack, the
+check of a late edit and the clean-up of an addition look, read, move and
+remove through the held handle; the pager reads a member at
+`state::private::member_path`, which on Linux names it through
+`/proc/<pid>/fd/<fd>`; and an editor is handed a copy in a new private
+folder under the state root, `edits/<pid>-<unique>`, named as the pager names
+a member (`App::editor_target`). spyc holds that folder open
+(`state::private::HeldFolder`) and reads a save back only through its handle,
+and only a plain file of the user's with one link, at most 256 MiB (it is
+read whole on the loop's thread): a folder swapped in for it, or a link or a
+FIFO planted as the copy, is never read. A save is put back through the held
+root at the next check for changes when its bytes differ from the staged
+copy's (`App::put_back_edits`). On macOS, which has no `/proc`, the
+pager, `$PAGER`, a jar's upgrade and a program run from the store get the
+path where the held root is now (`F_GETPATH`), once no folder above it is
+one another user could change (`state::private::run::loose_folder`).
 
 **Seekable vs streamed.** A zip or plain tar is indexed only and materialized
 per entry. A compressed tar cannot be listed without decompressing it, so it

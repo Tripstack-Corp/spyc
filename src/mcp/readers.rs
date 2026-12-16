@@ -7,6 +7,13 @@ use serde_json::{Value, json};
 
 use crate::git::model::{DiffKind, DiffModel, FileStatus, Hunk, LineOrigin};
 
+/// The context file's text: read only when it is this user's own file that no
+/// one else can write, and not a link (`state::private::open_read`); a planted
+/// context could otherwise point an agent's tools anywhere.
+fn context_text(ctx_path: &Path) -> std::io::Result<String> {
+    crate::state::private::read_to_string(ctx_path)
+}
+
 /// The effective root for a read tool: an explicit `root` argument when the
 /// agent passes one (it's working in a different worktree than the user's
 /// focused column — the scoping gap that otherwise forces a Bash fallback),
@@ -57,7 +64,7 @@ fn allowed_roots(ctx_path: &Path) -> Vec<PathBuf> {
         }
     };
 
-    let ctx: Value = std::fs::read_to_string(ctx_path)
+    let ctx: Value = context_text(ctx_path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null);
@@ -114,7 +121,7 @@ fn is_within_allowed(candidate: &Path, allowed: &[PathBuf]) -> bool {
 /// focused commander's worktree root), then `project_home`, then `cwd`. The
 /// MCP search tools scope themselves to it, matching the in-TUI `F` / `:grep`.
 pub(super) fn search_root(ctx_path: &Path) -> PathBuf {
-    if let Ok(text) = std::fs::read_to_string(ctx_path)
+    if let Ok(text) = context_text(ctx_path)
         && let Ok(v) = serde_json::from_str::<Value>(&text)
     {
         // `search_root` is the focused column's worktree root (spyc resolves
@@ -143,7 +150,7 @@ pub(super) fn search_root(ctx_path: &Path) -> PathBuf {
 /// Empty unless the user is browsing an archive, which is why every reader that
 /// doesn't care can ignore mounts entirely.
 pub(super) fn archive_mounts(ctx_path: &Path) -> Vec<ArchiveMountView> {
-    let Ok(text) = std::fs::read_to_string(ctx_path) else {
+    let Ok(text) = context_text(ctx_path) else {
         return Vec::new();
     };
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
@@ -297,7 +304,7 @@ const MAX_READ_BYTES: u64 = 100 * 1024;
 /// empty (no picks selected); that's a valid state -- search_picks
 /// just returns no matches.
 pub(super) fn read_picks_from_context(ctx_path: &Path) -> (Vec<PathBuf>, Option<PathBuf>) {
-    let Ok(text) = std::fs::read_to_string(ctx_path) else {
+    let Ok(text) = context_text(ctx_path) else {
         return (Vec::new(), None);
     };
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
@@ -326,7 +333,7 @@ pub(super) fn read_picks_from_context(ctx_path: &Path) -> (Vec<PathBuf>, Option<
 /// are stored as absolute paths in the persistent state, so no
 /// resolution against cwd is needed.
 pub(super) fn read_inventory_from_context(ctx_path: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(ctx_path) else {
+    let Ok(text) = context_text(ctx_path) else {
         return Vec::new();
     };
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
@@ -362,7 +369,7 @@ pub(super) fn grep_matches_to_json(hits: &[crate::fs::grep::GrepMatch]) -> Value
 
 /// Read the cwd from the context file (for resolving relative paths).
 pub(super) fn read_cwd_from_context(ctx_path: &Path) -> PathBuf {
-    if let Ok(text) = std::fs::read_to_string(ctx_path)
+    if let Ok(text) = context_text(ctx_path)
         && let Ok(v) = serde_json::from_str::<Value>(&text)
         && let Some(cwd) = v["cwd"].as_str()
     {
@@ -395,7 +402,7 @@ pub fn read_file_content(path: &Path) -> Result<String, String> {
 }
 
 pub(super) fn read_context_or_empty(ctx_path: &Path) -> String {
-    std::fs::read_to_string(ctx_path).unwrap_or_else(|_| {
+    context_text(ctx_path).unwrap_or_else(|_| {
         json!({
             "cwd": null,
             "cursor_file": null,
@@ -525,7 +532,7 @@ fn resolve_worktree_path(ctx_path: &Path, path_arg: &str) -> PathBuf {
 /// browsing. A context file naming neither, which spyc doesn't write, falls
 /// back to `search_root`.
 fn project_anchor(ctx_path: &Path) -> PathBuf {
-    if let Ok(text) = std::fs::read_to_string(ctx_path)
+    if let Ok(text) = context_text(ctx_path)
         && let Ok(v) = serde_json::from_str::<Value>(&text)
     {
         for key in ["project_home", "root"] {

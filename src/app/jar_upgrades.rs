@@ -362,6 +362,60 @@ mod tests {
         drop(host);
     }
 
+    /// The state root swapped for a link to another folder after spyc's start
+    /// checked and held it, that folder holding a file in the store entry's
+    /// place, as another user who can write above the root can: the path an
+    /// upgrade names to the jar leads to the checked entry, never to theirs
+    /// (refuter round 3, finding 1).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_upgrade_names_the_checked_entry_after_a_root_swap() {
+        use spyc_jar::proto::Msg;
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        let entry = std::path::Path::new("jar-bin/2.5.0-test-0123456789ab/spyc-jar");
+        for (top, text) in [(&root, "checked"), (&mine, "planted")] {
+            std::fs::create_dir_all(top.join(entry).parent().unwrap()).unwrap();
+            std::fs::write(top.join(entry), text).unwrap();
+            std::fs::set_permissions(top.join(entry), std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+        }
+        for dir in [
+            root.clone(),
+            root.join("jar-bin"),
+            root.join("jar-bin/2.5.0-test-0123456789ab"),
+        ] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        crate::state::private::settle_root_at(&root).expect("this user's own state directory");
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        let (mut jar, host) = crate::pane::jar::fake::host_in_fake_jar(std::process::id());
+        let signals = host.jar_signals().expect("a jarred host");
+        let socket = host.jar_socket().expect("its socket").to_path_buf();
+        let named = root.join(entry);
+        let looking = std::thread::spawn(move || {
+            crate::state::with_state_root(&root, || look(&signals, &socket, &named, "next"))
+        });
+        let binary = loop {
+            if let Msg::Upgrade { binary } = jar.next() {
+                break binary;
+            }
+        };
+        jar.send(&Msg::Upgraded {
+            build: "next".into(),
+        });
+        looking.join().expect("the look ends");
+        assert_eq!(
+            std::fs::read_to_string(&binary).ok().as_deref(),
+            Some("checked"),
+            "the jar was told to run {binary}, through the link swapped in for the state root"
+        );
+        drop(host);
+    }
+
     /// The owner's ruling on a hung mount, part (a): an upgrade names an
     /// entry of the store, never the `spyc-jar` beside spyc, and nothing when
     /// the store has no answer yet.

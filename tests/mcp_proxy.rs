@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -64,8 +65,11 @@ enum Reached {
 /// is rooted at its cwd; send it an `initialize` and return the spyc it
 /// reached and what it forwarded there.
 fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
+    // Each directory 0700, as spyc makes its own: `spyc --mcp` reaches no
+    // socket in a directory open to others.
     let temp = tempfile::Builder::new()
         .prefix("spyc-proxy-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
     let inherited_socket = temp.path().join("inherited.sock");
@@ -75,7 +79,11 @@ fn forwarded_initialize(parent_args: &[&str]) -> (Reached, Value) {
     let project = temp.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let state = temp.path().join("state/spyc");
-    std::fs::create_dir_all(&state).unwrap();
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)
+        .unwrap();
     let pid = std::process::id();
     std::fs::write(
         state.join(format!("mcp-{pid}.root")),
@@ -163,6 +171,7 @@ fn under_codex_shared_daemon_the_proxy_reaches_the_spyc_rooted_at_its_cwd() {
 fn context_with_no_spyc_reachable(parent_args: &[&str], launched: bool) -> String {
     let temp = tempfile::Builder::new()
         .prefix("spyc-direct-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
     let context = temp.path().join("starter-context.json");
@@ -217,12 +226,17 @@ fn a_launched_agent_outliving_its_spyc_keeps_read_only_tools() {
 fn an_agent_spyc_did_not_launch_gets_no_tools() {
     let temp = tempfile::Builder::new()
         .prefix("spyc-outside-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
     let project = temp.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let state = temp.path().join("state/spyc");
-    std::fs::create_dir_all(&state).unwrap();
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)
+        .unwrap();
     let pid = std::process::id();
     std::fs::write(
         state.join(format!("mcp-{pid}.root")),
@@ -275,4 +289,84 @@ fn an_agent_spyc_did_not_launch_gets_no_tools() {
         "{out}"
     );
     assert!(replies[2]["error"].is_object(), "{out}");
+}
+
+/// A spyc started before its state directory was kept private left it as
+/// the umask had it, `0755` at 022, with its MCP socket inside. An agent in
+/// one of its tabs that runs a later `spyc --mcp` still reaches it: the
+/// proxy's own start closes this user's state directory to `0700`, saying
+/// so once, before it connects.
+#[test]
+fn a_proxy_reaches_a_spyc_whose_state_directory_was_left_open() {
+    let temp = tempfile::Builder::new()
+        .prefix("spyc-open-state-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let state = temp.path().join("state/spyc");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)
+        .unwrap();
+    let socket = state.join(format!("mcp-{}.sock", std::process::id()));
+    let earlier = UnixListener::bind(&socket).unwrap();
+    earlier.set_nonblocking(true).unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut parent = spawn_mcp(&["agent"], temp.path(), &temp.path().join("state"))
+        .env("SPYC_MCP_SOCK", &socket)
+        .env("SPYC_PANE_ID", "tab-1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .fork_spawn()
+        .unwrap();
+    let (tx, lines) = std::sync::mpsc::channel();
+    let stderr = parent.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { return };
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let mut stdin = parent.stdin.take().unwrap();
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
+        .unwrap();
+    let mut said = Vec::new();
+    let mut patience = patience::Patience::new("the proxy to reach the earlier spyc");
+    let reached = loop {
+        if let Ok((stream, _)) = earlier.accept() {
+            break stream;
+        }
+        said.extend(lines.try_iter());
+        assert!(
+            !said.iter().any(|l| l.contains("doesn't trust it")),
+            "the proxy refused the earlier spyc's socket: {said:?}"
+        );
+        patience.tick(|| format!("the proxy said {said:?}"));
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let mode = std::fs::metadata(&state).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "the state directory was left open");
+    drop(stdin);
+    drop(reached);
+    reap(parent);
+    patience::until(
+        "the proxy's stderr to close",
+        Duration::from_millis(10),
+        || loop {
+            match lines.try_recv() {
+                Ok(line) => said.push(line),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return true,
+            }
+        },
+    );
+    assert!(
+        said.iter().any(|l| l.contains("was open to other users")),
+        "the proxy didn't say it closed the directory: {said:?}"
+    );
 }

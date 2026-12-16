@@ -134,8 +134,12 @@ fn receive_one(sock: &std::path::Path) -> std::thread::JoinHandle<String> {
 /// travels with it.
 #[test]
 fn a_pane_forwards_the_projection_to_its_spyc() {
+    use std::os::unix::fs::PermissionsExt;
+    // 0700, as spyc makes its state directory: spyc reaches no socket in a
+    // directory open to others.
     let dir = tempfile::Builder::new()
         .prefix("spyc-sl-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
     let sock = dir.path().join("spyc.sock");

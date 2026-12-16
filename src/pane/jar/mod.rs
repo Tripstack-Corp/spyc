@@ -502,10 +502,18 @@ const _: () = assert!(UPGRADE_WAIT.as_millis() > spyc_jar::limits::UPGRADE_AT_MO
 pub struct Signals(Arc<Link>);
 
 impl Signals {
-    /// Ask the jar to run `binary` in place (R33), and wait for its answer.
-    /// The connection's own threads go on pinging and taking output meanwhile.
+    /// Ask the jar to run `binary`, a store entry, in place (R33), named to
+    /// it through the held state root (`state::private::jar_path`), and wait
+    /// for its answer. The connection's own threads go on pinging and taking
+    /// output meanwhile.
     pub fn upgrade(&self, binary: &std::path::Path, wait: Duration) -> UpgradeAnswer {
         let link = &self.0;
+        let binary = match crate::state::private::jar_path(binary) {
+            Ok(named) => named,
+            Err(e) => {
+                return UpgradeAnswer::Refused(format!("{}: {e:#}", binary.display()));
+            }
+        };
         *link.upgrade.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let ask = Msg::Upgrade {
             binary: binary.display().to_string(),

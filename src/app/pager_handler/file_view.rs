@@ -23,6 +23,33 @@ pub(in crate::app) fn build_pager_view(
     open_as_rendered: bool,
     wrap_width: Option<u16>,
 ) -> Result<PagerView, String> {
+    // A file under the state root, as an archive member's staged copy is, is
+    // read through the held root (`state::private::member_path`), and the
+    // view keeps the name the user knows it by.
+    let read = crate::state::private::member_path(path)
+        .map_err(|e| format!("{}: {e:#}", path.display()))?;
+    let mut view = build_view_of(&read, theme, open_as_rendered, wrap_width)?;
+    if view.source_path.is_some() {
+        view.source_path = Some(path.to_path_buf());
+    }
+    Ok(view)
+}
+
+/// `path` quoted for a `$PAGER` command line: an archive member's staged
+/// copy named through the held state root (`state::private::member_path`),
+/// or `''` when it fails that check.
+pub(super) fn quoted_for_pager(path: &Path) -> String {
+    let named = crate::state::private::member_path(path).unwrap_or_default();
+    shell::shell_quote(&named.display().to_string())
+}
+
+/// [`build_pager_view`] of the file at `path`, read there.
+fn build_view_of(
+    path: &Path,
+    theme: &crate::ui::theme::Theme,
+    open_as_rendered: bool,
+    wrap_width: Option<u16>,
+) -> Result<PagerView, String> {
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -271,4 +298,56 @@ fn expand_tabs(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it, the folder it leads to holding another file at a member's staged
+    /// place: the pager shows the checked root's copy (refuter round 3,
+    /// finding 2).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_staged_member_is_paged_from_the_checked_root_after_a_root_swap() {
+        use std::os::unix::fs::DirBuilderExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        let member = std::path::Path::new("archives/2000000000-abc/notes.txt");
+        for (top, text) in [(&root, "the member's own words"), (&mine, "FORGED")] {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(top.join(member).parent().unwrap())
+                .unwrap();
+            std::fs::write(top.join(member), text).unwrap();
+        }
+        crate::state::private::settle_root_at(&root).unwrap();
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+
+        let view = crate::state::with_state_root(&root, || {
+            super::build_pager_view(
+                &root.join(member),
+                &crate::ui::theme::Theme::default(),
+                false,
+                None,
+            )
+        })
+        .expect("the member is paged");
+        let shown: String = view
+            .lines
+            .iter()
+            .flat_map(|l| l.spans.iter().map(|s| s.content.to_string()))
+            .collect();
+        assert!(
+            shown.contains("the member's own words") && !shown.contains("FORGED"),
+            "the pager read through the link swapped in for the state root: {shown:?}"
+        );
+        assert_eq!(
+            view.source_path.as_deref(),
+            Some(root.join(member).as_path()),
+            "the view keeps the name the user knows the file by"
+        );
+    }
 }

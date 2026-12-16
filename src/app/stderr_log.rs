@@ -98,7 +98,8 @@ impl Follow {
 
     fn read_appended(&mut self) -> io::Result<()> {
         if self.file.is_none() {
-            let file = File::options().read(true).write(true).open(&self.path)?;
+            // Emptied below: never through a link, nor one not this user's.
+            let file = crate::state::private::open_read_write(&self.path)?;
             self.file = Some(file);
         }
         let Some(file) = self.file.as_mut() else {
@@ -172,6 +173,14 @@ fn stderr_view(reading: &StderrSnapshot, path: Option<&Path>) -> PagerView {
     view
 }
 
+/// Where the follower of the log at `path` starts: where this run began, as
+/// lines before it are the earlier image's, or else the log's end, looked
+/// at through the held state root.
+fn follow_from(path: &Path) -> u64 {
+    crate::stderr_capture::begun_at(path)
+        .unwrap_or_else(|| crate::state::private::look(path).map_or(0, |f| f.len()))
+}
+
 impl App {
     /// This run's stderr log, when [`crate::stderr_capture`] redirected
     /// stderr; `run` follows it.
@@ -184,10 +193,7 @@ impl App {
         let Some(path) = self.runtime.stderr_log.clone() else {
             return;
         };
-        // From where this run began: lines before it are the earlier image's.
-        let from = crate::stderr_capture::begun_at(&path)
-            .unwrap_or_else(|| std::fs::metadata(&path).map_or(0, |m| m.len()));
-        let follow = Follow::new(path.clone(), FILE_CAP, from);
+        let follow = Follow::new(path.clone(), FILE_CAP, follow_from(&path));
         self.runtime.stderr_follow = Some(Subscription::start(path, follow, move || {
             let _ = wake.send(Message::Wake(Wake::Stderr));
         }));
@@ -332,6 +338,61 @@ mod tests {
             ["one", "two", "past the cap", "four"],
             "what was read survives the emptying"
         );
+    }
+
+    /// The follower opens its log as the state directory's helper opens a
+    /// file: a link in `stderr/` is neither read nor emptied through, and a
+    /// log of another user's is neither read nor emptied.
+    #[test]
+    fn the_follower_reads_and_empties_no_link_and_no_other_users_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let logs = root.join("stderr");
+        std::fs::create_dir_all(&logs).unwrap();
+        let kept = "a line of another file, past the cap\n";
+        let outside = tmp.path().join("outside.txt");
+        std::fs::write(&outside, kept).unwrap();
+        let link = logs.join("4242.log");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let theirs = logs.join("4243.log");
+        std::fs::write(&theirs, kept).unwrap();
+        std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let other = rustix::process::getuid().as_raw() + 1;
+        crate::state::with_state_root(&root, || {
+            let read = Follow::new(link.clone(), 16, 0).refresh();
+            assert!(
+                read.lines.is_empty(),
+                "read through a link: {:?}",
+                read.lines
+            );
+            assert_eq!(
+                std::fs::read_to_string(&outside).unwrap(),
+                kept,
+                "a file outside was emptied through a link in stderr/"
+            );
+
+            let mut follow = Follow::new(theirs.clone(), 16, 0);
+            let read = crate::state::private::as_uid(other, || follow.refresh());
+            assert!(
+                read.lines.is_empty(),
+                "another user's log was read: {:?}",
+                read.lines
+            );
+            assert_eq!(
+                std::fs::read_to_string(&theirs).unwrap(),
+                kept,
+                "another user's log was emptied"
+            );
+            // Premise: the same log, this user's own, is read and emptied.
+            let read = follow.refresh();
+            assert_eq!(read.lines.to_vec(), [kept.trim_end()]);
+            assert_eq!(
+                std::fs::metadata(&theirs).unwrap().len(),
+                0,
+                "premise: emptied"
+            );
+        });
     }
 
     /// Wake by wake, as the loop does, until `done` holds.
@@ -515,5 +576,42 @@ mod tests {
                 Some("stderr: not captured this run")
             );
         });
+    }
+
+    /// The state root swapped for a link after spyc's start checked and held
+    /// it, the folder it leads to holding a longer log of the same name: the
+    /// follower starts at the end of the checked root's log (refuter round 3's
+    /// surviving mutant M60).
+    #[test]
+    fn the_follower_starts_at_the_checked_roots_log_after_a_root_swap() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spyc");
+        let mine = tmp.path().join("mine");
+        for (top, text) in [
+            (&root, "short"),
+            (&mine, "a much longer log of the user's own"),
+        ] {
+            std::fs::create_dir_all(top.join("stderr")).unwrap();
+            std::fs::write(top.join("stderr/2000000000.log"), text).unwrap();
+        }
+        for dir in [root.clone(), root.join("stderr")] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        std::fs::set_permissions(
+            root.join("stderr/2000000000.log"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        crate::state::private::settle_root_at(&root).unwrap();
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        let from = crate::state::with_state_root(&root, || {
+            super::follow_from(&root.join("stderr/2000000000.log"))
+        });
+        assert_eq!(
+            from, 5,
+            "the follower started at the end of the log the link leads to"
+        );
     }
 }

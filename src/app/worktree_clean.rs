@@ -242,19 +242,12 @@ fn archive_dirty(path: &Path, dirty: &[&str]) -> std::io::Result<(usize, Option<
         .unwrap_or("worktree");
     let stamp = crate::sysinfo::epoch_secs();
     let entry_name = format!("{name}-{stamp}");
-    // Staging dir must be unique PER CALL. PID + epoch-seconds was not: two
-    // safe-removes in the same wall-clock second (the parallel test suite, but
-    // equally two concurrent MCP worktree jobs in one process) computed the
-    // same path, and one's cleanup `remove_dir_all` then nuked the other's
-    // staging mid-copy → a spurious `NotFound`. A v7 uuid is collision-free, so
-    // no pre-clear is needed (the dir is always fresh).
-    let staging = std::env::temp_dir().join(format!(".spyc-wt-remove-{}", uuid::Uuid::now_v7()));
-    std::fs::create_dir_all(&staging)?;
+    let staging = staging_dir()?;
     let archive = (|| -> std::io::Result<()> {
         for rel in dirty {
             let dst = staging.join(rel);
             if let Some(parent) = dst.parent() {
-                std::fs::create_dir_all(parent)?;
+                crate::state::private::make_dir(parent)?;
             }
             copy_tree(&path.join(rel), &dst)?;
         }
@@ -266,9 +259,29 @@ fn archive_dirty(path: &Path, dirty: &[&str]) -> std::io::Result<(usize, Option<
     Ok((dirty.len(), Some(entry_name)))
 }
 
+/// A new directory to stage a removed worktree's changed files in.
+fn staging_dir() -> std::io::Result<PathBuf> {
+    // Unique per call, `0700` whatever the umask: two safe-removes in the
+    // same second (the parallel test suite, two MCP worktree jobs) once shared
+    // a path, and one's cleanup removed the other's staging mid-copy.
+    Ok(crate::state::private::temp_dir(".spyc-wt-remove-")?.keep())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A removed worktree's changed files are staged in a directory only this
+    /// user can open, at whatever umask this process has
+    /// (`state::private_tests` runs it at each).
+    #[test]
+    fn the_staging_directory_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let staging = staging_dir().expect("a staging directory");
+        let mode = std::fs::metadata(&staging).unwrap().permissions().mode() & 0o777;
+        std::fs::remove_dir_all(&staging).unwrap();
+        assert_eq!(mode, 0o700, "the staging directory is open to others");
+    }
 
     // Route through the cwd-pinned + retrying test helper; the local
     // `current_dir(dir)` spawn flaked under the parallel suite's cwd thrash

@@ -22,6 +22,9 @@ pub mod learned;
 pub mod marks;
 pub mod pager_positions;
 pub mod picks;
+pub mod private;
+#[cfg(test)]
+mod private_tests;
 pub mod scope_registry;
 pub mod session_names;
 pub mod sessions;
@@ -120,16 +123,7 @@ pub fn state_file_path(name: &str) -> Option<PathBuf> {
 /// replaces it (one-shot dumps).
 #[cfg(unix)]
 fn open_state_file(name: &str, write: rustix::fs::OFlags) -> Option<std::fs::File> {
-    use rustix::fs::{Mode, OFlags};
-    let dir = state_root()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    let fd = rustix::fs::open(
-        dir.join(name),
-        OFlags::CREATE | OFlags::WRONLY | OFlags::NOFOLLOW | write,
-        Mode::RUSR | Mode::WUSR, // 0600 (applied only when CREATE makes the file)
-    )
-    .ok()?;
-    Some(std::fs::File::from(fd))
+    private::open_file(&state_root()?.join(name), write).ok()
 }
 
 #[cfg(unix)]
@@ -542,8 +536,9 @@ pub fn config_root_override() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod state_writes_are_atomic {
-    //! Persistent state must be replaced via [`crate::fs::write_atomic`], not
-    //! `std::fs::write`: a crash mid-write truncates the real file, and the
+    //! Persistent state must be replaced whole, via [`crate::state::private::write`]
+    //! (or [`crate::fs::write_atomic`] for a file of the user's outside the state
+    //! directory), not `std::fs::write`: a crash mid-write truncates the real file, and the
     //! startup health check's only recourse is to discard it. Losing marks or
     //! a session snapshot to a power cut is exactly what the temp-file+rename
     //! dance prevents.
@@ -634,7 +629,7 @@ mod state_writes_are_atomic {
         offenders.sort();
         assert!(
             offenders.is_empty(),
-            "persistent state must go through crate::fs::write_atomic — a torn \
+            "persistent state must go through state::private::write — a torn \
              write costs the user their marks/session. Offenders: {offenders:?}. \
              If a site genuinely must write non-atomically, add it to ALLOWED \
              with a reason."
