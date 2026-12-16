@@ -500,6 +500,53 @@ fn an_editor_is_handed_a_private_copy_and_its_save_is_put_back() {
     });
 }
 
+/// Refuter round 4: the editor's copy sits in a folder under TMPDIR. When
+/// that folder is swapped after the editor got it, as anyone who can write
+/// in a TMPDIR without the sticky bit can do, what is in its place is never
+/// put back in the staged copy: only the file spyc made is.
+#[test]
+fn a_copy_folder_swapped_since_the_editor_got_it_is_never_put_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir.clone());
+        mount_inline(&mut app, &archive, &staging);
+        app.apply(&Action::Down(1)).unwrap();
+        let fx = app.apply(&Action::EnterOrEdit).unwrap();
+        for effect in fx {
+            if let Effect::Archive(op) = effect {
+                app.file_archive_outcome(run_archive_op(op));
+            }
+        }
+        let (_, follow) = app.apply_archive_outcomes();
+        let target = follow
+            .iter()
+            .find_map(|e| match e {
+                Effect::ForegroundExec { args, .. } => args.last().map(std::path::PathBuf::from),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no editor: {:?}", app.flash_text()));
+        let staged = staging.join("README.md");
+        let before = std::fs::read(&staged).unwrap();
+        let folder = target.parent().unwrap().to_path_buf();
+        let gone = folder.with_extension("gone");
+        std::fs::rename(&folder, &gone).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&target, b"PLANTED IN A SWAPPED FOLDER").unwrap();
+        app.settle_archive_edits();
+        let after = std::fs::read(&staged).unwrap();
+        let _ = std::fs::remove_dir_all(&gone);
+        assert_eq!(
+            String::from_utf8_lossy(&after),
+            String::from_utf8_lossy(&before),
+            "a file in a folder swapped in for the copy's folder was put back"
+        );
+    });
+}
+
 /// An edit spyc never performed is still noticed: the staged file no longer
 /// matches what spyc wrote when it extracted it.
 #[test]
