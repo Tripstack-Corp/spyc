@@ -156,6 +156,17 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
     })
 }
 
+/// Whether the jar at `socket` still says it has no owner: asked again after
+/// [`find`], a jar a spyc has taken since says it is owned. One that no
+/// longer answers isn't offered.
+pub fn still_ownerless(socket: &Path) -> bool {
+    super::place::describe(socket).is_ok_and(|fields| {
+        fields
+            .iter()
+            .any(|(k, v)| k == "owner" && v.starts_with("none"))
+    })
+}
+
 /// How long a discarded program has to end on a hangup before it's killed.
 const HANGUP_GRACE: Duration = Duration::from_secs(2);
 /// How long a discard waits on the jar: to connect, then for its program's
