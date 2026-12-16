@@ -585,23 +585,14 @@ fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
         &["-r"],
         &[("SPYC_PAUSE_AT", "none:/nonexistent")],
     );
-    let mut number = None;
-    eventually(
-        &format!("the -r picker lists {name}"),
-        || {
-            number = picker_number(&d.text(), name);
-            number.is_some()
-        },
-        || d.tail(),
-    );
-    let status = picker_status(&d.text(), name);
+    let (status, number) = judged_row(&d, name);
     assert!(
         status.starts_with("running"),
         "the -r picker offers {name}, which a handover gives the spyc in its own jar, as no \
          spyc's: its row goes on {status:?}; {}",
         d.tail()
     );
-    d.type_keys(&[number.unwrap()]);
+    d.type_keys(&[number]);
     eventually(
         "the -r spyc saves what it restored",
         || world.saved().iter().any(|m| m.pid == Some(d.pid())),
@@ -1032,15 +1023,12 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
         || d.tail(),
     );
     let s = answered_pid(&world.sessions()[0], "program_pid");
-    let mut its = Vec::new();
     eventually(
         "the moved session's spyc saves its session",
-        || {
-            its = jars_saved_by(&world, s);
-            !its.is_empty()
-        },
+        || world.saved().iter().any(|m| m.pid == Some(s)),
         || format!("{:?}", world.saved()),
     );
+    let its = jars_saved_by(&world, s);
     assert!(
         moved.iter().all(|j| its.contains(j)),
         "the moved session's spyc restored its own session as a copy, which names none of the \
@@ -1111,25 +1099,41 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
 /// A `-r` spyc showing its picker with session `name` on it: that spyc,
 /// the row the picker drew for the session, and its number.
 fn spyc_r_row(world: &World, name: &str) -> (Spyc, String, u8) {
-    let home = world.home("hd", 0);
-    let d = Spyc::start_with(
+    spyc_r_row_in(world, name, "hd")
+}
+
+/// [`spyc_r_row`], the `-r` spyc's home `home`: a test may start two.
+fn spyc_r_row_in(world: &World, name: &str, home: &str) -> (Spyc, String, u8) {
+    let d = spyc_r(world, home);
+    let (status, number) = judged_row(&d, name);
+    (d, status, number)
+}
+
+/// A `-r` spyc, its home `home`.
+fn spyc_r(world: &World, home: &str) -> Spyc {
+    let home = world.home(home, 0);
+    Spyc::start_with(
         world,
         Path::new(env!("CARGO_BIN_EXE_spyc")),
         (&home, &world.root),
         &["-r"],
         &[("SPYC_PAUSE_AT", "none:/nonexistent")],
-    );
+    )
+}
+
+/// Session `name`'s status and number in the `-r` spyc `d`'s picker once
+/// its jars have answered: a row still `checking` is waited out.
+fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
     let mut number = None;
     eventually(
-        &format!("the -r picker lists {name}"),
+        &format!("the -r picker lists {name}, its jars asked"),
         || {
             number = picker_number(&d.text(), name);
-            number.is_some()
+            number.is_some() && !picker_status(&d.text(), name).starts_with("checking")
         },
         || d.tail(),
     );
-    let status = picker_status(&d.text(), name);
-    (d, status, number.unwrap())
+    (picker_status(&d.text(), name), number.expect("listed above"))
 }
 
 /// Pick row `number` in the `-r` spyc `d`'s picker, and wait for that spyc
@@ -1391,4 +1395,404 @@ fn a_detach_saves_its_session_without_the_moved_jars_as_it_lets_them_go() {
     a.wait_drawn("runs on as session");
     let taker = answered_pid(&world.sessions()[0], "program_pid");
     kept_for(&world, &before, &moved, taker);
+}
+
+
+/// Jars stopped (\`SIGSTOP\`) for as long as this lives, then let on: a jar
+/// that doesn't answer in time.
+struct Stopped(Vec<i32>);
+
+impl Stopped {
+    fn pids(pids: Vec<i32>) -> Self {
+        for &p in &pids {
+            signal(p, rustix::process::Signal::STOP);
+        }
+        Self(pids)
+    }
+
+    fn jars(jars: &[PathBuf]) -> Self {
+        Self::pids(jars.iter().map(|j| answered_pid(j, "pid")).collect())
+    }
+}
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        for &p in &self.0 {
+            signal(p, rustix::process::Signal::CONT);
+        }
+    }
+}
+
+fn signal(pid: i32, s: rustix::process::Signal) {
+    let _ = rustix::process::kill_process(rustix::process::Pid::from_raw(pid).unwrap(), s);
+}
+
+/// A \`^d\`'d session saved as no running spyc's, its spyc killed at
+/// \`detach.jar-starting\`: every jar with no owner, no session jar. The
+/// world, the session's name and its jars.
+fn dead_detach() -> (World, String, Vec<PathBuf>) {
+    let (world, go) = World::pausing_spyc_at("detach.jar-starting");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let _before = running(&world, &[(a.pid(), n)]);
+    a.type_keys(b"\x04");
+    let gate = hold(&go, "the ^d worker stands before the jar starts");
+    let saved = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none())
+        .unwrap_or_else(|| panic!("premise: saved as no running spyc's: {:?}", world.saved()));
+    signal(a.pid(), rustix::process::Signal::KILL);
+    let _ = a.exit();
+    drop(gate);
+    let jars = saved.jars.clone();
+    eventually(
+        "premise: every jar of the session has no owner",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    assert!(world.sessions().is_empty(), "premise: no session jar");
+    (world, saved.name, jars)
+}
+
+/// The \`-r\` spyc's picker draws session \`name\`'s row, and the pick its
+/// first frame, each within 2 s while \`stopped\` jars don't answer: no jar
+/// is asked on spyc's loop (#2037). The row says it is being checked. With
+/// no jar stopped they take about 50 ms and 5 ms. The \`-r\` spyc.
+fn no_frame_held_back(world: &World, name: &str, stopped: &[PathBuf]) -> Spyc {
+    let stopped = Stopped::jars(stopped);
+    let t0 = std::time::Instant::now();
+    let d = spyc_r(world, "hd");
+    let mut number = None;
+    eventually(
+        &format!("the -r picker lists {name}"),
+        || {
+            number = picker_number(&d.text(), name);
+            number.is_some()
+        },
+        || d.tail(),
+    );
+    let picker = t0.elapsed();
+    let status = picker_status(&d.text(), name);
+    let len = d.text().len();
+    let t1 = std::time::Instant::now();
+    d.type_keys(&[number.expect("listed above")]);
+    while d.text().len() == len && t1.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let first = t1.elapsed();
+    drop(stopped);
+    assert!(
+        picker < Duration::from_secs(2) && first < Duration::from_secs(2),
+        "a jar that doesn't answer held spyc's loop: the -r picker's row after {picker:?}, the \
+         pick's first frame after {first:?}"
+    );
+    assert!(
+        status.starts_with("checking"),
+        "the -r picker's row for {name}, a jar of it not answering, doesn't say it is being \
+         checked: {status:?}"
+    );
+    d
+}
+
+/// #2037, the refuter's C: one of a dead \`^d\`'s two jars stopped.
+#[test]
+fn a_stopped_jar_holds_no_frame_back() {
+    let _turn = Turn::take();
+    let (world, name, jars) = dead_detach();
+    no_frame_held_back(&world, &name, &jars[..1]);
+}
+
+/// #2037, the refuter's C: both of a dead \`^d\`'s jars stopped.
+#[test]
+fn two_stopped_jars_hold_no_frame_back() {
+    let _turn = Turn::take();
+    let (world, name, jars) = dead_detach();
+    no_frame_held_back(&world, &name, &jars);
+}
+
+/// #2037, the refuter's C: a \`^d\` held at \`detach.jar-starting\`, its giver
+/// alive and owning every jar, the first stopped. Picked, the session is
+/// restored as a copy once its jars have answered.
+#[test]
+fn a_stopped_jar_of_a_live_givers_session_holds_no_frame_back() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("detach.jar-starting");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let _before = running(&world, &[(a.pid(), n)]);
+    a.type_keys(b"\x04");
+    let gate = hold(&go, "the ^d worker stands before the jar starts");
+    let saved = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none())
+        .unwrap_or_else(|| panic!("premise: saved as no running spyc's: {:?}", world.saved()));
+    let d = no_frame_held_back(&world, &saved.name, &saved.jars[..1]);
+    eventually(
+        "the -r spyc says it restored a copy",
+        || squeezed(&d.text()).contains("restoredacopy"),
+        || d.tail(),
+    );
+    drop(gate);
+}
+
+/// #2037, the refuter's B: \`:detach project alpha\` killed at
+/// \`move.jar-started\`, the moved session's spyc owning alpha's jars, one of
+/// them stopped while \`spyc -r\` restores the killed spyc's session. The
+/// jar that doesn't answer is left alone: the restore doesn't take it, and
+/// the picker says it didn't answer.
+#[test]
+fn a_moved_jar_that_doesnt_answer_is_left_to_its_owner() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let case = Case {
+        handover: Handover::DetachProject,
+        point: "move.jar-started",
+        back: Back::Attach,
+        runs: Runs::Tabs,
+    };
+    let (before, _alive) = crash_move(&world, &case);
+    let s = attach_back(&world, "alpha-files.txt", &before);
+    let moved: Vec<PathBuf> = before
+        .jars
+        .keys()
+        .filter(|j| answered_owner(j) == Some(s))
+        .cloned()
+        .collect();
+    assert_eq!(moved.len(), TABS, "premise: the moved session's spyc owns alpha's jars");
+    let giver = world
+        .saved()
+        .into_iter()
+        .filter(|m| m.pid.is_some() && !m.running())
+        .max_by_key(|m| m.epoch)
+        .unwrap_or_else(|| panic!("premise: the killed spyc's session: {:?}", world.saved()));
+    assert!(
+        moved.iter().all(|j| giver.jars.contains(j)),
+        "premise: the killed spyc's session names alpha's jars: {giver:?}"
+    );
+    let stopped = Stopped::jars(&moved[..1]);
+    let (d, status, number) = spyc_r_row(&world, &giver.name);
+    spyc_r_picks(&world, &d, number);
+    drop(stopped);
+    std::thread::sleep(Duration::from_secs(3));
+    let its = jars_saved_by(&world, d.pid());
+    let twice: Vec<&PathBuf> = moved.iter().filter(|j| its.contains(j)).collect();
+    assert!(
+        twice.is_empty(),
+        "spyc -r of the killed spyc's session kept {twice:?}, which the moved session's spyc {s} \
+         owns, its jar slow to answer; {}",
+        d.tail()
+    );
+    assert!(
+        status.starts_with("noanswer"),
+        "the -r picker's row for {}, a jar of it not answering, doesn't say so: {status:?}",
+        giver.name
+    );
+}
+
+/// #2037, the refuter's A: \`:detach project alpha\` killed at
+/// \`move.jar-starting\`, so the moved session is saved as no running spyc's
+/// with no session jar, and the killed spyc's own file still names alpha.
+/// \`spyc -r\` of that file takes all four jars. A second \`spyc -r\` of the
+/// moved session, which no spyc runs, doesn't mark it \`running\`, and starts
+/// none of alpha's programs again.
+#[test]
+fn a_dead_detachers_moved_session_is_not_held_by_the_restore_of_its_file() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("move.jar-starting");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (mut a, mut jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let beta = world.project("beta");
+    a.type_keys(b" n\x15");
+    a.type_keys(format!("{}\r", beta.display()).as_bytes());
+    a.wait_drawn("beta-files.txt");
+    jars += TABS;
+    let before = running(&world, &[(a.pid(), jars)]);
+    a.type_keys(b":detach project alpha\r");
+    let gate = hold(&go, "the detaching spyc's worker stands before the jar starts");
+    let a_pid = a.pid();
+    let moved = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none())
+        .unwrap_or_else(|| panic!("premise: the moved session saved: {:?}", world.saved()));
+    let giver = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid == Some(a_pid))
+        .unwrap_or_else(|| panic!("premise: the giver's session saved: {:?}", world.saved()));
+    assert!(
+        moved.jars.iter().all(|j| giver.jars.contains(j)),
+        "premise: the giver's file still names alpha: {:?}",
+        world.saved()
+    );
+    signal(a_pid, rustix::process::Signal::KILL);
+    let _ = a.exit();
+    drop(gate);
+    let every: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    eventually(
+        "premise: every jar has no owner",
+        || every.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    assert!(world.sessions().is_empty(), "premise: no session jar");
+    let (r, _giver_row, giver_number) = spyc_r_row(&world, &giver.name);
+    spyc_r_picks(&world, &r, giver_number);
+    wait_owned(&world, &every, r.pid());
+    let tab_jars = world.jars().len();
+    let (e, moved_row, moved_number) = spyc_r_row_in(&world, &moved.name, "he");
+    spyc_r_picks(&world, &e, moved_number);
+    std::thread::sleep(Duration::from_secs(3));
+    let shown = squeezed(&e.text());
+    let at = shown.rfind("restored").unwrap_or(0);
+    let flash: String = shown[at..].chars().take(160).collect();
+    assert!(
+        !moved_row.starts_with("running"),
+        "{}, saved by a spyc that died before its jar started, was marked running in the -r \
+         picker while the spyc that restored its giver's file owns its jars; picked, it said \
+         {flash:?}",
+        moved.name
+    );
+    assert_eq!(
+        world.jars().len(),
+        tab_jars,
+        "spyc -r of {} started programs another spyc runs; it said {flash:?}",
+        moved.name
+    );
+}
+
+/// #2037, the refuter's A: a dead \`^d\`'s session, one of its jars owned by
+/// a live process that is no spyc on its way to the session (the test, as a
+/// spyc would be). \`spyc -r\` says only what is true of it: no session jar
+/// runs, so not that its own jar's spyc is taking it.
+#[test]
+fn a_restore_of_a_session_a_live_process_holds_a_jar_of_says_only_whats_true() {
+    let _turn = Turn::take();
+    let (world, name, jars) = dead_detach();
+    let stem = jars[0].file_stem().unwrap();
+    let token =
+        spyc_jar::client::read_token_file(&world.state().join("spyc/jar-tokens").join(stem)).unwrap();
+    let (owner, _) = connect_jar(&jars[0], Role::Owner, &token);
+    let pinging = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let pinger = {
+        let pinging = Arc::clone(&pinging);
+        std::thread::spawn(move || {
+            let mut n = 0;
+            while pinging.load(std::sync::atomic::Ordering::Relaxed) {
+                n += 1;
+                let _ = owner.send(&Msg::Ping { n });
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            drop(owner);
+        })
+    };
+    let me = i32::try_from(std::process::id()).unwrap();
+    eventually("the test owns the first jar", || answered_owner(&jars[0]) == Some(me), String::new);
+    let (d, _status, number) = spyc_r_row(&world, &name);
+    d.type_keys(&[number]);
+    eventually("the -r spyc says what it restored", || squeezed(&d.text()).contains("restored"), || d.tail());
+    std::thread::sleep(Duration::from_secs(2));
+    let shown = squeezed(&d.text());
+    let at = shown.rfind("restored").unwrap_or(0);
+    let flash: String = shown[at.saturating_sub(40)..].chars().take(200).collect();
+    pinging.store(false, std::sync::atomic::Ordering::Relaxed);
+    let _ = pinger.join();
+    assert!(
+        !(flash.contains("itsownjar'sspycistaking") && world.sessions().is_empty()),
+        "-r said {name}'s own jar's spyc is taking it, but no session jar runs: {flash:?}"
+    );
+}
+
+/// #2037, M1's gap: a dead \`^d\`'s session, one of its two jars owned by a
+/// live process. The \`-r\` picker marks it \`running\`: any jar owned
+/// elsewhere holds it, not only every one.
+#[test]
+fn one_jar_owned_elsewhere_marks_the_session_running() {
+    let _turn = Turn::take();
+    let (world, name, jars) = dead_detach();
+    let stem = jars[0].file_stem().unwrap();
+    let token =
+        spyc_jar::client::read_token_file(&world.state().join("spyc/jar-tokens").join(stem)).unwrap();
+    let (owner, _) = connect_jar(&jars[0], Role::Owner, &token);
+    let me = i32::try_from(std::process::id()).unwrap();
+    eventually("the test owns the first jar", || answered_owner(&jars[0]) == Some(me), String::new);
+    let (_d, status, _number) = spyc_r_row(&world, &name);
+    drop(owner);
+    assert!(
+        status.starts_with("running"),
+        "a session one of whose jars a live process owns was offered as no spyc's: {status:?}"
+    );
+}
+
+/// #2037, M3's gap: a \`^d\`'d session whose own session jar was killed (its
+/// socket and lock file left, the lock free) before its spyc took anything,
+/// its giver gone. No spyc has it: the picker doesn't mark it \`running\`,
+/// and \`-r\` takes it whole.
+#[test]
+fn a_killed_session_jar_holds_no_session() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("app.new");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("ha", TABS);
+    let alpha = world.project("alpha");
+    let mut a = Spyc::start(&world, spyc, (&home, &alpha), &[], None);
+    drop(hold(&go, "the first spyc stands at app.new"));
+    a.wait_drawn("alpha-files.txt");
+    let _before = running(&world, &[(a.pid(), TABS)]);
+    a.type_keys(b"\x04");
+    let gate = hold(&go, "the session's own spyc stands at app.new");
+    let saved = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none())
+        .unwrap_or_else(|| panic!("premise: saved as no running spyc's: {:?}", world.saved()));
+    eventually("premise: the session jar runs", || world.sessions().len() == 1, String::new);
+    let socket = world.sessions().remove(0);
+    let jar = answered_pid(&socket, "pid");
+    let program = answered_pid(&socket, "program_pid");
+    signal(jar, rustix::process::Signal::KILL);
+    signal(program, rustix::process::Signal::KILL);
+    drop(gate);
+    let _ = a.exit();
+    eventually(
+        "premise: the killed session jar's lock is free, its socket left",
+        || spyc_jar::lock::state(&socket) == spyc_jar::lock::LockState::Free && socket.exists(),
+        String::new,
+    );
+    eventually(
+        "premise: every jar has no owner",
+        || saved.jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    let (d, status, number) = spyc_r_row(&world, &saved.name);
+    assert!(
+        !status.starts_with("running"),
+        "a session whose own jar was killed, its lock free, was marked running: {status:?}"
+    );
+    spyc_r_picks(&world, &d, number);
+    let its = jars_saved_by(&world, d.pid());
+    assert!(
+        saved.jars.iter().all(|j| its.contains(j)),
+        "-r of a session whose own jar was killed took {its:?} of {:?}",
+        saved.jars
+    );
 }
