@@ -811,7 +811,12 @@ new image was slower than that. Ten minutes is only a backstop for a new
 image that hangs. The holder runs in a process group of its own, and one
 that doesn't take the blob and answer within 5 s, with the jar parked, is
 ended with everything it started, which would otherwise keep the sockets
-in flight, and the upgrade is busy.
+in flight, and the upgrade is busy. A holder that goes before it answers
+fails the upgrade (reason 7), unless it exits 71 (`HOLDER_BUSY`: the
+machine couldn't give it a thread) or a signal ends it, as an
+out-of-memory killer's does (#2070): then the upgrade is busy (reason 5).
+A new binary that crashes as it holds is answered busy as well, and spyc
+asks again later.
 
 Removing the holder passes on Linux and on a quiet Mac. The spike measured it
 on macOS (`docs/drafts/PANE_JAR_SPIKE.md`): with a loop closing socketpairs in
@@ -1028,8 +1033,13 @@ of its own, which is ended with it. Each deadline is sized by what running
 out costs: the first validation, with the program still served, has a 30 s
 backstop; the parked one has 5 s, its binary's first run already paid. Only
 what the binary did rejects it (reason 6); running out of time makes the
-upgrade busy (reason 5), so a loaded machine defers an upgrade and never
-fails a good binary. The `swap`, `fake` and validator tests in
+upgrade busy (reason 5), as do a signal that ends the validator or the
+holder and an `exec` the machine refuses for now (`ENOMEM`, `EAGAIN`;
+#2070), so a loaded machine defers an upgrade and never fails a good
+binary. A binary whose interpreter can't be run (`ELIBBAD`) is its own
+fault: at its validator's start it rejects the upgrade (reason 6), as a
+binary that is missing or can't be run does there, and only at its `exec`
+does it fail the upgrade (reason 7; #2070). The `swap`, `fake` and validator tests in
 `tests/jar_process/upgrade.rs` and the timer tests in
 `tests/jar_process/timers.rs` each fail with their part undone.
 
