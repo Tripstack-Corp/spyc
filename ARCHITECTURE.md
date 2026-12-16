@@ -1645,7 +1645,11 @@ setting alike: nothing decides what a build does by its version
   row says `checking` until its answers land, and a pick made meanwhile
   waits for them. A jar whose socket may be live and that doesn't answer in
   time (`pane::jar::Owned::Unanswered`) says nothing: the restore leaves
-  it out, never taking it as no one's, and the row says `no answer`. The
+  it out, never taking it as no one's or starting it again, and the row
+  says `no answer`. A dead jar whose lock file a cleaner removed answers
+  no differently, so the restore doesn't adopt the file either: like a
+  project it couldn't open, the tab stays saved there for a later `-r`
+  (the refuter's round 6). The
   restore's message names only what was found: a running pid, a session jar
   running its spyc, or a jar another process owns.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
