@@ -6,9 +6,10 @@
 //! status bar's `bg:` tag and the `A` overlay's, keep that state apart too,
 //! drawn whole or not at all however narrow the terminal, and whatever the
 //! `A` overlay covers. A task restored after its jar went says its jar was
-//! lost, even once a sweep has taken that jar's files; one whose jar runs on
-//! where the restore can't find or reach it says that, never that the jar was
-//! lost. A tab taken back once its jar went says so, and promises no restart
+//! lost, even once a spyc's sweep, the restoring one's or another's, has
+//! looked at that jar's files; one whose jar runs on where the restore can't
+//! find or reach it says that, never that the jar was lost, and a capture's
+//! take-back names the capture. A tab taken back once its jar went says so, and promises no restart
 //! that `^a R` refuses.
 
 use super::jar_start::{
@@ -16,6 +17,7 @@ use super::jar_start::{
 };
 use super::*;
 use crate::app::TaskStatus;
+use crate::fork_lock::Fork;
 use std::path::{Path, PathBuf};
 
 /// The pale red the divider draws a failed task in.
@@ -636,55 +638,268 @@ fn a_narrow_status_bar_shows_the_tasks_tag_whole_or_not_at_all() {
     });
 }
 
+/// A task a session saved, as spyc saves it, whose jar was then killed while
+/// no spyc held it, as a crash of spyc and then of its jar leave it: its
+/// socket and a free lock file left, their times `secs` in the past. The
+/// spyc that saved it, and the jar's socket.
+fn a_saved_task_whose_jar_was_killed(dir: &Path, secs: u64) -> (App, PathBuf) {
+    use crate::pane::jar::place::{SocketState, socket_state};
+    let mut first = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    let socket = start(&mut first, dir, End::Lost);
+    crate::state::sessions::save_session(&first.build_manifest()).unwrap();
+    // As a crash of spyc leaves it: the jar and its program run on.
+    let capture = first.runtime.pending_capture.take().unwrap();
+    capture.host.sever_jar();
+    std::mem::forget(capture);
+    let process = crate::pane::jar::process_of(u32::try_from(jar_pid(&socket)).unwrap())
+        .expect("the jar runs");
+    kill_jar(&socket);
+    eventually("the jar is gone, its lock free", || {
+        !crate::pane::jar::runs(process) && socket_state(&socket) == SocketState::Stale
+    });
+    backdate(&socket, secs);
+    (first, socket)
+}
+
+/// Restore the tasks of the session saved in the test's state root, read
+/// from the disk as `spyc -r` reads it, in a spyc started afresh, once
+/// `before` has run on that spyc's jar place; then wait for the first task
+/// to finish. That spyc, and the task's output.
+fn restore_saved_tasks(
+    dir: &Path,
+    binary: PathBuf,
+    before: impl FnOnce(&crate::pane::jar::Place),
+) -> (App, String) {
+    let saved = crate::state::sessions::load_manifests();
+    assert_eq!(saved.len(), 1, "premise: the one session saved");
+    let mut second = jar_app(dir, binary, crate::pane::jar::place::HOLD);
+    before(second.runtime.jar_place.as_ref().expect("a jar place"));
+    second.restore_tasks(&saved[0].tasks);
+    land(&mut second);
+    finished(&mut second);
+    let output =
+        String::from_utf8_lossy(&second.runtime.background_tasks.tasks[0].buffer).into_owned();
+    (second, output)
+}
+
 /// A task a session restores, whose jar was killed while no spyc held it,
-/// says its jar was lost even once the restoring spyc's first jar start has
-/// swept that jar's socket and lock file, as it does for a restore ten
-/// seconds or more after the kill: the sweep took them because the lock was
-/// free, and that fact stands. Its output names the task, never a tab.
+/// says its jar was lost though the restoring spyc's first jar start swept
+/// the jar place ten seconds or more after the kill. Its output names the
+/// task, never a tab.
 #[test]
 fn a_restored_task_whose_killed_jar_a_first_start_swept_says_jar_lost() {
-    use crate::pane::jar::place::{SocketState, socket_state};
     let dir = short_dir();
     let _program = EndIfOutlived(dir.path());
     crate::state::with_state_root(dir.path(), || {
-        let mut first = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let socket = start(&mut first, dir.path(), End::Lost);
-        let saved = first.build_manifest().tasks;
-        // As a crash of spyc leaves it: the jar and its program run on.
-        let capture = first.runtime.pending_capture.take().unwrap();
-        capture.host.sever_jar();
-        std::mem::forget(capture);
-        let process = crate::pane::jar::process_of(u32::try_from(jar_pid(&socket)).unwrap())
-            .expect("the jar runs");
-        kill_jar(&socket);
-        eventually("the jar is gone, its lock free", || {
-            !crate::pane::jar::runs(process) && socket_state(&socket) == SocketState::Stale
+        let (_first, _) = a_saved_task_whose_jar_was_killed(dir.path(), 60);
+        let (mut second, output) = restore_saved_tasks(dir.path(), built_jar(), |place| {
+            let n = crate::pane::jar::sweep_as_a_first_start_does(place);
+            println!("the restoring spyc's sweep took {n} socket(s)");
         });
-
-        let mut second = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        backdate(&socket, 60);
-        let place = second.runtime.jar_place.clone().expect("a jar place");
-        assert!(
-            crate::pane::jar::sweep_as_a_first_start_does(&place) >= 1,
-            "premise: the first start's sweep took the killed jar's files"
-        );
-        assert_eq!(
-            socket_state(&socket),
-            SocketState::Missing,
-            "premise: no socket and no lock file"
-        );
-        second.restore_tasks(&saved);
-        land(&mut second);
-        finished(&mut second);
         let id = second.runtime.background_tasks.tasks[0].id;
-        let output =
-            String::from_utf8_lossy(&second.runtime.background_tasks.tasks[0].buffer).into_owned();
         assert_task_reads(&mut second, dir.path(), id, End::Lost);
         assert!(
             output.contains("this task's jar has gone") && !output.contains("tab"),
             "the task's output doesn't name the task: {output:?}"
         );
     });
+}
+
+/// The same task, once another spyc, a process of its own, swept the jar
+/// place ten seconds or more after the kill (its first jar start), says its
+/// jar was lost all the same: what shows that the jar ended is on the disk
+/// for any spyc to read, never in the memory of the spyc that swept, which
+/// an `:upgrade`'s `exec` would lose as well.
+#[test]
+fn a_restored_task_whose_killed_jar_another_spyc_swept_says_jar_lost() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, _) = a_saved_task_whose_jar_was_killed(dir.path(), 60);
+        let (mut second, output) = restore_saved_tasks(dir.path(), built_jar(), |_| {
+            let n = another_spyc_sweeps(dir.path());
+            println!("the other spyc's sweep took {n} socket(s)");
+        });
+        let id = second.runtime.background_tasks.tasks[0].id;
+        assert_task_reads(&mut second, dir.path(), id, End::Lost);
+        assert!(
+            output.contains("this task's jar has gone"),
+            "the task's output doesn't say its jar has gone: {output:?}"
+        );
+    });
+}
+
+/// Another spyc, a process of its own with the same state directory, whose
+/// first jar start sweeps the jar place in `dir` ([`sweep_as_another_spyc`]).
+/// How many sockets it took.
+fn another_spyc_sweeps(dir: &Path) -> usize {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "app::harness_tests::jar_ends::sweep_as_another_spyc",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("JAR_TEST_SWEEP", dir)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .fork_output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    said.split("JAR_TEST_SWEPT=")
+        .nth(1)
+        .and_then(|n| n.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("the other spyc never swept: {said:?}"))
+}
+
+/// Run by the tests here as another spyc, in a process of its own: the sweep
+/// its first jar start runs, on the jar place [`jar_app`] makes in
+/// `$JAR_TEST_SWEEP`, with that directory as its state root.
+#[test]
+#[ignore = "run by the tests here as another spyc, in a process of its own"]
+fn sweep_as_another_spyc() {
+    let Some(dir) = std::env::var_os("JAR_TEST_SWEEP").map(PathBuf::from) else {
+        return;
+    };
+    crate::state::with_state_root(&dir, || {
+        let app = jar_app(&dir, built_jar(), crate::pane::jar::place::HOLD);
+        let place = app.runtime.jar_place.as_ref().expect("a jar place");
+        let n = crate::pane::jar::sweep_as_a_first_start_does(place);
+        println!("JAR_TEST_SWEPT={n}");
+    });
+}
+
+/// A task a session restores, whose jar runs on: the restoring spyc's first
+/// jar start sweeps while the jar's socket is old and its lock held, then a
+/// logout's cleanup empties the socket directory (R4-1). A sweep keeps
+/// nothing of a live jar, so nothing shows that the jar ended: `jar
+/// unreachable`, never `jar lost`.
+#[test]
+fn a_restored_task_whose_live_jar_a_sweep_passed_over_never_says_jar_lost() {
+    use crate::pane::jar::place::{SocketState, socket_state};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let binary = End::Unreached.jar(dir.path());
+        let mut first = jar_app(dir.path(), binary.clone(), crate::pane::jar::place::HOLD);
+        let socket = start(&mut first, dir.path(), End::Unreached);
+        crate::state::sessions::save_session(&first.build_manifest()).unwrap();
+        // As a crash of spyc leaves it: the jar and its program run on.
+        let capture = first.runtime.pending_capture.take().unwrap();
+        capture.host.sever_jar();
+        std::mem::forget(capture);
+        let jar = crate::pane::jar::process_of(u32::try_from(jar_pid(&socket)).unwrap())
+            .expect("the jar runs");
+        let _both = EndJarAndProgram {
+            jar,
+            dir: dir.path(),
+        };
+        backdate(&socket, 60);
+        let (mut second, output) = restore_saved_tasks(dir.path(), binary, |place| {
+            crate::pane::jar::sweep_as_a_first_start_does(place);
+            assert_eq!(
+                socket_state(&socket),
+                SocketState::Live,
+                "premise: the sweep passed over the live jar"
+            );
+            let sockets = socket.parent().expect("the socket's directory");
+            std::fs::remove_dir_all(sockets).unwrap();
+            std::fs::create_dir(sockets).unwrap();
+            std::fs::set_permissions(sockets, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(
+                socket_state(&socket),
+                SocketState::Missing,
+                "premise: no socket and no lock file"
+            );
+        });
+        let id = second.runtime.background_tasks.tasks[0].id;
+        assert_task_reads(&mut second, dir.path(), id, End::Unreached);
+        assert!(
+            output.contains("can't be found or reached") && !output.contains("has gone"),
+            "the task's output doesn't say its jar can't be found or reached: {output:?}"
+        );
+        assert!(
+            crate::pane::jar::runs(jar) && noted(dir.path()).is_some_and(alive),
+            "premise: the jar and its program run on"
+        );
+    });
+}
+
+/// A foreground capture whose jar runs on where its take-back can't find or
+/// reach it (its socket and lock file gone, R4-1), its lease lapsed: the
+/// take-back's text names the capture, never a task or a tab.
+#[test]
+fn a_lapsed_capture_whose_jar_cant_be_found_names_the_capture() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let binary = End::Unreached.jar(dir.path());
+        let mut app = jar_app(dir.path(), binary, crate::pane::jar::place::HOLD);
+        let socket = start(&mut app, dir.path(), End::Unreached);
+        let jar = crate::pane::jar::process_of(u32::try_from(jar_pid(&socket)).unwrap())
+            .expect("the jar runs");
+        let _both = EndJarAndProgram {
+            jar,
+            dir: dir.path(),
+        };
+        app.runtime
+            .pending_capture
+            .as_ref()
+            .unwrap()
+            .host
+            .sever_jar();
+        eventually("the capture's lease lapsed", || {
+            app.runtime
+                .pending_capture
+                .as_mut()
+                .is_some_and(|c| c.host.lapsed_lease().is_some())
+        });
+        std::fs::remove_file(&socket).unwrap();
+        std::fs::remove_file(spyc_jar::lock::path(&socket)).unwrap();
+        eventually("the capture's take-back started", || {
+            app.drain_pending_capture();
+            app.runtime
+                .pending_capture
+                .as_ref()
+                .is_some_and(|c| c.jar_start.is_some())
+        });
+        land(&mut app);
+        let mut text = String::new();
+        eventually("the capture says why", || {
+            app.drain_pending_capture();
+            text = match app.runtime.pending_capture.as_ref() {
+                Some(c) => String::from_utf8_lossy(&c.buffer).into_owned(),
+                None => pager_text(&app),
+            };
+            text.contains("spyc:")
+        });
+        let said = &text[text.find("spyc:").unwrap()..];
+        assert!(
+            said.contains("this capture's jar")
+                && !said.contains("this task's")
+                && !said.contains("this tab's"),
+            "a capture's take-back text doesn't name the capture: {said:?}"
+        );
+    });
+}
+
+/// Every line of the open pager, joined.
+fn pager_text(app: &App) -> String {
+    app.view.project().pager.as_ref().map_or_default(|view| {
+        view.lines
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 /// Set the times of the socket at `socket` `secs` into the past, as a jar

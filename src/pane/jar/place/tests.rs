@@ -52,6 +52,77 @@ fn a_gone_sessions_socket_and_token_are_swept() {
     );
 }
 
+/// A gone jar's socket that a saved session names, a tab's, a closed
+/// project's tab's or a task's, is left with its free lock file for the
+/// take-back that session's restore makes, whichever spyc sweeps; one no
+/// saved session names is taken. Once the session is saved again naming none
+/// of them, the next sweep takes them all.
+#[test]
+fn a_sweep_leaves_a_gone_jar_a_saved_session_names_until_none_names_it() {
+    use crate::state::sessions::{ClosedProject, Manifest, SavedTab, SavedTask, save_session};
+    let dir = super::super::test_dir::TestDir::new("pn");
+    crate::state::with_state_root(dir.path(), || {
+        let place = place_in(dir.path());
+        place.prepare().unwrap();
+        let [tab, closed, task, unnamed] =
+            ["tab", "closed", "task", "unnamed"].map(|n| place.socket(n));
+        for socket in [&tab, &closed, &task, &unnamed] {
+            stale_socket(socket);
+        }
+        let naming = |socket: &Path| -> SavedTab {
+            serde_json::from_value(serde_json::json!({
+                "command": "cat", "label": "cat", "cwd": "/tmp", "jar_socket": socket
+            }))
+            .unwrap()
+        };
+        let mut session = Manifest::one_project(1, 1, "S1", "/tmp", vec![naming(&tab)]);
+        session.closed_projects.push(ClosedProject {
+            closed_secs: 1,
+            project: Manifest::one_project(2, 1, "S2", "/tmp", vec![naming(&closed)])
+                .projects
+                .remove(0),
+        });
+        session.tasks.push(SavedTask {
+            title: "x".into(),
+            cmd_display: "x".into(),
+            jar_socket: task.clone(),
+        });
+        save_session(&session).unwrap();
+
+        assert_eq!(
+            sweep(&place, Duration::ZERO),
+            1,
+            "a sweep took a gone jar a saved session names, or left one none names"
+        );
+        assert!(
+            !unnamed.exists(),
+            "the socket no saved session names is left"
+        );
+        for socket in [&tab, &closed, &task] {
+            assert_eq!(
+                socket_state(socket),
+                SocketState::Stale,
+                "a gone jar a saved session names lost its socket or its free lock: {}",
+                socket.display()
+            );
+        }
+
+        save_session(&Manifest::one_project(1, 2, "S1", "/tmp", Vec::new())).unwrap();
+        assert_eq!(
+            sweep(&place, Duration::ZERO),
+            3,
+            "the gone jars no saved session names any more are left"
+        );
+        for socket in [&tab, &closed, &task] {
+            assert!(
+                !socket.exists() && !spyc_jar::lock::path(socket).exists(),
+                "a gone jar no saved session names is left: {}",
+                socket.display()
+            );
+        }
+    });
+}
+
 /// The jar binary this build made ([`test_dir::built_jar`]).
 fn built_jar() -> std::path::PathBuf {
     super::super::test_dir::built_jar()
