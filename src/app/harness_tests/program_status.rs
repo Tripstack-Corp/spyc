@@ -30,6 +30,17 @@ fn activity(app: &App) -> AgentActivity {
     tab_info(app).activity
 }
 
+fn pane(app: &mut App) -> &mut crate::pane::Pane {
+    &mut app
+        .runtime
+        .project_mut()
+        .pane_tabs
+        .as_mut()
+        .unwrap()
+        .tabs_mut()[0]
+        .pane
+}
+
 /// Drain and settle until the tab shows `want`, returning every desktop ping's
 /// summary on the way.
 /// The clock, read in this one place for every look these tests hand the code
@@ -108,6 +119,10 @@ fn a_shell_tab_shows_a_reported_error_and_pings() {
 /// look at that output, or the tab keeps its old state until the program
 /// prints again. The script reports, prints a marker and goes quiet; only the
 /// frame's drain runs until the marker is on screen, then the loop's once.
+/// The parser worker shows output before it publishes it, so the marker on
+/// screen doesn't say a drain can see it yet: the pane's output is held in
+/// that window while the marker is looked for, then let go, and the loop's
+/// drain runs once the frame's drain has seen the output (#1987).
 #[test]
 fn a_report_seen_first_by_the_frames_drain_still_lands() {
     let tmp = tempfile::tempdir().unwrap();
@@ -117,6 +132,7 @@ fn a_report_seen_first_by_the_frames_drain_still_lands() {
             &dir,
             r"\033]7501;state=blocked:kind=permission:app=deploy\033\\reported",
         );
+        pane(&mut app).hold_output();
         let mut waiting = crate::patience::Patience::new("the marker on screen");
         loop {
             app.runtime
@@ -133,6 +149,22 @@ fn a_report_seen_first_by_the_frames_drain_still_lands() {
             }
             waiting.tick(|| format!("the screen: {screen:?}"));
             std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !pane(&mut app).output_dirty,
+            "a drain saw output while it was held"
+        );
+        pane(&mut app).release_output();
+        let mut waiting = crate::patience::Patience::new("the frame's drain to see the output");
+        while !pane(&mut app).output_dirty {
+            waiting.tick(String::new);
+            std::thread::sleep(Duration::from_millis(20));
+            app.runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .unwrap()
+                .drain_all();
         }
         app.drain_pane_output();
         app.settle_agent_activity(now(), &mut RunCtx::for_test());
