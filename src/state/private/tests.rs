@@ -1,6 +1,8 @@
 //! The state helper's own steps, each by itself: the move-aside, its one
 //! line on stderr, the file started after it, and a new file put in place
-//! only where none is (refuter round 3's surviving mutants M52 to M55).
+//! only where none is (refuter round 3's surviving mutants M52 to M55), and
+//! the checks before a member is read or named for another program (round
+//! 4's X1, X3 and X8).
 
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
@@ -141,4 +143,103 @@ fn a_staged_copy_with_a_second_link_is_never_read() {
         open_member(&member).is_err(),
         "a staged copy with a second link was read"
     );
+}
+
+/// A state root of the test's own, checked and held as spyc's start holds
+/// one, with a member staged in it.
+#[cfg(target_os = "linux")]
+fn held_root_with_member() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    use std::os::unix::fs::DirBuilderExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let member = root.join("archives/1-abc/notes.txt");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(member.parent().unwrap())
+        .unwrap();
+    std::fs::write(&member, b"the member").unwrap();
+    settle_root_at(&root).unwrap();
+    (tmp, root, member)
+}
+
+/// X1: a member named for another program is one that program reads, as
+/// the pager, `$PAGER` and an editor are: on Linux the path goes through
+/// this spyc's pid in `/proc`, where `self` would name the reader's own
+/// descriptors.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_member_named_for_another_program_is_read_by_it() {
+    use crate::fork_lock::Fork as _;
+    let (_tmp, root, member) = held_root_with_member();
+    let named = crate::state::with_state_root(&root, || member_path(&member)).unwrap();
+    assert_ne!(named, member, "premise: named through the held root");
+    let out = std::process::Command::new("cat")
+        .arg(&named)
+        .fork_output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "the member",
+        "another program couldn't read the member at {}: {}",
+        named.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// X3: a file is named for another program, a jar or the pager, only once
+/// its check passed: a link in a member's or a store entry's place is
+/// refused, never named.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_fails_its_check_is_never_named_for_another_program() {
+    let (_tmp, root, member) = held_root_with_member();
+    let link = member.with_file_name("link.txt");
+    std::os::unix::fs::symlink(&member, &link).unwrap();
+    crate::state::with_state_root(&root, || {
+        assert!(
+            member_path(&member).is_ok(),
+            "premise: the member itself is named"
+        );
+        let named = member_path(&link);
+        assert!(named.is_err(), "a link was named as a member: {named:?}");
+        let named = jar_path(&link);
+        assert!(named.is_err(), "a link was named as a jar: {named:?}");
+    });
+}
+
+/// X8: a member's staged copy is read only when the file opened is a plain
+/// file of this user's: a FIFO there is refused without waiting on it, and
+/// a file of another user's is refused.
+#[test]
+fn a_staged_copy_that_isnt_a_plain_file_of_the_users_is_never_read() {
+    use crate::fork_lock::Fork as _;
+    let (_tmp, dir, _fd) = private_folder();
+    let member = dir.join("notes.txt");
+    std::fs::write(&member, b"the member").unwrap();
+    assert!(
+        open_member(&member).is_ok(),
+        "premise: the user's own member is read"
+    );
+    let theirs = as_uid(this_uid() + 1, || open_member(&member));
+    assert!(theirs.is_err(), "another user's file was read: {theirs:?}");
+    let fifo = dir.join("fifo");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap()
+            .success()
+    );
+    let read = open_member(&fifo);
+    assert!(read.is_err(), "a FIFO was opened as a member: {read:?}");
+}
+
+/// X7: a temporary directory spyc makes is the user's alone, `0700`
+/// whatever the umask.
+#[test]
+fn a_temporary_directory_is_the_users_alone() {
+    let dir = temp_dir("spyc-test-").unwrap();
+    let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "a temporary directory others can reach");
 }
