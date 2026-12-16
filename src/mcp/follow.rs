@@ -864,6 +864,76 @@ mod tests {
         );
     }
 
+    /// #1989: a proxy whose connection ends after the spyc read a call, its jar
+    /// still naming that same spyc, never sends the call to it again: the call
+    /// reaches the spyc once, and the agent hears that its outcome is unknown.
+    /// A `create_worktree` sent twice makes two worktrees.
+    #[test]
+    fn a_call_the_spyc_read_before_its_connection_ended_never_reaches_it_again() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let listener = UnixListener::bind(&mcp).expect("bind the stand-in spyc's socket");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let first = UnixStream::connect(&mcp).expect("the proxy's first connection");
+        // One spyc, this process: its first connection ends once it has read
+        // the call, and the follow the jar sends the proxy on comes back to it.
+        let spyc = std::thread::spawn(move || {
+            let serve = |goes| {
+                let (conn, _) = listener.accept().expect("a connection from the proxy");
+                stand_in(conn, &["2024-11-05"], json!({}), Duration::ZERO, goes)
+            };
+            let mut heard = serve(true);
+            heard.extend(serve(false));
+            heard
+        });
+        let stdin: String = [
+            json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "create_worktree", "arguments": {"branch": "b"}}}),
+        ]
+        .iter()
+        .map(|m| m.to_string() + "\n")
+        .collect();
+        let mut stdout = Vec::new();
+        crate::state::with_state_root(dir.path(), || {
+            super::super::server::proxy_following(
+                std::io::Cursor::new(stdin),
+                &mut stdout,
+                first,
+                (None, None, Some(&jar.socket)),
+                Duration::from_millis(200),
+            )
+        })
+        .unwrap();
+        // Wakes the stand-in's second accept when the proxy never came back;
+        // otherwise it waits unaccepted.
+        let _wake = UnixStream::connect(&mcp);
+        let heard = spyc.join().expect("the stand-in spyc ends");
+        let read: Vec<Value> = String::from_utf8_lossy(&stdout)
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("the proxy writes JSON"))
+            .collect();
+        let calls = heard.iter().filter(|m| m["method"] == "tools/call").count();
+        assert_eq!(
+            calls, 1,
+            "the call reached the spyc {calls} times: {heard:#?}"
+        );
+        let answer = read
+            .iter()
+            .find(|r| r["id"] == 1)
+            .unwrap_or_else(|| panic!("the agent's call got no answer: {read:#?}"));
+        assert!(
+            answer["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("unknown")),
+            "the agent wasn't told the call's outcome is unknown: {answer}"
+        );
+    }
+
     #[test]
     fn initialize_and_initialized_bind_a_session_and_nothing_else_does() {
         let msg = |m: &str| serde_json::json!({ "jsonrpc": "2.0", "method": m });
