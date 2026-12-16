@@ -306,3 +306,102 @@ fn a_relative_path_completes_inside_the_columns_directory() {
         assert_eq!(press_tab(app), "sub/file.txt");
     });
 }
+
+// ── A completed name goes into a shell line quoted (#2096) ──
+
+/// The words `sh` hands `printf` for `word` in a shell line, after spyc's own
+/// `%` expansion, joined by `|`: the name itself when `word` is one word
+/// that names it.
+#[cfg(unix)]
+fn as_sh_reads(word: &str) -> String {
+    use crate::fork_lock::Fork;
+    let line = crate::shell::expand_percent(&format!("printf '%%s|' {word}"), &[], None)
+        .expect("no targets to name");
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&line)
+        .fork_output()
+        .expect("spawn sh");
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    said.strip_suffix('|').unwrap_or(&said).to_string()
+}
+
+/// A name a shell would split, expand, glob or read as a comment goes into a
+/// line that runs in a shell (`;`, `!`, `:!`, `:;`) as one word, and `sh`
+/// reads back exactly that name.
+#[test]
+#[cfg(unix)]
+fn a_shell_line_takes_a_completed_name_as_one_word() {
+    for (name, typed) in [
+        ("q3 notes - old/", "q3"),
+        ("it's here.txt", "it"),
+        ("cost $5 (est).txt", "cost"),
+        ("-flagged.txt", "-fl"),
+        ("glob[1]*?.txt", "glob"),
+        ("50% off.txt", "50"),
+        ("semi;colon&pipe|.txt", "semi"),
+        ("back\\slash \"dq\".txt", "back"),
+        ("~tilde #hash.txt", "~t"),
+    ] {
+        browsing(&[name], |app, _| {
+            for (kind_name, kind, line) in [
+                ("ShellCmd", PromptKind::ShellCmd, "ls "),
+                ("ShellCmdCaptured", PromptKind::ShellCmdCaptured, "ls "),
+                ("Command :!", PromptKind::Command, "!ls "),
+                ("Command :;", PromptKind::Command, ";ls "),
+            ] {
+                open(app, kind, true, &format!("{line}{typed}"));
+                let after = press_tab(app);
+                let word = after
+                    .strip_prefix(line)
+                    .unwrap_or_else(|| panic!("{kind_name}: Tab changed the command: {after:?}"));
+                assert_eq!(
+                    as_sh_reads(word),
+                    name,
+                    "{kind_name}: {name:?} went in as {word:?}"
+                );
+            }
+        });
+    }
+}
+
+/// Tab goes on from a prefix typed quoted or escaped, read as a shell reads
+/// it, and a further Tab still cycles through the choices.
+#[test]
+fn tab_continues_from_a_quoted_or_escaped_prefix_and_cycles() {
+    browsing(
+        &["q3 notes a.txt", "q3 notes b.txt", "my dir/inner.txt"],
+        |app, _| {
+            let kind = || PromptKind::ShellCmdCaptured;
+            open(app, kind(), true, "ls q3");
+            assert_eq!(press_tab(app), r"ls q3\ notes\ ", "as far as the names agree");
+            assert_eq!(press_tab(app), r"ls q3\ notes\ a.txt");
+            assert_eq!(press_tab(app), r"ls q3\ notes\ b.txt");
+
+            open(app, kind(), true, r"ls q3\ notes\ b");
+            assert_eq!(press_tab(app), r"ls q3\ notes\ b.txt", "an escaped prefix");
+            open(app, kind(), true, "ls 'q3 notes b");
+            assert_eq!(press_tab(app), r"ls q3\ notes\ b.txt", "an open quote");
+            open(app, kind(), true, "ls \"q3 notes \"");
+            assert_eq!(press_tab(app), "ls \"q3 notes \"", "no progress to make");
+            assert_eq!(press_tab(app), r"ls q3\ notes\ a.txt", "a quoted prefix cycles");
+            assert_eq!(press_tab(app), r"ls q3\ notes\ b.txt");
+
+            open(app, kind(), true, r"ls my\ dir/in");
+            assert_eq!(press_tab(app), r"ls my\ dir/inner.txt", "inside an escaped directory");
+            open(app, kind(), true, "ls 'my dir'/in");
+            assert_eq!(press_tab(app), r"ls my\ dir/inner.txt", "inside a quoted directory");
+        },
+    );
+}
+
+/// A prompt whose text is not run by a shell keeps the name as it is.
+#[test]
+fn a_line_no_shell_reads_keeps_the_plain_name() {
+    browsing(&["two words.txt"], |app, _| {
+        open(app, PromptKind::CopyTo, true, "two");
+        assert_eq!(press_tab(app), "two words.txt");
+        open(app, PromptKind::Command, true, "e two");
+        assert_eq!(press_tab(app), "e two words.txt");
+    });
+}
