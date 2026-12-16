@@ -1429,7 +1429,17 @@ jars go before the jar had started, or whether or not the save had worked
 quitting with a message that its tabs ran on in their jars, and one whose
 save failed came back empty beside jars no spyc owned. `release_jars` takes a
 `SavedReleased`, which only a successful `save_released` makes, so letting
-the jars go before that save doesn't compile.
+the jars go before that save doesn't compile. `:detach project` and `:detach
+tab` (`src/app/project_move.rs`) keep the same order (#2037): the moved
+session saved, its own jar started with its spyc told `--handed-over-by PID`,
+keys and the rest held meanwhile as for `^d`, and only once that jar runs is
+each moved jar let go and this session saved without what moved. A jar that
+doesn't start lets nothing go, and the moved session's file is removed, so
+`spyc -r` offers no copy of it beside the spyc that kept its jars
+(`move.kept`). They used to let the jars go first and start the jar after:
+in between, nothing on disk told the moved session from a crash's, and a
+`spyc -r` then took it whole, the moved jars with it, as its jar's spyc came
+up to take them too.
 
 Three edges of that window are decisions, not defects (#1395). The session's
 jar counts as started once it has bound its socket, not once the spyc in it
@@ -1609,9 +1619,9 @@ setting alike: nothing decides what a build does by its version
   (`exit_linger`), as when an `:attach project` giver dies having saved its
   session. A jar holding its program's exit, or naming a program no process
   runs as (read by its pid and start, a zombie gone), runs no spyc, and
-  `spyc -r` takes that session whole; no clock decides it. `:detach project` and `:detach tab` start the moved
-  session's jar only after they let the jars go, so until it runs nothing
-  tells their session from a crash's, which `spyc -r` takes whole.
+  `spyc -r` takes that session whole; no clock decides it. `:detach
+  project` and `:detach tab` start the moved session's jar before they let
+  any jar go too, so their session is its jar's spyc's from then on.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
   stops reading holds up neither the event loop nor the parser.
