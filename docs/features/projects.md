@@ -376,8 +376,10 @@ own, under a new name that spyc shows: the project in view, or `:detach project 
 another open one. Its tabs keep running, its agents keep spyc's tools and their scope claims,
 and an agent that was waiting on you still shows it. An agent's first spyc call after the
 move is answered by the new session's spyc, with no error. `spyc attach NAME` reaches the new
-session. The only project open stays (`^d` detaches all of spyc), and so does one with a
-tab outside a jar, a tab still starting, or an editor open.
+session. While the new session's spyc starts, keys are dropped, as they are for `^d`; when
+it can't start, spyc says why and the project stays, its tabs with it. The only project open
+stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
+starting, or an editor open.
 
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside
