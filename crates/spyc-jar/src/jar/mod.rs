@@ -42,7 +42,7 @@
 //! before the jar's own wait). A release jar reads none of them.
 
 mod accept;
-pub(crate) use accept::peer_pid;
+pub use accept::peer_pid;
 mod conn;
 mod describe;
 mod end;

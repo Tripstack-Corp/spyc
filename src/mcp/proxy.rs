@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::follow::{Binding, Outgoing, PaneJar, Upstream};
+use super::resend::{OUTCOME_UNKNOWN, another};
 use super::server::annotate_initialize;
 use super::{log_bodies, mcp_log};
 
@@ -286,12 +287,15 @@ impl<W: Write> Proxy<'_, W> {
     }
 
     /// The spyc went: follow the pane's jar to the next, and send it again
-    /// what the agent waits on. A request already sent again after a follow,
-    /// and every request with no jar to follow, gets an error; one the agent
-    /// cancelled is let go.
+    /// what the agent waits on when the next is another spyc than the one
+    /// that went, which may have read it (#1989). A request already sent
+    /// again after a follow, and every request with no jar to follow, gets an
+    /// error; so does one the jar leads back to the same spyc, or to one that
+    /// can't be told from it, but `initialize`, which a follow replays to
+    /// every spyc it reaches. One the agent cancelled is let go.
     fn gone(&mut self, error: &io::Error) -> io::Result<()> {
         mcp_log(&format!("proxy: the spyc went: {error}"));
-        self.upstream = None;
+        let went = self.upstream.take().and_then(|up| up.spyc());
         let mut chased = VecDeque::new();
         for p in std::mem::take(&mut self.pending) {
             if p.cancelled {
@@ -315,7 +319,13 @@ impl<W: Write> Proxy<'_, W> {
                 )?;
             }
         }
+        let again = another(went, self.upstream.as_ref().and_then(Upstream::spyc));
         for mut p in chased {
+            if !again && !p.is_initialize() {
+                mcp_log("proxy: back at the spyc that had the call; it isn't sent again");
+                self.unanswered(&p.id, OUTCOME_UNKNOWN)?;
+                continue;
+            }
             p.followed = true;
             p.until = None;
             self.pending.push_back(p);

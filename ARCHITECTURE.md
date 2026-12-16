@@ -1173,7 +1173,13 @@ owns, as `owner_mcp` (R30a), and the jar forgets it when that spyc goes. A proxy
 whose spyc has gone asks its jar, by `SPYC_JAR_SOCKET`, where its owner is now,
 connects there, and replays the `initialize` and `initialized` it began with
 (`src/mcp/follow.rs`). A request made while no spyc owns the jar waits for one
-within its own wait, then gets an error, and the proxy stays for the next. The
+within its own wait, then gets an error, and the proxy stays for the next. A
+request sent to the spyc that went goes again only to another process, told
+by its pid and, for a pid used again, its start (`src/mcp/resend.rs`,
+#1989): that spyc may have read it, and a call sent twice runs twice. When the
+jar leads back to the same spyc, or to one that can't be told from it, the
+agent hears that the call's outcome is unknown; only `initialize` goes again,
+as the follow replays it anyway. The
 status hooks and the statusline forward (`spyc --statusline`) ask the jar
 first too. A proxy that ended with its first spyc left
 the agent without spyc's tools for the rest of its session, and nothing said

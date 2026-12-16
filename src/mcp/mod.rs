@@ -309,6 +309,7 @@ mod proxy;
 /// `redundant_pub_crate` flags the narrower form; crate-external reach is still
 /// gated by `mcp` being private.
 pub mod readers;
+mod resend;
 mod server;
 pub mod statusline;
 pub mod tool_schemas;
