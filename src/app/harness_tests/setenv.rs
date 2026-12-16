@@ -71,6 +71,33 @@ fn read_when_shown(app: &mut App, out: &Path) -> String {
     }
 }
 
+/// The program of the tab in view, as a save names it.
+fn first_program(app: &App) -> crate::pane::jar::JarProcess {
+    let tabs = app.runtime.project().pane_tabs.as_ref().expect("a tab");
+    let pid = tabs
+        .active()
+        .process_id()
+        .expect("premise: the program runs");
+    crate::pane::jar::process_of(pid).expect("premise: the program's start reads")
+}
+
+/// Wait for the exit of the program of the tab in view to be seen: by then
+/// every process that held its terminal has closed it.
+fn ended(app: &mut App) {
+    crate::patience::until(
+        "the tab's program to end",
+        Duration::from_millis(20),
+        || {
+            app.drain_pane_output();
+            app.runtime
+                .project()
+                .pane_tabs
+                .as_ref()
+                .is_some_and(|tabs| tabs.active().exit_status().is_some())
+        },
+    );
+}
+
 /// What the tab in view shows.
 fn shown(app: &App) -> String {
     app.runtime.project().pane_tabs.as_ref().map_or_else(
@@ -268,7 +295,9 @@ fn spycs_own_reads_follow_the_project_in_view() {
 
 /// `-r` gives a project its variables back before its tabs start, so a
 /// restored tab sees them. The first spyc's tab leaves a job running past
-/// its own end, as a program can (#2034).
+/// its own end, as a program can, and the test lets it go and waits for the
+/// program's end before it saves: a restore starts no tab beside what its
+/// saved program left (#2034).
 #[test]
 fn a_restored_project_starts_its_tabs_with_its_variables() {
     let tmp = tempfile::tempdir().unwrap();
@@ -283,6 +312,14 @@ fn a_restored_project_starts_its_tabs_with_its_variables() {
         let command = crate::test_programs::writes_a_variable_leaving_a_job(name, &seen, &hold);
         assert!(app.open_pane_tab_in(&command, &dir));
         assert_eq!(read_when_written(&seen), "unset");
+        let program = first_program(&app);
+        std::fs::remove_file(&hold).unwrap();
+        ended(&mut app);
+        assert_eq!(
+            crate::proc_group::left_of_exactly(program.pid, program.started, program.exact),
+            Vec::<u32>::new(),
+            "premise: nothing of the first program runs"
+        );
         app.save_session();
         drop(app);
         std::fs::remove_file(&seen).unwrap();
