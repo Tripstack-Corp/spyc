@@ -52,6 +52,24 @@ fn a_gone_sessions_socket_and_token_are_swept() {
     );
 }
 
+/// A place finds the saved sessions where spyc saves them, from the tokens'
+/// directory, whichever thread asks: a sweep on a start's worker thread
+/// reads the same sessions as the loop.
+#[test]
+fn a_place_finds_the_saved_sessions_where_spyc_saves_them() {
+    let dir = super::super::test_dir::TestDir::new("ps");
+    crate::state::with_state_root(dir.path(), || {
+        let place = Place {
+            tokens: tokens_dir().unwrap(),
+            ..place_in(dir.path())
+        };
+        assert_eq!(
+            Some(place.saved_sessions()),
+            crate::state::sessions::sessions_dir()
+        );
+    });
+}
+
 /// A gone jar's socket that a saved session names, a tab's, a closed
 /// project's tab's or a task's, is left with its free lock file for the
 /// take-back that session's restore makes, whichever spyc sweeps; one no

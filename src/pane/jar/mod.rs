@@ -710,7 +710,6 @@ pub fn spawn(
         return Err(no_jar_to_take(spec));
     }
     let socket = place.socket(&spec.name);
-    place::forget_swept(&socket);
     ending::clear_for_start(place, &socket, spec.watch.as_ref())?;
     set_last_record_aside(&socket, spec.watch.as_ref());
     if let Some(entry) = place.binary.parent()

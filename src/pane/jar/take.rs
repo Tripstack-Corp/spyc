@@ -101,11 +101,10 @@ impl std::fmt::Display for NoJarToTake {
 impl std::error::Error for NoJarToTake {}
 
 /// Whether the jar at `socket` has ended, as its lock says: the lock file is
-/// there and nothing holds it, or a sweep of this spyc's removed it so
-/// (SPYC-TRAP `jar-sweep-keeps-the-fact`).
+/// there and nothing holds it. A sweep leaves both while a saved session
+/// names the socket (SPYC-TRAP `jar-sweep-keeps-the-fact`).
 fn lock_is_free(socket: &Path) -> bool {
     spyc_jar::lock::state(socket) == spyc_jar::lock::LockState::Free
-        || super::place::swept_ended(socket)
 }
 
 /// Whether a take-back of the jar at `socket` that failed with `e` found the

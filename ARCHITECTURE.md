@@ -981,14 +981,21 @@ says nothing of where it ran and is judged by its pid as before, so a home
 shared with a machine still on an older build isn't protected.
 
 <!-- SPYC-TRAP: jar-sweep-keeps-the-fact -->
-A spyc's first jar start sweeps before any take-back reads a lock, so a
-restore more than ten seconds after a jar was killed would find neither its
-socket nor its lock file, and nothing to tell that jar from one a logout's
-cleanup left running. The sweep removes a socket only on a free lock, and it
-keeps that fact for the rest of the run (`place::swept_ended`): a take-back of
-a swept socket reads its jar ended (`jar lost`), as the lock read before the
-sweep would have, until a jar starts at that socket again. The ten seconds
-decide only when the files go, never what a take-back says (#1934).
+Any spyc's first jar start sweeps the jar place: the restoring spyc's own,
+before any of its take-backs reads a lock, another session's, or the new
+image an `:upgrade` `exec`s. A sweep that took a killed jar's socket and
+free lock file would leave a later take-back nothing to tell that jar from
+one a logout's cleanup left running (`jar unreachable`), and a fact the
+sweeping spyc kept in memory would reach no other process and no `exec`. So
+a sweep leaves a gone jar whose socket a saved session names, a tab's, a
+closed project's tab's or a task's (`place::saved_sockets`): its free lock
+stays on the disk, where any spyc's take-back reads that the jar ended (`jar
+lost`), whichever spyc swept and however long after. What is kept is bounded
+by the saved sessions (`MAX_SESSIONS`, and those running spycs saved): once
+no saved session names a socket, because its session was saved again
+without it or is gone, the next sweep takes it, and a jar started at that
+socket replaces it. The ten seconds decide only when an unnamed socket goes,
+never what a take-back says (#1934).
 
 <!-- SPYC-TRAP: jar-lock-outlives-its-connections -->
 A connection that ends is judged by `place::state_after_end`, not by one
