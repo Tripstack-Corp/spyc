@@ -1062,8 +1062,9 @@ mod tests {
             )
         })
         .unwrap();
-        // Wakes the stand-in's second accept when the proxy never came back.
-        let _wake = UnixStream::connect(mcp);
+        // Wakes the stand-in's second accept, at once ended, when the proxy
+        // never came back.
+        drop(UnixStream::connect(mcp));
         let heard = spyc.join().expect("the stand-in spyc ends");
         (agent_read(&stdout), heard)
     }
@@ -1098,6 +1099,100 @@ mod tests {
             .count();
         assert_eq!(reads, 1, "the read reached the spyc {reads} times: {heard:#?}");
         let answer = answer_to(&read, 5);
+        assert!(told_unknown(answer), "{answer}");
+    }
+
+    /// #1989: a call sent to the spyc that went, with no spyc taking the pane
+    /// back within its wait, is told its outcome is unknown, never to try
+    /// again: the spyc that went may have run it.
+    #[test]
+    fn a_call_whose_spyc_went_with_none_to_follow_is_told_its_outcome_is_unknown() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("nobody.sock");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (read, first) = through_a_follow(
+            dir.path(),
+            &jar,
+            json!({}),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "register_scope", "arguments": {"paths": ["a"]}}}),
+            ],
+        );
+        let calls = first.iter().filter(|m| m["method"] == "tools/call").count();
+        assert_eq!(calls, 1, "premise: the spyc that went read the call: {first:#?}");
+        let answer = answer_to(&read, 1);
+        assert!(told_unknown(answer), "{answer}");
+    }
+
+    /// #1989: a call sent again to the spyc the proxy followed to, and lost
+    /// with that one too, reaches no spyc a third time and is told its
+    /// outcome is unknown: either spyc may have run it.
+    #[test]
+    fn a_call_lost_again_after_a_follow_is_told_its_outcome_is_unknown() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("later-spyc.sock");
+        let listener = UnixListener::bind(&mcp).expect("bind the later spyc's socket");
+        // The later spyc goes at the call too.
+        let later = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().expect("the proxy connects");
+            stand_in(conn, &["2024-11-05"], json!({}), Duration::ZERO, true)
+        });
+        // Another spyc than the first, which the call may go to again.
+        super::super::resend::test_seam::another_process_at(&mcp);
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (read, first) = through_a_follow(
+            dir.path(),
+            &jar,
+            json!({}),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "create_worktree", "arguments": {"branch": "b"}}}),
+            ],
+        );
+        // Wakes the later spyc's accept, at once ended, when the proxy never came.
+        drop(UnixStream::connect(&mcp));
+        let later = later.join().expect("the later spyc ends");
+        let calls = |heard: &[Value]| heard.iter().filter(|m| m["method"] == "tools/call").count();
+        assert_eq!(calls(&first), 1, "premise: the first spyc read the call: {first:#?}");
+        assert_eq!(calls(&later), 1, "the later spyc: {later:#?}");
+        let answer = answer_to(&read, 1);
+        assert!(told_unknown(answer), "{answer}");
+    }
+
+    /// #1989: a call whose spyc went, with no jar to follow, is told its
+    /// outcome is unknown: that spyc may have run it.
+    #[test]
+    fn a_call_whose_spyc_went_with_no_jar_is_told_its_outcome_is_unknown() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let (read, heard) = back_at_one_spyc(
+            dir.path(),
+            &mcp,
+            None,
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "create_worktree", "arguments": {"branch": "b"}}}),
+            ],
+        );
+        let calls = heard.iter().filter(|m| m["method"] == "tools/call").count();
+        assert_eq!(calls, 1, "the call reached the spyc {calls} times: {heard:#?}");
+        let answer = answer_to(&read, 1);
         assert!(told_unknown(answer), "{answer}");
     }
 
