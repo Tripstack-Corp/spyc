@@ -573,6 +573,35 @@ fn readme_to_editor(app: &mut App) -> std::path::PathBuf {
         .unwrap_or_else(|| panic!("no editor: {:?}", app.flash_text()))
 }
 
+/// A save in the copy's own folder, held since the editor got it, is what is
+/// put back, even after that folder moved and another took its path: spyc
+/// reads the copy through the held folder, never by its path.
+#[test]
+fn a_save_is_read_through_the_held_folder_not_its_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir);
+        mount_inline(&mut app, &archive, &staging);
+        let target = readme_to_editor(&mut app);
+        let folder = target.parent().unwrap().to_path_buf();
+        let moved = folder.with_extension("moved");
+        std::fs::rename(&folder, &moved).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&target, b"PLANTED AT THE COPY'S PATH").unwrap();
+        std::fs::write(moved.join("README.md"), b"saved in the held folder").unwrap();
+        app.settle_archive_edits();
+        assert_eq!(
+            String::from_utf8_lossy(&std::fs::read(staging.join("README.md")).unwrap()),
+            "saved in the held folder",
+            "the copy was read by its path, not through its held folder"
+        );
+    });
+}
+
 /// A FIFO planted as the editor's copy is refused and said, never read: the
 /// check for changes doesn't wait on it, and the staged copy keeps its bytes.
 #[test]
