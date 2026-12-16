@@ -62,9 +62,8 @@ const fn running_on(
 }
 
 /// Whether a spyc has a session saved by `pid`: one that runs (`running`),
-/// or, for a session saved as no running spyc's, the spyc its session jar
-/// runs, when `handed_over` says that jar holds its lock and its program
-/// runs.
+/// or, for a session saved as no running spyc's, the spyc `handed_over`
+/// says it is on its way to.
 fn taken_on(running: bool, pid: Option<u32>, handed_over: impl FnOnce() -> bool) -> bool {
     running || (pid.is_none() && handed_over())
 }
@@ -368,12 +367,15 @@ impl Manifest {
 
     /// Whether a spyc has this session, so a restore of it from elsewhere is
     /// a copy that takes none of its jars: its spyc runs ([`Self::running`]),
-    /// or it was saved as no running spyc's for the spyc in the session jar
-    /// going by its name, which holds its lock and whose program still runs
-    /// (#2037). `^d` and `:upgrade` save it so before they let any jar go,
-    /// and `:detach project` once its session jar runs; that jar's spyc takes
-    /// it. A crash leaves the lock free, or the jar holding only its spyc's
-    /// exit: `spyc -r` takes the session whole.
+    /// or it was saved as no running spyc's and is on its way to another
+    /// (#2037). It is while the session jar going by its name holds its lock
+    /// and still runs its program, that jar's spyc taking it, and while a
+    /// live spyc owns a jar it names: a handover (`^d`, `:upgrade`,
+    /// `:detach`, `:attach`) saves it so before it lets any jar go, and
+    /// before its session jar runs. A crash leaves its jars with no owner and
+    /// the lock free, or the jar holding only its spyc's exit: `spyc -r` takes
+    /// the session whole. This spyc's own session, by its own session jar's
+    /// name, is its to take whoever holds the jars meanwhile.
     pub fn taken(&self) -> bool {
         let own = crate::pane::jar::session::own_session();
         self.taken_in(
@@ -385,8 +387,81 @@ impl Manifest {
     /// [`Self::taken`], the session jars in `sessions`, this spyc's own at
     /// `own`.
     pub fn taken_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
-        let handed_over = || crate::pane::jar::session::runs_spyc_named(sessions, &self.name, own);
+        let handed_over = || {
+            crate::pane::jar::session::runs_spyc_named(sessions, &self.name, own)
+                || (!self.is_own(own) && self.jar_sockets().any(crate::pane::jar::owned_by_another))
+        };
         taken_on(self.running_in(sessions, own), self.pid, handed_over)
+    }
+
+    /// Whether this is the session of the session jar at `own`, this spyc's.
+    fn is_own(&self, own: Option<&Path>) -> bool {
+        own.is_some_and(|own| crate::pane::jar::session::goes_by(own, &self.name))
+    }
+
+    /// The socket of every jar this session names: its tabs' and its tasks'.
+    pub fn jar_sockets(&self) -> impl Iterator<Item = &Path> {
+        self.projects
+            .iter()
+            .flat_map(|p| &p.tabs)
+            .filter_map(|t| t.jar_socket.as_deref())
+            .chain(self.tasks.iter().map(|t| t.jar_socket.as_path()))
+    }
+
+    /// The jars this session names that another live spyc owns
+    /// ([`crate::pane::jar::owned_by_another`]): what a handover gave the
+    /// spyc that took it, which this session's spyc died before saving
+    /// without (#2037). None for this spyc's own session.
+    pub fn owned_elsewhere(&self) -> HashSet<PathBuf> {
+        let own = crate::pane::jar::session::own_session();
+        if self.is_own(own.as_deref()) {
+            return HashSet::new();
+        }
+        self.jar_sockets()
+            .filter(|s| crate::pane::jar::owned_by_another(s))
+            .map(Path::to_path_buf)
+            .collect()
+    }
+
+    /// This session without the tabs and tasks whose jars are `gone`, and
+    /// the scope claims those tabs held, and without a project that had tabs
+    /// and is left with none, unless that would leave no project: what
+    /// another spyc took from it (#2037). The project the user was in, gone,
+    /// gives way to the first one left.
+    pub fn without_jars(&self, gone: &HashSet<PathBuf>) -> Self {
+        let mut kept = self.clone();
+        if gone.is_empty() {
+            return kept;
+        }
+        let named = |s: Option<&Path>| s.is_some_and(|s| gone.contains(s));
+        kept.tasks.retain(|t| !named(Some(t.jar_socket.as_path())));
+        let mut owners = HashSet::new();
+        let mut emptied = HashSet::new();
+        for project in &mut kept.projects {
+            let had = project.tabs.len();
+            project.tabs.retain(|t| {
+                let goes = named(t.jar_socket.as_deref());
+                if goes && !t.claim_owner.is_empty() {
+                    owners.insert(t.claim_owner.clone());
+                }
+                !goes
+            });
+            if had > 0 && project.tabs.is_empty() {
+                emptied.insert(project.id);
+            }
+        }
+        if kept.projects.len() > emptied.len() {
+            kept.projects.retain(|p| !emptied.contains(&p.id));
+        }
+        kept.scope_claims.retain(|c| !owners.contains(&c.owner));
+        if !kept
+            .projects
+            .iter()
+            .any(|p| Some(p.id) == kept.active_project)
+        {
+            kept.active_project = kept.projects.first().map(|p| p.id);
+        }
+        kept
     }
 
     fn from_v1(v1: ManifestV1) -> Self {
@@ -1385,6 +1460,64 @@ mod tests {
             wrong.is_empty(),
             "a manifest written at another version: {wrong:#?}"
         );
+    }
+
+    /// #2037: what another spyc took from a session, left out of its
+    /// restore: the tabs and tasks whose jars are gone, the claims those tabs
+    /// held, and a project left with no tab, the project in view giving way
+    /// to the first left; a project that is all that's left stays, empty.
+    #[test]
+    fn a_session_without_the_jars_another_spyc_took_keeps_the_rest() {
+        let mut m = parse_manifest(v1()).unwrap();
+        let (mut alpha, mut beta) = (project("alpha", 2), project("beta", 2));
+        for (p, name) in [(&mut alpha, "a"), (&mut beta, "b")] {
+            for (i, t) in p.tabs.iter_mut().enumerate() {
+                t.jar_socket = Some(PathBuf::from(format!("/j/{name}{i}.sock")));
+            }
+        }
+        alpha.tabs[0].claim_owner = "o".into();
+        m.active_project = Some(alpha.id);
+        m.projects = vec![alpha, beta];
+        m.tasks = vec![SavedTask {
+            title: "t".into(),
+            cmd_display: "make".into(),
+            jar_socket: PathBuf::from("/j/t.sock"),
+        }];
+        let labels = |m: &Manifest| {
+            m.projects
+                .iter()
+                .map(|p| p.label.clone())
+                .collect::<Vec<_>>()
+        };
+        let moved = HashSet::from(["/j/a0.sock", "/j/a1.sock", "/j/t.sock"].map(PathBuf::from));
+        let kept = m.without_jars(&moved);
+        assert_eq!(labels(&kept), ["beta"], "alpha, all its tabs gone, stayed");
+        assert_eq!(kept.projects[0].tabs.len(), 2);
+        assert_eq!(
+            kept.active_project,
+            Some(kept.projects[0].id),
+            "the project in view, gone, gave way to beta"
+        );
+        assert!(kept.tasks.is_empty(), "the task whose jar went stayed");
+        assert!(
+            kept.scope_claims.is_empty(),
+            "the claim of a tab that went stayed"
+        );
+        let tab = HashSet::from([PathBuf::from("/j/b1.sock")]);
+        let kept = m.without_jars(&tab);
+        assert_eq!(labels(&kept), ["alpha", "beta"]);
+        assert_eq!(kept.projects[1].tabs.len(), 1, "one tab of beta's went");
+        assert_eq!(
+            kept.scope_claims.len(),
+            1,
+            "a claim of a tab that stays went"
+        );
+        let mut solo = m.clone();
+        solo.projects.truncate(1);
+        let kept = solo.without_jars(&moved);
+        assert_eq!(labels(&kept), ["alpha"], "the only project went");
+        assert!(kept.projects[0].tabs.is_empty());
+        assert_eq!(m.without_jars(&HashSet::new()).projects.len(), 2);
     }
 
     /// #2037, the refuter's F3: several session jars go by one name, one

@@ -205,6 +205,14 @@ pub(super) fn holder(socket: &Path) -> Option<Holder> {
     })
 }
 
+/// Whether another live spyc owns the jar at `socket`, as the jar says: one
+/// it names by a pid that isn't this spyc's, nor a spyc this one took a
+/// session from (#2037). A connection the jar names no pid for is passing
+/// (`Holder::Unnamed`), and a jar that doesn't answer says nothing.
+pub fn owned_by_another(socket: &Path) -> bool {
+    matches!(holder(socket), Some(Holder::Other(_)))
+}
+
 /// How a wait for a jar to let go of this spyc's connection ended.
 #[derive(Debug, PartialEq, Eq)]
 enum LetGo {

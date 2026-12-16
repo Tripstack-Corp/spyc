@@ -1688,7 +1688,17 @@ setting alike: nothing decides what a build does by its version
   runs as (read by its pid and start, a zombie gone), runs no spyc, and
   `spyc -r` takes that session whole; no clock decides it. `:detach
   project` and `:detach tab` start the moved session's jar before they let
-  any jar go too, so their session is its jar's spyc's from then on.
+  any jar go too, so their session is its jar's spyc's from then on. Before
+  that jar runs, the session is taken while a live spyc other than this one
+  owns a jar it names (`pane::jar::owned_by_another`): the giver, until it
+  lets go, so `spyc -r` then makes a copy too. A giver that dies leaves its
+  jars with no owner, and `spyc -r` takes the session whole. Its own jar's
+  spyc, by the session's name, takes it whoever holds the jars meanwhile.
+  And a restore leaves out what another live spyc owns (`Manifest::without_jars`):
+  a giver that dies after the moved session's jar runs and before it saves
+  its session without what moved leaves a file naming jars that jar's spyc
+  takes, and `spyc -r` of that file restores the rest, never a second copy
+  of the moved project or tab. No clock decides either.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
   stops reading holds up neither the event loop nor the parser.
