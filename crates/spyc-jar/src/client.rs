@@ -1141,16 +1141,40 @@ mod tests {
     const WRITERS_END: &str = "the writer to shut the connection, the jar reading to its end";
 
     /// The jar reads what the writer wrote, to the end of the connection
-    /// that the writer's shutdown gives.
-    fn read_to_the_writers_end(jar: &mut UnixStream, _guard: Duration) {
+    /// that the writer's shutdown gives. Each read waits a little, and the
+    /// wait for the end fails past `guard`, naming [`WRITERS_END`]: a writer
+    /// that never shuts fails the test there, never holds it for ever.
+    fn read_to_the_writers_end(jar: &mut UnixStream, guard: Duration) {
         use std::io::Read as _;
-        let mut read = Vec::new();
-        jar.read_to_end(&mut read).unwrap();
+        // macOS refuses a timeout on a socket whose peer has closed, whose
+        // reads then don't wait.
+        let _ = jar.set_read_timeout(Some(Duration::from_millis(10)));
+        let mut patience = crate::patience::Patience::guarded(WRITERS_END, guard);
+        let mut read = 0usize;
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            match jar.read(&mut buf) {
+                Ok(0) => return,
+                Ok(n) => read += n,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    patience.tick(|| format!("{read} bytes read"));
+                }
+                Err(e) => panic!("the jar's read of what the writer wrote: {e}"),
+            }
+        }
     }
 
     /// A close that waits stays until its writer has written what was
     /// queued, and returns as the writer ends: the jar reads only once the
-    /// close waits, and the bound is far past the hang guard.
+    /// close waits, and the bound is far past the hang guard, which the
+    /// jar's read waits under too (#2046).
     #[test]
     fn close_and_wait_returns_as_its_writer_ends() {
         let (client, mut jar) = pair();
