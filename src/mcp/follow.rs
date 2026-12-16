@@ -1097,7 +1097,10 @@ mod tests {
             .iter()
             .filter(|m| m["method"] == "resources/read")
             .count();
-        assert_eq!(reads, 1, "the read reached the spyc {reads} times: {heard:#?}");
+        assert_eq!(
+            reads, 1,
+            "the read reached the spyc {reads} times: {heard:#?}"
+        );
         let answer = answer_to(&read, 5);
         assert!(told_unknown(answer), "{answer}");
     }
@@ -1125,7 +1128,10 @@ mod tests {
             ],
         );
         let calls = first.iter().filter(|m| m["method"] == "tools/call").count();
-        assert_eq!(calls, 1, "premise: the spyc that went read the call: {first:#?}");
+        assert_eq!(
+            calls, 1,
+            "premise: the spyc that went read the call: {first:#?}"
+        );
         let answer = answer_to(&read, 1);
         assert!(told_unknown(answer), "{answer}");
     }
@@ -1164,7 +1170,11 @@ mod tests {
         drop(UnixStream::connect(&mcp));
         let later = later.join().expect("the later spyc ends");
         let calls = |heard: &[Value]| heard.iter().filter(|m| m["method"] == "tools/call").count();
-        assert_eq!(calls(&first), 1, "premise: the first spyc read the call: {first:#?}");
+        assert_eq!(
+            calls(&first),
+            1,
+            "premise: the first spyc read the call: {first:#?}"
+        );
         assert_eq!(calls(&later), 1, "the later spyc: {later:#?}");
         let answer = answer_to(&read, 1);
         assert!(told_unknown(answer), "{answer}");
@@ -1191,7 +1201,10 @@ mod tests {
             ],
         );
         let calls = heard.iter().filter(|m| m["method"] == "tools/call").count();
-        assert_eq!(calls, 1, "the call reached the spyc {calls} times: {heard:#?}");
+        assert_eq!(
+            calls, 1,
+            "the call reached the spyc {calls} times: {heard:#?}"
+        );
         let answer = answer_to(&read, 1);
         assert!(told_unknown(answer), "{answer}");
     }
