@@ -997,6 +997,30 @@ without it or is gone, the next sweep takes it, and a jar started at that
 socket replaces it. The ten seconds decide only when an unnamed socket goes,
 never what a take-back says (#1934).
 
+What the sweep can't be sure no saved session names, it keeps
+(`state::sessions::jar_sockets_named_in`). A session file it can't read, or
+finds empty, cut short or not JSON, and a sessions directory it can't list,
+keep every gone jar. A file a newer spyc saved is read for its `jar_socket`
+fields alone, wherever they are, so an older spyc beside a newer one, the
+usual state after an upgrade, leaves the jars the newer one's restore will
+take back. That is bounded as the rest: `prune_old` ranks an unreadable
+file by its write time like any other, so it goes after `MAX_SESSIONS`
+newer saves. A save renames a new file into place, and `:attach project`
+saves its own file before it removes the other's while its first jar start
+sweeps on a worker, so the read lists the directory, reads each file, and
+lists it again, by name and inode, until a listing matches the one before
+it with every file read; a file gone before its read is another pass, and
+what every pass read counts. A socket compares by its directory resolved,
+so a session that spelled its `TMPDIR` through a link names the same socket.
+
+The kept fact covers the spycs that share a state directory
+(`XDG_STATE_HOME`, else `HOME`): a sweep reads that directory's sessions
+alone, while the sockets are in the runtime directory (`XDG_RUNTIME_DIR`,
+else `TMPDIR`). Two spycs of one user that share a
+runtime directory but not a state directory don't read each other's
+sessions: one's sweep can take a gone jar only the other's session names,
+and that session's restore reads it `jar unreachable`, not `jar lost`.
+
 <!-- SPYC-TRAP: jar-lock-outlives-its-connections -->
 A connection that ends is judged by `place::state_after_end`, not by one
 reading of the lock. An ending process's descriptors close in the kernel's

@@ -14,6 +14,7 @@ pub mod claim;
 mod manifest;
 #[cfg(test)]
 pub mod mid_read;
+mod named_sockets;
 mod program_state;
 mod resume_token;
 mod saved_path;
@@ -22,6 +23,7 @@ pub use manifest::{
     ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
     SavedTask, another_spyc_runs, label_of, parse_manifest, project_list_label,
 };
+pub use named_sockets::jar_sockets_named_in;
 pub use program_state::SavedProgramState;
 pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
@@ -361,8 +363,6 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
         .into_iter()
         .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
-            #[cfg(test)]
-            mid_read::after_listing();
             let text = crate::state::private::read_to_string(&e.path).ok()?;
             parse_manifest(serde_json::from_str(&text).ok()?)
         })

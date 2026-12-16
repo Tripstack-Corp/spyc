@@ -484,7 +484,8 @@ pub(super) const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_se
 /// Remove the sockets in `place` at least `age` old whose jars are gone, and
 /// their tokens and lock files (R32): the pane jars' and the sessions' (the
 /// 3.0 review, E7), and the names gone sessions went by. A gone jar whose
-/// socket a saved session names is left for that session's restore (#1934).
+/// socket a saved session names is left for that session's restore, and
+/// every gone jar while the saved sessions can't all be read (#1934).
 /// How many.
 pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
     debug_assert!(
@@ -492,7 +493,15 @@ pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
         "the jar sweep runs inside a step of a handover"
     );
     let named = std::cell::OnceCell::new();
-    let saved = |p: &Path| named.get_or_init(|| saved_sockets(place)).contains(p);
+    let saved = |p: &Path| {
+        named
+            .get_or_init(|| saved_sockets(place))
+            .as_ref()
+            .is_none_or(|set| {
+                set.contains(p)
+                    || set.contains(&resolved(p, &mut std::collections::BTreeMap::new()))
+            })
+    };
     let sessions = sessions_dir(&place.dirs);
     let swept =
         sweep_dir(place, place.sockets(), age, &saved) + sweep_dir(place, &sessions, age, &saved);
@@ -500,18 +509,32 @@ pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
 }
 
 /// The jars' sockets the sessions saved in `place`'s state name, each tab's,
-/// each closed project's tab's and each task's: what a restore of one of them
-/// takes back.
-fn saved_sockets(place: &Place) -> std::collections::BTreeSet<PathBuf> {
-    crate::state::sessions::load_manifests_in(&place.saved_sessions())
-        .into_iter()
-        .flat_map(|m| {
-            let closed = m.closed_projects.into_iter().map(|c| c.project);
-            let tabs = m.projects.into_iter().chain(closed).flat_map(|p| p.tabs);
-            let tabs = tabs.filter_map(|t| t.jar_socket);
-            tabs.chain(m.tasks.into_iter().map(|t| t.jar_socket))
-        })
-        .collect()
+/// each closed project's tab's and each task's, as saved and as
+/// [`resolved`]: what a restore of one of them takes back. `None` when a
+/// session may name one the read can't see
+/// (`state::sessions::jar_sockets_named_in`).
+fn saved_sockets(place: &Place) -> Option<std::collections::BTreeSet<PathBuf>> {
+    let named = crate::state::sessions::jar_sockets_named_in(&place.saved_sessions())?;
+    let mut dirs = std::collections::BTreeMap::new();
+    let spelled: Vec<PathBuf> = named.iter().map(|s| resolved(s, &mut dirs)).collect();
+    Some(named.into_iter().chain(spelled).collect())
+}
+
+/// `socket` with its directory's links resolved, so that two spellings of
+/// one socket's directory, a `TMPDIR` through a link and the directory it
+/// links to, name one socket; as given when its directory can't be resolved.
+/// `dirs` holds the directories resolved so far.
+fn resolved(
+    socket: &Path,
+    dirs: &mut std::collections::BTreeMap<PathBuf, Option<PathBuf>>,
+) -> PathBuf {
+    let (Some(dir), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return socket.to_path_buf();
+    };
+    dirs.entry(dir.to_path_buf())
+        .or_insert_with(|| dir.canonicalize().ok())
+        .as_ref()
+        .map_or_else(|| socket.to_path_buf(), |dir| dir.join(name))
 }
 
 /// Forget each session's token whose session is gone on evidence, though
@@ -556,8 +579,9 @@ fn sweep_dir(
         .into_iter()
         .filter(|p| old_enough(p))
         // SPYC-TRAP(jar-sweep-keeps-the-fact): a gone jar a saved session
-        // names keeps its socket and free lock file, from which that
-        // session's take-back reads that its jar ended, whichever spyc swept.
+        // names, or may name, keeps its socket and free lock file, from which
+        // that session's take-back reads that its jar ended, whichever spyc
+        // swept.
         .filter(|p| {
             socket_state(p) == SocketState::Stale && !saved(p) && std::fs::remove_file(p).is_ok()
         })

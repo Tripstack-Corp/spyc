@@ -1,5 +1,6 @@
 //! A step a test takes mid-read: between the jar sweep's listing of the
-//! saved sessions and its first read of a file (#1934).
+//! saved sessions and its first read of a file ([`super::jar_sockets_named_in`],
+//! #1934).
 
 use std::cell::RefCell;
 
