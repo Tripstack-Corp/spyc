@@ -1848,3 +1848,110 @@ fn a_killed_session_jar_holds_no_session() {
         saved.jars
     );
 }
+
+/// #2037, the refuter's B: a plain spyc in alpha with its two tabs, saved,
+/// then killed, so its session file names its pid and every jar has no
+/// owner. The world, that session's name and its jars.
+fn crashed_plain() -> (World, String, Vec<PathBuf>) {
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    let _before = running(&world, &[(a.pid(), n)]);
+    let saved = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid == Some(a.pid()) && m.jars.len() == TABS)
+        .unwrap_or_else(|| panic!("premise: a's session names its jars: {:?}", world.saved()));
+    signal(a.pid(), rustix::process::Signal::KILL);
+    let _ = a.exit();
+    let jars = saved.jars.clone();
+    eventually(
+        "premise: every jar of the crashed session has no owner",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    (world, saved.name, jars)
+}
+
+/// #2037, the refuter's B: a crashed spyc's session, the jar of its first
+/// tab killed (SIGKILL) and its socket left; with `lock_gone` its lock file
+/// is gone too, as a cleaner of `$TMPDIR` deletes it, so nothing says the
+/// jar is dead and it doesn't answer. `spyc -r` picks the session. Its file
+/// keeps both tabs: with the lock file, the jar is known dead and its tab
+/// starts again; without it, the tab is left alone, its jar neither taken
+/// nor started again, and the file is kept whole for a later restore, as the
+/// restore says.
+fn a_dead_jars_tab_is_kept(lock_gone: bool) {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let jar = answered_pid(&jars[0], "pid");
+    let program = answered_pid(&jars[0], "program_pid");
+    signal(jar, rustix::process::Signal::KILL);
+    eventually(
+        "premise: the killed jar is gone",
+        || !alive(jar),
+        String::new,
+    );
+    signal(program, rustix::process::Signal::KILL);
+    assert!(
+        jars[0].symlink_metadata().is_ok(),
+        "premise: the killed jar's socket is left"
+    );
+    if lock_gone {
+        std::fs::remove_file(spyc_jar::lock::path(&jars[0])).expect("premise: its lock file");
+    }
+    let (d, status, number) = spyc_r_row(&world, &name);
+    spyc_r_picks(&world, &d, number);
+    let kept: Vec<Saved> = world
+        .saved()
+        .into_iter()
+        .filter(|m| m.name == name)
+        .collect();
+    let said = squeezed(&d.text());
+    assert!(
+        kept.len() == 1 && kept[0].held == TABS,
+        "spyc -r of {name}, the jar of its first tab dead{}, left the session's file with \
+         {kept:?}, not its {TABS} tabs: that tab is lost for good; row {status:?}; {}",
+        if lock_gone {
+            " and its lock file gone"
+        } else {
+            ""
+        },
+        d.tail()
+    );
+    if lock_gone {
+        let its = jars_saved_by(&world, d.pid());
+        assert!(
+            !its.contains(&jars[0]),
+            "spyc -r took or started again {}, a jar that didn't answer: {its:?}",
+            jars[0].display()
+        );
+        assert!(
+            said.contains("leftaloneandkeptsavedforalaterrestore"),
+            "spyc -r doesn't say the tab whose jar didn't answer is kept for a later restore; {}",
+            d.tail()
+        );
+    }
+}
+
+#[test]
+fn a_dead_jar_whose_lock_file_is_gone_keeps_its_tab_for_a_later_restore() {
+    a_dead_jars_tab_is_kept(true);
+}
+
+#[test]
+fn a_dead_jar_whose_lock_file_is_left_has_its_tab_restored() {
+    a_dead_jars_tab_is_kept(false);
+}
+
+/// #2037, the refuter's MA: `:detach tab 1` held before its session's jar
+/// starts. The giver's own file still names the tab's jar, so only its
+/// handover lock tells `spyc -r` the session is being handed over.
+#[test]
+fn spyc_r_before_a_detached_tabs_jar_starts_restores_only_a_copy() {
+    spyc_r_mid_move_restores_only_a_copy(b":detach tab 1\r", "move.jar-starting", false);
+}
