@@ -191,20 +191,33 @@ fn a_spyc_never_starts_with_a_running_sessions_name() {
 
 /// #1732, the refuter's: a running session's jar holds its lock, and the
 /// lock is what a launch reads; a dead session's name, its lock free, can
-/// be drawn again.
+/// be drawn again. A launch lists the sessions by their sockets, and a
+/// session's start returns once its jar holds its lock, which the jar takes
+/// before it binds its socket: the test draws once the jar's socket is
+/// listed. The jar is held between the two (a debug build's `lock-taken`
+/// pause point), where a loaded machine can keep it (#2021).
 #[test]
 fn a_launch_reads_a_sessions_lock_and_draws_a_dead_ones_name_again() {
+    use crate::fork_lock::Fork;
     use std::time::Duration;
     let dir = crate::pane::jar::test_dir::TestDir::new("jln");
-    let binary = std::env::current_exe()
-        .unwrap()
-        .ancestors()
-        .skip(1)
-        .map(|d| d.join("spyc-jar"))
-        .find(|j| j.is_file())
-        .expect("a built spyc-jar: make test builds it");
+    let fifo = dir.path().join("lock-taken");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap()
+            .success()
+    );
+    let held_jar = crate::pane::jar::test_dir::jar_stand_in(
+        &dir.path().join("held-jar"),
+        &format!(
+            "SPYC_JAR_PAUSE=lock-taken SPYC_JAR_PAUSE_DIR='{}'",
+            dir.path().display()
+        ),
+    );
     let place = crate::pane::jar::Place {
-        binary: crate::pane::jar::warmed(binary),
+        binary: crate::pane::jar::warmed(held_jar),
         dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
         tokens: dir.path().join("tokens"),
         hold: crate::pane::jar::place::HOLD,
@@ -218,7 +231,25 @@ fn a_launch_reads_a_sessions_lock_and_draws_a_dead_ones_name_again() {
         (24, 80),
     )
     .expect("a session jar starts");
+    // The test's open of the FIFO returns once the jar has opened its end:
+    // the jar is at `lock-taken` until the test closes it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+    });
+    let mut opened = None;
+    crate::patience::until(
+        "the jar to stop at lock-taken",
+        Duration::from_millis(20),
+        || {
+            opened = opened.take().or_else(|| rx.try_recv().ok());
+            opened.is_some()
+        },
+    );
+    let holding = opened.expect("until returns once it has come").unwrap();
     let sessions = socket.parent().unwrap().to_path_buf();
+    let listed =
+        || crate::pane::jar::place::sockets_in(&sessions).is_ok_and(|s| s.contains(&socket));
     assert_eq!(
         spyc_jar::lock::state(&socket),
         spyc_jar::lock::LockState::Held,
@@ -244,6 +275,12 @@ fn a_launch_reads_a_sessions_lock_and_draws_a_dead_ones_name_again() {
         crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
         name
     };
+    drop(holding);
+    crate::patience::until(
+        "the jar to bind its socket",
+        Duration::from_millis(20),
+        listed,
+    );
     let past_the_live = draw(&["CLOVE_TARRAGON", "GINGER_MACE"]);
     let the_dead = draw(&["SAGE_MACE", "GINGER_MACE"]);
     assert_eq!(
