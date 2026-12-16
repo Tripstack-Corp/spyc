@@ -1,6 +1,6 @@
 # Shell attention: what spyc can tell of a command waiting on the terminal
 
-Research for a 3.1 feature. Shell-attention monitoring is to be built in spyc,
+Research for 3.1, kept on `main` as that feature's reference; nothing here is built or shipped with spyc. Shell-attention monitoring is to be built in spyc,
 and no change to the jar is planned. The question: from spyc's own position,
 with no tracing, no privilege and no timer of its own, can spyc tell a shell
 command that waits on the user at the terminal from one that works, and from
