@@ -33,6 +33,9 @@ use fork_lock::{Fork, copy_program, spawn_on, write_program};
 #[path = "handover_faults/panics.rs"]
 mod panics;
 
+#[path = "handover_faults/detach_window.rs"]
+mod detach_window;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 

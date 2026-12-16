@@ -6,13 +6,16 @@
 //! already taken (G8i), and a spyc giving its session up (#1943):
 //! `release.answer`, its socket thread holding the loop's answer to
 //! `spyc/release` before it writes it, and `release.written`, once that
-//! write has returned. They are the jar's mechanism (`spyc_jar::pause`),
-//! asked for by spyc's own variables: spyc stops at a point named in
-//! `SPYC_PAUSE` (comma-separated), once per process, when the test has made
-//! a FIFO named after it in `SPYC_PAUSE_DIR`, until the test closes its end.
-//! No clock ends the pause. spyc passes neither variable on to anything it
-//! starts but the spyc it runs in a session's jar, which it hands every knob
-//! (`spyc_jar::knobs::spyc_args`). A release build holds no pause point.
+//! write has returned; and `move.resaved`, `:detach project` with every
+//! moved jar let go and this session saved without the project, before the
+//! moved session's own jar starts (#1965). They are the jar's mechanism
+//! (`spyc_jar::pause`), asked for by spyc's own variables: spyc stops at a
+//! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
+//! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test
+//! closes its end. No clock ends the pause. spyc passes neither variable on
+//! to anything it starts but the spyc it runs in a session's jar, which it
+//! hands every knob (`spyc_jar::knobs::spyc_args`). A release build holds no
+//! pause point.
 
 /// Stop at the pause point `name` when a debug build is asked to.
 #[cfg(debug_assertions)]
