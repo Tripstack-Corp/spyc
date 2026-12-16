@@ -3,7 +3,10 @@
 //! reason 5, never rejected, reason 6: spyc stops upgrading for the session
 //! on a 6), A3 (the copy step takes only a regular file, without blocking,
 //! and removes what it refused) and A9 (a validator's process group ends
-//! with it, whatever the outcome).
+//! with it, whatever the outcome). A machine that ends a validator with a
+//! signal, or refuses an upgrade's `exec` for now, is busy too, and a binary
+//! whose interpreter can't be run (`ELIBBAD`) is rejected at its validator's
+//! start and fails the upgrade only at its `exec` (#2070).
 
 use super::*;
 use crate::fork_lock::{Fork, write_program};
@@ -463,4 +466,263 @@ fn a_holder_that_doesnt_know_its_subcommand_fails_the_upgrade() {
     assert_eq!(reason_of(&answer), Ok(reason::UPGRADE_FAILED), "{answer:?}");
     owner.send(&Msg::Ping { n: 8 }).expect("ping");
     recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 8 }));
+}
+
+/// #2070: a validator ended by a signal (the kernel's out-of-memory killer,
+/// macOS's jetsam) is the machine's doing, not the binary's: the upgrade is
+/// busy (5), never rejected (6), and the next one runs. The first
+/// validation is killed with `SIGKILL`, and in a second jar the parked one
+/// is ended with `SIGTERM`.
+#[test]
+fn a_validator_ended_by_a_signal_is_busy_and_the_next_upgrade_runs() {
+    for (at, signal) in [(1, "KILL"), (2, "TERM")] {
+        let mut jar = Jar::start(&[], &sh("cat"));
+        let mut owner = jar.connect(Role::Owner);
+        owner.send(&Msg::Replay { from: 0 }).expect("replay");
+        let ended = script(
+            &jar,
+            "jar-validator-ended",
+            &format!(
+                "validate-handover)\n  n=$(cat \"$DIR/count\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$DIR/count\"\n  [ $n != {at} ] || kill -{signal} $$\n  exec \"$REAL\" \"$@\" ;;"
+            ),
+        );
+        let answer = upgrade_to(&mut owner, &ended);
+        assert_eq!(
+            reason_of(&answer),
+            Ok(reason::UPGRADE_BUSY),
+            "validation {at} ended by SIG{signal} is busy: {answer:?}"
+        );
+        let again = upgrade(&jar, &mut owner);
+        assert!(
+            again.is_ok(),
+            "validation {at}: the next upgrade runs: {again:?}"
+        );
+    }
+}
+
+/// #2070: an upgrade's `exec` the machine refuses for now (`ENOMEM`, no
+/// memory for the new image; `EAGAIN`, a resource short for now), here the
+/// first one a debug build's `SPYC_JAR_EXEC_FAULT` fails, is busy (5), not
+/// failed (7): spyc stops upgrading for the session on a 7. The jar runs on,
+/// and the next upgrade runs.
+#[test]
+fn an_exec_the_machine_refuses_for_now_is_busy_and_the_next_upgrade_runs() {
+    for errno in ["NOMEM", "AGAIN"] {
+        let mut jar = Jar::start_env(
+            &[("SPYC_JAR_EXEC_FAULT", std::path::Path::new(errno))],
+            &[],
+            &sh("cat"),
+        );
+        let mut owner = jar.connect(Role::Owner);
+        owner.send(&Msg::Replay { from: 0 }).expect("replay");
+        let answer = upgrade_to(&mut owner, &next_binary(jar.dir.path()));
+        assert_eq!(
+            reason_of(&answer),
+            Ok(reason::UPGRADE_BUSY),
+            "an exec refused with E{errno} is busy: {answer:?}"
+        );
+        let again = upgrade(&jar, &mut owner);
+        assert!(again.is_ok(), "E{errno}: the next upgrade runs: {again:?}");
+    }
+}
+
+/// #2070, the holder: one ended by a signal before it answers (an
+/// out-of-memory killer's) is the machine's doing, so busy (5), not failed
+/// (7), and the next upgrade runs.
+#[test]
+fn a_holder_ended_by_a_signal_is_busy_and_the_next_upgrade_runs() {
+    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let ended = script(&jar, "jar-holder-ended", "hold-handover) kill -KILL $$ ;;");
+    let answer = upgrade_to(&mut owner, &ended);
+    assert_eq!(
+        reason_of(&answer),
+        Ok(reason::UPGRADE_BUSY),
+        "a holder ended by SIGKILL is busy: {answer:?}"
+    );
+    let again = upgrade(&jar, &mut owner);
+    assert!(again.is_ok(), "the next upgrade runs: {again:?}");
+}
+
+/// #2070, made by run on Linux, where `/proc` shows what a busy answer
+/// left and the kernel's own `exec` errors can be had at will: a holder
+/// ended by a signal other than `SIGKILL`, the jar's real `exec` refused
+/// `ETXTBSY`, and a binary whose interpreter can't be run (`ELIBBAD`).
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::path::Path;
+
+    /// A jar running `cat`, and its owner.
+    fn started() -> (Jar, Client) {
+        let mut jar = Jar::start(&[], &sh("cat"));
+        let owner = jar.connect(Role::Owner);
+        owner.send(&Msg::Replay { from: 0 }).expect("replay");
+        (jar, owner)
+    }
+
+    /// The reason and text of a refusal.
+    fn refused(m: &Msg) -> (u16, String) {
+        match m {
+            Msg::Refused { reason, why } => (*reason, why.clone()),
+            other => panic!("not a refusal: {other:?}"),
+        }
+    }
+
+    /// The processes whose command line names `marker`.
+    fn running(marker: &str) -> Vec<String> {
+        let Ok(dir) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        dir.flatten()
+            .filter(|e| e.file_name().to_string_lossy().parse::<u32>().is_ok())
+            .filter_map(|e| {
+                let cmd = std::fs::read(e.path().join("cmdline")).ok()?;
+                let cmd = String::from_utf8_lossy(&cmd).replace('\0', " ");
+                cmd.contains(marker)
+                    .then(|| format!("{:?}: {cmd}", e.file_name()))
+            })
+            .collect()
+    }
+
+    /// After a busy answer: at most the one kept copy, nothing of the binary
+    /// left running, and the program still served.
+    fn nothing_left(jar: &Jar, owner: &mut Client, marker: &str, n: u64) {
+        assert!(
+            copies(jar).len() <= 1,
+            "one kept copy at most: {:?}",
+            copies(jar)
+        );
+        eventually(&format!("nothing of {marker} left running"), || {
+            running(marker).is_empty()
+        });
+        owner.send(&Msg::Ping { n }).expect("ping");
+        recv_matching(owner, |m| matches!(m, Msg::Pong { n: got } if *got == n));
+    }
+
+    /// A holder that exits 71, then is ended by `SIGSEGV`, then holds: busy,
+    /// busy, then upgraded to that same binary. Any signal is the machine's,
+    /// not `SIGKILL` alone.
+    #[test]
+    fn a_holder_that_exits_71_then_crashes_is_busy_twice_then_upgrades() {
+        let (jar, mut owner) = started();
+        let holder = script(
+            &jar,
+            "jar-h71",
+            "hold-handover)\n  n=$(cat \"$DIR/h\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$DIR/h\"\n  [ $n != 1 ] || exit 71\n  [ $n != 2 ] || kill -SEGV $$\n  exec \"$REAL\" \"$@\" ;;",
+        );
+        for round in 1..=2u64 {
+            let (r, why) = refused(&upgrade_to(&mut owner, &holder));
+            assert_eq!(r, reason::UPGRADE_BUSY, "holder round {round}: {why}");
+            nothing_left(&jar, &mut owner, "jar-h71", 10 + round);
+        }
+        let third = upgrade_to(&mut owner, &holder);
+        assert!(matches!(third, Msg::Upgraded { .. }), "third: {third:?}");
+    }
+
+    /// The holder keeps the jar's copy of the binary open for writing, so
+    /// the jar's real `exec` of it fails `ETXTBSY`: the machine's for now,
+    /// busy (5), and the next upgrade runs.
+    #[test]
+    fn exec_txtbsy_is_busy_and_the_next_upgrade_runs() {
+        let (jar, mut owner) = started();
+        let bin = script(
+            &jar,
+            "jar-txtbsy",
+            "hold-handover) chmod u+w \"$0\" && exec 9>>\"$0\"; exec \"$REAL\" \"$@\" ;;",
+        );
+        let (r, why) = refused(&upgrade_to(&mut owner, &bin));
+        assert!(
+            why.contains("os error 26"),
+            "premise: the exec failed ETXTBSY: {why}"
+        );
+        assert_eq!(r, reason::UPGRADE_BUSY, "ETXTBSY: {why}");
+        nothing_left(&jar, &mut owner, "jar-txtbsy", 31);
+        let again = upgrade(&jar, &mut owner);
+        assert!(again.is_ok(), "the next upgrade runs: {again:?}");
+    }
+
+    /// A copy of a dynamically linked binary of this machine at `dest`,
+    /// with `interp` as its interpreter.
+    fn elf_with_interp(dest: &Path, interp: &str) {
+        let u16_at = |b: &[u8], o: usize| usize::from(u16::from_le_bytes([b[o], b[o + 1]]));
+        let u64_at = |b: &[u8], o: usize| {
+            usize::try_from(u64::from_le_bytes(b[o..o + 8].try_into().unwrap())).unwrap()
+        };
+        for cand in ["/bin/busybox", "/usr/bin/env", "/bin/ls", "/bin/sh"] {
+            let Ok(mut b) = std::fs::read(cand) else {
+                continue;
+            };
+            // A 64-bit little-endian ELF.
+            if b.len() < 64 || &b[..4] != b"\x7fELF" || b[4] != 2 || b[5] != 1 {
+                continue;
+            }
+            let (phoff, phentsize, phnum) = (u64_at(&b, 0x20), u16_at(&b, 0x36), u16_at(&b, 0x38));
+            for i in 0..phnum {
+                let ph = phoff + i * phentsize;
+                // PT_INTERP
+                if u32::from_le_bytes(b[ph..ph + 4].try_into().unwrap()) != 3 {
+                    continue;
+                }
+                let (off, size) = (u64_at(&b, ph + 8), u64_at(&b, ph + 32));
+                assert!(interp.len() < size, "{interp} fits {cand}'s interpreter");
+                b[off..off + size].fill(0);
+                b[off..off + interp.len()].copy_from_slice(interp.as_bytes());
+                write_program(dest, &b).expect("write the ELF");
+                return;
+            }
+        }
+        panic!("no dynamically linked ELF on this machine");
+    }
+
+    /// An ELF in the jar's directory at `name` whose interpreter, `interp`
+    /// there, isn't an ELF: the kernel refuses it `ELIBBAD`.
+    fn bad_interpreter(jar: &Jar, name: &str, interp: &str) -> PathBuf {
+        let interp = jar.dir.path().join(interp);
+        write_program(&interp, vec![b'x'; 256]).expect("write the interpreter");
+        let path = jar.dir.path().join(name);
+        elf_with_interp(&path, &interp.display().to_string());
+        path
+    }
+
+    /// The owner's ruling: a binary whose interpreter can't be run is the
+    /// binary's fault, and the upgrade fails (7). The holder puts such a
+    /// binary in place of the jar's copy, so the jar's real `exec` of it
+    /// fails `ELIBBAD`.
+    #[test]
+    fn an_exec_refused_elibbad_fails_the_upgrade() {
+        let (jar, mut owner) = started();
+        bad_interpreter(&jar, "libbad", "L");
+        let bin = script(
+            &jar,
+            "jar-libbad",
+            "hold-handover) d=$(dirname \"$0\"); chmod u+w \"$d\"; cp \"$DIR/libbad\" \"$d/n\" && chmod 755 \"$d/n\" && mv -f \"$d/n\" \"$0\"; exec \"$REAL\" \"$@\" ;;",
+        );
+        let (r, why) = refused(&upgrade_to(&mut owner, &bin));
+        assert!(
+            why.contains("os error 80"),
+            "premise: the exec failed ELIBBAD: {why}"
+        );
+        assert_eq!(r, reason::UPGRADE_FAILED, "ELIBBAD at the exec: {why}");
+    }
+
+    /// The owner's ruling, at the validator's start: the same binary named
+    /// in the upgrade can't start its validator (`ELIBBAD`), and the
+    /// upgrade is rejected (6), as for any binary that can't start there.
+    #[test]
+    fn a_validator_refused_elibbad_is_rejected() {
+        let (jar, mut owner) = started();
+        let bin = bad_interpreter(&jar, "jar-libbad-v", "V");
+        let (r, why) = refused(&upgrade_to(&mut owner, &bin));
+        assert!(
+            why.contains("os error 80"),
+            "premise: the start failed ELIBBAD: {why}"
+        );
+        assert_eq!(
+            r,
+            reason::UPGRADE_REJECTED,
+            "ELIBBAD at the validator's start: {why}"
+        );
+    }
 }

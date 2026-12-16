@@ -537,12 +537,14 @@ fn try_run(
     let name = std::env::args_os()
         .next()
         .unwrap_or_else(|| "spyc-jar".into());
-    let err = Command::new(binary)
-        .arg0(name)
-        .arg("resume-handover")
-        .arg(own_image())
-        .stdin(Stdio::from(OwnedFd::from(image_stdin)))
-        .exec();
+    let err = crate::validation::exec_fault().unwrap_or_else(|| {
+        Command::new(binary)
+            .arg0(name)
+            .arg("resume-handover")
+            .arg(own_image())
+            .stdin(Stdio::from(OwnedFd::from(image_stdin)))
+            .exec()
+    });
     // The `exec` failed, and std has already put the socketpair on standard
     // input, where it would keep a copy of every descriptor.
     if let Ok(null) = std::fs::File::open("/dev/null") {

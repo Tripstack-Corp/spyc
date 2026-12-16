@@ -77,6 +77,29 @@ const fn cant_run_here(_errno: i32) -> bool {
     false
 }
 
+/// The error a debug build's first upgrade `exec` fails with, once and
+/// without running anything, when `SPYC_JAR_EXEC_FAULT` names it (`NOMEM` or
+/// `AGAIN`): the machine's refusals, which no test's machine gives at will.
+/// A release build has no such hook.
+#[cfg(debug_assertions)]
+pub fn exec_fault() -> Option<std::io::Error> {
+    use rustix::io::Errno;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FAILED: AtomicBool = AtomicBool::new(false);
+    let e = match crate::knobs::var("SPYC_JAR_EXEC_FAULT").as_deref() {
+        Ok("NOMEM") => Errno::NOMEM,
+        Ok("AGAIN") => Errno::AGAIN,
+        _ => return None,
+    };
+    (!FAILED.swap(true, Ordering::SeqCst))
+        .then(|| std::io::Error::from_raw_os_error(e.raw_os_error()))
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn exec_fault() -> Option<std::io::Error> {
+    None
+}
+
 /// Have `binary` check the blob before anything is handed to it: it must
 /// print the proof line for this blob within `deadline`, which covers its
 /// exit and its output. The blob goes over a socketpair, not a pipe: a
