@@ -12,6 +12,7 @@ pub mod cursor;
 pub mod event_log;
 pub mod frecency;
 pub mod graveyard;
+pub mod handover_lock;
 pub mod harpoon;
 pub mod health;
 #[allow(dead_code, clippy::question_mark)]

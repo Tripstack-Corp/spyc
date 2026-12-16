@@ -113,6 +113,10 @@ impl App {
 
         let landed = self.apply_clipboard_pastes();
         self.take_landing(landed, ctx, terminal, foreground_exec);
+        // A `-r` picker session's jars answered (woke via
+        // `Wake::SessionsJudged`): its row, and a pick that waited on it.
+        let landed = self.apply_sessions_judged();
+        self.take_landing(landed, ctx, terminal, foreground_exec);
 
         // A jarred tab's pane, or a capture's host, landed (woke via
         // `Wake::PaneStart`).

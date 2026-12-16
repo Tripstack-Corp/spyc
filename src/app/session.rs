@@ -21,7 +21,7 @@ use crate::ui::pager::{self, PagerView};
 
 use std::time::{Duration, Instant};
 
-use super::session_picker::picker_row;
+use super::session_picker::picker_lines;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 use super::{App, Deadline, RunCtx};
 
@@ -640,23 +640,14 @@ impl App {
             self.state.flash_info("no saved sessions");
             return;
         }
-        // A session saved elsewhere is marked as that, never as running. A
-        // session a handover gives to its own jar's spyc is that spyc's
-        // already (#2037): marked, and restored only as a copy.
-        let running: Vec<bool> = manifests
-            .iter()
-            .map(|m| !m.saved_elsewhere() && m.taken())
-            .collect();
-        let running_column = running.contains(&true);
-        let lines: Vec<String> = manifests
-            .iter()
-            .zip(&running)
-            .enumerate()
-            .map(|(i, (manifest, &running))| picker_row(i, manifest, running, running_column))
-            .collect();
+        // A session a handover gives to its own jar's spyc is that spyc's
+        // already (#2037): marked, and restored only as a copy. Its jars are
+        // asked off the loop, the row `checking` until they answer.
+        let judged = self.judge_sessions(&manifests);
+        let all_lines = picker_lines(&manifests, &judged);
         self.state.pending_sessions = Some(manifests);
-        let mut all_lines = vec!["  [n]  new session".to_string()];
-        all_lines.extend(lines);
+        self.state.session_verdicts = judged;
+        self.state.session_pick = None;
         let mut view = pager::PagerView::new_plain(
             "sessions — j/k navigate, Enter restore, n new, q close",
             all_lines,
@@ -1833,7 +1824,7 @@ mod tests {
     fn a_picker_row_shows_its_names_escaped() {
         use crate::state::sessions::Manifest;
         let one = Manifest::one_project(1, 0, "A\u{202e}B\u{e0041}", "/w/s\u{200d}py", Vec::new());
-        let row = super::picker_row(0, &one, false, false);
+        let row = crate::app::session_picker::picker_row(0, &one, "", false);
         assert!(row.contains(r"A\u{202e}B\u{e0041}"), "{row}");
         assert!(row.contains(r"/w/s\u{200d}py"), "{row}");
         assert!(
@@ -1954,7 +1945,7 @@ mod tests {
             built_by_spyc: false,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
-        let row = super::picker_row(0, &one, false, false);
+        let row = crate::app::session_picker::picker_row(0, &one, "", false);
         assert!(row.starts_with("  [1]  ONE "), "{row}");
         assert!(row.ends_with(" /w/spyc  [vim, zsh]"), "{row}");
 
@@ -1964,17 +1955,17 @@ mod tests {
                 .projects
                 .remove(0),
         );
-        let row = super::picker_row(1, &two, false, false);
+        let row = crate::app::session_picker::picker_row(1, &two, "", false);
         assert!(row.starts_with("  [2]  ONE "), "{row}");
         assert!(row.ends_with(" spyc (2 tabs) · web"), "{row}");
 
-        let running = super::picker_row(0, &one, true, true);
-        let idle = super::picker_row(0, &one, false, true);
+        let running = crate::app::session_picker::picker_row(0, &one, "running", true);
+        let idle = crate::app::session_picker::picker_row(0, &one, "", true);
         assert!(running.contains(" running "), "{running}");
         assert!(!idle.contains("running"), "{idle}");
         assert_eq!(running.len(), idle.len(), "the column keeps rows aligned");
         assert_eq!(
-            super::picker_row(0, &one, false, false).len() + 9,
+            crate::app::session_picker::picker_row(0, &one, "", false).len() + 9,
             idle.len()
         );
     }

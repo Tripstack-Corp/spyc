@@ -1689,16 +1689,32 @@ setting alike: nothing decides what a build does by its version
   `spyc -r` takes that session whole; no clock decides it. `:detach
   project` and `:detach tab` start the moved session's jar before they let
   any jar go too, so their session is its jar's spyc's from then on. Before
-  that jar runs, the session is taken while a live spyc other than this one
-  owns a jar it names (`pane::jar::owned_by_another`): the giver, until it
-  lets go, so `spyc -r` then makes a copy too. A giver that dies leaves its
-  jars with no owner, and `spyc -r` takes the session whole. Its own jar's
+  that jar runs, the session is taken on one of two facts. A `:detach` holds
+  the moved session's handover lock (`state::handover_lock::hold`, a
+  `flock` beside its file) from before it saves it until it lets its jars
+  go, since its own file names those jars meanwhile. And a live process
+  other than this spyc owns a jar it names (`pane::jar::owned`) that no
+  running spyc's saved session names: the giver of `^d` or `:attach`,
+  until it lets go. A jar a running spyc's session names is that spyc's, as
+  when `spyc -r` of a dead giver's file took it: it doesn't hold the moved
+  session, and a restore of that session leaves it out, so no program
+  starts twice. A giver that dies lets go of the lock and leaves its jars
+  with no owner, and `spyc -r` takes the session whole. Its own jar's
   spyc, by the session's name, takes it whoever holds the jars meanwhile.
   And a restore leaves out what another live spyc owns (`Manifest::without_jars`):
   a giver that dies after the moved session's jar runs and before it saves
   its session without what moved leaves a file naming jars that jar's spyc
   takes, and `spyc -r` of that file restores the rest, never a second copy
   of the moved project or tab. No clock decides either.
+  Every jar is asked off spyc's loop (`Manifest::judge`, one worker per
+  session in the `-r` picker, `session_picker.rs`): a jar that is stopped
+  or slow holds its describe for seconds, and would hold every frame. The
+  row says `checking` until its answers land, and a pick made meanwhile
+  waits for them. A jar whose socket may be live and that doesn't answer in
+  time (`pane::jar::Owned::Unanswered`) says nothing: the restore leaves
+  it out, never taking it as no one's, and the row says `no answer`. The
+  restore's message names only what was found: a running pid, a session jar
+  running its spyc, or a jar another process owns.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
   stops reading holds up neither the event loop nor the parser.

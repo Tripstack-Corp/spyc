@@ -149,6 +149,24 @@ impl App {
         );
     }
 
+    /// Hold the handover lock of the moved session saved under `id` until
+    /// its jars are let go: this spyc's own file names them meanwhile, so
+    /// the lock is what tells `spyc -r` the session is on its way (#2037).
+    /// One that can't be taken leaves the jars this spyc owns to say so.
+    pub(super) fn hold_handover(&mut self, id: u64) {
+        match crate::state::handover_lock::hold(id) {
+            Ok(lock) => self.runtime.handover_lock = Some((id, lock)),
+            Err(e) => crate::spyc_debug!("detach: no handover lock for {id}: {e:#}"),
+        }
+    }
+
+    /// Let go of the moved session's handover lock, if held.
+    pub(super) fn let_go_handover(&mut self) {
+        if let Some((id, lock)) = self.runtime.handover_lock.take() {
+            crate::state::handover_lock::let_go(id, lock);
+        }
+    }
+
     /// What the detached projects' and tabs' session jars did: once one runs,
     /// let what moves go to its spyc; when it didn't start, keep it. Whether
     /// there is anything to draw.
@@ -195,6 +213,7 @@ impl App {
                 }
                 Moving::Project(_) | Moving::Tab { .. } => {}
             }
+            self.let_go_handover();
             self.state.flash_info(format!(
                 "{shown} runs on as session {name}: `spyc attach {name}` reaches it"
             ));
@@ -207,6 +226,7 @@ impl App {
     /// (`id`) goes, so `spyc -r` offers no copy of it beside this spyc.
     fn keep_moved(&mut self, shown: &str, name: &str, id: u64, why: &str) {
         let _step = crate::handover_fault::step();
+        self.let_go_handover();
         if let Err(e) = crate::state::sessions::remove_session(id) {
             crate::spyc_debug!("detach: {name}'s file stays: {e:#}");
         }

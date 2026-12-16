@@ -254,6 +254,14 @@ pub fn runs_spyc_named(sessions: &Path, name: &str, own: Option<&Path>) -> bool 
         .any(|(state, socket)| state == spyc_jar::lock::LockState::Held && !program_ended(&socket))
 }
 
+/// Whether a session jar in `sessions` going by `name`, other than this
+/// spyc's own at `own`, holds its lock: read without asking any jar.
+pub fn held_named(sessions: &Path, name: &str, own: Option<&Path>) -> bool {
+    locks_named(sessions, name, own)
+        .iter()
+        .any(|(state, _)| *state == spyc_jar::lock::LockState::Held)
+}
+
 /// The first session jar in `sessions` going by `name` whose lock can be
 /// read, with what it says ([`lock_named`]).
 fn read_lock_named(
