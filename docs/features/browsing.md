@@ -128,9 +128,13 @@ second, complete file list, each column labelled `a` and `b`.
   events independently. Over a flow-control-sensitive SSH or serial link,
   `^s` (XOFF) may be caught before spyc sees it.
 - **W l** opens a **worktree picker** — `j`/`k` (or arrows) move the
-  highlighted row, `Enter` switches the *focused* column to it, `/`
-  searches (the cursor lands on the match), and `1`-`9` quick-switch by
-  number (focus `b` first to put a worktree there). Rows list the
+  highlighted row, `gg` and `G` go to the first and last, `Enter`
+  switches the *focused* column to it, `/` searches (the cursor lands on
+  the match, and `n`/`N` take it to the next), and a number then `Enter`
+  switches to the row numbered, `12 Enter` to row 12 (focus `b` first to
+  put a worktree there). The number shows at the foot while you type it,
+  and `Esc` drops it. The columns line up, a branch name past 40
+  characters cut with `…`. Rows list the
   main worktree first, then the rest with the one updated last first,
   each showing the branch checked out in it and when it was last
   updated, in local time and how long ago: the newest change to a file

@@ -136,6 +136,12 @@ impl App {
                     .and_then(|b| b.parse::<usize>().ok())
                     .filter(|&n| n > 0);
                 view.jump_buf = None;
+                if view.picker == Some(PickerKind::Worktrees) {
+                    if let Some(n) = n {
+                        self.switch_to_numbered_worktree(n);
+                    }
+                    return Some(Vec::new());
+                }
                 if let Some(n) = n {
                     let target = n.saturating_sub(1);
                     if view.picker == Some(PickerKind::History) {

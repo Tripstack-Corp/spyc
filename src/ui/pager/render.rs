@@ -685,7 +685,8 @@ fn paint_block_selection(
 
 /// Apply match highlighting to a line when a search is active. The
 /// current match gets the cursor-bg colour for max pop; other matches get
-/// a softer bg tint.
+/// a softer bg tint. In a picker the cursor's row is the one in the cursor's
+/// colour, so every match there takes the softer tint.
 fn styled_line_for_render(
     line: &Line<'static>,
     view: &PagerView,
@@ -693,6 +694,7 @@ fn styled_line_for_render(
     theme: &Theme,
 ) -> Line<'static> {
     let (is_match, is_current) = view.match_state(idx);
+    let is_current = is_current && view.picker_cursor.is_none();
     if !is_match {
         return line.clone();
     }
