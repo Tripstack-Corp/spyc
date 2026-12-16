@@ -1088,6 +1088,66 @@ fn discover_live_socket_returns_none_with_no_spyc_rooted_above() {
     });
 }
 
+/// A live spyc whose socket refuses a connect keeps its socket (#2052). macOS
+/// refuses a connect past a full listen queue, so a busy spyc refuses while it
+/// runs; here its listener has closed, which refuses on Linux too, under a pid
+/// that lives: this test's. A status hook whose own connect is refused goes on
+/// to discovery, as the proxy does, and neither may take the socket away.
+#[test]
+fn a_refused_connect_never_removes_a_live_spycs_socket() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(state.path(), || {
+        let live = std::process::id();
+        touch_root_marker(&state_dir().unwrap(), live, project.path());
+        let sock = socket_path_for(live).unwrap();
+        drop(UnixListener::bind(&sock).unwrap());
+        let refused = std::os::unix::net::UnixStream::connect(&sock).unwrap_err();
+        assert_eq!(
+            refused.kind(),
+            io::ErrorKind::ConnectionRefused,
+            "premise: the socket refuses"
+        );
+
+        let named = sock.to_str().unwrap();
+        assert!(report_stream(named, Some("pane"), project.path(), None).is_none());
+        assert!(
+            sock.symlink_metadata().is_ok(),
+            "a status hook removed a live spyc's socket on a refused connect"
+        );
+        assert!(discover_live_socket(project.path()).is_none());
+        assert!(
+            sock.symlink_metadata().is_ok(),
+            "discovery removed a live spyc's socket on a refused connect"
+        );
+    });
+}
+
+/// A socket whose spyc has gone, its pid naming no process, is removed by the
+/// discovery that finds it.
+#[test]
+fn discovery_removes_a_gone_spycs_socket() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(state.path(), || {
+        // Past the largest pid Linux or macOS gives.
+        let gone = 999_999_999;
+        assert!(
+            !crate::sysinfo::pid_alive(gone),
+            "premise: no process has the pid"
+        );
+        touch_root_marker(&state_dir().unwrap(), gone, project.path());
+        let sock = socket_path_for(gone).unwrap();
+        drop(UnixListener::bind(&sock).unwrap());
+
+        assert!(discover_live_socket(project.path()).is_none());
+        assert!(
+            sock.symlink_metadata().is_err(),
+            "discovery kept the socket of a spyc that has gone"
+        );
+    });
+}
+
 #[test]
 fn get_file_content_blocks_path_traversal() {
     let tmp = tempfile::tempdir().unwrap();
