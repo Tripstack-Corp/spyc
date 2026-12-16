@@ -263,6 +263,21 @@ pub fn leaves_a_job_on_its_terminal() -> String {
     )
 }
 
+/// A pane's command that starts a job in a process group of its own, in its
+/// session, which ignores the hangup and runs while `hold` exists, up to the
+/// cap; writes what it sees as `$name` to `out`, renamed into place; and
+/// waits for the job before it ends. A kill of the program's group leaves the
+/// job running. With `hold` in its test's directory, it ends once that goes.
+pub fn writes_a_variable_leaving_a_job(name: &str, out: &Path, hold: &Path) -> String {
+    sh_c(&format!(
+        "set -m; (trap \"\" HUP; n=0; while [ -e {hold} ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done) & \
+         printf %s \"${{{name}-unset}}\" > {out}.tmp || exit 1; mv {out}.tmp {out}; wait",
+        hold = hold.display(),
+        out = out.display(),
+        looks = looks(20)
+    ))
+}
+
 /// Prints `ready-mark`, waits for `go` to exist, prints
 /// `while-stopped-mark`, then copies its input to its output.
 pub fn marks_then_waits_for(go: &Path) -> String {
@@ -516,6 +531,11 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             "leaves_a_job_on_its_terminal",
             leaves_a_job_on_its_terminal(),
             Term,
+        ),
+        p(
+            "writes_a_variable_leaving_a_job",
+            writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &file, dir),
+            Dir,
         ),
         p("marks_then_waits_for", marks_then_waits_for(&go), Term),
         p("ticks_until_told", ticks_until_told(), Term),
