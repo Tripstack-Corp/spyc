@@ -1,6 +1,7 @@
 //! What a jarred tab's input survives, as a tab without a jar survives it:
 //! a confirmed file pipe larger than one of the jar's frames (the 3.0
-//! review, C5).
+//! review, C5), and a paste sent while the jar's inbox is past its cap,
+//! which reaches the program whole or not at all (#2073).
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -10,6 +11,7 @@ mod checks {
     use spyc_jar::proto;
 
     use super::super::tests::{END, built_jar, place_in, read_until, short_dir, spawn_in};
+    use crate::fork_lock::Fork;
     use crate::pane::pty_host::PtyHost;
 
     /// What the tests' program reads: lines, until one that is `end`.
@@ -180,6 +182,190 @@ mod checks {
         kill_process(jar, Signal::CONT).unwrap();
         host.shutdown(END);
         outcome.unwrap();
+    }
+
+    /// `n` bytes of lines of `byte`, the last ending the last line: a
+    /// terminal in canonical mode hands a reader no partial line.
+    fn lines(n: usize, byte: u8) -> Vec<u8> {
+        let line = [vec![byte; 99], vec![b'\n']].concat();
+        let mut text = line.repeat(n / line.len() + 1);
+        text.truncate(n);
+        *text.last_mut().expect("some text") = b'\n';
+        text
+    }
+
+    /// `text` as a bracketed paste.
+    fn bracketed(text: &[u8]) -> Vec<u8> {
+        [&b"\x1b[200~"[..], text, b"\x1b[201~"].concat()
+    }
+
+    /// Queue `bytes` as a confirmed pipe once the tab's input queue has room
+    /// for it: what went before may still fill it.
+    fn pipe_once_room(host: &mut PtyHost, bytes: &[u8]) {
+        let mut patience = crate::patience::Patience::new("room in the input queue for the pipe");
+        loop {
+            match host.write_confirmed_pipe(bytes.to_vec()) {
+                Ok(()) => return,
+                Err(e) if format!("{e:#}").contains("queue full") => {}
+                Err(e) => panic!("the pipe is refused otherwise: {e:#}"),
+            }
+            patience.tick(String::new);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The first note the tab takes of its jar.
+    fn first_note(host: &PtyHost) -> String {
+        let mut patience = crate::patience::Patience::new("a note of the tab's jar");
+        loop {
+            if let Some(note) = host.take_jar_notes().into_iter().next() {
+                return note;
+            }
+            patience.tick(String::new);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The marker that ends what the gated program records, after a line
+    /// break that ends whatever came before it.
+    const MARK: &[u8] = b"\nEND\n";
+
+    /// Type [`MARK`] until the program says `done`. A mark typed into a
+    /// full inbox may be refused, and is typed again, as a user would.
+    fn mark_reaches(host: &mut PtyHost) {
+        use crate::pane::pty_host::PtyEvent;
+        let mut patience = crate::patience::Patience::new("the mark to reach the program");
+        let mut seen = Vec::new();
+        loop {
+            match host.write_all(MARK) {
+                Ok(()) => {}
+                Err(e) if e.to_string().contains("queue full") => {}
+                Err(e) => panic!("the mark is refused otherwise: {e:#}"),
+            }
+            let rx = host.event_rx.as_ref().expect("the host's output");
+            while let Ok(PtyEvent::Bytes(b)) = rx.recv_timeout(Duration::from_millis(200)) {
+                seen.extend(b);
+            }
+            if String::from_utf8_lossy(&seen).contains("done") {
+                return;
+            }
+            patience.tick(|| format!("it said {:?}", String::from_utf8_lossy(&seen)));
+        }
+    }
+
+    /// A program that reads nothing of its terminal until a line is written
+    /// to the FIFO `gate`, then records what it reads to `got`, up to a
+    /// line that is `END`, and says `done`.
+    fn gated_reader(gate: &std::path::Path, got: &std::path::Path) -> String {
+        format!(
+            "stty -echo; printf ready; read go < '{}'; sed '/^END$/q' > '{}'; printf done; \
+             exec cat >/dev/null",
+            gate.display(),
+            got.display()
+        )
+    }
+
+    /// How much of `paste` `got` holds after `before`, for a failure's
+    /// message.
+    fn paste_read(got: &[u8], before: &[u8], paste: &[u8]) -> String {
+        let after = got.get(before.len()..).unwrap_or_default();
+        let read = after.strip_suffix(MARK).unwrap_or(after);
+        format!(
+            "{} of the paste's {} bytes, its start {}, its end {}",
+            read.len(),
+            paste.len(),
+            if read.starts_with(b"\x1b[200~") {
+                "read"
+            } else {
+                "missing"
+            },
+            if read.ends_with(b"\x1b[201~") {
+                "read"
+            } else {
+                "missing"
+            },
+        )
+    }
+
+    /// #2073: a paste sent while the jar's inbox is past its cap reaches the
+    /// program whole once the program reads, or not at all, never with its
+    /// end missing. The program reads nothing until the test lets it: a pipe
+    /// as large as the inbox holds goes first, then the paste, whose first
+    /// frame the jar takes and the next it refuses, the inbox past its cap.
+    /// The program is let read once the tab has a note of its jar's.
+    #[test]
+    fn a_paste_behind_a_full_inbox_reaches_the_program_whole_or_not_at_all() {
+        let dir = short_dir();
+        let gate = dir.path().join("gate");
+        let got = dir.path().join("got");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&gate)
+            .fork_status()
+            .expect("run mkfifo");
+        assert!(made.success(), "premise: the gate is made");
+        let place = place_in(dir.path(), built_jar());
+        let mut host = spawn_in(&place, &gated_reader(&gate, &got), dir.path()).unwrap();
+        read_until(&host, "ready");
+        let first = lines(spyc_jar::limits::INBOX_CAP, b'a');
+        host.write_confirmed_pipe(first.clone())
+            .expect("a pipe the inbox holds is taken");
+        let paste = bracketed(&lines(3 << 20, b'b'));
+        pipe_once_room(&mut host, &paste);
+        let note = first_note(&host);
+        {
+            use std::io::Write as _;
+            let mut open = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&gate)
+                .expect("open the gate");
+            open.write_all(b"go\n").expect("let the program read");
+        }
+        mark_reaches(&mut host);
+        let got = std::fs::read(&got).expect("what the program read");
+        let whole = [&first[..], &paste, MARK].concat();
+        let none = [&first[..], MARK].concat();
+        assert!(
+            got.starts_with(&first),
+            "premise: the program read the first pipe whole; the tab's note: {note:?}"
+        );
+        assert!(
+            got == whole || got == none,
+            "the program read {}; the tab's note: {note:?}",
+            paste_read(&got, &first, &paste)
+        );
+        host.shutdown(END);
+    }
+
+    /// #2073, the paste's start: the jar refuses the frame that carries it
+    /// (its inbox past the cap) and takes the later ones (the program has
+    /// read below the cap), as a jar of version 1 does. What the jar takes of
+    /// the paste is all of it, in order, or none of it: its lines never
+    /// reach the program without the start that makes them a paste.
+    #[test]
+    fn a_paste_whose_first_frame_is_refused_never_reaches_the_program_without_its_start() {
+        use super::super::fake::{Heard, host_in_fake_jar};
+        use spyc_jar::proto::Msg;
+        let (jar, mut host) = host_in_fake_jar(std::process::id());
+        jar.refuse_inputs(1, proto::reason::INVALID);
+        let paste = bracketed(&lines(3 << 20, b'c'));
+        host.write_confirmed_pipe(paste.clone())
+            .expect("the paste is taken");
+        host.write_all(b"END")
+            .expect("a key after the paste is taken");
+        let mut took = Vec::new();
+        while !took.ends_with(b"END") {
+            match jar.heard_for("the paste's frames, then the key") {
+                Heard::Frame(Msg::Input { bytes }) => took.extend(bytes),
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed; the jar took {} bytes", took.len()),
+            }
+        }
+        took.truncate(took.len() - 3);
+        assert!(
+            took == paste || took.is_empty(),
+            "the jar took {}",
+            paste_read(&took, &[], &paste)
+        );
     }
 
     /// The control: the same pipe and the same key, with no jar.

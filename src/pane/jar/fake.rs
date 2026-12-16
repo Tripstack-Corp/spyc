@@ -9,7 +9,7 @@
 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,8 @@ pub struct FakeJar {
     frames: mpsc::Receiver<Msg>,
     to_owner: UnixStream,
     reading: Reading,
+    /// How many more `Input` frames with bytes the jar refuses, and why.
+    refusing: Refusing,
     /// Listening, so the jar counts as running. Dropped before the
     /// directory, whose sweep then finds no jar to end.
     _listener: UnixListener,
@@ -72,6 +74,15 @@ impl FakeJar {
     /// is killed with what the owner sent unread.
     pub fn vanish(&self) {
         let _ = self.to_owner.shutdown(std::net::Shutdown::Both);
+    }
+
+    /// Refuse the next `n` `Input` frames that carry bytes, with `reason`,
+    /// as a jar refuses one while its inbox is past its cap
+    /// (`reason::INVALID`) or once the owner's lease has gone: the test
+    /// hears none of them. Every other frame is taken.
+    pub fn refuse_inputs(&self, n: usize, reason: u16) {
+        self.refusing.reason.store(usize::from(reason), SeqCst);
+        self.refusing.left.store(n, SeqCst);
     }
 
     /// Stop reading once the frame being read is in, as a jar that reads
@@ -120,6 +131,33 @@ impl FakeJar {
     }
 }
 
+/// The `Input` frames a [`FakeJar`] is to refuse.
+#[derive(Clone, Default)]
+struct Refusing {
+    left: Arc<AtomicUsize>,
+    reason: Arc<AtomicUsize>,
+}
+
+impl Refusing {
+    /// The refusal for `m`, when it is an `Input` frame with bytes and one
+    /// is left to refuse.
+    fn of(&self, m: &Msg) -> Option<Msg> {
+        let Msg::Input { bytes } = m else {
+            return None;
+        };
+        if bytes.is_empty() {
+            return None;
+        }
+        self.left
+            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .ok()?;
+        Some(Msg::Refused {
+            reason: u16::try_from(self.reason.load(SeqCst)).unwrap_or(proto::reason::INVALID),
+            why: "the program isn't reading its input".into(),
+        })
+    }
+}
+
 /// Whether a [`FakeJar`] reads: held, it reads nothing more.
 #[derive(Clone, Default)]
 pub struct Reading(Arc<(Mutex<bool>, Condvar)>);
@@ -162,6 +200,8 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
     let (conn_tx, conn_rx) = mpsc::channel();
     let reading = Reading::default();
     let held = reading.clone();
+    let refusing = Refusing::default();
+    let refuses = refusing.clone();
     std::thread::spawn(move || {
         let Ok((mut conn, _)) = accepting.accept() else {
             return;
@@ -206,6 +246,14 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
                     },
                 );
             }
+            // A jar answers each ping, in the order of the frames.
+            if let Msg::Ping { n } = m {
+                let _ = proto::write_msg(&mut answer, &Msg::Pong { n });
+            }
+            if let Some(refusal) = refuses.of(&m) {
+                let _ = proto::write_msg(&mut answer, &refusal);
+                continue;
+            }
             if tx.send(m).is_err() {
                 break;
             }
@@ -219,6 +267,7 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
         frames,
         to_owner,
         reading,
+        refusing,
         _listener: listener,
         _dir: dir,
     };
