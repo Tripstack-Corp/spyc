@@ -21,6 +21,7 @@ use super::*;
 mod attribution;
 mod coexistence;
 mod control;
+mod discovery;
 mod git_diff_base;
 mod later_server;
 mod private_state;
@@ -892,6 +893,21 @@ fn touch_root_marker(state_dir: &Path, pid: u32, root: &Path) {
     .unwrap();
 }
 
+/// Leave a socket file at `sock` whose listener has closed, so a connect is
+/// refused. A process another test forks between the bind and the close holds
+/// the listener until it execs, and a connect then succeeds: bound again until
+/// one is refused.
+fn refusing(sock: &Path) {
+    for _ in 0..1000 {
+        let _ = std::fs::remove_file(sock);
+        drop(UnixListener::bind(sock).unwrap());
+        if std::os::unix::net::UnixStream::connect(sock).is_err() {
+            return;
+        }
+    }
+    panic!("{} never refused a connect", sock.display());
+}
+
 #[test]
 fn collect_pids_finds_a_spyc_rooted_at_the_callers_dir() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1101,7 +1117,7 @@ fn a_refused_connect_never_removes_a_live_spycs_socket() {
         let live = std::process::id();
         touch_root_marker(&state_dir().unwrap(), live, project.path());
         let sock = socket_path_for(live).unwrap();
-        drop(UnixListener::bind(&sock).unwrap());
+        refusing(&sock);
         let refused = std::os::unix::net::UnixStream::connect(&sock).unwrap_err();
         assert_eq!(
             refused.kind(),
@@ -1138,7 +1154,7 @@ fn discovery_removes_a_gone_spycs_socket() {
         );
         touch_root_marker(&state_dir().unwrap(), gone, project.path());
         let sock = socket_path_for(gone).unwrap();
-        drop(UnixListener::bind(&sock).unwrap());
+        refusing(&sock);
 
         assert!(discover_live_socket(project.path()).is_none());
         assert!(
