@@ -1032,6 +1032,20 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
         || d.tail(),
     );
     let s = answered_pid(&world.sessions()[0], "program_pid");
+    let mut its = Vec::new();
+    eventually(
+        "the moved session's spyc saves its session",
+        || {
+            its = jars_saved_by(&world, s);
+            !its.is_empty()
+        },
+        || format!("{:?}", world.saved()),
+    );
+    assert!(
+        moved.iter().all(|j| its.contains(j)),
+        "the moved session's spyc restored its own session as a copy, which names none of the \
+         jars it was handed, another spyc holding them: {its:?}"
+    );
     let term = Terminal::attach(&world, &world.sessions()[0]);
     eventually(
         "premise: the moved session's spyc says its tabs run for another spyc",
@@ -1094,9 +1108,9 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
     no_check_fired(&world, "after the -r spyc ended");
 }
 
-/// The `-r` spyc's restore of session `name`, the row the picker drew for it
-/// read first: that spyc, once it has saved what it restored, and the row.
-fn spyc_r_picks(world: &World, name: &str) -> (Spyc, String) {
+/// A `-r` spyc showing its picker with session `name` on it: that spyc,
+/// the row the picker drew for the session, and its number.
+fn spyc_r_row(world: &World, name: &str) -> (Spyc, String, u8) {
     let home = world.home("hd", 0);
     let d = Spyc::start_with(
         world,
@@ -1115,13 +1129,18 @@ fn spyc_r_picks(world: &World, name: &str) -> (Spyc, String) {
         || d.tail(),
     );
     let status = picker_status(&d.text(), name);
-    d.type_keys(&[number.unwrap()]);
+    (d, status, number.unwrap())
+}
+
+/// Pick row `number` in the `-r` spyc `d`'s picker, and wait for that spyc
+/// to save what it restored.
+fn spyc_r_picks(world: &World, d: &Spyc, number: u8) {
+    d.type_keys(&[number]);
     eventually(
         "the -r spyc saves what it restored",
         || world.saved().iter().any(|m| m.pid == Some(d.pid())),
         || d.tail(),
     );
-    (d, status)
 }
 
 /// The jars the sessions spyc `pid` saved name.
@@ -1176,12 +1195,13 @@ fn spyc_r_before_the_moved_sessions_jar_starts_restores_only_a_copy() {
             s.display()
         );
     }
-    let (d, status) = spyc_r_picks(&world, &moved_session.name);
+    let (d, status, number) = spyc_r_row(&world, &moved_session.name);
     assert!(
         status.starts_with("running"),
         "the -r picker offered {}, before its jar started, as no spyc's: {status:?}",
         moved_session.name
     );
+    spyc_r_picks(&world, &d, number);
     let its = jars_saved_by(&world, d.pid());
     assert!(
         !moved.iter().any(|j| its.contains(j)),
@@ -1238,11 +1258,12 @@ fn spyc_r_before_a_ctrl_d_jar_starts_restores_only_a_copy() {
         .name;
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
     assert!(world.sessions().is_empty(), "premise: no session jar yet");
-    let (d, status) = spyc_r_picks(&world, &name);
+    let (d, status, number) = spyc_r_row(&world, &name);
     assert!(
         status.starts_with("running"),
         "the -r picker offered {name}, before its ^d's jar started, as no spyc's: {status:?}"
     );
+    spyc_r_picks(&world, &d, number);
     let its = jars_saved_by(&world, d.pid());
     assert!(
         !jars.iter().any(|j| its.contains(j)),
