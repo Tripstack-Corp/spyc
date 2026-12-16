@@ -11,7 +11,7 @@
 # join the gate.
 [workspace]
 members = [".", "crates/spyc-jar", "crates/spyc-vt-sys"]
-exclude = ["fuzz", "spikes/vt-engine", "spikes/vt-engine/sizeprobe"]
+exclude = ["fuzz", "spikes/shell-attention/probe", "spikes/vt-engine", "spikes/vt-engine/sizeprobe"]
 
 [package]
 name = "spyc"
