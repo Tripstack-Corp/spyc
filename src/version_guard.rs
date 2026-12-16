@@ -96,7 +96,7 @@ const READERS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/app/render/activity_hud.rs",
-        "render_activity_hud",
+        "activity_hud_base_rows",
         "crate::VERSION,",
         "drawn in the activity overlay",
     ),

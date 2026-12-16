@@ -518,11 +518,17 @@ impl App {
     /// Status-bar header: the left (path / view name) and right
     /// (status tags) halves of the top line, per current view.
     pub(super) fn header_parts(&self) -> (String, status_flags::Suffix) {
+        self.header_parts_with(true)
+    }
+
+    /// [`Self::header_parts`], the background tasks' tag left out of the
+    /// suffix unless `tasks`.
+    pub(super) fn header_parts_with(&self, tasks: bool) -> (String, status_flags::Suffix) {
         match self.state.cur().view {
             View::Dir => (
                 crate::paths::display_tilde(&self.state.cur().listing.dir),
                 {
-                    let mut suffix = self.flags_suffix();
+                    let mut suffix = self.flags_suffix(tasks);
                     // `TopList` zoom collapses the pane (no divider), so its
                     // zoom cue can't ride the pane divider like `BottomPane`'s
                     // does — surface it here, the same fallback the bg-task tag
@@ -565,11 +571,11 @@ impl App {
     }
 
     /// The focused column's state as the status bar's suffix words it in a
-    /// directory, before the zoom cue.
-    fn flags_suffix(&self) -> status_flags::Suffix {
+    /// directory, before the zoom cue; the tasks' tag only with `tasks`.
+    fn flags_suffix(&self, tasks: bool) -> status_flags::Suffix {
         let col = self.state.cur();
         let hidden = col.listing.entries.len().saturating_sub(col.rows.len());
-        let bg_tag = self.status_bar_tasks_tag();
+        let bg_tag = self.status_bar_tasks_tag().filter(|_| tasks);
         // Inside a mounted archive, say so — the path alone reads
         // like an ordinary directory under a file, which is exactly
         // what it is, but not obviously deliberate.
@@ -628,6 +634,33 @@ impl App {
         (running > 0 || done.total() > 0).then(|| format!("bg:{running}\u{25cf}{}", done.tag()))
     }
 
+    /// Whether the `A` overlay, drawn over the status bar's row in
+    /// `frame_area`, would show part of the tasks' tag the bar drew in `rect`
+    /// as `line`, and hide the rest (#1934).
+    pub(super) fn overlay_cuts_tasks_tag(
+        &self,
+        frame_area: ratatui::layout::Rect,
+        rect: ratatui::layout::Rect,
+        line: &ratatui::text::Line<'_>,
+    ) -> bool {
+        let (Some(tag), Some((from, to))) = (
+            self.status_bar_tasks_tag(),
+            self.activity_hud_span(frame_area, rect.y),
+        ) else {
+            return false;
+        };
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        let Some(at) = text.rfind(&tag) else {
+            return false;
+        };
+        let start = usize::from(rect.x) + crate::ui::display_width(&text[..at]);
+        let end = start + crate::ui::display_width(&tag);
+        let (from, to) = (usize::from(from), usize::from(to));
+        let covered = from <= start && end <= to;
+        let apart = end <= from || to <= start;
+        !covered && !apart
+    }
+
     /// Record where the status bar drew the tasks' tag, given where the bar
     /// drew its suffix. The tag is the suffix's last field, right before the
     /// bracket that closes its flags (`[… bg:1●]`), in either form; anything
@@ -643,7 +676,7 @@ impl App {
         if self.state.cur().view != View::Dir {
             return;
         }
-        let suffix = self.flags_suffix();
+        let suffix = self.flags_suffix(true);
         let form = if drawn.short {
             suffix.short.as_deref()
         } else {

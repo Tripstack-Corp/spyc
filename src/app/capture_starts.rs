@@ -155,7 +155,10 @@ impl App {
                 if let Some(why) = jar::no_usable_jar(&e) {
                     self.capture_has_no_usable_jar(why);
                 }
-                let why = format!("spyc: {e:#}\n");
+                let why = match e.downcast_ref::<jar::NoJarToTake>() {
+                    Some(none) => format!("spyc: {}\n", none.said_of(self.whose_jar(id))),
+                    None => format!("spyc: {e:#}\n"),
+                };
                 // A jar that may still hold the program keeps its record. A
                 // task's record names no jar process: it is only ever taken
                 // back, never started again (`retake_jar`).
@@ -212,6 +215,23 @@ impl App {
         host.set_wake(wake);
         host.fire_wake_now();
         end(std::mem::replace(slot, host));
+    }
+}
+
+impl App {
+    /// Whose jar the start `id` took back, as its output names it: the
+    /// capture's or a task's.
+    fn whose_jar(&self, id: u64) -> &'static str {
+        let capture = self
+            .runtime
+            .pending_capture
+            .as_ref()
+            .is_some_and(|c| c.jar_start == Some(id));
+        if capture {
+            "this capture's"
+        } else {
+            "this task's"
+        }
     }
 }
 

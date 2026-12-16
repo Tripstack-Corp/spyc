@@ -64,8 +64,26 @@ impl NoJarToTake {
             ended: process.is_some() || lock_is_free(socket),
         }
     }
+
+    /// What a capture's or task's take-back says, of `whose` jar (`this
+    /// task's`): one with no fact that its jar ended says its program may
+    /// still run, as it may.
+    pub fn said_of(&self, whose: &str) -> String {
+        if self.ended {
+            return format!("{whose} jar has gone, and its program with it");
+        }
+        format!(
+            "{whose} jar can't be found or reached at {}, and nothing there says it ended: its \
+             socket and lock file are gone, as a logout's cleanup leaves a jar that runs on, so \
+             its program may still run there; nothing was started",
+            self.socket.display()
+        )
+    }
 }
 
+/// A tab's take-back, as its `[jar lost]` stand-in says it: the label a
+/// restart's refusal reads (#1792), so one with no fact that its jar ended
+/// says its jar is lost to spyc and its program's end unseen.
 impl std::fmt::Display for NoJarToTake {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.ended {
@@ -73,9 +91,8 @@ impl std::fmt::Display for NoJarToTake {
         }
         write!(
             f,
-            "its jar can't be found or reached at {}, and nothing there says it ended: its \
-             socket and lock file are gone, as a logout's cleanup leaves a jar that runs on, so \
-             its program may still run there; nothing was started",
+            "this tab's jar is lost: it can't be found or reached at {}, and nothing there \
+             says whether it ended, so its program's end wasn't seen; nothing was started",
             self.socket.display()
         )
     }
@@ -84,9 +101,11 @@ impl std::fmt::Display for NoJarToTake {
 impl std::error::Error for NoJarToTake {}
 
 /// Whether the jar at `socket` has ended, as its lock says: the lock file is
-/// there and nothing holds it.
+/// there and nothing holds it, or a sweep of this spyc's removed it so
+/// (SPYC-TRAP `jar-sweep-keeps-the-fact`).
 fn lock_is_free(socket: &Path) -> bool {
     spyc_jar::lock::state(socket) == spyc_jar::lock::LockState::Free
+        || super::place::swept_ended(socket)
 }
 
 /// Whether a take-back of the jar at `socket` that failed with `e` found the

@@ -426,27 +426,36 @@ impl App {
         let agent_info = self.active_agent_status();
         let chips = self.project_chips(self.spicy_pulse_color(self.view.agent_anim_frame));
         let stderr_notice = crate::ui::status::stderr_notice(self.state.stderr.unread());
-        let line = StatusBar {
-            project_home: project_label.as_deref(),
-            session_name: self.state.session_name.as_deref(),
-            projects: chips.as_ref(),
-            path: &path,
-            suffix: &suffix.full,
-            suffix_short: suffix.short.as_deref(),
-            git_info: self.state.cur().git.info.as_deref(),
-            agent_info: agent_info.as_deref(),
-            theme: &self.view.theme,
-            // Non-truecolor terminals (GNU screen) mangle the 🌶️ glyph → red block.
-            plain_logo: self.view.color_depth != crate::ui::color_depth::ColorDepth::TrueColor,
-            stderr_notice: stderr_notice.as_deref(),
-            cooking: self
-                .view
-                .cooking_frame
-                .map(|frame| self.spicy_pulse_color(frame)),
-            teach_menu: self.teaches_the_menu_key(),
+        let bar = |suffix: &crate::ui::status_flags::Suffix| {
+            StatusBar {
+                project_home: project_label.as_deref(),
+                session_name: self.state.session_name.as_deref(),
+                projects: chips.as_ref(),
+                path: &path,
+                suffix: &suffix.full,
+                suffix_short: suffix.short.as_deref(),
+                git_info: self.state.cur().git.info.as_deref(),
+                agent_info: agent_info.as_deref(),
+                theme: &self.view.theme,
+                // Non-truecolor terminals (GNU screen) mangle the 🌶️ glyph → red block.
+                plain_logo: self.view.color_depth != crate::ui::color_depth::ColorDepth::TrueColor,
+                stderr_notice: stderr_notice.as_deref(),
+                cooking: self
+                    .view
+                    .cooking_frame
+                    .map(|frame| self.spicy_pulse_color(frame)),
+                teach_menu: self.teaches_the_menu_key(),
+            }
+            .build(rect)
+        };
+        let mut line = bar(&suffix);
+        // The `A` overlay drawn over this row shows the tasks' tag whole or
+        // hides it; where it would cut it, the bar leaves it out (#1934).
+        if self.overlay_cuts_tasks_tag(frame.area(), rect, &line.line) {
+            line = bar(&self.header_parts_with(false).1);
+        } else {
+            self.record_status_bar_tasks(rect, line.suffix_at);
         }
-        .build(rect);
-        self.record_status_bar_tasks(rect, line.suffix_at);
         *self.view.status_row.borrow_mut() = Some(crate::app::mouse::StatusRow {
             y: rect.y,
             x: rect.x,

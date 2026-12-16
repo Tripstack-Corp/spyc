@@ -475,6 +475,30 @@ pub(super) fn judge_end(
 /// socket a moment before it listens, and is refused meanwhile.
 pub(super) const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The sockets this spyc's sweeps removed, each because its jar's lock was
+/// free: what the lock said before the sweep took it, kept until a jar
+/// starts at that socket again.
+static SWEPT_ENDED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether a sweep of this spyc's removed the socket at `socket` because its
+/// jar's lock was free, and no jar has started there since (#1934).
+pub(super) fn swept_ended(socket: &Path) -> bool {
+    SWEPT_ENDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(socket)
+}
+
+/// A jar starts at `socket`: what a sweep found of the one before no longer
+/// says anything of it.
+pub(super) fn forget_swept(socket: &Path) {
+    SWEPT_ENDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(socket);
+}
+
 /// Remove the sockets in `place` at least `age` old whose jars are gone, and
 /// their tokens and lock files (R32): the pane jars' and the sessions' (the
 /// 3.0 review, E7), and the names gone sessions went by. How many.
@@ -525,6 +549,12 @@ fn sweep_dir(place: &Place, dir: &Path, age: std::time::Duration) -> usize {
         .filter(|p| old_enough(p))
         .filter(|p| socket_state(p) == SocketState::Stale && std::fs::remove_file(p).is_ok())
         .inspect(|p| {
+            // SPYC-TRAP(jar-sweep-keeps-the-fact): a take-back after the sweep
+            // finds no lock to read; what the lock said is kept for it.
+            SWEPT_ENDED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(p.clone());
             // A token another machine's spyc keeps under this name is its own,
             // and so is the name (#1848).
             if super::tokens::forget(place, p) {

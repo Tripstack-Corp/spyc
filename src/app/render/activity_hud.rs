@@ -3,6 +3,9 @@
 //! private state via the descendant-module rule.
 
 use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line as HudLine, Span};
 
 use crate::app::activity::HudStyle;
 use crate::app::{App, format_uptime};
@@ -14,15 +17,95 @@ impl App {
     /// `render_inner` (the "omnipresent" ask). Rows are right-justified to one
     /// common display width: throughput + frame timing (yellow), internals
     /// (teal), process stats (lavender), and a build + terminal-caps footer
-    /// (blue). [`HudStyle`] picks how they paint — see the loop below. No-op
+    /// (blue). [`HudStyle`] picks how they paint (`activity_hud_lines`). No-op
     /// unless the monitor is toggled on.
-    pub(super) fn render_activity_hud(&self, frame: &mut Frame, frame_area: ratatui::layout::Rect) {
-        if !self.view.show_activity {
-            return;
+    pub(super) fn render_activity_hud(&self, frame: &mut Frame, frame_area: Rect) {
+        for (rect, line) in self.activity_hud_lines(frame_area) {
+            // Through the chrome funnel, not a bare `render_widget`: that
+            // records the row so the pointer can hit-test it and a drag can
+            // copy it. The HUD's whole purpose is reporting numbers a human
+            // then quotes — pids, timings, `:why-status` counts — so it being
+            // unselectable meant retyping them from a screenshot.
+            self.draw_chrome_line(frame, rect, line);
         }
-        use ratatui::style::{Color, Modifier, Style};
-        use ratatui::text::{Line as HudLine, Span};
+    }
 
+    /// The columns the overlay paints on row `y` of `frame_area`, from its
+    /// first to past its last; `None` where it paints nothing.
+    pub(super) fn activity_hud_span(&self, frame_area: Rect, y: u16) -> Option<(u16, u16)> {
+        self.activity_hud_lines(frame_area)
+            .into_iter()
+            .find(|(rect, _)| rect.y == y)
+            .map(|(rect, _)| (rect.x, rect.x + rect.width))
+    }
+
+    /// The overlay's rows as drawn in `frame_area`, each in its rect: none
+    /// unless the monitor is toggled on and its whole block fits.
+    fn activity_hud_lines(&self, frame_area: Rect) -> Vec<(Rect, HudLine<'static>)> {
+        if !self.view.show_activity {
+            return Vec::new();
+        }
+        let mut rows = self.activity_hud_base_rows(frame_area);
+        let maxw = rows
+            .iter()
+            .map(|(s, _)| crate::ui::display_width(s))
+            .max()
+            .unwrap_or(0);
+        rows.extend(self.activity_hud_mcp_rows(maxw));
+
+        let block_w = u16::try_from(maxw).unwrap_or(u16::MAX);
+        // Need the block plus a 1-col right margin.
+        if block_w == 0 || frame_area.width <= block_w + 1 {
+            return Vec::new();
+        }
+        let x = frame_area.width - block_w - 1;
+        let mut drawn = Vec::new();
+        for (row, (text, band)) in rows.iter().enumerate() {
+            let Ok(y) = u16::try_from(row) else { break };
+            if y >= frame_area.height {
+                break;
+            }
+            let text_w = u16::try_from(crate::ui::display_width(text))
+                .unwrap_or(block_w)
+                .min(block_w);
+            let pad_w = block_w - text_w;
+            // A cell keeps the modifiers of what was drawn there first; without
+            // this the HUD turns bold over a directory name.
+            let base = Style::default().remove_modifier(Modifier::all());
+            let (rect, line) = match self.view.activity_style {
+                // Only the text is painted and recorded for the hit-test, so
+                // the padding shows (and clicks through to) what's beneath. Its
+                // edge and gap spaces stay opaque, keeping the fields legible.
+                HudStyle::Transparent => (
+                    ratatui::layout::Rect {
+                        x: x + pad_w,
+                        y,
+                        width: text_w,
+                        height: 1,
+                    },
+                    HudLine::from(Span::styled(text.clone(), base.fg(*band).bg(Color::Reset))),
+                ),
+                HudStyle::Solid => (
+                    ratatui::layout::Rect {
+                        x,
+                        y,
+                        width: block_w,
+                        height: 1,
+                    },
+                    HudLine::from(Span::styled(
+                        format!("{}{text}", " ".repeat(usize::from(pad_w))),
+                        base.fg(Color::Black).bg(*band),
+                    )),
+                ),
+            };
+            drawn.push((rect, line));
+        }
+        drawn
+    }
+
+    /// The overlay's four base rows: throughput + frame timing, internals,
+    /// process stats and the build + terminal-caps footer.
+    fn activity_hud_base_rows(&self, frame_area: Rect) -> Vec<(String, Color)> {
         // Line 1 — throughput + frame timing. `pk` is the whole terminal.draw
         // (build + diff + tty emission); `r` is just the render closure (CPU).
         // pk-r ≈ diff+emission; pk near the inter-keystroke interval ⇒ render-bound.
@@ -113,18 +196,17 @@ impl App {
 
         // The four base rows. Line 1 is fixed-width and the longest, so the
         // block width it sets is constant — the HUD no longer bounces.
-        let mut rows: Vec<(String, Color)> = vec![
+        vec![
             (l1, Color::Yellow),
             (l2, self.view.theme.take),
             (l3, self.view.theme.status_user),
             (l4, self.view.theme.dir),
-        ];
-        let maxw = rows
-            .iter()
-            .map(|(s, _)| crate::ui::display_width(s))
-            .max()
-            .unwrap_or(0);
+        ]
+    }
 
+    /// The MCP rows under the base block, wrapped to its width `maxw`.
+    fn activity_hud_mcp_rows(&self, maxw: usize) -> Vec<(String, Color)> {
+        let mut rows = Vec::new();
         // Extended section: cumulative per-tool MCP call counts (every agent
         // tools/call, read tools included). Greedy-wrapped to the base block
         // width so it never widens the HUD; stable name-sorted order.
@@ -160,58 +242,7 @@ impl App {
             }
             rows.push((format!("{cur} "), mcp_color));
         }
-
-        let block_w = u16::try_from(maxw).unwrap_or(u16::MAX);
-        // Need the block plus a 1-col right margin.
-        if block_w == 0 || frame_area.width <= block_w + 1 {
-            return;
-        }
-        let x = frame_area.width - block_w - 1;
-        for (row, (text, band)) in rows.iter().enumerate() {
-            let Ok(y) = u16::try_from(row) else { break };
-            if y >= frame_area.height {
-                break;
-            }
-            let text_w = u16::try_from(crate::ui::display_width(text))
-                .unwrap_or(block_w)
-                .min(block_w);
-            let pad_w = block_w - text_w;
-            // A cell keeps the modifiers of what was drawn there first; without
-            // this the HUD turns bold over a directory name.
-            let base = Style::default().remove_modifier(Modifier::all());
-            let (rect, line) = match self.view.activity_style {
-                // Only the text is painted and recorded for the hit-test, so
-                // the padding shows (and clicks through to) what's beneath. Its
-                // edge and gap spaces stay opaque, keeping the fields legible.
-                HudStyle::Transparent => (
-                    ratatui::layout::Rect {
-                        x: x + pad_w,
-                        y,
-                        width: text_w,
-                        height: 1,
-                    },
-                    HudLine::from(Span::styled(text.clone(), base.fg(*band).bg(Color::Reset))),
-                ),
-                HudStyle::Solid => (
-                    ratatui::layout::Rect {
-                        x,
-                        y,
-                        width: block_w,
-                        height: 1,
-                    },
-                    HudLine::from(Span::styled(
-                        format!("{}{text}", " ".repeat(usize::from(pad_w))),
-                        base.fg(Color::Black).bg(*band),
-                    )),
-                ),
-            };
-            // Through the chrome funnel, not a bare `render_widget`: that
-            // records the row so the pointer can hit-test it and a drag can
-            // copy it. The HUD's whole purpose is reporting numbers a human
-            // then quotes — pids, timings, `:why-status` counts — so it being
-            // unselectable meant retyping them from a screenshot.
-            self.draw_chrome_line(frame, rect, line);
-        }
+        rows
     }
 }
 

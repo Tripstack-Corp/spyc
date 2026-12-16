@@ -980,6 +980,16 @@ forgotten unless the person took its session over. An older spyc's record
 says nothing of where it ran and is judged by its pid as before, so a home
 shared with a machine still on an older build isn't protected.
 
+<!-- SPYC-TRAP: jar-sweep-keeps-the-fact -->
+A spyc's first jar start sweeps before any take-back reads a lock, so a
+restore more than ten seconds after a jar was killed would find neither its
+socket nor its lock file, and nothing to tell that jar from one a logout's
+cleanup left running. The sweep removes a socket only on a free lock, and it
+keeps that fact for the rest of the run (`place::swept_ended`): a take-back of
+a swept socket reads its jar ended (`jar lost`), as the lock read before the
+sweep would have, until a jar starts at that socket again. The ten seconds
+decide only when the files go, never what a take-back says (#1934).
+
 <!-- SPYC-TRAP: jar-lock-outlives-its-connections -->
 A connection that ends is judged by `place::state_after_end`, not by one
 reading of the lock. An ending process's descriptors close in the kernel's
