@@ -590,3 +590,53 @@ fn a_tab_whose_jar_started_with_sigchld_ignored_says_its_programs_exit_code() {
         super::jar_start::end(&mut app);
     });
 }
+
+/// #2048, the owner's ruling on the refuter's break 2 (naming the program by
+/// its checked start is #2071): a restored `[detached]` tab whose program
+/// still runs names no pid, on its screen or at `^a R`, and each says what
+/// is true: the program outlived its jar, and the tab can't be restarted.
+#[test]
+fn a_restored_tab_beside_its_running_program_names_no_pid_and_says_what_is_true() {
+    let dir = short_dir();
+    let d = dir.path();
+    let _ended = Starts(d);
+    crate::state::with_state_root(d, || {
+        let mut app = jar_app(d, built_jar(), crate::pane::jar::place::HOLD);
+        let first = restore_once_its_jar_has_gone(&mut app, d, &hangup_proof(d), |_| {});
+        assert!(
+            tabs(&mut app).active().detached(),
+            "premise: the tab is [detached]"
+        );
+        let screen = held(&mut app);
+        app.state.flash = None;
+        app.restart_active_tab();
+        if matches!(&app.state.mode, Mode::Prompting(_)) {
+            app.handle_key(key('y')).unwrap();
+        }
+        let mut flash = String::new();
+        eventually("a second copy started, or the restart was refused", || {
+            app.apply_pane_starts();
+            flash = app.flash_text().unwrap_or_default().to_string();
+            starts(d).len() > 1 || flash.contains("nothing was started")
+        });
+        assert_eq!(starts(d), vec![first], "its program runs twice");
+        assert!(alive(first), "the program that outlived its jar was ended");
+        // The jar's path, which the refusal names, may hold any digits.
+        let said = flash.split(" (its jar: ").next().unwrap_or_default();
+        for (what, text) in [("screen", screen.as_str()), ("restart", said)] {
+            assert!(
+                !names(text, first) && spycs_kill(text).is_none(),
+                "the {what} names pid {first} or gives a kill: {text:?}"
+            );
+        }
+        let joined: String = screen.split_whitespace().collect();
+        assert!(
+            joined.contains("outliveditsjar") && joined.contains("^axclosesthetab"),
+            "the screen doesn't say its program outlived its jar, or the way out: {screen:?}"
+        );
+        assert!(
+            said.contains("can't be restarted") && said.contains("^a x"),
+            "the restart doesn't say the tab can't be restarted, or the way out: {flash:?}"
+        );
+    });
+}
