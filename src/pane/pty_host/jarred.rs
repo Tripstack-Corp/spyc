@@ -18,6 +18,13 @@ impl PtyHost {
         self.jar_facts.told_to_end = told;
     }
 
+    /// A test's tab whose jar no process names: one whose take-back read no
+    /// peer pid, or whose start couldn't read the jar's start time (#1825).
+    #[cfg(test)]
+    pub const fn forget_jar_process(&mut self) {
+        self.jar_facts.process = None;
+    }
+
     /// The jar's socket, when the program runs in one (or did, for a
     /// detached tab).
     pub fn jar_socket(&self) -> Option<&Path> {

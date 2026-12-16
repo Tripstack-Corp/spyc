@@ -344,18 +344,27 @@ fn not_started_at(
     if e.downcast_ref::<UnseenEnd>().is_some() {
         return jar::ended_at(&format!("spyc: {e:#}\n"), jar::Lost::Gone, socket, size);
     }
+    // A jar that can't be reached refuses `^a R` until it can (#1825).
+    let when = socket
+        .and_then(|s| jar::unreached(s, process))
+        .map_or("", |_| " once its jar can be reached");
     if e.downcast_ref::<jar::ToldToEnd>().is_some() {
         // A jar that has gone isn't said to hold the program (D5).
-        let (lost, then) = jar::held(socket, process).map_or(
-            (
-                jar::Lost::Gone,
-                "Its jar has gone, and nothing names its program now, so this tab can't be \
-                 restarted: ^a x closes the tab.",
-            ),
+        let (lost, then) = jar::held(socket, process).map_or_else(
+            || {
+                (
+                    jar::Lost::Gone,
+                    "Its jar has gone, and nothing names its program now, so this tab can't be \
+                     restarted: ^a x closes the tab."
+                        .to_string(),
+                )
+            },
             |_| {
                 (
                     jar::Lost::Held,
-                    "^a R starts it again, ending it in its jar first if it hasn't ended.",
+                    format!(
+                        "^a R starts it again{when}, ending it in its jar first if it hasn't ended."
+                    ),
                 )
             },
         );
@@ -374,12 +383,12 @@ fn not_started_at(
         }
         let held = if told {
             "Its program was told to end in its jar, and its end wasn't seen: ^a R ends it there \
-             if it hasn't ended, and starts it again."
+             if it hasn't ended, and starts it again"
         } else {
-            "Its program still runs in its jar: ^a R ends it there and starts it again."
+            "Its program still runs in its jar: ^a R ends it there and starts it again"
         };
         return jar::ended_at(
-            &format!("spyc: {e:#}\n\n{held}\n"),
+            &format!("spyc: {e:#}\n\n{held}{when}.\n"),
             jar::Lost::Held,
             Some(socket),
             size,
