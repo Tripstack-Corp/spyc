@@ -1065,6 +1065,20 @@ fn settled(world: &World, pid: i32, took: &[PathBuf], before: &Before) {
         own.held,
         own.jars
     );
+    // Each jar its session names is its own: one another spyc owns, named
+    // here too, is a project or tab two running spycs both hold (#2037).
+    let elsewhere: Vec<(&PathBuf, Option<i32>)> = own
+        .jars
+        .iter()
+        .map(|j| (j, pid_of(j, "owner_pid")))
+        .filter(|(_, owner)| *owner != Some(pid))
+        .collect();
+    assert!(
+        elsewhere.is_empty(),
+        "spyc {pid}'s session names jars it doesn't own, with their owners: {elsewhere:?}; \
+         saved {:?}",
+        world.saved()
+    );
 }
 
 /// What spyc `pid` has noted in its session's event log since its start:

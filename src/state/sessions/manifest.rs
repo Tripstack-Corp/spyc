@@ -1386,4 +1386,125 @@ mod tests {
             "a manifest written at another version: {wrong:#?}"
         );
     }
+
+    /// #2037, the refuter's F3: several session jars go by one name, one
+    /// running its program and the rest lingering over their dead programs,
+    /// holding their exit and their lock. The session is taken whichever the
+    /// directory lists first.
+    #[test]
+    fn a_dead_session_jar_by_the_same_name_hides_no_running_one() {
+        by_one_name(false, "jmy");
+        by_one_name(true, "jmz");
+    }
+
+    fn by_one_name(dead_first: bool, tag: &str) {
+        use crate::pane::pty_host::{PtyHost, PtySpec};
+        use std::time::Duration;
+        fn said(socket: &std::path::Path, key: &str) -> Option<String> {
+            spyc_jar::client::describe(socket)
+                .ok()?
+                .into_iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v)
+        }
+        let dir = crate::pane::jar::test_dir::TestDir::new(tag);
+        let binary = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .skip(1)
+            .map(|d| d.join("spyc-jar"))
+            .find(|j| j.is_file())
+            .expect("a built spyc-jar: make test builds it");
+        let spawn = |name: &str| {
+            let place = crate::pane::jar::Place {
+                binary: crate::pane::jar::warmed(binary.clone()),
+                dirs: vec![dir.path().join("spyc"), dir.path().join("spyc").join("s")],
+                tokens: dir.path().join("tokens"),
+                hold: crate::pane::jar::place::HOLD,
+                repaint_hold: Duration::from_secs(2),
+            };
+            PtyHost::spawn(PtySpec {
+                project_env: &[],
+                shell: None,
+                command: "exec cat",
+                rows: 24,
+                cols: 80,
+                cwd: dir.path(),
+                env: &[],
+                term: "dumb",
+                nudge_winch: false,
+                debug_dump: false,
+                exec_replace: false,
+                capture_launch_env: false,
+                jar: Some(crate::pane::jar::Spec {
+                    place,
+                    name: name.into(),
+                    adopt: None,
+                    adopt_process: None,
+                    retake: false,
+                    replay_from: None,
+                    exit_linger: Some(Duration::from_secs(300)),
+                    watch: None,
+                }),
+                record: None,
+                record_process: None,
+                earlier: crate::pane::earlier::Earlier::None,
+                forget: crate::pane::earlier::Forget::default(),
+                keep_unfinished: false,
+            })
+            .unwrap()
+        };
+        let kill = |socket: &std::path::Path| {
+            let program = said(socket, "program_pid")
+                .and_then(|p| p.parse::<i32>().ok())
+                .and_then(rustix::process::Pid::from_raw)
+                .unwrap();
+            let _ = rustix::process::kill_process_group(program, rustix::process::Signal::KILL);
+        };
+        let mut live = (!dead_first).then(|| spawn("live"));
+        let mut dead = Vec::new();
+        let mut sessions = None;
+        for i in 0..3 {
+            let host = spawn(&format!("dead{i}"));
+            let socket = host.jar_socket().unwrap().to_path_buf();
+            sessions.get_or_insert_with(|| socket.parent().unwrap().to_path_buf());
+            std::fs::write(socket.with_extension("name"), "CLOVE\n").unwrap();
+            host.sever_jar();
+            std::mem::forget(host);
+            kill(&socket);
+            crate::patience::until(
+                "premise: the dead session jar holds its program's exit",
+                Duration::from_millis(50),
+                || said(&socket, "exit").is_some(),
+            );
+            dead.push(socket);
+        }
+        let live = live.take().unwrap_or_else(|| spawn("live"));
+        let live_socket = live.jar_socket().unwrap().to_path_buf();
+        std::fs::write(live_socket.with_extension("name"), "CLOVE\n").unwrap();
+        let sessions = sessions.unwrap();
+        assert_eq!(
+            live_socket.parent(),
+            Some(sessions.as_path()),
+            "premise: one directory"
+        );
+        let listed: Vec<String> = std::fs::read_dir(&sessions)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        let mut m = parse_manifest(v1()).unwrap();
+        m.name = "CLOVE".into();
+        m.pid = None;
+        let taken = m.taken_in(&sessions, None);
+        live.sever_jar();
+        kill(&live_socket);
+        std::mem::forget(live);
+        assert!(
+            taken,
+            "a session jar by the session's name runs its program, but {} lingering dead ones \
+             by the same name hide it (dead_first {dead_first}): {listed:?}",
+            dead.len()
+        );
+    }
 }
