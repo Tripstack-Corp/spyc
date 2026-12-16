@@ -1261,6 +1261,9 @@ enum Handover {
     Upgrade,
     /// `:detach project`, its project one of two, each with its tabs.
     DetachProject,
+    /// `:detach project` whose moved session's jar can't start: where the
+    /// session jars go is a file.
+    DetachProjectRefused,
     /// `:detach tab 1`.
     DetachTab,
     /// `:attach project`, the fault in the spyc that gives its session up.
@@ -1383,7 +1386,9 @@ fn run(case: &Case) {
         | Handover::DetachBindFails
         | Handover::DetachRenamed => crash_detach(&world, case),
         Handover::Upgrade => crash_upgrade(&world, case),
-        Handover::DetachProject | Handover::DetachTab => crash_move(&world, case),
+        Handover::DetachProject | Handover::DetachProjectRefused | Handover::DetachTab => {
+            crash_move(&world, case)
+        }
         Handover::AttachProjectGiver
         | Handover::AttachProjectUnconfirmed
         | Handover::AttachProjectTaker
@@ -1679,7 +1684,8 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
 fn crash_move(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (mut a, mut jars) = plain(world, spyc, ("ha", "alpha"), case.runs, case.fault());
-    if matches!(case.handover, Handover::DetachProject) {
+    let tab = matches!(case.handover, Handover::DetachTab);
+    if !tab {
         let beta = world.project("beta");
         // `Space n`, its offer cleared, and the second project's path: each
         // key taken in turn, the prompt open before the next. Its startup
@@ -1690,10 +1696,42 @@ fn crash_move(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         jars += TABS;
     }
     let before = running(world, &[(a.pid(), jars)]);
-    if matches!(case.handover, Handover::DetachProject) {
-        a.type_keys(b":detach project alpha\r");
-    } else {
+    let refused = matches!(case.handover, Handover::DetachProjectRefused);
+    if refused {
+        let sessions = world.runtime().join("spyc/sessions");
+        if sessions.is_dir() {
+            std::fs::remove_dir(&sessions).unwrap();
+        }
+        std::fs::write(&sessions, "").unwrap();
+    }
+    if tab {
         a.type_keys(b":detach tab 1\r");
+    } else {
+        a.type_keys(b":detach project alpha\r");
+    }
+    if refused && case.fault().is_none() {
+        // Refused, spyc stays with both projects, every jar still its own,
+        // and the moved session's file gone, so `spyc -r` offers no copy of
+        // it (`move.kept`'s step run to its end).
+        a.wait_drawn("didn't start");
+        assert!(alive(a.pid()), "spyc left after a refused detach; {}", a.tail());
+        for socket in before.jars.keys() {
+            assert_eq!(
+                answered_owner(socket),
+                Some(a.pid()),
+                "the jar at {} was let go, though the moved session's jar didn't start; {}",
+                socket.display(),
+                a.tail()
+            );
+        }
+        let saved = world.saved();
+        assert!(
+            !saved.iter().any(|m| m.pid.is_none()),
+            "the moved session's file stays, naming jars the spyc that kept them owns: {saved:?}"
+        );
+        let mut before = before;
+        before.owners.push(a.pid());
+        return (before, vec![a]);
     }
     if case.fault().is_none() {
         // The spyc runs on, owning what stays.
@@ -2732,6 +2770,7 @@ cases! {
     upgrade_done: Upgrade, "", Restore, Tabs;
     move_done: DetachProject, "", Attach, Task;
     move_tab_done: DetachTab, "", Attach, Tabs;
+    move_refused_done: DetachProjectRefused, "", Restore, Tabs;
     attach_done: AttachProjectTaker, "", Restore, Tabs;
     attach_tab_done: AttachTabTaker, "", Restore, Tabs;
 }

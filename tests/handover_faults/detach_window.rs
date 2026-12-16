@@ -824,6 +824,66 @@ fn spyc_r_once_a_detached_projects_jar_runs_restores_only_a_copy() {
     no_check_fired(&world, "after the detach");
 }
 
+/// #2037: `spyc -r` while `detach` stands at `point`, the moved session
+/// saved: the picker marks that session `running` and restores only a copy,
+/// whose own saved session names none of its jars, and the moved session's
+/// own spyc takes them, each program the one that ran. With `project`, the
+/// spyc runs beta too, the project that stays.
+fn spyc_r_mid_move_restores_only_a_copy(detach: &[u8], point: &str, project: bool) {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at(point);
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (a, mut jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    if project {
+        let beta = world.project("beta");
+        a.type_keys(b" n\x15");
+        a.type_keys(format!("{}\r", beta.display()).as_bytes());
+        a.wait_drawn("beta-files.txt");
+        jars += TABS;
+    }
+    let before = running(&world, &[(a.pid(), jars)]);
+    a.type_keys(detach);
+    let gate = hold(&go, &format!("the detaching spyc stands at {point}"));
+    let moved_session = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid != Some(a.pid()))
+        .unwrap_or_else(|| panic!("premise: the moved session saved: {:?}", world.saved()));
+    let moved = moved_session.jars.clone();
+    assert!(
+        !moved.is_empty(),
+        "premise: the moved session names its jars: {moved_session:?}"
+    );
+    let _d = spyc_r_restores_a_copy(&world, &moved_session.name, &moved);
+    drop(gate);
+    eventually(
+        "the moved session's own jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        || a.tail(),
+    );
+    let taker = answered_pid(&world.sessions()[0], "program_pid");
+    kept_for(&world, &before, &moved, taker);
+    no_check_fired(&world, "after the detach");
+}
+
+/// #2037: `:detach project alpha` held at `move.resaved`, every moved jar
+/// let go and this session saved without alpha.
+#[test]
+fn spyc_r_mid_detach_project_restores_only_a_copy() {
+    spyc_r_mid_move_restores_only_a_copy(b":detach project alpha\r", "move.resaved", true);
+}
+
+/// #2037: `:detach tab 1` held at `move-tab.resaved`, its jar let go and
+/// this session saved without the tab.
+#[test]
+fn spyc_r_mid_detach_tab_restores_only_a_copy() {
+    spyc_r_mid_move_restores_only_a_copy(b":detach tab 1\r", "move-tab.resaved", false);
+}
+
 /// How many keys a spyc dropped as read before its pop-up was drawn, by its
 /// debug log.
 fn keys_dropped(world: &World) -> usize {
