@@ -374,7 +374,11 @@ fn tab_continues_from_a_quoted_or_escaped_prefix_and_cycles() {
         |app, _| {
             let kind = || PromptKind::ShellCmdCaptured;
             open(app, kind(), true, "ls q3");
-            assert_eq!(press_tab(app), r"ls q3\ notes\ ", "as far as the names agree");
+            assert_eq!(
+                press_tab(app),
+                r"ls q3\ notes\ ",
+                "as far as the names agree"
+            );
             assert_eq!(press_tab(app), r"ls q3\ notes\ a.txt");
             assert_eq!(press_tab(app), r"ls q3\ notes\ b.txt");
 
@@ -384,13 +388,25 @@ fn tab_continues_from_a_quoted_or_escaped_prefix_and_cycles() {
             assert_eq!(press_tab(app), r"ls q3\ notes\ b.txt", "an open quote");
             open(app, kind(), true, "ls \"q3 notes \"");
             assert_eq!(press_tab(app), "ls \"q3 notes \"", "no progress to make");
-            assert_eq!(press_tab(app), r"ls q3\ notes\ a.txt", "a quoted prefix cycles");
+            assert_eq!(
+                press_tab(app),
+                r"ls q3\ notes\ a.txt",
+                "a quoted prefix cycles"
+            );
             assert_eq!(press_tab(app), r"ls q3\ notes\ b.txt");
 
             open(app, kind(), true, r"ls my\ dir/in");
-            assert_eq!(press_tab(app), r"ls my\ dir/inner.txt", "inside an escaped directory");
+            assert_eq!(
+                press_tab(app),
+                r"ls my\ dir/inner.txt",
+                "inside an escaped directory"
+            );
             open(app, kind(), true, "ls 'my dir'/in");
-            assert_eq!(press_tab(app), r"ls my\ dir/inner.txt", "inside a quoted directory");
+            assert_eq!(
+                press_tab(app),
+                r"ls my\ dir/inner.txt",
+                "inside a quoted directory"
+            );
         },
     );
 }

@@ -12,7 +12,10 @@ Three modes of running commands, each for a different use case:
   the current selection, relative to the column's directory where the
   command runs, so `./%` runs the selected script; anything outside
   stays absolute, and a name starting with `-` gets a `./`. `%%` is a
-  literal `%`, so `!printf '%%s\n' %` prints each selected name. `^C`
+  literal `%`, so `!printf '%%s\n' %` prints each selected name. `Tab`
+  completes a path escaped, as a shell's own completion does
+  (`q3\ notes.txt`), here and in `;`, `:!` and `:;`, so a name holding
+  spaces or shell characters stays one word. `^C`
   interrupts; `^\` hard-kills; `^Z` sends the task to the background,
   where it keeps capturing its output (resume with `:fg` -- see
   Background tasks).
