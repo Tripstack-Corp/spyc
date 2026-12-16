@@ -913,4 +913,27 @@ mod tests {
             "premise: the folder itself takes the copy"
         );
     }
+
+    /// A copy is made only in a folder of this user's that no one else can
+    /// reach (`held_dir`'s check): one open to others is refused, and
+    /// nothing is made in it.
+    #[test]
+    fn a_copy_is_never_written_into_a_folder_others_can_reach() {
+        let tmp = Tmp::new("open-store");
+        let open = tmp.path().join("open");
+        private(&open);
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let source = tmp.path().join("jar-next");
+        std::fs::write(&source, b"the new binary").unwrap();
+        let written = write_whole(&source, &open);
+        assert!(
+            written.is_err(),
+            "a copy went into a folder others can reach: {written:?}"
+        );
+        assert_eq!(
+            std::fs::read_dir(&open).unwrap().count(),
+            0,
+            "nothing is made there"
+        );
+    }
 }
