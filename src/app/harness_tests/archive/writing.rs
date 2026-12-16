@@ -611,6 +611,45 @@ fn a_fifo_in_the_copys_place_is_never_put_back() {
     });
 }
 
+/// A link planted as the editor's copy, to another file of the user's, is
+/// never read: neither a symbolic link nor a second name for that file.
+#[test]
+fn a_link_in_the_copys_place_is_never_put_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        let staging = tmp.path().join("staging");
+        build_zip(&archive);
+        let mut app = App::test_app(dir.clone());
+        mount_inline(&mut app, &archive, &staging);
+        let target = readme_to_editor(&mut app);
+        let staged = staging.join("README.md");
+        let before = std::fs::read(&staged).unwrap();
+        let elsewhere = dir.join("elsewhere.txt");
+        std::fs::write(&elsewhere, b"ANOTHER FILE OF THE USER'S").unwrap();
+        for hard in [false, true] {
+            std::fs::remove_file(&target).unwrap();
+            if hard {
+                std::fs::hard_link(&elsewhere, &target).unwrap();
+            } else {
+                std::os::unix::fs::symlink(&elsewhere, &target).unwrap();
+            }
+            app.settle_archive_edits();
+            let how = if hard {
+                "a second name for another file"
+            } else {
+                "a symbolic link"
+            };
+            assert_eq!(
+                String::from_utf8_lossy(&std::fs::read(&staged).unwrap()),
+                String::from_utf8_lossy(&before),
+                "{how} in the copy's place was put back"
+            );
+        }
+    });
+}
+
 /// A copy grown past what spyc reads back (`MAX_READ_BACK`) is refused and
 /// said, never read into memory, and the staged copy keeps its bytes.
 #[test]
