@@ -1006,6 +1006,101 @@ mod tests {
         );
     }
 
+    /// What the agent read from the proxy, a message a line.
+    fn agent_read(stdout: &[u8]) -> Vec<Value> {
+        String::from_utf8_lossy(stdout)
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("the proxy writes JSON"))
+            .collect()
+    }
+
+    /// The agent's answer to its request `id`.
+    fn answer_to(read: &[Value], id: i64) -> &Value {
+        read.iter()
+            .find(|r| r["id"] == id)
+            .unwrap_or_else(|| panic!("request {id} got no answer: {read:#?}"))
+    }
+
+    /// Whether `answer` tells the agent its call's outcome is unknown, and
+    /// to check before it tries the call again.
+    fn told_unknown(answer: &Value) -> bool {
+        answer["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("is unknown: check before trying it again"))
+    }
+
+    /// The proxy over `stdin`, starting at one spyc of this process's,
+    /// listening at `mcp`, whose first connection goes at the first request
+    /// after `initialize`, and following `jar`, if any: what the agent read,
+    /// and what that spyc heard on both its connections.
+    fn back_at_one_spyc(
+        dir: &Path,
+        mcp: &Path,
+        jar: Option<&LaterLookup>,
+        stdin: &[Value],
+    ) -> (Vec<Value>, Vec<Value>) {
+        let listener = UnixListener::bind(mcp).expect("bind the stand-in spyc's socket");
+        let first = UnixStream::connect(mcp).expect("the proxy's first connection");
+        let spyc = std::thread::spawn(move || {
+            let serve = |goes| {
+                let (conn, _) = listener.accept().expect("a connection from the proxy");
+                stand_in(conn, &["2024-11-05"], json!({}), Duration::ZERO, goes)
+            };
+            let mut heard = serve(true);
+            heard.extend(serve(false));
+            heard
+        });
+        let stdin: String = stdin.iter().map(|m| m.to_string() + "\n").collect();
+        let mut stdout = Vec::new();
+        crate::state::with_state_root(dir, || {
+            super::super::server::proxy_following(
+                std::io::Cursor::new(stdin),
+                &mut stdout,
+                first,
+                (None, None, jar.map(|jar| jar.socket.as_path())),
+                Duration::from_millis(200),
+            )
+        })
+        .unwrap();
+        // Wakes the stand-in's second accept when the proxy never came back.
+        let _wake = UnixStream::connect(mcp);
+        let heard = spyc.join().expect("the stand-in spyc ends");
+        (agent_read(&stdout), heard)
+    }
+
+    /// #1989: only `initialize` goes again to the same spyc. A
+    /// `resources/read` the spyc read before its connection ended is answered
+    /// that its outcome is unknown, like a call, and never reaches it again.
+    #[test]
+    fn only_initialize_goes_again_to_the_same_spyc() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (read, heard) = back_at_one_spyc(
+            dir.path(),
+            &mcp,
+            Some(&jar),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json!({"jsonrpc": "2.0", "id": 5, "method": "resources/read",
+                       "params": {"uri": "spyc://context"}}),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "create_worktree", "arguments": {"branch": "b"}}}),
+            ],
+        );
+        let reads = heard
+            .iter()
+            .filter(|m| m["method"] == "resources/read")
+            .count();
+        assert_eq!(reads, 1, "the read reached the spyc {reads} times: {heard:#?}");
+        let answer = answer_to(&read, 5);
+        assert!(told_unknown(answer), "{answer}");
+    }
+
     #[test]
     fn initialize_and_initialized_bind_a_session_and_nothing_else_does() {
         let msg = |m: &str| serde_json::json!({ "jsonrpc": "2.0", "method": m });

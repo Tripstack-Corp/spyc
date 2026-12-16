@@ -141,4 +141,49 @@ mod tests {
             crate::proc_group::read_of(std::process::id()).exact
         );
     }
+
+    /// The spyc a connection reaches is the process listening at its other
+    /// end, never the proxy's own: a listener in another process.
+    #[cfg(unix)]
+    #[test]
+    fn a_connection_names_a_listener_in_another_process() {
+        use std::io::BufRead as _;
+        use std::process::{Command, Stdio};
+        let dir = tempfile::Builder::new()
+            .prefix("rs")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("spyc.sock");
+        // It listens, says so, and ends when its input does, so with the test.
+        let mut listener = Command::new("python3")
+            .args([
+                "-I",
+                "-c",
+                "import socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(sys.argv[1])\ns.listen(4)\nprint('ready',flush=True)\nsys.stdin.read()",
+            ])
+            .arg(&socket)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("python3 runs");
+        let mut said = String::new();
+        std::io::BufReader::new(listener.stdout.take().expect("its output"))
+            .read_line(&mut said)
+            .expect("the listener's first line");
+        assert_eq!(said.trim(), "ready", "premise: the listener listens");
+        let stream = UnixStream::connect(&socket).expect("a connection to the listener");
+        let read = SpycId::of(&stream);
+        let start = crate::proc_group::read_of(listener.id()).exact;
+        drop(listener.stdin.take());
+        let _ = listener.wait();
+        let read = read.expect("the peer's pid is read");
+        assert_eq!(
+            read.pid,
+            listener.id(),
+            "not the listener's pid (this process is {})",
+            std::process::id()
+        );
+        assert!(read.start.is_whole(), "its start wasn't read: {read:?}");
+        assert_eq!(read.start, start);
+    }
 }
