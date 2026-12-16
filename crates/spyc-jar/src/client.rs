@@ -1117,18 +1117,11 @@ mod tests {
         assert_eq!(unsent.0.last(), Some(&4), "{unsent}");
     }
 
-    /// A close that waits stays until its writer has written what was
-    /// queued, and returns as the writer ends: the jar reads only once the
-    /// close waits, and the bound is far past the hang guard.
-    #[test]
-    fn close_and_wait_returns_as_its_writer_ends() {
-        use std::io::Read as _;
-        let (client, mut jar) = pair();
-        let (_rx, out) = client
-            .split_queued(Duration::from_secs(3600), Duration::from_secs(3600))
-            .unwrap();
-        writer_held(&out);
-        let close = closing(&out, Duration::from_secs(3600));
+    /// [`writer_held`], then a close with an hour's bound on a thread of its
+    /// own, returned once it waits for its writer: the jar has read nothing.
+    fn a_close_waiting_on_its_writer(out: &Outbox) -> std::thread::JoinHandle<Unsent> {
+        writer_held(out);
+        let close = closing(out, Duration::from_secs(3600));
         crate::patience::until(
             "the close to wait for its writer",
             Duration::from_millis(10),
@@ -1140,15 +1133,72 @@ mod tests {
                 out.writing.lock().waiting.len() == 1
             },
         );
-        // The writer shuts the connection once it has written the lot.
+        close
+    }
+
+    /// What the jar's read of the writer's end waits for, as the guard on
+    /// that read names it.
+    const WRITERS_END: &str = "the writer to shut the connection, the jar reading to its end";
+
+    /// The jar reads what the writer wrote, to the end of the connection
+    /// that the writer's shutdown gives.
+    fn read_to_the_writers_end(jar: &mut UnixStream, _guard: Duration) {
+        use std::io::Read as _;
         let mut read = Vec::new();
         jar.read_to_end(&mut read).unwrap();
+    }
+
+    /// A close that waits stays until its writer has written what was
+    /// queued, and returns as the writer ends: the jar reads only once the
+    /// close waits, and the bound is far past the hang guard.
+    #[test]
+    fn close_and_wait_returns_as_its_writer_ends() {
+        let (client, mut jar) = pair();
+        let (_rx, out) = client
+            .split_queued(Duration::from_secs(3600), Duration::from_secs(3600))
+            .unwrap();
+        let close = a_close_waiting_on_its_writer(&out);
+        // The writer shuts the connection once it has written the lot.
+        read_to_the_writers_end(&mut jar, crate::patience::HANG_GUARD);
         crate::patience::until(
             "the close to return as its writer ended",
             Duration::from_millis(10),
             || close.is_finished(),
         );
         assert_eq!(close.join().unwrap(), Unsent::default());
+    }
+
+    /// A writer that never shuts its connection fails the jar's read of the
+    /// writer's end at that read's own guard, which names what it waited for
+    /// (#2046): on a macOS runner the read waited with no bound, and the job
+    /// ran until it was cancelled. The writer is held here by the lock it
+    /// counts each written frame under, taken while the jar has read
+    /// nothing, so the writer is still in its first write.
+    #[test]
+    fn a_writer_that_never_shuts_fails_the_jars_read_at_its_own_guard() {
+        let (client, mut jar) = pair();
+        let (_rx, out) = client
+            .split_queued(Duration::from_secs(3600), Duration::from_secs(3600))
+            .unwrap();
+        let _close = a_close_waiting_on_its_writer(&out);
+        let held = out.writing.lock();
+        let reading = std::thread::spawn(move || {
+            read_to_the_writers_end(&mut jar, Duration::from_secs(1));
+        });
+        crate::patience::until(
+            "the jar's read to end at its own guard",
+            Duration::from_millis(10),
+            || reading.is_finished(),
+        );
+        drop(held);
+        let failed = reading
+            .join()
+            .expect_err("the jar read to an end that the held writer never gave");
+        let said = failed.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(
+            said.contains(WRITERS_END),
+            "the read's guard didn't name what it waited for: {said:?}"
+        );
     }
 
     /// The stall a test's outbox counts once its frames are queued.
