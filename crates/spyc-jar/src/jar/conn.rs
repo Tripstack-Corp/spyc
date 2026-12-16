@@ -244,12 +244,17 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
         // does the connection the exit was sent to once its lease has gone;
         // never once another owner has taken the lease.
         let mut st = shared.lock();
-        if st.owner == Some(id) || (st.owner.is_none() && st.exit_sent_to == Some(id)) {
+        let taken = st.owner == Some(id) || (st.owner.is_none() && st.exit_sent_to == Some(id));
+        if taken {
             st.exit_acked = true;
-            drop(st);
+        }
+        drop(st);
+        // The ack decided on, nothing yet woken by it: a taken ack ends the
+        // jar once its reaper wakes.
+        crate::pause::at("ack-decided");
+        if taken {
             shared.wake();
         } else {
-            drop(st);
             send(&not_the_owner());
         }
         return Next::Read;
