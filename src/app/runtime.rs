@@ -81,7 +81,8 @@ pub(super) struct HandoverState {
     /// `^d` in a plain spyc, for the loop to save the session and start its
     /// jar before it hands over (`App::prepare_handover`).
     pub(super) asked: bool,
-    /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
+    /// A session jar `^d` or a `:detach` hands a session to is starting on a
+    /// worker (`App::prepare_handover`, `App::apply_moved_starts`).
     pub(super) starting: bool,
     /// How many names this `^d` found another session's jar bound at.
     pub(super) names_taken: u8,

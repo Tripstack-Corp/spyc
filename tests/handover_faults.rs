@@ -1714,7 +1714,11 @@ fn crash_move(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         // and the moved session's file gone, so `spyc -r` offers no copy of
         // it (`move.kept`'s step run to its end).
         a.wait_drawn("didn't start");
-        assert!(alive(a.pid()), "spyc left after a refused detach; {}", a.tail());
+        assert!(
+            alive(a.pid()),
+            "spyc left after a refused detach; {}",
+            a.tail()
+        );
         for socket in before.jars.keys() {
             assert_eq!(
                 answered_owner(socket),
@@ -2666,12 +2670,14 @@ fn a_stale_jar_swept_at_a_takes_first_jar_fires_no_check() {
     no_check_fired(&world, "after the take");
 }
 
-/// The refuter's sixth round on #1423: `:detach project alpha` and at once a
-/// new tab in the project that stays. The tab's jar starts on its own worker,
-/// no step of the handover's, while the moved session's jar starts: its token
-/// is no handover's write, and no run-time check fires.
+/// The refuter's sixth round on #1423: `:detach project alpha`, then a new
+/// tab in the project that stays. The tab's jar starts on its own worker, no
+/// step of the handover's: its token is no handover's write, and no run-time
+/// check fires. Keys are dropped while the moved session's jar starts
+/// (#2037), so the tab is opened once the move is done: one typed sooner is
+/// dropped.
 #[test]
-fn a_tab_opened_while_a_moved_session_starts_fires_no_check() {
+fn a_tab_opened_after_a_move_fires_no_check() {
     let _turn = Turn::take();
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
@@ -2687,6 +2693,7 @@ fn a_tab_opened_while_a_moved_session_starts_fires_no_check() {
     let _before = running(&world, &[(a.pid(), jars + TABS)]);
     // The project in view is beta, which stays; alpha moves.
     a.type_keys(b":detach project alpha\r");
+    a.wait_drawn("runs on as session");
     // A tab running `cat`, which stays: an agent the test's PATH lacks
     // would exit, and its jar with it, before the count is read.
     a.type_keys(b"\x01c\x15cat\r");
@@ -2742,17 +2749,18 @@ cases! {
     upgrade_task_released: Upgrade, "upgrade.released:3", Restore, Task;
     upgrade_capture_released: Upgrade, "upgrade.released:3", Restore, Capture;
     move_saved: DetachProject, "move.saved", Restore, Tabs;
-    move_first_released: DetachProject, "move.released:1", Restore, Tabs;
-    move_last_released: DetachProject, "move.released:2", Restore, Tabs;
-    move_resaved: DetachProject, "move.resaved", Restore, Tabs;
     move_token_saved: DetachProject, "session.token-saved", Restore, Tabs;
     move_jar_started: DetachProject, "move.jar-started", Attach, Tabs;
-    move_task_resaved: DetachProject, "move.resaved", Restore, Task;
+    move_first_released: DetachProject, "move.released:1", Attach, Tabs;
+    move_last_released: DetachProject, "move.released:2", Attach, Tabs;
+    move_resaved: DetachProject, "move.resaved", Attach, Tabs;
     move_task_jar_started: DetachProject, "move.jar-started", Attach, Task;
+    move_task_resaved: DetachProject, "move.resaved", Attach, Task;
+    move_kept: DetachProjectRefused, "move.kept", Restore, Tabs;
     move_tab_saved: DetachTab, "move-tab.saved", Restore, Tabs;
-    move_tab_released: DetachTab, "move-tab.released", Restore, Tabs;
-    move_tab_resaved: DetachTab, "move-tab.resaved", Restore, Tabs;
     move_tab_jar_started: DetachTab, "move.jar-started", Attach, Tabs;
+    move_tab_released: DetachTab, "move-tab.released", Attach, Tabs;
+    move_tab_resaved: DetachTab, "move-tab.resaved", Attach, Tabs;
     release_saved: AttachProjectGiver, "release.saved", Restore, Tabs;
     release_token_forgotten: AttachProjectGiver, "release.token-forgotten", Restore, Tabs;
     release_first_released: AttachProjectGiver, "release.released:1", Restore, Tabs;

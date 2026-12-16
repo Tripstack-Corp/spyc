@@ -9,7 +9,7 @@ mod lists;
 use lists::*;
 
 /// Every point, as the enum lists them.
-const ALL: [Point; 22] = [
+const ALL: [Point; 23] = [
     Point::DetachSaved,
     Point::SessionTokenSaved,
     Point::DetachJarStarted,
@@ -24,6 +24,7 @@ const ALL: [Point; 22] = [
     Point::MoveTabSaved,
     Point::MoveTabReleased,
     Point::MoveTabResaved,
+    Point::MoveKept,
     Point::ReleaseSaved,
     Point::ReleaseTokenForgotten,
     Point::ReleaseReleased,

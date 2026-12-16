@@ -926,9 +926,8 @@ pub const HANDED_OVER_BY: &str = "--handed-over-by";
 pub const HANDED_OVER_SESSION: &str = "--handed-over-session";
 
 /// What a quit, `spyc shutdown` or an MCP call that changes the session is
-/// told while `^d`'s session jar starts.
-pub(super) const MID_HANDOVER: &str =
-    "spyc is moving into its session's own jar: ask again once it has";
+/// told while the jar a `^d` or a `:detach` hands a session to starts.
+pub(super) const MID_HANDOVER: &str = "a session is moving into its own jar: ask again once it has";
 
 /// The save a spyc in its own jar, named `name` at `address`, restores: the
 /// one `handed` names, from the `^d` that started it, else the newest one

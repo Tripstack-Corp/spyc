@@ -28,10 +28,12 @@
 //! - `:upgrade` in spyc's own jar: `upgrade.saved`, `upgrade.released` (once
 //!   per tab, task and capture).
 //! - `:detach project`: `move.saved` (the new session on disk),
-//!   `move.released` (once per tab), `move.resaved` (this session saved
-//!   without the project), `session.token-saved`, `move.jar-started`.
-//!   `:detach tab`: `move-tab.saved`, `move-tab.released`,
-//!   `move-tab.resaved`, then the same start.
+//!   `session.token-saved`, `move.jar-started` (the new session's jar runs,
+//!   its spyc waiting for this one's jars), `move.released` (once per tab),
+//!   `move.resaved` (this session saved without the project), or
+//!   `move.kept` (the new session's file removed when its jar didn't start).
+//!   `:detach tab`: `move-tab.saved`, the same start, `move-tab.released`,
+//!   `move-tab.resaved`, or `move.kept`.
 //! - `:attach project` and `:attach tab`, in the spyc that gives its session
 //!   up (`spyc/release`): `release.saved`, then, once its answer is
 //!   written, `release.token-forgotten` and `release.released` (once per
@@ -83,6 +85,7 @@ pub enum Point {
     MoveTabSaved,
     MoveTabReleased,
     MoveTabResaved,
+    MoveKept,
     ReleaseSaved,
     ReleaseTokenForgotten,
     ReleaseReleased,
@@ -112,6 +115,7 @@ impl Point {
             Self::MoveTabSaved => "move-tab.saved",
             Self::MoveTabReleased => "move-tab.released",
             Self::MoveTabResaved => "move-tab.resaved",
+            Self::MoveKept => "move.kept",
             Self::ReleaseSaved => "release.saved",
             Self::ReleaseTokenForgotten => "release.token-forgotten",
             Self::ReleaseReleased => "release.released",

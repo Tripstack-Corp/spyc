@@ -1,10 +1,12 @@
 //! `:detach tab [N]`: one tab leaves this spyc for a session of its own,
-//! its project copied there with that tab alone ([`super`] tells how).
+//! its project copied there with that tab alone ([`super`] tells how). The
+//! session is saved, then its own jar started, and only once that jar runs is
+//! the tab's jar let go (`super::Moving::Tab`), as for `:detach project`.
 
 use std::collections::HashSet;
 
 use super::super::App;
-use super::unused_session_name;
+use super::{Moving, unused_session_name};
 use crate::handover_fault::{self, Point};
 use crate::state::sessions::Manifest;
 
@@ -54,8 +56,12 @@ impl App {
             .map_or_default(|p| p.anchor().to_path_buf());
         self.state
             .note_event(&format!("detaching tab {label} into session {name}"));
-        self.let_tab_go(index, pane_id, owner, &name);
-        self.start_moved_session(label, name, cwd);
+        let moving = Moving::Tab {
+            project: self.state.active,
+            pane_id,
+            owner,
+        };
+        self.start_moved_session(moving, label, name, manifest.id, cwd);
     }
 
     /// The index of tab `n` of the project in view, the active one for none;
@@ -118,13 +124,16 @@ impl App {
         Some(self.session_of(project, &owners, name))
     }
 
-    /// Let tab `index` of the project in view go, its program running on: end
-    /// the connection to its jar, close its agent's MCP connection as it next
-    /// speaks, and close the tab, its claims gone with it, the user left on
-    /// the tab they were on; then save this session without it.
-    fn let_tab_go(&mut self, index: usize, pane_id: String, owner: String, name: &str) {
+    /// Let tab `pane_id` of the project in view go, its program running on:
+    /// end the connection to its jar, close its agent's MCP connection as it
+    /// next speaks, and close the tab, its claims gone with it, the user left
+    /// on the tab they were on; then save this session without it.
+    pub(super) fn let_tab_go(&mut self, pane_id: &str, owner: String, name: &str) {
         let _step = crate::handover_fault::step();
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
+            return;
+        };
+        let Some(index) = tabs.tabs().iter().position(|e| e.info.id == pane_id) else {
             return;
         };
         let users = tabs.active_info().id.clone();
@@ -138,7 +147,7 @@ impl App {
         {
             tabs.switch_to(back);
         }
-        crate::mcp::panes_moved(vec![pane_id]);
+        crate::mcp::panes_moved(vec![pane_id.to_string()]);
         if !owner.is_empty() {
             self.drop_claims_of(
                 &HashSet::from([owner]),
@@ -148,7 +157,7 @@ impl App {
         if self.autosave_session() {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         }
-        spyc_jar::panic_at::paused(spyc_jar::panic_at::Point::MoveTabResaved);
+        crate::pause::at("move-tab.resaved");
         handover_fault::reached(Point::MoveTabResaved);
     }
 }

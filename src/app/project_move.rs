@@ -2,15 +2,19 @@
 //! its own, its tabs running on in their jars. spyc saves the project as a
 //! session under a new name, synced to disk before any jar is let go, so a
 //! crash at any point leaves the project's tabs running and a file that says
-//! where they are (finding 6). Then it ends its connection to each of the
-//! project's jars as a crash would, drops the project without signalling a
-//! program, and starts the session's own jar with a spyc in it at once. That
-//! spyc restores the session by its name and takes the jars back
-//! (`detach::restore_own_session`), as after `^d`, and `spyc attach NAME`
-//! reaches it. It is started as a `^d`'s is (`detach::handover_argv`), told
-//! this spyc's pid: a jar that still names this spyc, which has ended its
+//! where they are (finding 6). Then, as `^d` does (SPYC-TRAP
+//! `handover-ready-before-release`), it starts the session's own jar with a
+//! spyc in it at once, keys dropped meanwhile; only once that jar runs does it
+//! end its connection to each of the project's jars as a crash would and drop
+//! the project without signalling a program. That spyc restores the session
+//! by its name and takes each jar back as this spyc lets it go
+//! (`detach::restore_own_session`, `pane::jar::take`), and `spyc attach
+//! NAME` reaches it. It is started as a `^d`'s is (`detach::handover_argv`),
+//! told this spyc's pid: a jar that still names this spyc, which has ended its
 //! connection but runs on, is waited for until it lets go, never taken for
-//! another spyc's and left detached (#2133).
+//! another spyc's and left detached (#2133). When the jar doesn't start, the
+//! project stays, every jar still this spyc's, and the moved session's file
+//! goes (#2037).
 //!
 //! What a save doesn't keep goes with the project too: its tabs' scope claims,
 //! and each tab's last status report (`SavedTab::live`), since an agent
@@ -53,7 +57,7 @@ use crate::handover_fault::{self, Point};
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 use crate::state::scope_registry::ScopeClaim;
 use crate::state::sessions::{Held, MANIFEST_VERSION, Manifest, SavedLive};
-pub(super) use moved_start::{MovedStart, MovedWait};
+pub(super) use moved_start::{MovedStart, MovedWait, Moving};
 
 /// `:detach`, `:detach project [name]` and `:detach tab [N]`.
 pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
@@ -114,8 +118,7 @@ impl App {
             .map_or_default(|p| p.anchor().to_path_buf());
         self.state
             .note_event(&format!("detaching project {label} into session {name}"));
-        self.let_project_go(id, &name);
-        self.start_moved_session(label, name, cwd);
+        self.start_moved_session(Moving::Project(id), label, name, manifest.id, cwd);
     }
 
     /// The project `named` names, the one in view for none, unless it is the
@@ -793,7 +796,18 @@ mod tests {
         crate::state::with_state_root(&dir.join("state"), || {
             let mut app = App::test_app(dir.to_path_buf());
             app.runtime.jar_place = Some(held_jar_place(dir));
-            app.start_moved_session("ANISE".into(), "MOVE_NAME".into(), dir.to_path_buf());
+            let moving = Moving::Tab {
+                project: app.state.active,
+                pane_id: "MOVED_PANE".into(),
+                owner: String::new(),
+            };
+            app.start_moved_session(
+                moving,
+                "ANISE".into(),
+                "MOVE_NAME".into(),
+                0,
+                dir.to_path_buf(),
+            );
             let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
             assert!(
                 shown.contains("MOVE_NAME's jar hasn't answered")
@@ -870,7 +884,18 @@ mod tests {
                 std::fs::write(spyc_jar::lock::path(&socket), b"").unwrap();
             }
             app.runtime.jar_place = Some(place);
-            app.start_moved_session("ANISE".into(), "MOVE_NAME".into(), dir.to_path_buf());
+            let moving = Moving::Tab {
+                project: app.state.active,
+                pane_id: "MOVED_PANE".into(),
+                owner: String::new(),
+            };
+            app.start_moved_session(
+                moving,
+                "ANISE".into(),
+                "MOVE_NAME".into(),
+                0,
+                dir.to_path_buf(),
+            );
             let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
             if shown.contains("hasn't answered") {
                 super::cmd_detach(&mut app, "project");
