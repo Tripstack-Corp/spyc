@@ -10,6 +10,13 @@
 //! while a detach lets its jars go, and a look that found the jars with no
 //! owner but reads the sessions only once their taker has saved the moved
 //! session as its own, a running spyc's.
+//!
+//! #2037: a session a handover gives to the spyc in its own jar is that
+//! spyc's once the jar runs. `spyc -r` started then marks it `running` and
+//! restores only a copy, which names none of its jars, and the session's own
+//! spyc takes them all. A running spyc's session holds only the jars a spyc
+//! owns: once the spyc that took a session's jars from it has ended, a new
+//! spyc offers them, and `r` there takes the same programs back.
 
 use super::*;
 
@@ -594,4 +601,352 @@ fn a_ctrl_d_restores_its_own_save_not_a_newer_crashed_one_under_its_name() {
         &world,
         "a ^d's restore beside a crashed save under its name",
     );
+}
+
+/// What the `-r` picker draws on session `name`'s row just after the
+/// name, squeezed: its status column, `running` or blank, then its age.
+fn picker_status(text: &str, name: &str) -> String {
+    let Some(at) = text.rfind(name).map(|at| at + name.len()) else {
+        return String::new();
+    };
+    let end = (at + 80..text.len().min(at + 120))
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(text.len());
+    squeezed(&text[at..end])
+}
+
+/// `spyc -r` while a handover gives session `name` to the spyc in its own
+/// jar, held before that spyc takes anything: the picker marks it
+/// `running`, and picked, it is restored as a copy, whose own saved session
+/// names none of `jars`. The `-r` spyc.
+fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
+    let home = world.home("hd", 0);
+    let d = Spyc::start_with(
+        world,
+        Path::new(env!("CARGO_BIN_EXE_spyc")),
+        (&home, &world.root),
+        &["-r"],
+        &[("SPYC_PAUSE_AT", "none:/nonexistent")],
+    );
+    let mut number = None;
+    eventually(
+        &format!("the -r picker lists {name}"),
+        || {
+            number = picker_number(&d.text(), name);
+            number.is_some()
+        },
+        || d.tail(),
+    );
+    let status = picker_status(&d.text(), name);
+    assert!(
+        status.starts_with("running"),
+        "the -r picker offers {name}, which a handover gives the spyc in its own jar, as no \
+         spyc's: its row goes on {status:?}; {}",
+        d.tail()
+    );
+    d.type_keys(&[number.unwrap()]);
+    eventually(
+        "the -r spyc saves what it restored",
+        || world.saved().iter().any(|m| m.pid == Some(d.pid())),
+        || d.tail(),
+    );
+    let its: Vec<PathBuf> = world
+        .saved()
+        .into_iter()
+        .filter(|m| m.pid == Some(d.pid()))
+        .flat_map(|m| m.jars)
+        .collect();
+    assert!(
+        !jars.iter().any(|j| its.contains(j)),
+        "the -r spyc restored {name} as its own, naming its jars {its:?}; {}",
+        d.tail()
+    );
+    d
+}
+
+/// Every jar in `before` holds the program it held, and `owner` owns
+/// `jars`.
+fn kept_for(world: &World, before: &Before, jars: &[PathBuf], owner: i32) {
+    wait_owned(world, jars, owner);
+    for (socket, program) in &before.jars {
+        if let Err(why) = program_held(socket, *program) {
+            panic!("after the -r spyc's copy: {why}");
+        }
+    }
+}
+
+/// #2037: `^d` in a plain spyc, the spyc in the session's own jar held at
+/// `app.new`: `spyc -r` restores only a copy, and the session's spyc takes
+/// both jars.
+#[test]
+fn spyc_r_mid_ctrl_d_restores_only_a_copy() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("app.new");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("ha", TABS);
+    let alpha = world.project("alpha");
+    let mut a = Spyc::start(&world, spyc, (&home, &alpha), &[], None);
+    drop(hold(&go, "the first spyc stands at app.new"));
+    a.wait_drawn("alpha-files.txt");
+    let before = running(&world, &[(a.pid(), TABS)]);
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    let gate = hold(&go, "the session jar's spyc stands at app.new");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    handed_over(&world, &jars, "^d held");
+    let name = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none())
+        .unwrap()
+        .name;
+    let _d = spyc_r_restores_a_copy(&world, &name, &jars);
+    drop(gate);
+    eventually(
+        "the session's jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        String::new,
+    );
+    let taker = answered_pid(&world.sessions()[0], "program_pid");
+    kept_for(&world, &before, &jars, taker);
+    no_check_fired(&world, "after the ^d");
+}
+
+/// #2037: `:upgrade` in a session's own jar, the upgraded image held at
+/// `app.new`: `spyc -r` restores only a copy, and the upgraded spyc takes
+/// both jars back.
+#[test]
+fn spyc_r_mid_upgrade_restores_only_a_copy() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("app.new");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let bin = world.root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let installed = bin.join("spyc");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let _ = std::process::Command::new(&installed)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("ha", TABS);
+    let alpha = world.project("alpha");
+    let mut a = Spyc::start(&world, &installed, (&home, &alpha), &[], None);
+    drop(hold(&go, "the first spyc stands at app.new"));
+    a.wait_drawn("alpha-files.txt");
+    let before = running(&world, &[(a.pid(), TABS)]);
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    drop(hold(&go, "the session jar's spyc stands at app.new"));
+    eventually(
+        "the session's jar runs",
+        || world.sessions().len() == 1,
+        String::new,
+    );
+    let socket = world.sessions().remove(0);
+    let own = answered_pid(&socket, "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, own);
+    std::fs::File::open(&installed)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + Duration::from_secs(3600))
+        .unwrap();
+    let terminal = Terminal::attach(&world, &socket);
+    eventually(
+        "spyc draws on the attached terminal",
+        || terminal.text().contains("alpha-files.txt"),
+        || terminal.text(),
+    );
+    terminal.type_keys(b":upgrade\r");
+    let gate = hold(&go, "the upgraded image stands at app.new");
+    handed_over(&world, &jars, ":upgrade held");
+    let name = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none())
+        .unwrap()
+        .name;
+    let _d = spyc_r_restores_a_copy(&world, &name, &jars);
+    drop(gate);
+    drop(terminal);
+    kept_for(&world, &before, &jars, own);
+    no_check_fired(&world, "after the :upgrade");
+}
+
+/// #2037: `:detach project alpha`, the spyc in the moved session's own jar
+/// held at `app.new`, every moved jar let go: `spyc -r` restores only a
+/// copy, and the moved session's spyc takes both jars.
+#[test]
+fn spyc_r_once_a_detached_projects_jar_runs_restores_only_a_copy() {
+    let _turn = Turn::take();
+    let (world, go) = World::pausing_spyc_at("app.new");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = world.home("ha", TABS);
+    let alpha = world.project("alpha");
+    let a = Spyc::start(&world, spyc, (&home, &alpha), &[], None);
+    drop(hold(&go, "the first spyc stands at app.new"));
+    a.wait_drawn("alpha-files.txt");
+    let beta = world.project("beta");
+    a.type_keys(b" n\x15");
+    a.type_keys(format!("{}\r", beta.display()).as_bytes());
+    a.wait_drawn("beta-files.txt");
+    let before = running(&world, &[(a.pid(), 2 * TABS)]);
+    a.type_keys(b":detach project alpha\r");
+    let gate = hold(&go, "the moved session's spyc stands at app.new");
+    let moved_session = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none())
+        .expect("the moved session");
+    let moved = moved_session.jars.clone();
+    assert_eq!(
+        moved.len(),
+        TABS,
+        "premise: the moved session names alpha's jars"
+    );
+    handed_over(&world, &moved, ":detach project held");
+    let _d = spyc_r_restores_a_copy(&world, &moved_session.name, &moved);
+    drop(gate);
+    eventually(
+        "the moved session's own jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        || a.tail(),
+    );
+    let taker = answered_pid(&world.sessions()[0], "program_pid");
+    kept_for(&world, &before, &moved, taker);
+    no_check_fired(&world, "after the detach");
+}
+
+/// How many keys a spyc dropped as read before its pop-up was drawn, by its
+/// debug log.
+fn keys_dropped(world: &World) -> usize {
+    std::fs::read_dir(world.state().join("spyc"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .map(|text| {
+            text.lines()
+                .filter(|l| l.contains("orphan jars: key dropped"))
+                .count()
+        })
+        .sum()
+}
+
+/// #2037, #1965's F1: `spyc -r` took the moved jars while `:detach project`
+/// stood at `move.resaved`, before the moved session's jar ran, and the
+/// moved session's spyc came up with both tabs held by the `-r` spyc. That
+/// spyc ends as a crash would: the jars have no owner, named by the running
+/// session of a spyc that doesn't own them. A new spyc offers both, and `r`
+/// there takes the same programs back.
+#[test]
+fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
+    let _turn = Turn::take();
+    let (world, go_a) = World::pausing_spyc_at("move.resaved");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let (a, before, gate_a, moved) = detach_held(&world, &go_a);
+    let name = world
+        .saved()
+        .into_iter()
+        .find(|m| m.pid.is_none())
+        .unwrap()
+        .name;
+    let home = world.home("hd", 0);
+    let d = Spyc::start_with(
+        &world,
+        spyc,
+        (&home, &world.root),
+        &["-r"],
+        &[("SPYC_PAUSE_AT", "none:/nonexistent")],
+    );
+    let mut number = None;
+    eventually(
+        &format!("the -r picker lists {name}"),
+        || {
+            number = picker_number(&d.text(), &name);
+            number.is_some()
+        },
+        || d.tail(),
+    );
+    d.type_keys(&[number.unwrap()]);
+    wait_owned(&world, &moved, d.pid());
+    drop(gate_a);
+    eventually(
+        "the moved session's own jar runs its spyc",
+        || world.sessions().len() == 1 && pid_of(&world.sessions()[0], "program_pid").is_some(),
+        || a.tail(),
+    );
+    let s = answered_pid(&world.sessions()[0], "program_pid");
+    let term = Terminal::attach(&world, &world.sessions()[0]);
+    eventually(
+        "premise: the moved session's spyc says its tabs run for another spyc",
+        || squeezed(&term.text()).contains("foranotherspyc"),
+        || term.text(),
+    );
+    let d_pid = d.pid();
+    let killed = std::process::Command::new("kill")
+        .arg("-9")
+        .arg(d_pid.to_string())
+        .fork_status()
+        .unwrap();
+    assert!(killed.success(), "kill -9 {d_pid}");
+    // Reaped here: a killed child the test still holds reads as alive.
+    drop(d);
+    eventually("the -r spyc is gone", || !alive(d_pid), String::new);
+    eventually(
+        "premise: the moved jars have no owner, named by the session of a running spyc",
+        || {
+            moved.iter().all(|j| ownerless(j))
+                && world
+                    .saved()
+                    .iter()
+                    .any(|m| m.pid == Some(s) && moved.iter().all(|j| m.jars.contains(j)))
+        },
+        || format!("{:?}", world.saved()),
+    );
+    let c = third_spyc(&world, "gamma", None);
+    let said = its_look(&world, &c);
+    assert_eq!(
+        said,
+        format!("{LOOKED}{TABS}"),
+        "jars no spyc owns, named by a running spyc's session, weren't offered; {}",
+        c.tail()
+    );
+    eventually(
+        "the third spyc draws its offer",
+        || squeezed(&c.text()).contains("nospycowns"),
+        || c.tail(),
+    );
+    let mut sent = 0;
+    eventually(
+        "r in the third spyc takes the moved jars back",
+        || {
+            if moved
+                .iter()
+                .all(|j| pid_of(j, "owner_pid") == Some(c.pid()))
+            {
+                return true;
+            }
+            if sent == 0 || keys_dropped(&world) >= sent {
+                c.type_keys(b"r");
+                sent += 1;
+            }
+            false
+        },
+        || c.tail(),
+    );
+    nothing_lost(&world, &before, "r took the jars no spyc owned back");
+    no_check_fired(&world, "after the -r spyc ended");
 }
