@@ -564,6 +564,10 @@ mod tests {
         }
         .shown_ended()
         .expect_err("a start refuses beside what runs under the program's group id");
+        assert!(
+            refused.left.iter().all(|(pid, _)| *pid != member),
+            "a start's refusal carries pid {member}, a later group's, for what says it: {refused:?}"
+        );
         let carried = refused.to_string();
         let why = super::said(refused.into(), None).to_string();
         for text in [&carried, &why] {
