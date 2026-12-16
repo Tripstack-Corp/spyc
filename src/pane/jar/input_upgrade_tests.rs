@@ -1,7 +1,9 @@
 //! A jarred tab's input while an upgrade is asked over the same connection
 //! (#2073): a jar's upgrade thread sends its refusal whenever its park ends,
 //! out of the order of the connection's frames, so it can fall between the
-//! pings around an input frame. It answers the upgrade, never the frame.
+//! pings around an input frame. It answers the upgrade, never the frame;
+//! and input a jar refuses with an upgrade's reason once the upgrade has its
+//! answer, as one held after a failed upgrade does, is never taken as sent.
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -153,6 +155,113 @@ mod checks {
         );
     }
 
+    /// The frames the fake jar takes until a write ends in `END`, `END` left
+    /// out.
+    fn taken_until_end(jar: &super::super::fake::FakeJar) -> Vec<u8> {
+        use super::super::fake::Heard;
+        use spyc_jar::proto::Msg;
+        let mut took = Vec::new();
+        while !took.ends_with(b"END") {
+            match jar.heard_for("the paste's frames, then the key") {
+                Heard::Frame(Msg::Input { bytes }) => took.extend(bytes),
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed; the jar took {} bytes", took.len()),
+            }
+        }
+        took.truncate(took.len() - 3);
+        took
+    }
+
+    /// Ask the fake jar's tab for an upgrade, on a thread of its own, and
+    /// wait until the jar has the request: the answer comes on the channel.
+    fn upgrade_asked(
+        jar: &super::super::fake::FakeJar,
+        host: &PtyHost,
+    ) -> mpsc::Receiver<UpgradeAnswer> {
+        use super::super::fake::Heard;
+        use spyc_jar::proto::Msg;
+        let signals = host.jar_signals().expect("a jarred host's signals");
+        let (tx, answered) = mpsc::channel();
+        std::thread::spawn(move || {
+            let asked = signals.upgrade(Path::new("/nowhere/spyc-jar"), Duration::from_secs(5));
+            let _ = tx.send(asked);
+        });
+        loop {
+            match jar.heard_for("the upgrade's request") {
+                Heard::Frame(Msg::Upgrade { .. }) => return answered,
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed"),
+            }
+        }
+    }
+
+    /// A jar held after a failed upgrade tells its connection so, unasked,
+    /// which answers the upgrade asked over it, then refuses every frame with
+    /// the same reason. Input it refuses so is never taken as sent: the write
+    /// stops at the refused frame, and the tab says none of it went.
+    #[test]
+    fn input_a_jar_held_after_a_failed_upgrade_refuses_is_never_taken_as_sent() {
+        use super::super::fake::host_in_fake_jar;
+        use spyc_jar::proto::Msg;
+        let (mut jar, mut host) = host_in_fake_jar(std::process::id());
+        let answered = upgrade_asked(&jar, &host);
+        jar.send(&Msg::Refused {
+            reason: proto::reason::UPGRADE_FAILED,
+            why: "the new image couldn't resume".into(),
+        });
+        let answer = answered.recv().expect("the upgrade's answer");
+        assert!(
+            matches!(answer, UpgradeAnswer::Refused(_)),
+            "premise: the upgrade hears that it failed: {answer:?}"
+        );
+        jar.refuse_inputs(1, proto::reason::UPGRADE_FAILED);
+        let paste = bracketed(&lines(3 << 20, b'f'));
+        host.write_confirmed_pipe(paste.clone())
+            .expect("the paste is taken");
+        host.write_all(b"END")
+            .expect("a key after the paste is taken");
+        let took = taken_until_end(&jar);
+        let notes = host.take_jar_notes();
+        let not_sent = ["input not sent: its jar no longer takes this tab's input"];
+        assert!(
+            took.is_empty() && notes == not_sent,
+            "the jar took {} of the paste's {} bytes, its first frame refused; the tab said \
+             {notes:?}",
+            took.len(),
+            paste.len()
+        );
+    }
+
+    /// A refusal that answers no frame of the input's, heard while no input
+    /// waits on the jar, is said as the jar's refusal of a request, never
+    /// kept for the input (C4). The upgrade's answer comes behind it on the
+    /// same connection, so once the upgrade has its answer, the tab has heard
+    /// the refusal.
+    #[test]
+    fn a_refusal_while_no_input_waits_is_said_never_kept_for_the_input() {
+        use super::super::fake::host_in_fake_jar;
+        use spyc_jar::proto::Msg;
+        let (mut jar, host) = host_in_fake_jar(std::process::id());
+        jar.send(&Msg::Refused {
+            reason: proto::reason::INVALID,
+            why: "a snapshot too big to hand back".into(),
+        });
+        let answered = upgrade_asked(&jar, &host);
+        jar.send(&Msg::Upgraded {
+            build: "later".into(),
+        });
+        let answer = answered.recv().expect("the upgrade's answer");
+        assert_eq!(
+            answer,
+            UpgradeAnswer::Upgraded("later".into()),
+            "premise: the upgrade hears its answer"
+        );
+        assert_eq!(
+            host.take_jar_notes(),
+            ["its jar refused a request: a snapshot too big to hand back"]
+        );
+    }
+
     /// With a real jar: an upgrade asked as a paste goes. The jar's reader is
     /// held inside the paste's first pair (its first ping answered, the frame
     /// being queued), so the upgrade can't park it and is refused busy, its
@@ -212,22 +321,10 @@ mod checks {
     /// it went.
     #[test]
     fn input_refused_with_an_upgrades_reason_after_it_upgraded_is_never_taken_as_sent() {
-        use super::super::fake::{Heard, host_in_fake_jar};
+        use super::super::fake::host_in_fake_jar;
         use spyc_jar::proto::Msg;
         let (mut jar, mut host) = host_in_fake_jar(std::process::id());
-        let signals = host.jar_signals().expect("a jarred host's signals");
-        let (tx, answered) = mpsc::channel();
-        std::thread::spawn(move || {
-            let asked = signals.upgrade(Path::new("/nowhere/spyc-jar"), Duration::from_secs(5));
-            let _ = tx.send(asked);
-        });
-        loop {
-            match jar.heard_for("the upgrade's request") {
-                Heard::Frame(Msg::Upgrade { .. }) => break,
-                Heard::Frame(_) => {}
-                Heard::Closed => panic!("the connection closed"),
-            }
-        }
+        let answered = upgrade_asked(&jar, &host);
         jar.send(&Msg::Upgraded {
             build: "later".into(),
         });
@@ -243,15 +340,7 @@ mod checks {
             .expect("the paste is taken");
         host.write_all(b"END")
             .expect("a key after the paste is taken");
-        let mut took = Vec::new();
-        while !took.ends_with(b"END") {
-            match jar.heard_for("the paste's frames, then the key") {
-                Heard::Frame(Msg::Input { bytes }) => took.extend(bytes),
-                Heard::Frame(_) => {}
-                Heard::Closed => panic!("the connection closed; the jar took {} bytes", took.len()),
-            }
-        }
-        took.truncate(took.len() - 3);
+        let took = taken_until_end(&jar);
         let notes = host.take_jar_notes();
         let not_sent = ["input not sent: its jar no longer takes this tab's input"];
         assert!(

@@ -368,6 +368,104 @@ mod checks {
         );
     }
 
+    /// The tab says when input waits for its program to read: a paste the
+    /// jar refused while full is held, not lost, and the user hears so.
+    #[test]
+    fn input_the_jar_refuses_while_full_is_held_and_the_tab_says_so() {
+        use super::super::fake::{Heard, host_in_fake_jar};
+        use spyc_jar::proto::Msg;
+        let (jar, mut host) = host_in_fake_jar(std::process::id());
+        jar.refuse_inputs(2, proto::reason::INVALID);
+        let paste = bracketed(&lines(2 << 20, b'd'));
+        host.write_confirmed_pipe(paste.clone())
+            .expect("the paste is taken");
+        let mut took = Vec::new();
+        while took.len() < paste.len() {
+            match jar.heard_for("the paste's frames") {
+                Heard::Frame(Msg::Input { bytes }) => took.extend(bytes),
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed; the jar took {} bytes", took.len()),
+            }
+        }
+        assert!(
+            took == paste,
+            "the jar took {}",
+            paste_read(&took, &[], &paste)
+        );
+        let notes = host.take_jar_notes();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.starts_with("input waits: the program isn't reading its input; ")),
+            "the tab said: {notes:?}"
+        );
+    }
+
+    /// A frame the jar refuses otherwise than for a full inbox (here as
+    /// once the owner's lease has gone) ends the write there: no later part
+    /// of it is sent, so the program never reads one without what came
+    /// before it, and the tab says how much went. The next write goes on
+    /// its own.
+    #[test]
+    fn a_write_the_jar_stops_taking_sends_nothing_after_the_refused_frame_and_says_so() {
+        use super::super::fake::{Heard, host_in_fake_jar};
+        use spyc_jar::proto::Msg;
+        let (jar, mut host) = host_in_fake_jar(std::process::id());
+        jar.refuse_inputs_after(1, 1, proto::reason::ROLE_NOT_PERMITTED);
+        let paste = bracketed(&lines(3 << 20, b'e'));
+        host.write_confirmed_pipe(paste.clone())
+            .expect("the paste is taken");
+        host.write_all(b"END")
+            .expect("a key after the paste is taken");
+        let mut took = Vec::new();
+        while !took.ends_with(b"END") {
+            match jar.heard_for("the paste's first frame, then the key") {
+                Heard::Frame(Msg::Input { bytes }) => took.extend(bytes),
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed; the jar took {} bytes", took.len()),
+            }
+        }
+        took.truncate(took.len() - 3);
+        assert!(
+            took == paste[..1 << 20],
+            "the jar took {}: the paste's first frame alone, the frame after it refused",
+            paste_read(&took, &[], &paste)
+        );
+        assert_eq!(
+            first_note(&host),
+            format!(
+                "input cut: {} of {} bytes went, then its jar no longer takes this tab's input",
+                1 << 20,
+                paste.len()
+            )
+        );
+    }
+
+    /// A write waiting on the jar's answer ends with its connection: a batch
+    /// sent to a jar that stopped reading, then went, doesn't hold the tab's
+    /// input queue.
+    #[test]
+    fn a_write_waiting_on_a_jar_that_goes_ends_with_its_connection() {
+        use super::super::fake::host_in_fake_jar;
+        let (jar, mut host) = host_in_fake_jar(std::process::id());
+        let _held = jar.hold();
+        host.write_all(b"typed as the jar reads nothing")
+            .expect("queued");
+        jar.vanish();
+        let big = vec![b'x'; crate::pane::pty_host::MAX_INPUT_BYTES];
+        let mut patience =
+            crate::patience::Patience::new("the tab's input queue to drain once its jar went");
+        loop {
+            match host.write_all(&big) {
+                Ok(()) => break,
+                Err(e) if format!("{e:#}").contains("queue full") => {}
+                Err(e) => panic!("refused otherwise: {e:#}"),
+            }
+            patience.tick(|| "the batch sent before the jar went still holds the queue".into());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// The control: the same pipe and the same key, with no jar.
     #[test]
     fn a_pipe_over_the_frame_limit_leaves_a_tabs_input_working_without_a_jar() {

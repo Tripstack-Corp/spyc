@@ -812,9 +812,12 @@ retry after the child resumes reading. A single paste over 8 MiB gets a separate
 size-limit error; retrying that paste cannot help.
 
 A tab whose program runs in a jar counts what waits on its way to the jar
-toward the same 8 MiB. When the jar refuses input because its program has
-left 16 MiB unread, the tab says what the jar said: `its jar refused a
-request: the program isn't reading its input`.
+toward the same 8 MiB. Its jar holds up to 16 MiB the program hasn't read;
+past that, input waits in spyc until the program reads, as it would in a
+terminal, and the tab says `input waits:` with the jar's reason and how many
+bytes wait. A paste reaches the program whole and in order: no part of it goes ahead of a part
+still waiting. If the jar stops taking the tab's input partway, nothing
+after that goes, and the tab says how much went (`input cut: …`).
 
 File piping (`^a P`) above 8 MiB shows the size and asks `y/N` before sending.
 Only an unmodified `y`/`Y` proceeds; Enter, Esc and other keys cancel without

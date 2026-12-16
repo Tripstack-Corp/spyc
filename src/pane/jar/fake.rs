@@ -84,7 +84,13 @@ impl FakeJar {
     /// (`reason::INVALID`) or once the owner's lease has gone: the test
     /// hears none of them. Every other frame is taken.
     pub fn refuse_inputs(&self, n: usize, reason: u16) {
+        self.refuse_inputs_after(0, n, reason);
+    }
+
+    /// [`Self::refuse_inputs`], once `skip` such frames have been taken.
+    pub fn refuse_inputs_after(&self, skip: usize, n: usize, reason: u16) {
         self.refusing.reason.store(usize::from(reason), SeqCst);
+        self.refusing.skip.store(skip, SeqCst);
         self.refusing.left.store(n, SeqCst);
     }
 
@@ -147,6 +153,7 @@ impl FakeJar {
 /// The `Input` frames a [`FakeJar`] is to refuse.
 #[derive(Clone, Default)]
 struct Refusing {
+    skip: Arc<AtomicUsize>,
     left: Arc<AtomicUsize>,
     reason: Arc<AtomicUsize>,
 }
@@ -158,7 +165,14 @@ impl Refusing {
         let Msg::Input { bytes } = m else {
             return None;
         };
-        if bytes.is_empty() {
+        if bytes.is_empty() || self.left.load(SeqCst) == 0 {
+            return None;
+        }
+        if self
+            .skip
+            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
             return None;
         }
         self.left

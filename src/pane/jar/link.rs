@@ -26,8 +26,12 @@ use super::place::{SocketState, state_after_end};
 use super::repaint::Repaint;
 
 mod gone;
+mod input;
 
 use gone::{GoneChild, GoneMaster, NoteReader};
+use input::JarWriter;
+
+pub(super) use input::Answers;
 
 /// What every half of one jarred pane shares.
 pub(super) struct Link {
@@ -49,6 +53,10 @@ pub(super) struct Link {
     /// The jar's answer to the upgrade this connection asked for (S3).
     pub upgrade: Mutex<Option<super::UpgradeAnswer>>,
     pub upgrade_answered: Condvar,
+    /// Upgrades asked over this connection the jar hasn't answered yet: a
+    /// refusal with an upgrade's reason answers one of them before any
+    /// input frame (#2073).
+    pub upgrades_unanswered: AtomicU32,
     /// What the jar refused of this connection's requests, for the user to
     /// hear (C4): input it couldn't take, said as a full input queue is.
     pub notes: Mutex<Vec<String>>,
@@ -76,6 +84,8 @@ pub(super) struct Link {
     pub handed: AtomicBool,
     /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
     pub answered: AtomicBool,
+    /// The jar's answers to the input sent over it (#2073).
+    pub input: input::Answers,
 }
 
 impl Link {
@@ -215,14 +225,45 @@ impl Link {
         self.upgrade_answered.notify_all();
     }
 
-    /// A refusal the jar sent: an upgrade's answers its waiter, and one no
-    /// waiter answers is still said, never dropped (C4). Its text came off
-    /// the socket, so only what a client shows of it goes on.
+    /// The jar's answer to an upgrade asked over this connection.
+    fn answer_asked_upgrade(&self, answer: super::UpgradeAnswer) {
+        self.upgrade_waited();
+        self.answer_upgrade(answer);
+    }
+
+    /// Whether an upgrade asked over this connection waited for an answer,
+    /// which it now has.
+    fn upgrade_waited(&self) -> bool {
+        self.upgrades_unanswered
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+            .is_ok()
+    }
+
+    /// A refusal the jar sent: an upgrade's answers its waiter, one between
+    /// the input's pongs answers that frame, and one nobody waits on is
+    /// still said, never dropped (C4). Its text came off the socket, so only
+    /// what a client shows of it goes on.
+    ///
+    /// The jar refuses an `Input` frame in the order of the connection's
+    /// frames: while its inbox is full (`INVALID`), or once this
+    /// connection's lease has gone (`ROLE_NOT_PERMITTED`). Its upgrade
+    /// thread sends an upgrade's refusal whenever the upgrade ends, out of
+    /// that order, so it can fall between an input frame's pongs; its reason
+    /// says whose it is. The one jar that refuses input with an upgrade's
+    /// reason is one held after a failed upgrade, which refuses every frame
+    /// with `UPGRADE_FAILED`; it tells each connection so first, unasked,
+    /// and that answers the upgrade asked over it. So an upgrade's reason
+    /// answers an upgrade while one waits, and only then the frame.
     fn heard_refusal(&self, reason: u16, why: &str) {
         let why = spyc_jar::clean::shown(why, spyc_jar::client::SHOWN_AT_MOST);
-        match super::UpgradeAnswer::refused(reason, why.clone()) {
-            Some(answer) => self.answer_upgrade(answer),
-            None => self.refused(&why),
+        let Some(answer) = super::UpgradeAnswer::refused(reason, why.clone()) else {
+            if !self.input.refusal(reason, &why) {
+                self.refused(&why);
+            }
+            return;
+        };
+        if self.upgrade_waited() || !self.input.refusal(reason, &why) {
+            self.answer_upgrade(answer);
         }
     }
 
@@ -230,7 +271,11 @@ impl Link {
     /// whoever says it. The note is the jar's text, whatever it says: a
     /// client acts on a refusal's reason, never its text (version 1's rule).
     fn refused(&self, why: &str) {
-        let note = format!("its jar refused a request: {why}");
+        self.say(format!("its jar refused a request: {why}"));
+    }
+
+    /// Keep `note` for the user, and wake whoever says it.
+    fn say(&self, note: String) {
         let mut notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
         if notes.last() != Some(&note) {
             notes.push(note);
@@ -266,6 +311,16 @@ impl Link {
             .unwrap_or_else(PoisonError::into_inner)
             .get_or_insert(status);
         self.exited.notify_all();
+        self.input.end();
+    }
+
+    /// A pong the jar sent: the restart's, or one of the input's.
+    fn heard_pong(&self, n: u64) {
+        if n == RESTART_PING {
+            self.heard_answer();
+        } else {
+            self.input.pong(n);
+        }
     }
 
     /// The jar answered the restart's ping: told under the exit's lock, which
@@ -395,10 +450,10 @@ pub(super) fn read_frames(
             Ok(Some(Msg::Upgraded { build })) => {
                 // Off the socket too, and shown when it isn't the build asked for.
                 let build = spyc_jar::clean::shown(&build, spyc_jar::client::SHOWN_AT_MOST);
-                link.answer_upgrade(super::UpgradeAnswer::Upgraded(build));
+                link.answer_asked_upgrade(super::UpgradeAnswer::Upgraded(build));
             }
             Ok(Some(Msg::Refused { reason, why })) => link.heard_refusal(reason, &why),
-            Ok(Some(Msg::Pong { n: RESTART_PING })) => link.heard_answer(),
+            Ok(Some(Msg::Pong { n })) => link.heard_pong(n),
             Ok(_) => {}
             Err(e) => {
                 connection_lost(&e, link, bytes, socket);
@@ -599,55 +654,6 @@ impl Read for JarReader {
         out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
         self.pos += n;
         Ok(n)
-    }
-}
-
-/// The most input one `Input` frame carries: well under the jar's frame
-/// limit, so a confirmed pipe of any size goes as frames in order (C5). A
-/// pipe is a bracketed paste, so the split changes nothing the program reads.
-const INPUT_CHUNK: usize = 1 << 20;
-const _: () = assert!(INPUT_CHUNK < spyc_jar::proto::MAX_FRAME / 2);
-
-/// Input, as `Input` frames of at most [`INPUT_CHUNK`] bytes each.
-struct JarWriter(Arc<Link>);
-
-impl JarWriter {
-    /// Wait while the connection holds more unwritten than a tab's input
-    /// queue may (C4): the input worker's batch stays in flight meanwhile,
-    /// so its bound counts what waits here, as a PTY's blocked write does.
-    /// Over once the connection ends.
-    fn room(&self) -> io::Result<()> {
-        while self.0.out.queued() > crate::pane::pty_host::MAX_INPUT_BYTES {
-            if self
-                .0
-                .exit
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_some()
-            {
-                return Err(io::Error::from(io::ErrorKind::BrokenPipe));
-            }
-            std::thread::sleep(ROOM_POLL);
-        }
-        Ok(())
-    }
-}
-
-/// How often a jarred tab's input looks for room on its connection.
-const ROOM_POLL: Duration = Duration::from_millis(10);
-
-impl Write for JarWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        for chunk in buf.chunks(INPUT_CHUNK) {
-            self.room()?;
-            self.0.out.send(&Msg::Input {
-                bytes: chunk.to_vec(),
-            })?;
-        }
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
     }
 }
 

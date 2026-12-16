@@ -514,6 +514,39 @@ impl Outbox {
         })
     }
 
+    /// Queue `msgs` one after the other, no other sender's frame between
+    /// them: a jar answers a connection's frames in order, so a frame sent
+    /// between two pings has its answer between their pongs. Nothing is
+    /// queued when one is over the frame limit.
+    pub fn send_all(&self, msgs: &[Msg]) -> io::Result<()> {
+        let mut frames = Vec::with_capacity(msgs.len());
+        for msg in msgs {
+            let frame = proto::encode(msg);
+            if frame.len() - 4 > proto::MAX_FRAME {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("a frame of {} bytes, over the limit", frame.len() - 4),
+                ));
+            }
+            frames.push(frame);
+        }
+        let mut writing = self.writing.lock();
+        let mut sent = Ok(());
+        for frame in frames {
+            let len = frame.len();
+            self.queued.fetch_add(len, Ordering::AcqRel);
+            writing.kinds.push_back(frame[4]);
+            if self.queue.send(Queued::Frame(frame)).is_err() {
+                writing.kinds.pop_back();
+                self.queued.fetch_sub(len, Ordering::AcqRel);
+                sent = Err(io::Error::from(io::ErrorKind::BrokenPipe));
+                break;
+            }
+        }
+        drop(writing);
+        sent
+    }
+
     /// The process at the jar's end of this connection, as
     /// [`Client::peer_pid`] reads it.
     pub fn peer_pid(&self) -> io::Result<u32> {
