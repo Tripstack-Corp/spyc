@@ -31,6 +31,14 @@ fn seen_command(dir: &Path, name: &str) -> String {
     format!("sh -c {}", crate::shell::shell_quote(&script))
 }
 
+/// The file a [`crate::test_programs::writes_a_variable_leaving_a_job`]'s
+/// job runs while it exists, made.
+fn hold_in(dir: &Path) -> std::path::PathBuf {
+    let hold = dir.join("hold");
+    std::fs::write(&hold, "").unwrap();
+    hold
+}
+
 fn read_when_written(out: &Path) -> String {
     let mut patience = crate::patience::Patience::new(format!("{} to be written", out.display()));
     loop {
@@ -40,6 +48,38 @@ fn read_when_written(out: &Path) -> String {
         patience.tick(|| format!("nothing wrote {}", out.display()));
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// [`read_when_written`], for a tab of `app`: if nothing writes `out`, the
+/// hang guard says what the tab in view shows, where a start that was
+/// refused says why.
+fn read_when_shown(app: &mut App, out: &Path) -> String {
+    let mut patience = crate::patience::Patience::new(format!("{} to be written", out.display()));
+    loop {
+        if let Ok(seen) = std::fs::read_to_string(out) {
+            return seen;
+        }
+        app.drain_pane_output();
+        patience.tick(|| {
+            format!(
+                "nothing wrote {}; the tab shows:\n{}",
+                out.display(),
+                shown(app)
+            )
+        });
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What the tab in view shows.
+fn shown(app: &App) -> String {
+    app.runtime.project().pane_tabs.as_ref().map_or_else(
+        || "no tab".to_string(),
+        |tabs| {
+            tabs.active()
+                .with_screen(crate::pane::engine::TerminalScreen::contents)
+        },
+    )
 }
 
 fn with_dir(test: impl FnOnce(&mut App, &Path)) {
@@ -227,7 +267,8 @@ fn spycs_own_reads_follow_the_project_in_view() {
 }
 
 /// `-r` gives a project its variables back before its tabs start, so a
-/// restored tab sees them.
+/// restored tab sees them. The first spyc's tab leaves a job running past
+/// its own end, as a program can (#2034).
 #[test]
 fn a_restored_project_starts_its_tabs_with_its_variables() {
     let tmp = tempfile::tempdir().unwrap();
@@ -235,23 +276,23 @@ fn a_restored_project_starts_its_tabs_with_its_variables() {
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let name = "SPYC_SETENV_RESTORED_TEST";
+        let seen = dir.join(format!("{name}.seen"));
+        let hold = hold_in(&dir);
         let mut app = App::test_app(dir.clone());
         app.state.session_id = Some(9312);
-        assert!(app.open_pane_tab_in(&seen_command(&dir, name), &dir));
-        assert_eq!(
-            read_when_written(&dir.join(format!("{name}.seen"))),
-            "unset"
-        );
+        let command = crate::test_programs::writes_a_variable_leaving_a_job(name, &seen, &hold);
+        assert!(app.open_pane_tab_in(&command, &dir));
+        assert_eq!(read_when_written(&seen), "unset");
         app.save_session();
         drop(app);
-        std::fs::remove_file(dir.join(format!("{name}.seen"))).unwrap();
+        std::fs::remove_file(&seen).unwrap();
 
         let mut saved = read_manifest(&state_root, 9312);
         saved["projects"][0]["env"] = serde_json::json!({ name: "back" });
         let manifest = crate::state::sessions::parse_manifest(saved).expect("parses");
         let mut again = App::test_app(dir.clone());
         again.restore_session(&manifest);
-        assert_eq!(read_when_written(&dir.join(format!("{name}.seen"))), "back");
+        assert_eq!(read_when_shown(&mut again, &seen), "back");
         again.save_session();
         assert_eq!(
             read_manifest(&state_root, 9312)["projects"][0]["env"],
