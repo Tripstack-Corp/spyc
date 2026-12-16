@@ -1589,10 +1589,13 @@ setting alike: nothing decides what a build does by its version
   took its pid as its group's leader, left a member and ended reads just as
   the program's own leftover would, so a restart refuses beside either and
   names no pid. A screen is written once, so it names no pid at all: a
-  restored `[detached]` tab says its program outlived its jar. Guarded by
+  restored `[detached]` tab says its program outlived its jar, and only
+  while what runs is tied to it; untied, it says what runs can't be tied
+  to the program. Guarded by
   `what_runs_is_named_only_while_the_program_itself_runs_as_saved`,
-  `a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named`
-  and `a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended`.
+  `a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named`,
+  `a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended` and
+  `a_restore_after_the_program_has_gone_never_says_it_ran_on`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

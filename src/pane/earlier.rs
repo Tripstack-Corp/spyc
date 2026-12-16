@@ -135,7 +135,7 @@ impl std::fmt::Display for Refused {
             f.write_str(
                 "restart: nothing was started; something runs under this tab's program's process \
                  group or session that can't be tied to the program, so this tab can't be \
-                 restarted while it runs",
+                 restarted",
             )
         } else if self.left.is_empty() {
             f.write_str(

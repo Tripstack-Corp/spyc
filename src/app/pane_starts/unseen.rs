@@ -31,13 +31,23 @@ const UNSEEN_SAVED: &str = "restart: nothing was started; this tab's save names 
                             can look for, so this tab can't be restarted. Ending anything of it \
                             you know still runs doesn't make it startable; ^a x closes the tab";
 
-/// What a restart says when something runs under the program's group or
-/// session ids that can't be tied to it by its start: a later process may
-/// have taken its pid, so a `kill` could end another's process (#2048).
-const UNTIED: &str = "restart: nothing was started; something runs under this tab's program's \
-                      process group or session, but spyc can't tie it to the program by its \
-                      start (a later process may have taken the program's pid), so it names no \
-                      pid, and this tab can't be restarted while that runs. ^a x closes the tab";
+/// Why nothing was started when something runs under the program's group
+/// or session ids that can't be tied to it by its start: a later process
+/// may have taken its pid, so a `kill` could end another's process (#2048).
+const UNTIED: &str = "something runs under this tab's program's process group or session, but \
+                      spyc can't tie it to the program by its start (a later process may have \
+                      taken the program's pid), so it names no pid";
+
+/// What a restart says beside what can't be tied to the program
+/// ([`UNTIED`]); `lasts` once the start has run, the tab no longer naming
+/// its program, so it can't be restarted at all.
+fn untied(lasts: bool) -> String {
+    let then = if lasts { "" } else { " while that runs" };
+    format!(
+        "restart: nothing was started; {UNTIED}, and this tab can't be restarted{then}. ^a x \
+         closes the tab"
+    )
+}
 
 /// What a restart says when its tab was still starting: what that start
 /// began, if anything, nothing names yet (#1792, refuter round 4b).
@@ -74,7 +84,7 @@ pub(super) fn unseen_refusal(
 ) -> Option<String> {
     match program {
         Some(program) => survivors(program).map(|left| match left {
-            Outlived::Untied => naming(UNTIED, jar),
+            Outlived::Untied => naming(&untied(lasts), jar),
             Outlived::Named(left) if lasts => refusal(&left),
             Outlived::Named(left) => refusal_before_start(&left),
         }),
@@ -115,7 +125,7 @@ pub(super) fn said(e: anyhow::Error, jar: Option<&Path>) -> anyhow::Error {
     } else if refused.saved {
         naming(UNSEEN_SAVED, jar)
     } else if refused.untied {
-        naming(UNTIED, jar)
+        naming(&untied(true), jar)
     } else if refused.left.is_empty() {
         unseen_refusal(None, refused.told, jar, true).unwrap_or_default()
     } else if refused.jarred {
@@ -263,12 +273,22 @@ fn refusal_before_start(left: &Survivors) -> String {
     )
 }
 
-/// The screen of a restored tab left `[detached]` beside what its program
-/// left (#1582). The screen is written once, and that program may end and
+/// The screen of a restored tab left `[detached]` beside its program, which
+/// ran on (#1582). The screen is written once, and that program may end and
 /// its pid be taken, so it names no pid and offers no `kill` (#2048).
 const DETACHED_NOTE: &str = "This tab's program outlived its jar and ran on as this session \
      was restored, so it wasn't started again, and this tab can't be restarted: ^a x closes the \
      tab and leaves what runs of it running.";
+
+/// The screen of a restored tab left `[detached]` beside what can't be tied
+/// to its program ([`UNTIED`]): the program may have gone, so the screen
+/// never says it ran on (#2048).
+fn untied_note() -> String {
+    format!(
+        "Nothing was started as this session was restored: {UNTIED}, and this tab can't be \
+         restarted: ^a x closes the tab and leaves that running."
+    )
+}
 
 /// The refusal of a start beside `left` once the start has made the tab
 /// forget its program (option 1): the `kill` first, as
@@ -285,15 +305,19 @@ fn refusal(left: &Survivors) -> String {
 }
 
 /// A restored tab's stand-in when its jar has gone while what its program
-/// left still runs (#1582): `[detached]`, naming it, nothing started.
+/// left still runs (#1582): `[detached]`, nothing started, its note saying
+/// the program ran on only while that is tied to it (#2048).
 /// `None` for a record without the program's facts (an older save, which
 /// starts as before) or with nothing left of it.
 pub(super) fn restored_beside_survivors(record: Record, size: (u16, u16)) -> Option<jar::Jarred> {
     let saved = record.restoring()?;
     let program = saved.jar_program?;
     let socket = saved.jar_socket.as_deref()?;
-    survivors(program)?;
-    Some(jar::detached(socket, DETACHED_NOTE, size).or_process(saved.jar_process))
+    let note = match survivors(program)? {
+        Outlived::Named(_) => DETACHED_NOTE.to_string(),
+        Outlived::Untied => untied_note(),
+    };
+    Some(jar::detached(socket, &note, size).or_process(saved.jar_process))
 }
 
 /// The stand-in for a tab whose start failed with `e`, `stand_in` the one

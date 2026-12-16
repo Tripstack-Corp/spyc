@@ -374,8 +374,10 @@ nothing either and gives the same `kill`, but that tab can't be restarted,
 and says so: ending what still runs doesn't make it startable, `^a x`
 closes it, and a new tab starts the program. Nothing says a tab started or
 restarted until its program has. `spyc -r` leaves such a tab `[detached]`
-with a note saying its program outlived its jar; written once, it names no
-pid, since that pid may be another process's by the time it's read. A
+with a note saying its program outlived its jar, or, once the program has
+gone, that what runs under its process group can't be tied to it, without
+saying it ran on; written once, it names no pid, since that pid may be
+another process's by the time it's read. A
 command is shown as the process gives it, so wherever spyc names a
 process, a tab or a program it didn't name itself, a control or invisible
 character in it (a bidi override, a zero-width space) is shown escaped,
