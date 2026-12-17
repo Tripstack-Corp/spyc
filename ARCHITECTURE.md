@@ -2515,6 +2515,18 @@ by then. The proxy already falls back to project-scoped discovery, and the
 status-hook reporter does the same, but only with a pane id to report for:
 without one, discovery would deliver the report to whichever tab is focused.
 
+<!-- SPYC-TRAP: mcp-socket-gone-on-evidence -->
+**A refused connect never removes a spyc's MCP socket** (#2052). Discovery,
+for the proxy and the status-hook reporter, connects to each candidate
+`mcp-<pid>.sock`, and a refusal proves nothing: macOS refuses a connect past
+a full listen queue, so a busy spyc refuses while it runs. A socket is removed
+only when the pid in its name names no process (`sysinfo::pid_alive`): every
+spyc binds the socket named by its own pid, so with no process of that pid its
+spyc has gone. A reused pid reads alive and keeps a gone spyc's socket, which
+is safe: discovery skips a socket that refuses, and the sweep at the next start
+takes it once that pid ends. A live spyc's socket removed is lost for good:
+every agent, hook and `spyc attach` loses that spyc until it binds again.
+
 ## The proxy outwaits every reply
 
 <!-- SPYC-TRAP: proxy-outwaits-server-replies -->
