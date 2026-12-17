@@ -998,19 +998,38 @@ socket replaces it. The ten seconds decide only when an unnamed socket goes,
 never what a take-back says (#1934).
 
 What the sweep can't be sure no saved session names, it keeps
-(`state::sessions::jar_sockets_named_in`). A session file it can't read, or
-finds empty, cut short or not JSON, and a sessions directory it can't list,
-keep every gone jar. A file a newer spyc saved is read for its `jar_socket`
-fields alone, wherever they are, so an older spyc beside a newer one, the
-usual state after an upgrade, leaves the jars the newer one's restore will
-take back. That is bounded as the rest: `prune_old` ranks an unreadable
-file by its write time like any other, so it goes after `MAX_SESSIONS`
-newer saves. A save renames a new file into place, and `:attach project`
-saves its own file before it removes the other's while its first jar start
-sweeps on a worker, so the read lists the directory, reads each file, and
-lists it again, by name and inode, until a listing matches the one before
-it with every file read; a file gone before its read is another pass, and
-what every pass read counts. A socket compares by its directory resolved,
+(`state::sessions::jar_sockets_named_in`). It lists and reads the sessions
+through `state::private`, as `load_manifests_in` reads them for a restore,
+and passes over what a restore passes over: a link, a FIFO, a directory or
+another user's file, which `state::private` opens none of, names nothing a
+restore takes back, and is never opened, so a FIFO is never waited on. A
+file a restore reads that no spyc follows as a session keeps every gone jar:
+one it can't read, or finds empty, cut short or not a JSON object, whose
+`version` isn't a number, or whose socket field holds no path (a
+`jar_socket` that isn't text, `jar_socket_bytes` that aren't bytes 0 to
+255, so which socket it means can't be known). So does a file in a format
+newer than this spyc writes, whose restore may take back a socket it names
+in a way this spyc doesn't know, and a sessions directory it can't list. A
+session a spyc saved before #1821 names a socket whose path isn't UTF-8 by
+its text alone, U+FFFD for each byte that isn't, so a gone jar whose socket
+path reads as a named text is kept too.
+
+That is bounded. `prune_old` ranks a file no spyc reads as a session below
+every other, by write time among themselves, so it goes once `MAX_SESSIONS`
+others are saved, whatever its date. The others rank by write time
+(`session-prune-by-last-save`), a newer spyc's file among them, so it goes
+after `MAX_SESSIONS` later saves. With no save at all, nothing prunes a bad
+file, and every sweep keeps every gone jar until a spyc saves again: that
+fails safe, only gone jars' files wait. A save renames a new file into
+place, and `:attach project` saves its own file before it removes the
+other's while its first jar start sweeps on a worker, so the read lists the
+directory, reads each file, and lists it again, until a listing matches the
+one before it with every file read; a file gone before its read is another
+pass, what every pass read counts, and a listing that never settles in eight
+passes is unsure. A listing knows a file by its name, inode, size, and write
+and change times to the nanosecond, so a file saved in its place lists as
+changed even at the inode it had; the times are compared for equality,
+never for how old they are. A socket compares by its directory resolved,
 so a session that spelled its `TMPDIR` through a link names the same socket.
 
 The kept fact covers the spycs that share a state directory
@@ -3475,6 +3494,10 @@ whenever the directory already held `MAX_SESSIONS` newer-named files. Nothing
 reported it, and the quit summary still said "session saved". `prune_sparing`
 ranks by file write time instead, and never selects the file the current save
 just wrote, whatever its timestamp says.
+
+A file no spyc reads as a session ranks below every other, by write time among
+themselves, so it goes first whatever its date (#1934, `jar-sweep-keeps-the-fact`);
+the ranking by write time holds among the rest.
 
 Nor does it select a file whose spyc still runs (`another_spyc_runs`, on the
 file's `pid` and `process_started` read on their own, so a form this build

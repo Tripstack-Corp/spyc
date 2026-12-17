@@ -485,7 +485,8 @@ pub(super) const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_se
 /// their tokens and lock files (R32): the pane jars' and the sessions' (the
 /// 3.0 review, E7), and the names gone sessions went by. A gone jar whose
 /// socket a saved session names is left for that session's restore, and
-/// every gone jar while the saved sessions can't all be read (#1934).
+/// every gone jar while a saved session can't be read or is in a newer
+/// format (#1934).
 /// How many.
 pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
     debug_assert!(
@@ -497,10 +498,7 @@ pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
         named
             .get_or_init(|| saved_sockets(place))
             .as_ref()
-            .is_none_or(|set| {
-                set.contains(p)
-                    || set.contains(&resolved(p, &mut std::collections::BTreeMap::new()))
-            })
+            .is_none_or(|set| names(set, p))
     };
     let sessions = sessions_dir(&place.dirs);
     let swept =
@@ -518,6 +516,17 @@ fn saved_sockets(place: &Place) -> Option<std::collections::BTreeSet<PathBuf>> {
     let mut dirs = std::collections::BTreeMap::new();
     let spelled: Vec<PathBuf> = named.iter().map(|s| resolved(s, &mut dirs)).collect();
     Some(named.into_iter().chain(spelled).collect())
+}
+
+/// Whether `set`, the sockets the saved sessions name ([`saved_sockets`]),
+/// names the socket at `socket`: as it is, as [`resolved`], or by the text
+/// either reads as, U+FFFD for each byte that isn't UTF-8, which is all a
+/// session saved before #1821 holds of a socket whose path isn't UTF-8.
+fn names(set: &std::collections::BTreeSet<PathBuf>, socket: &Path) -> bool {
+    let real = resolved(socket, &mut std::collections::BTreeMap::new());
+    [socket, real.as_path()]
+        .into_iter()
+        .any(|s| set.contains(s) || set.contains(Path::new(&*s.to_string_lossy())))
 }
 
 /// `socket` with its directory's links resolved, so that two spellings of

@@ -16,6 +16,7 @@ mod manifest;
 pub mod mid_read;
 mod named_sockets;
 mod program_state;
+mod prune;
 mod resume_token;
 mod saved_path;
 mod spared;
@@ -25,6 +26,8 @@ pub use manifest::{
 };
 pub use named_sockets::jar_sockets_named_in;
 pub use program_state::SavedProgramState;
+#[cfg(test)]
+use prune::prune_victims;
 pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
 };
@@ -314,7 +317,7 @@ fn save_in(
     let path = dir.join(session_file_name(manifest.id));
     let json = serde_json::to_string_pretty(manifest).map_err(std::io::Error::other)?;
     write(&path, json.as_bytes())?;
-    prune_old(dir, &path);
+    prune::prune_old(dir, &path);
     Ok(())
 }
 
@@ -374,61 +377,6 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
     // happen to share a directory and tab layout. `prune_old` (MAX_SESSIONS)
     // already bounds how many accumulate.
     sessions
-}
-
-fn prune_old(dir: &std::path::Path, just_saved: &std::path::Path) {
-    // Listed and removed through the folder's handle, walked down from the
-    // root spyc's start checked: a link swapped in for the root since prunes
-    // nothing of anyone's.
-    let Ok(entries) = crate::state::private::list(dir) else {
-        return;
-    };
-    let files: Vec<(PathBuf, std::time::SystemTime)> = entries
-        .into_iter()
-        .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
-        .map(|e| {
-            let saved = e.modified();
-            (e.path, saved)
-        })
-        .collect();
-    for path in prune_sparing(files, just_saved, MAX_SESSIONS, kept_from_the_prune) {
-        let _ = crate::state::private::remove(&path);
-    }
-}
-
-/// [`prune_sparing`], sparing none.
-#[cfg(test)]
-fn prune_victims(
-    files: Vec<(PathBuf, std::time::SystemTime)>,
-    keep: &std::path::Path,
-    max: usize,
-) -> Vec<PathBuf> {
-    prune_sparing(files, keep, max, |_| false)
-}
-
-/// The session files to delete to get back down to `max`: the least recently
-/// written, never `keep`, the file the current save just wrote, and none
-/// `spared` says so of: a session whose spyc runs keeps its file however long
-/// it has sat idle (H8 of the 3.0 review). The directory holds more than
-/// `max` only while more than that many are spared. `spared` is asked only
-/// of a file that would go.
-///
-/// SPYC-TRAP(session-prune-by-last-save): rank by write time, never by name.
-fn prune_sparing(
-    mut files: Vec<(PathBuf, std::time::SystemTime)>,
-    keep: &std::path::Path,
-    max: usize,
-    spared: impl Fn(&std::path::Path) -> bool,
-) -> Vec<PathBuf> {
-    let excess = files.len().saturating_sub(max);
-    files.retain(|(path, _)| path != keep);
-    files.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    files
-        .into_iter()
-        .map(|(path, _)| path)
-        .filter(|path| !spared(path))
-        .take(excess)
-        .collect()
 }
 
 /// Claude session info returned by `find_claude_sessions`.
