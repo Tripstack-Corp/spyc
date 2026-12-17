@@ -66,6 +66,7 @@ mod checks {
     fn ownerless_jar(place: &Place, dir: &Path, name: &str) -> PathBuf {
         let host = PtyHost::spawn(crate::pane::pty_host::PtySpec {
             project_env: &[],
+            shell: None,
             command: "exec cat",
             rows: 24,
             cols: 80,

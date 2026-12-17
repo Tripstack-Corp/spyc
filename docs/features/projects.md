@@ -231,6 +231,59 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   start fresh, so its prompt is never sent twice. A copy of a running
   session keeps those tabs unopened too, as restoring the session itself
   would.
+- **Sessions saved on another machine** — where your home is shared with
+  another machine, or with a container beside this one, the list marks a
+  session a spyc saved there with that machine's name and says spyc can't
+  see whether it still runs there (`saved on HOST, another machine`).
+  Choosing one asks what to do with it:
+  - `t` takes it over, when it no longer runs there: it comes back as it
+    was, its conversations resumed, and from then on it is this machine's.
+    A container restarted without a machine id reads its earlier run as
+    another machine's, so this is how it gets its session back. Only one
+    spyc can take a session: another that tries, or that was asked before
+    the session was taken, is refused and told which spyc took it. If that
+    spyc stopped before it finished, a later `t` takes the session. If a
+    spyc on another machine claimed it, spyc can't tell whether that one
+    still runs: the question names the machine and when it claimed, and
+    `t` takes it over anyway. A claim made after you were asked is never
+    passed: `t` asks again, naming it.
+  - `c` restores a copy, when it may still run there: the other machine's
+    saved session and jar tokens stay as they were. A copy starts fresh a
+    tab whose command spyc built itself (`F9`'s `claude --resume`), and
+    starts your shell: a tab whose command is exactly your `$SHELL` on this
+    machine, or its bare name (`zsh`), with nothing else on the line. What
+    a copy starts by itself runs from this machine's environment: your shell
+    starts as your `$SHELL` path, which the tab then keeps as its command,
+    and a tab spyc built finds its program on spyc's own `PATH`, never on
+    one the project saved with `:setenv -p` there. These tabs, and what
+    `^a R`, `:hooks on!` and `^a F` start from them, get this machine's
+    environment and none of the variables the project saved there
+    (`PATH`, `HOME`, `ENV`, `ZDOTDIR`, `BASH_ENV` and every other), and
+    run through your `$SHELL` here, which is also their `SHELL`. The
+    copy's project has none of those variables, and the copy saves this
+    machine's environment for it, so restoring the copy's own session later
+    brings none of them back. A program spyc can't find here isn't
+    started. It
+    holds every other tab, whatever its command, `zsh -l`, another shell and
+    `claude --model opus` included, since it may still run there:
+    it says this is a copy and where the original may still run, and `^a R`
+    starts it. Only `^a R` starts it: `^a F` on it says to press `^a R`
+    first, and `:hooks on!` leaves it as it is. `^a R` starts the saved
+    command exactly, argument for argument, with every variable the project
+    saved there, its `$SHELL` included: for an agent that continues its conversation, which the
+    original may still be using, as its tab says. A fresh agent is a new tab. The copy saves that tab as not started, so it
+    stays so, saying the same, wherever the copy comes back: `-r` after
+    it quit or crashed, its own session jar, `Space j` or `:attach`.
+    Once `^a R` has started it, it is saved like any other tab.
+  - `Enter` or any other key starts a new session.
+
+  Such a session is never dropped to keep the list at 20. A session
+  restarting in its own jar has no one to ask, so it doesn't restore one:
+  it says where it was saved. A session or tab jar whose name the other
+  machine's spyc keeps a token under isn't started here, and spyc says
+  which machine keeps it. A session a spyc older than this one saved
+  doesn't say where it ran, and comes back as it always did, so a home
+  shared with a machine still on an older spyc isn't protected.
 - **j/k navigation** — browse sessions with highlighted cursor row.
   Enter to restore, n for a new session, 1-9 for direct selection.
 - Capped at the 20 most recently saved sessions. A session you restore
@@ -268,6 +321,7 @@ With none running, it names `spyc -r` when a saved session's programs still run 
 as they do after you quit the terminal a spyc not in a jar of its own ran in.
 If an attached session's spyc crashes, `spyc attach` gives your terminal back and says
 `spyc -r`, which brings the session back with its tabs' programs still running.
+For a session that last ran on another machine sharing your home, it says which.
 A session attached somewhere else moves to the terminal you attach from. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside
 one of its own panes; `spyc attach --force` attaches anyway. Your tabs reach the SSH agent

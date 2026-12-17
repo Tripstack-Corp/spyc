@@ -10,14 +10,17 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub mod claim;
 mod manifest;
 mod program_state;
 mod saved_path;
+mod spared;
 pub use manifest::{
-    ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedProject, SavedTask,
-    another_spyc_runs, label_of, parse_manifest, project_list_label,
+    ClosedProject, Held, MANIFEST_VERSION, Manifest, ProcessExact, SavedLive, SavedProject,
+    SavedTask, another_spyc_runs, label_of, parse_manifest, project_list_label,
 };
 pub use program_state::SavedProgramState;
+pub use spared::kept_from_the_prune;
 
 const MAX_SESSIONS: usize = 20;
 
@@ -149,6 +152,21 @@ pub struct SavedTab {
     /// takes the tab learns it from the one that had it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<SavedLive>,
+    /// A tab a copy of a session saved on another machine left unstarted
+    /// (#1848): the host its program may still run on, as spyc names it.
+    /// Every later restore of the record leaves the tab unstarted too, saying
+    /// so, until `^a R` starts it. Whatever else the field holds still holds
+    /// the tab ([`crate::proc_group::table::held_on`]).
+    #[serde(
+        default,
+        deserialize_with = "crate::proc_group::table::held_on",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub copy_of: Option<String>,
+    /// spyc built the tab's command (#1848), so a copy starts it fresh.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(deserialize_with = "manifest::only_true")]
+    pub built_by_spyc: bool,
 }
 
 /// A jar as a process: its pid, and when it started, in seconds since the
@@ -162,19 +180,6 @@ pub struct JarProcess {
     pub started: u64,
     #[serde(flatten)]
     pub exact: crate::proc_group::Exact,
-}
-
-/// A tab's last status report, as a moved project carries it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedLive {
-    /// The reported state's name (`AgentActivity::name`).
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked_on: Option<String>,
-    /// How long the report had left to live, in milliseconds.
-    pub left_ms: u64,
 }
 
 // Serde's skip callback receives a reference to the field.
@@ -369,7 +374,7 @@ fn prune_old(dir: &std::path::Path, just_saved: &std::path::Path) {
             (e.path, saved)
         })
         .collect();
-    for path in prune_sparing(files, just_saved, MAX_SESSIONS, saved_by_a_running_spyc) {
+    for path in prune_sparing(files, just_saved, MAX_SESSIONS, kept_from_the_prune) {
         let _ = crate::state::private::remove(&path);
     }
 }
@@ -407,28 +412,6 @@ fn prune_sparing(
         .filter(|path| !spared(path))
         .take(excess)
         .collect()
-}
-
-/// Whether the session file at `path` was saved by a spyc that still runs.
-/// Its `pid`, `process_started` and exact start (#1708) are read on their
-/// own, so a file in a form this build can't read whole is spared too while
-/// its spyc runs.
-pub fn saved_by_a_running_spyc(path: &std::path::Path) -> bool {
-    let Some(json) = crate::state::private::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-    else {
-        return false;
-    };
-    let pid = json
-        .get("pid")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|p| u32::try_from(p).ok());
-    let started = json
-        .get("process_started")
-        .and_then(serde_json::Value::as_u64);
-    let exact = serde_json::from_value::<ProcessExact>(json).unwrap_or_default();
-    manifest::another_spyc_runs(pid, started, exact.into())
 }
 
 /// Claude session info returned by `find_claude_sessions`.
@@ -997,6 +980,9 @@ pub fn format_relative_time(epoch_secs: u64) -> String {
 
 #[cfg(test)]
 mod cross_version_tests;
+#[cfg(test)]
+#[path = "elsewhere_tests.rs"]
+pub mod elsewhere;
 #[cfg(test)]
 mod frozen_v3;
 #[cfg(test)]

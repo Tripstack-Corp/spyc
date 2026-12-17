@@ -199,6 +199,8 @@ fn effective_kind_passes_through_explicit_value() {
         jar_process: None,
         jar_program: None,
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+        copy_of: None,
+        built_by_spyc: false,
     };
     assert_eq!(tab.effective_kind(), AgentKind::Codex);
     tab.agent_kind = AgentKind::Other;
@@ -532,6 +534,8 @@ fn save_load_prune_and_keep_distinct_sessions() {
                 jar_process: None,
                 jar_program: None,
                 program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                copy_of: None,
+                built_by_spyc: false,
             }],
         );
         save_session(&session).unwrap();
@@ -573,6 +577,8 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
+                    built_by_spyc: false,
                 }],
             );
             save_session(&s).unwrap();
@@ -610,6 +616,8 @@ fn save_load_prune_and_keep_distinct_sessions() {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
+                    built_by_spyc: false,
                 }],
             );
             save_session(&s).unwrap();
@@ -715,6 +723,30 @@ fn a_running_sessions_file_outlives_any_number_of_newer_saves() {
     });
 }
 
+/// #1848: a session saved on another process table outlives any number of
+/// newer saves here, as a running one does: its spyc may run there.
+#[test]
+fn a_session_saved_elsewhere_outlives_any_number_of_newer_saves() {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let base = 1_700_000_000_u64;
+        let saved = elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
+        std::fs::File::options()
+            .write(true)
+            .open(&saved)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(base))
+            .unwrap();
+        for id in 2..=MAX_SESSIONS as u64 + 1 {
+            save_session(&tabless_session(id, base + id)).unwrap();
+        }
+        assert!(
+            saved.is_file(),
+            "another spyc's save deleted a session saved elsewhere"
+        );
+    });
+}
+
 /// The file a save just wrote survives even when its timestamp is the oldest,
 /// as after the clock steps back.
 #[test]
@@ -766,6 +798,8 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
+                    built_by_spyc: false,
                 },
                 SavedTab {
                     command: "codex".into(),
@@ -786,6 +820,8 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
+                    built_by_spyc: false,
                 },
             ],
         );
@@ -913,6 +949,8 @@ fn tab_omits_absent_session_id_in_json() {
         jar_process: None,
         jar_program: None,
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+        copy_of: None,
+        built_by_spyc: false,
     };
     let json = serde_json::to_value(&bare).unwrap();
     assert!(
@@ -1141,4 +1179,16 @@ fn a_tab_saved_before_its_program_state_loads_and_one_saved_now_says_it() {
     };
     let json = serde_json::to_value(&fresh).unwrap();
     assert!(json.get("program_state").is_none(), "{json}");
+}
+
+/// #1848: an older spyc's record says nothing of where it ran, and is judged
+/// as it always was, by its pid: never as saved elsewhere.
+#[test]
+fn an_older_record_is_never_judged_saved_elsewhere() {
+    let dir = std::path::Path::new("/");
+    let mut older = Manifest::one_project(1, 0, "OLDER", dir, Vec::new());
+    older.process_table = crate::proc_group::table::Table::default();
+    assert_eq!(older.whereabouts(), None);
+    assert!(!older.saved_elsewhere());
+    assert_eq!(older.saved_where(), None);
 }

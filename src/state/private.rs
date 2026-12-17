@@ -20,11 +20,13 @@ use rustix::fs::{FileType, Mode, OFlags};
 use spyc_jar::store::Untrusted;
 
 mod held_folder;
+mod linked;
 mod run;
 mod settle;
 #[cfg(test)]
 mod tests;
 pub use held_folder::{HeldFolder, MAX_READ_BACK, edit_folder};
+pub use linked::{link_new, read_linked};
 pub use run::{held_path, jar_path, member_path, run_path};
 pub use settle::settle_root;
 #[cfg(test)]
@@ -860,6 +862,14 @@ pub fn remove(path: &Path) -> io::Result<()> {
 pub fn make_link(target: &Path, path: &Path) -> io::Result<()> {
     let (dir, name) = split(path, true)?;
     Ok(rustix::fs::symlinkat(target, &dir, name)?)
+}
+
+/// `name` in the folder `at` linked to `to`, never over what is there,
+/// its folder made and checked as [`make_dir`] does ([`link_new`]).
+fn link_to(at: &OwnedFd, name: &std::ffi::OsStr, to: &Path) -> io::Result<io::Result<()>> {
+    let (dir, to_name) = split(to, true)?;
+    let linked = rustix::fs::linkat(at, name, &dir, to_name, rustix::fs::AtFlags::empty());
+    Ok(linked.map_err(io::Error::from))
 }
 
 /// Remove the directory `path` and everything in it, a folder at a time

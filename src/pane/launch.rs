@@ -17,6 +17,9 @@ pub struct Launch<'a> {
     pub extra_env: &'a [(&'a str, &'a str)],
     /// The project's `:setenv` variables.
     pub project_env: &'a [(String, String)],
+    /// The shell that runs the command in place of the project's `$SHELL`:
+    /// see `PtySpec::shell`.
+    pub shell: Option<&'a str>,
     /// The tab's SSH agent link (`super::ssh_agent`), its `SSH_AUTH_SOCK`.
     pub ssh_agent: Option<&'a Path>,
     pub jar: Option<jar::Spec>,
@@ -72,6 +75,7 @@ impl Pane {
                 context_path,
                 extra_env,
                 project_env: &[],
+                shell: None,
                 ssh_agent: None,
                 jar: None,
                 record: None,
@@ -94,6 +98,7 @@ impl Pane {
             context_path,
             extra_env,
             project_env,
+            shell,
             ssh_agent,
             jar,
             record,
@@ -124,6 +129,7 @@ impl Pane {
             cwd,
             env: &env,
             project_env,
+            shell,
             term: "xterm-256color",
             // Send SIGWINCH right after spawn so rc-file shells
             // (p10k / oh-my-zsh) re-query the pty size and render

@@ -168,8 +168,9 @@ pub(super) fn saved_tab(
     // The sid lives in agent_session_id; baking
     // --resume / `resume` into `command` would survive
     // past a resolver miss and pollute the next restore.
-    // A wrapper's command is never edited (#610).
-    let saved_command = if t.info.wraps_agent() {
+    // A wrapper's command is never edited (#610), nor is a held tab's, which
+    // `^a R` starts as saved (#1848).
+    let saved_command = if t.info.wraps_agent() || t.info.copy_of.is_some() {
         t.info.command.clone()
     } else {
         profile.command_without_resume(&t.info.command)
@@ -216,6 +217,8 @@ pub(super) fn saved_tab(
         jar_process: t.pane.host.jar_facts().process,
         jar_program: t.pane.host.jar_facts().program(),
         program_state: t.pane.program_state(),
+        copy_of: t.info.copy_of.clone(),
+        built_by_spyc: t.info.built_by_spyc,
     }
 }
 
@@ -323,6 +326,7 @@ impl App {
             pid: Some(std::process::id()),
             process_started: crate::proc_group::own_start_secs(),
             process_exact: crate::proc_group::own_exact().into(),
+            process_table: crate::proc_group::table::here(),
             active_project: Some(users),
             projects,
             scope_claims: self.state.scope_registry.clone(),
@@ -636,7 +640,11 @@ impl App {
             self.state.flash_info("no saved sessions");
             return;
         }
-        let running: Vec<bool> = manifests.iter().map(Manifest::running).collect();
+        // A session saved elsewhere is marked as that, never as running.
+        let running: Vec<bool> = manifests
+            .iter()
+            .map(|m| !m.saved_elsewhere() && m.running())
+            .collect();
         let running_column = running.contains(&true);
         let lines: Vec<String> = manifests
             .iter()
@@ -1263,6 +1271,8 @@ mod tests {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
+                    built_by_spyc: false,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1859,6 +1869,8 @@ mod tests {
             jar_process: None,
             jar_program: None,
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+            copy_of: None,
+            built_by_spyc: false,
         };
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
@@ -1936,6 +1948,8 @@ mod tests {
             jar_process: None,
             jar_program: None,
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+            copy_of: None,
+            built_by_spyc: false,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = super::picker_row(0, &one, false, false);

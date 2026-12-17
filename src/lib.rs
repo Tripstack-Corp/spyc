@@ -441,7 +441,45 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
     let probe = own_jar
         .as_ref()
         .is_none_or(pane::jar::session::OwnJar::attached);
-    Ok((setup_terminal(probe)?, own_jar, probe))
+    Ok((terminal_or_why(setup_terminal(probe))?, own_jar, probe))
+}
+
+/// The terminal `setup` took, or why spyc couldn't take one: with none
+/// attached (`ENXIO` opening `/dev/tty`, `ENOTTY` from one that isn't),
+/// that it needs one to show anything or ask.
+fn terminal_or_why<T>(setup: Result<T>) -> Result<T> {
+    use rustix::io::Errno;
+    setup.map_err(|e| {
+        let none = e
+            .chain()
+            .filter_map(|c| c.downcast_ref::<std::io::Error>())
+            .filter_map(std::io::Error::raw_os_error)
+            .any(|code| code == Errno::NXIO.raw_os_error() || code == Errno::NOTTY.raw_os_error());
+        if none {
+            e.context(
+                "spyc needs a terminal to show its screen and ask you anything, and none is \
+                 attached: run it from a terminal",
+            )
+        } else {
+            e
+        }
+    })
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    /// With no terminal to open (`/dev/tty` answers `ENXIO` in a process
+    /// with none), spyc says it needs one to ask anything, not only the
+    /// system's error.
+    #[test]
+    fn no_terminal_says_one_is_needed_to_ask() {
+        let none = std::io::Error::from_raw_os_error(rustix::io::Errno::NXIO.raw_os_error());
+        let said = format!(
+            "{:#}",
+            super::terminal_or_why::<()>(Err(none.into())).unwrap_err()
+        );
+        assert!(said.contains("needs a terminal"), "{said}");
+    }
 }
 
 /// Binary entry point. `src/main.rs` is a thin shim that just calls this;

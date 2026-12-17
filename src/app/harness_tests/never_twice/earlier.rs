@@ -383,6 +383,8 @@ fn a_tab_saved_before_jars_restores_and_restarts() {
             jar_process: None,
             jar_program: None,
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+            copy_of: None,
+            built_by_spyc: false,
         };
         assert!(app.spawn_pane_tab(
             &saved.command,

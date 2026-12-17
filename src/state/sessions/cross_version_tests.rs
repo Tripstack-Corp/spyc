@@ -159,6 +159,7 @@ const FILES: &[&str] = &[
     "src/config/agent_hud.rs",
     "src/project_id.rs",
     "src/proc_group/exact.rs",
+    "src/proc_group/table.rs",
 ];
 
 /// Types from outside spyc that a manifest holds, none of them an enum of
@@ -502,6 +503,11 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
             // Without it the seconds decide, as before #1708; a pid reused
             // within them is taken for the spyc, and the session is left.
             ("process_exact", Same),
+            // Where the spyc that saved it ran (#1848): without it a session
+            // another machine runs is judged by a pid that names nothing here,
+            // taken for gone, and restored with no question. It came after
+            // version 3 reached main, before any release read version 3.
+            ("process_table", Runs),
             ("active_project", Same),
             ("projects", Runs),
             ("scope_claims", Same),
@@ -548,6 +554,19 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
             // before any release read version 3.
             ("program_state", Runs),
             ("live", Same),
+            // A tab a copy of a session saved elsewhere left unstarted (#1848):
+            // a reader without it starts the program that may still run on
+            // that host, and its next save writes the record without it. It
+            // came after version 3 reached main, before any release read
+            // version 3.
+            ("copy_of", Runs),
+            // A tab whose command spyc built itself, which a copy starts
+            // fresh (#1848). Losing it changes only convenience: a reader
+            // without it holds that tab in a copy, as an older file's tabs are
+            // held, until `^a R` starts it, and starts nothing the record
+            // would hold. It came after version 3 reached main, before any
+            // release read version 3.
+            ("built_by_spyc", Same),
         ],
     ),
     (
@@ -585,6 +604,18 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
     (
         "Exact",
         &[("boot_id", Same), ("start_ticks", Same), ("start_us", Same)],
+    ),
+    // Without the boot, the record reads as an older spyc's, judged by its
+    // pid. Without the pid namespace or the machine, the record reads as
+    // another table's, held; the host only names it.
+    (
+        "Table",
+        &[
+            ("boot", Runs),
+            ("pid_ns", Same),
+            ("place", Same),
+            ("host", Same),
+        ],
     ),
     (
         "JarProcess",

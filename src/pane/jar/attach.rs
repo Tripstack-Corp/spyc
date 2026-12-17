@@ -485,7 +485,8 @@ fn client_of(socket: &Path) -> anyhow::Result<Option<i32>> {
 }
 
 /// Which of `running` `name` means: `Ok(None)` when there are several and
-/// no name, for the user to choose; an error says what there is instead.
+/// no name, for the user to choose; an error says what there is instead, and
+/// where a session of that name saved elsewhere last ran.
 pub fn choose<'a>(
     running: &'a [Running],
     name: Option<&str>,
@@ -500,6 +501,10 @@ pub fn choose<'a>(
     match (name, running) {
         (Some(name), _) => match running.iter().find(|r| answers_to(r, name)) {
             Some(one) => Ok(Some(one)),
+            None if let Some(saved) = saved_elsewhere(name) => Err(format!(
+                "no session named {name} runs in a jar of its own here: it was {saved}, where it \
+                 last ran"
+            )),
             None if running.is_empty() => {
                 Err(format!("no session named {name} runs in a jar of its own"))
             }
@@ -638,6 +643,16 @@ fn restore_hint(names: &[String]) -> Option<String> {
         ),
     };
     Some(hint)
+}
+
+/// Where the newest session saved under `name` was saved, when it was on
+/// another machine (#1848).
+fn saved_elsewhere(name: &str) -> Option<String> {
+    crate::state::sessions::load_manifests()
+        .into_iter()
+        .filter(|m| m.name == name)
+        .max_by_key(|m| m.epoch_secs)?
+        .saved_where()
 }
 
 /// List `running` on `output`, ask `question`, and read which one from
@@ -1312,6 +1327,58 @@ mod tests {
             "{err}"
         );
         assert!(choose(&[], Some("SAGE")).unwrap_err().contains("SAGE"));
+    }
+
+    /// #1848: `spyc attach NAME` for a session saved elsewhere says the host
+    /// it last ran on.
+    #[test]
+    fn a_session_saved_elsewhere_is_said_to_have_run_where_it_last_ran() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            crate::state::sessions::elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
+            let err = choose(&[], Some("ELSEWHERE_TEST")).unwrap_err();
+            assert!(
+                err.contains(crate::state::sessions::elsewhere::HOST),
+                "{err}"
+            );
+        });
+    }
+
+    /// #1848: what `spyc attach NAME` prints for a session saved elsewhere,
+    /// all of it, shows the record's host name with its control and format
+    /// characters escaped, and cut short.
+    #[test]
+    fn attach_shows_a_host_name_from_another_machines_record_escaped() {
+        use crate::state::sessions::elsewhere;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let saved = elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
+            elsewhere::set(&saved, "process_host", elsewhere::odd_host().into());
+            let why = choose(&[], Some("ELSEWHERE_TEST")).unwrap_err();
+            let said = or_restore(why, &[], || {
+                restorable(&crate::state::sessions::load_manifests())
+            });
+            assert!(said.contains("another machine"), "premise: {said:?}");
+            elsewhere::assert_shown_safely(&said, "spyc attach's error");
+        });
+    }
+
+    /// #1848: `spyc attach NAME`'s error shows a host name with a tag
+    /// character and U+FFF9 in it cleaned, all of it read as `run` writes it.
+    #[test]
+    fn attach_shows_a_host_name_from_another_machine_cleaned() {
+        use crate::state::sessions::elsewhere;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let saved = elsewhere::save(1, "ELSEWHERE_TEST", tmp.path());
+            elsewhere::set(&saved, "process_host", elsewhere::odd_text().into());
+            let why = choose(&[], Some("ELSEWHERE_TEST")).unwrap_err();
+            let said = or_restore(why, &[], || {
+                restorable(&crate::state::sessions::load_manifests())
+            });
+            assert!(said.contains("another machine"), "premise: {said:?}");
+            elsewhere::assert_shown_safely(&said, "spyc attach's error");
+        });
     }
 
     #[test]

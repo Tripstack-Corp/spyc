@@ -12,8 +12,16 @@ use serde::{Deserialize, Serialize};
 
 use super::{AgentKind, SavedColumn, SavedTab, SavedVsplit};
 use crate::config::AgentHudMode;
+use crate::proc_group::table::{self, Table, Whereabouts};
 use crate::project_id::ProjectId;
 use crate::state::scope_registry::ScopeClaim;
+
+/// A mark that holds only when it is `true`: anything else a record gives,
+/// another type or `null` included, reads as `false` (`SavedTab::built_by_spyc`).
+/// An absent mark, as in every file saved before it, is `false` by `#[serde(default)]`.
+pub(super) fn only_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)? == serde_json::Value::Bool(true))
+}
 
 /// The manifest version this build writes. It reads this one, version 2 and
 /// version 1. A file from a newer spyc is skipped, the way an older spyc skips
@@ -75,6 +83,12 @@ pub struct Manifest {
     /// both it and the read now have one.
     #[serde(flatten)]
     pub process_exact: ProcessExact,
+    /// The process table that spyc ran in (#1848), as `process_boot`,
+    /// `process_pid_ns`, `process_place` and `process_host`: what tells a
+    /// session saved here from one another machine sharing this home saved.
+    /// An older spyc's record has none, and is judged by its pid alone.
+    #[serde(flatten)]
+    pub process_table: Table,
     /// The project the user was in. An id names a project within this file
     /// only: the project a restore opens keeps the id it was given at launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -240,7 +254,7 @@ pub fn another_spyc_runs(
 /// (#1708): one that couldn't read its seconds (#1697) is held, never taken
 /// for gone while a process of this user's has its pid, unless its exact
 /// start says otherwise.
-fn judged(
+pub(super) fn judged(
     pid: u32,
     started: Option<u64>,
     exact: crate::proc_group::Exact,
@@ -292,8 +306,19 @@ impl Manifest {
 
     /// [`Self::running`], the session jars in `sessions`, this spyc's own at
     /// `own`.
+    ///
+    /// SPYC-TRAP(session-gone-only-here): only this process table says a spyc
+    /// is gone (#1848). A session saved in an earlier boot of this machine
+    /// isn't running; one saved on another table runs as far as this spyc can
+    /// tell, since its pid names nothing here. An older spyc's record, which
+    /// doesn't say where, is judged by its pid, as it always was.
     pub fn running_in(&self, sessions: &Path, own: Option<&Path>) -> bool {
         use crate::proc_group::Saved;
+        match self.whereabouts() {
+            Some(Whereabouts::EarlierBoot) => return false,
+            Some(Whereabouts::Elsewhere) => return true,
+            Some(Whereabouts::Here) | None => {}
+        }
         let Some(pid) = self.pid else {
             return false;
         };
@@ -308,6 +333,29 @@ impl Manifest {
             Saved::Ours | Saved::Gone => None,
         };
         running_on(saved, lock)
+    }
+
+    /// Where the spyc that saved it ran, as this one can tell (#1848): `None`
+    /// for a record that doesn't say, an older spyc's.
+    pub fn whereabouts(&self) -> Option<Whereabouts> {
+        self.process_table
+            .recorded()
+            .then(|| table::judge(&self.process_table, &table::here()))
+    }
+
+    /// Whether it was saved on another process table: never taken for gone,
+    /// and made this spyc's own only when a person takes it over.
+    pub fn saved_elsewhere(&self) -> bool {
+        self.whereabouts() == Some(Whereabouts::Elsewhere)
+    }
+
+    /// Where it was saved, as a person is told, when that is another table.
+    pub fn saved_where(&self) -> Option<String> {
+        self.saved_elsewhere()
+            .then(|| match &self.process_table.host {
+                Some(host) => format!("saved on {host}, another machine"),
+                None => "saved on another machine".to_owned(),
+            })
     }
 
     fn from_v1(v1: ManifestV1) -> Self {
@@ -335,6 +383,7 @@ impl Manifest {
             pid: None,
             process_started: None,
             process_exact: ProcessExact::default(),
+            process_table: Table::default(),
             active_project: Some(project.id),
             projects: vec![project],
             scope_claims: v1.scope_claims,
@@ -344,10 +393,23 @@ impl Manifest {
     }
 }
 
+/// A tab's last status report, as a moved project carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedLive {
+    /// The reported state's name (`AgentActivity::name`).
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_on: Option<String>,
+    /// How long the report had left to live, in milliseconds.
+    pub left_ms: u64,
+}
+
 #[cfg(test)]
 impl Manifest {
     /// A manifest with one project, started in `dir` with column `a` there, no
-    /// home, holding `tabs`.
+    /// home, holding `tabs`, saved on this process table.
     pub fn one_project(
         id: u64,
         epoch_secs: u64,
@@ -380,6 +442,7 @@ impl Manifest {
             pid: None,
             process_started: None,
             process_exact: ProcessExact::default(),
+            process_table: table::here(),
             active_project: Some(project.id),
             projects: vec![project],
             scope_claims: Vec::new(),
@@ -705,6 +768,8 @@ mod tests {
                     jar_process: None,
                     jar_program: None,
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+                    copy_of: None,
+                    built_by_spyc: false,
                 })
                 .collect(),
             active_tab: 0,
@@ -969,6 +1034,7 @@ mod tests {
         };
         let host = PtyHost::spawn(PtySpec {
             project_env: &[],
+            shell: None,
             command: "exec cat",
             rows: 24,
             cols: 80,
