@@ -59,7 +59,8 @@ impl Earlier {
                     Ok(())
                 } else {
                     Err(Refused {
-                        left: crate::proc_group::commands(&left),
+                        left: crate::proc_group::commands(left.named()),
+                        untied: !left.tied,
                         told,
                         jarred,
                         saved: false,
@@ -69,6 +70,7 @@ impl Earlier {
             }
             Self::Unknown { told, saved } => Err(Refused {
                 left: Vec::new(),
+                untied: false,
                 told,
                 jarred: true,
                 saved,
@@ -76,6 +78,7 @@ impl Earlier {
             }),
             Self::Starting { told } => Err(Refused {
                 left: Vec::new(),
+                untied: false,
                 told,
                 jarred: true,
                 saved: false,
@@ -112,12 +115,14 @@ impl Earlier {
 }
 
 /// A start refused because the program its tab had may still run: what it
-/// left that runs, each pid with its command (empty when nothing can tell),
+/// left that runs, each pid with its command (empty when nothing can tell,
+/// or when what runs can't be tied to the program: `untied`, #2048),
 /// whether a kill went to it, whether it ran in a jar, whether a restored
 /// tab's save named none, and whether a start in its place was in flight.
 #[derive(Debug)]
 pub struct Refused {
     pub left: Vec<(u32, Option<String>)>,
+    pub untied: bool,
     pub told: bool,
     pub jarred: bool,
     pub saved: bool,
@@ -126,7 +131,13 @@ pub struct Refused {
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.left.is_empty() {
+        if self.untied {
+            f.write_str(
+                "restart: nothing was started; something runs under this tab's program's process \
+                 group or session that can't be tied to the program, so this tab can't be \
+                 restarted",
+            )
+        } else if self.left.is_empty() {
             f.write_str(
                 "restart: nothing was started; this tab's program's end wasn't seen, so this tab \
                  can't be restarted",

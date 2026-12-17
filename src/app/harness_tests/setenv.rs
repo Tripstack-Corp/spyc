@@ -316,7 +316,7 @@ fn a_restored_project_starts_its_tabs_with_its_variables() {
         std::fs::remove_file(&hold).unwrap();
         ended(&mut app);
         assert_eq!(
-            crate::proc_group::left_of_exactly(program.pid, program.started, program.exact),
+            crate::proc_group::left_of_exactly(program.pid, program.started, program.exact).pids,
             Vec::<u32>::new(),
             "premise: nothing of the first program runs"
         );
