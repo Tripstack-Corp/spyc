@@ -16,9 +16,11 @@
 //! that jar before they let any jar go, as `^d` does. `spyc -r` started then
 //! marks it `running` and restores only a copy, which names none of its
 //! jars, and the session's own spyc takes them all. Each window here holds
-//! that spyc at `app.new`, the jars let go and none taken back. A running spyc's session holds only the jars a spyc
-//! owns: once the spyc that took a session's jars from it has ended, a new
-//! spyc offers them, and `r` there takes the same programs back.
+//! that spyc at `app.new`, the jars let go and none taken back. A running
+//! spyc's session holds a jar no spyc owns only while that spyc, asked,
+//! doesn't say it doesn't hold it: once the spyc that took a session's jars
+//! from it has ended, the session's spyc says so, a new spyc offers them,
+//! and `r` there takes the same programs back.
 //!
 //! A session saved as no running spyc's is taken, too, while a live spyc
 //! still owns a jar it names: `spyc -r` before its jar starts
@@ -945,7 +947,7 @@ fn keys_dropped(world: &World) -> usize {
 /// takes every jar, alpha's too; the moved session's spyc comes up with
 /// alpha's tabs held by the `-r` spyc, which then ends as a crash would.
 /// Alpha's jars have no owner, named by the session of a running spyc that
-/// doesn't own them, and beta's are named only by sessions whose spycs have
+/// says it doesn't hold them, and beta's are named only by sessions whose spycs have
 /// gone. A new spyc offers all of them, and `r` there takes the same
 /// programs back.
 #[test]
