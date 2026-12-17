@@ -74,7 +74,7 @@ fn a_spyc_started_mid_detach_offers_none_of_the_moved_jars() {
         .arg("--version")
         .fork_output();
     let (a, before, gate, moved) = detach_held(&world, &go);
-    let c = third_spyc(&world, "gamma", None);
+    let c = third_spyc(&world, "gamma", false);
     c.wait_drawn("gamma-files.txt");
     let said = its_look(&world, &c);
     assert_eq!(
@@ -1074,7 +1074,7 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
         },
         || format!("{:?}", world.saved()),
     );
-    let c = third_spyc(&world, "gamma", None);
+    let c = third_spyc(&world, "gamma", false);
     let said = its_look(&world, &c);
     assert_eq!(
         said,
