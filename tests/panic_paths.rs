@@ -4,7 +4,7 @@
 //! PTY of its own with `SPYC_PANIC_AT` naming a point to panic at
 //! (`spyc_jar::panic_at`, a debug build's seam) or `SPYC_PAUSE` one to wait at
 //! (spyc's pause points, the jar's mechanism), every directory the test's.
-// Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};

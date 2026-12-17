@@ -392,7 +392,7 @@ like a path or a file name; the file itself keeps the message whole.
   scheduled run, or from `make deny` locally. Dispatch it (`gh workflow
   run audit.yml`) after merging anything that moves `Cargo.toml` /
   `Cargo.lock`, and before cutting a release. Configuration is checked
-  in at `deny.toml` with documented reasons for every advisory ignore —
+  in at `.config/deny.toml` with documented reasons for every advisory ignore —
   none are silent.
 - **License allow-list.** Only the licenses present in our actual
   dep graph are allowed; the list is reviewed against
@@ -522,7 +522,7 @@ What we do about it:
 What we do **not** claim: `cargo audit` and `cargo deny` cannot see inside a
 static archive, so an advisory against ghostty would not surface through them.
 Ghostty's own security posture is upstream's; ours is the pin, the checksum and
-the bump gate. `deny.toml` records the same.
+the bump gate. `.config/deny.toml` records the same.
 
 ## Known caveats (what we don't do)
 
@@ -585,15 +585,15 @@ expect a same-day response during business hours.
 
 If the issue is in a dependency we use rather than spyc itself,
 please **also** report it upstream — we'll coordinate on a fix and
-update `deny.toml` as needed.
+update `.config/deny.toml` as needed.
 
 ## When to revisit this document
 
 Update this document when any of the following change:
 
-- A new dependency is added with a license outside `deny.toml`'s
+- A new dependency is added with a license outside `.config/deny.toml`'s
   allow-list (and the allow-list is widened).
-- A new advisory is ignored in `deny.toml` (the reason should also
+- A new advisory is ignored in `.config/deny.toml` (the reason should also
   be expanded here under "known caveats" if it's load-bearing).
 - spyc gains a network attack surface (HTTP client, RPC server,
   remote config source). The jars' protocol is an RPC server on local

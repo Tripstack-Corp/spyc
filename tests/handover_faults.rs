@@ -6,7 +6,7 @@
 //! runs, by the spyc there, which `spyc attach` reaches. Driven through the
 //! binaries, every directory the test's own. Each tab's program adds its pid
 //! to a file as it starts, so a second start shows.
-// Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;

@@ -130,7 +130,7 @@ In 3.0 these tools came during the remediation (slice A and the handover fault t
 
 **Every `unsafe` block and impl says why it is sound**, in a `// SAFETY:` comment directly above it that names the invariant the code relies on, not what the call does. `clippy::undocumented_unsafe_blocks` checks that the comment is there; review checks that it is true. On an `unsafe impl` the comment goes below any attribute, or clippy doesn't see it. When several blocks lean on the same facts about a type's handles, the type's doc states them once (`GhosttyScreen` is the model) and each block names the ones it uses.
 
-**Production code never calls `.unwrap()`.** `.expect("…")` says why the value is there (`"guarded by is_some check above"`), so a panic names the invariant it broke; when the `None` or `Err` can really happen, handle it instead. A lock whose data survives a panic recovers it rather than panicking (below). Clippy's `unwrap_used` enforces this; `clippy.toml` exempts `#[test]` code, and an integration test whose helpers unwrap opts out at the top of its file.
+**Production code never calls `.unwrap()`.** `.expect("…")` says why the value is there (`"guarded by is_some check above"`), so a panic names the invariant it broke; when the `None` or `Err` can really happen, handle it instead. A lock whose data survives a panic recovers it rather than panicking (below). Clippy's `unwrap_used` enforces this; `.config/clippy.toml` exempts `#[test]` code, and an integration test whose helpers unwrap opts out at the top of its file.
 
 **The toolchain is pinned, and the minimum supported Rust is the pin.** `rust-toolchain.toml` names an exact release, and `rust-version` in every crate matches it, so clippy's version-aware lints point at every standard-library form the toolchain offers, and nothing newer slips in. Both move together, in one `chore(toolchain)` PR. Take a point release when it lands, since point releases carry miscompilation fixes, and don't fall more than one minor release behind; `rustup check` says what's out. A bump fixes the lints it brings rather than allowing them. A lint that is wrong for spyc is allowed in the `[lints]` tables with its reason and, if it's temporary, the issue that ends it.
 
@@ -307,7 +307,7 @@ So a feature PR touches no version line at all. Two things follow:
 
 Conventional commits, enforced by use: since v1.57.0 the
 `CHANGELOG.md` is git-cliff-generated from the commit history
-(config in `cliff.toml`), so **the commit subject IS the changelog
+(config in `.config/cliff.toml`), so **the commit subject IS the changelog
 entry**. Format:
 
 ```
@@ -332,9 +332,9 @@ Co-Authored-By: Claude <noreply@anthropic.com>
   `docs/RELEASE_ENGINEERING.md` § The release cycle).
 - Include the `Co-Authored-By` trailer when Claude Code contributed.
 
-**Commit subject = actual scope, not its caption.** A commit touching a feature + a version bump says both (`feat: agy agent + bump cargo-deny`). The body holds the long form. **It must be a conventional `type(scope): subject`** — `filter_unconventional` drops anything else, so an untyped subject silently vanishes from the CHANGELOG and can't be fixed after a squash-merge (see `cliff.toml`'s retro-typing preprocessors for the cleanup that costs).
+**Commit subject = actual scope, not its caption.** A commit touching a feature + a version bump says both (`feat: agy agent + bump cargo-deny`). The body holds the long form. **It must be a conventional `type(scope): subject`** — `filter_unconventional` drops anything else, so an untyped subject silently vanishes from the CHANGELOG and can't be fixed after a squash-merge (see `.config/cliff.toml`'s retro-typing preprocessors for the cleanup that costs).
 
-**`CHANGELOG.md` is git-cliff-generated** (config `cliff.toml`, whose `header` it must open with exactly): the section comes from the commit *type*, the line from `scope: subject` — so **the commit message _is_ the changelog entry**. Under squash merge that message is the **PR title**, and `split_commits = false` means the body is never parsed: well-typed commits *inside* a PR reach the log, not the changelog. A category-spanning PR therefore gets ONE section — split it into a PR per type, or accept that the title is what ships (#434 buried a `feat(mouse)` under `fix(graveyard)` this way). Releases before 2.0.0 are frozen in `docs/changelog/1.x.md` (v1.56.0 and earlier hand-written, left verbatim). Preview with `make changelog`; release in two steps — `make release-prep VERSION=x.y.z` on a release branch, then `make release-tag VERSION=x.y.z` on `main` once that PR merged. An rc takes the same two steps with `VERSION=x.y.z-rc.N` and gets no CHANGELOG section: `tag_pattern` matches stable tags only, so the final section covers the whole cycle.
+**`CHANGELOG.md` is git-cliff-generated** (config `.config/cliff.toml`, whose `header` it must open with exactly): the section comes from the commit *type*, the line from `scope: subject` — so **the commit message _is_ the changelog entry**. Under squash merge that message is the **PR title**, and `split_commits = false` means the body is never parsed: well-typed commits *inside* a PR reach the log, not the changelog. A category-spanning PR therefore gets ONE section — split it into a PR per type, or accept that the title is what ships (#434 buried a `feat(mouse)` under `fix(graveyard)` this way). Releases before 2.0.0 are frozen in `docs/changelog/1.x.md` (v1.56.0 and earlier hand-written, left verbatim). Preview with `make changelog`; release in two steps — `make release-prep VERSION=x.y.z` on a release branch, then `make release-tag VERSION=x.y.z` on `main` once that PR merged. An rc takes the same two steps with `VERSION=x.y.z-rc.N` and gets no CHANGELOG section: `tag_pattern` matches stable tags only, so the final section covers the whole cycle.
 
 ## Merging a PR
 

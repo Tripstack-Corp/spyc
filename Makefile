@@ -239,7 +239,7 @@ deny: ## Supply-chain checks: advisories, licenses, sources, bans (cargo-deny)
 		echo "cargo-deny not found — install with: cargo install cargo-deny --locked"; \
 		exit 1; \
 	}
-	cargo deny --all-features check
+	cargo deny --all-features check --config .config/deny.toml
 
 # What `cargo publish` does at a tag, without publishing: package the three
 # crates, then build each from its own tarball (spyc against spyc-vt-sys's and
@@ -349,7 +349,7 @@ release-debug: target-cap ## Optimized build with debug symbols (for `sample`, `
 .PHONY: changelog
 changelog: ## Preview the pending (unreleased) CHANGELOG section: commits since the last stable tag
 	@command -v git-cliff >/dev/null 2>&1 || { echo "git-cliff MISSING — brew install git-cliff"; exit 1; }
-	@git cliff --config cliff.toml --unreleased
+	@git cliff --config .config/cliff.toml --unreleased
 
 # spyc-jar takes spyc's version, and spyc asks for exactly it (`=`), so an rc
 # publishes a prerelease of both and `cargo install spyc` builds its own
@@ -367,7 +367,7 @@ set-version: ## Set spyc's and spyc-jar's version, VERSION=x.y.z[-pre] (then car
 
 # A release VERSION is `x.y.z`, or a prerelease `x.y.z-rc.N` (`-alpha.N` and
 # `-beta.N` too: the suffixes release.yml publishes as a GitHub pre-release). A
-# prerelease gets no CHANGELOG section of its own: cliff.toml's `tag_pattern`
+# prerelease gets no CHANGELOG section of its own: .config/cliff.toml's `tag_pattern`
 # skips its tag, so the final release's section covers the whole cycle.
 .PHONY: release-prep
 release-prep: ## Step 1 of 2, on a release branch: VERSION=x.y.z or x.y.z-rc.N → set version, prepend changelog (stable only), commit (then PR it)
@@ -383,7 +383,7 @@ release-prep: ## Step 1 of 2, on a release branch: VERSION=x.y.z or x.y.z-rc.N �
 	@case "$(VERSION)" in \
 	  *-*) echo "→ a prerelease: no CHANGELOG section" ;; \
 	  *)   echo "→ prepending its CHANGELOG section…" && \
-	       git cliff --config cliff.toml --unreleased --tag v$(VERSION) --prepend CHANGELOG.md ;; \
+	       git cliff --config .config/cliff.toml --unreleased --tag v$(VERSION) --prepend CHANGELOG.md ;; \
 	esac
 	git add Cargo.toml crates/spyc-jar/Cargo.toml Cargo.lock CHANGELOG.md
 	git commit -m "chore(release): v$(VERSION)"

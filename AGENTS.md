@@ -111,10 +111,10 @@ The rules, one each. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the longer forms a
 
 ### Commits, merges, CHANGELOG
 
-- **A commit subject is a conventional `type(scope): subject` naming the actual scope.** Under squash merge the **PR title is the CHANGELOG entry** (git-cliff, `cliff.toml`; the body is never parsed), so a PR spanning two types ships under one: split it.
+- **A commit subject is a conventional `type(scope): subject` naming the actual scope.** Under squash merge the **PR title is the CHANGELOG entry** (git-cliff; the body is never parsed), so a PR spanning two types ships under one: split it.
 - **Never `git reset FETCH_HEAD`**, and suspect `GIT_DIR` when a worktree resets to someone else's branch. CONTRIBUTING.md → "Git traps".
 - **Squash on merge**, and merge only on `mergeStateStatus == CLEAN`, never on the check list, in a bounded loop; no `--delete-branch`. Tear down with `remove_worktree`, then `git branch -D` once the branch's own files match `main`. CONTRIBUTING.md → "Merging a PR".
-- **Releases** take two steps: `make release-prep VERSION=x.y.z` on a release branch, then `make release-tag VERSION=x.y.z` on `main` once that PR merged; an rc takes the same steps and gets no CHANGELOG section. `CHANGELOG.md` must open with `cliff.toml`'s `header` exactly. docs/RELEASE_ENGINEERING.md.
+- **Releases** take two steps: `make release-prep VERSION=x.y.z` on a release branch, then `make release-tag VERSION=x.y.z` on `main` once that PR merged; an rc takes the same steps and gets no CHANGELOG section. `CHANGELOG.md` must open with `.config/cliff.toml`'s `header` exactly. docs/RELEASE_ENGINEERING.md.
 
 ## Building
 

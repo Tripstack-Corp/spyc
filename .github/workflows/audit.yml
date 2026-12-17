@@ -50,7 +50,7 @@ jobs:
             install -m 0755 "/tmp/${CARGO_DENY_DIR}/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
           fi
       - run: cargo install cargo-outdated --locked
-      # `make deny` = `cargo deny --all-features check` — advisories, bans,
+      # `make deny` = `cargo deny --all-features check --config .config/deny.toml` — advisories, bans,
       # licenses AND sources. Previously only `advisories` ran here and the other
       # three rode on ci.yml; now that ci.yml doesn't run deny, this has to be the
       # full check or bans/licenses/sources would go unchecked entirely. Via the

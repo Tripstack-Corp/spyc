@@ -894,10 +894,11 @@ mod changelog_guards {
     }
 
     /// `git cliff --prepend` replaces CHANGELOG.md's header only where it is
-    /// cliff.toml's exactly; anywhere else the release writes a second one.
+    /// `.config/cliff.toml`'s exactly; anywhere else the release writes a second one.
     #[test]
     fn the_changelog_starts_with_the_header_git_cliff_replaces() {
-        let cliff: toml::Table = toml::from_str(&read("cliff.toml")).expect("cliff.toml parses");
+        let cliff: toml::Table =
+            toml::from_str(&read(".config/cliff.toml")).expect(".config/cliff.toml parses");
         let header = cliff["changelog"]["header"]
             .as_str()
             .expect("a [changelog] header");
@@ -907,7 +908,7 @@ mod changelog_guards {
         );
         assert!(
             read("CHANGELOG.md").starts_with(header),
-            "CHANGELOG.md must open with cliff.toml's header, character for character"
+            "CHANGELOG.md must open with .config/cliff.toml's header, character for character"
         );
     }
 }

@@ -1,6 +1,6 @@
 //! A program an integration test writes starts when the test starts it,
 //! whatever other tests in its binary start meanwhile (#1883).
-// Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
 use std::path::Path;
