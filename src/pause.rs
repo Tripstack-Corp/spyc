@@ -18,15 +18,17 @@
 //! spyc's own hand-over of the terminal to it still to come (#2136);
 //! `upgrade.left-loop`, the loop ended (an `:upgrade` in place among the
 //! ways) and its MCP socket still bound, answering nothing, at the top of
-//! `finish`; and `upgrade.exec`, an `:upgrade` in place with its jars let go and its MCP
-//! socket removed, just before it `exec`s the new image (#1991). They are
-//! the jar's mechanism (`spyc_jar::pause`), asked for by spyc's own
-//! variables: spyc stops at a point named in `SPYC_PAUSE` (comma-separated),
-//! once per process, when the test has made a FIFO named after it in
-//! `SPYC_PAUSE_DIR`, until the test closes its end. No clock ends the pause.
-//! spyc passes neither variable on to anything it starts but the spyc it runs
-//! in a session's jar, which it hands every knob (`spyc_jar::knobs::spyc_args`).
-//! A release build holds no pause point.
+//! `finish`; `upgrade.exec`, an `:upgrade` in place with its jars let go
+//! and its MCP socket removed, just before it `exec`s the new image; and in
+//! `spyc attach`, `look.<n>`, its `n`th look at the session's spyc
+//! connected and not yet sent, and `upgrade.connected`, its upgrade asked
+//! the same way (#1991). They are the jar's mechanism (`spyc_jar::pause`),
+//! asked for by spyc's own variables: spyc stops at a point named in
+//! `SPYC_PAUSE` (comma-separated), once per process, when the test has made
+//! a FIFO named after it in `SPYC_PAUSE_DIR`, until the test closes its end.
+//! No clock ends the pause. spyc passes neither variable on to anything it
+//! starts but the spyc it runs in a session's jar, which it hands every knob
+//! (`spyc_jar::knobs::spyc_args`). A release build holds no pause point.
 
 /// Stop at the pause point `name` when a debug build is asked to.
 #[cfg(debug_assertions)]

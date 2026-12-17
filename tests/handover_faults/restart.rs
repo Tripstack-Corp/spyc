@@ -109,8 +109,10 @@ impl Unreached {
         let fifo = world.root.join("sp/upgrade.exec");
         if gap != Gap::Lost {
             // `upgrade.left-loop` holds it only once a test makes its FIFO
-            // (`left_loop`).
-            world.spyc_pausing = Some("upgrade.left-loop,upgrade.exec".to_string());
+            // (`left_loop`); so do `spyc attach`'s `look.2` and
+            // `upgrade.connected`.
+            world.spyc_pausing =
+                Some("upgrade.left-loop,upgrade.exec,look.2,upgrade.connected".to_string());
         }
         CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
         let installed = install(&world, "bin");
@@ -206,6 +208,48 @@ impl Unreached {
         );
     }
 
+    /// Let the spyc held at `upgrade.exec` go into its new image, held
+    /// before it binds by a wrapper put where it runs from: the wrapper's
+    /// FIFO's write end, which lets it go once dropped.
+    #[cfg(target_os = "linux")]
+    fn exec_unbound(&mut self) -> std::fs::File {
+        let real = self.installed.with_file_name("spyc.real");
+        std::fs::rename(&self.installed, &real).unwrap();
+        let bind = self.world.root.join("sp/new.bind");
+        mkfifo(&bind);
+        write_program(
+            &self.installed,
+            format!(
+                "#!/bin/sh\nread _ < '{}'\nexec '{}' \"$@\"\n",
+                bind.display(),
+                real.display()
+            ),
+        )
+        .unwrap();
+        drop(self.gate.take());
+        let mut held = None;
+        eventually(
+            "the new image stands in its wrapper, unbound",
+            || {
+                held = held.take().or_else(|| opened_to_write(&bind));
+                held.is_some()
+            },
+            || log_of(&self.world, self.own),
+        );
+        held.expect("the wait ends once the FIFO is open")
+    }
+
+    /// Whether the session's spyc stands between its images with its new
+    /// one unbound: its pid runs, its jar names it and holds no exit, and
+    /// no MCP socket is there.
+    #[cfg(target_os = "linux")]
+    fn unbound(&self) -> bool {
+        alive(self.own)
+            && !self.mcp().exists()
+            && pid_of(&self.socket, "program_pid") == Some(self.own)
+            && described(&self.socket, "exit").is_none()
+    }
+
     fn mcp(&self) -> PathBuf {
         self.world
             .state()
@@ -289,6 +333,8 @@ enum Seen {
     Ended,
     /// It said this.
     Said(&'static str),
+    /// The client it was to leave be is no longer the session's.
+    TookOver,
 }
 
 /// What `spyc attach` `at` does first, of attaching to the session at
@@ -296,14 +342,33 @@ enum Seen {
 /// guard ([`eventually`]), never decided by a clock, and judged by the
 /// caller.
 fn watch(socket: &Path, at: &mut Spyc, says: &[&'static str]) -> Seen {
+    watch_keeping(socket, at, says, None)
+}
+
+/// [`watch`], with `kept`, when there is one, the session's client to
+/// leave be: once it has ended, or another is the client, that is seen
+/// first.
+fn watch_keeping(
+    socket: &Path,
+    at: &mut Spyc,
+    says: &[&'static str],
+    mut kept: Option<&mut Spyc>,
+) -> Seen {
     let client = at.pid();
     let shown = Arc::clone(&at.seen);
     let mut seen = None;
     eventually(
         "spyc attach attaches, ends, or says what the test looks for",
         || {
-            seen = if pid_of(socket, "owner_pid") == Some(client) {
+            let owner = pid_of(socket, "owner_pid");
+            let lost = kept.as_mut().is_some_and(|k| {
+                k.child.try_wait().unwrap().is_some()
+                    || owner.is_some_and(|o| o != k.pid() && o != client)
+            });
+            seen = if owner == Some(client) {
                 Some(Seen::Attached)
+            } else if lost {
+                Some(Seen::TookOver)
             } else if at.child.try_wait().unwrap().is_some() {
                 Some(Seen::Ended)
             } else {
@@ -942,7 +1007,7 @@ fn an_attach_to_a_spyc_that_never_answers_leaves_the_attached_client_be() {
     let _turn = Turn::take();
     let mut u = Unreached::new(Gap::Offered);
     let other = install(&u.world, "bin2");
-    let x = u.attach_from(&other);
+    let mut x = u.attach_from(&other);
     x.wait_drawn("alpha-files.txt");
     let xp = x.pid();
     eventually(
@@ -961,16 +1026,24 @@ fn an_attach_to_a_spyc_that_never_answers_leaves_the_attached_client_be() {
     );
     for exe in [&other, &u.installed] {
         let mut at = u.attach_from(exe);
-        let seen = watch(&u.socket, &mut at, &[ASKED]);
+        let seen = watch_keeping(&u.socket, &mut at, &[ASKED], Some(&mut x));
         let seen = if seen == Seen::Said(ASKED) {
             at.type_keys(b"n\r");
-            watch(&u.socket, &mut at, &[])
+            watch_keeping(&u.socket, &mut at, &[], Some(&mut x))
         } else {
             seen
         };
         assert!(
             stuck(&u),
             "premise: the session's spyc stood with its loop ended, its socket bound, throughout"
+        );
+        assert_ne!(
+            seen,
+            Seen::TookOver,
+            "spyc attach from {}, waiting for a spyc that doesn't answer, took the attached \
+             terminal over: {}",
+            exe.display(),
+            said(&at)
         );
         assert_ne!(
             seen,
@@ -992,4 +1065,106 @@ fn an_attach_to_a_spyc_that_never_answers_leaves_the_attached_client_be() {
     drop(held);
     u.hold();
     drop(u.gate.take());
+}
+
+/// Wait for `spyc attach` `at` to stand at the pause point whose FIFO is
+/// `fifo`, and hold it there: the FIFO's write end, which lets it go once
+/// dropped.
+#[cfg(target_os = "linux")]
+fn hold_at(fifo: &Path, at: &Spyc) -> std::fs::File {
+    let mut held = None;
+    eventually(
+        "spyc attach stands at its pause point",
+        || {
+            held = held.take().or_else(|| opened_to_write(fifo));
+            held.is_some()
+        },
+        || said(at),
+    );
+    held.expect("the wait ends once the FIFO is open")
+}
+
+/// #1991 (the refuter's B4): `spyc attach`'s last look has connected to the
+/// session's spyc and not yet sent (held at `look.2`) when another hand's
+/// `:upgrade` in place `exec`s the spyc, whose new image is held before it
+/// binds: the connection goes with the old image, and the send fails. A
+/// look that fails in any way is no pass: `spyc attach` waits, never
+/// attaching to a spyc between its images. Linux only, where it was found.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_last_look_whose_send_fails_attaches_nothing() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let other = install(&u.world, "bin2");
+    let look = u.world.root.join("sp/look.2");
+    mkfifo(&look);
+    let mut at = u.attach_from(&other);
+    let held = hold_at(&look, &at);
+    assert!(
+        alive(u.own) && u.mcp().exists() && pid_of(&u.socket, "owner_pid").is_none(),
+        "premise: the session's spyc runs and listens, with no client"
+    );
+    upgrade(&u.world, &u.name, u.own);
+    u.hold();
+    let image = u.exec_unbound();
+    assert!(
+        u.unbound(),
+        "premise: the session's spyc stands between its images, unbound"
+    );
+    drop(held);
+    let seen = watch(&u.socket, &mut at, &[WAITING]);
+    let between = u.unbound();
+    drop(image);
+    assert!(between, "premise: the new image stood unbound throughout");
+    assert_ne!(
+        seen,
+        Seen::Attached,
+        "spyc attach took a last look whose send failed, as the spyc exec'd, for a pass, \
+         and attached its terminal between images: {}",
+        said(&at)
+    );
+    assert_eq!(seen, Seen::Said(WAITING), "{}", said(&at));
+}
+
+/// #1991: `spyc attach`, run from the path the session runs from, asks to
+/// upgrade the session's spyc, answered `y`; its request has connected and
+/// not yet been sent (held at `upgrade.connected`) when another hand's
+/// `:upgrade` in place `exec`s the spyc, its new image held before it
+/// binds, and the send fails. The spyc never heard the question and is
+/// between its images: no refusal, so `spyc attach` neither says it isn't
+/// upgrading nor attaches; it ends, saying to attach again in a moment.
+/// Linux only, as above.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_upgrade_whose_send_fails_is_no_refusal() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let asked = u.world.root.join("sp/upgrade.connected");
+    mkfifo(&asked);
+    let mut at = u.attach_from(&u.installed);
+    let offered = watch(&u.socket, &mut at, &[ASKED]);
+    assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
+    at.type_keys(b"y\r");
+    let held = hold_at(&asked, &at);
+    upgrade(&u.world, &u.name, u.own);
+    u.hold();
+    let image = u.exec_unbound();
+    assert!(
+        u.unbound(),
+        "premise: the session's spyc stands between its images, unbound"
+    );
+    drop(held);
+    let seen = watch(&u.socket, &mut at, &[]);
+    let between = u.unbound();
+    drop(image);
+    assert!(between, "premise: the new image stood unbound throughout");
+    assert_ne!(seen, Seen::Attached, "{}", said(&at));
+    assert_eq!(seen, Seen::Ended, "{}", said(&at));
+    let shown = squeezed(&at.text());
+    assert!(
+        !shown.contains("isn'tupgrading"),
+        "spyc attach took an upgrade it couldn't send for a refusal: {}",
+        said(&at)
+    );
+    assert!(shown.contains(AGAIN), "{}", said(&at));
 }

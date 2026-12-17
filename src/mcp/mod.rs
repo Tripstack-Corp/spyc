@@ -299,6 +299,7 @@ fn request_within(
     let mut stream =
         reach(sock).with_context(|| format!("reach the spyc at {}", sock.display()))?;
     stream.set_read_timeout(Some(wait))?;
+    connected(method);
     let mut msg = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method });
     if !params.is_null() {
         msg["params"] = params.clone();
@@ -309,6 +310,27 @@ fn request_within(
         .with_context(|| NoAnswer(method.to_owned()))?;
     serde_json::from_str(&answer).with_context(|| NoAnswer(method.to_owned()))
 }
+
+/// A debug build's pause point for a request to `method`, connected and
+/// not yet sent (`crate::pause`): `look.<n>` for this process's `n`th
+/// `spyc/behind`, `spyc attach`'s looks in their order, and
+/// `upgrade.connected` for its `spyc/upgrade` (#1991).
+#[cfg(debug_assertions)]
+fn connected(method: &str) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static LOOKS: AtomicUsize = AtomicUsize::new(0);
+    const LOOK: [&str; 4] = ["look.1", "look.2", "look.3", "look.4"];
+    if method == protocol::BEHIND_METHOD
+        && let Some(point) = LOOK.get(LOOKS.fetch_add(1, Ordering::SeqCst)).copied()
+    {
+        crate::pause::at(point);
+    } else if method == protocol::UPGRADE_METHOD {
+        crate::pause::at("upgrade.connected");
+    }
+}
+
+#[cfg(not(debug_assertions))]
+const fn connected(_: &str) {}
 
 /// A request sent whose answer never came, came in a form that can't be
 /// read, or came as its socket thread's word that the loop didn't answer in
