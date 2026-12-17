@@ -38,6 +38,9 @@ pub struct Orphan {
     pub cwd: String,
     /// That directory has since gone.
     pub cwd_gone: bool,
+    /// Its program has ended, as the jar says: it keeps the exit for an
+    /// owner to collect (#2050).
+    pub ended: bool,
     /// The running spyc whose saved session lists it, which isn't answering
     /// it: the jar is that spyc's.
     pub held_by: Option<u32>,
@@ -148,6 +151,7 @@ fn orphan(place: &Place, socket: PathBuf) -> Option<Orphan> {
             !cwd.is_empty() && !Path::new(&cwd).is_dir()
         },
         cwd: get("cwd"),
+        ended: fields.iter().any(|(k, _)| k == "exit"),
         held_by: None,
     })
 }
