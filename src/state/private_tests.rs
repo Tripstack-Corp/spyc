@@ -246,7 +246,7 @@ fn a_session_file_that_is_a_link_is_never_read() {
 /// file, never through a link: a planted one spares nothing.
 #[test]
 fn the_prune_reads_no_session_file_through_a_link_or_of_another_user() {
-    use crate::state::sessions::saved_by_a_running_spyc;
+    use crate::state::sessions::kept_from_the_prune;
     let tmp = tempfile::tempdir().unwrap();
     let real = tmp.path().join("2.json");
     // Saved by a running process of this user's, the test's parent, with no
@@ -255,16 +255,16 @@ fn the_prune_reads_no_session_file_through_a_link_or_of_another_user() {
     crate::fork_lock::write_file(&real, json).unwrap();
     std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert!(
-        saved_by_a_running_spyc(&real),
+        kept_from_the_prune(&real),
         "premise: a running spyc's session is spared"
     );
     let link = tmp.path().join("1.json");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     assert!(
-        !saved_by_a_running_spyc(&link),
+        !kept_from_the_prune(&link),
         "a session file was read through a link"
     );
-    let theirs = as_uid(another_user(), || saved_by_a_running_spyc(&real));
+    let theirs = as_uid(another_user(), || kept_from_the_prune(&real));
     assert!(!theirs, "another user's session file was read");
 }
 

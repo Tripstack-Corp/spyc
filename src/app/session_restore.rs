@@ -9,18 +9,24 @@ use super::{
     RESTORE_RESUME_VERIFY_RETRIES, RESTORE_RESUME_VERIFY_TAIL,
 };
 use crate::agent::ResumeAction;
+use crate::pane::tabs::StartEnv;
 use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
+pub(super) mod shell_tab;
+mod take;
+
 impl App {
-    /// Restore's spawn: [`Self::open_pane_tab_in_home`], as the saved tab's
+    /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
     /// agent hint, taking back its saved `pane_id` (see `TabInfo::id`) unless
-    /// it is empty or a live tab in any project already holds it.
+    /// it is empty or a live tab in any project already holds it, in the
+    /// environment `start` names (`Self::spawn_tab_for`).
     pub(super) fn open_restored_pane_tab(
         &mut self,
         cmd: &str,
         cwd: &std::path::Path,
         home: Option<&std::path::Path>,
         tab: &crate::state::sessions::SavedTab,
+        start: StartEnv,
     ) -> bool {
         let pane_id = tab.pane_id.as_str();
         // Any project's: an MCP call finds its tab by id across them all.
@@ -37,13 +43,14 @@ impl App {
         } else {
             tab
         };
-        self.spawn_pane_tab(
+        self.spawn_tab_for(
             cmd,
             cwd,
             TabSlot::Append,
             home,
-            Some(restoring),
+            super::pane_starts::Record::Restoring(restoring),
             tab.agent_hint,
+            start,
         )
     }
 
@@ -130,11 +137,83 @@ impl App {
         command: &str,
         cwd: &std::path::Path,
         tab: &crate::state::sessions::SavedTab,
+        copy_of: Option<&str>,
     ) -> bool {
+        // A tab a copy left unstarted stays so at every later restore of the
+        // copy's record, whichever path brings it back (#1848).
+        let shell = shell_tab::login_shell();
+        let here = shell.as_deref().unwrap_or_default();
+        let start = match (tab.copy_of.as_deref(), copy_of) {
+            (Some(host), _) => Err(host),
+            (None, Some(host)) if waits_in_a_copy(tab, shell.as_deref()) => Err(host),
+            // What a copy starts by itself is found here, never on the PATH
+            // its project saved, and runs through this machine's `$SHELL` in
+            // this machine's environment (#1848).
+            (None, Some(host)) => shell_tab::started_here(command, tab, shell.as_deref())
+                .map(|command| (command, StartEnv::Here(here.to_owned())))
+                .ok_or(host),
+            (None, None) => Ok((command.to_owned(), StartEnv::Project)),
+        };
+        let (command, start) = match start {
+            Ok(start) => start,
+            Err(host) => return self.open_unstarted_tab(tab, cwd, host),
+        };
         let home = (tab.effective_kind() == crate::state::sessions::AgentKind::Codex)
             .then_some(tab.codex_home.as_deref())
             .flatten();
-        self.open_restored_pane_tab(command, cwd, home, tab)
+        self.open_restored_pane_tab(&command, cwd, home, tab, start)
+    }
+
+    /// Give each tab a copy of a session saved elsewhere held every variable
+    /// `project` saved where it ran, which it and what `^a R` starts from it
+    /// start with (#1848). The copy's project itself has none of them.
+    fn keep_the_saved_env_for_held_tabs(&mut self, project: &SavedProject) {
+        let saved = crate::envset::ProjectEnv::restored(&project.env).pairs();
+        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+        for entry in tabs.into_iter().flat_map(|tabs| tabs.tabs_mut().iter_mut()) {
+            if entry.info.copy_of.is_some() {
+                entry.info.start_env = StartEnv::Saved(saved.clone());
+            }
+        }
+    }
+
+    /// A tab of a copy left unstarted (#1848): its stand-in says why and what
+    /// `^a R` does, and the tab ends `[not started]`. It keeps `tab`'s saved
+    /// command, codex home and agent hint, which a restart starts as they are,
+    /// and `host`, so a save records it held. Its Claude home is set by
+    /// [`Self::restore_tab`], as every restored tab's is.
+    fn open_unstarted_tab(
+        &mut self,
+        tab: &crate::state::sessions::SavedTab,
+        cwd: &std::path::Path,
+        host: &str,
+    ) -> bool {
+        let size = Self::pane_spawn_size(
+            self.effective_pane_pct(),
+            self.state.active_project().config.layout.status_position,
+        );
+        let agent = tab.agent_hint.is_some()
+            || tab.effective_kind() != crate::state::sessions::AgentKind::Other;
+        let why = unstarted_in_a_copy(host, agent);
+        let stand_in = crate::pane::jar::ended(&why, crate::pane::jar::Lost::Unstarted, size);
+        let pane = match super::Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
+            Ok(pane) => pane,
+            Err(e) => {
+                self.state.flash_error(format!("pane spawn failed: {e:#}"));
+                return false;
+            }
+        };
+        let mut info = super::TabInfo::new(&tab.command, cwd);
+        info.copy_of = Some(host.to_owned());
+        info.built_by_spyc = tab.built_by_spyc;
+        info.agent_hint = tab.agent_hint;
+        info.codex_home.clone_from(&tab.codex_home);
+        let entry = super::TabEntry::new(pane, info);
+        match self.runtime.project_mut().pane_tabs.as_mut() {
+            Some(tabs) => tabs.push(entry),
+            None => self.runtime.project_mut().pane_tabs = Some(super::PaneTabs::new(entry)),
+        }
+        true
     }
 
     /// Restore every project in `manifest`: the one the user was in into this
@@ -168,7 +247,10 @@ impl App {
                 .flash_error(format!("session dir gone: {}", active.anchor().display()));
             return Vec::new();
         };
-        let running = manifest.running();
+        // A session saved elsewhere comes back as a copy, as a running one's
+        // does: the other spyc's file and tab ids stay its own (#1848).
+        let running = manifest.saved_elsewhere() || manifest.running();
+        let copy_of = copy_of(manifest);
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
             tabs: saved_tabs,
@@ -193,7 +275,7 @@ impl App {
         let Some(effects) = self.restore_column_a(project, true) else {
             return Vec::new();
         };
-        self.restore_project(project, &saved_tabs, plans);
+        self.restore_project(project, &saved_tabs, plans, copy_of.as_deref());
         let mut others = self.restore_other_projects(manifest, project, running, &held);
         others.held.extend(held_here);
         let adopt = !running && others.unopened.is_empty();
@@ -227,19 +309,26 @@ impl App {
     }
 
     /// Bring the active project back as `project` saved it: its settings, its
-    /// tabs, any it can't open kept saved, unopened, and its split.
+    /// tabs, any it can't open kept saved, unopened, and its split. A copy of
+    /// a session saved on `copy_of`, another machine, starts no tab's own
+    /// program ([`waits_in_a_copy`]).
     fn restore_project(
         &mut self,
         project: &SavedProject,
         saved_tabs: &[SavedTab],
         plans: Vec<crate::agent::RestorePlan>,
+        copy_of: Option<&str>,
     ) {
-        self.restore_project_settings(project);
+        self.restore_project_settings(project, copy_of);
         if !saved_tabs.is_empty() {
             self.runtime.project_mut().pane_tabs = None;
             let mut restored = Vec::new();
             for (index, (tab, plan)) in saved_tabs.iter().zip(plans).enumerate() {
-                self.restore_tab(index, tab, plan, project.anchor(), &mut restored);
+                let anchor = project.anchor();
+                self.restore_tab(index, tab, plan, anchor, copy_of, &mut restored);
+            }
+            if copy_of.is_some() {
+                self.keep_the_saved_env_for_held_tabs(project);
             }
             if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
                 tabs.switch_to(restored_active_index(&restored, project.active_tab));
@@ -266,10 +355,12 @@ impl App {
     ) -> RestoreOutcome {
         let mut order = Vec::new();
         let mut others = RestoreOutcome::default();
+        let copy = copy_of(manifest);
+        let copy = copy.as_deref();
         for saved in &manifest.projects {
             if std::ptr::eq(saved, active) {
                 order.push(self.state.active);
-            } else if let Some(opened) = self.restore_out_of_view(saved, running, held) {
+            } else if let Some(opened) = self.restore_out_of_view_as(saved, running, copy, held) {
                 order.push(opened.id);
                 others.held.extend(opened.held);
                 others.problems.extend(
@@ -297,6 +388,18 @@ impl App {
         running: bool,
         held: &Held,
     ) -> Option<OutOfView> {
+        self.restore_out_of_view_as(saved, running, None, held)
+    }
+
+    /// [`Self::restore_out_of_view`], for a copy of a session saved on
+    /// `copy_of`, another machine, when it is one.
+    fn restore_out_of_view_as(
+        &mut self,
+        saved: &SavedProject,
+        running: bool,
+        copy_of: Option<&str>,
+        held: &Held,
+    ) -> Option<OutOfView> {
         let at = std::fs::canonicalize(opens_at(saved)?).ok()?;
         if self.project_at_saved(saved).is_some() {
             return None;
@@ -306,7 +409,7 @@ impl App {
         let column_problem = self.in_project(id, |app| {
             let landed = app.restore_column_a(saved, false).is_some();
             app.reconcile_harpoon();
-            app.restore_project(saved, &tabs.tabs, tabs.plans);
+            app.restore_project(saved, &tabs.tabs, tabs.plans, copy_of);
             app.write_context();
             // `in_project` keeps the flash from the user, so its cause is read
             // here.
@@ -344,7 +447,7 @@ impl App {
             + self.state.active_project().deferred_tabs.len();
         let mut restored = Vec::new();
         for (i, (tab, plan)) in plans.tabs.iter().zip(plans.plans).enumerate() {
-            self.restore_tab(first + i, tab, plan, saved.anchor(), &mut restored);
+            self.restore_tab(first + i, tab, plan, saved.anchor(), None, &mut restored);
         }
         let (opened, unopened): (Vec<_>, Vec<_>) = plans
             .tabs
@@ -422,13 +525,17 @@ impl App {
     }
 
     /// Spawn one saved tab by its plan, or keep it saved, unopened, when the
-    /// plan refuses it or the spawn fails.
+    /// plan refuses it or the spawn fails. In a copy of a session saved on
+    /// `copy_of`, a tab that [`waits_in_a_copy`] opens on a stand-in instead,
+    /// as one an earlier copy left unstarted (`SavedTab::copy_of`) does in
+    /// any restore.
     fn restore_tab(
         &mut self,
         index: usize,
         tab: &SavedTab,
         plan: crate::agent::RestorePlan,
         anchor: &std::path::Path,
+        copy_of: Option<&str>,
         restored: &mut Vec<usize>,
     ) {
         if let ResumeAction::Refuse { reason } = &plan.resume {
@@ -459,7 +566,7 @@ impl App {
         // the spawn failed, the last tab is a *different*, already-
         // restored pane, and we'd type `/resume <sid>` into the wrong
         // agent.
-        let spawned = self.spawn_restored_tab(&plan.command, cwd, tab);
+        let spawned = self.spawn_restored_tab(&plan.command, cwd, tab, copy_of);
         if spawned
             && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && let Some(entry) = tabs.tabs_mut().last_mut()
@@ -482,6 +589,7 @@ impl App {
                 entry.info.claim_owner.clone_from(&tab.claim_owner);
             }
             entry.info.claude_home.clone_from(&tab.claude_home);
+            entry.info.built_by_spyc = tab.built_by_spyc;
             entry.info.carried_live.clone_from(&tab.live);
             if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume {
                 // Pin the exact session this pane is resuming so the next
@@ -532,13 +640,19 @@ impl App {
     }
 
     /// The restored project's own settings apart from its tabs and split.
-    fn restore_project_settings(&mut self, project: &SavedProject) {
+    fn restore_project_settings(&mut self, project: &SavedProject, copy_of: Option<&str>) {
         let restored = self.state.active_project_mut();
         restored.deferred_tabs.clear();
         restored.home = project.home.clone().filter(|p| p.is_dir());
         restored.pane.pane_height_pct = project.pane_height_pct;
-        // Before its tabs start, so they get them.
-        restored.env = crate::envset::ProjectEnv::restored(&project.env);
+        // Before its tabs start, so they get them. A copy of a session saved
+        // elsewhere has this machine's environment, which no `:setenv` here
+        // has added to yet: only its held tabs keep what was saved (#1848).
+        restored.env = if copy_of.is_some() {
+            crate::envset::ProjectEnv::default()
+        } else {
+            crate::envset::ProjectEnv::restored(&project.env)
+        };
         if let Some(mode) = project.agent_hud {
             restored.pane.agent_hud.choice = Some(mode);
         }
@@ -548,13 +662,16 @@ impl App {
     /// then any tabs kept unopened and anything that went wrong opening a
     /// project, so none of them hides another.
     fn flash_restored(&mut self, manifest: &Manifest, running: bool, others: &RestoreOutcome) {
+        // The name came off disk, perhaps another machine's (#1848).
         let name = if manifest.name.is_empty() {
-            "(unnamed)"
+            "(unnamed)".to_owned()
         } else {
-            manifest.name.as_str()
+            spyc_jar::clean::shown_name(&manifest.name)
         };
         let total = manifest.projects.len();
-        let headline = if running {
+        let headline = if let Some(saved) = manifest.saved_where() {
+            format!("restored a copy of {name}, {saved} — its agents start fresh here")
+        } else if running {
             format!(
                 "restored a copy of {name}, running in pid {} — its agents start fresh here",
                 manifest.pid.unwrap_or_default()
@@ -773,6 +890,42 @@ pub(super) fn saved_label(project: &SavedProject) -> String {
     }
 }
 
+/// The machine a restore of `manifest` is a copy from, as a person is told
+/// it, when it was saved on another process table (#1848).
+fn copy_of(manifest: &Manifest) -> Option<String> {
+    manifest
+        .saved_elsewhere()
+        .then(|| manifest.process_table.named())
+}
+
+/// Whether a copy of a session saved elsewhere leaves `tab` unstarted (the
+/// owner's rulings of 2026-12-14, #1848): every tab whose record doesn't say
+/// spyc built its command (`SavedTab::built_by_spyc`), since what it runs
+/// may still run where it was saved, except the person's own shell: a
+/// command exactly `shell`, this machine's `$SHELL`, or its bare name
+/// ([`shell_tab::is_the_users_shell`]). spyc reads no command's arguments.
+fn waits_in_a_copy(tab: &SavedTab, shell: Option<&str>) -> bool {
+    !tab.built_by_spyc && !shell_tab::is_the_users_shell(&tab.command, shell)
+}
+
+/// What a tab [`waits_in_a_copy`] says, of a session saved on `host`. An
+/// `agent`'s says what `^a R` does: it starts the saved command as it is.
+fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
+    if agent {
+        format!(
+            "spyc: this is a copy, so this tab's agent wasn't started.\n\
+             The original may still run on {host}.\n\n\
+             ^a R starts it as saved, which continues a conversation\n\
+             the original may still be using. A fresh agent is a new tab.\n"
+        )
+    } else {
+        format!(
+            "spyc: this is a copy, so this tab's program wasn't started.\n\
+             The original may still run on {host}.\n\n^a R starts it.\n"
+        )
+    }
+}
+
 /// `project`'s tabs as the restore opens them, each by the plan its agent
 /// rebuilds for it in the directory it spawns in. A tab the plan refuses stays
 /// refused, its record whole. Any other tab starts fresh, with nothing resumed
@@ -850,6 +1003,149 @@ mod tests {
     use super::*;
 
     const UUID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
+
+    /// #1848, the owner's rulings of 2026-12-14: a copy holds every tab whose
+    /// record doesn't say spyc built its command, whatever its words, but the
+    /// person's own shell, and starts every tab whose record does.
+    #[test]
+    fn a_copy_holds_every_tab_spyc_didnt_build_whatever_its_words() {
+        let commands = [
+            "claude --model opus[1m]",
+            "claude",
+            "claude --resume",
+            "codex",
+            "zsh",
+            "",
+            "make watch",
+            "sh -c 'npm run dev'",
+        ];
+        for command in commands {
+            assert!(
+                waits_in_a_copy(&tab(command, None), None),
+                "{command:?}, not built by spyc, started in a copy"
+            );
+            let built = SavedTab {
+                built_by_spyc: true,
+                ..tab(command, None)
+            };
+            assert!(
+                !waits_in_a_copy(&built, None),
+                "{command:?}, built by spyc, held back in a copy"
+            );
+        }
+        let shell = Some("/bin/zsh");
+        assert!(
+            !waits_in_a_copy(&tab("zsh", None), shell),
+            "the person's own shell, not built by spyc, held back in a copy"
+        );
+        assert!(
+            waits_in_a_copy(&tab("zsh -l", None), shell),
+            "the person's shell with an argument started in a copy"
+        );
+    }
+
+    /// #1848: only a JSON `true` reads as built. An absent mark and every
+    /// other value, a string `"true"` or a `1` among them, read as not built,
+    /// and a copy holds that tab; a built tab saves its mark and an unbuilt
+    /// one none.
+    #[test]
+    fn only_a_json_true_reads_as_built() {
+        let with = |mark: Option<serde_json::Value>| {
+            let mut json =
+                serde_json::json!({"command": "make watch", "label": "t", "cwd": "/tmp"});
+            if let Some(mark) = mark {
+                json["built_by_spyc"] = mark;
+            }
+            serde_json::from_value::<SavedTab>(json)
+        };
+        let unbuilt = with(None).expect("a tab with no mark reads");
+        assert!(
+            waits_in_a_copy(&unbuilt, None),
+            "a tab with no mark read as built"
+        );
+        let back = serde_json::to_value(&unbuilt).expect("a tab saves");
+        assert!(
+            back.get("built_by_spyc").is_none(),
+            "an unbuilt tab saved a mark: {back}"
+        );
+        let others = [
+            serde_json::json!("true"),
+            serde_json::json!(1),
+            serde_json::json!("1"),
+            serde_json::json!(null),
+            serde_json::json!(false),
+            serde_json::json!({}),
+            serde_json::json!([true]),
+            serde_json::json!("True"),
+            serde_json::json!(1.0),
+            serde_json::json!("yes"),
+            serde_json::json!({"built_by_spyc": true}),
+        ];
+        for mark in others {
+            if let Ok(tab) = with(Some(mark.clone())) {
+                assert!(
+                    !tab.built_by_spyc && waits_in_a_copy(&tab, None),
+                    "the mark {mark} read as built"
+                );
+            }
+        }
+        let built = with(Some(serde_json::json!(true))).expect("a JSON true reads");
+        assert!(
+            !waits_in_a_copy(&built, None),
+            "a JSON true read as not built"
+        );
+        let back = serde_json::to_value(&built).expect("a tab saves");
+        assert_eq!(
+            back["built_by_spyc"],
+            serde_json::json!(true),
+            "a built tab lost its mark"
+        );
+    }
+
+    /// #1848: a tab spyc built starts in a copy whatever its command; one it
+    /// didn't starts only when its command is the person's exact shell, and
+    /// never with `$SHELL` unset or empty.
+    #[test]
+    fn a_built_tab_or_the_exact_shell_starts_and_nothing_else() {
+        let mut tab = tab("make watch", None);
+        let rows = [
+            ("make watch", false, Some("/bin/sh"), true),
+            ("make watch", true, Some("/bin/sh"), false),
+            ("sh", false, Some("/bin/sh"), false),
+            ("sh", false, None, true),
+            ("sh", false, Some(""), true),
+            ("sh -l", false, Some("/bin/sh"), true),
+            ("claude --model opus[1m]", false, Some("/bin/sh"), true),
+            ("", false, Some("/bin/sh"), true),
+            ("", true, None, false),
+        ];
+        for (command, built, shell, waits) in rows {
+            tab.command = command.into();
+            tab.built_by_spyc = built;
+            assert_eq!(
+                waits_in_a_copy(&tab, shell),
+                waits,
+                "{command:?}, built {built}, $SHELL {shell:?}"
+            );
+        }
+    }
+
+    /// #1848: a copy's unstarted tab says it is a copy, where the original
+    /// may still run, and that `^a R` starts it.
+    #[test]
+    fn a_copys_unstarted_tab_says_where_the_original_may_run_and_how_to_start_it() {
+        for agent in [false, true] {
+            let said = unstarted_in_a_copy("elsewhere-1848", agent);
+            let parts = [
+                "this is a copy",
+                "may still run on elsewhere-1848",
+                "^a R starts it",
+            ];
+            for part in parts {
+                assert!(said.contains(part), "{said:?} doesn't say {part:?}");
+            }
+        }
+    }
 
     fn tab(command: &str, hint: Option<&str>) -> SavedTab {
         serde_json::from_value(serde_json::json!({

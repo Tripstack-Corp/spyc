@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 
 use crate::pane::earlier::Earlier;
 use crate::pane::jar;
-use crate::pane::tabs::AsGiven;
+use crate::pane::tabs::{AsGiven, StartEnv};
 use crate::state::sessions::SavedTab;
 
 use super::landing::spawn_worker;
@@ -236,6 +236,9 @@ struct JarredLaunch {
     context_path: std::path::PathBuf,
     extra_env: Vec<(String, String)>,
     project_env: Vec<(String, String)>,
+    /// The shell that runs the command in place of the project's `$SHELL`
+    /// (`crate::pane::Launch::shell`).
+    shell: Option<String>,
     ssh_agent: Option<std::path::PathBuf>,
 }
 
@@ -332,6 +335,7 @@ impl JarredLaunch {
                 context_path: &self.context_path,
                 extra_env: &env,
                 project_env: &self.project_env,
+                shell: self.shell.as_deref(),
                 ssh_agent: self.ssh_agent.as_deref(),
                 jar: spec,
                 record: taking.socket(),
@@ -362,6 +366,7 @@ impl JarredLaunch {
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
                 .collect(),
             project_env: launch.project_env.to_vec(),
+            shell: launch.shell.map(str::to_owned),
             ssh_agent: launch.ssh_agent.map(Path::to_path_buf),
         }
     }
@@ -525,6 +530,7 @@ impl App {
             extra_env: Vec::new(),
             // A retake starts nothing.
             project_env: Vec::new(),
+            shell: None,
             ssh_agent: None,
         };
         let taking = Taking::Retake(socket, entry.pane.host.jar_facts().process);
@@ -891,7 +897,7 @@ impl App {
         hint: Option<crate::state::sessions::AgentKind>,
     ) -> bool {
         let record = restoring.map_or(Record::None, Record::Restoring);
-        self.spawn_tab_for(cmd, cwd, slot, home, record, hint)
+        self.spawn_tab_for(cmd, cwd, slot, home, record, hint, StartEnv::Project)
     }
 }
 

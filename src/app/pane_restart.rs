@@ -5,8 +5,10 @@
 //! restore agree on both. A shell running an agent restarts as its shell: the
 //! agent's conversation isn't the shell's to resume.
 
+use super::pane_starts::Record;
+use super::pane_tabs::between_read_and_start;
 use super::session::{ConversationClaims, claimed_saved_tab};
-use super::{App, TabEntry, state};
+use super::{App, TabEntry, TabInfo, state};
 use crate::agent::ResumeAction;
 use crate::pane::tabs::{AgentActivity, PendingResumeSend};
 use crate::state::sessions::{AgentKind, SavedTab};
@@ -77,7 +79,7 @@ impl App {
         else {
             return;
         };
-        let Some((cwd, kind, in_shell, owner)) = self
+        let Some((cwd, kind, in_shell, owner, built, held)) = self
             .runtime
             .project()
             .pane_tabs
@@ -90,12 +92,16 @@ impl App {
                     info.agent().kind(),
                     info.launched_agent().kind() != info.agent().kind(),
                     info.claim_owner.clone(),
+                    info.built_by_spyc,
+                    info.copy_of.is_some(),
                 )
             })
         else {
             return;
         };
-        if kind != crate::state::sessions::AgentKind::Claude {
+        // A tab a copy held starts only by `^a R` (#1848), and reads the hooks
+        // when it does.
+        if kind != crate::state::sessions::AgentKind::Claude || held {
             return;
         }
         // Restarting the tab would restart its shell, not claude, and type
@@ -131,6 +137,15 @@ impl App {
             entry.pane.end_for_restart();
         }
         if self.spawn_agent_into_tab(tab_idx, &restart.command, &cwd, sid.clone()) {
+            if let Some(entry) = self
+                .runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .and_then(|tabs| tabs.tabs_mut().get_mut(tab_idx))
+            {
+                entry.info.built_by_spyc = built;
+            }
             if let Some((sid, entry)) = sid.zip(
                 self.runtime
                     .project_mut()
@@ -171,6 +186,17 @@ impl App {
             .ok_or("that tab is gone")?
             .info;
         let (command, wraps) = (info.command.clone(), info.wraps_agent());
+        // A tab a copy held back starts its saved command exactly, argument
+        // for argument (#1848): spyc rewrites nobody's command.
+        if info.copy_of.is_some() {
+            return Ok(Restart {
+                command,
+                claude_resume: None,
+                agent: false,
+                resumes: false,
+                fresh_because: None,
+            });
+        }
         let kind = info.launched_agent().kind();
         if kind == AgentKind::Other || kind != info.agent().kind() {
             return Ok(Restart {
@@ -267,5 +293,148 @@ pub(super) fn hand_back(entry: &mut TabEntry, sid: String) {
             sid,
             after: std::time::Instant::now() + super::RESTORE_BANNER_SETTLE,
         });
+    }
+}
+
+impl App {
+    /// A tab running `cmd`, a command spyc built itself (#1848), which a copy
+    /// of the session starts fresh: `Action::ResumePane`'s.
+    pub fn open_built_pane_tab(&mut self, cmd: &str) {
+        if self.open_pane_tab(cmd)
+            && let Some(entry) = self
+                .runtime
+                .project_mut()
+                .pane_tabs
+                .as_mut()
+                .and_then(|tabs| tabs.tabs_mut().last_mut())
+        {
+            entry.info.built_by_spyc = true;
+        }
+    }
+
+    /// Whether the active project's tab at `tab_idx` runs codex whose launch
+    /// home isn't known yet.
+    fn codex_home_unknown(&self, tab_idx: usize) -> bool {
+        self.runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.tabs().get(tab_idx))
+            .is_some_and(|entry| {
+                entry.info.agent().kind() == crate::state::sessions::AgentKind::Codex
+                    && entry.info.codex_home.is_none()
+            })
+    }
+
+    /// Respawn `cmd` (an agent) into the tab at `tab_idx`, replacing whatever
+    /// is there, with the agent env (`SPYC_MCP_SOCK` + `SPYC_PANE_ID`) injected
+    /// so the fresh process can report status — the same env `open_pane_tab_in`
+    /// gives a launched agent. The CALLER kills a prior child on a PTY of
+    /// spyc's first; one in a jar the start ends there (#1792). When
+    /// `resume_sid` is `Some`, arms the `/resume <sid>` stdin injection (shared
+    /// with session restore) so a Claude conversation is recovered after the
+    /// banner settles. Returns whether the spawn succeeded; prunes any orphaned
+    /// scrollback stream left by the replaced entry.
+    pub(super) fn spawn_agent_into_tab(
+        &mut self,
+        tab_idx: usize,
+        cmd: &str,
+        cwd: &std::path::Path,
+        resume_sid: Option<String>,
+    ) -> bool {
+        if self.codex_home_unknown(tab_idx) {
+            self.state
+                .flash_info("restart: Codex launch home is not identified yet");
+            return false;
+        }
+        let (rows, cols) = Self::pane_spawn_size(
+            self.effective_pane_pct(),
+            self.state.active_project().config.layout.status_position,
+        );
+        let wake = self.make_pane_wake();
+        let mut info = TabInfo::new(cmd, cwd);
+        if let Some(entry) = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.tabs().get(tab_idx))
+        {
+            info.agent_hint = entry.info.agent_hint;
+            info.claude_home.clone_from(&entry.info.claude_home);
+            info.start_env.clone_from(&entry.info.start_env);
+        }
+        if let Some(sid) = resume_sid {
+            info.pending_resume_send = Some(crate::pane::tabs::PendingResumeSend::Text {
+                sid,
+                after: std::time::Instant::now() + super::RESTORE_BANNER_SETTLE,
+            });
+        }
+        // Owned locals so the `&str` env slice outlives the spawn call. No
+        // state dir means no socket to advertise (see the fresh-spawn path).
+        let sock_str = crate::mcp::socket_path().map(|p| p.to_string_lossy().into_owned());
+        let pane_id = info.id.clone();
+        let home = self
+            .runtime
+            .project()
+            .pane_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.tabs().get(tab_idx))
+            .and_then(|entry| entry.info.codex_home.clone());
+        let mut extra_env = vec![("SPYC_PANE_ID", pane_id.as_str())];
+        if let Some(sock) = sock_str.as_deref() {
+            extra_env.push(("SPYC_MCP_SOCK", sock));
+        }
+        if let Some(home) = home.as_deref() {
+            let Some(home) = home.to_str() else {
+                self.state
+                    .flash_error("pane: Codex home cannot be represented in the child environment");
+                return false;
+            };
+            extra_env.push(("CODEX_HOME", home));
+        }
+        let jars = self.state.active_project().config.pane.jars;
+        let command = self.spawn_command(cmd).into_owned();
+        let context_path = self.view.project().context_path.clone();
+        let ssh_agent = self.tab_ssh_agent(&pane_id);
+        let (project_env, shell) = self.start_env_of(&info.start_env);
+        let launch = crate::pane::Launch {
+            command: &command,
+            rows,
+            cols,
+            cwd,
+            context_path: &context_path,
+            extra_env: &extra_env,
+            project_env: &project_env,
+            shell: shell.as_deref(),
+            ssh_agent: ssh_agent.as_deref(),
+            jar: None,
+            record: None,
+            record_process: None,
+            earlier: self.earlier_of(tab_idx),
+            forget: crate::pane::earlier::Forget::default(),
+        };
+        let replaced = self.held_jar_of(tab_idx);
+        let lost = self.lost_jar_of(tab_idx);
+        between_read_and_start(replaced.as_ref().map(|(s, _)| s.as_path()));
+        let record = Record::replacing(replaced.as_ref(), lost.as_ref());
+        match self.launch_tab_pane(launch, jars, &pane_id, record, wake) {
+            Ok(p) => {
+                super::pane_starts::note_codex_launch(&mut info, home, &p, cmd, cwd);
+                let entry = TabEntry::new(p, info);
+                if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
+                    tabs.replace_at(tab_idx, entry);
+                }
+                // The replaced entry (and any stashed scrollback pager) was
+                // dropped; reclaim its parked stream so it doesn't leak.
+                self.prune_orphaned_pager_streams();
+                true
+            }
+            Err(e) => {
+                self.state
+                    .flash_error(format!("pane respawn failed: {e:#}"));
+                false
+            }
+        }
     }
 }

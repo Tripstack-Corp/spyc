@@ -143,6 +143,26 @@ impl PagerView {
         self.scroll_to_keep_visible(new, viewport_height);
     }
 
+    /// `g`/`Home`: a picker's cursor to its first row, the view with it;
+    /// any other pager to its top.
+    pub fn go_top(&mut self, viewport_height: u16) {
+        if self.picker_cursor.is_some() {
+            self.picker_move(isize::MIN / 2, viewport_height);
+        } else {
+            self.scroll_to_top();
+        }
+    }
+
+    /// `G`/`End`: a picker's cursor to its last row; any other pager to its
+    /// bottom.
+    pub fn go_bottom(&mut self, viewport_height: u16) {
+        if self.picker_cursor.is_some() {
+            self.picker_move(isize::MAX / 2, viewport_height);
+        } else {
+            self.scroll_to_bottom(viewport_height);
+        }
+    }
+
     pub const fn toggle_full_width(&mut self) {
         self.full_width = !self.full_width;
     }

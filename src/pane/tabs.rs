@@ -97,6 +97,21 @@ pub struct RunningAgent {
     pub on_shared_daemon: bool,
 }
 
+/// The environment a tab's program starts with beside spyc's own (#1848).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum StartEnv {
+    /// Its project's `:setenv` variables, run through the project's `$SHELL`.
+    #[default]
+    Project,
+    /// What a copy of a session saved elsewhere started by itself, and its
+    /// restarts: this machine's `$SHELL`, empty when unset, runs it and is its
+    /// `SHELL`. The copy's project has none of the variables saved where it ran.
+    Here(String),
+    /// A tab a copy held, and what `^a R` starts from it: every variable its
+    /// project saved where it ran, its `$SHELL` among them.
+    Saved(Vec<(String, String)>),
+}
+
 /// Per-tab metadata displayed in the status line.
 pub struct TabInfo {
     /// Stable per-tab id (uuid), assigned at construction and unique among
@@ -203,6 +218,14 @@ pub struct TabInfo {
     /// (`SavedTab::live`), until the tab lands: taken if its program was taken
     /// back from its jar, dropped if it was started again.
     pub carried_live: Option<crate::state::sessions::SavedLive>,
+    /// A tab a copy left unstarted (#1848): where its program may still run.
+    pub copy_of: Option<String>,
+    /// spyc built this tab's command itself (#1848): `Action::ResumePane`'s,
+    /// or what a restart, fork or restore carries from such a tab.
+    pub built_by_spyc: bool,
+    /// The environment the tab's program starts with beside spyc's own, kept
+    /// for its restarts (#1848). Never saved.
+    pub start_env: StartEnv,
     /// Phase seed for the "spicy pulse" animation: a per-tab `u64` added
     /// (wrapping) to the shared anim frame before the colour lookup, so every
     /// tab starts at a distinct point in the 6-phase cycle and the dots don't
@@ -464,6 +487,9 @@ impl TabInfo {
             status_hooks_restart_needed: false,
             pending_resume_send: None,
             carried_live: None,
+            copy_of: None,
+            built_by_spyc: false,
+            start_env: StartEnv::Project,
             anim_phase_offset,
             spawn_at: std::time::Instant::now(),
             spawn_epoch_secs: crate::sysinfo::epoch_secs(),
@@ -1041,6 +1067,8 @@ mod tests {
             jar_process: None,
             jar_program: None,
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+            copy_of: None,
+            built_by_spyc: false,
         })
         .expect("SavedTab serializes");
         assert!(

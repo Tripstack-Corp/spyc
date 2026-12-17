@@ -675,6 +675,21 @@ pub(super) const DATA_TRAITS: &[&str] = &[
 /// a token, a session jar's socket and name, or a jar's connection.
 pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
+        "src/state/sessions/claim.rs",
+        "claim_shown_in",
+        "a take-over's claim on a saved session, at a person's answer: no handover takes one",
+    ),
+    (
+        "src/state/sessions/claim.rs",
+        "take_a_slot",
+        "a take-over's claim on a saved session, at a person's answer: no handover takes one",
+    ),
+    (
+        "src/state/sessions/claim.rs",
+        "give_up_in",
+        "a failed take-over giving up its claim: no handover takes one",
+    ),
+    (
         "src/archive/write.rs",
         "repack",
         "an archive's repack, under the cache or the user's tree",

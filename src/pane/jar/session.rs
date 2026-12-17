@@ -589,6 +589,23 @@ fn read_name(file: &Path) -> Option<String> {
         .and_then(|s| crate::state::session_names::normalize(s.trim()))
 }
 
+/// The sockets of the sessions that go by `name` whose tokens are kept in
+/// `tokens` (#1848): a session renamed with `:name` keeps its socket's
+/// address, so its token is found by the name kept for that address.
+pub fn sockets_named(tokens: &Path, name: &str) -> Vec<PathBuf> {
+    let Ok(entries) = crate::state::private::list(tokens) else {
+        return Vec::new();
+    };
+    let sessions = this_users_sessions();
+    entries
+        .into_iter()
+        .filter_map(|e| e.name.to_str().map(String::from))
+        .filter(|stem| !stem.starts_with('.'))
+        .map(|stem| sessions.join(format!("{stem}.sock")))
+        .filter(|socket| shown_name(socket).as_deref() == Some(name))
+        .collect()
+}
+
 /// The name the session at `socket` goes by: the one kept for it under
 /// spyc's state, else the one an older spyc kept beside its socket, else its
 /// address. `None` for a path with no file name.
@@ -706,6 +723,9 @@ pub(super) fn start_in(
         }
         SocketState::Missing => {}
     }
+    // Refused for a token another machine's session of this name keeps
+    // (#1848), before anything of that session's is touched.
+    super::tokens::not_anothers(place, &socket)?;
     // A name the last session at this address went by isn't this one's.
     forget_name(&socket)?;
     let token = super::tokens::new()?;
@@ -984,6 +1004,49 @@ mod tests {
             );
             assert!(started.is_err(), "a jar that exits at once starts nothing");
             assert_eq!(shown_name(&socket).as_deref(), Some("CORIANDER_CLOVE"));
+        });
+    }
+
+    /// #1848: a session jar's start at an address whose token a spyc on
+    /// another process table keeps is refused before it touches anything of
+    /// that session's: the name it goes by stays, as its token does.
+    #[test]
+    fn a_start_at_another_tables_address_leaves_that_sessions_name() {
+        let state = tempfile::tempdir().unwrap();
+        let runtime = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(state.path(), || {
+            let place = super::super::place::Place {
+                binary: PathBuf::from("/usr/bin/false"),
+                dirs: vec![
+                    runtime.path().join("spyc"),
+                    runtime.path().join("spyc").join("jars"),
+                ],
+                tokens: state.path().join("jar-tokens"),
+                hold: Duration::from_secs(5),
+                repaint_hold: Duration::from_secs(1),
+            };
+            let sessions = place.prepare_sessions().unwrap();
+            let socket = sessions.join("CORIANDER_CLOVE.sock");
+            let token = crate::state::sessions::elsewhere::token(
+                &place.tokens,
+                &socket,
+                b"the other spyc's",
+            );
+            write_name(&socket, "GENERAL_WORK").unwrap();
+            let started = start_in(
+                &place,
+                "CORIANDER_CLOVE",
+                vec!["/bin/true".into()],
+                runtime.path(),
+                (24, 80),
+            );
+            assert!(started.is_err(), "a start replaced another table's token");
+            assert_eq!(
+                shown_name(&socket).as_deref(),
+                Some("GENERAL_WORK"),
+                "the other table's session lost its name"
+            );
+            assert_eq!(std::fs::read(&token).unwrap(), b"the other spyc's");
         });
     }
 

@@ -303,7 +303,7 @@ const SECTIONS: &[Section] = &[
             ("g r", "restore a deleted (struck-through) file from git"),
             ("] g", "cursor to next git-changed entry (wraps)"),
             ("[ g", "cursor to prev git-changed entry (wraps)"),
-            ("W l", "list worktrees (1-9 to switch)"),
+            ("W l", "list worktrees (N Enter to switch)"),
             ("W n", "new worktree (prompt for branch)"),
             ("W d", "delete current worktree (confirm)"),
         ],

@@ -1634,6 +1634,8 @@ mod tests {
             jar_process: None,
             jar_program: None,
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+            copy_of: None,
+            built_by_spyc: false,
         };
         // `effective_kind` upgrades the legacy Other → Claude.
         assert_eq!(tab.effective_kind(), AgentKind::Claude);
@@ -1673,6 +1675,8 @@ mod tests {
             jar_process: None,
             jar_program: None,
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+            copy_of: None,
+            built_by_spyc: false,
         };
         assert_eq!(tab.effective_kind(), AgentKind::Other);
         let plan = profile_for(tab.effective_kind()).reconstruct_restore(

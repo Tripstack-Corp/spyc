@@ -63,8 +63,16 @@ impl App {
         };
         let active = tabs.active_index();
         let entry = &tabs.tabs()[active];
+        // A tab a copy held starts only by `^a R` (#1848).
+        if entry.info.copy_of.is_some() {
+            self.state
+                .flash_info("fork: this tab hasn't started: press ^a R first");
+            return;
+        }
+        let start = entry.info.start_env.clone();
         let profile = entry.info.agent();
         let home = entry.info.codex_home.clone();
+        let built = entry.info.built_by_spyc;
         let claude = self.claude_home_lookup(entry);
         if profile.kind() == crate::state::sessions::AgentKind::Codex && home.is_none() {
             self.state
@@ -121,7 +129,13 @@ impl App {
                 return;
             }
         };
-        if self.open_pane_tab_in_home(&command, &cwd, home.as_deref()) {
+        // The fork reuses its tab's home, and starts in the environment its
+        // tab did (#1848).
+        let (slot, record) = (
+            super::pane_tabs::TabSlot::Append,
+            super::pane_starts::Record::None,
+        );
+        if self.spawn_tab_for(&command, &cwd, slot, home.as_deref(), record, None, start) {
             // The fork runs the same command, so the same Claude home.
             if let Some(fork) = self
                 .runtime
@@ -131,6 +145,7 @@ impl App {
                 .and_then(|tabs| tabs.tabs_mut().last_mut())
             {
                 fork.info.claude_home = claude.reported;
+                fork.info.built_by_spyc = built;
             }
             let forked = self
                 .runtime

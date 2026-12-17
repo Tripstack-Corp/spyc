@@ -54,6 +54,7 @@ impl App {
             PromptKind::OrphanJars => Self::handle_orphan_jars_key,
             PromptKind::OrphanJarsDiscard => Self::handle_orphan_jars_discard_key,
             PromptKind::PipeConfirm { .. } => Self::handle_pipe_confirm_key,
+            PromptKind::RestoreElsewhere(..) => Self::handle_restore_elsewhere_key,
             PromptKind::PatternPick
             | PromptKind::ShellCmd
             | PromptKind::Search { .. }
@@ -235,6 +236,29 @@ impl App {
             self.close_project_now(id);
         }
         Vec::new()
+    }
+
+    /// `-r`'s question for a session saved on another process table (#1848):
+    /// `t` takes it over, `c` restores a copy of it here, anything else
+    /// nothing.
+    pub(super) fn handle_restore_elsewhere_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let prev = std::mem::replace(&mut self.state.mode, Mode::Normal);
+        self.view.needs_full_repaint = true;
+        let Mode::Prompting(Prompt {
+            kind: PromptKind::RestoreElsewhere(session, shown),
+            ..
+        }) = prev
+        else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Char('t' | 'T') => self.take_over_session(*session, &shown),
+            KeyCode::Char('c' | 'C') => self.restore_session(&session),
+            _ => {
+                self.state.flash_info("not restored: a new session");
+                Vec::new()
+            }
+        }
     }
 
     /// Single-key confirmation for unmounting an archive with unwritten changes.

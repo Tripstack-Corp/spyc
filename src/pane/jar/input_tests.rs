@@ -188,6 +188,7 @@ mod checks {
         let dir = short_dir();
         let mut host = PtyHost::spawn(crate::pane::pty_host::PtySpec {
             project_env: &[],
+            shell: None,
             command: PROGRAM,
             rows: 24,
             cols: 80,

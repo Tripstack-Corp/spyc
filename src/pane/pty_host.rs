@@ -28,6 +28,7 @@ use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
 
+mod exit;
 #[cfg(test)]
 mod inherit_tests;
 mod input_writer;
@@ -39,6 +40,8 @@ mod reap;
 mod reap_tests;
 #[cfg(test)]
 mod stray_tests;
+pub use exit::ExitOutcome;
+use exit::digest_exit;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
 pub use input_writer::ReplyWriter;
@@ -104,6 +107,10 @@ pub struct PtySpec<'a> {
     pub env: &'a [(&'a str, &'a str)],
     /// The project's `:setenv` variables, under every other entry.
     pub project_env: &'a [(String, String)],
+    /// The shell that runs the command in place of the project's `$SHELL`
+    /// (`crate::shell::pane_invocation`): what a copy of a session saved
+    /// elsewhere starts by itself gets this machine's own (#1848).
+    pub shell: Option<&'a str>,
     /// Set as the child's `TERM`. `xterm-256color` for interactive
     /// panes, `dumb` for `!` captures.
     pub term: &'a str,
@@ -210,36 +217,6 @@ pub struct DrainResult {
     pub newly_closed: bool,
 }
 
-/// MVU Phase 5 PR8: the digested outcome of a bounded exit reap
-/// ([`PtyHost::reap_exit`]). Carries the few facts the capture/task
-/// finalizers need to reproduce their exact status strings.
-#[derive(Debug)]
-pub enum ExitOutcome {
-    /// The child was reaped with a status. `code` is `exit_code()`;
-    /// `success` is `status.success()` (NOT `code == 0` — portable_pty
-    /// maps signal deaths to `success() == false`). Captures hardcode
-    /// `"exit 0"` on `success`.
-    Exited { code: u32, success: bool },
-    /// `wait()` returned `Err` — only the task path renders this
-    /// (`"error: {msg}"` → `TaskStatus::Crashed`).
-    Errored(String),
-}
-
-/// MVU Phase 5 PR8: pure digest of a reaped child status into an
-/// [`ExitOutcome`] — split out of [`PtyHost::reap_exit`] so the code/
-/// success mapping is unit-testable without spawning a subprocess (the
-/// reap itself just supplies the `try_wait`-cached status or one
-/// `wait()`).
-fn digest_exit(reaped: std::io::Result<portable_pty::ExitStatus>) -> ExitOutcome {
-    match reaped {
-        Ok(status) => ExitOutcome::Exited {
-            code: status.exit_code(),
-            success: status.success(),
-        },
-        Err(e) => ExitOutcome::Errored(e.to_string()),
-    }
-}
-
 impl PtyHost {
     /// Spawn `spec.command` in a fresh pty of `spec.rows × spec.cols`.
     /// Same machinery that `Pane::spawn_with_env` and `spawn_capture`
@@ -248,8 +225,12 @@ impl PtyHost {
         // A test's program runs in the run's slot (`crate::test_jars`).
         #[cfg(test)]
         crate::test_jars::take_slot();
-        let (shell, mut shell_args) =
-            crate::shell::pane_invocation(spec.command, spec.exec_replace);
+        let (shell, mut shell_args) = crate::shell::pane_invocation(
+            spec.command,
+            spec.exec_replace,
+            spec.project_env,
+            spec.shell,
+        );
         let launch_env = if spec.capture_launch_env && !spec.command.trim().is_empty() {
             Some(super::launch_env::prepare(&mut shell_args, spec.env)?)
         } else {
@@ -973,6 +954,7 @@ mod tests {
             cwd: Path::new("/tmp"),
             env: &[],
             project_env: &[],
+            shell: None,
             term: "dumb",
             nudge_winch: false,
             debug_dump: false,

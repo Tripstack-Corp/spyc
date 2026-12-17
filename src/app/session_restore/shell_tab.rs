@@ -1,0 +1,399 @@
+//! The one tab a copy of a session saved elsewhere starts though spyc didn't
+//! build its command (#1848, the owner's ruling of 2026-12-14): the
+//! person's own shell, its saved command exactly `$SHELL` or `$SHELL`'s bare
+//! name, with nothing else on the line once spaces are trimmed from both
+//! ends. spyc parses no argument: anything else is held.
+//!
+//! What a copy starts by itself, that shell or a tab spyc built, is found in
+//! spyc's own environment: the shell is this machine's `$SHELL` path, and a
+//! built tab's program is looked up on spyc's own `PATH`, never on the one
+//! the copy's project saved with `:setenv -p` where it ran. The tab records
+//! what it started, so `^a R` and a save run the same. Either, and its
+//! restarts, gets this machine's environment and none of the variables the
+//! project saved where it ran (the owner's ruling of 2026-12-15): the copy's
+//! project starts with none of them, and a held tab alone keeps them
+//! ([`start_env`]). It runs through this machine's `$SHELL` ([`wrapper`]),
+//! which is also its `SHELL`.
+
+/// `$SHELL` as spyc's own environment has it on the machine the copy opens
+/// on. Never a project's `:setenv` (`crate::envset::var`): a restored
+/// project's comes from the machine it was saved on.
+#[cfg(not(test))]
+pub(super) fn login_shell() -> Option<String> {
+    std::env::var("SHELL").ok()
+}
+
+/// Under test, the `$SHELL` [`with_login_shell`] set, else none.
+#[cfg(test)]
+pub(super) fn login_shell() -> Option<String> {
+    LOGIN_SHELL.with(|shell| shell.borrow().clone())
+}
+
+/// Whether `command`, trimmed of spaces at both ends, is exactly `shell` or
+/// its bare name (its last path component). An unset or empty `shell`
+/// matches nothing, and neither does an empty command.
+pub(super) fn is_the_users_shell(command: &str, shell: Option<&str>) -> bool {
+    let Some(shell) = shell.filter(|shell| !shell.is_empty()) else {
+        return false;
+    };
+    let command = command.trim_matches(' ');
+    let bare = shell.rsplit('/').next().unwrap_or(shell);
+    !command.is_empty() && (command == shell || command == bare)
+}
+
+/// The command a copy starts for `tab`, which it doesn't hold, whose plan
+/// runs `command`: the person's shell as `shell`, else `command` with its
+/// program word found on spyc's own `PATH` (`crate::mcp::find_on_path`). A
+/// program word with a `/` in it is run as written. `None` when the program
+/// isn't found here, and the copy holds the tab.
+pub(super) fn started_here(
+    command: &str,
+    tab: &crate::state::sessions::SavedTab,
+    shell: Option<&str>,
+) -> Option<String> {
+    use crate::shell::assignments::{program_word, split_assignments};
+    if is_the_users_shell(&tab.command, shell) {
+        return found_here(shell?).map(|shell| crate::shell::shell_quote(&shell));
+    }
+    let (assignments, rest) = split_assignments(command);
+    let program = program_word(rest)?;
+    let rest = rest.strip_prefix(program)?;
+    let program = if program.contains('/') {
+        program.to_owned()
+    } else {
+        crate::shell::shell_quote(&found_here(program)?)
+    };
+    Some(if assignments.is_empty() {
+        format!("{program}{rest}")
+    } else {
+        format!("{assignments} {program}{rest}")
+    })
+}
+
+/// The shell that runs what a copy starts by itself
+/// (`crate::shell::pane_invocation`): `shell`, this machine's `$SHELL`, as
+/// [`found_here`] finds it, else `/bin/sh`, as when no `$SHELL` is set.
+pub(super) fn wrapper(shell: Option<&str>) -> String {
+    shell
+        .filter(|shell| !shell.is_empty())
+        .and_then(found_here)
+        .unwrap_or_else(|| "/bin/sh".to_owned())
+}
+
+/// The variables a tab starts with beside spyc's own, and the shell that runs
+/// its command in place of the project's `$SHELL`, by `start`: `env`'s, the
+/// project's, for most; for what a copy starts by itself and its restarts,
+/// `env`'s too (a copy's project has none of the variables saved where it
+/// ran), with this machine's `$SHELL` running the command and as `SHELL`;
+/// for a held tab, the variables its project saved, through their `$SHELL`.
+pub(in crate::app) fn start_env(
+    env: &crate::envset::ProjectEnv,
+    start: &crate::pane::tabs::StartEnv,
+) -> (Vec<(String, String)>, Option<String>) {
+    use crate::pane::tabs::StartEnv;
+    match start {
+        StartEnv::Project => (env.pairs(), None),
+        StartEnv::Saved(pairs) => (pairs.clone(), None),
+        StartEnv::Here(here) => {
+            let pairs = env
+                .pairs()
+                .into_iter()
+                .filter(|(name, _)| name != "SHELL")
+                .chain((!here.is_empty()).then(|| ("SHELL".to_owned(), here.clone())))
+                .collect();
+            (pairs, Some(wrapper(Some(here))))
+        }
+    }
+}
+
+impl crate::app::App {
+    /// [`start_env`] for a start in the active project.
+    pub(in crate::app) fn start_env_of(
+        &self,
+        start: &crate::pane::tabs::StartEnv,
+    ) -> (Vec<(String, String)>, Option<String>) {
+        start_env(&self.state.active_project().env, start)
+    }
+}
+
+/// `program` as spyc's own environment finds it: a path with a `/` as it
+/// is, a bare name on spyc's own `PATH`.
+fn found_here(program: &str) -> Option<String> {
+    if program.contains('/') {
+        return Some(program.to_owned());
+    }
+    crate::mcp::find_on_path(program)?
+        .into_os_string()
+        .into_string()
+        .ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOGIN_SHELL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `run` with `shell` as this machine's `$SHELL`, as the restore reads
+/// it. A test that sets none reads none.
+#[cfg(test)]
+pub(in crate::app) fn with_login_shell<T>(shell: Option<&str>, run: impl FnOnce() -> T) -> T {
+    let previous = LOGIN_SHELL.with(|value| value.replace(shell.map(str::to_owned)));
+    let _reset = std::mem::DropGuard::new(previous, |previous| {
+        LOGIN_SHELL.with(|value| *value.borrow_mut() = previous);
+    });
+    run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_the_users_shell, started_here};
+
+    /// The owner's ruling of 2026-12-14 on #1848: with `$SHELL` `/bin/zsh`,
+    /// `zsh` and `/bin/zsh`, spaces around them or not, are the person's
+    /// shell; a shell with arguments, a second command, another shell, a
+    /// path that differs or a part of the name are not.
+    #[test]
+    fn only_shell_or_its_bare_name_alone_is_the_users_shell() {
+        let shell = Some("/bin/zsh");
+        for command in ["zsh", "/bin/zsh", " zsh ", "  /bin/zsh"] {
+            assert!(
+                is_the_users_shell(command, shell),
+                "{command:?} with $SHELL /bin/zsh was held"
+            );
+        }
+        let held = [
+            "zsh -l",
+            "/bin/zsh -i",
+            "bash",
+            "/usr/local/bin/zsh",
+            "bin/zsh",
+            "zsh;ls",
+            "zs",
+            "z",
+            "zshx",
+            "sh",
+            "",
+            "   ",
+        ];
+        for command in held {
+            assert!(
+                !is_the_users_shell(command, shell),
+                "{command:?} with $SHELL /bin/zsh started"
+            );
+        }
+    }
+
+    /// An unset or empty `$SHELL` matches nothing, an empty command included.
+    #[test]
+    fn no_shell_set_matches_nothing() {
+        for shell in [None, Some("")] {
+            for command in ["zsh", "/bin/zsh", "", " ", "sh"] {
+                assert!(
+                    !is_the_users_shell(command, shell),
+                    "{command:?} with $SHELL {shell:?} started"
+                );
+            }
+        }
+    }
+
+    /// With `$SHELL` `/bin/sh`, only `sh` or `/bin/sh` with spaces around
+    /// them start. Any other whitespace, a NUL, another case or script, another
+    /// spelling of the same path, `$SHELL` written out, quoting, an argument or
+    /// an operator holds the tab: the compare is of the exact text.
+    #[test]
+    fn only_the_exact_text_of_the_shell_starts() {
+        let shell = Some("/bin/sh");
+        for command in ["sh", "/bin/sh", " sh ", "   /bin/sh", "sh   "] {
+            assert!(
+                is_the_users_shell(command, shell),
+                "{command:?} with $SHELL /bin/sh was held"
+            );
+        }
+        let held = [
+            "\tsh",
+            "sh\t",
+            "sh\n",
+            "\nsh",
+            "sh\r",
+            "sh\r\n",
+            "\u{a0}sh",
+            "sh\u{a0}",
+            "sh\u{0}",
+            "\u{0}sh",
+            "/bin/sh\u{0}",
+            "\u{0455}h",
+            "\u{ff53}\u{ff48}",
+            "SH",
+            "Sh",
+            "sH",
+            "/BIN/SH",
+            "/usr/bin/sh",
+            "/bin//sh",
+            "//bin/sh",
+            "/bin/./sh",
+            "/bin/../bin/sh",
+            "./sh",
+            "sh/",
+            "/bin/sh/",
+            "bin/sh",
+            "$SHELL",
+            "${SHELL}",
+            "\"$SHELL\"",
+            "exec sh",
+            "exec /bin/sh",
+            "\"sh\"",
+            "'sh'",
+            "sh\\",
+            "\\sh",
+            "-sh",
+            "sh -",
+            "sh -i",
+            "sh -l",
+            "sh;",
+            "sh &",
+            "sh|cat",
+            "sh #",
+            "sh\u{200b}",
+            "\u{200b}sh",
+            "\u{feff}sh",
+            "sh\u{3000}",
+            "sh\u{2028}",
+            "s h",
+            "sh\u{301}",
+            "dash",
+            "bash",
+            "zsh",
+            "",
+            " ",
+            "\t",
+            "\u{0}",
+        ];
+        for command in held {
+            assert!(
+                !is_the_users_shell(command, shell),
+                "{command:?} with $SHELL /bin/sh started"
+            );
+        }
+    }
+
+    /// Whatever `$SHELL` is, a command starts only when, trimmed of spaces,
+    /// it is `$SHELL` or its bare name, and an empty one never does.
+    #[test]
+    fn an_odd_shell_starts_only_itself_or_its_bare_name() {
+        let shells = [
+            "/bin/sh ",
+            " /bin/sh",
+            "sh",
+            "./sh",
+            "bin/sh",
+            "/bin/sh/",
+            "/",
+            "//",
+            "/bin/",
+            "/bin/sh -l",
+            "/bin/sh\n",
+            "SH",
+            "/usr/bin/sh",
+        ];
+        let commands = [
+            "sh",
+            "/bin/sh",
+            "/bin/sh ",
+            " sh",
+            "./sh",
+            "bin/sh",
+            "/bin/sh/",
+            "/",
+            "//",
+            "",
+            "-l",
+            "sh -l",
+            "/bin/sh -l",
+            "SH",
+        ];
+        for shell in shells {
+            let bare = shell.rsplit('/').next().unwrap_or(shell);
+            for command in commands {
+                let trimmed = command.trim_matches(' ');
+                let starts = is_the_users_shell(command, Some(shell));
+                assert_eq!(
+                    starts,
+                    !trimmed.is_empty() && (trimmed == shell || trimmed == bare),
+                    "{command:?} with $SHELL {shell:?}"
+                );
+            }
+        }
+    }
+
+    fn saved(command: &str) -> crate::state::sessions::SavedTab {
+        serde_json::from_value(serde_json::json!({"command": command, "label": "t", "cwd": "/tmp"}))
+            .expect("a tab reads")
+    }
+
+    /// #1848: what a copy starts by itself is found in spyc's own
+    /// environment. The person's shell starts as `$SHELL`'s path; a built
+    /// tab's program word is looked up on spyc's own `PATH`, its assignments
+    /// and arguments kept; a program written with a `/` runs as written; and
+    /// a program not found here starts nothing.
+    #[test]
+    fn a_copy_starts_what_spycs_own_environment_finds() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+        for name in ["claude", "zsh"] {
+            crate::fork_lock::write_program(dir.join(name), "#!/bin/sh\n")
+                .expect("write a program");
+        }
+        let found = |name: &str| dir.join(name).display().to_string();
+        crate::mcp::with_search_path(&dir, || {
+            for words in ["zsh", "  zsh ", "/bin/zsh"] {
+                assert_eq!(
+                    started_here(words, &saved(words), Some("/bin/zsh")).as_deref(),
+                    Some("/bin/zsh"),
+                    "the shell saved as {words:?}"
+                );
+            }
+            assert_eq!(
+                started_here("zsh", &saved("zsh"), Some("zsh")),
+                Some(found("zsh")),
+                "a $SHELL with no directory"
+            );
+            let built = [
+                ("claude", String::new()),
+                ("claude --model opus", " --model opus".to_owned()),
+            ];
+            for (command, rest) in built {
+                assert_eq!(
+                    started_here(command, &saved("claude --resume"), None),
+                    Some(format!("{}{rest}", found("claude"))),
+                    "{command:?}"
+                );
+            }
+            assert_eq!(
+                started_here("FOO=1 claude -c", &saved("x"), None),
+                Some(format!("FOO=1 {} -c", found("claude")))
+            );
+            assert_eq!(
+                started_here("/opt/x/claude --resume", &saved("x"), None).as_deref(),
+                Some("/opt/x/claude --resume")
+            );
+            for missing in ["codex", "'claude'", "", "   "] {
+                assert_eq!(
+                    started_here(missing, &saved("x"), None),
+                    None,
+                    "{missing:?} started"
+                );
+            }
+        });
+    }
+
+    /// A `$SHELL` with no directory is its own bare name; one ending in `/`
+    /// has none, and an empty command still doesn't match it.
+    #[test]
+    fn a_shell_with_no_directory_or_a_trailing_slash() {
+        assert!(is_the_users_shell("zsh", Some("zsh")));
+        assert!(!is_the_users_shell("/bin/zsh", Some("zsh")));
+        assert!(is_the_users_shell("/bin/zsh/", Some("/bin/zsh/")));
+        assert!(!is_the_users_shell("", Some("/bin/zsh/")));
+        assert!(!is_the_users_shell("zsh", Some("/bin/zsh/")));
+    }
+}

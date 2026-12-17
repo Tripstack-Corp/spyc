@@ -873,6 +873,68 @@ connection at once is live, and anything else is unknown, which is never
 removed, since a token deleted by mistake can't be undone. The connect never
 blocks: on Linux a blocking connect to a full backlog waits for ever.
 
+<!-- SPYC-TRAP: session-gone-only-here -->
+A saved session names the process table its spyc ran in (`proc_group::table`,
+#1848): on Linux the boot and the pid namespace, with the machine id; on macOS
+the boot session and the APFS volume group's UUID. A home shared with another
+machine, or with a container on the same kernel, holds sessions whose pids
+name nothing here, and a pid judged gone here deleted that machine's live
+session token. So only this table says a spyc is gone (`Manifest::running_in`):
+a session saved here is judged by its pid, one from an earlier boot of this
+machine is gone, and one from another table counts as running. Such a
+session is never pruned and its token and name are never swept. `-r` asks
+about it: a copy leaves it alone and starts no tab whose command spyc didn't
+build itself, which may still run there, but the person's shell (the owner's
+rulings of 2026-12-14): a tab is saved with `SavedTab::built_by_spyc` only
+when spyc built its command, and a copy compares a command, trimmed of spaces,
+only with `$SHELL` as spyc's own environment has it on this machine, or its
+bare name, never with a project's `:setenv`, and parses no arguments. What a
+copy starts by itself runs from this machine's environment, never from the
+`PATH` a project saved with `:setenv -p` where it ran
+(`session_restore::shell_tab::started_here`): the shell starts as the
+`$SHELL` path, a built tab's program word is looked up on spyc's own `PATH`
+and the tab is held when it isn't there, and the tab records what it started,
+so a save and `^a R` run the same. One rule covers the environment (the
+owner's ruling of 2026-12-15): what a copy starts by itself, and its restarts
+(`^a R`, `:hooks on!`, `^a F`), get this machine's environment and none of the
+variables the project saved where it ran. The copy's project starts with
+none of them (`restore_project_settings`), so whatever reads the project's
+environment reads this machine's, and the copy saves this machine's for the
+project: a later restore of the copy's own record brings none of the other
+machine's back, with no new saved field. Such a tab runs through this
+machine's `$SHELL` (`shell_tab::wrapper`), which is also its `SHELL`
+(`shell_tab::start_env`); the shell that wraps a tab's command
+(`shell::pane_invocation`) is otherwise the starting project's own, read
+from the variables its start is given. A tab keeps how it started
+(`TabInfo::start_env`, never saved), and its restarts and forks start the
+same way. A held tab alone keeps every variable the project saved
+(`StartEnv::Saved`), and only `^a R` starts it, as saved, its `$SHELL`
+among them: `^a F` on it refuses, and `:hooks on!` skips it. Each tab it
+leaves unstarted is saved with the host (`SavedTab::copy_of`), and every later
+restore of that record, by any path, leaves it unstarted too: the copy's own
+record is this table's, so nothing else would hold it. Taking it over, on the person's word
+that it no longer runs there, makes its record and its jar tokens this
+table's before restoring it as it was. The take is one step only one spyc
+wins (`sessions::claim`): a `link(2)` to a name the record's generation
+gives, exclusive on a local filesystem and on NFS, so two spycs at the
+question, or one asked before another took the session, can't both take it.
+A generation's claims are numbered slots, its holder the highest, every
+slot read; a take links the slot one past the holder, never a free one
+below it. A taker that stops before it writes the record leaves its claim,
+and one whose spyc this table judges gone is claimed past, never removed.
+A holder another table made can't be judged: the question shows it, by
+host and when, and `t` passes only the holder the person was shown
+(`claim::Shown`), as it was read, so a claim made since asks again, and
+with no person asked it is refused. Only a failed take giving its claim up
+leaves a free slot below the holder, and it counts for nothing. A container with
+no machine id reads
+its own earlier boot as another table, and that choice is how it gets its
+session back. A jar token records the table of the spyc that wrote it
+(`jar-token-owners/`), and one another table keeps is never replaced or
+forgotten unless the person took its session over. An older spyc's record
+says nothing of where it ran and is judged by its pid as before, so a home
+shared with a machine still on an older build isn't protected.
+
 <!-- SPYC-TRAP: jar-lock-outlives-its-connections -->
 A connection that ends is judged by `place::state_after_end`, not by one
 reading of the lock. An ending process's descriptors close in the kernel's
@@ -1580,6 +1642,22 @@ setting alike: nothing decides what a build does by its version
   `a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`,
   `a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy` and
   `a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy`.
+  A refusal names less than it counts (#2048). It counts every process
+  under the program's session and group ids that started no earlier than
+  the program, but names one, with the `kill` that ends it, only while the
+  program itself runs at its pid as saved, judged by its start
+  (`proc_group::Left::tied`): no group or session id can be another's while
+  its leader holds the pid. Once the program has gone, a later process that
+  took its pid as its group's leader, left a member and ended reads just as
+  the program's own leftover would, so a restart refuses beside either and
+  names no pid. A screen is written once, so it names no pid at all: a
+  restored `[detached]` tab says its program outlived its jar, and only
+  while what runs is tied to it; untied, it says what runs can't be tied
+  to the program. Guarded by
+  `what_runs_is_named_only_while_the_program_itself_runs_as_saved`,
+  `a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named`,
+  `a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended` and
+  `a_restore_after_the_program_has_gone_never_says_it_ran_on`.
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
 - **An ending jar holds its address until it has gone** (slice B, found
   through a flake in `a_tab_whose_jar_still_runs_never_starts_its_program_twice`).

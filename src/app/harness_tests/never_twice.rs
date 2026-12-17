@@ -125,6 +125,8 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
         jar_process: None,
         jar_program: None,
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+        copy_of: None,
+        built_by_spyc: false,
     }
 }
 
@@ -433,7 +435,13 @@ fn a_restored_tab_whose_id_a_live_tab_holds_is_not_started_again() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, socket) = marked_tab(&mut app, dir.path());
         let saved = saved_tab(&mut app, dir.path(), &socket);
-        assert!(app.open_restored_pane_tab(&saved.command, dir.path(), None, &saved));
+        assert!(app.open_restored_pane_tab(
+            &saved.command,
+            dir.path(),
+            None,
+            &saved,
+            crate::pane::tabs::StartEnv::Project,
+        ));
         land(&mut app);
         eventually("the restored tab started its program or didn't", || {
             !tabs(&mut app).active().jarred() || starts(dir.path()).len() == 2
@@ -1982,6 +1990,8 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
             jar_process: None,
             jar_program: None,
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
+            copy_of: None,
+            built_by_spyc: false,
         };
         assert!(app.spawn_pane_tab(
             &command,
