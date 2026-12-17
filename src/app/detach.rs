@@ -852,7 +852,8 @@ impl App {
     }
 
     /// What another spyc asks of this session's on its MCP socket:
-    /// `spyc/behind`, and whether a control request may be acted on.
+    /// `spyc/behind`, `spyc/holds`, and whether a control request may be
+    /// acted on.
     pub(super) fn answer_attach(
         &mut self,
         cmd: crate::mcp_cmd::McpCommand,
@@ -864,6 +865,9 @@ impl App {
                 token,
                 refused,
             } => self.authorize_control(&method, token.as_deref(), refused.as_deref()),
+            McpCommand::HoldsJars { sockets } => McpResponse::Ok {
+                message: serde_json::json!({ "holds": self.holds_jars(&sockets) }).to_string(),
+            },
             _ => McpResponse::Ok {
                 message: serde_json::json!({ "behind": self.newer_install().0 }).to_string(),
             },

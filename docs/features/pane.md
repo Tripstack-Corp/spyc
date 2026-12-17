@@ -396,7 +396,7 @@ without one. Running without jars is deprecated in 3.0 and goes in 3.1, and
 spyc says so when your config turns jars off and when it offers. A tab sent
 to the background as a task (`:pane-to-task`) keeps its jar. A spyc that starts and finds jars no spyc owns, left by a crash
 that no `spyc -r` took back, names them in a pop-up (jars another spyc is
-taking over, as `:detach` or `^d` hands them on, are never among them, but a jar another spyc's saved session names and that spyc doesn't own is): `r` takes them back as
+taking over, as `:detach` or `^d` hands them on, are never among them): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
 `Y` (shift-y) does, and `Esc` leaves them running. A jar whose program has
 ended since is named as ended: `r` brings it back as a tab showing what the
@@ -405,9 +405,12 @@ again (an ended `!` capture or task comes back as a background task, with its
 output and how it exited), and `d` asks to end only the programs still
 running, naming the ended ones apart; when none still runs, `d` asks whether
 to discard their jars, which again only `Y` does. A jar that
-another running spyc has saved in its session isn't offered, even when that
-spyc has stopped answering it (suspended, or held in a debugger): spyc names
-it as held by that spyc, by its pid, and leaves it to that spyc. One that
+another running spyc has saved in its session is offered only once spyc has
+asked that spyc and it says it doesn't hold the jar, as when the spyc that
+took the jar from that session has ended. One that spyc says it holds, or
+that it doesn't answer for (suspended, or held in a debugger), isn't offered:
+spyc names it as held by that spyc, by its pid, adds "not answering" when that spyc
+didn't answer, and leaves it to that spyc. One that
 spyc is still starting, or hasn't saved yet, is left out of the offer. Keys spyc had read
 before it drew the pop-up don't answer it, and no word typed by accident
 ends a program: that takes a lowercase `d`, then a capital `Y`. A letter

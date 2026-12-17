@@ -181,6 +181,50 @@ pub fn ask_behind(pid: u32) -> Option<bool> {
         .as_bool()
 }
 
+/// Whether the running spyc of `pid` holds each of the jars at `sockets`,
+/// as it answers `spyc/holds` within `wait` (#2037): `Ok` only with its
+/// answer, one bool a jar, in order. Any other reply is an error: no answer
+/// ([`NoAnswer`], or it couldn't be reached), an error it answered with (a
+/// spyc that predates the question, a loop that didn't answer its socket
+/// thread), or an answer of another shape.
+pub fn ask_holds(
+    pid: u32,
+    sockets: &[&str],
+    wait: std::time::Duration,
+) -> anyhow::Result<Vec<bool>> {
+    use anyhow::Context as _;
+    let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
+    holds_at(&sock, sockets, wait)
+}
+
+/// [`ask_holds`] of the spyc at `sock`.
+fn holds_at(sock: &Path, sockets: &[&str], wait: std::time::Duration) -> anyhow::Result<Vec<bool>> {
+    use anyhow::Context as _;
+    let params = serde_json::json!({ "sockets": sockets });
+    let reply = request_within(sock, protocol::HOLDS_METHOD, &params, wait)?;
+    if let Some(error) = reply.get("error") {
+        anyhow::bail!("its spyc answered {}: {error}", protocol::HOLDS_METHOD);
+    }
+    let holds: Vec<bool> = (reply["result"]["holds"].as_array())
+        .and_then(|holds| holds.iter().map(serde_json::Value::as_bool).collect())
+        .with_context(|| format!("its spyc's answer names no jars it holds: {reply}"))?;
+    anyhow::ensure!(
+        holds.len() == sockets.len(),
+        "its spyc answered for {} jar(s), asked of {}: {reply}",
+        holds.len(),
+        sockets.len()
+    );
+    Ok(holds)
+}
+
+/// The jar sockets a `spyc/holds` request names in `params.sockets`; `None`
+/// when that isn't a list of paths.
+fn asked_jars(params: &serde_json::Value) -> Option<Vec<PathBuf>> {
+    (params["sockets"].as_array()?.iter())
+        .map(|s| s.as_str().map(PathBuf::from))
+        .collect()
+}
+
 /// How long `:attach project` waits for the other spyc to let its session go:
 /// past the socket thread's own wait for its loop.
 pub const RELEASE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);

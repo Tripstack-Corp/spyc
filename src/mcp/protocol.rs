@@ -157,6 +157,11 @@ pub(super) const SHUTDOWN_METHOD: &str = "spyc/shutdown";
 /// spyc is installed where it runs from: `{"behind": bool}`.
 pub(super) const BEHIND_METHOD: &str = "spyc/behind";
 
+/// The request another spyc's look for jars no spyc owns sends the running
+/// spyc whose saved session lists them (#2037): `params.sockets`, the jars'
+/// paths, answered `{"holds": [bool, …]}`.
+pub(super) const HOLDS_METHOD: &str = "spyc/holds";
+
 /// The request `:attach project` sends another session's spyc to have it let
 /// its session go for the asking spyc to take: `{"session": <id>}`, the file
 /// it saved. Its `params.token` is the session's (`control`).
@@ -501,6 +506,12 @@ pub(super) fn dispatch_for(
         BEHIND_METHOD => match cmd_tx.and_then(|tx| ask(tx, McpCommand::Behind)) {
             Some(answer) => send_result(w, &id, answer),
             None => send_error(w, id, -32000, "spyc didn't answer"),
+        },
+        HOLDS_METHOD => match super::asked_jars(&parsed["params"])
+            .and_then(|sockets| ask(cmd_tx?, McpCommand::HoldsJars { sockets }))
+        {
+            Some(answer) => send_result(w, &id, answer),
+            None => send_error(w, id, -32000, "spyc didn't say which it holds"),
         },
         RELEASE_METHOD | SHUTDOWN_METHOD | UPGRADE_METHOD => {
             let conn = (caller.socket.as_ref()).and_then(|s| s.try_clone().ok());
@@ -1067,6 +1078,7 @@ mod tests {
             "ping",
             super::super::statusline::METHOD,
             BEHIND_METHOD,
+            HOLDS_METHOD,
             RELEASE_METHOD,
             SHUTDOWN_METHOD,
             UPGRADE_METHOD,
@@ -1079,6 +1091,7 @@ mod tests {
             "token": HOSTILE,
             "pane_id": HOSTILE,
             "statusline": HOSTILE,
+            "sockets": [HOSTILE],
             "_meta": {PANE_ID_META: HOSTILE, CWD_META: HOSTILE},
             HOSTILE: HOSTILE,
         });
