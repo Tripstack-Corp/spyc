@@ -50,6 +50,8 @@ pub fn find(place: Option<Place>) -> Vec<Orphan> {
     let Some(place) = place.or_else(|| Place::for_this_user().ok()) else {
         return Vec::new();
     };
+    // A test holds the look here, before it reads any jar.
+    crate::pause::at("orphans-before-reads");
     let sockets = match super::place::sockets_in(place.sockets()) {
         Ok(sockets) => sockets,
         Err(e) => {

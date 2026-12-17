@@ -853,6 +853,13 @@ struct JarFields {
 fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawned)> {
     let facts = super::jar::JarFacts::welcomed(&j);
     let reader = j.master.try_clone_reader()?;
+    #[cfg(debug_assertions)]
+    if j.signals.is_some() {
+        spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiJarParts);
+        if spyc_jar::panic_at::fails_at(spyc_jar::panic_at::Point::TuiJarPartsErr) {
+            anyhow::bail!("a failure at tui.jar-parts.err, as asked");
+        }
+    }
     let input = InputWriter::with_replies(j.master.take_writer()?, Some(j.replies))?;
     let fields = JarFields {
         signals: j.signals,

@@ -1,9 +1,10 @@
 //! A debug build's panic at a named point, for a test to reach a panic path
-//! no input can.
+//! no input can, or its failure there.
 //!
 //! `SPYC_PANIC_AT=<point>` makes the thread that reaches `<point>` panic
 //! there, the first time, as a bug at that place would; `<point>:<n>`, the
-//! `n`th time. A release build reads
+//! `n`th time. A point that fails ([`fails_at`]) returns an error there
+//! instead. A release build reads
 //! no variable and its points do nothing, as `SPYC_HANDOVER_FAULT` is for a
 //! handover and `SPYC_JAR_RESUME_FAULT` for the jar's resume.
 //!
@@ -18,6 +19,9 @@
 //!   tabs' jars linked (#1875).
 //! - `tui.start`: a tab's start, on its worker, its program started in its
 //!   jar (#1875).
+//! - `tui.jar-parts`: a start's host taking the parts of the jar it started
+//!   or took back, on the start's worker, the program's output already taken
+//!   (#2050). `tui.jar-parts.err` fails there.
 //!
 //! A point to wait at is a pause point (`crate::pause`), spyc's or the jar's.
 //!
@@ -32,16 +36,20 @@ pub enum Point {
     TuiInput,
     TuiCommand,
     TuiStart,
+    TuiJarParts,
+    TuiJarPartsErr,
 }
 
 impl Point {
     /// Every point.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::AttachRelay,
         Self::AttachOutput,
         Self::TuiInput,
         Self::TuiCommand,
         Self::TuiStart,
+        Self::TuiJarParts,
+        Self::TuiJarPartsErr,
     ];
 
     /// The name `SPYC_PANIC_AT` gives it.
@@ -52,6 +60,8 @@ impl Point {
             Self::TuiInput => "tui.input",
             Self::TuiCommand => "tui.command",
             Self::TuiStart => "tui.start",
+            Self::TuiJarParts => "tui.jar-parts",
+            Self::TuiJarPartsErr => "tui.jar-parts.err",
         }
     }
 }
@@ -64,6 +74,23 @@ pub const VAR: &str = "SPYC_PANIC_AT";
 /// `SPYC_PANIC_AT` names, the first unless it says.
 #[cfg(debug_assertions)]
 pub fn reached(point: Point) {
+    assert!(
+        !asked_now(point),
+        "a panic at {}, as {VAR} asked",
+        point.name()
+    );
+}
+
+/// `point` is reached where it can fail: in a debug build, whether to fail
+/// here, the time `SPYC_PANIC_AT` names.
+#[cfg(debug_assertions)]
+pub fn fails_at(point: Point) -> bool {
+    asked_now(point)
+}
+
+/// Whether this is the time `SPYC_PANIC_AT` names `point` for.
+#[cfg(debug_assertions)]
+fn asked_now(point: Point) -> bool {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU32, Ordering};
     static ASKED: OnceLock<Option<(String, u32)>> = OnceLock::new();
@@ -75,13 +102,12 @@ pub fn reached(point: Point) {
             .filter(|(name, _)| !name.is_empty())
     });
     let Some((name, nth)) = asked else {
-        return;
+        return false;
     };
     if name != point.name() {
-        return;
+        return false;
     }
-    let hit = HITS.fetch_add(1, Ordering::SeqCst) + 1;
-    assert!(hit != *nth, "a panic at {}, as {VAR} asked", point.name());
+    HITS.fetch_add(1, Ordering::SeqCst) + 1 == *nth
 }
 
 /// A point and which time it is reached to panic at, as `SPYC_PANIC_AT`
@@ -98,6 +124,12 @@ fn asked_at(value: &str) -> (String, u32) {
 #[inline]
 pub const fn reached(_: Point) {}
 
+#[cfg(not(debug_assertions))]
+#[inline]
+pub const fn fails_at(_: Point) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,6 +144,7 @@ mod tests {
         );
         for point in Point::ALL {
             reached(point);
+            assert!(!fails_at(point), "{} failed unasked", point.name());
         }
     }
 
