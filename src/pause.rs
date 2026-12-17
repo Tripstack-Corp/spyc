@@ -6,11 +6,15 @@
 //! already taken (G8i), and a spyc giving its session up (#1943):
 //! `release.answer`, its socket thread holding the loop's answer to
 //! `spyc/release` before it writes it, and `release.written`, once that
-//! write has returned; and `move.resaved`, `:detach project` with every
-//! moved jar let go and this session saved without the project, before the
-//! moved session's own jar starts (#1965); and `foreground.spawned`, a
-//! foreground child (`$`, the editor) started and spyc's own hand-over of
-//! the terminal to it still to come (#2136). They are the jar's mechanism
+//! write has returned; `move.resaved`, `:detach project` with every moved
+//! jar let go and this session saved without the project (#1965), and
+//! `move-tab.resaved`, `:detach tab`'s (#2037); a handover's start of a
+//! session's own jar (#2037), on its worker: `detach.jar-starting` (`^d`)
+//! and `move.jar-starting` (`:detach project`, `:detach tab`) before the
+//! jar starts, and `move.jar-started` once it runs, before this spyc hears
+//! so and lets anything go; and `foreground.spawned`, a foreground child
+//! (`$`, the editor) started and spyc's own hand-over of the terminal to it
+//! still to come (#2136). They are the jar's mechanism
 //! (`spyc_jar::pause`), asked for by spyc's own variables: spyc stops at a
 //! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
 //! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test
