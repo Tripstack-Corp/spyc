@@ -903,6 +903,337 @@ fn files_saved_over_between_their_reads_are_read_again() {
     });
 }
 
+/// A project's saved variables (`:setenv -p`) are its own, whatever their
+/// names: a session saving one named as a socket field, which a restore
+/// reads whole with the variable back, names no socket by it, and the sweep
+/// still takes the gone jar no session names (#1934).
+#[test]
+fn a_saved_variable_named_as_a_socket_field_never_stops_every_sweep() {
+    for (name, value) in [
+        ("jar_socket_bytes", "1"),
+        ("jar_socket_bytes", "[1,2]"),
+        ("jar_socket_bytes", ""),
+        ("jar_socket", "1"),
+    ] {
+        let dir = super::super::test_dir::TestDir::new("ph");
+        crate::state::with_state_root(dir.path(), || {
+            let (place, named, unnamed) = two_gone_jars_in(dir.path());
+            let mut env = crate::envset::ProjectEnv::default();
+            env.set(name, value, true);
+            let mut session = naming(1, 1, &[&named]);
+            session.projects[0].env = env.saved();
+            crate::state::sessions::save_session(&session).unwrap();
+            let restored = crate::state::sessions::load_manifests();
+            assert!(
+                restored.len() == 1
+                    && restored[0].jar_sockets().any(|s| s == named.as_path())
+                    && restored[0].projects[0].env == env.saved(),
+                "premise: a restore reads the session whole, its variable {name} back"
+            );
+
+            let swept = sweep(&place, Duration::ZERO);
+
+            assert!(
+                left(&named),
+                "a sweep took a gone jar a saved session names"
+            );
+            assert!(
+                !left(&unnamed),
+                "a session spyc saved itself, which a restore reads whole (its project's :setenv -p {name}={value:?}), kept every gone jar: no sweep takes anything while it is saved (swept {swept})"
+            );
+        });
+    }
+}
+
+/// A restore point a restore reads whole goes by its write time, as every
+/// session file does, never before older ones: here one whose project saved
+/// a variable named as a socket field (#1934).
+#[test]
+fn a_restore_point_a_restore_reads_whole_is_never_pruned_before_older_ones() {
+    let dir = super::super::test_dir::TestDir::new("ph");
+    crate::state::with_state_root(dir.path(), || {
+        let older = crate::state::sessions::MAX_SESSIONS - 1;
+        for id in (1..).take(older) {
+            crate::state::sessions::save_session(&naming(id, id, &[])).unwrap();
+        }
+        let mut session = naming(50, 50, &[]);
+        session.projects[0]
+            .env
+            .insert("jar_socket_bytes".into(), "1".into());
+        crate::state::sessions::save_session(&session).unwrap();
+        crate::state::sessions::save_session(&naming(60, 60, &[])).unwrap();
+
+        let sessions = dir.path().join("sessions");
+        let oldest_left = sessions.join("1.json").exists();
+        assert!(
+            sessions.join("50.json").exists(),
+            "a restore point a restore reads whole (its project saved :setenv -p jar_socket_bytes=1) was pruned before {older} older ones (the oldest left: {oldest_left})"
+        );
+    });
+}
+
+/// The prune ranks every session file by its write time alone, never by
+/// what it holds, as a save prunes on the loop thread: a file no spyc reads
+/// as a session, newer than the oldest save, outlives it (#1934). So one
+/// dated ahead of the clock outlives newer saves too, the limit #2116 names.
+#[test]
+fn the_prune_ranks_every_session_file_by_its_write_time_alone() {
+    let dir = super::super::test_dir::TestDir::new("ph");
+    crate::state::with_state_root(dir.path(), || {
+        for id in (1..).take(crate::state::sessions::MAX_SESSIONS - 1) {
+            crate::state::sessions::save_session(&naming(id, id, &[])).unwrap();
+        }
+        put_session_file(dir.path(), "50.json", b"{");
+        crate::state::sessions::save_session(&naming(60, 60, &[])).unwrap();
+
+        let sessions = dir.path().join("sessions");
+        let (bad, oldest) = (
+            sessions.join("50.json").exists(),
+            sessions.join("1.json").exists(),
+        );
+        assert!(
+            bad && !oldest,
+            "the prune ranked a session file by what it holds, not by its write time: the bad file, newer than the oldest save, left {bad}; the oldest save left {oldest}"
+        );
+    });
+}
+
+/// `jar_socket_bytes` saved as `null` beside a socket's text reads as no
+/// bytes, as a restore reads it: the text names the socket, and the sweep
+/// stays sure (#1934).
+#[test]
+fn socket_bytes_saved_as_null_read_as_none() {
+    let dir = super::super::test_dir::TestDir::new("ph");
+    crate::state::with_state_root(dir.path(), || {
+        let (place, named, unnamed) = two_gone_jars_in(dir.path());
+        let mut session = serde_json::to_value(naming(1, 1, &[&named])).unwrap();
+        session["tasks"][0]["jar_socket_bytes"] = serde_json::Value::Null;
+        assert!(
+            crate::state::sessions::parse_manifest(session.clone())
+                .is_some_and(|m| m.jar_sockets().any(|s| s == named.as_path())),
+            "premise: a restore reads the socket by its text"
+        );
+        put_session_file(dir.path(), "1.json", session.to_string().as_bytes());
+
+        let swept = sweep(&place, Duration::ZERO);
+
+        assert!(
+            left(&named) && !left(&unnamed),
+            "a sweep beside a session saving its socket's bytes as null, which a restore reads by the socket's text, didn't read it so: swept {swept} (named left: {}, unnamed left: {})",
+            left(&named),
+            left(&unnamed)
+        );
+    });
+}
+
+/// Where the saved-session format holds a jar's socket, as `Struct.field`:
+/// each field that holds one, and each that holds a record holding one, read
+/// from the production source of every module `state::sessions` builds
+/// outside tests. Fails closed: the format's root must be found.
+fn socket_places() -> std::collections::BTreeSet<String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/state/sessions");
+    let read = |name: &str| {
+        crate::guard_support::production_half(&std::fs::read_to_string(dir.join(name)).unwrap())
+    };
+    let root = read("mod.rs");
+    let modules: Vec<String> = root
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let name = line
+                .strip_prefix("pub mod ")
+                .or_else(|| line.strip_prefix("mod "))?;
+            name.strip_suffix(';').map(|name| format!("{name}.rs"))
+        })
+        .collect();
+    assert!(
+        modules.iter().any(|m| m == "manifest.rs"),
+        "the session format's modules weren't found: {modules:?}"
+    );
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    // (struct, field, type, whether the field holds a socket)
+    let mut fields: Vec<(String, String, String, bool)> = Vec::new();
+    for src in std::iter::once(root).chain(modules.iter().map(|m| read(m.as_str()))) {
+        let mut within: Option<(String, usize)> = None;
+        let mut attrs = String::new();
+        for line in src.lines() {
+            let code = line.split("//").next().unwrap_or("").trim();
+            let opens = code.matches('{').count();
+            let closes = code.matches('}').count();
+            if within.is_none() {
+                if let Some(rest) = code.split("struct ").nth(1).filter(|_| code.ends_with('{')) {
+                    let name = rest.split(|c: char| !ident(c)).next().unwrap_or("");
+                    within = Some((name.to_owned(), opens.saturating_sub(closes)));
+                    attrs.clear();
+                }
+                continue;
+            }
+            let Some((name, depth)) = within.as_mut() else {
+                continue;
+            };
+            let field = code
+                .trim_start_matches("pub(crate) ")
+                .trim_start_matches("pub(super) ")
+                .trim_start_matches("pub ")
+                .trim_end_matches(',')
+                .split_once(": ")
+                .filter(|(f, _)| !f.is_empty() && f.chars().all(ident));
+            match field {
+                Some((field, ty)) if *depth == 1 => {
+                    let socket = attrs.contains("jar_socket") || field.contains("socket");
+                    fields.push((name.clone(), field.to_owned(), ty.to_owned(), socket));
+                    attrs.clear();
+                }
+                _ => attrs.push_str(code),
+            }
+            *depth = (*depth + opens).saturating_sub(closes);
+            if *depth == 0 {
+                within = None;
+            }
+        }
+    }
+    assert!(
+        fields.iter().any(|(s, ..)| s == "Manifest"),
+        "the session format's `Manifest` wasn't found in {modules:?}"
+    );
+    let mut holders: std::collections::BTreeSet<String> =
+        fields.iter().filter(|f| f.3).map(|f| f.0.clone()).collect();
+    let mut places: std::collections::BTreeSet<String> = fields
+        .iter()
+        .filter(|f| f.3)
+        .map(|(s, f, ..)| format!("{s}.{f}"))
+        .collect();
+    loop {
+        let mut grew = false;
+        for (s, f, ty, _) in &fields {
+            if ty.split(|c: char| !ident(c)).any(|w| holders.contains(w))
+                && places.insert(format!("{s}.{f}"))
+            {
+                holders.insert(s.clone());
+                grew = true;
+            }
+        }
+        if !grew {
+            return places;
+        }
+    }
+}
+
+/// Every place a saved session holds a jar's socket, at every version a
+/// restore reads, is one the sweep names. The format's places are read from
+/// its source and must be the ones the sessions here fill, so a socket field
+/// added later without the restore's reader (`Manifest::jar_sockets`) fails
+/// here, rather than a sweep taking its jar. A version a restore refuses
+/// keeps every gone jar (#1934).
+#[test]
+fn every_place_a_saved_session_holds_a_jar_socket_is_one_the_sweep_names() {
+    use crate::state::sessions::{ClosedProject, MANIFEST_VERSION, Manifest, SavedTab, SavedTask};
+    let filled: std::collections::BTreeSet<String> = [
+        "ClosedProject.project",
+        "Manifest.closed_projects",
+        "Manifest.projects",
+        "Manifest.tasks",
+        "ManifestV1.tabs",
+        "SavedProject.tabs",
+        "SavedTab.jar_socket",
+        "SavedTask.jar_socket",
+    ]
+    .map(String::from)
+    .into();
+    assert_eq!(
+        socket_places(),
+        filled,
+        "where the saved-session format holds a jar's socket: a place this test doesn't fill, the restore's reader and the sweep may not read"
+    );
+
+    let tab = |socket: &Path| -> SavedTab {
+        serde_json::from_value(serde_json::json!({
+            "command": "cat", "label": "cat", "cwd": "/tmp", "jar_socket": socket
+        }))
+        .unwrap()
+    };
+    let mut accepted = Vec::new();
+    let versions = (0..=MANIFEST_VERSION + 1).map(Some).chain([None]);
+    for version in versions {
+        let dir = super::super::test_dir::TestDir::new("ph");
+        crate::state::with_state_root(dir.path(), || {
+            let place = place_in(dir.path());
+            place.prepare().unwrap();
+            let [open, closed, task, flat, unnamed] =
+                ["open", "closed", "task", "flat", "unnamed"].map(|n| place.socket(n));
+            for socket in [&open, &closed, &task, &flat, &unnamed] {
+                stale_socket(socket);
+            }
+            let (session, placed) = if let Some(version) = version {
+                let mut session =
+                    Manifest::one_project(1, 1, "EVERY_TEST", "/tmp", vec![tab(&open)]);
+                session.pid = None;
+                session.process_started = None;
+                session.closed_projects.push(ClosedProject {
+                    closed_secs: 1,
+                    project: Manifest::one_project(2, 1, "EVERY_TEST", "/tmp", vec![tab(&closed)])
+                        .projects
+                        .remove(0),
+                });
+                session.tasks.push(SavedTask {
+                    title: "x".into(),
+                    cmd_display: "x".into(),
+                    jar_socket: task.clone(),
+                });
+                let mut session = serde_json::to_value(session).unwrap();
+                session["version"] = version.into();
+                (session, vec![&open, &closed, &task])
+            } else {
+                let session = serde_json::json!({
+                    "id": 1, "saved_at": "", "epoch_secs": 1, "cwd": "/tmp",
+                    "tabs": [tab(&flat)], "active_tab": 0, "pane_height_pct": 30,
+                    "pane_focused": false,
+                });
+                (session, vec![&flat])
+            };
+            let read = crate::state::sessions::parse_manifest(session.clone()).map(|m| {
+                m.jar_sockets()
+                    .map(Path::to_path_buf)
+                    .collect::<std::collections::BTreeSet<_>>()
+            });
+            put_session_file(dir.path(), "1.json", session.to_string().as_bytes());
+
+            let swept = sweep(&place, Duration::ZERO);
+
+            let all = [&open, &closed, &task, &flat, &unnamed];
+            let Some(read) = read else {
+                assert!(
+                    all.iter().all(|s| left(s)),
+                    "a sweep took a gone jar beside a session of version {version:?}, which a restore refuses: swept {swept}"
+                );
+                return;
+            };
+            accepted.push(version);
+            assert_eq!(
+                read,
+                placed
+                    .iter()
+                    .copied()
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>(),
+                "a restore of version {version:?} doesn't take back a socket from every place the session holds one"
+            );
+            for socket in all {
+                assert_eq!(
+                    left(socket),
+                    placed.contains(&socket),
+                    "a sweep beside a session of version {version:?} took a gone jar it names, or left one it doesn't: {} (swept {swept})",
+                    socket.display()
+                );
+            }
+        });
+    }
+    assert!(
+        accepted.contains(&None) && accepted.contains(&Some(MANIFEST_VERSION)),
+        "premise: a restore reads a session of this spyc's version and one saved before versions: read {accepted:?}"
+    );
+}
+
 /// The jar binary this build made ([`test_dir::built_jar`]).
 fn built_jar() -> std::path::PathBuf {
     super::super::test_dir::built_jar()
