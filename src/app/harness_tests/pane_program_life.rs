@@ -25,6 +25,13 @@
 /// read, not let through.
 const MEANT: &[(&str, &str, usize, &str)] = &[
     (
+        "app/pane_starts/unseen.rs",
+        "sleep 60 & echo $!",
+        1,
+        "a group's member a unit test reads for a few checks, never a tab's program; \
+         its group ends with the test, and the sleep bounds it if the test dies first (#2048)",
+    ),
+    (
         "harness_tests/jar_start.rs",
         "fi\\nexec sleep 1\\n",
         1,
