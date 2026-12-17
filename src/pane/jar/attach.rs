@@ -188,8 +188,8 @@ fn unattached(name: &str, e: &anyhow::Error) -> anyhow::Error {
 /// doesn't answer there, while its jar runs it is waited for
 /// ([`after_restart`]), an error when that runs out. No answer is never a
 /// pass: a spyc whose loop has ended to upgrade answers nothing until its
-/// socket goes (#1991). `false` when it answers, or can't be asked for
-/// another reason, which leaves the session's end for the attach to find.
+/// socket goes (#1991). Only an answer passes, or a jar that no longer runs
+/// the spyc, which leaves the session's end for the attach to find.
 fn waited_for_restart(socket: &Path) -> anyhow::Result<bool> {
     let Some(pid) = super::place::describe(socket).ok().and_then(|fields| {
         fields
@@ -302,7 +302,7 @@ fn follow_this_agent(address: &str) {
 /// The pid of the session's spyc and the path it runs from, when the file there
 /// was replaced after it started: an install it hasn't taken. Only for one
 /// that runs from where this spyc does. A session's spyc that can't be
-/// reached at its MCP socket, or doesn't answer there, while its jar runs it
+/// asked at its MCP socket, or doesn't answer there, while its jar runs it
 /// is waited for first, whatever it runs from ([`after_restart`]): an error
 /// when that wait runs out, before any takeover, so an attached client is
 /// left be (#1991).
@@ -389,7 +389,9 @@ fn after_restart(socket: &Path, pid: u32, mut how: OutOfReach) -> anyhow::Result
 /// How a session's spyc whose jar runs it is out of `spyc attach`'s reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OutOfReach {
-    /// Nothing listens at its MCP socket.
+    /// Nothing there took the request: none listens at its MCP socket, its
+    /// listener went before the request was sent, or the request failed
+    /// before it could be sent.
     Unbound,
     /// Its MCP socket took the request, and no answer came
     /// ([`crate::mcp::NoAnswer`]).
@@ -405,37 +407,43 @@ impl std::fmt::Display for OutOfReach {
     }
 }
 
-/// How the spyc `pid` is out of reach, by `e`, a request to it that
-/// failed, while the session's jar at `socket` still runs it: nothing
-/// listens at its MCP socket ([`between_images`]), or its socket took the
-/// request and no answer came, as when its loop has ended to upgrade and
-/// its socket isn't yet removed (#1991). `None` when it failed for another
-/// reason, or its jar no longer runs it.
+/// How the spyc `pid` is out of reach, by `e`, a look at it that failed,
+/// while the session's jar at `socket` still runs it: its socket took the
+/// request and no answer came, as when its loop has ended to upgrade and its
+/// socket isn't yet removed, or the request failed in any other way, as when
+/// its listener goes at the `exec` of a new image between the connect and
+/// the send (#1991). A look fails in no way that is a pass. `None` when its
+/// jar no longer runs it.
 fn out_of_reach(e: &anyhow::Error, socket: &Path, pid: u32) -> Option<OutOfReach> {
-    let how = if nothing_listens(e) {
-        OutOfReach::Unbound
-    } else if e.downcast_ref::<crate::mcp::NoAnswer>().is_some() {
+    let how = if e.downcast_ref::<crate::mcp::NoAnswer>().is_some() {
         OutOfReach::Unanswered
     } else {
-        return None;
+        OutOfReach::Unbound
     };
     spyc_runs(socket, pid).then_some(how)
 }
 
 /// Whether `e`, a request to the spyc `pid` that failed, failed because
-/// nothing listens at its MCP socket while the session's jar at `socket`
-/// still runs that spyc: it may be between images (#1991), or have lost
-/// its socket (#2052).
+/// nothing listens at its MCP socket, or its listener went before the
+/// request was sent, while the session's jar at `socket` still runs that
+/// spyc: it may be between images (#1991), or have lost its socket (#2052).
 fn between_images(e: &anyhow::Error, socket: &Path, pid: u32) -> bool {
     nothing_listens(e) && spyc_runs(socket, pid)
 }
 
-/// Whether `e` failed to connect: no socket there, or one nothing listens at.
+/// Whether `e` failed for want of a listener: no socket there, one nothing
+/// listens at, or one whose listener went after the connect, before the
+/// request was sent (its pipe broken, or reset).
 fn nothing_listens(e: &anyhow::Error) -> bool {
-    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    use std::io::ErrorKind::{BrokenPipe, ConnectionRefused, ConnectionReset, NotFound};
     e.root_cause()
         .downcast_ref::<std::io::Error>()
-        .is_some_and(|io| matches!(io.kind(), NotFound | ConnectionRefused))
+        .is_some_and(|io| {
+            matches!(
+                io.kind(),
+                NotFound | ConnectionRefused | BrokenPipe | ConnectionReset
+            )
+        })
 }
 
 /// Whether the session's jar at `socket` still runs the spyc `pid`
@@ -485,8 +493,9 @@ const fn replaced_since(started: u64, installed: u64) -> bool {
 /// `session`, and the terminal attaches to find the session's end; when it
 /// runs out with the jar running the spyc still, the terminal doesn't attach
 /// ([`BetweenImages`]). `answer_wait` bounds the wait for the answer itself. A spyc that can't
-/// be reached at its socket while its jar at `session` runs it, which may
-/// be restarting, is no refusal either ([`BetweenImages`]).
+/// be reached at its socket, or whose listener went before the request was
+/// sent, while its jar at `session` runs it, which may be restarting, is no
+/// refusal either ([`BetweenImages`]).
 fn upgrade_first(
     name: &str,
     pid: u32,
@@ -1700,6 +1709,36 @@ mod tests {
                 "a spyc that predates the question was taken for one that doesn't answer: {asked:?}"
             );
         });
+    }
+
+    /// #1991 (B4): a look that failed in any way but no answer is out of
+    /// reach while the jar runs the spyc, never a pass: a request whose send
+    /// failed as its listener went (`EPIPE`, a reset), or that failed before
+    /// it could be sent. An upgrade whose send failed so is no refusal.
+    #[test]
+    fn a_look_that_fails_in_any_way_is_no_pass() {
+        use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
+        let pid = 999_011;
+        let jar = jar_running(pid);
+        let socket = &jar.running.socket;
+        for kind in [BrokenPipe, ConnectionReset] {
+            let e = anyhow::Error::new(std::io::Error::from(kind)).context("send spyc spyc/behind");
+            assert_eq!(
+                out_of_reach(&e, socket, pid),
+                Some(OutOfReach::Unbound),
+                "{e:#}"
+            );
+            assert!(
+                between_images(&e, socket, pid),
+                "an upgrade whose send failed was taken for a refusal: {e:#}"
+            );
+        }
+        let unsent = anyhow::anyhow!("no state directory for spyc's socket");
+        assert_eq!(
+            out_of_reach(&unsent, socket, pid),
+            Some(OutOfReach::Unbound),
+            "{unsent:#}"
+        );
     }
 
     /// #1991: a spyc that accepted the upgrade and died before its new image
