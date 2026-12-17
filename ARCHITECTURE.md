@@ -1002,35 +1002,41 @@ What the sweep can't be sure no saved session names, it keeps
 through `state::private`, as `load_manifests_in` reads them for a restore,
 and passes over what a restore passes over: a link, a FIFO, a directory or
 another user's file, which `state::private` opens none of, names nothing a
-restore takes back, and is never opened, so a FIFO is never waited on. A
-file a restore reads that no spyc follows as a session keeps every gone jar:
-one it can't read, or finds empty, cut short or not a JSON object, whose
-`version` isn't a number, or whose socket field holds no path (a
-`jar_socket` that isn't text, `jar_socket_bytes` that aren't bytes 0 to
-255, so which socket it means can't be known). So does a file in a format
-newer than this spyc writes, whose restore may take back a socket it names
-in a way this spyc doesn't know, and a sessions directory it can't list. A
+restore takes back, and is never opened, so a FIFO is never waited on. Each
+file it reads, it parses as the restore does (`parse_manifest`), and it
+names the sockets a restore takes back from it (`Manifest::jar_sockets`):
+its projects' tabs', its closed projects' tabs' and its tasks', and nothing
+else, so a project's saved variable named `jar_socket_bytes` is a variable.
+A file the parse refuses keeps every gone jar: one it can't read, or finds
+empty, cut short or not a session, one of a version this spyc doesn't read,
+a newer spyc's among them, or one whose socket field holds no path the parse
+reads (a `jar_socket` that isn't text, `jar_socket_bytes` that aren't
+bytes 0 to 255). So does a sessions directory it can't list. A
+`jar_socket_bytes` of `null` reads as none, as the restore reads it. A
 session a spyc saved before #1821 names a socket whose path isn't UTF-8 by
 its text alone, U+FFFD for each byte that isn't, so a gone jar whose socket
 path reads as a named text is kept too.
 
-That is bounded. `prune_old` ranks a file no spyc reads as a session below
-every other, by write time among themselves, so it goes once `MAX_SESSIONS`
-others are saved, whatever its date. The others rank by write time
-(`session-prune-by-last-save`), a newer spyc's file among them, so it goes
-after `MAX_SESSIONS` later saves. With no save at all, nothing prunes a bad
-file, and every sweep keeps every gone jar until a spyc saves again: that
-fails safe, only gone jars' files wait. A save renames a new file into
-place, and `:attach project` saves its own file before it removes the
-other's while its first jar start sweeps on a worker, so the read lists the
-directory, reads each file, and lists it again, until a listing matches the
-one before it with every file read; a file gone before its read is another
-pass, what every pass read counts, and a listing that never settles in eight
-passes is unsure. A listing knows a file by its name, inode, size, and write
-and change times to the nanosecond, so a file saved in its place lists as
-changed even at the inode it had; the times are compared for equality,
-never for how old they are. A socket compares by its directory resolved,
-so a session that spelled its `TMPDIR` through a link names the same socket.
+That is bounded by the prune (`prune_old`), which ranks every session file
+by its write time alone, never by what it holds
+(`session-prune-by-last-save`): a save prunes on the loop thread, which
+reads no file to rank it. A file the parse refuses goes after
+`MAX_SESSIONS` later saves, as any file does. One dated ahead of the clock
+outlives newer saves until the clock passes its date or later saves outrank
+it (#2116), and every sweep meanwhile keeps every gone jar: that fails safe,
+only gone jars' files pile up. With no save at all, nothing prunes a bad
+file, and every sweep keeps every gone jar until a spyc saves again. A save
+renames a new file into place, and `:attach project` saves its own file
+before it removes the other's while its first jar start sweeps on a worker,
+so the read lists the directory, reads each file, and lists it again, until
+a listing matches the one before it with every file read; a file gone
+before its read is another pass, what every pass read counts, and a listing
+that never settles in eight passes is unsure. A listing knows a file by its
+name, inode, size, and write and change times to the nanosecond, so a file
+saved in its place lists as changed even at the inode it had; the times are
+compared for equality, never for how old they are. A socket compares by its
+directory resolved, so a session that spelled its `TMPDIR` through a link
+names the same socket.
 
 The kept fact covers the spycs that share a state directory
 (`XDG_STATE_HOME`, else `HOME`): a sweep reads that directory's sessions
@@ -3494,10 +3500,6 @@ whenever the directory already held `MAX_SESSIONS` newer-named files. Nothing
 reported it, and the quit summary still said "session saved". `prune_sparing`
 ranks by file write time instead, and never selects the file the current save
 just wrote, whatever its timestamp says.
-
-A file no spyc reads as a session ranks below every other, by write time among
-themselves, so it goes first whatever its date (#1934, `jar-sweep-keeps-the-fact`);
-the ranking by write time holds among the rest.
 
 Nor does it select a file whose spyc still runs (`another_spyc_runs`, on the
 file's `pid` and `process_started` read on their own, so a form this build

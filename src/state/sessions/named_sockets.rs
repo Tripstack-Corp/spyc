@@ -1,21 +1,22 @@
 //! The jars' sockets the saved sessions name, as the jar sweep reads them
-//! (`pane::jar::place::sweep`, #1934): each session file a restore reads, for
-//! its sockets alone, or nothing when the read can't be sure.
+//! (`pane::jar::place::sweep`, #1934): each session file a restore reads,
+//! read as the restore reads it, for its sockets alone, or nothing when the
+//! read can't be sure.
 //!
 //! The directory is listed and each file read through `state::private`, as
 //! `load_manifests_in` reads them for a restore, and what a restore passes
 //! over is passed over here: a link, a FIFO, a directory or another user's
 //! file, which `state::private` opens none of, names nothing a restore takes
-//! back. None is opened, so a FIFO is never waited on. A file a restore reads
-//! that no spyc follows as a session, or one in a newer format, keeps every
-//! gone jar.
+//! back. None is opened, so a FIFO is never waited on. Each file is parsed
+//! as the restore parses it (`parse_manifest`), and names what a restore
+//! takes back from it (`Manifest::jar_sockets`): nothing else in the file,
+//! a project's saved variables among it, names a socket. A file the parse
+//! refuses, a newer format's among them, keeps every gone jar.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-
-use serde_json::Value;
 
 use crate::state::private::Listed;
 
@@ -25,9 +26,8 @@ const PASSES: usize = 8;
 
 /// Every jar socket the session files in `dir` name, or `None` when a
 /// session may name one this read can't see: the directory can't be listed,
-/// a file a restore reads can't be read or isn't a session any spyc follows
-/// ([`Read::Bad`]), a file is in a format newer than this spyc writes
-/// ([`Read::Newer`]), or the directory never lists the same twice.
+/// a file a restore reads can't be read or the restore's parse refuses it
+/// ([`Read::Bad`]), or the directory never lists the same twice.
 ///
 /// The directory is listed, each file read, and listed again, until a
 /// listing matches the one before it and every file in it was read; what
@@ -51,7 +51,7 @@ pub fn jar_sockets_named_in(dir: &Path) -> Option<BTreeSet<PathBuf>> {
             match sockets_of(&path) {
                 Read::Named(sockets) => named.extend(sockets),
                 Read::Gone => whole = false,
-                Read::Newer | Read::Bad => return None,
+                Read::Bad => return None,
             }
         }
         let again = listing(dir)?;
@@ -61,13 +61,6 @@ pub fn jar_sockets_named_in(dir: &Path) -> Option<BTreeSet<PathBuf>> {
         listed = again;
     }
     None
-}
-
-/// Whether the session file `entry` lists is one no spyc reads as a session
-/// ([`Read::Bad`]): what `prune_old` ranks below every other file. A file
-/// a restore passes over isn't, nor is one in a newer format.
-pub(super) fn no_session(entry: &Listed) -> bool {
-    a_restore_reads(entry) && matches!(sockets_of(&entry.path), Read::Bad)
 }
 
 /// Whether a restore reads the file `entry` lists: a plain file of this
@@ -118,75 +111,27 @@ enum Read {
     Named(Vec<PathBuf>),
     /// It was gone by its read.
     Gone,
-    /// A session in a format newer than this spyc writes, whose restore may
-    /// take back a socket it names in a way this spyc doesn't know.
-    Newer,
-    /// No spyc reads it as a session: it can't be read, it isn't a JSON
-    /// object, its version isn't a number, or a socket field in it holds no
-    /// path ([`sockets_in`]).
+    /// It can't be read, or the restore's parse refuses it: not JSON, not a
+    /// session of a version this spyc reads (a newer spyc's among them), or
+    /// a field the parse can't read (a `jar_socket` that isn't text,
+    /// `jar_socket_bytes` that aren't bytes 0 to 255). Which sockets a
+    /// restore of it would take back can't be known.
     Bad,
 }
 
-/// The jar sockets the session file at `path` names, its format's way or
-/// any older one's.
+/// The jar sockets the session file at `path` names: those a restore takes
+/// back from it, read through the restore's own parse.
 fn sockets_of(path: &Path) -> Read {
     let text = match crate::state::private::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Read::Gone,
         Err(_) => return Read::Bad,
     };
-    let Ok(session @ Value::Object(_)) = serde_json::from_str::<Value>(&text) else {
-        return Read::Bad;
-    };
-    match session.get("version").map(Value::as_u64) {
-        Some(None) => return Read::Bad,
-        Some(Some(version)) if version > u64::from(super::MANIFEST_VERSION) => {
-            return Read::Newer;
-        }
-        _ => {}
+    let session = serde_json::from_str(&text)
+        .ok()
+        .and_then(super::parse_manifest);
+    match session {
+        Some(session) => Read::Named(session.jar_sockets().map(Path::to_path_buf).collect()),
+        None => Read::Bad,
     }
-    let mut found = Vec::new();
-    match sockets_in(&session, &mut found) {
-        Ok(()) => Read::Named(found),
-        Err(NoPath) => Read::Bad,
-    }
-}
-
-/// A socket field that holds no path any spyc reads.
-struct NoPath;
-
-/// Every path a `jar_socket` field in `value` holds, at any depth: its text,
-/// and its exact bytes when they were saved beside it (`saved_path`). Every
-/// other field is passed over. [`NoPath`] for a `jar_socket` that is neither
-/// text nor `null`, or `jar_socket_bytes` that are neither `null` nor a
-/// list of bytes, each 0 to 255: a restore can't read the session, and
-/// which socket it means can't be known.
-fn sockets_in(value: &Value, found: &mut Vec<PathBuf>) -> Result<(), NoPath> {
-    use std::os::unix::ffi::OsStringExt;
-    match value {
-        Value::Object(fields) => {
-            match fields.get("jar_socket") {
-                None | Some(Value::Null) => {}
-                Some(Value::String(text)) => found.push(PathBuf::from(text)),
-                Some(_) => return Err(NoPath),
-            }
-            match fields.get("jar_socket_bytes") {
-                None | Some(Value::Null) => {}
-                Some(bytes) => found.push(PathBuf::from(OsString::from_vec(bytes_of(bytes)?))),
-            }
-            fields.values().try_for_each(|v| sockets_in(v, found))
-        }
-        Value::Array(items) => items.iter().try_for_each(|v| sockets_in(v, found)),
-        _ => Ok(()),
-    }
-}
-
-/// The bytes `value` lists, each 0 to 255.
-fn bytes_of(value: &Value) -> Result<Vec<u8>, NoPath> {
-    value
-        .as_array()
-        .ok_or(NoPath)?
-        .iter()
-        .map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok()).ok_or(NoPath))
-        .collect()
 }
