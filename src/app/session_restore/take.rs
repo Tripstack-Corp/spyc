@@ -68,7 +68,8 @@ impl App {
     /// nothing and asks again, naming it. The winner makes the record this
     /// spyc's, its pid and start written at once, and its jars' tokens this
     /// table's, then restores it as it was, in its own file, its
-    /// conversations resumed.
+    /// conversations resumed, once its jars have answered off spyc's loop
+    /// (#2037).
     pub(in crate::app) fn take_over_session(
         &mut self,
         seen: Manifest,
@@ -105,7 +106,7 @@ impl App {
             return Vec::new();
         }
         match self.make_taken_session_ours(seen) {
-            Ok(manifest) => self.restore_session(&manifest),
+            Ok(manifest) => self.restore_taken_over(manifest),
             Err(e) => {
                 taken.give_up();
                 self.state

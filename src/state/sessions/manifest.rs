@@ -506,7 +506,13 @@ impl Manifest {
                             && m.jar_sockets().any(|s| s == socket)
                             && m.running_in(sessions, own)
                     });
-                    judged.held.insert(socket.to_path_buf());
+                    // This spyc's own record, which only its take-over of a
+                    // session saved on another table writes before it is
+                    // restored (#1848), gave no jar away by a handover: the
+                    // tab comes back `[detached]` and stays in the file.
+                    if !self.saved_by_this_spyc() {
+                        judged.held.insert(socket.to_path_buf());
+                    }
                 }
                 Owned::Unanswered => {
                     judged.unanswered.insert(socket.to_path_buf());
@@ -547,6 +553,12 @@ impl Manifest {
         })
         .taken
         .is_some()
+    }
+
+    /// Whether this spyc saved it: its pid and start are this process's.
+    fn saved_by_this_spyc(&self) -> bool {
+        self.pid == Some(std::process::id())
+            && self.process_started == crate::proc_group::own_start_secs()
     }
 
     /// Whether this is the session of the session jar at `own`, this spyc's.
