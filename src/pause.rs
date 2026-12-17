@@ -7,9 +7,13 @@
 //! `release.answer`, its socket thread holding the loop's answer to
 //! `spyc/release` before it writes it, `release.written`, once that write
 //! has returned, and `release.let-go`, every jar let go and the context
-//! files removed, before spyc quits (#2155); and `move.resaved`, `:detach
+//! files removed, before spyc quits (#2155); `move.resaved`, `:detach
 //! project` with every moved jar let go and this session saved without the
-//! project, before the moved session's own jar starts (#1965); and
+//! project (#1965), and `move-tab.resaved`, `:detach tab`'s (#2037); a
+//! handover's start of a session's own jar (#2037), on its worker:
+//! `detach.jar-starting` (`^d`) and `move.jar-starting` (`:detach project`,
+//! `:detach tab`) before the jar starts, and `move.jar-started` once it
+//! runs, before this spyc hears so and lets anything go; and
 //! `foreground.spawned`, a foreground child (`$`, the editor) started and
 //! spyc's own hand-over of the terminal to it still to come (#2136). They are
 //! the jar's mechanism (`spyc_jar::pause`), asked for by spyc's own
