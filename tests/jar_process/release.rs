@@ -344,6 +344,13 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
         "premise: the detached owner's lease has gone"
     );
     drop(deciding);
+    // The ack decided, anything that wakes the jar's reaper ends the jar
+    // before the test looks for it at `ack-decided` (#2122): a lookup's end
+    // is one.
+    eventually("the jar to end on the ack", || {
+        let _ = describe_within(&jar.socket);
+        jar.process.try_wait().ok().flatten().is_some()
+    });
     drop(pause.reached("ack-decided"));
     drop(written);
     // Its connection still open, the owner hears a refusal of its ack, or
