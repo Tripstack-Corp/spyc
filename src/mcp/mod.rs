@@ -173,12 +173,14 @@ pub fn ask_shutdown(pid: i32, token: &[u8]) -> anyhow::Result<()> {
 const SHUTDOWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether the spyc of `pid` finds a newer spyc installed where it runs from,
-/// as `:upgrade` would. `None` when it can't say: a spyc that predates the
-/// question, or none that answers.
-pub fn ask_behind(pid: u32) -> Option<bool> {
-    let sock = socket_path_for(pid)?;
-    request(&sock, protocol::BEHIND_METHOD, &serde_json::Value::Null).ok()?["result"]["behind"]
-        .as_bool()
+/// as `:upgrade` would. `Ok(None)` when it can't say, a spyc that predates
+/// the question; an error when none answers, saying why: its socket not
+/// reached, or [`NoAnswer`].
+pub fn ask_behind(pid: u32) -> anyhow::Result<Option<bool>> {
+    use anyhow::Context as _;
+    let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
+    let reply = request(&sock, protocol::BEHIND_METHOD, &serde_json::Value::Null)?;
+    Ok(reply["result"]["behind"].as_bool())
 }
 
 /// Whether the running spyc of `pid` holds each of the jars at `sockets`,

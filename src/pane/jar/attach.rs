@@ -24,6 +24,21 @@
 //! time can't say, since an upgrade in place keeps the pid; it is only the
 //! answer for a spyc that predates the question.
 //!
+//! A session whose spyc can't be reached at its MCP socket while its jar
+//! runs it may be between images, an upgrade in place having removed the
+//! old one's socket before the new one binds its own (#1991); nothing
+//! `spyc attach` can see tells that from a spyc that lost its socket
+//! (#2052). Whatever it runs from, `spyc attach` says so and waits for it
+//! before it asks anything or takes the session over, and an upgrade asked
+//! of it then is no refusal either. Its jar tells it from a spyc that died:
+//! the jar is that spyc's parent, so the pid it names with no exit recorded
+//! is the spyc's still, through the `exec` that keeps it (`spyc_runs`); a
+//! spyc that died has its exit in its jar, or its jar gone, and the wait
+//! ends. No clock decides it: the wait is bounded, and when it runs out
+//! `spyc attach` attaches nothing and asks nothing, since a terminal
+//! attached then could type into a spyc as it restarts. The wait for the
+//! new image of an upgrade it asked for ends the same way.
+//!
 //! A session whose spyc ends with no quit of its own, a crash or a panic,
 //! ends its jar; its tabs' jars run on, and `spyc attach`, its terminal given
 //! back, says that `spyc -r` brings the session back (`ended_hint`).
@@ -51,8 +66,10 @@ use crate::state::sessions::Manifest;
 /// jar isn't taken for one that kept its client.
 pub(super) const TAKEOVER_WAIT: Duration = Duration::from_secs(20);
 
-/// How long `spyc attach` waits for the session's spyc to come back upgraded
-/// before it attaches anyway: a spyc's start, not a wait on a jar.
+/// How long `spyc attach` waits for the session's spyc to take connections,
+/// after an upgrade it asked for or before it asks anything, for one it
+/// can't reach, before it ends unattached. A spyc's start, not a wait on a
+/// jar.
 const UPGRADE_WAIT: Duration = Duration::from_secs(20);
 
 /// How often a takeover looks at the jar while it waits.
@@ -104,8 +121,17 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     let token = super::tokens::load_in(&tokens_dir()?, &chosen.socket)
         .with_context(|| format!("no token kept for {}", chosen.name))?;
     follow_this_agent(&chosen.address);
+    // Before the takeover: an attach that ends here leaves the attached
+    // client be, and a client attached during the wait is taken over.
+    let offer = behind(&chosen.socket).map_err(|e| {
+        anyhow::anyhow!(
+            "{}: {e:#}; this terminal hasn't attached: `spyc attach {}` again in a moment",
+            chosen.name,
+            chosen.name
+        )
+    })?;
     take_over(&chosen)?;
-    if let Some((program, at)) = behind(&chosen.socket)
+    if let Some((program, at)) = offer
         && agrees(
             &format!(
                 "spyc: {} runs a spyc older than the one installed at {}. Upgrade it? [Y/n] ",
@@ -123,6 +149,7 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
                 program,
                 &token,
                 crate::mcp::UPGRADE_ANSWER_WAIT,
+                &chosen.socket,
             ),
         )?;
     }
@@ -221,36 +248,116 @@ fn follow_this_agent(address: &str) {
 
 /// The pid of the session's spyc and the path it runs from, when the file there
 /// was replaced after it started: an install it hasn't taken. Only for one
-/// that runs from where this spyc does.
-fn behind(socket: &Path) -> Option<(u32, PathBuf)> {
-    let fields = super::place::describe(socket).ok()?;
+/// that runs from where this spyc does. A session's spyc that can't be
+/// reached at its MCP socket while its jar runs it is waited for first,
+/// whatever it runs from ([`after_restart`]): an error when that wait runs
+/// out (#1991).
+fn behind(socket: &Path) -> anyhow::Result<Option<(u32, PathBuf)>> {
+    let Ok(fields) = super::place::describe(socket) else {
+        return Ok(None);
+    };
     let field = |key: &str| {
         fields
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
     };
-    let pid: u32 = field("program_pid")?.parse().ok()?;
-    let here = crate::paths::installed_spyc().ok()?;
-    if !runs_from(field("program")?, &here) {
-        return None;
-    }
+    let Some(pid) = field("program_pid").and_then(|p| p.parse::<u32>().ok()) else {
+        return Ok(None);
+    };
     // The spyc knows what it runs: an upgrade in place keeps its pid, and so
-    // the start time below.
-    if let Some(behind) = crate::mcp::ask_behind(pid) {
-        return behind.then_some((pid, here));
+    // the start time below. Asked of every session's spyc, so that one out
+    // of reach is waited for whatever it runs from.
+    let answer = match crate::mcp::ask_behind(pid) {
+        Ok(answer) => answer,
+        Err(e) if between_images(&e, socket, pid) => after_restart(socket, pid)?,
+        Err(_) => None,
+    };
+    let Ok(here) = crate::paths::installed_spyc() else {
+        return Ok(None);
+    };
+    if !field("program").is_some_and(|program| runs_from(program, &here)) {
+        return Ok(None);
     }
     // A spyc that predates the question: its start time is the best there is.
+    let behind = answer
+        .or_else(|| started_before(pid, &here))
+        .unwrap_or(false);
+    Ok(behind.then_some((pid, here)))
+}
+
+/// Whether the spyc `pid` started before the file at `here` was last
+/// replaced; `None` when either time can't be read.
+fn started_before(pid: u32, here: &Path) -> Option<bool> {
     let started = crate::proc_group::started_epoch_secs(pid)?;
     // The later of its modification and inode change times: a copy can carry
     // the source's modification time, and a new file's inode changes when it
     // is made.
     let installed = {
         use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(&here).ok()?;
+        let meta = std::fs::metadata(here).ok()?;
         u64::try_from(meta.mtime().max(meta.ctime())).ok()?
     };
-    replaced_since(started, installed).then_some((pid, here))
+    Some(replaced_since(started, installed))
+}
+
+/// The answer to `spyc/behind` of the session's spyc `pid`, which can't be
+/// reached at its MCP socket while the session's jar at `socket` runs it:
+/// it may be between images (#1991), or have lost its socket (#2052), which
+/// nothing here tells apart. Waited for up to [`UPGRADE_WAIT`], saying so.
+/// `Ok(None)` when it can't say, or its jar no longer runs it, the
+/// session's end for the attach to find. An error when the wait runs out:
+/// the clock bounds the wait and decides nothing, so nothing attaches.
+fn after_restart(socket: &Path, pid: u32) -> anyhow::Result<Option<bool>> {
+    eprintln!(
+        "spyc: the session's spyc can't be reached at its MCP socket, and may be restarting: \
+         waiting for it"
+    );
+    let until = Instant::now() + UPGRADE_WAIT;
+    while Instant::now() < until {
+        std::thread::sleep(TAKEOVER_POLL);
+        match crate::mcp::ask_behind(pid) {
+            Ok(answer) => return Ok(answer),
+            Err(e) if between_images(&e, socket, pid) => {}
+            Err(_) => return Ok(None),
+        }
+    }
+    anyhow::bail!("its spyc still can't be reached at its MCP socket, and may be restarting")
+}
+
+/// Whether `e`, a request to the spyc `pid` that failed, failed because
+/// nothing listens at its MCP socket while the session's jar at `socket`
+/// still runs that spyc: it may be between images (#1991), or have lost
+/// its socket (#2052).
+fn between_images(e: &anyhow::Error, socket: &Path, pid: u32) -> bool {
+    nothing_listens(e) && spyc_runs(socket, pid)
+}
+
+/// Whether `e` failed to connect: no socket there, or one nothing listens at.
+fn nothing_listens(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    e.root_cause()
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|io| matches!(io.kind(), NotFound | ConnectionRefused))
+}
+
+/// Whether the session's jar at `socket` still runs the spyc `pid`
+/// ([`spyc_runs_by`]).
+fn spyc_runs(socket: &Path, pid: u32) -> bool {
+    super::place::describe(socket).is_ok_and(|fields| spyc_runs_by(&fields, pid))
+}
+
+/// Whether a session's jar, by what it describes, runs the spyc `pid`: it
+/// names that pid as its program's and holds no exit. The jar is that
+/// spyc's parent, so no other process has the pid while it does, and an
+/// upgrade in place `exec`s in the same process. A spyc that died has its
+/// exit in its jar.
+fn spyc_runs_by(fields: &[(String, String)], pid: u32) -> bool {
+    let program = pid.to_string();
+    let names = fields
+        .iter()
+        .any(|(k, v)| k == "program_pid" && *v == program);
+    names && !fields.iter().any(|(k, _)| k == "exit")
 }
 
 /// Whether a session jar's `program`, its command line joined by spaces,
@@ -277,10 +384,19 @@ const fn replaced_since(started: u64, installed: u64) -> bool {
 /// caller attaches at once. Once it has said it is upgrading, the old spyc
 /// removes its MCP socket before its `exec` and the new one makes it again: a
 /// socket newer than the one there now, taking a connection, is the new spyc.
-/// The wait for it decides nothing: when it runs out, the terminal attaches,
-/// saying the upgrade was accepted and the new spyc hasn't shown yet.
-/// `answer_wait` bounds the wait for the answer itself.
-fn upgrade_first(name: &str, pid: u32, token: &[u8], answer_wait: Duration) -> anyhow::Result<()> {
+/// The wait for it decides nothing: a spyc that died ends it by its jar at
+/// `session`, and the terminal attaches to find the session's end; when it
+/// runs out with the jar running the spyc still, the terminal doesn't attach
+/// ([`BetweenImages`]). `answer_wait` bounds the wait for the answer itself. A spyc that can't
+/// be reached at its socket while its jar at `session` runs it, which may
+/// be restarting, is no refusal either ([`BetweenImages`]).
+fn upgrade_first(
+    name: &str,
+    pid: u32,
+    token: &[u8],
+    answer_wait: Duration,
+    session: &Path,
+) -> anyhow::Result<()> {
     let socket =
         crate::mcp::socket_path_for(pid).context("no state directory for spyc's socket")?;
     let made = |path: &Path| {
@@ -290,7 +406,13 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8], answer_wait: Duration) -> a
             .map(|m| (m.ino(), m.ctime(), m.ctime_nsec()))
     };
     let before = made(&socket);
-    crate::mcp::ask_upgrade(pid, token, answer_wait)?;
+    crate::mcp::ask_upgrade(pid, token, answer_wait).map_err(|e| {
+        if between_images(&e, session, pid) {
+            e.context(BetweenImages)
+        } else {
+            e
+        }
+    })?;
     let until = Instant::now() + UPGRADE_WAIT;
     loop {
         let now = made(&socket);
@@ -300,13 +422,29 @@ fn upgrade_first(name: &str, pid: u32, token: &[u8], answer_wait: Duration) -> a
         {
             return Ok(());
         }
-        if Instant::now() >= until {
-            eprintln!(
-                "spyc: {name}'s spyc accepted the upgrade, and the new one hasn't shown yet; attaching"
-            );
+        if !spyc_runs(session, pid) {
             return Ok(());
         }
+        if Instant::now() >= until {
+            return Err(anyhow::anyhow!(
+                "{name}'s spyc accepted the upgrade, and the new one hasn't shown yet"
+            )
+            .context(BetweenImages));
+        }
         std::thread::sleep(TAKEOVER_POLL);
+    }
+}
+
+/// An upgrade asked of a session's spyc that can't be reached at its MCP
+/// socket while its jar still runs it, or accepted by one whose new image
+/// hasn't shown within the wait (#1991). No refusal: it may be upgrading.
+/// Context on [`upgrade_first`]'s error, found with `downcast_ref`.
+#[derive(Debug)]
+struct BetweenImages;
+
+impl std::fmt::Display for BetweenImages {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("its spyc can't be reached at its MCP socket, and may be restarting")
     }
 }
 
@@ -318,11 +456,17 @@ fn attach_after_asking(name: &str, asked: anyhow::Result<()>) -> anyhow::Result<
         Ok(()) => Ok(()),
         // A clock bounds the wait and decides nothing: with no answer, the
         // session's spyc may be upgrading, and a terminal attached now would
-        // type into it as it restarts (#1492).
-        Err(e) if e.downcast_ref::<crate::mcp::NoAnswer>().is_some() => Err(anyhow::anyhow!(
-            "{e:#}; {name} may be upgrading, so this terminal hasn't attached: \
-             `spyc attach {name}` again in a moment"
-        )),
+        // type into it as it restarts (#1492). So with none to give, out of
+        // reach at its socket while its jar runs it (#1991).
+        Err(e)
+            if e.downcast_ref::<crate::mcp::NoAnswer>().is_some()
+                || e.downcast_ref::<BetweenImages>().is_some() =>
+        {
+            Err(anyhow::anyhow!(
+                "{e:#}; {name} may be upgrading, so this terminal hasn't attached: \
+                 `spyc attach {name}` again in a moment"
+            ))
+        }
         // A refusal is said, and the terminal attaches to the session as it is.
         Err(e) => {
             eprintln!("spyc: {name} isn't upgrading: {e:#}; attaching as it is");
@@ -1079,6 +1223,23 @@ mod tests {
     /// A spyc's MCP socket at `<state>/mcp-<pid>.sock` that answers the one
     /// request it gets with `error`, and a notification with nothing.
     fn spyc_answering(state: &Path, pid: u32, error: serde_json::Value) {
+        spyc_replying(state, pid, "error", error);
+    }
+
+    /// A spyc's MCP socket that accepts the one upgrade asked of it, and
+    /// stays as it is.
+    fn spyc_accepting(state: &Path, pid: u32) {
+        spyc_replying(
+            state,
+            pid,
+            "result",
+            serde_json::json!({ "upgrading": true }),
+        );
+    }
+
+    /// A spyc's MCP socket at `<state>/mcp-<pid>.sock` that answers the one
+    /// request it gets with `value` as its `field`, `result` or `error`.
+    fn spyc_replying(state: &Path, pid: u32, field: &'static str, value: serde_json::Value) {
         use std::io::Read;
         made_private(state);
         let listener =
@@ -1099,7 +1260,9 @@ mod tests {
             if !text.contains("\"id\"") {
                 return;
             }
-            let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "error": error }).to_string();
+            let mut body = serde_json::json!({ "jsonrpc": "2.0", "id": 1 });
+            body[field] = value;
+            let body = body.to_string();
             let _ = write!(conn, "Content-Length: {}\r\n\r\n{body}", body.len());
             // Held open, as a spyc's socket is, until the client goes.
             let _ = conn.read(&mut buf);
@@ -1153,7 +1316,13 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32000, "message": "it won't upgrade: no newer spyc is installed" }),
             );
-            let heard = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT);
+            let heard = upgrade_first(
+                "CUMIN_TEST",
+                pid,
+                b"tok",
+                crate::mcp::UPGRADE_ANSWER_WAIT,
+                Path::new(NO_JAR),
+            );
             let heard = heard.map_err(|e| format!("{e:#}"));
             assert!(
                 heard
@@ -1176,8 +1345,14 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32601, "message": "Method not found: spyc/upgrade" }),
             );
-            let heard = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT)
-                .map_err(|e| format!("{e:#}"));
+            let heard = upgrade_first(
+                "CUMIN_TEST",
+                pid,
+                b"tok",
+                crate::mcp::UPGRADE_ANSWER_WAIT,
+                Path::new(NO_JAR),
+            )
+            .map_err(|e| format!("{e:#}"));
             assert!(
                 heard.as_ref().is_err_and(|why| why.contains("predates")),
                 "an old spyc's silence taken for an upgrade: {heard:?}"
@@ -1196,7 +1371,15 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32000, "message": "it won't upgrade: a tab runs outside a jar" }),
             );
-            let asked = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT);
+            // Its jar says it runs: a refusal is heard as one all the same.
+            let jar = jar_running(pid);
+            let asked = upgrade_first(
+                "CUMIN_TEST",
+                pid,
+                b"tok",
+                crate::mcp::UPGRADE_ANSWER_WAIT,
+                &jar.running.socket,
+            );
             let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
             assert!(next.is_ok(), "a refusal ended `spyc attach`: {next:?}");
         });
@@ -1228,7 +1411,13 @@ mod tests {
         crate::state::with_state_root(dir.path(), || {
             let pid = 999_004;
             spyc_silent(dir.path(), pid);
-            let asked = upgrade_first("CUMIN_TEST", pid, b"tok", Duration::from_millis(300));
+            let asked = upgrade_first(
+                "CUMIN_TEST",
+                pid,
+                b"tok",
+                Duration::from_millis(300),
+                Path::new(NO_JAR),
+            );
             let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
             let said = next
                 .as_ref()
@@ -1255,7 +1444,13 @@ mod tests {
                 pid,
                 serde_json::json!({ "code": -32001, "message": "spyc's loop didn't answer spyc/upgrade in time" }),
             );
-            let asked = upgrade_first("CUMIN_TEST", pid, b"tok", crate::mcp::UPGRADE_ANSWER_WAIT);
+            let asked = upgrade_first(
+                "CUMIN_TEST",
+                pid,
+                b"tok",
+                crate::mcp::UPGRADE_ANSWER_WAIT,
+                Path::new(NO_JAR),
+            );
             let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
             let said = next
                 .as_ref()
@@ -1265,6 +1460,139 @@ mod tests {
                 "what `spyc attach` said: {said}"
             );
         });
+    }
+
+    /// A session jar's socket where no jar is.
+    const NO_JAR: &str = "/nonexistent/spyc-test/NONE.sock";
+
+    /// What a session's jar describes while it runs the spyc `pid`.
+    fn runs(pid: u32) -> Vec<(String, String)> {
+        vec![("program_pid".to_string(), pid.to_string())]
+    }
+
+    /// A session jar that says it runs the spyc `pid`, to each lookup a test
+    /// makes.
+    fn jar_running(pid: u32) -> LaterSession {
+        LaterSession::start(vec![runs(pid); 16])
+    }
+
+    /// #1991: an upgrade asked of a session's spyc between images, its MCP
+    /// socket gone (or its file left with nothing listening) while its jar
+    /// still runs it, is no refusal: `spyc attach` says it may be upgrading
+    /// and doesn't attach.
+    #[test]
+    fn an_upgrade_asked_of_a_spyc_between_images_attaches_nothing() {
+        for stale in [false, true] {
+            let dir = super::super::test_dir::TestDir::new("ab");
+            crate::state::with_state_root(dir.path(), || {
+                made_private(dir.path());
+                let pid = 999_006;
+                if stale {
+                    drop(
+                        std::os::unix::net::UnixListener::bind(
+                            dir.path().join(format!("mcp-{pid}.sock")),
+                        )
+                        .unwrap(),
+                    );
+                }
+                let jar = jar_running(pid);
+                let asked = upgrade_first(
+                    "CUMIN_TEST",
+                    pid,
+                    b"tok",
+                    crate::mcp::UPGRADE_ANSWER_WAIT,
+                    &jar.running.socket,
+                );
+                let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
+                let Err(said) = next.as_ref() else {
+                    panic!(
+                        "`spyc attach` attached to a spyc between images (stale socket file: \
+                         {stale})"
+                    );
+                };
+                assert!(
+                    said.contains("can't be reached at its MCP socket")
+                        && said.contains("may be upgrading")
+                        && said.contains("spyc attach CUMIN_TEST"),
+                    "what `spyc attach` said: {said}"
+                );
+            });
+        }
+    }
+
+    /// #1991: a session whose spyc died has no socket either, but its jar
+    /// holds its exit, names another program, or has gone: that is no
+    /// restart, and `spyc attach` attaches, to find the session ended.
+    #[test]
+    fn an_upgrade_asked_of_a_spyc_that_died_isnt_taken_for_a_restart() {
+        let pid = 999_007;
+        let mut exited = runs(pid);
+        exited.push(("exit".to_string(), "137".to_string()));
+        let jars = [
+            Some(LaterSession::start(vec![exited; 16])),
+            Some(LaterSession::start(vec![runs(pid + 1); 16])),
+            None,
+        ];
+        for jar in &jars {
+            let dir = super::super::test_dir::TestDir::new("ad");
+            crate::state::with_state_root(dir.path(), || {
+                made_private(dir.path());
+                let socket = jar
+                    .as_ref()
+                    .map_or_else(|| PathBuf::from(NO_JAR), |j| j.running.socket.clone());
+                let asked = upgrade_first(
+                    "CUMIN_TEST",
+                    pid,
+                    b"tok",
+                    crate::mcp::UPGRADE_ANSWER_WAIT,
+                    &socket,
+                );
+                let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
+                assert!(
+                    next.is_ok(),
+                    "a spyc that died was taken for one between images (its jar at {}): {next:?}",
+                    socket.display()
+                );
+            });
+        }
+    }
+
+    /// #1991: a spyc that accepted the upgrade and died before its new image
+    /// showed ends the wait by its jar, which holds its exit: `spyc attach`
+    /// attaches, to find the session's end, rather than wait out its clock
+    /// and say the session may be upgrading.
+    #[test]
+    fn an_accepted_upgrade_whose_spyc_died_ends_the_wait_by_its_jar() {
+        let dir = super::super::test_dir::TestDir::new("ae");
+        crate::state::with_state_root(dir.path(), || {
+            let pid = 999_008;
+            spyc_accepting(dir.path(), pid);
+            let mut exited = runs(pid);
+            exited.push(("exit".to_string(), "137".to_string()));
+            let jar = LaterSession::start(vec![exited; 16]);
+            let asked = upgrade_first(
+                "CUMIN_TEST",
+                pid,
+                b"tok",
+                crate::mcp::UPGRADE_ANSWER_WAIT,
+                &jar.running.socket,
+            );
+            let next = attach_after_asking("CUMIN_TEST", asked).map_err(|e| format!("{e:#}"));
+            assert!(
+                next.is_ok(),
+                "an upgrade accepted by a spyc that died kept the terminal out: {next:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_jar_runs_its_spyc_while_it_names_its_pid_and_holds_no_exit() {
+        assert!(spyc_runs_by(&runs(42), 42));
+        assert!(!spyc_runs_by(&runs(42), 43), "another program's pid");
+        assert!(!spyc_runs_by(&[], 42), "no program named");
+        let mut exited = runs(42);
+        exited.push(("exit".to_string(), "0".to_string()));
+        assert!(!spyc_runs_by(&exited, 42), "its exit held");
     }
 
     #[test]
