@@ -50,6 +50,9 @@ mod failed_start;
 #[path = "handover_faults/stopped_child.rs"]
 mod stopped_child;
 
+#[path = "handover_faults/restart.rs"]
+mod restart;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 

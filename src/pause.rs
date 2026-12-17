@@ -13,9 +13,11 @@
 //! handover's start of a session's own jar (#2037), on its worker:
 //! `detach.jar-starting` (`^d`) and `move.jar-starting` (`:detach project`,
 //! `:detach tab`) before the jar starts, and `move.jar-started` once it
-//! runs, before this spyc hears so and lets anything go; and
+//! runs, before this spyc hears so and lets anything go;
 //! `foreground.spawned`, a foreground child (`$`, the editor) started and
-//! spyc's own hand-over of the terminal to it still to come (#2136). They are
+//! spyc's own hand-over of the terminal to it still to come (#2136); and
+//! `upgrade.exec`, an `:upgrade` in place with its jars let go and its MCP
+//! socket removed, just before it `exec`s the new image (#1991). They are
 //! the jar's mechanism (`spyc_jar::pause`), asked for by spyc's own
 //! variables: spyc stops at a point named in `SPYC_PAUSE` (comma-separated),
 //! once per process, when the test has made a FIFO named after it in

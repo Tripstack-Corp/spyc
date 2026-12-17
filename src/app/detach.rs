@@ -546,6 +546,8 @@ impl App {
         };
         self.release_jars(saved.clone(), released);
         if *in_place {
+            // Between spycs: this image's MCP socket gone, the next's not yet bound.
+            crate::pause::at("upgrade.exec");
             let err = std::process::Command::new(exe)
                 .args(upgrade_args(spyc_jar::knobs::args_os().into_iter().skip(1)))
                 .env(
