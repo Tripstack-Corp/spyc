@@ -237,8 +237,8 @@ impl App {
     /// ([`restore_plans`]): a copy leaves its file's pid behind, and restoring
     /// that file again would resume the conversations the copy runs.
     ///
-    /// Its jars are asked here, on the caller's thread; the `-r` picker asks
-    /// them off the loop and restores through [`Self::restore_session_judged`].
+    /// Its jars are asked here, on the caller's thread; the `-r` picker and a
+    /// take-over ask them off the loop, through [`Self::restore_session_judged`].
     pub fn restore_session(&mut self, manifest: &Manifest) -> Vec<Effect> {
         let judged = manifest.judge();
         self.restore_session_judged(manifest, &judged)

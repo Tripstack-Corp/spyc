@@ -156,13 +156,19 @@ impl App {
     /// picker's generation and the session's row. A session whose answer
     /// needs no jar asked is judged here. What is judged at once, row by row.
     pub(super) fn judge_sessions(&mut self, manifests: &[Manifest]) -> Vec<Option<Judged>> {
+        self.judge_rows(manifests, manifests)
+    }
+
+    /// [`Self::judge_sessions`] for the rows `manifests`, among `all` the
+    /// saved sessions.
+    fn judge_rows(&mut self, manifests: &[Manifest], all: &[Manifest]) -> Vec<Option<Judged>> {
         self.runtime.sessions_judged.generation += 1;
         let generation = self.runtime.sessions_judged.generation;
         let sessions = crate::pane::jar::place::this_users_sessions();
         let own = crate::pane::jar::session::own_session();
         // Read here: a test's state root is its own thread's.
         let saved = crate::state::sessions::sessions_dir();
-        let all = std::sync::Arc::new(manifests.to_vec());
+        let all = std::sync::Arc::new(all.to_vec());
         let mut judged = Vec::with_capacity(manifests.len());
         for (row, manifest) in manifests.iter().enumerate() {
             if let Some(now) = manifest.judged_without_asking(&sessions, own.as_deref()) {
@@ -286,5 +292,17 @@ impl App {
             return Some(self.restore_or_ask(session));
         }
         Some(self.restore_session_judged(&session, &judged))
+    }
+
+    /// Restore `manifest`, a session a person took over from another process
+    /// table (#1848), as a pick restores one: its jars asked off spyc's loop,
+    /// the restore made once they answer, said in a flash meanwhile.
+    pub(super) fn restore_taken_over(&mut self, manifest: Manifest) -> Vec<Effect> {
+        let all = crate::state::sessions::load_manifests();
+        let judged = self.judge_rows(std::slice::from_ref(&manifest), &all);
+        self.state.pending_sessions = Some(vec![manifest]);
+        self.state.session_verdicts = judged;
+        self.state.session_pick = None;
+        self.pick_session(0).unwrap_or_default()
     }
 }
