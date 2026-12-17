@@ -2,9 +2,10 @@
 //! runs", part 2): the new binary is run as `validate-handover` with the blob
 //! on its standard input, and must print the proof line for it within a
 //! deadline. What its failures answer: only what the binary did rejects it
-//! (reason 6); the machine's shortages and running out of time are busy
-//! (reason 5), review finding A2. Its process group ends with it, whatever
-//! the outcome (finding A9).
+//! (reason 6); the machine's shortages, a signal that ends the validator and
+//! running out of time are busy (reason 5), review finding A2 and #2070, as
+//! is an `exec` of the new binary the machine refuses for now. Its process
+//! group ends with it, whatever the outcome (finding A9).
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::OwnedFd;
@@ -46,8 +47,8 @@ pub fn start_late(binary: &Path, subcommand: &str, check: bool) -> (u16, anyhow:
 }
 
 /// Whether `e`, from copying or starting the new binary, is the binary's
-/// own doing: it isn't there, can't be read or run, or isn't a file at all
-/// (reason 6). Anything else (no descriptor, no process, no room on the
+/// own doing: it isn't there, can't be read or run, names an interpreter
+/// that can't be run, or isn't a file at all (reason 6). Anything else (no descriptor, no process, no room on the
 /// disk, no memory) is the machine's for now, and only defers the upgrade
 /// (reason 5): review finding A2. A refusal that is no `io::Error` (not a
 /// regular file, too big) is the binary's.
@@ -61,6 +62,23 @@ pub fn the_binarys_fault(e: &std::io::Error) -> bool {
         NotFound | PermissionDenied | NotADirectory | IsADirectory | InvalidFilename
     ) || matches!(Errno::from_io_error(e), Some(Errno::NOEXEC | Errno::LOOP))
         || e.raw_os_error().is_some_and(cant_run_here)
+        || bad_interpreter(e)
+}
+
+/// Whether `e` is Linux's `ELIBBAD`: the binary names an interpreter that
+/// can't be run. The binary's fault, so by the owner's ruling (#2070) a
+/// rejected upgrade (reason 6) at its validator's start, and a failed one
+/// (reason 7) only at its `exec`.
+#[cfg(target_os = "linux")]
+fn bad_interpreter(e: &std::io::Error) -> bool {
+    rustix::io::Errno::from_io_error(e) == Some(rustix::io::Errno::LIBBAD)
+}
+
+/// macOS has no `ELIBBAD`: a binary it can't run is one of
+/// [`cant_run_here`]'s.
+#[cfg(not(target_os = "linux"))]
+const fn bad_interpreter(_: &std::io::Error) -> bool {
+    false
 }
 
 /// macOS's own refusals of a binary that can never run on this machine:
@@ -71,10 +89,49 @@ fn cant_run_here(errno: i32) -> bool {
     (85..=88).contains(&errno)
 }
 
-/// Linux says `ENOEXEC` for any binary it can't run.
+/// Linux says `ENOEXEC` for any other binary it can't run.
 #[cfg(not(target_os = "macos"))]
 const fn cant_run_here(_errno: i32) -> bool {
     false
+}
+
+/// What an upgrade whose `exec` of `binary` failed answers, the jar running
+/// on: the binary's own fault ([`the_binarys_fault`]) fails it (reason 7),
+/// and the machine's refusal for now only defers it (reason 5), as the
+/// validator's and the holder's starts are judged (#2070): no memory for the
+/// new image (`ENOMEM`), a resource short (`EAGAIN`), no descriptor
+/// (`EMFILE`, `ENFILE`), a read that failed (`EIO`), the file busy
+/// (`ETXTBSY`).
+pub fn exec_failed(binary: &Path, e: &std::io::Error) -> (u16, anyhow::Error) {
+    let why = if the_binarys_fault(e) {
+        reason::UPGRADE_FAILED
+    } else {
+        reason::UPGRADE_BUSY
+    };
+    (why, anyhow!("exec {}: {e}", binary.display()))
+}
+
+/// The error a debug build's first upgrade `exec` fails with, once and
+/// without running anything, when `SPYC_JAR_EXEC_FAULT` names it (`NOMEM` or
+/// `AGAIN`): the machine's refusals, which no test's machine gives at will.
+/// A release build has no such hook.
+#[cfg(debug_assertions)]
+pub fn exec_fault() -> Option<std::io::Error> {
+    use rustix::io::Errno;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FAILED: AtomicBool = AtomicBool::new(false);
+    let e = match crate::knobs::var("SPYC_JAR_EXEC_FAULT").as_deref() {
+        Ok("NOMEM") => Errno::NOMEM,
+        Ok("AGAIN") => Errno::AGAIN,
+        _ => return None,
+    };
+    (!FAILED.swap(true, Ordering::SeqCst))
+        .then(|| std::io::Error::from_raw_os_error(e.raw_os_error()))
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn exec_fault() -> Option<std::io::Error> {
+    None
 }
 
 /// Have `binary` check the blob before anything is handed to it: it must
@@ -85,9 +142,10 @@ const fn cant_run_here(_errno: i32) -> bool {
 ///
 /// Only what the binary did rejects it (reason 6): it isn't there or can't
 /// run, it exits non-zero, or it exits 0 without the proof. Running out of
-/// time, its proof included, and a validator the machine can't start now,
-/// make the upgrade busy (reason 5): a loaded machine defers an upgrade and
-/// never fails a good binary (review finding A2). Whatever the outcome, the
+/// time, its proof included, a validator the machine can't start now, and
+/// one a signal ends (an out-of-memory killer's, #2070), make the upgrade
+/// busy (reason 5): a loaded machine defers an upgrade and never fails a
+/// good binary (review finding A2). Whatever the outcome, the
 /// validator's whole process group is ended (finding A9): a child it left
 /// would hold a copy of the blob for as long as it lives.
 pub fn validate(
@@ -158,11 +216,11 @@ pub fn validate(
     // Its exit is seen without reaping it: until it is reaped, its pid can't
     // name another process group, so ending its group reaches no stranger.
     let pid = rustix::process::Pid::from_child(child.child());
-    let succeeded = loop {
+    let status = loop {
         use rustix::process::{WaitId, WaitIdOptions};
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         match rustix::process::waitid(WaitId::Pid(pid), options) {
-            Ok(Some(s)) => break s.exit_status() == Some(0),
+            Ok(Some(s)) => break s,
             Ok(None) | Err(rustix::io::Errno::INTR) => {}
             Err(e) => {
                 child.end();
@@ -175,8 +233,15 @@ pub fn validate(
         }
         std::thread::sleep(VALIDATOR_POLL);
     };
-    let answer = if succeeded {
+    let answer = if status.exit_status() == Some(0) {
         proved(binary, &line_rx, left(), (instance, blob.len()))
+    } else if let Some(signal) = status.terminating_signal() {
+        // Ended by a signal: the machine's (an out-of-memory killer), never
+        // the jar's, which ends it only once the answer is decided (#2070).
+        Err(busy(anyhow!(
+            "{} was ended by signal {signal} as it checked the handover; the upgrade can be tried again",
+            binary.display()
+        )))
     } else {
         // Its reason, if it has gone with it: a child of the validator may
         // keep the stream open.
@@ -207,8 +272,9 @@ impl Drop for Ends {
     }
 }
 
-/// Why `binary`'s validator didn't start: its own fault (reason 6), or the
-/// machine's for now (reason 5).
+/// Why `binary`'s validator didn't start: its own fault (reason 6), an
+/// interpreter it names that can't be run ([`bad_interpreter`]) among them,
+/// or the machine's for now (reason 5).
 fn unstarted(binary: &Path, e: std::io::Error) -> (u16, anyhow::Error) {
     let why = if the_binarys_fault(&e) {
         reason::UPGRADE_REJECTED
@@ -298,10 +364,63 @@ mod tests {
         ] {
             assert!(the_binarys_fault(&e(n)), "{n:?} is the binary's");
         }
+        #[cfg(target_os = "linux")]
+        assert!(
+            the_binarys_fault(&e(Errno::LIBBAD)),
+            "ELIBBAD is the binary's"
+        );
         #[cfg(target_os = "macos")]
         for n in 85..=88 {
             let err = std::io::Error::from_raw_os_error(n);
             assert!(the_binarys_fault(&err), "macOS's {n} is the binary's");
         }
+    }
+
+    /// #2070: an upgrade's `exec` the machine refuses for now is busy (5);
+    /// one its binary can never pass fails the upgrade (7).
+    #[test]
+    fn an_exec_the_machine_refuses_is_busy_and_one_the_binary_fails_is_failed() {
+        use rustix::io::Errno;
+        let answer = |n: Errno| {
+            let e = std::io::Error::from_raw_os_error(n.raw_os_error());
+            exec_failed(Path::new("/x/spyc-jar"), &e).0
+        };
+        for n in [
+            Errno::NOMEM,
+            Errno::AGAIN,
+            Errno::MFILE,
+            Errno::NFILE,
+            Errno::IO,
+            Errno::TXTBSY,
+        ] {
+            assert_eq!(answer(n), reason::UPGRADE_BUSY, "{n:?} is the machine's");
+        }
+        for n in [Errno::NOENT, Errno::ACCESS, Errno::NOEXEC] {
+            assert_eq!(answer(n), reason::UPGRADE_FAILED, "{n:?} is the binary's");
+        }
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            answer(Errno::LIBBAD),
+            reason::UPGRADE_FAILED,
+            "ELIBBAD is the binary's"
+        );
+    }
+
+    /// A validator that can't start: the binary's faults reject the upgrade
+    /// (6), an interpreter that can't be run among them (#2070), and the
+    /// machine's for now make it busy (5). Never failed (7) there.
+    #[test]
+    fn a_validator_that_cant_start_answers_by_whose_fault_it_is() {
+        use rustix::io::Errno;
+        let answer = |n: Errno| {
+            let e = std::io::Error::from_raw_os_error(n.raw_os_error());
+            unstarted(Path::new("/x/spyc-jar"), e).0
+        };
+        #[cfg(target_os = "linux")]
+        assert_eq!(answer(Errno::LIBBAD), reason::UPGRADE_REJECTED, "ELIBBAD");
+        for n in [Errno::NOEXEC, Errno::NOENT, Errno::ACCESS] {
+            assert_eq!(answer(n), reason::UPGRADE_REJECTED, "{n:?}");
+        }
+        assert_eq!(answer(Errno::NOMEM), reason::UPGRADE_BUSY, "ENOMEM");
     }
 }

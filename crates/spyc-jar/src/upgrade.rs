@@ -71,10 +71,12 @@ pub(crate) const HOLDER_ANSWER: Duration = Duration::from_secs(5);
 /// A holder's exit status when the machine can't give it what it needs now.
 ///
 /// It goes before it answers (no thread, review finding A2), and the upgrade
-/// is busy (reason 5) rather than failed; any other exit before the answer
-/// is the binary's failure (reason 7). No other exit of the binary gives
-/// it, `cli::WIRE_NOT_SERVED` (an unknown subcommand) above all: a jar reads
-/// this status for its whole life, so it is `EX_OSERR`, the binary's alone.
+/// is busy (reason 5) rather than failed. A signal that ends the holder
+/// before it answers, as an out-of-memory killer's does, makes it busy too
+/// (#2070); any other exit before the answer is the binary's failure
+/// (reason 7). No other exit of the binary gives it, `cli::WIRE_NOT_SERVED`
+/// (an unknown subcommand) above all: a jar reads this status for its whole
+/// life, so it is `EX_OSERR`, the binary's alone.
 pub const HOLDER_BUSY: i32 = 71;
 /// How long the connections have to take their last frames before the
 /// handover, all of them together.
@@ -537,12 +539,14 @@ fn try_run(
     let name = std::env::args_os()
         .next()
         .unwrap_or_else(|| "spyc-jar".into());
-    let err = Command::new(binary)
-        .arg0(name)
-        .arg("resume-handover")
-        .arg(own_image())
-        .stdin(Stdio::from(OwnedFd::from(image_stdin)))
-        .exec();
+    let err = crate::validation::exec_fault().unwrap_or_else(|| {
+        Command::new(binary)
+            .arg0(name)
+            .arg("resume-handover")
+            .arg(own_image())
+            .stdin(Stdio::from(OwnedFd::from(image_stdin)))
+            .exec()
+    });
     // The `exec` failed, and std has already put the socketpair on standard
     // input, where it would keep a copy of every descriptor.
     if let Ok(null) = std::fs::File::open("/dev/null") {
@@ -553,7 +557,7 @@ fn try_run(
     drop(outs);
     drop(conns);
     drop(st);
-    Err(failed(anyhow!("exec {}: {err}", binary.display())))
+    Err(crate::validation::exec_failed(binary, &err))
 }
 
 /// The connections a handover carries: all but lookups, in order.

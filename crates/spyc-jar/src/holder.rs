@@ -116,7 +116,8 @@ fn holder_fault(_: std::thread::JoinHandle<()>) {}
 
 /// How a holder whose socket ended before it answered went.
 pub enum HolderWent {
-    /// It exited [`HOLDER_BUSY`]: the machine couldn't give it what it needs.
+    /// It exited [`HOLDER_BUSY`]: the machine couldn't give it what it needs;
+    /// or a signal ended it, as an out-of-memory killer's does (#2070).
     Busy,
     /// It exited otherwise, or its status can't be read.
     Failed,
@@ -132,7 +133,11 @@ pub fn holder_went(holder: &std::process::Child, until: Instant) -> HolderWent {
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     loop {
         match rustix::process::waitid(WaitId::Pid(pid), options) {
-            Ok(Some(s)) if s.exit_status() == Some(HOLDER_BUSY) => return HolderWent::Busy,
+            Ok(Some(s))
+                if s.exit_status() == Some(HOLDER_BUSY) || s.terminating_signal().is_some() =>
+            {
+                return HolderWent::Busy;
+            }
             Ok(None) | Err(rustix::io::Errno::INTR) => {}
             Ok(Some(_)) | Err(_) => return HolderWent::Failed,
         }
