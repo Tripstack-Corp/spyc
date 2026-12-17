@@ -168,8 +168,8 @@ pub fn ask_shutdown(pid: i32, token: &[u8]) -> anyhow::Result<()> {
 }
 
 /// How long `spyc shutdown` and `spyc attach` wait for a spyc's answer: the
-/// socket thread answers a shutdown before the loop acts on it, and the loop
-/// answers `spyc/behind` from what it holds.
+/// socket thread answers a shutdown before the loop acts on it, and
+/// `spyc/behind` from what the loop publishes (`behind`).
 const SHUTDOWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether the spyc of `pid` finds a newer spyc installed where it runs from,
@@ -368,6 +368,7 @@ pub fn socket_path() -> Option<PathBuf> {
 }
 
 mod answer;
+mod behind;
 mod config;
 mod deadline;
 mod follow;
@@ -388,6 +389,7 @@ mod server;
 pub mod statusline;
 pub mod tool_schemas;
 
+pub use behind::{leaving_for_upgrade, publish_behind};
 pub use config::{
     MANAGED_MCP_PATHS, MANAGED_SETTINGS_PATHS, PANE_ENV, Removal, enterprise_allows_spyc_in,
     enterprise_defines_spyc_in, mcp_json_with_spyc, mcp_json_without_spyc,

@@ -85,16 +85,34 @@ impl App {
         None
     }
 
+    /// Note the binary spyc runs from, at its start, and publish how the
+    /// socket thread tells whether a newer one is installed there since: it
+    /// answers `spyc/behind` itself, so a loop that waits on a foreground
+    /// child still answers it (#1991, B5).
+    pub(in crate::app) fn note_started_from(&mut self) {
+        let started = BinaryStamp::installed();
+        let published = started.clone();
+        crate::mcp::publish_behind(move || newer_than(published.as_ref()).0);
+        self.runtime.started_from = started;
+    }
+
     /// Whether a spyc newer than this one is installed where it runs from, and
     /// the file there now: `:upgrade`'s test, and what `spyc attach` asks.
     pub(in crate::app) fn newer_install(&self) -> (bool, Option<BinaryStamp>) {
-        let now = BinaryStamp::installed();
-        let newer = match (&self.runtime.started_from, &now) {
-            (Some(then), Some(now)) => then.replaced_by(now),
-            _ => false,
-        };
-        (newer, now)
+        newer_than(self.runtime.started_from.as_ref())
     }
+}
+
+/// Whether a spyc other than `started`, the binary spyc ran from at its start,
+/// is installed there now, and the file there now: `:upgrade`'s test, and
+/// what `spyc attach` asks (`mcp::publish_behind`).
+fn newer_than(started: Option<&BinaryStamp>) -> (bool, Option<BinaryStamp>) {
+    let now = BinaryStamp::installed();
+    let newer = match (started, &now) {
+        (Some(then), Some(now)) => then.replaced_by(now),
+        _ => false,
+    };
+    (newer, now)
 }
 
 /// The arguments an `:upgrade` in place runs the new binary with: this

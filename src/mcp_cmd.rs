@@ -387,10 +387,6 @@ pub enum McpCommand {
     /// `spyc shutdown` asked this spyc to save its session and quit, ending
     /// its tabs (`spyc/shutdown`). Fire-and-forget.
     Shutdown,
-    /// `spyc attach` asks whether a spyc newer than this one is installed
-    /// where it runs from (`spyc/behind`), as `:upgrade` would find. Its
-    /// start time can't say: an upgrade in place keeps the pid.
-    Behind,
     /// Another spyc's look for jars no spyc owns asks whether this spyc holds
     /// the jars at `sockets` (`spyc/holds`, #2037): its saved session lists
     /// each, and each says it has no owner. Answered `{"holds": [bool, …]}`,

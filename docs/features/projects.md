@@ -399,7 +399,9 @@ it still can't reach it after a while, it leaves without attaching and asks noth
 `spyc attach NAME` a moment later tries again. The same goes once you've said yes: if the
 upgraded spyc hasn't come up after a while, `spyc attach` leaves without attaching. It looks
 again just before it attaches, so a session that starts restarting while you answer its question,
-or while `spyc attach` takes it over from another terminal, is waited for the same way. If the
+or while `spyc attach` takes it over from another terminal, is waited for the same way. A
+session whose spyc is busy in a `$` subshell or your editor still answers, so you can attach
+to it, or take it over, and end the subshell or the editor there. If the
 session's spyc ends instead, its new spyc failing to start, `spyc attach` says that `spyc -r`
 brings its tabs back.
 

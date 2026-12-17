@@ -33,10 +33,12 @@
 //! of it then is no refusal either. A takeover and a question each wait,
 //! and the session may go between its images meanwhile, so `spyc attach`
 //! looks again just before it attaches, waits the same way, and takes over
-//! a client that attached during that wait. A spyc whose socket takes the
-//! question and gives no answer is waited for the same way, never taken
-//! for one that answered: an upgrade's loop ends before its socket goes,
-//! and a loop stuck for good ends the attach after one wait. Its jar tells
+//! a client that attached during that wait, or a jar silent then. A spyc
+//! whose socket takes the question and gives no answer, as once its loop
+//! is leaving for an upgrade (`mcp::leaving_for_upgrade`), is waited for
+//! the same way, never taken for one that answered; a loop that waits on a
+//! foreground child still answers, its socket thread answering for it. One
+//! that never answers ends the attach after one wait. Its jar tells
 //! it from a spyc that died: the jar is that spyc's parent, so the pid it
 //! names with no exit recorded is the spyc's still, through the `exec`
 //! that keeps it (`spyc_runs`); a spyc that died has its exit in its jar,
@@ -191,17 +193,39 @@ fn unattached(name: &str, e: &anyhow::Error) -> anyhow::Error {
 /// socket goes (#1991). Only an answer passes, or a jar that no longer runs
 /// the spyc, which leaves the session's end for the attach to find.
 fn waited_for_restart(socket: &Path) -> anyhow::Result<bool> {
-    let Some(pid) = super::place::describe(socket).ok().and_then(|fields| {
-        fields
-            .iter()
-            .find(|(k, _)| k == "program_pid")
-            .and_then(|(_, v)| v.parse::<u32>().ok())
-    }) else {
+    let Some(pid) = jar_spyc(socket, UPGRADE_WAIT)? else {
         return Ok(false);
     };
     match crate::mcp::ask_behind(pid).map_err(|e| out_of_reach(&e, socket, pid)) {
         Err(Some(how)) => after_restart(socket, pid, how).map(|_| true),
         _ => Ok(false),
+    }
+}
+
+/// The pid of the spyc the session's jar at `socket` names, for the last
+/// look. A describe that fails is no pass: asked again for up to `wait`,
+/// then an error. `None` when it names no program, or the session ended on
+/// evidence (`session_ended`), which the attach finds.
+fn jar_spyc(socket: &Path, wait: Duration) -> anyhow::Result<Option<u32>> {
+    let until = Instant::now() + wait;
+    loop {
+        let e = match super::place::describe(socket) {
+            Ok(fields) => {
+                return Ok(fields
+                    .iter()
+                    .find(|(k, _)| k == "program_pid")
+                    .and_then(|(_, v)| v.parse::<u32>().ok()));
+            }
+            Err(e) => e,
+        };
+        if session_ended(socket) {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            Instant::now() < until,
+            "its jar still doesn't answer ({e:#})"
+        );
+        std::thread::sleep(TAKEOVER_POLL);
     }
 }
 
@@ -1739,6 +1763,25 @@ mod tests {
             Some(OutOfReach::Unbound),
             "{unsent:#}"
         );
+    }
+
+    /// #1991: a last look whose jar doesn't describe itself is no pass: the
+    /// jar is asked again, and the attach ends once the wait runs out, rather
+    /// than going on with no look at the spyc. A jar that answers names it.
+    #[test]
+    fn a_last_look_whose_jar_doesnt_describe_itself_is_no_pass() {
+        let silent = LaterSession::start(Vec::new());
+        let looked = jar_spyc(&silent.running.socket, Duration::from_millis(300))
+            .map_err(|e| format!("{e:#}"));
+        assert!(
+            matches!(&looked, Err(said) if said.contains("jar still doesn't answer")),
+            "a jar that didn't describe itself was read as a pass: {looked:?}"
+        );
+        let pid = 999_012;
+        let jar = jar_running(pid);
+        let looked =
+            jar_spyc(&jar.running.socket, Duration::from_millis(300)).map_err(|e| format!("{e:#}"));
+        assert_eq!(looked, Ok(Some(pid)));
     }
 
     /// #1991: a spyc that accepted the upgrade and died before its new image

@@ -493,9 +493,11 @@ pub(super) fn dispatch_for(
         "tools/call" => handle_tools_call(w, &id, &parsed["params"], ctx_path, cmd_tx, caller),
         "ping" => send_result(w, &id, json!({})),
         super::statusline::METHOD => super::statusline::handle(w, &id, &parsed["params"], cmd_tx),
-        BEHIND_METHOD => match cmd_tx.and_then(|tx| ask(tx, McpCommand::Behind)) {
-            Some(answer) => send_result(w, &id, answer),
-            None => send_error(w, id, -32000, "spyc didn't answer"),
+        // Never asked of the loop, which may be waiting on a foreground child
+        // (#1991, B5).
+        BEHIND_METHOD => match super::behind::answer() {
+            Ok(answer) => send_result(w, &id, answer),
+            Err(why) => send_error(w, id, -32000, why),
         },
         HOLDS_METHOD => match super::asked_jars(&parsed["params"])
             .and_then(|sockets| ask(cmd_tx?, McpCommand::HoldsJars { sockets }))
