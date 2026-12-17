@@ -1667,7 +1667,14 @@ setting alike: nothing decides what a build does by its version
   holds (#1965): one a session saved as no running spyc's names, which a
   handover (`^d`, `:upgrade`, `:detach`, `:attach`) lets go before the spyc
   that takes the session takes it back, and one a running spyc's session
-  names, which the look names as that spyc's (#1793). The look reads the
+  names, which the look names as that spyc's (#1793) unless that spyc says it
+  doesn't hold it (#2037). The look asks each such spyc on its MCP socket
+  (`spyc/holds`), and the spyc answers from its tabs, capture and tasks, a
+  tab detached from the jar, which runs on for another spyc, holding nothing.
+  Only that answer gives the jar up, as when the spyc that took it from the
+  session has ended: an error, a spyc that predates the question, or no
+  answer within the wait (one stopped past its lease) keeps it held. The
+  wait bounds the ask and decides nothing. The look reads the
   jars before the sessions, and a handover saves the session it gives before
   it lets any jar go, so a jar seen with no owner mid-handover is named by a
   session the look then reads; no clock decides it. Then it asks each jar

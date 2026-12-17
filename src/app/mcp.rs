@@ -313,7 +313,9 @@ impl App {
                 }
             }
             McpCommand::ClearPicks => self.mcp_clear_picks(),
-            c @ (McpCommand::Behind | McpCommand::Authorize { .. }) => self.answer_attach(c),
+            c @ (McpCommand::Behind
+            | McpCommand::HoldsJars { .. }
+            | McpCommand::Authorize { .. }) => self.answer_attach(c),
             McpCommand::Upgrade => self.accept_upgrade(),
             McpCommand::Release { answer } => self.release_session(answer),
             McpCommand::CreateWorktree { .. }
