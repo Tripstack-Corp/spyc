@@ -12,6 +12,7 @@ use crate::agent::ResumeAction;
 use crate::pane::tabs::StartEnv;
 use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
+mod flash;
 pub(super) mod shell_tab;
 mod take;
 
@@ -681,86 +682,6 @@ impl App {
         };
         if let Some(mode) = project.agent_hud {
             restored.pane.agent_hud.choice = Some(mode);
-        }
-    }
-
-    /// What the restore came to, in one flash: whether it was a copy and why,
-    /// then any tabs kept unopened and anything that went wrong opening a
-    /// project, so none of them hides another.
-    fn flash_restored(
-        &mut self,
-        manifest: &Manifest,
-        judged: &crate::state::sessions::Judged,
-        others: &RestoreOutcome,
-    ) {
-        use crate::state::sessions::Taken;
-        // The name came off disk, perhaps another machine's (#1848).
-        let name = if manifest.name.is_empty() {
-            "(unnamed)".to_owned()
-        } else {
-            spyc_jar::clean::shown_name(&manifest.name)
-        };
-        let total = manifest.projects.len();
-        // A copy of a session another spyc has takes no jar, so only a
-        // restore that isn't one says what it left alone.
-        let unanswered = (judged.taken.is_none() && !judged.unanswered.is_empty()).then(|| {
-            format!(
-                "{} jar(s) didn't answer, left alone and kept saved for a later restore",
-                judged.unanswered.len()
-            )
-        });
-        let headline = if let Some(saved) = manifest.saved_where() {
-            format!("restored a copy of {name}, {saved} — its agents start fresh here")
-        } else if let Some(taken) = judged.taken {
-            // Each says only what was found: a running pid, a session jar
-            // running its spyc, or a jar another process owns.
-            let whose = match (taken, manifest.pid) {
-                (Taken::Running, Some(pid)) => format!("running in pid {pid}"),
-                (Taken::Running, None) => "which another spyc runs".to_owned(),
-                (Taken::SessionJar, _) => "which its own jar's spyc is taking".to_owned(),
-                (Taken::HandingOver, _) => "which its spyc is handing to its own jar".to_owned(),
-                (Taken::JarsHeld, _) => "a jar of which another process owns".to_owned(),
-            };
-            format!("restored a copy of {name}, {whose} — its agents start fresh here")
-        } else if !others.unopened.is_empty() {
-            format!(
-                "restored {} of {total} projects of {name} as a copy, without {}: the session keeps them all",
-                total - others.unopened.len(),
-                others.unopened.join(", ")
-            )
-        } else if let Some(unanswered) = &unanswered {
-            format!("restored {name} as a copy: {unanswered}")
-        } else if total > 1 {
-            format!("session restored: {total} projects")
-        } else {
-            "session restored".to_owned()
-        };
-        let unopened: usize = self
-            .state
-            .open_projects()
-            .map(|p| p.deferred_tabs.len())
-            .sum();
-        let mut parts = self.restored_parts(headline, &manifest.name);
-        if let Some(unanswered) = unanswered.filter(|_| !others.unopened.is_empty()) {
-            parts.push(unanswered);
-        }
-        if !others.held.is_empty() {
-            parts.push(format!(
-                "{} tab(s) start fresh: another spyc has their conversations",
-                others.held.len()
-            ));
-        }
-        if unopened > 0 {
-            parts.push(format!(
-                "{unopened} tab(s) unopened, kept saved — session info shows reasons"
-            ));
-        }
-        parts.extend(others.problems.iter().cloned());
-        let text = parts.join("; ");
-        if parts.len() > 1 {
-            self.state.flash_error(text);
-        } else {
-            self.state.flash_info(text);
         }
     }
 
