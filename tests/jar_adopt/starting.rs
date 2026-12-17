@@ -722,6 +722,169 @@ fn another_spyc_takes_a_jar_whose_take_back_is_held_before_its_first_save() {
     taking.crash();
 }
 
+/// #2037: a jar a running spyc's saved session lists is that spyc's unless
+/// it answers that it doesn't hold it. The spyc here runs and answers: its
+/// tab is taking the jar back, held between its tries
+/// (`take-back-between-tries`), the jar with no owner and no mark, and its
+/// save lists the jar. Another spyc's look asks it, hears that it holds the
+/// jar, shows the jar held by it, never as not answering, and offers it
+/// neither to restore nor to discard.
+#[test]
+fn the_look_leaves_a_jar_to_a_running_spyc_that_says_it_holds_it() {
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let BetweenTries {
+        taking,
+        socket,
+        program,
+        between,
+        ..
+    } = held_between_tries(&dirs, &mut left, &[]);
+    taking.eventually("premise: its save lists the jar it is taking back", || {
+        saved_by_naming(&dirs, taking.pid(), &socket)
+    });
+    let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
+    left.0.push(other.pid());
+    let held_by = format!("spyc {}", taking.pid());
+    let label = format!("heldbyspyc{},lefttoit", taking.pid());
+    let drawn = || squeezed(&String::from_utf8_lossy(&other.seen.lock().unwrap()));
+    let mut shown_held = false;
+    other.eventually("the other spyc's look", || {
+        shown_held = other.shows(&held_by);
+        let drawn = drawn();
+        drawn.contains(&label)
+            || drawn.contains("notanswering")
+            || other.shows("no spyc owns")
+            || debug_says(&dirs, NONE_FOUND)
+    });
+    let screens = format!(
+        "the taking spyc's screen: {}\nthe other spyc's screen: {}",
+        squeezed(&String::from_utf8_lossy(&taking.seen.lock().unwrap())),
+        squeezed(&String::from_utf8_lossy(&other.seen.lock().unwrap())),
+    );
+    let silent = format!("orphans: spyc {} said nothing", taking.pid());
+    assert!(
+        !debug_says(&dirs, &silent),
+        "premise: the taking spyc answered the look\n{screens}"
+    );
+    assert!(
+        !other.shows("no spyc owns"),
+        "a spyc offered a jar the running spyc whose session lists it said it holds\n{screens}"
+    );
+    assert!(
+        shown_held,
+        "the look didn't show the jar as held by {held_by}\n{screens}"
+    );
+    assert!(
+        drawn().contains(&label) && !drawn().contains("notanswering"),
+        "the look showed the jar the spyc said it holds as held by {held_by}, not answering\n\
+         {screens}"
+    );
+    assert!(
+        described(&socket, "owner").is_some_and(|o| o.starts_with("none")),
+        "premise: the jar still has no owner, its take-back held"
+    );
+    assert!(alive(program), "the held jar's program ended");
+    drop(between);
+    other.crash();
+    taking.crash();
+}
+
+/// Whether a session the spyc `pid` saved under `dirs` names the jar at
+/// `socket`, by its name.
+fn saved_by_naming(dirs: &Dirs, pid: i32, socket: &Path) -> bool {
+    let name = socket.file_name().unwrap().to_string_lossy().into_owned();
+    saved_session_files(&dirs.state)
+        .into_iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .any(|v| v["pid"].as_i64() == Some(i64::from(pid)) && v.to_string().contains(&name))
+}
+
+/// A spyc on `dirs` with a tab whose jar is new since `before`, once its
+/// save lists that jar and no start of it is still marked: the jar's socket.
+fn new_jar_of(spyc: &Spyc, dirs: &Dirs, before: &[PathBuf], left: &mut Leftovers) -> PathBuf {
+    let jars = dirs.runtime.join("spyc").join("jars");
+    let pid = spyc.pid().to_string();
+    let mut socket = None;
+    spyc.eventually("its tab's jar, owned by it", || {
+        socket = sockets_under(&jars).into_iter().find(|s| {
+            !before.contains(s) && described(s, "owner_pid").as_deref() == Some(pid.as_str())
+        });
+        socket.is_some()
+    });
+    let socket = socket.unwrap();
+    if let Some(jar) = described(&socket, "pid").and_then(|p| p.parse().ok()) {
+        left.0.push(jar);
+    }
+    spyc.eventually("its save lists the jar, no mark left", || {
+        saved_by_naming(dirs, spyc.pid(), &socket) && !marked(dirs)
+    });
+    socket
+}
+
+/// #2037: a jar two running spycs' saved sessions list is given up only once
+/// each says it doesn't hold it. The spyc whose tab holds the jar is stopped
+/// past its lease, so it answers nothing; the other runs and answers that
+/// the jar isn't its, its save newer, so it is asked first. The look shows
+/// the jar held by the stopped spyc and offers it neither to restore nor to
+/// discard.
+#[test]
+fn a_jar_one_listing_spyc_gives_up_stays_held_by_another_that_doesnt_answer() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dirs = dirs();
+    let mut left = Leftovers(Vec::new());
+    let jars = dirs.runtime.join("spyc").join("jars");
+    let holder = Spyc::start(&dirs, &[]);
+    left.0.push(holder.pid());
+    let socket = new_jar_of(&holder, &dirs, &[], &mut left);
+    kill_process(Pid::from_raw(holder.pid()).unwrap(), Signal::STOP).unwrap();
+    eventually("the holder's lease lapsed", || {
+        described(&socket, "owner").is_some_and(|o| o.starts_with("none"))
+    });
+    // A second spyc, running and answering, whose newer save is made to list
+    // the holder's jar in place of its own tab's.
+    let before = sockets_under(&jars);
+    let lister = Spyc::start(&dirs, &[]);
+    left.0.push(lister.pid());
+    let own = new_jar_of(&lister, &dirs, &before, &mut left);
+    let (own, holders) = (
+        own.to_string_lossy().into_owned(),
+        socket.to_string_lossy().into_owned(),
+    );
+    let mut edited = 0;
+    for path in saved_session_files(&dirs.state) {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if v["pid"].as_i64() == Some(i64::from(lister.pid())) && text.contains(&own) {
+            std::fs::write(&path, text.replace(&own, &holders)).unwrap();
+            edited += 1;
+        }
+    }
+    assert_eq!(edited, 1, "premise: the second spyc's one save edited");
+    std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
+    let other = Spyc::start_env(&dirs, &[], &[("SPYC_DEBUG", "1".as_ref())]);
+    left.0.push(other.pid());
+    other.eventually("the look", || {
+        debug_says(&dirs, "orphan jars: the look offers")
+    });
+    assert!(
+        saved_by_naming(&dirs, lister.pid(), &socket),
+        "premise: the second spyc's save still lists the jar"
+    );
+    let offered = other.shows("no spyc owns");
+    let held = debug_says(&dirs, &format!("held by spyc {}", holder.pid()));
+    assert!(
+        !offered && held,
+        "a jar the stopped spyc's tab holds was offered because another spyc listing it said it \
+         doesn't hold it (offered {offered}, held by the stopped spyc {held})"
+    );
+    other.crash();
+    lister.crash();
+    kill_process(Pid::from_raw(holder.pid()).unwrap(), Signal::CONT).unwrap();
+    holder.crash();
+}
+
 /// A take-back held between its tries (#1793): a tab's jar a crashed spyc
 /// left, and a spyc offered it taking it back, its first try unanswered (the
 /// jar held from taking any connection, its `accepting` pause point) and the
