@@ -248,6 +248,53 @@ fn an_upgrade_that_cant_copy_for_want_of_a_descriptor_is_busy() {
     assert!(again.is_ok(), "the next upgrade runs: {again:?}");
 }
 
+/// A jar that has upgraded holds its lifeline by the time its owner hears
+/// `Upgraded` (#2097): the new image opens it as it resumes, before it
+/// serves anyone. So an upgrade short of a descriptor right then is busy, and
+/// the next one runs, as it is for a jar that never upgraded.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_upgraded_jar_holds_its_lifeline_and_an_upgrade_short_of_a_descriptor_is_busy() {
+    let lifeline = std::fs::canonicalize(test_jars::lifeline()).expect("the lifeline's path");
+    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    let dir = jar.dir.path().to_path_buf();
+    let copy = |name: &str| {
+        let p = dir.join(name);
+        crate::fork_lock::copy_program(env!("CARGO_BIN_EXE_spyc-jar"), &p).expect("copy the jar");
+        p
+    };
+    let first = upgrade_binary(&mut owner, &copy("jar-1"));
+    assert!(first.is_ok(), "premise: the first upgrade runs: {first:?}");
+    let held = std::fs::read_dir(format!("/proc/{}/fd", jar.process.id()))
+        .expect("the jar's descriptors")
+        .filter_map(Result::ok)
+        .any(|e| std::fs::read_link(e.path()).is_ok_and(|p| p == lifeline));
+    assert!(
+        held,
+        "the upgraded jar holds its lifeline {} once its owner heard it upgraded",
+        lifeline.display()
+    );
+    let second = copy("jar-2");
+    let answer = {
+        let free = free_descriptors(&jar, 1);
+        let _none = Descriptors::below(&jar, free[0]);
+        upgrade_to(&mut owner, &second)
+    };
+    assert_eq!(
+        reason_of(&answer),
+        Ok(reason::UPGRADE_BUSY),
+        "an upgrade short of a descriptor is busy: {answer:?}"
+    );
+    let again = upgrade_binary(&mut owner, &copy("jar-3"));
+    assert!(
+        again.is_ok(),
+        "the next upgrade runs: {again:?}; the jar: {:?}",
+        jar.process.try_wait()
+    );
+}
+
 /// A2: an upgrade whose validator can't start for want of a descriptor is
 /// busy, not rejected: the copy takes two descriptors and gives them back,
 /// the socketpair to the validator takes the same two, and its pipes find
