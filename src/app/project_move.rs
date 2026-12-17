@@ -12,8 +12,9 @@
 //! What a save doesn't keep goes with the project too: its tabs' scope claims,
 //! and each tab's last status report (`SavedTab::live`), since an agent
 //! blocked on a prompt reports nothing until it's answered. An agent's MCP
-//! proxy follows its jar to the new spyc (R30a): this spyc closes the moved
-//! panes' connections on their next message, unanswered (`mcp::panes_moved`).
+//! proxy follows its jar to the new spyc (R30a): this spyc answers the moved
+//! panes' next request "not run" and closes their connections
+//! (`mcp::panes_moved`), and the proxy sends that request on (#2107).
 //!
 //! `:attach project NAME` is the way back: another running session's projects
 //! come into this spyc. `:attach` lists the sessions there are. This spyc asks

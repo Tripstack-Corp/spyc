@@ -1,15 +1,37 @@
-//! The panes whose projects left this spyc (`:detach project`), as the MCP
-//! socket threads see them. A connection bound to one is closed on its next
-//! message, unanswered, so its proxy follows the pane's jar to the spyc that
-//! has it now (R30a). The proxy never sends that message again (#1989): the
-//! agent hears that its outcome is unknown, and its next call reaches the spyc
-//! that has the pane. A pane that comes back (`:attach project`) is answered
-//! here again.
+//! The panes whose projects left this spyc (`:detach project`, `:detach
+//! tab`), as the MCP socket threads see them. A connection bound to one
+//! answers its next message "not run" when it is a request, unrun, and
+//! closes, so its proxy follows the pane's jar to the spyc that has it now
+//! (R30a) and sends that request there, once (#2107). A request this spyc
+//! ran is never answered so, nor is a notification. An `initialize` naming
+//! one is answered "not run" too, and never bound by its cwd instead: a
+//! proxy whose jar still names this spyc asks the jar again until it names
+//! the spyc that has the pane. A pane that comes back (`:attach project`) is
+//! answered here again.
+
+use std::io::{self, Write};
+
+use serde_json::{Value, json};
+
+use super::framing::send_message;
+use super::protocol::PANE_ID_META;
+
+/// A "not run" answer's JSON-RPC code. A proxy of one install reads it from
+/// a spyc of another, so the number is fixed. It is outside the range
+/// JSON-RPC reserves (-32768 to -32000), where MCP takes its own codes and
+/// leaves others to each server: ARCHITECTURE.md → `mcp-follows-jar`.
+pub(super) const NOT_RUN: i32 = -31001;
+
+/// The key a "not run" answer's `error.data` holds `true` under: with the
+/// code, what makes it spyc's.
+pub(super) const NOT_RUN_MARK: &str = "spyc/notRun";
+
+/// A "not run" answer's message.
+const NOT_RUN_SAYS: &str = "not run: this pane moved to another spyc";
 
 /// The panes whose projects moved to a session of their own (`:detach
-/// project`). A connection bound to one is closed on its next message,
-/// unanswered, so its proxy follows the pane's jar to the spyc that has it now
-/// (R30a); that message's outcome is unknown to the agent (#1989).
+/// project`, `:detach tab`). A connection bound to one answers its next
+/// message as [`answer_not_run`] does and closes.
 static MOVED_PANES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Mark `panes` moved ([`MOVED_PANES`]).
@@ -28,6 +50,54 @@ pub fn panes_returned(panes: &[String]) {
         .retain(|id| !panes.contains(id));
 }
 
+/// Answer `msg`, a moved pane's message this spyc read and won't run, "not
+/// run" when it is a request (#2107). A notification, or an answer to a
+/// request of this spyc's, gets nothing: no request of the agent's waits on
+/// it.
+pub(super) fn answer_not_run(w: &mut impl Write, msg: &str) -> io::Result<()> {
+    let parsed = serde_json::from_str::<Value>(msg).ok();
+    let id = parsed
+        .as_ref()
+        .filter(|p| p.get("method").is_some())
+        .and_then(|p| p.get("id"))
+        .filter(|id| !id.is_null());
+    match id {
+        Some(id) => send_not_run(w, id),
+        None => Ok(()),
+    }
+}
+
+/// Answer request `id` "not run".
+pub(super) fn send_not_run(w: &mut impl Write, id: &Value) -> io::Result<()> {
+    let answer = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {"code": NOT_RUN, "message": NOT_RUN_SAYS, "data": {NOT_RUN_MARK: true}}
+    });
+    send_message(w, &answer.to_string())
+}
+
+/// Whether `reply`, a spyc's, says it didn't run the request it answers
+/// ([`answer_not_run`]): the code and the mark both, so another server's
+/// error with the same code is never read as one.
+pub(super) fn says_not_run(reply: &Value) -> bool {
+    let error = &reply["error"];
+    error["code"] == NOT_RUN && error["data"][NOT_RUN_MARK] == true
+}
+
+/// The pane `meta`, an `initialize`'s `_meta`, names, when it has left this
+/// spyc.
+pub(super) fn moved_pane_in(meta: &Value) -> Option<&str> {
+    meta[PANE_ID_META].as_str().filter(|p| is_moved(p))
+}
+
+/// Whether `msg` is an `initialize` naming a pane that has left this spyc:
+/// a proxy following a jar that still names this spyc as it lets the pane go.
+pub(super) fn initialize_names_moved(msg: &str) -> bool {
+    serde_json::from_str::<Value>(msg).is_ok_and(|p| {
+        p["method"] == "initialize" && moved_pane_in(&p["params"]["_meta"]).is_some()
+    })
+}
 /// Whether pane `id` has left this spyc.
 pub(super) fn is_moved(id: &str) -> bool {
     MOVED_PANES

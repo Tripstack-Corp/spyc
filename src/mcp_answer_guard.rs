@@ -268,6 +268,20 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "`spyc/release`'s session id, to spyc's own `:attach project`",
     ),
     (
+        "send_message(",
+        "src/mcp/moved.rs",
+        "send_not_run",
+        1,
+        "the \"not run\" answer to a moved pane's request: spyc's constants alone",
+    ),
+    (
+        "jsonrpc",
+        "src/mcp/moved.rs",
+        "send_not_run",
+        1,
+        "the \"not run\" answer to a moved pane's request, above",
+    ),
+    (
         "Content-Length",
         "src/mcp/framing.rs",
         "send_message",

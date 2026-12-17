@@ -359,7 +359,8 @@ later reaches it.
 `:detach project` takes one project out of spyc and leaves it running as a session of its
 own, under a new name that spyc shows: the project in view, or `:detach project NAME` for
 another open one. Its tabs keep running, its agents keep spyc's tools and their scope claims,
-and an agent that was waiting on you still shows it. `spyc attach NAME` reaches the new
+and an agent that was waiting on you still shows it. An agent's first spyc call after the
+move is answered by the new session's spyc, with no error. `spyc attach NAME` reaches the new
 session. The only project open stays (`^d` detaches all of spyc), and so does one with a
 tab outside a jar, a tab still starting, or an editor open.
 
@@ -375,6 +376,7 @@ and `:attach project NAME` can ask again.
 `:detach tab` does the same for one tab: the active one, or `:detach tab N` for tab N, counted
 as `^a 1` counts. The tab's program keeps running in a new session of its own, with its
 agent's tools, its scope claims and whether it was waiting on you, and its project stays here.
+Its agent's first spyc call after the move is answered there, with no error.
 The session holds a copy of the project with that tab alone, so `spyc attach NAME` shows it
 where it was. `:attach tab NAME` brings that session's tabs into the project you're in, after
 your own, and the session ends. A tab outside a jar, still starting or already ended can't be

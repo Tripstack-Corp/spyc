@@ -1252,7 +1252,31 @@ may have read it and run it, and a call sent twice runs twice, a second
 worktree or a second scope claim. The agent hears that the call's outcome is
 unknown and to check before trying it again, as it does for a call whose wait
 runs out; only `initialize` goes again, as the follow replays it to every
-spyc anyway. Never "try again" for a call that may have run. The
+spyc anyway. Never "try again" for a call that may have run. One lost
+request is known not to have run (#2107): the spyc a pane left by `:detach
+project` or `:detach tab` answers that pane's next request "not run"
+(`src/mcp/moved.rs`) before it closes, never a request it ran and never a
+notification, and the proxy sends exactly that request on, once, to the spyc
+it follows to, so the agent reads that spyc's answer and no error. The jar can
+still name the spyc the pane left as the proxy follows, while that spyc lets
+the jar go, so that spyc answers an `initialize` naming the pane "not run"
+too, rather than binding it by its cwd, and the proxy asks the jar again until
+a spyc takes the replay, within the request's wait; when the wait runs out,
+the agent reads "not run", and the request has run nowhere. With no answered
+`initialize` to replay, as for a proxy that starts while its pane moves, the
+agent's own `initialize` is what the follow sends to bind, so a spyc that
+refuses it is passed by the same way, each try after a new look at the jar.
+The agent's cancel is read as it comes, while the proxy follows, so a held
+request the agent cancels then is never sent on. A request the
+spyc it went on to answers "not run" too goes no further: that answer is the
+agent's. Any other error is the agent's answer as it came. The answer's code,
+`-31001`, is outside the range JSON-RPC reserves (`-32768` to `-32000`),
+which no JSON-RPC or MCP specification assigns: MCP takes codes from that
+range for itself (`-32002` was its "resource not found") and leaves
+`-32000` to `-32019` to each server with its own meaning, so another
+server's error could carry any of them. The proxy holds a request only on
+that code with `"spyc/notRun": true` in the error's `data`, so another
+server's error with the same number is the agent's answer at once. The
 status hooks and the statusline forward (`spyc --statusline`) ask the jar
 first too. A proxy that ended with its first spyc left
 the agent without spyc's tools for the rest of its session, and nothing said

@@ -63,7 +63,7 @@ impl<'a> Outgoing<'a> {
         self.parsed.and_then(|v| v.get("id"))
     }
 
-    fn is_initialize(self) -> bool {
+    pub(super) fn is_initialize(self) -> bool {
         self.parsed.is_some_and(|v| v["method"] == "initialize")
     }
 }
@@ -344,19 +344,24 @@ impl<'a> PaneJar<'a> {
     // after the spyc that launched it goes; a proxy that ends with its first
     // spyc leaves the agent without spyc's tools, and nothing says so.
     /// The spyc that owns the jar now, connected and bound by replaying
-    /// `binding`; asked until `until`. What it sends unasked meanwhile goes
-    /// on `unasked`. Once a connection to the jar met a critical kind the
-    /// proxy doesn't know, the jar is asked no more on a timer, and only for a
-    /// request the proxy can't serve without it (`needed`), once; the kind is
-    /// logged the first time.
+    /// `binding`; asked until `until`. With no answered `initialize` to
+    /// replay, `opening`, the agent's own `initialize` that waits on this
+    /// follow, is the bind, and the spyc's answer to it comes back with the
+    /// connection. One that answers the `initialize` it is sent "not run"
+    /// has let the pane go, and the jar is asked again (#2107). What it
+    /// sends unasked meanwhile goes on `unasked`. Once a connection to the
+    /// jar met a critical kind the proxy doesn't know, the jar is asked no
+    /// more on a timer, and only for a request the proxy can't serve without
+    /// it (`needed`), once; the kind is logged the first time.
     pub(super) fn follow(
         &mut self,
         binding: &Binding,
+        opening: Option<&str>,
         io_timeout: Duration,
         until: Instant,
         needed: bool,
         unasked: &mut Vec<String>,
-    ) -> Option<Upstream> {
+    ) -> Option<(Upstream, Option<String>)> {
         if self.met.is_some() && !needed {
             return None;
         }
@@ -365,13 +370,13 @@ impl<'a> PaneJar<'a> {
             match crate::pane::jar::owner_mcp_answered(self.socket) {
                 Ok(owner) => {
                     self.met = None;
-                    if let Some(upstream) = owner
+                    if let Some(bound) = owner
                         .and_then(|path| super::reach(&path).ok())
                         .and_then(|stream| Upstream::new(stream, io_timeout).ok())
-                        .and_then(|up| bind(up, binding, io_timeout, unasked))
+                        .and_then(|up| bind(up, binding, opening, io_timeout, unasked))
                     {
                         mcp_log("proxy: following the pane's jar to the spyc that owns it now");
-                        return Some(upstream);
+                        return Some(bound);
                     }
                 }
                 Err(e) => {
@@ -398,29 +403,60 @@ impl<'a> PaneJar<'a> {
     }
 }
 
-/// Replay `binding` on `up`, its replies read and dropped, and what the
-/// spyc sends unasked put on `unasked`.
+/// Bind `up` by replaying `binding`, its replies read and dropped; or, with
+/// no answered `initialize` in it, by sending `opening`, the agent's own,
+/// and what else binds the session, the answer to `opening` coming back with
+/// the connection, the agent's. What the spyc sends unasked goes on
+/// `unasked`. `None` when the spyc goes, is silent, or answers the
+/// `initialize` "not run" (`mcp::moved`).
 fn bind(
     mut up: Upstream,
     binding: &Binding,
+    opening: Option<&str>,
     io_timeout: Duration,
     unasked: &mut Vec<String>,
-) -> Option<Upstream> {
-    for msg in binding.replay() {
+) -> Option<(Upstream, Option<String>)> {
+    // With nothing to replay, the agent's `initialize` is the bind (#2107):
+    // a spyc that refuses it is passed by as one that refuses a replay is, and
+    // it reaches a spyc only by a new look at the jar.
+    let opens = opening.filter(|_| binding.initialize.is_none());
+    let sends: Vec<&str> = match opens {
+        Some(initialize) => std::iter::once(initialize)
+            .chain(binding.after.iter().map(String::as_str))
+            .collect(),
+        None => binding.replay().map(String::as_str).collect(),
+    };
+    let mut answer = None;
+    for msg in sends {
         let parsed = serde_json::from_str::<Value>(msg).ok();
         let out = Outgoing {
             text: msg,
             parsed: parsed.as_ref(),
         };
-        let replayed = up.exchange(out, io_timeout, unasked);
-        if let Err(Failure::Gone(e) | Failure::Silent(e)) = replayed {
-            mcp_log(&format!(
-                "proxy: the spyc it followed to didn't take the replay: {e}"
-            ));
-            return None;
+        match up.exchange(out, io_timeout, unasked) {
+            Err(Failure::Gone(e) | Failure::Silent(e)) => {
+                mcp_log(&format!(
+                    "proxy: the spyc it followed to didn't take the replay: {e}"
+                ));
+                return None;
+            }
+            // A spyc the pane has left, which the jar names still as it lets
+            // the pane go (#2107): the jar is asked again.
+            Ok(Some(reply))
+                if serde_json::from_str::<Value>(&reply)
+                    .is_ok_and(|r| super::moved::says_not_run(&r)) =>
+            {
+                mcp_log("proxy: the spyc it followed to says the pane has left it");
+                return None;
+            }
+            Ok(reply) => {
+                if opens.is_some() && answer.is_none() {
+                    answer = reply;
+                }
+            }
         }
     }
-    Some(up)
+    Some((up, answer))
 }
 
 #[cfg(test)]
