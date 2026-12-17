@@ -302,9 +302,10 @@ fn follow_this_agent(address: &str) {
 /// The pid of the session's spyc and the path it runs from, when the file there
 /// was replaced after it started: an install it hasn't taken. Only for one
 /// that runs from where this spyc does. A session's spyc that can't be
-/// reached at its MCP socket while its jar runs it is waited for first,
-/// whatever it runs from ([`after_restart`]): an error when that wait runs
-/// out (#1991).
+/// reached at its MCP socket, or doesn't answer there, while its jar runs it
+/// is waited for first, whatever it runs from ([`after_restart`]): an error
+/// when that wait runs out, before any takeover, so an attached client is
+/// left be (#1991).
 fn behind(socket: &Path) -> anyhow::Result<Option<(u32, PathBuf)>> {
     let Ok(fields) = super::place::describe(socket) else {
         return Ok(None);
@@ -320,13 +321,13 @@ fn behind(socket: &Path) -> anyhow::Result<Option<(u32, PathBuf)>> {
     };
     // The spyc knows what it runs: an upgrade in place keeps its pid, and so
     // the start time below. Asked of every session's spyc, so that one out
-    // of reach is waited for whatever it runs from.
+    // of reach, or that doesn't answer, is waited for whatever it runs from.
     let answer = match crate::mcp::ask_behind(pid) {
         Ok(answer) => answer,
-        Err(e) if between_images(&e, socket, pid) => {
-            after_restart(socket, pid, OutOfReach::Unbound)?
-        }
-        Err(_) => None,
+        Err(e) => match out_of_reach(&e, socket, pid) {
+            Some(how) => after_restart(socket, pid, how)?,
+            None => None,
+        },
     };
     let Ok(here) = crate::paths::installed_spyc() else {
         return Ok(None);
