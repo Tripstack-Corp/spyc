@@ -40,6 +40,9 @@ pub struct FakeJar {
     reading: Reading,
     /// How many more `Input` frames with bytes the jar refuses, and why.
     refusing: Refusing,
+    /// The refusal of another request the jar sends among an `Input`
+    /// frame's answers, if any.
+    stray: Stray,
     /// Listening, so the jar counts as running. Dropped before the
     /// directory, whose sweep then finds no jar to end.
     _listener: UnixListener,
@@ -91,6 +94,16 @@ impl FakeJar {
     pub fn hold(&self) -> Reading {
         self.reading.set(true);
         self.reading.clone()
+    }
+
+    /// Send a refusal with `reason` behind the `skip + 1`th `Input` frame
+    /// with bytes, before the pong of the ping after it, as a jar's upgrade
+    /// thread sends its own refusal whenever its park ends, out of the order
+    /// of the connection's frames. The frame is taken all the same.
+    pub fn stray_refusal_after(&self, skip: usize, reason: u16) {
+        self.stray.reason.store(usize::from(reason), SeqCst);
+        self.stray.skip.store(skip, SeqCst);
+        self.stray.armed.store(true, SeqCst);
     }
 
     /// The next frame that isn't a ping, or that the owner's connection has
@@ -158,6 +171,39 @@ impl Refusing {
     }
 }
 
+/// The refusal of another request a [`FakeJar`] is to send behind an
+/// `Input` frame it takes.
+#[derive(Clone, Default)]
+struct Stray {
+    armed: Arc<AtomicBool>,
+    skip: Arc<AtomicUsize>,
+    reason: Arc<AtomicUsize>,
+}
+
+impl Stray {
+    /// The refusal to send behind `m`, when it is the `Input` frame with
+    /// bytes the refusal is to follow: sent once.
+    fn after(&self, m: &Msg) -> Option<Msg> {
+        let Msg::Input { bytes } = m else {
+            return None;
+        };
+        if bytes.is_empty() || !self.armed.load(SeqCst) {
+            return None;
+        }
+        if self
+            .skip
+            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return None;
+        }
+        self.armed.swap(false, SeqCst).then(|| Msg::Refused {
+            reason: u16::try_from(self.reason.load(SeqCst)).unwrap_or(proto::reason::UPGRADE_BUSY),
+            why: "upgrade refused: not every thread reached a safe point".into(),
+        })
+    }
+}
+
 /// Whether a [`FakeJar`] reads: held, it reads nothing more.
 #[derive(Clone, Default)]
 pub struct Reading(Arc<(Mutex<bool>, Condvar)>);
@@ -202,6 +248,8 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
     let held = reading.clone();
     let refusing = Refusing::default();
     let refuses = refusing.clone();
+    let stray = Stray::default();
+    let strays = stray.clone();
     std::thread::spawn(move || {
         let Ok((mut conn, _)) = accepting.accept() else {
             return;
@@ -254,6 +302,9 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
                 let _ = proto::write_msg(&mut answer, &refusal);
                 continue;
             }
+            if let Some(refusal) = strays.after(&m) {
+                let _ = proto::write_msg(&mut answer, &refusal);
+            }
             if tx.send(m).is_err() {
                 break;
             }
@@ -268,6 +319,7 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
         to_owner,
         reading,
         refusing,
+        stray,
         _listener: listener,
         _dir: dir,
     };

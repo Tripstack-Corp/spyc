@@ -78,6 +78,8 @@ mod guard_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
+mod input_upgrade_tests;
+#[cfg(test)]
 mod last_jar_tests;
 #[cfg(test)]
 mod own_link_tests;
