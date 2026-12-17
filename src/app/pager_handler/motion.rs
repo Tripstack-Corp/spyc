@@ -97,8 +97,8 @@ impl App {
                 }
             }
             KeyCode::PageUp | KeyCode::Char('b') => view.scroll_by(-i32::from(viewport), viewport),
-            KeyCode::Char('g') | KeyCode::Home => view.scroll_to_top(),
-            KeyCode::Char('G') | KeyCode::End => view.scroll_to_bottom(viewport),
+            KeyCode::Char('g') | KeyCode::Home => view.go_top(viewport),
+            KeyCode::Char('G') | KeyCode::End => view.go_bottom(viewport),
             KeyCode::Char('l') => view.toggle_line_numbers(),
             KeyCode::Char('|') => {
                 // git-view diff/show: flip unified ⇄ side-by-side and

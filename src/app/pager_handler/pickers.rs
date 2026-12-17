@@ -220,10 +220,12 @@ impl App {
     }
 
     /// Worktree picker: `j`/`k` (or arrows) move the highlighted row, `Enter`
-    /// switches the **focused** column to it, and `1`-`9` quick-switch by number
-    /// (focus `a` → switch `a`; focus `b` → switch `b`). `/` search syncs the
-    /// cursor to its match (see `handle_pager_search_typing`). Other keys fall
-    /// through (so `q`/`Esc`/scroll still work via the motion handler).
+    /// switches the **focused** column to it, and a number then `Enter` to the
+    /// row numbered, past 9 too (focus `a` → switch `a`; focus `b` → switch
+    /// `b`): a digit starts the pager's number, which
+    /// [`Self::switch_to_numbered_worktree`] picks. `/` search syncs the cursor
+    /// to its match (see `handle_pager_search_typing`). Other keys fall through
+    /// (so `q`/`Esc`/scroll still work via the motion handler).
     pub(super) fn handle_pager_worktree_pick(
         &mut self,
         key: KeyEvent,
@@ -231,7 +233,22 @@ impl App {
     ) -> Option<Vec<Effect>> {
         self.state.pending_worktrees.as_ref()?;
         self.picker_in_view(PickerKind::Worktrees).then_some(())?;
+        if let KeyCode::Char(c @ '1'..='9') = key.code {
+            active_pager_mut!(self)?.jump_buf = Some(c.to_string());
+            return Some(Vec::new());
+        }
         self.numbered_picker_key(key, viewport, Self::switch_to_pending_worktree)
+    }
+
+    /// The worktree list's number then `Enter`: switch to row `n`, counted
+    /// from 1, or say there is no such row and keep the list open.
+    pub(super) fn switch_to_numbered_worktree(&mut self, n: usize) {
+        let rows = self.state.pending_worktrees.as_ref().map_or(0, Vec::len);
+        if (1..=rows).contains(&n) {
+            self.switch_to_pending_worktree(n - 1);
+        } else if let Some(view) = active_pager_mut!(self) {
+            view.flash = Some(format!("no worktree [{n}]"));
+        }
     }
 
     /// Switch the focused column to `pending_worktrees[idx]` and close the

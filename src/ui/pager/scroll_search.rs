@@ -460,12 +460,24 @@ impl PagerView {
     pub fn search_repeat(&mut self, viewport_height: u16) {
         let forward = !self.search_is_backward();
         self.step_match(forward, viewport_height);
+        self.picker_to_match();
     }
 
     /// Repeat the active search against its initiating direction (`N`).
     pub fn search_repeat_opposite(&mut self, viewport_height: u16) {
         let forward = self.search_is_backward();
         self.step_match(forward, viewport_height);
+        self.picker_to_match();
+    }
+
+    /// A picker's cursor to the current match: in a picker the cursor, not a
+    /// match colour, shows where `n` and `N` went.
+    fn picker_to_match(&mut self) {
+        if self.picker_cursor.is_some()
+            && let Some(line) = self.current_match_line()
+        {
+            self.picker_cursor = Some(line);
+        }
     }
 
     /// Returns the line index of the current search match, if any.
@@ -559,7 +571,11 @@ impl PagerView {
             });
         }
         if let Some(ref buf) = self.jump_buf {
-            return Some(format!(":{buf}_"));
+            return Some(if self.picker == Some(super::PickerKind::Worktrees) {
+                format!("[{buf}_]  Enter to switch, Esc to drop")
+            } else {
+                format!(":{buf}_")
+            });
         }
         match &self.search {
             Search::Off => None,
