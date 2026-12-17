@@ -270,11 +270,12 @@ fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
 /// lets that owner's lease go between the ack's read and its decision
 /// (`State::exit_sent_to`). The program has the jar detach its owner, held
 /// as it lets the lease go (`owner-leaving`); the program exits, and the
+/// jar's writer is held once it has written the exit (`exit-written`). The
 /// owner reads the exit and acknowledges it, its reader held about to decide
 /// (`ack-decides`). The lease goes, the detach held before it ends the
-/// connection (`owner-released`), then the reader decides: the ack is the
-/// owner's, so the jar refuses nothing and, lingering an hour for an ack,
-/// ends.
+/// connection (`owner-released`), then the reader decides (`ack-decided`)
+/// before the writer goes on (#1939): the ack is the owner's, so the jar
+/// refuses nothing and, lingering an hour for an ack, ends.
 #[test]
 fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     let files = socket_dir();
@@ -295,7 +296,15 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
         env!("CARGO_BIN_EXE_spyc-jar"),
         asks.display()
     );
-    let pause = Pause::with_later(&["ack-decides", "owner-released"], &["owner-leaving"]);
+    let pause = Pause::with_later(
+        &[
+            "exit-written",
+            "ack-decides",
+            "ack-decided",
+            "owner-released",
+        ],
+        &["owner-leaving"],
+    );
     let mut jar = Jar::spawn_with(
         None,
         &pause.env(),
@@ -316,6 +325,7 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
             signal: spyc_jar::proto::JarSignal::Hangup as i32,
         })
         .expect("end the program");
+    let written = pause.reached("exit-written");
     loop {
         match next_msg(&mut owner) {
             Ok(Some(Msg::Exited { .. })) => break,
@@ -334,6 +344,8 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
         "premise: the detached owner's lease has gone"
     );
     drop(deciding);
+    drop(pause.reached("ack-decided"));
+    drop(written);
     // Its connection still open, the owner hears a refusal of its ack, or
     // the end of the jar.
     loop {
@@ -347,6 +359,203 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     }
     drop(released);
     eventually("the acknowledged jar to end", || !jar.socket.exists());
+}
+
+/// An owner whose lease a detach let go, its connection not yet closed, is
+/// never sent an exit it can't acknowledge (#1939). The detach is held once
+/// the lease has gone (`owner-released`), the program is ended, and a reader
+/// sees the exit. Whatever the jar would send the old owner then has gone out
+/// ahead of the answer to its second ping; an exit among it takes its ack.
+/// The jar, lingering an hour for an ack, ends on an ack from whoever it sent
+/// the exit to: the old owner, or the next.
+#[test]
+fn an_owner_detached_before_the_exit_is_never_sent_one_it_cant_acknowledge() {
+    let files = socket_dir();
+    let asks = files.path().join("asks");
+    let made = Command::new("mkfifo")
+        .arg(&asks)
+        .fork_status()
+        .expect("mkfifo");
+    assert!(made.success(), "mkfifo asks");
+    // Read and written here, so neither end waits for the other to open.
+    let mut ask = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&asks)
+        .expect("the program's FIFO");
+    let program = format!(
+        "exec '{}' program-events < '{}'",
+        env!("CARGO_BIN_EXE_spyc-jar"),
+        asks.display()
+    );
+    let pause = Pause::new(&["owner-released"]);
+    let mut jar = Jar::spawn_with(
+        None,
+        &pause.env(),
+        None,
+        &[],
+        &sh(&program),
+        Some(Duration::from_secs(3600)),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, false, |s| s.contains("program: attached"));
+    ask.write_all(b"detach\n")
+        .expect("ask the program to detach its owner");
+    let released = pause.reached("owner-released");
+    let mut reader = jar.connect(Role::Reader);
+    reader
+        .send(&Msg::Replay { from: 0 })
+        .expect("the reader's replay");
+    let pid = described(&jar, "program_pid");
+    let hung_up = Command::new("kill")
+        .args(["-HUP", pid.as_str()])
+        .fork_status()
+        .expect("kill");
+    assert!(hung_up.success(), "end the program");
+    read_until(&mut reader, false, |s| {
+        s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
+    });
+    drop(reader);
+    // The exit is due to every connection now: the old owner's writer, woken
+    // by the first answer, writes all it would before it takes the second.
+    let mut sent_the_exit = false;
+    for n in [1, 2] {
+        owner.send(&Msg::Ping { n }).expect("ping the old owner");
+        loop {
+            match next_msg(&mut owner) {
+                Ok(Some(Msg::Pong { n: answered })) if answered == n => break,
+                Ok(Some(Msg::Exited { .. })) => sent_the_exit = true,
+                Ok(Some(_)) => {}
+                other => panic!("the old owner's connection ended while held: {other:?}"),
+            }
+        }
+    }
+    if sent_the_exit {
+        owner.send(&Msg::AckExit).expect("acknowledge the exit");
+        owner.send(&Msg::Ping { n: 3 }).expect("ping after the ack");
+        loop {
+            match next_msg(&mut owner) {
+                Ok(Some(Msg::Refused { reason, why })) => {
+                    panic!(
+                        "the jar refused the ack of an owner it sent the exit to: {reason} {why}"
+                    )
+                }
+                Ok(Some(Msg::Pong { n: 3 })) => break,
+                Ok(Some(_)) => {}
+                _ => break,
+            }
+        }
+        drop(released);
+        drop(owner);
+        assert!(
+            jar.ended(),
+            "the jar ends on the ack of the owner it sent the exit to"
+        );
+        return;
+    }
+    drop(released);
+    drop(owner);
+    let (mut taker, welcome) = jar.welcome(Role::Owner);
+    assert!(
+        matches!(welcome, Msg::Welcome { .. }),
+        "the ownerless jar didn't welcome the take: {welcome:?}"
+    );
+    taker
+        .send(&Msg::Replay { from: 0 })
+        .expect("the take's replay");
+    read_until(&mut taker, false, |s| {
+        s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
+    });
+    taker.send(&Msg::AckExit).expect("the take's ack");
+    assert!(jar.ended(), "the taken jar ends on its owner's ack");
+}
+
+/// An exit is recorded as sent to its owner when the jar's writer takes it
+/// to write, so a detach that lets the lease go between that take and the
+/// write leaves the owner's ack of it taken (#1939). The program has the jar
+/// detach its owner, held as it lets the lease go (`owner-leaving`); the
+/// program exits, and the writer is held with the exit taken, not yet
+/// written (`exit-taken`). The lease goes, the detach held before it ends
+/// the connection (`owner-released`), then the writer writes the exit: the
+/// owner acknowledges it, and the jar, lingering an hour for an ack, refuses
+/// nothing and ends.
+#[test]
+fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
+    let files = socket_dir();
+    let asks = files.path().join("asks");
+    let made = Command::new("mkfifo")
+        .arg(&asks)
+        .fork_status()
+        .expect("mkfifo");
+    assert!(made.success(), "mkfifo asks");
+    // Read and written here, so neither end waits for the other to open.
+    let mut ask = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&asks)
+        .expect("the program's FIFO");
+    let program = format!(
+        "exec '{}' program-events < '{}'",
+        env!("CARGO_BIN_EXE_spyc-jar"),
+        asks.display()
+    );
+    let pause = Pause::with_later(&["exit-taken", "owner-released"], &["owner-leaving"]);
+    let mut jar = Jar::spawn_with(
+        None,
+        &pause.env(),
+        None,
+        &[],
+        &sh(&program),
+        Some(Duration::from_secs(3600)),
+    );
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, false, |s| s.contains("program: attached"));
+    pause.make("owner-leaving");
+    ask.write_all(b"detach\n")
+        .expect("ask the program to detach its owner");
+    let mut leaving = pause.reached("owner-leaving");
+    owner
+        .send(&Msg::Signal {
+            signal: spyc_jar::proto::JarSignal::Hangup as i32,
+        })
+        .expect("end the program");
+    let taken = pause.reached("exit-taken");
+    leaving
+        .write_all(b"!")
+        .expect("let the detach's release go");
+    // Only this detach is held there.
+    let _ = std::fs::remove_file(pause.dir.path().join("owner-leaving"));
+    let released = pause.reached("owner-released");
+    assert!(
+        described(&jar, "owner").starts_with("none"),
+        "premise: the detached owner's lease has gone"
+    );
+    drop(taken);
+    loop {
+        match next_msg(&mut owner) {
+            Ok(Some(Msg::Exited { .. })) => break,
+            Ok(Some(_)) => {}
+            other => panic!("the owner wasn't sent the exit taken for it: {other:?}"),
+        }
+    }
+    owner.send(&Msg::AckExit).expect("acknowledge the exit");
+    owner.send(&Msg::Ping { n: 1 }).expect("ping after the ack");
+    loop {
+        match next_msg(&mut owner) {
+            Ok(Some(Msg::Refused { reason, why })) => {
+                panic!(
+                    "the jar refused the ack of the owner its exit was taken for: {reason} {why}"
+                )
+            }
+            Ok(Some(Msg::Pong { n: 1 })) => break,
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    drop(released);
+    assert!(jar.ended(), "the jar ends on the owner's ack");
 }
 
 /// A detached owner's connection is let go (`conn::release`), so the jar

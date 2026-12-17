@@ -244,12 +244,17 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
         // does the connection the exit was sent to once its lease has gone;
         // never once another owner has taken the lease.
         let mut st = shared.lock();
-        if st.owner == Some(id) || (st.owner.is_none() && st.exit_sent_to == Some(id)) {
+        let taken = st.owner == Some(id) || (st.owner.is_none() && st.exit_sent_to == Some(id));
+        if taken {
             st.exit_acked = true;
-            drop(st);
+        }
+        drop(st);
+        // The ack decided on, nothing yet woken by it: a taken ack ends the
+        // jar once its reaper wakes.
+        crate::pause::at("ack-decided");
+        if taken {
             shared.wake();
         } else {
-            drop(st);
             send(&not_the_owner());
         }
         return Next::Read;
@@ -501,6 +506,10 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
         };
         let mut bytes = queued;
         if let Some((frames, _)) = &batch {
+            if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
+                // Taken and recorded as sent (`next_batch`), not yet written.
+                crate::pause::at("exit-taken");
+            }
             for f in frames {
                 bytes.extend(proto::encode(f));
             }
@@ -510,16 +519,8 @@ fn stream_log(shared: &Shared, id: u64, conn: &Conn) {
             && let Some((frames, next)) = batch
         {
             if frames.iter().any(|f| matches!(f, Msg::Exited { .. })) {
-                // Written, not yet recorded as sent.
+                // Written, recorded as sent before it was (`next_batch`).
                 crate::pause::at("exit-written");
-                conn.exit_sent.store(true, Ordering::SeqCst);
-                // Before this writer lets the lease go, under the lock its
-                // reader decides an ack under (`State::exit_sent_to`).
-                let mut st = shared.lock();
-                if conn.role == Role::Owner && st.owner == Some(id) {
-                    st.exit_sent_to = Some(id);
-                }
-                drop(st);
             }
             let mut c = conn.cursor.lock().unwrap_or_else(PoisonError::into_inner);
             if c.is_some_and(|(seq, _)| seq <= next.0) {
@@ -639,10 +640,13 @@ fn next_batch(
                 (seq, from)
             };
             let pending = seq < st.log.next_seq;
+            // An owner's connection whose lease has gone is sent no exit: it
+            // couldn't acknowledge it (#1939). The next owner is.
             let exit_due = !conn.exit_sent.load(Ordering::SeqCst)
                 && st.exit.is_some()
                 && st.pty_eof
-                && !pending;
+                && !pending
+                && !(conn.role == Role::Owner && conn.released.load(Ordering::SeqCst));
             let fg_due = st.fg != conn.fg_sent.load(Ordering::SeqCst);
             if pending || exit_due || fg_due || missed.is_some() {
                 let (mut frames, next) =
@@ -652,6 +656,15 @@ fn next_batch(
                     conn.fg_sent.store(st.fg, Ordering::SeqCst);
                 }
                 frames.splice(0..0, missed);
+                if exit_due {
+                    // Recorded before a byte of it is written, under the lock
+                    // its reader decides an ack under, so the owner it goes to
+                    // has its ack taken whatever a detach does after (#1939).
+                    conn.exit_sent.store(true, Ordering::SeqCst);
+                    if conn.role == Role::Owner && st.owner == Some(id) {
+                        st.exit_sent_to = Some(id);
+                    }
+                }
                 batch = Some((frames, next));
             }
         }
