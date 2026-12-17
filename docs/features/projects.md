@@ -397,7 +397,11 @@ later reaches it. When it can't reach the session's spyc while the session runs 
 as it restarts, it says so and waits for it before it attaches, whatever spyc you attach from; if
 it still can't reach it after a while, it leaves without attaching and asks nothing, and
 `spyc attach NAME` a moment later tries again. The same goes once you've said yes: if the
-upgraded spyc hasn't come up after a while, `spyc attach` leaves without attaching.
+upgraded spyc hasn't come up after a while, `spyc attach` leaves without attaching. It looks
+again just before it attaches, so a session that starts restarting while you answer its question,
+or while `spyc attach` takes it over from another terminal, is waited for the same way. If the
+session's spyc ends instead, its new spyc failing to start, `spyc attach` says that `spyc -r`
+brings its tabs back.
 
 `:detach project` takes one project out of spyc and leaves it running as a session of its
 own, under a new name that spyc shows: the project in view, or `:detach project NAME` for

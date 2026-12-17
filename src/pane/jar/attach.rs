@@ -30,8 +30,11 @@
 //! `spyc attach` can see tells that from a spyc that lost its socket
 //! (#2052). Whatever it runs from, `spyc attach` says so and waits for it
 //! before it asks anything or takes the session over, and an upgrade asked
-//! of it then is no refusal either. Its jar tells it from a spyc that died:
-//! the jar is that spyc's parent, so the pid it names with no exit recorded
+//! of it then is no refusal either. A takeover and a question each wait,
+//! and the session may go between its images meanwhile, so `spyc attach`
+//! looks again just before it attaches, waits the same way, and takes over
+//! a client that attached during that wait. Its jar tells it from a spyc
+//! that died: the jar is that spyc's parent, so the pid it names with no exit recorded
 //! is the spyc's still, through the `exec` that keeps it (`spyc_runs`); a
 //! spyc that died has its exit in its jar, or its jar gone, and the wait
 //! ends. No clock decides it: the wait is bounded, and when it runs out
@@ -123,14 +126,8 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
     follow_this_agent(&chosen.address);
     // Before the takeover: an attach that ends here leaves the attached
     // client be, and a client attached during the wait is taken over.
-    let offer = behind(&chosen.socket).map_err(|e| {
-        anyhow::anyhow!(
-            "{}: {e:#}; this terminal hasn't attached: `spyc attach {}` again in a moment",
-            chosen.name,
-            chosen.name
-        )
-    })?;
-    take_over(&chosen)?;
+    let offer = behind(&chosen.socket).map_err(|e| unattached(&chosen.name, &e))?;
+    take_over_or_say(&chosen)?;
     if let Some((program, at)) = offer
         && agrees(
             &format!(
@@ -153,6 +150,12 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
             ),
         )?;
     }
+    // The takeover and the question each wait, and the session may have
+    // gone between its images meanwhile: looked at again just before the
+    // attach, and a client attached during a wait for it is taken over.
+    while waited_for_restart(&chosen.socket).map_err(|e| unattached(&chosen.name, &e))? {
+        take_over_or_say(&chosen)?;
+    }
     crate::terminal::restore_on_signal();
     let spyc = session_spyc(&chosen.socket);
     let attached = super::place::attach(&chosen.socket, &token);
@@ -166,6 +169,50 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         }
     }
     attached
+}
+
+/// `e`, why `spyc attach` of the session `name` ends before it attaches,
+/// with what to do about it.
+fn unattached(name: &str, e: &anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{name}: {e:#}; this terminal hasn't attached: `spyc attach {name}` again in a moment"
+    )
+}
+
+/// Whether `spyc attach` waited for the session's spyc, looked at once more
+/// just before it attaches: one it can't reach at its MCP socket while its
+/// jar runs it is waited for ([`after_restart`]), an error when that runs
+/// out. `false` when it answers, or can't be asked for another reason,
+/// which leaves the session's end for the attach to find.
+fn waited_for_restart(socket: &Path) -> anyhow::Result<bool> {
+    let Some(pid) = super::place::describe(socket).ok().and_then(|fields| {
+        fields
+            .iter()
+            .find(|(k, _)| k == "program_pid")
+            .and_then(|(_, v)| v.parse::<u32>().ok())
+    }) else {
+        return Ok(false);
+    };
+    match crate::mcp::ask_behind(pid) {
+        Err(e) if between_images(&e, socket, pid) => after_restart(socket, pid).map(|_| true),
+        _ => Ok(false),
+    }
+}
+
+/// [`take_over`], saying, when the session ended meanwhile, what its tabs
+/// still run and that `spyc -r` brings them back (`ended_hint`): its
+/// spyc's `exec` of a new image may have failed.
+fn take_over_or_say(session: &Running) -> anyhow::Result<()> {
+    take_over(session).map_err(|e| {
+        let over = matches!(
+            socket_state(&session.socket),
+            SocketState::Stale | SocketState::Missing
+        ) || ended(&session.socket);
+        match ended_hint(&session.name).filter(|_| over) {
+            Some(hint) => anyhow::anyhow!("{e:#}; {hint}"),
+            None => e,
+        }
+    })
 }
 
 /// Whether the session at `socket` has ended, on evidence only
@@ -313,16 +360,21 @@ fn after_restart(socket: &Path, pid: u32) -> anyhow::Result<Option<bool>> {
         "spyc: the session's spyc can't be reached at its MCP socket, and may be restarting: \
          waiting for it"
     );
+    // The deadline is read after each look, so an attach stopped past it
+    // still looks once before it ends.
     let until = Instant::now() + UPGRADE_WAIT;
-    while Instant::now() < until {
+    loop {
         std::thread::sleep(TAKEOVER_POLL);
         match crate::mcp::ask_behind(pid) {
             Ok(answer) => return Ok(answer),
             Err(e) if between_images(&e, socket, pid) => {}
             Err(_) => return Ok(None),
         }
+        anyhow::ensure!(
+            Instant::now() < until,
+            "its spyc still can't be reached at its MCP socket, and may be restarting"
+        );
     }
-    anyhow::bail!("its spyc still can't be reached at its MCP socket, and may be restarting")
 }
 
 /// Whether `e`, a request to the spyc `pid` that failed, failed because

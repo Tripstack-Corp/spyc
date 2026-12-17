@@ -317,7 +317,9 @@ Nor is the silence of a session whose spyc can't be reached at its MCP
 socket while its jar still runs it, which may be restarting:
 `spyc attach`, from any install, waits for it, and doesn't attach if it
 still can't be reached; nor once that spyc has accepted the upgrade and
-its new image hasn't come up within the wait.
+its new image hasn't come up within the wait. It looks again just before
+it attaches, since a takeover and the question each wait, and the session
+may have gone between its images meanwhile.
 
 `spyc shutdown` and `spyc attach` refuse to run inside spyc, in a tab or
 in anything a spyc or a tab's program started, which they tell by the
