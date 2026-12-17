@@ -541,12 +541,14 @@ fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
         }
     }
     owner.send(&Msg::AckExit).expect("acknowledge the exit");
-    // A jar that took the ack has nothing left to hold, and ends before the
-    // ping is written (#2120).
-    assert!(jar.ended(), "premise: the jar ends on the owner's ack");
-    owner.send(&Msg::Ping { n: 1 }).expect("ping after the ack");
+    // A jar that takes the ack has nothing left to hold and ends, so a frame
+    // written after the ack can meet a closed socket (#2120). What the jar
+    // says is read first: a refusal fails, the connection's end passes, and a
+    // jar still up is pinged, its pong coming after any refusal of the ack.
+    let mut pinged = false;
+    let mut patience = Patience::new("the jar's word on the ack");
     loop {
-        match next_msg(&mut owner) {
+        match owner.recv(Duration::from_millis(200)) {
             Ok(Some(Msg::Refused { reason, why })) => {
                 panic!(
                     "the jar refused the ack of the owner its exit was taken for: {reason} {why}"
@@ -554,7 +556,26 @@ fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
             }
             Ok(Some(Msg::Pong { n: 1 })) => break,
             Ok(Some(_)) => {}
-            _ => break,
+            Ok(None) if !pinged => {
+                // A jar that ends meanwhile fails the write, and the next
+                // read says so.
+                let _ = owner.send(&Msg::Ping { n: 1 });
+                pinged = true;
+            }
+            Ok(None) => patience.tick(String::new),
+            Err(e) => {
+                let kind = e.downcast_ref::<std::io::Error>().map(std::io::Error::kind);
+                assert!(
+                    matches!(
+                        kind,
+                        Some(
+                            std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset
+                        )
+                    ),
+                    "the owner's connection ended other than by the jar's end: {e:#}"
+                );
+                break;
+            }
         }
     }
     drop(released);
