@@ -541,6 +541,9 @@ fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
         }
     }
     owner.send(&Msg::AckExit).expect("acknowledge the exit");
+    // A jar that took the ack has nothing left to hold, and ends before the
+    // ping is written (#2120).
+    assert!(jar.ended(), "premise: the jar ends on the owner's ack");
     owner.send(&Msg::Ping { n: 1 }).expect("ping after the ack");
     loop {
         match next_msg(&mut owner) {
