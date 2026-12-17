@@ -275,7 +275,8 @@ fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
 /// (`ack-decides`). The lease goes, the detach held before it ends the
 /// connection (`owner-released`), then the reader decides (`ack-decided`)
 /// before the writer goes on (#1939): the ack is the owner's, so the jar
-/// refuses nothing and, lingering an hour for an ack, ends.
+/// refuses nothing and, lingering an hour for an ack, ends. It may end
+/// before it reaches `ack-decided`, which the test takes as the same.
 #[test]
 fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     let files = socket_dir();
@@ -344,7 +345,19 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
         "premise: the detached owner's lease has gone"
     );
     drop(deciding);
-    drop(pause.reached("ack-decided"));
+    // A taken ack ends the jar the next time anything wakes its reaper, so
+    // it may end before it reaches `ack-decided` (#2122). Ended while its
+    // writer is still held at `exit-written`, it took the ack before the
+    // writer went on; a refused ack would leave it lingering an hour.
+    if let Some(decided) = pause.reached_or_ended("ack-decided", &mut jar) {
+        drop(decided);
+    } else {
+        let status = jar.process.try_wait().ok().flatten();
+        assert!(
+            status.is_some_and(|s| s.success()),
+            "the jar ended on the ack, but not as a taken ack ends it: {status:?}"
+        );
+    }
     drop(written);
     // Its connection still open, the owner hears a refusal of its ack, or
     // the end of the jar.
@@ -541,9 +554,14 @@ fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
         }
     }
     owner.send(&Msg::AckExit).expect("acknowledge the exit");
-    owner.send(&Msg::Ping { n: 1 }).expect("ping after the ack");
+    // A jar that takes the ack has nothing left to hold and ends, so a frame
+    // written after the ack can meet a closed socket (#2120). What the jar
+    // says is read first: a refusal fails, the connection's end passes, and a
+    // jar still up is pinged, its pong coming after any refusal of the ack.
+    let mut pinged = false;
+    let mut patience = Patience::new("the jar's word on the ack");
     loop {
-        match next_msg(&mut owner) {
+        match owner.recv(Duration::from_millis(200)) {
             Ok(Some(Msg::Refused { reason, why })) => {
                 panic!(
                     "the jar refused the ack of the owner its exit was taken for: {reason} {why}"
@@ -551,7 +569,26 @@ fn an_exit_taken_before_a_detach_lets_the_lease_go_has_its_ack_taken() {
             }
             Ok(Some(Msg::Pong { n: 1 })) => break,
             Ok(Some(_)) => {}
-            _ => break,
+            Ok(None) if !pinged => {
+                // A jar that ends meanwhile fails the write, and the next
+                // read says so.
+                let _ = owner.send(&Msg::Ping { n: 1 });
+                pinged = true;
+            }
+            Ok(None) => patience.tick(String::new),
+            Err(e) => {
+                let kind = e.downcast_ref::<std::io::Error>().map(std::io::Error::kind);
+                assert!(
+                    matches!(
+                        kind,
+                        Some(
+                            std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset
+                        )
+                    ),
+                    "the owner's connection ended other than by the jar's end: {e:#}"
+                );
+                break;
+            }
         }
     }
     drop(released);

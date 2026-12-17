@@ -101,6 +101,24 @@ impl Pause {
             .ok()
     }
 
+    /// [`Pause::reached`] for a point `jar` may end before it reaches: the
+    /// end that holds it there, or `None` once the jar has ended. Each is
+    /// seen, never concluded from the time taken.
+    pub fn reached_or_ended(&self, name: &str, jar: &mut Jar) -> Option<std::fs::File> {
+        let what = format!("the jar's pause at {name}, or its end");
+        let mut patience = Patience::new(&what);
+        loop {
+            if let Some(at) = self.at_now(name) {
+                return Some(at);
+            }
+            if jar.process.try_wait().ok().flatten().is_some() {
+                return None;
+            }
+            patience.tick(String::new);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// [`Pause::reached`], waiting up to `wait`: for a point the jar reaches
     /// only after work a bound of its own covers, such as an upgrade's first
     /// run.
