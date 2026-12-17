@@ -275,7 +275,8 @@ fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
 /// (`ack-decides`). The lease goes, the detach held before it ends the
 /// connection (`owner-released`), then the reader decides (`ack-decided`)
 /// before the writer goes on (#1939): the ack is the owner's, so the jar
-/// refuses nothing and, lingering an hour for an ack, ends.
+/// refuses nothing and, lingering an hour for an ack, ends. It may end
+/// before it reaches `ack-decided`, which the test takes as the same.
 #[test]
 fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
     let files = socket_dir();
@@ -344,14 +345,19 @@ fn an_exit_acknowledged_as_a_detach_lets_the_lease_go_ends_the_jar() {
         "premise: the detached owner's lease has gone"
     );
     drop(deciding);
-    // The ack decided, anything that wakes the jar's reaper ends the jar
-    // before the test looks for it at `ack-decided` (#2122): a lookup's end
-    // is one.
-    eventually("the jar to end on the ack", || {
-        let _ = describe_within(&jar.socket);
-        jar.process.try_wait().ok().flatten().is_some()
-    });
-    drop(pause.reached("ack-decided"));
+    // A taken ack ends the jar the next time anything wakes its reaper, so
+    // it may end before it reaches `ack-decided` (#2122). Ended while its
+    // writer is still held at `exit-written`, it took the ack before the
+    // writer went on; a refused ack would leave it lingering an hour.
+    if let Some(decided) = pause.reached_or_ended("ack-decided", &mut jar) {
+        drop(decided);
+    } else {
+        let status = jar.process.try_wait().ok().flatten();
+        assert!(
+            status.is_some_and(|s| s.success()),
+            "the jar ended on the ack, but not as a taken ack ends it: {status:?}"
+        );
+    }
     drop(written);
     // Its connection still open, the owner hears a refusal of its ack, or
     // the end of the jar.
