@@ -716,6 +716,7 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
         record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
         forget: crate::pane::earlier::Forget::default(),
+        keep_unfinished: false,
     })
 }
 

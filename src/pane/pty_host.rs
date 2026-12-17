@@ -145,6 +145,10 @@ pub struct PtySpec<'a> {
     pub earlier: super::earlier::Earlier,
     /// What the tab knows of what this start starts.
     pub forget: super::earlier::Forget,
+    /// A tab's start (`Pane::launch`): the guard on a jar this start started
+    /// (`jar::start_mark::Unfinished`) stays armed in the host, for the pane
+    /// to take (`take_unfinished`) and finish once it is made (#2050).
+    pub keep_unfinished: bool,
 }
 
 pub use super::launch_env::LaunchEnvironment;
@@ -174,6 +178,9 @@ pub struct PtyHost {
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
     adopted: bool,
+    /// The guard on the jar this start started, while its pane is not made
+    /// (`PtySpec::keep_unfinished`).
+    unfinished: super::jar::start_mark::Unfinished,
     pub master: Box<dyn MasterPty + Send>,
     input: InputWriter,
     pub child: Box<dyn portable_pty::Child + Send + Sync>,
@@ -252,16 +259,28 @@ impl PtyHost {
         // SPYC-TRAP(jar-or-nothing): a program asked for in a jar runs in one
         // or not at all; only an overlay, or a tab or capture with jars off, runs
         // on a PTY of spyc's.
+        // #2050: from the moment it has started a jar, a start that fails or
+        // panics drops `unfinished`, which ends and forgets that jar.
+        let mut unfinished = super::jar::start_mark::Unfinished::NONE;
         let (jar, spawned) = match &spec.jar {
-            Some(jar) => jar_parts(super::jar::spawn(
-                jar,
-                spec.command,
-                &argv,
-                spec.cwd,
-                (spec.rows, spec.cols),
-                &env,
-                (spec.earlier, &spec.forget),
-            )?)?,
+            Some(jar) => {
+                let j = super::jar::spawn(
+                    jar,
+                    spec.command,
+                    &argv,
+                    spec.cwd,
+                    (spec.rows, spec.cols),
+                    &env,
+                    (spec.earlier, &spec.forget),
+                )?;
+                unfinished = super::jar::start_mark::Unfinished::for_started_jar(
+                    Some(&jar.place),
+                    j.socket.as_deref(),
+                    j.signals.clone(),
+                    j.adoption.is_some(),
+                );
+                jar_parts(j)?
+            }
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
         let mut host = Self::running(spawned, (spec.rows, spec.cols), spec.debug_dump);
@@ -283,6 +302,11 @@ impl PtyHost {
                 pixel_width: 0,
                 pixel_height: 0,
             });
+        }
+        if spec.keep_unfinished {
+            host.unfinished = unfinished;
+        } else {
+            unfinished.finished();
         }
         Ok(host)
     }
@@ -339,6 +363,7 @@ impl PtyHost {
             forget: super::earlier::Forget::default(),
             adoption: None,
             adopted: false,
+            unfinished: super::jar::start_mark::Unfinished::NONE,
             wake,
             master,
             input,
@@ -972,6 +997,7 @@ mod tests {
             record_process: None,
             earlier: crate::pane::earlier::Earlier::None,
             forget: crate::pane::earlier::Forget::default(),
+            keep_unfinished: false,
         }
     }
 

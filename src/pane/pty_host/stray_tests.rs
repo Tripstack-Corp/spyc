@@ -45,6 +45,7 @@ pub(super) fn spec() -> PtySpec<'static> {
         record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
         forget: crate::pane::earlier::Forget::default(),
+        keep_unfinished: false,
     }
 }
 

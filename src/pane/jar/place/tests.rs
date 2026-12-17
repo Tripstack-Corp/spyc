@@ -86,6 +86,7 @@ fn jarred(place: &Place, cwd: &Path) -> crate::pane::pty_host::PtyHost {
             exit_linger: None,
             watch: None,
         }),
+        keep_unfinished: false,
     })
     .unwrap()
 }

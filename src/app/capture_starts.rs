@@ -301,5 +301,6 @@ fn spawn_capture(
         earlier: crate::pane::earlier::Earlier::None,
         forget: crate::pane::earlier::Forget::default(),
         jar,
+        keep_unfinished: false,
     })
 }

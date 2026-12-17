@@ -7,7 +7,9 @@
 //! keeps it until a save of the spyc's session lists the jar ([`saved_in`],
 //! #1793), from when the look finds the jar by that session instead. The
 //! look leaves a jar whose mark names a spyc still running
-//! ([`starter_running`]).
+//! ([`starter_running`]). A start that fails or panics once the jar it
+//! started runs tells that jar to end and forgets it, its token and its mark
+//! ([`Unfinished`], #2050); a jar it took back is left as it was.
 //!
 //! A mark a crashed starter leaves goes with the jar's token
 //! (`tokens::forget`: a discard, an ending, the sweep of the jar's stale
@@ -93,6 +95,73 @@ pub(super) fn mark<'a>(place: &'a Place, socket: &'a Path) -> Marked<'a> {
 pub(super) fn saved_in<'a>(dir: &Path, sockets: impl IntoIterator<Item = &'a Path>) {
     for socket in sockets {
         forget_in(dir, socket);
+    }
+}
+
+/// A start from when it has started its jar until its pane is made (#2050,
+/// the owner's ruling 45). Dropped before then, because the start failed or
+/// panicked on its worker, it tells the jar to end its program and forgets
+/// the jar, its token and its mark, so no look offers it as a jar no spyc
+/// owns. A jar the start took back is not its own: it is left running, its
+/// token kept. A panic that ends spyc is a crash and does neither
+/// (SPYC-TRAP `panic-severs-jars`).
+#[must_use = "dropping it ends and forgets the jar it holds at once"]
+pub struct Unfinished(Option<Started>);
+
+/// The jar a start started, and what reaches its program.
+struct Started {
+    place: Place,
+    socket: PathBuf,
+    signals: super::Signals,
+}
+
+impl Unfinished {
+    /// A start that holds no jar of its own: one with no jar, or one that
+    /// took a program back.
+    pub const NONE: Self = Self(None);
+
+    /// The start in `place` whose jar is at `socket`, its program reached
+    /// through `signals`: armed unless it `took_back` a program already in
+    /// that jar.
+    pub fn for_started_jar(
+        place: Option<&Place>,
+        socket: Option<&Path>,
+        signals: Option<super::Signals>,
+        took_back: bool,
+    ) -> Self {
+        match (place, socket, signals) {
+            (Some(place), Some(socket), Some(signals)) if !took_back => Self(Some(Started {
+                place: place.clone(),
+                socket: socket.to_path_buf(),
+                signals,
+            })),
+            _ => Self::NONE,
+        }
+    }
+
+    /// The pane is made, and the jar is its tab's.
+    pub fn finished(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let Some(started) = self.0.take() else {
+            return;
+        };
+        // No start runs on the UI thread, so no test reaches this (#2050).
+        if std::thread::panicking() && crate::terminal::a_panic_here_ends_spyc() {
+            return;
+        }
+        let _ = started.signals.send(spyc_jar::proto::JarSignal::Kill);
+        crate::spyc_debug!(
+            "jar start: {} told to end and forgotten: the start failed once the jar ran",
+            started.socket.display()
+        );
+        super::tokens::forget(&started.place, &started.socket);
+        // Told to end, the jar is for no spyc to read.
+        crate::handover_fault::kept();
     }
 }
 

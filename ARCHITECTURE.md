@@ -1157,7 +1157,12 @@ start in that window (the `jar-spawned` pause point, `src/pause.rs`) while
 another spyc looks.
 A mark a crashed spyc leaves goes with the jar's token (`tokens::forget`: a
 discard, an ending, the sweep of its stale socket), or when a spyc takes the
-jar back, whose mark takes its place.
+jar back, whose mark takes its place. A start that fails or panics between
+starting its jar and making its pane tells that jar to end and forgets it,
+token and mark (`jar::start_mark::Unfinished`, #2050): this spyc's own mark
+names no other spyc, so the look would offer the jar it had just ended. A jar
+the start took back is not its own, and is left running with its token, for
+a spyc to offer or take back.
 
 <!-- SPYC-TRAP: jar-look-reads-sessions-last -->
 The look asks each jar first, reads its mark next, and reads the running
@@ -1483,7 +1488,9 @@ setting alike: nothing decides what a build does by its version
   names, which the look names as that spyc's (#1793). The look reads the
   jars before the sessions, and a handover saves the session it gives before
   it lets any jar go, so a jar seen with no owner mid-handover is named by a
-  session the look then reads; no clock decides it.
+  session the look then reads; no clock decides it. The pop-up says the
+  programs still run only when no jar it names says its program has ended,
+  and names each such one as ended (#2050).
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
   stops reading holds up neither the event loop nor the parser.
@@ -2125,7 +2132,10 @@ on; severed, its program would run on in a jar no spyc knows. So the drop
 keys on the thread, not on `std::thread::panicking()` alone: the UI thread is
 marked as it installs the panic hook (`terminal::this_thread_runs_the_tui`),
 and a host dropped by any other thread's panic, caught or not, has its jar
-kill the program, as on a start that failed any other way. That start had
+kill the program, as on a start that failed any other way. Such a start, if
+it started the jar, also forgets the jar, its token and its start's mark
+(`jar::start_mark::Unfinished`, #2050): its own spyc's look would otherwise
+offer it as a jar no spyc owns once the jar had let its owner go. That start had
 run, so its tab names no program (#1792): `^a R` refuses on it, saying so,
 and `^a x` closes it.
 The input reader's panic doesn't unwind the loop: its thread's death ends

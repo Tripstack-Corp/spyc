@@ -145,7 +145,12 @@ impl Pane {
             record_process,
             earlier,
             forget,
+            keep_unfinished: true,
         })?;
+        // #2050: the guard `PtyHost::spawn` armed on a jar this start started,
+        // on until the pane is made: a start that fails or panics drops it,
+        // which ends and forgets that jar.
+        let unfinished = host.take_unfinished();
         if host.jarred() {
             spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiStart);
         }
@@ -162,6 +167,7 @@ impl Pane {
         };
         let mut pane = Self::adopt(host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
+        unfinished.finished();
         Ok(pane)
     }
 
