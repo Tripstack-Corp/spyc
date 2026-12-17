@@ -930,3 +930,66 @@ fn a_takeover_after_the_last_wait_looks_again() {
         said(&at)
     );
 }
+
+/// #1991: a terminal is attached, and the session's spyc's loop has ended
+/// and stays there, its MCP socket bound and answering nothing (held at
+/// `upgrade.left-loop`). Another `spyc attach`, from another install or
+/// the session's own, waits for the spyc before it takes anything over,
+/// and ends when the wait runs out: it never takes the attached terminal
+/// over, which would leave the session with no client at all.
+#[test]
+fn an_attach_to_a_spyc_that_never_answers_leaves_the_attached_client_be() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let other = install(&u.world, "bin2");
+    let x = u.attach_from(&other);
+    x.wait_drawn("alpha-files.txt");
+    let xp = x.pid();
+    eventually(
+        "the first terminal is the client",
+        || pid_of(&u.socket, "owner_pid") == Some(xp),
+        String::new,
+    );
+    let left = u.left_loop();
+    upgrade(&u.world, &u.name, u.own);
+    let held = u.hold_left_loop(&left);
+    let stuck = |u: &Unreached| alive(u.own) && u.mcp().exists();
+    assert!(
+        stuck(&u) && pid_of(&u.socket, "owner_pid") == Some(xp),
+        "premise: the session's spyc runs, its loop ended, its MCP socket still there, \
+         the first terminal its client"
+    );
+    for exe in [&other, &u.installed] {
+        let mut at = u.attach_from(exe);
+        let seen = watch(&u.socket, &mut at, &[ASKED]);
+        let seen = if seen == Seen::Said(ASKED) {
+            at.type_keys(b"n\r");
+            watch(&u.socket, &mut at, &[])
+        } else {
+            seen
+        };
+        assert!(
+            stuck(&u),
+            "premise: the session's spyc stood with its loop ended, its socket bound, throughout"
+        );
+        assert_ne!(
+            seen,
+            Seen::Attached,
+            "from {}: {}",
+            exe.display(),
+            said(&at)
+        );
+        assert_eq!(seen, Seen::Ended, "from {}: {}", exe.display(), said(&at));
+        assert_eq!(
+            pid_of(&u.socket, "owner_pid"),
+            Some(xp),
+            "spyc attach from {}, whose wait for a spyc that doesn't answer ran out, \
+             took the attached terminal over: {}",
+            exe.display(),
+            said(&at)
+        );
+    }
+    drop(held);
+    u.hold();
+    drop(u.gate.take());
+}
