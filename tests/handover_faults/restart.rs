@@ -647,7 +647,6 @@ fn an_attach_whose_wait_runs_out_leaves_the_attached_client_be() {
 /// spyc runs, an attach gets in.
 #[test]
 fn an_attach_after_the_exec_before_the_bind_attaches_nothing() {
-    use std::os::unix::fs::PermissionsExt;
     let _turn = Turn::take();
     let mut u = Unreached::new(Gap::Restart);
     let other = install(&u.world, "bin2");
@@ -655,7 +654,7 @@ fn an_attach_after_the_exec_before_the_bind_attaches_nothing() {
     std::fs::rename(&u.installed, &real).unwrap();
     let bind = u.world.root.join("sp/new.bind");
     mkfifo(&bind);
-    std::fs::write(
+    write_program(
         &u.installed,
         format!(
             "#!/bin/sh\nread _ < {}\nexec {} \"$@\"\n",
@@ -664,7 +663,6 @@ fn an_attach_after_the_exec_before_the_bind_attaches_nothing() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&u.installed, std::fs::Permissions::from_mode(0o755)).unwrap();
     drop(u.gate.take());
     let mut held = None;
     eventually(
