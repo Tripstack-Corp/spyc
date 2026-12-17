@@ -38,7 +38,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 38] = [
+    const SHORTER: [(&str, &str, &str); 39] = [
         (
             "src/pane/jar/attach.rs",
             "UPGRADE_WAIT",
@@ -184,6 +184,11 @@ mod checks {
             "src/pane/jar/take.rs",
             "LET_GO_RESTORING",
             "a restore's wait for a connection of this spyc's to go, past the jar's deadline for a silent owner: only the jar still saying so concludes, and a parked jar, silent, is asked again",
+        ),
+        (
+            "src/pane/jar/orphans.rs",
+            "HOLDS_WAIT",
+            "how long the look waits for a running spyc to say which jars it holds: it waits on a spyc, not a jar, and a spyc that hasn't answered keeps them",
         ),
         (
             "src/app/pane_starts.rs",

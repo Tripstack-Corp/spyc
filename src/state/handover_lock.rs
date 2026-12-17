@@ -25,13 +25,7 @@ pub fn path(dir: &Path, id: u64) -> PathBuf {
 pub fn hold(id: u64) -> std::io::Result<std::fs::File> {
     let dir = crate::state::sessions::sessions_dir()
         .ok_or_else(|| std::io::Error::other("no state directory to hold a handover in"))?;
-    std::fs::create_dir_all(&dir)?;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path(&dir, id))?;
+    let file = crate::state::private::open_file(&path(&dir, id), rustix::fs::OFlags::empty())?;
     rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
     Ok(file)
 }
