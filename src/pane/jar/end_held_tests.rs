@@ -16,11 +16,10 @@ mod checks {
 
     use crate::fork_lock::Fork;
 
-    use super::super::ReplayGate;
     use super::super::place::{HOLD, Place};
     use super::super::take::LET_GO_POLL;
     use super::super::test_dir::TestDir;
-    use super::super::tests::host_in_fake_jar_gated;
+    use super::super::tests::host_in_deaf_fake_jar;
 
     /// `end_held` on a thread of its own, its result within the hang guard:
     /// a restart that waits on fails the test there, never hangs the run.
@@ -318,7 +317,7 @@ mod checks {
     /// the jar to carry out when it reads again (#1792, the refuter's RF-A).
     #[test]
     fn a_restart_whose_jar_doesnt_answer_its_own_connection_sends_nothing() {
-        let (jar, host) = host_in_fake_jar_gated(4242, ReplayGate::open());
+        let (jar, host) = host_in_deaf_fake_jar(4242);
         let own = host
             .own_link()
             .expect("premise: the tab's connection stands");

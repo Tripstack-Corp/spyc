@@ -78,6 +78,8 @@ mod guard_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
+mod input_upgrade_tests;
+#[cfg(test)]
 mod last_jar_tests;
 #[cfg(test)]
 mod own_link_tests;
@@ -518,6 +520,8 @@ impl Signals {
             }
         };
         *link.upgrade.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        link.upgrades_unanswered
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let ask = Msg::Upgrade {
             binary: binary.display().to_string(),
         };
@@ -948,6 +952,7 @@ fn connect(
         told: Mutex::new(Vec::new()),
         upgrade: Mutex::new(None),
         upgrade_answered: Condvar::new(),
+        upgrades_unanswered: std::sync::atomic::AtomicU32::new(0),
         notes: Mutex::new(Vec::new()),
         notice: Mutex::new(None),
         silent: std::sync::atomic::AtomicBool::new(false),
@@ -959,6 +964,7 @@ fn connect(
         met: std::sync::OnceLock::new(),
         handed: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
+        input: link::Answers::default(),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

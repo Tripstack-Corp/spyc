@@ -38,7 +38,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 37] = [
+    const SHORTER: [(&str, &str, &str); 38] = [
         (
             "src/pane/jar/attach.rs",
             "UPGRADE_WAIT",
@@ -60,9 +60,14 @@ mod checks {
             "shutdown's wait for an exit report: running out leaves the jar to end its program alone, and quitting doesn't hang",
         ),
         (
-            "src/pane/jar/link.rs",
+            "src/pane/jar/link/input.rs",
             "ROOM_POLL",
             "how often a jarred tab's input looks for room on its connection, not a wait: the wait ends when the connection does",
+        ),
+        (
+            "src/pane/jar/link/input.rs",
+            "INBOX_POLL",
+            "how often input the jar refused, its inbox full, looks for room there again, not a wait: the jar's answer decides, and the wait ends when the connection does",
         ),
         (
             "src/pane/jar/mod.rs",

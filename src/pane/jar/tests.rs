@@ -38,7 +38,8 @@ pub(super) fn place_in(dir: &Path, binary: PathBuf) -> Place {
 }
 
 /// A jar that speaks the protocol and does nothing else: it welcomes one
-/// owner, then hands the test each frame it receives, and a way to send.
+/// owner, answers its pings, then hands the test each frame it receives,
+/// and a way to send.
 pub(super) struct FakeJar {
     frames: mpsc::Receiver<Msg>,
     to_owner: UnixStream,
@@ -108,6 +109,22 @@ pub(super) fn host_in_fake_jar_with(
     gate: ReplayGate,
     repaint_hold: Duration,
 ) -> (FakeJar, PtyHost) {
+    fake_jar_host(pid, gate, repaint_hold, true)
+}
+
+/// [`host_in_fake_jar`], its jar answering no ping, as a stopped jar that
+/// still reads its connection doesn't.
+pub(super) fn host_in_deaf_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
+    fake_jar_host(pid, ReplayGate::open(), Duration::from_secs(2), false)
+}
+
+/// A host in a fake jar that answers each ping when `answers`.
+fn fake_jar_host(
+    pid: u32,
+    gate: ReplayGate,
+    repaint_hold: Duration,
+    answers: bool,
+) -> (FakeJar, PtyHost) {
     let dir = short_dir();
     let socket = dir.path().join("fake.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -133,7 +150,12 @@ pub(super) fn host_in_fake_jar_with(
         )
         .unwrap();
         conn_tx.send(conn.try_clone().unwrap()).unwrap();
+        let mut answer = conn.try_clone().unwrap();
         while let Ok(Some(m)) = proto::read_msg(&mut conn) {
+            // A jar answers each ping, in the order of the frames.
+            if answers && let Msg::Ping { n } = m {
+                let _ = proto::write_msg(&mut answer, &Msg::Pong { n });
+            }
             if tx.send(m).is_err() {
                 break;
             }
@@ -2198,8 +2220,12 @@ fn an_owner_outwaits_a_jar_parked_for_its_longest_upgrade() {
         };
         proto::write_msg(&mut conn, &welcome).unwrap();
         std::thread::sleep(PARKED_AT_MOST);
+        let mut answer = conn.try_clone().unwrap();
         let mut input = 0;
         while let Ok(Some(m)) = proto::read_msg(&mut conn) {
+            if let Msg::Ping { n } = m {
+                let _ = proto::write_msg(&mut answer, &Msg::Pong { n });
+            }
             if let Msg::Input { bytes } = m {
                 input += bytes.len();
                 let _ = tx.send(input);
