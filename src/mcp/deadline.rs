@@ -155,9 +155,10 @@ pub(super) fn proxy_wait(
     floor: Duration,
     published: Option<&Budgets>,
 ) -> Duration {
-    // SPYC-TRAP(proxy-outwaits-server-replies): the proxy ends the agent's
-    // connection when it gives up, so it must outwait every reply budget,
-    // a later spyc's too. What a 3.0.0 proxy relies on from a later spyc:
+    // SPYC-TRAP(proxy-outwaits-server-replies): a call the proxy gives up on
+    // reads to the agent as an unknown outcome, and a reply that comes later
+    // is dropped, so it must outwait every reply budget, a later spyc's too.
+    // What a 3.0.0 proxy relies on from a later spyc:
     // ARCHITECTURE.md → "What a running proxy relies on from a later spyc".
     let budget = if request["method"] == "tools/call" {
         let params = &request["params"];

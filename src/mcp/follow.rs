@@ -40,6 +40,10 @@ pub(super) struct Upstream {
     queue: Option<Sender<String>>,
     /// The reply budgets the spyc published in its answer to `initialize`.
     budgets: Option<Budgets>,
+    /// The null-id replies the spyc still owes requests whose wait ran out: a
+    /// line that didn't parse, or a request whose id is null. It answers in
+    /// turn, so each comes before any reply to a request still waiting.
+    owed_null: usize,
 }
 
 /// A message from the agent, as the proxy sends it to a spyc.
@@ -113,6 +117,7 @@ impl Upstream {
             writer: stream,
             queue: None,
             budgets: None,
+            owed_null: 0,
         })
     }
 
@@ -165,6 +170,22 @@ impl Upstream {
     /// `initialize`.
     pub(super) fn take_budgets(&mut self, reply: &str) {
         self.budgets = budgets_in(reply);
+    }
+
+    /// A request whose id is null, or a line that didn't parse, was let go
+    /// unanswered: the spyc's late reply to it carries a null id.
+    pub(super) const fn owes_null_reply(&mut self) {
+        self.owed_null += 1;
+    }
+
+    /// Whether a null-id reply from the spyc is one it owes a request let go,
+    /// each counted off once.
+    pub(super) const fn settles_owed_null(&mut self) -> bool {
+        if self.owed_null == 0 {
+            return false;
+        }
+        self.owed_null -= 1;
+        true
     }
 
     /// The reply budgets the spyc published; `None` before its answer to

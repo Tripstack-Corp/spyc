@@ -362,7 +362,7 @@ const BUSY_EVERY: Duration = Duration::from_millis(20);
 /// #1440: what passes both ways while a request waits doesn't lengthen its
 /// wait. A spyc that never answers a request, however much else it and the
 /// agent send meanwhile, is given up on at the request's wait: the agent
-/// gets an error, and the proxy ends while the spyc is still sending.
+/// gets an error while the spyc is still sending.
 #[test]
 fn traffic_during_a_call_doesnt_extend_its_wait() {
     let (proxy_side, server_side) = UnixStream::pair().unwrap();
@@ -795,6 +795,9 @@ fn a_backlog_of_the_spycs_messages_doesnt_extend_a_wait() {
         std::thread::sleep(Duration::from_millis(10));
     }
     agent.done();
+    // A wait that runs out ends no proxy (#2076): it passes on the rest of
+    // the burst before it reads that the agent's input ended.
+    while agent.hear().is_some() {}
     proxy.join().expect("the proxy ends");
     spyc.join().expect("the stand-in ends");
     let said = answer
@@ -844,6 +847,9 @@ fn a_backlog_doesnt_lengthen_a_cancelled_requests_hold() {
         std::thread::sleep(Duration::from_millis(10));
     }
     agent.done();
+    // A wait that runs out ends no proxy (#2076): it passes on the rest of
+    // the burst before it reads that the agent's input ended.
+    while agent.hear().is_some() {}
     proxy.join().expect("the proxy ends");
     spyc.join().expect("the stand-in ends");
     let said = answer

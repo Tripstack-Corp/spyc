@@ -2662,12 +2662,13 @@ every agent, hook and `spyc attach` loses that spyc until it binds again.
 ## The proxy outwaits every reply
 
 <!-- SPYC-TRAP: proxy-outwaits-server-replies -->
-When the stdio proxy gives up waiting for an answer, it replies to the agent
-with an error and ends the connection, since a late reply would arrive as the
-answer to the next request. The agent then has no spyc tools for the rest of
-its session. So each call's budget on the server and the proxy's wait for it
-come from one place, `src/mcp/deadline.rs`. The server answers within
-`reply_budget`, either with its result or with its own timed-out error:
+When the stdio proxy gives up waiting for an answer, it tells the agent the
+call's outcome is unknown, and drops the reply should it come later. A call
+the server would still have answered then reads to the agent as a failure,
+which it has to check before trying again. So each call's budget on the
+server and the proxy's wait for it come from one place, `src/mcp/deadline.rs`.
+The server answers within `reply_budget`, either with its result or with its
+own timed-out error:
 
 - 5 s for a loop command;
 - 15 s for the read tools that walk the filesystem or git;
@@ -2723,7 +2724,10 @@ for as long as a 3.0.0 proxy may run (#1440):
   (`wait_for_scope_clear`) has no entry, and the proxy reckons it from the
   call; a later spyc that changes such a budget gives the tool an entry at its
   longest. A proxy that waits out the budget of a request the agent hasn't
-  cancelled answers the agent with an error and ends.
+  cancelled answers the agent with an error saying its outcome is unknown,
+  sends it nowhere again, and goes on to the requests after it: a wait that
+  runs out never says the spyc has gone, as a spyc stopped by `^z` or
+  starved comes back (#2076).
 - **Staying in step.** The proxy passes each message on as it comes, both
   ways, while a call waits too. What the agent sends goes to the spyc: a
   request, a notification such as a cancel (`notifications/cancelled`), or
@@ -2732,7 +2736,10 @@ for as long as a 3.0.0 proxy may run (#1440):
   a message with a `method`, a notification or a request of its own, as it
   is, and each reply. A reply answers the agent's request with its id, or,
   with no id or a null one, the oldest request still waiting; a reply to no
-  waiting request is dropped. A request's wait starts once the requests
+  waiting request is dropped. A request with a null id, or a line that isn't
+  JSON, gets exactly one reply, with a null id: when its wait has run out, the
+  proxy drops the next null-id reply in its place, so a late one never
+  answers a later request. A request's wait starts once the requests
   before it are answered, as the spyc answers them in turn, and nothing else
   that passes lengthens it. A request the agent cancels gets no answer from
   the proxy, and its reply is dropped, but it stays before the requests after
