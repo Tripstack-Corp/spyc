@@ -534,11 +534,24 @@ fn serve_connection(
                 break;
             }
         };
-        if caller.moved() {
-            mcp_log("socket: its pane moved to another spyc; closed unanswered");
+        if caller.moved() || super::moved::initialize_names_moved(&msg) {
+            mcp_log(if caller.moved() {
+                "socket: its pane moved to another spyc; answered \"not run\" and closed"
+            } else {
+                "socket: refused an initialize for a pane that moved to another spyc; answered \"not run\" and closed"
+            });
+            if let Err(e) = super::moved::answer_not_run(writer, &msg) {
+                mcp_log(&format!(
+                    "socket: the \"not run\" answer wasn't written: {e}"
+                ));
+            }
             break;
         }
         dispatch_for(writer, &msg, ctx_path, Some(cmd_tx), caller)?;
+        if caller.refused() {
+            // Its pane left as the loop bound its `initialize`.
+            break;
+        }
     }
     Ok(())
 }

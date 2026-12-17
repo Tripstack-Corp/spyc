@@ -93,12 +93,20 @@ pub(super) struct Caller {
     /// Its socket, which `spyc/release` hands the loop to close; `None` off
     /// a socket.
     socket: Option<std::os::unix::net::UnixStream>,
+    /// Its `initialize` was answered "not run", its pane having left this
+    /// spyc as the loop bound it (#2107): the connection closes.
+    refused: bool,
 }
 
 impl Caller {
     /// Whether its pane moved to another spyc.
     pub(super) fn moved(&self) -> bool {
         self.pane_id.as_deref().is_some_and(super::moved::is_moved)
+    }
+
+    /// Whether its `initialize` was answered "not run", which closes it.
+    pub(super) const fn refused(&self) -> bool {
+        self.refused
     }
 
     /// `command` as a request from this connection: its project, tab and
@@ -515,6 +523,23 @@ fn handle_initialize(
         && let Some(tx) = cmd_tx
     {
         bind(tx, &params["_meta"], caller);
+    }
+    if let Some(pane) = super::moved::moved_pane_in(&params["_meta"]) {
+        // Its pane left this spyc as the loop bound it (#2107): never bound
+        // by its cwd instead, and the connection closes after this answer
+        // (`server::serve_connection`).
+        mcp_log(
+            "initialize: refused an initialize for a pane that moved to another spyc as it was bound; answered \"not run\"",
+        );
+        *caller = Caller {
+            conn: caller.conn,
+            socket: caller.socket.take(),
+            initialized: caller.initialized,
+            pane_id: Some(pane.to_owned()),
+            refused: true,
+            ..Caller::default()
+        };
+        return super::moved::send_not_run(w, id);
     }
     if !caller.initialized
         && let (Some(tx), Some(conn)) = (cmd_tx, caller.conn)

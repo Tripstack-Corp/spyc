@@ -24,6 +24,7 @@ mod control;
 mod discovery;
 mod git_diff_base;
 mod later_server;
+mod moved_pane;
 mod private_state;
 mod slow_replies;
 mod status_events;
