@@ -310,6 +310,11 @@ fn spyc_at(
     answer: impl Fn(&str, &mut std::os::unix::net::UnixStream) + Send + 'static,
 ) -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+        dir.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
     let sock = dir.path().join("mcp-1.sock");
     let listener = UnixListener::bind(&sock).unwrap();
     std::thread::spawn(move || {
