@@ -583,7 +583,7 @@ fn spyc_r_restores_a_copy(world: &World, name: &str, jars: &[PathBuf]) -> Spyc {
         Path::new(env!("CARGO_BIN_EXE_spyc")),
         (&home, &world.root),
         &["-r"],
-        &[("SPYC_PAUSE_AT", "none:/nonexistent")],
+        &[("SPYC_PAUSE", "none-such")],
     );
     let (status, number) = judged_row(&d, name);
     assert!(
@@ -1003,7 +1003,7 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
         spyc,
         (&home, &world.root),
         &["-r"],
-        &[("SPYC_PAUSE_AT", "none:/nonexistent")],
+        &[("SPYC_PAUSE", "none-such")],
     );
     let mut number = None;
     eventually(
@@ -1128,7 +1128,7 @@ fn spyc_r(world: &World, home: &str) -> Spyc {
         Path::new(env!("CARGO_BIN_EXE_spyc")),
         (&home, &world.root),
         &["-r"],
-        &[("SPYC_PAUSE_AT", "none:/nonexistent")],
+        &[("SPYC_PAUSE", "none-such")],
     )
 }
 
