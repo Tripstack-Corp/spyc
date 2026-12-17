@@ -44,7 +44,7 @@ pub(super) enum Event {
 struct Pending {
     /// Its id; null for a message that doesn't parse.
     id: Value,
-    /// As sent, to send again to the spyc the proxy follows to.
+    /// As sent: an `initialize` goes again to the spyc the proxy follows to.
     text: String,
     parsed: Option<Value>,
     /// When its wait runs out; set once the requests before it are answered.
@@ -285,10 +285,14 @@ impl<W: Write> Proxy<'_, W> {
         to_agent(&mut self.out, msg)
     }
 
-    /// The spyc went: follow the pane's jar to the next, and send it again
-    /// what the agent waits on. A request already sent again after a follow,
-    /// and every request with no jar to follow, gets an error; one the agent
-    /// cancelled is let go.
+    /// The spyc went: follow the pane's jar to the spyc that owns it now, for
+    /// the requests to come. A request sent to the spyc that went is never
+    /// sent again, to it or to another (#1989): that spyc may have read it and
+    /// run it, and a call sent twice runs twice. The agent hears that its
+    /// outcome is unknown, but for `initialize`, which a follow replays to
+    /// every spyc it reaches; so does an `initialize` sent after a follow, or
+    /// with no jar to follow, or that no spyc takes back within its wait. One
+    /// the agent cancelled is let go.
     fn gone(&mut self, error: &io::Error) -> io::Result<()> {
         mcp_log(&format!("proxy: the spyc went: {error}"));
         self.upstream = None;
@@ -298,7 +302,7 @@ impl<W: Write> Proxy<'_, W> {
                 continue;
             }
             if p.followed || self.jar.is_none() {
-                self.unanswered(&p.id, &format!("spyc MCP server went away ({error})"))?;
+                self.unanswered(&p.id, &outcome_unknown(ENDED))?;
             } else {
                 chased.push_back(p);
             }
@@ -309,13 +313,15 @@ impl<W: Write> Proxy<'_, W> {
                 break;
             }
             if let Some(p) = chased.pop_front() {
-                self.unanswered(
-                    &p.id,
-                    "spyc isn't running for this pane; the next call tries again",
-                )?;
+                self.unanswered(&p.id, &outcome_unknown(NO_SPYC))?;
             }
         }
         for mut p in chased {
+            if !p.is_initialize() {
+                mcp_log("proxy: a request the spyc that went may have read isn't sent again");
+                self.unanswered(&p.id, &outcome_unknown(ENDED))?;
+                continue;
+            }
             p.followed = true;
             p.until = None;
             self.pending.push_back(p);
@@ -368,8 +374,9 @@ impl<W: Write> Proxy<'_, W> {
     }
 
     /// The oldest request's wait ran out. One the agent cancelled is let go,
-    /// and the next one's wait starts. For any other the agent gets an error,
-    /// and the proxy ends: true.
+    /// and the next one's wait starts. For any other the agent gets an error
+    /// saying its outcome is unknown, as the spyc may still run it, and the
+    /// proxy ends: true.
     fn timed_out(&mut self) -> bool {
         let Some(p) = self.pending.pop_front() else {
             return true;
@@ -380,7 +387,7 @@ impl<W: Write> Proxy<'_, W> {
             return false;
         }
         mcp_log("proxy: the spyc didn't answer within the request's wait");
-        let _ = self.unanswered(&p.id, "spyc MCP server did not respond (timed out)");
+        let _ = self.unanswered(&p.id, &outcome_unknown(TIMED_OUT));
         true
     }
 
@@ -396,6 +403,23 @@ impl<W: Write> Proxy<'_, W> {
         self.out.flush()
     }
 }
+
+/// What the agent hears for a request the proxy won't send again or wait on
+/// any longer: `lost`, what happened to it, and that its outcome is unknown.
+fn outcome_unknown(lost: &str) -> String {
+    format!(
+        "{lost}, so whether the call took effect is unknown: check before trying it again \
+         (list_worktrees and list_scopes show what it made)"
+    )
+}
+
+/// The request was sent to the spyc that went.
+const ENDED: &str = "spyc's connection ended during this call";
+/// No spyc took the pane back within the request's wait.
+const NO_SPYC: &str =
+    "spyc's connection ended during this call and no spyc took this pane back in time";
+/// The spyc didn't answer within the request's wait.
+const TIMED_OUT: &str = "spyc did not respond to this call within its wait";
 
 /// The request `msg` cancels, when it is `notifications/cancelled`.
 fn cancelled_id(msg: &Value) -> Option<&Value> {

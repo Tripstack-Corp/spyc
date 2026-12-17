@@ -254,6 +254,7 @@ impl App {
         if self.autosave_session() {
             self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
         }
+        crate::pause::at("move.resaved");
         handover_fault::reached(Point::MoveResaved);
     }
 

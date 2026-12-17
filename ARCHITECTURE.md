@@ -1173,7 +1173,14 @@ owns, as `owner_mcp` (R30a), and the jar forgets it when that spyc goes. A proxy
 whose spyc has gone asks its jar, by `SPYC_JAR_SOCKET`, where its owner is now,
 connects there, and replays the `initialize` and `initialized` it began with
 (`src/mcp/follow.rs`). A request made while no spyc owns the jar waits for one
-within its own wait, then gets an error, and the proxy stays for the next. The
+within its own wait, then gets an error, and the proxy stays for the next. A
+request sent to the spyc that went is never sent again, to that spyc or to the
+one that takes the pane back (`src/mcp/proxy.rs`, #1989): the spyc that went
+may have read it and run it, and a call sent twice runs twice, a second
+worktree or a second scope claim. The agent hears that the call's outcome is
+unknown and to check before trying it again, as it does for a call whose wait
+runs out; only `initialize` goes again, as the follow replays it to every
+spyc anyway. Never "try again" for a call that may have run. The
 status hooks and the statusline forward (`spyc --statusline`) ask the jar
 first too. A proxy that ended with its first spyc left
 the agent without spyc's tools for the rest of its session, and nothing said
@@ -1373,7 +1380,14 @@ setting alike: nothing decides what a build does by its version
   then a kill, its exit collected so the jar ends; `Esc` leaves them
   running. A jar whose token isn't here is another spyc's, and is never
   offered, nor is one a running spyc is still starting (#1781, see "A jar's
-  start is marked before the jar runs").
+  start is marked before the jar runs"). Nor is a jar a saved session still
+  holds (#1965): one a session saved as no running spyc's names, which a
+  handover (`^d`, `:upgrade`, `:detach`, `:attach`) lets go before the spyc
+  that takes the session takes it back, and one a running spyc's session
+  names, which the look names as that spyc's (#1793). The look reads the
+  jars before the sessions, and a handover saves the session it gives before
+  it lets any jar go, so a jar seen with no owner mid-handover is named by a
+  session the look then reads; no clock decides it.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
   writer thread per connection, which pings whenever it's idle, so a jar that
   stops reading holds up neither the event loop nor the parser.
@@ -2510,6 +2524,18 @@ already holds it, so that env still names the tab. Its `SPYC_MCP_SOCK` is dead
 by then. The proxy already falls back to project-scoped discovery, and the
 status-hook reporter does the same, but only with a pane id to report for:
 without one, discovery would deliver the report to whichever tab is focused.
+
+<!-- SPYC-TRAP: mcp-socket-gone-on-evidence -->
+**A refused connect never removes a spyc's MCP socket** (#2052). Discovery,
+for the proxy and the status-hook reporter, connects to each candidate
+`mcp-<pid>.sock`, and a refusal proves nothing: macOS refuses a connect past
+a full listen queue, so a busy spyc refuses while it runs. A socket is removed
+only when the pid in its name names no process (`sysinfo::pid_alive`): every
+spyc binds the socket named by its own pid, so with no process of that pid its
+spyc has gone. A reused pid reads alive and keeps a gone spyc's socket, which
+is safe: discovery skips a socket that refuses, and the sweep at the next start
+takes it once that pid ends. A live spyc's socket removed is lost for good:
+every agent, hook and `spyc attach` loses that spyc until it binds again.
 
 ## The proxy outwaits every reply
 

@@ -6,10 +6,125 @@
 //! completions no directory lists, and [`complete`] says what Tab
 //! does with the names found there. `App::tab_complete_path` reads the
 //! directory and writes the result into the prompt.
+//!
+//! A line that runs in a shell ([`runs_in_a_shell`]) is read as the shell
+//! reads it: [`split_shell_word`] finds its last word past quotes and
+//! escapes, and a completed name goes in through [`shell_escape`], so it
+//! stays one word whatever it holds (#2096).
 
 use std::path::{Path, PathBuf};
 
 use super::{App, Mode, PromptKind, TabState};
+
+/// Whether a prompt's line runs in a shell: `;`, `!`, and a `:` line that
+/// starts with `!` or `;` (`:!`, `:!!`, `:;`).
+pub(super) fn runs_in_a_shell(kind: &PromptKind, line: &str) -> bool {
+    match kind {
+        PromptKind::ShellCmd | PromptKind::ShellCmdCaptured => true,
+        PromptKind::Command => line.trim_start().starts_with(['!', ';']),
+        _ => false,
+    }
+}
+
+/// A shell line's last word: the text before it, the word as typed, and the
+/// word as the shell reads it, with backslashes, quotes and spyc's own `%%`
+/// resolved. The word starts after the last space outside quotes and
+/// escapes; a quote left open runs to the end of the line.
+pub(super) fn split_shell_word(line: &str) -> (&str, &str, String) {
+    #[derive(Clone, Copy)]
+    enum In {
+        Bare,
+        Single,
+        Double,
+    }
+    let mut start = 0;
+    let mut text = String::new();
+    let mut state = In::Bare;
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match (state, c) {
+            (In::Bare, ' ' | '\t') => {
+                start = i + 1;
+                text.clear();
+            }
+            (In::Bare, '\\') => text.extend(chars.next().map(|(_, next)| next)),
+            (In::Double, '\\') => match chars.peek() {
+                Some(&(_, next @ ('$' | '`' | '"' | '\\'))) => {
+                    chars.next();
+                    text.push(next);
+                }
+                _ => text.push('\\'),
+            },
+            (In::Bare, '\'') => state = In::Single,
+            (In::Bare, '"') => state = In::Double,
+            (In::Single, '\'') | (In::Double, '"') => state = In::Bare,
+            (_, '%') if chars.peek().is_some_and(|&(_, next)| next == '%') => {
+                chars.next();
+                text.push('%');
+            }
+            (_, c) => text.push(c),
+        }
+    }
+    (&line[..start], &line[start..], text)
+}
+
+/// `name` as a shell line names it: a backslash before each character a shell
+/// treats specially, a newline in single quotes, and `%` doubled for spyc's
+/// own `%` expansion. Backslashes rather than one pair of quotes, as a shell's
+/// own completion writes it: each character is written alone, so a name's
+/// prefix escapes to a prefix of the name's escape, and the text Tab fills in
+/// can be typed on or completed again.
+pub(super) fn shell_escape(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        match c {
+            '%' => out.push_str("%%"),
+            '\n' => out.push_str("'\n'"),
+            c if !c.is_ascii() || c.is_ascii_alphanumeric() || "_-./,+@:".contains(c) => {
+                out.push(c);
+            }
+            c => {
+                out.push('\\');
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// A bare leading `~` (or `~/`) of a shell word, as the shell would expand it:
+/// the rest of the directory after it. `None` for any other word.
+fn bare_tilde<'a>(raw: &str, dir: &'a str) -> Option<&'a str> {
+    let rest = dir.strip_prefix('~')?;
+    (raw.starts_with('~') && (rest.is_empty() || rest.starts_with('/'))).then_some(rest)
+}
+
+/// Where a shell word's directory `dir` is read: expanded as any prompt's is
+/// when the shell reads the word as typed (`raw == text`), else literally, but
+/// for a bare leading `~`.
+fn shell_lookup(raw: &str, text: &str, dir: &str) -> PathBuf {
+    if raw == text {
+        return crate::paths::expand(dir);
+    }
+    match bare_tilde(raw, dir) {
+        Some(rest) => crate::paths::expand("~").join(rest.trim_start_matches('/')),
+        None => PathBuf::from(dir),
+    }
+}
+
+/// The directory part of a shell word, written back ahead of the completed
+/// name: as typed when the shell reads it unchanged, else escaped afresh, so
+/// the name never lands inside a quote left open.
+fn shell_dir_part(raw: &str, text: &str) -> String {
+    if raw == text {
+        return typed_dir(raw).to_string();
+    }
+    let dir = typed_dir(text);
+    match bare_tilde(raw, dir) {
+        Some(rest) => format!("~{}", shell_escape(rest)),
+        None => shell_escape(dir),
+    }
+}
 
 /// What Tab does with the names a word could complete to.
 #[derive(Debug, PartialEq, Eq)]
@@ -124,6 +239,7 @@ impl App {
         );
         let is_jump = matches!(prompt.kind, PromptKind::Jump);
         let is_command = matches!(prompt.kind, PromptKind::Command);
+        let shell = runs_in_a_shell(&prompt.kind, &prompt.buffer);
         let buffer = prompt.buffer.clone();
 
         if self.cycle_tab_completion(&buffer) {
@@ -139,36 +255,61 @@ impl App {
             return;
         }
 
-        let (before, word) = split_word(&buffer, last_word_only);
+        let (before, raw, word) = if shell {
+            split_shell_word(&buffer)
+        } else {
+            let (before, word) = split_word(&buffer, last_word_only);
+            (before, word, word.to_string())
+        };
         let column_dir = self.state.cur().listing.dir.clone();
-        let (dir, typed) = locate(word, &column_dir, crate::paths::expand);
+        let (dir, typed) = locate(&word, &column_dir, |d| {
+            if shell {
+                shell_lookup(raw, &word, d)
+            } else {
+                crate::paths::expand(d)
+            }
+        });
         let Some(mut names) = names_starting_with(&dir, &typed) else {
             return;
         };
-        names.extend(implied_names(word, &typed));
-        let cycle = |matches| TabState {
+        let implied = implied_names(&word, &typed);
+        names.extend(implied.iter().cloned());
+        let base = if shell {
+            shell_dir_part(raw, &word)
+        } else {
+            typed_dir(&word).to_string()
+        };
+        // `~/` and `../` go in as they are: a bare `~` must stay bare.
+        let written = |name: &String| {
+            if shell && !implied.contains(name) {
+                shell_escape(name)
+            } else {
+                name.clone()
+            }
+        };
+        let cycle = |matches: &[String]| TabState {
             original_buf: String::new(),
             buf_prefix: before.to_string(),
-            word_base: typed_dir(word).to_string(),
-            matches,
+            word_base: base.clone(),
+            matches: matches.iter().map(written).collect(),
             cycle_index: 0,
         };
         match complete(&typed, names) {
             // No filesystem matches — try frecency for Jump prompts.
-            None if is_jump => self.frecency_complete(word, before),
+            None if is_jump => self.frecency_complete(&word, before),
             None => {}
             Some(Completion::Only(name)) => {
-                self.set_prompt_text(format!("{before}{}{name}", typed_dir(word)));
+                self.set_prompt_text(format!("{before}{base}{}", written(&name)));
                 self.view.tab_state = None;
             }
             // Advanced to the common prefix, but further Tabs can still cycle.
             Some(Completion::Advance { common, matches }) => {
                 self.state.flash_info(format!("{} matches", matches.len()));
-                let text = format!("{before}{}{common}", typed_dir(word));
+                let text = format!("{before}{base}{}", written(&common));
                 self.set_prompt_text(text.clone());
                 self.view.tab_state = Some(TabState {
                     original_buf: text,
-                    ..cycle(matches)
+                    ..cycle(&matches)
                 });
             }
             Some(Completion::Choose(matches)) => {
@@ -180,7 +321,7 @@ impl App {
                 self.state.flash_info(cycle_hint(&matches));
                 self.view.tab_state = Some(TabState {
                     original_buf: buffer.clone(),
-                    ..cycle(matches)
+                    ..cycle(&matches)
                 });
             }
         }
@@ -409,7 +550,10 @@ fn common_prefix(strings: &[String]) -> String {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Completion, complete, cycle_hint, implied_names, locate, split_word, typed_dir};
+    use super::{
+        Completion, PromptKind, complete, cycle_hint, implied_names, locate, runs_in_a_shell,
+        shell_escape, split_shell_word, split_word, typed_dir,
+    };
 
     fn v(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
@@ -422,6 +566,68 @@ mod tests {
         assert_eq!(split_word("cp a.txt sub/fi", true), ("cp a.txt ", "sub/fi"));
         assert_eq!(split_word("cp a.txt ", true), ("cp a.txt ", ""));
         assert_eq!(split_word("my dir/fi", false), ("", "my dir/fi"));
+    }
+
+    /// A shell line's last word starts past spaces that are quoted or escaped,
+    /// and reads as the shell reads it.
+    #[test]
+    fn a_shell_lines_last_word_is_read_as_the_shell_reads_it() {
+        for (line, before, raw, text) in [
+            ("ls a b", "ls a ", "b", "b"),
+            ("ls ", "ls ", "", ""),
+            (r"ls my\ dir/fi", "ls ", r"my\ dir/fi", "my dir/fi"),
+            ("ls 'my dir'/fi", "ls ", "'my dir'/fi", "my dir/fi"),
+            ("ls 'it''s", "ls ", "'it''s", "its"),
+            ("ls \"a b", "ls ", "\"a b", "a b"),
+            (r#"ls "a\"b\$c\d""#, "ls ", r#""a\"b\$c\d""#, r#"a"b$c\d"#),
+            ("ls 'a\\b'", "ls ", "'a\\b'", "a\\b"),
+            ("ls 50%%", "ls ", "50%%", "50%"),
+            ("ls a\tb", "ls a\t", "b", "b"),
+        ] {
+            assert_eq!(
+                split_shell_word(line),
+                (before, raw, text.to_string()),
+                "{line:?}"
+            );
+        }
+    }
+
+    /// Only the characters a shell or spyc's `%` reads specially change, and a
+    /// prefix escapes to a prefix of the whole.
+    #[test]
+    fn an_escaped_name_reads_back_as_itself() {
+        assert_eq!(
+            shell_escape("plain-name_1.0+x@y:z,w/"),
+            "plain-name_1.0+x@y:z,w/"
+        );
+        assert_eq!(shell_escape("a b"), r"a\ b");
+        assert_eq!(shell_escape("50%"), "50%%");
+        assert_eq!(shell_escape("é ü"), r"é\ ü");
+        assert_eq!(shell_escape("a\nb"), "a'\n'b");
+        for name in [
+            "it's $5 (est)*?[1] ~#;&|<>=\"\\`!{}^",
+            "q3 notes - old/",
+            "50% off",
+        ] {
+            let (_, _, text) = split_shell_word(&shell_escape(name));
+            assert_eq!(text, name, "escaped as {}", shell_escape(name));
+            for (i, _) in name.char_indices() {
+                assert!(
+                    shell_escape(name).starts_with(&shell_escape(&name[..i])),
+                    "{name:?} at {i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_line_a_shell_runs_is_quoted() {
+        assert!(runs_in_a_shell(&PromptKind::ShellCmd, "ls"));
+        assert!(runs_in_a_shell(&PromptKind::ShellCmdCaptured, "ls"));
+        assert!(runs_in_a_shell(&PromptKind::Command, "!ls"));
+        assert!(runs_in_a_shell(&PromptKind::Command, " ;ls"));
+        assert!(!runs_in_a_shell(&PromptKind::Command, "e ls"));
+        assert!(!runs_in_a_shell(&PromptKind::CopyTo, "!ls"));
     }
 
     /// A pretend `paths::expand`, so `~` means the same thing on every machine.
