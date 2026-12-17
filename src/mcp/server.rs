@@ -50,7 +50,7 @@ pub(super) fn discover_live_socket(caller_cwd: &Path) -> Option<UnixStream> {
             continue;
         };
         mcp_log(&format!("stdio: discover trying {}", sock.display()));
-        match UnixStream::connect(&sock) {
+        match super::reach(&sock) {
             Ok(stream) => {
                 mcp_log(&format!(
                     "stdio: discovered live socket {} (pid {})",
@@ -60,20 +60,15 @@ pub(super) fn discover_live_socket(caller_cwd: &Path) -> Option<UnixStream> {
                 return Some(stream);
             }
             Err(e) => {
-                // Only delete on "no peer there" errors — connect
-                // can also fail under transient resource pressure
-                // (EAGAIN, EMFILE) where a live peer's socket
-                // would survive the next attempt. Pruning on those
-                // would race-delete a healthy peer.
-                let stale = matches!(
-                    e.kind(),
-                    std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound,
-                );
-                if stale {
-                    let _ = std::fs::remove_file(&sock);
+                // SPYC-TRAP(mcp-socket-gone-on-evidence): a refused connect
+                // proves nothing (macOS refuses past a full listen queue); a
+                // socket goes only once its pid names no process.
+                let gone = !crate::sysinfo::pid_alive(pid);
+                if gone {
+                    let _ = crate::state::private::remove(&sock);
                 }
                 mcp_log(&format!(
-                    "stdio: discover skip {}: {} (stale={stale})",
+                    "stdio: discover skip {}: {} (its spyc gone={gone})",
                     sock.display(),
                     e.kind(),
                 ));
@@ -101,13 +96,13 @@ pub(super) fn collect_project_pids(start: &Path) -> Vec<u32> {
 /// wins across every line of every sidecar.
 pub(super) fn collect_project_pids_in(start: &Path, state_dir: &Path) -> Vec<u32> {
     let start = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
-    let Ok(entries) = std::fs::read_dir(state_dir) else {
+    let Ok(entries) = crate::state::private::list(state_dir) else {
         return Vec::new();
     };
     let mut rooted: Vec<(PathBuf, u32)> = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(pid) = name
+    for entry in entries {
+        let Some(pid) = entry
+            .name
             .to_str()
             .and_then(|n| n.strip_prefix("mcp-"))
             .and_then(|n| n.strip_suffix(".root"))
@@ -115,7 +110,7 @@ pub(super) fn collect_project_pids_in(start: &Path, state_dir: &Path) -> Vec<u32
         else {
             continue;
         };
-        let Ok(recorded) = std::fs::read_to_string(entry.path()) else {
+        let Ok(recorded) = crate::state::private::read_to_string(&entry.path) else {
             continue;
         };
         for line in recorded.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -153,13 +148,9 @@ fn write_root_marker(state_dir: &Path, roots: &[&Path]) {
     let path = root_marker_path_in(state_dir, std::process::id());
     // A non-UTF-8 root would be stored lossily and later fail the
     // canonical compare → refuse; an acceptable (and safe) edge.
-    if crate::fs::write_atomic(&path, lines.join("\n").as_bytes()).is_ok() {
-        // Match the socket's owner-only posture: the file only holds
-        // directory paths, but no reason to expose project roots to other
-        // local users.
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+    // `0600`, as the socket is: the file holds only directory paths, but no
+    // reason to show project roots to other local users.
+    let _ = crate::state::private::write(&path, lines.join("\n").as_bytes());
 }
 
 /// Rewrite this process's recorded roots (#523, #99): a `spyc -r` that
@@ -173,14 +164,16 @@ pub fn record_roots(roots: &[&Path]) {
 /// Reap the sidecars and sockets of spycs that exited without tearing down
 /// (SIGKILL, a crash), which would otherwise be discovery candidates forever.
 /// Never touches a live pid's, ours included.
+/// Listed and removed through the state directory's handle
+/// (`crate::state::private`), so a link swapped in for it since spyc's start
+/// removes nothing of anyone's.
 pub fn sweep_orphan_root_markers(state_dir: &Path, our_pid: u32) -> usize {
-    let Ok(entries) = std::fs::read_dir(state_dir) else {
+    let Ok(entries) = crate::state::private::list(state_dir) else {
         return 0;
     };
     let mut removed = 0;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(|n| {
+    for entry in entries {
+        let Some(pid) = entry.name.to_str().and_then(|n| {
             let rest = n.strip_prefix("mcp-")?;
             rest.strip_suffix(".root")
                 .or_else(|| rest.strip_suffix(".sock"))?
@@ -192,7 +185,7 @@ pub fn sweep_orphan_root_markers(state_dir: &Path, our_pid: u32) -> usize {
         if pid == our_pid || crate::sysinfo::pid_alive(pid) {
             continue;
         }
-        if std::fs::remove_file(entry.path()).is_ok() {
+        if crate::state::private::remove(&entry.path).is_ok() {
             removed += 1;
         }
     }
@@ -400,18 +393,20 @@ pub fn start_socket_server(
         anyhow::bail!("no state directory ($XDG_STATE_HOME / $HOME unset) — MCP server disabled");
     };
 
-    // Ensure the parent directory exists.
+    // The state directory, made private.
     if let Some(parent) = sock.parent() {
-        std::fs::create_dir_all(parent)?;
+        crate::state::private::make_dir(parent)?;
     }
 
     // Remove stale socket from a previous run.
-    let _ = std::fs::remove_file(&sock);
+    let _ = crate::state::private::remove(&sock);
 
     // Restrict socket permissions to owner-only (0o700) so other users
     // on a shared machine cannot connect and read files or mutate the TUI.
     let old_umask = rustix::process::umask(rustix::fs::Mode::from_bits_truncate(0o077));
-    let bind_result = UnixListener::bind(&sock);
+    // Bound through the state directory's held handle where the system can
+    // name it (`state::private::held_path`).
+    let bind_result = UnixListener::bind(crate::state::private::held_path(&sock));
     rustix::process::umask(old_umask);
     let listener = bind_result.map_err(|e| socket_bind_error(e, &sock))?;
 
@@ -459,10 +454,10 @@ pub fn start_socket_server(
 /// Clean up the socket file and trusted-root sidecar on shutdown.
 pub fn cleanup_socket() {
     if let Some(sock) = socket_path() {
-        let _ = std::fs::remove_file(sock);
+        let _ = crate::state::private::remove(&sock);
     }
     if let Some(dir) = state_dir() {
-        let _ = std::fs::remove_file(root_marker_path_in(&dir, std::process::id()));
+        let _ = crate::state::private::remove(&root_marker_path_in(&dir, std::process::id()));
     }
 }
 

@@ -28,6 +28,22 @@ pub struct StagingWatch {
     tx: Sender<Seen>,
 }
 
+/// A member's staged copy handed to an editor as a copy in a private folder
+/// under the state root that spyc holds open (`App::editor_target`). The
+/// folder goes when this does.
+#[derive(Debug)]
+pub struct EditorCopy {
+    archive: PathBuf,
+    staged: PathBuf,
+    /// The copy's path, by which a failed put-back names it.
+    copy: PathBuf,
+    /// The copy's name in `folder`.
+    name: std::ffi::OsString,
+    /// The copy's size and modification time when spyc last looked.
+    seen: Option<(u64, std::time::SystemTime)>,
+    folder: crate::state::private::HeldFolder,
+}
+
 /// What a staging watch saw.
 pub(in crate::app) enum Seen {
     /// These paths changed.
@@ -51,7 +67,7 @@ impl StagingWatch {
     /// runs out of watches: the mount's checks then stat every member it
     /// recorded.
     pub(in crate::app) fn start(staging_root: &Path, wake: Sender<Message>) -> Option<Self> {
-        std::fs::create_dir_all(staging_root).ok()?;
+        crate::state::private::make_dir(staging_root).ok()?;
         let root = std::fs::canonicalize(staging_root).ok()?;
         let (tx, seen) = std::sync::mpsc::channel();
         #[cfg(test)]
@@ -143,6 +159,120 @@ impl App {
         }
     }
 
+    /// The file an editor is handed for `real`. A member's staged copy is
+    /// copied, read through the held state root, into a new private folder
+    /// under the state root that spyc holds open
+    /// (`state::private::edit_folder`), and named for the editor as the
+    /// pager names a member (`state::private::member_path`);
+    /// [`Self::put_back_edits`] reads what it saves there back through the
+    /// held folder. A member over `state::private::MAX_READ_BACK` bytes,
+    /// whose save spyc wouldn't read back, is refused. Any other file is
+    /// itself.
+    pub(in crate::app) fn editor_target(&mut self, real: &Path) -> anyhow::Result<PathBuf> {
+        use crate::state::private::{self, MAX_READ_BACK};
+        use anyhow::Context as _;
+        let Some((archive, _)) = self.staged_owner(real) else {
+            return Ok(real.to_path_buf());
+        };
+        if let Some(open) = self.runtime.editor_copies.iter().find(|c| c.staged == real) {
+            return Ok(private::member_path(&open.copy)?);
+        }
+        let name = real.file_name().context("a staged copy has a name")?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(private::open_member(real)?, MAX_READ_BACK + 1),
+            &mut bytes,
+        )
+        .with_context(|| format!("reading {}", real.display()))?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_READ_BACK {
+            anyhow::bail!(
+                "{} is more than {MAX_READ_BACK} bytes, more than spyc reads back from an editor",
+                real.display()
+            );
+        }
+        let folder = private::edit_folder()?;
+        let copy = folder.path().join(name);
+        crate::state::private::write(&copy, &bytes)
+            .with_context(|| format!("writing {}", copy.display()))?;
+        let named = private::member_path(&copy)?;
+        self.runtime.editor_copies.push(EditorCopy {
+            archive,
+            staged: real.to_path_buf(),
+            seen: folder.stamp(name),
+            copy,
+            name: name.to_os_string(),
+            folder,
+        });
+        Ok(named)
+    }
+
+    /// The file an editor is handed for `real`, watched for edits when it is
+    /// a member's staged copy ([`Self::editor_target`]); `None`, and why
+    /// flashed, when it can't be made.
+    pub(in crate::app) fn editor_file(&mut self, real: &Path) -> Option<PathBuf> {
+        self.watch_for_edits(real);
+        match self.editor_target(real) {
+            Ok(target) => Some(target),
+            Err(e) => {
+                self.state.flash_error(format!("archive: {e:#}"));
+                None
+            }
+        }
+    }
+
+    /// Put each editor's copy whose size or time changed since spyc last
+    /// looked back in its staged copy, through the held state root, when
+    /// its bytes differ from the staged ones. The copy is read through its
+    /// held folder (`state::private::HeldFolder::read`): a link, a FIFO, a
+    /// file of another user's or one past its limit there is refused and
+    /// said, never read. A copy whose mount is gone is dropped with its
+    /// folder.
+    pub(in crate::app) fn put_back_edits(&mut self) {
+        if self.runtime.editor_copies.is_empty() {
+            return;
+        }
+        let mounts = &self.state.mounts;
+        self.runtime
+            .editor_copies
+            .retain(|c| mounts.get(&c.archive).is_some());
+        let mut failed = Vec::new();
+        for c in &mut self.runtime.editor_copies {
+            let now = c.folder.stamp(&c.name);
+            if now == c.seen {
+                continue;
+            }
+            c.seen = now;
+            if now.is_none() {
+                continue;
+            }
+            let saved = match c.folder.read(&c.name, crate::state::private::MAX_READ_BACK) {
+                Ok(saved) => saved,
+                Err(e) => {
+                    failed.push(format!(
+                        "archive: {} isn't put back: {e:#}",
+                        c.copy.display()
+                    ));
+                    continue;
+                }
+            };
+            let mut staged = Vec::new();
+            let same = crate::state::private::open_member(&c.staged)
+                .and_then(|mut f| std::io::Read::read_to_end(&mut f, &mut staged))
+                .is_ok()
+                && staged == saved;
+            if !same && let Err(e) = crate::state::private::write(&c.staged, &saved) {
+                failed.push(format!(
+                    "archive: putting back {}: {e:#}; the edit is at {}",
+                    c.staged.display(),
+                    c.copy.display()
+                ));
+            }
+        }
+        for why in failed {
+            self.state.flash_error(why);
+        }
+    }
+
     /// Why the staged file `real` can't go to an editor: it is a member of a
     /// read-only mount, which could never take the edit back. `None` for any
     /// other file.
@@ -201,6 +331,7 @@ impl App {
     /// Open an already-extracted member. The pager's own planner takes it from
     /// here — by now it's an ordinary local file, so `D`'s top pane gets what
     /// `D` on a file gets.
+    /// The pager reads it through the held state root (`build_pager_view`).
     pub(super) fn open_staged_in_pager(&mut self, real: &Path, dest: PagerDest) {
         let op = match dest {
             PagerDest::TopPane => self.plan_display_in_pane(real),
@@ -332,6 +463,7 @@ impl App {
     /// member it recorded when `every` is set, or it recorded at most
     /// [`AUTO_SCAN_MAX`].
     fn edit_candidates(&mut self, every: bool) -> Vec<(PathBuf, Vec<String>)> {
+        self.put_back_edits();
         self.note_staging_edits();
         let mut out = Vec::new();
         for m in self.state.mounts.iter() {

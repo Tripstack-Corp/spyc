@@ -170,7 +170,7 @@ impl Harpoon {
     pub fn load(project: &Path) -> Self {
         let mut h = (|| -> Option<Self> {
             let path = Self::disk_path(project)?;
-            let text = std::fs::read_to_string(&path).ok()?;
+            let text = crate::state::private::read_to_string(&path).ok()?;
             let parsed: Self = toml::from_str(&text).ok()?;
             if parsed.project != project {
                 return None;
@@ -192,11 +192,8 @@ impl Harpoon {
         let Some(path) = Self::disk_path(&self.project) else {
             return Ok(());
         };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let text = toml::to_string(self).unwrap_or_default();
-        crate::fs::write_atomic(&path, text.as_bytes())
+        crate::state::private::write(&path, text.as_bytes())
     }
 }
 

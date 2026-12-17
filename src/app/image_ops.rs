@@ -427,26 +427,24 @@ pub fn raster_to_protocol(
 pub fn viewer_scratch_path(name: &str) -> Result<PathBuf, String> {
     static DIR: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = tempfile::Builder::new()
-            .prefix("spyc-view-")
-            .tempdir()
+        // `0700` whatever the umask: the images (often the user's screenshots)
+        // aren't readable by other local users while they sit here.
+        crate::state::private::temp_dir("spyc-view-")
             .map(tempfile::TempDir::keep)
-            .map_err(|e| format!("create scratch dir: {e}"))?;
-        // `tempfile` makes the directory with plain `create_dir` — 0777 & ~umask,
-        // so 0755 on a normal setup. The unguessable name is what defeats the
-        // symlink plant; this narrows it further so the images (often the user's
-        // screenshots) aren't readable by other local users while they sit here.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| format!("lock down scratch dir: {e}"))?;
-        }
-        Ok(dir)
+            .map_err(|e| format!("create scratch dir: {e:#}"))
     })
     .as_ref()
     .map(|dir| dir.join(name))
     .map_err(Clone::clone)
+}
+
+/// Write `bytes` to the viewer's scratch file `name` ([`viewer_scratch_path`])
+/// and say where it is.
+pub fn write_viewer_file(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let path = viewer_scratch_path(name)?;
+    crate::state::private::write(&path, bytes)
+        .map_err(|e| format!("write {}: {e:#}", path.display()))?;
+    Ok(path)
 }
 
 /// Why nothing can be shown inline, with the way out. Shared so the mermaid and
@@ -788,6 +786,23 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o700, "scratch dir must be user-only, got {mode:o}");
+    }
+
+    /// A file for the viewer is `0600` in its `0700` directory, at whatever
+    /// umask this process has (`state::private_tests` runs it at each).
+    #[cfg(unix)]
+    #[test]
+    fn the_viewer_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = write_viewer_file("private-probe.png", b"png").expect("a viewer file");
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = path.parent().expect("the viewer's directory");
+        assert_eq!(mode(dir), 0o700, "the viewer's directory is open to others");
+        assert_eq!(
+            mode(&path),
+            0o600,
+            "a file for the viewer is open to others"
+        );
     }
 
     /// It must NOT be a predictable path under the shared temp dir — that is

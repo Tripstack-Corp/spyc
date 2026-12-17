@@ -1733,14 +1733,27 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
     );
     assert!(alive(first.pid()), "the spyc it left runs on");
 
-    // The agent's next tool call reaches the new spyc, which has its claim.
+    // The agent's next tool call reaches the spyc it left, which closes the
+    // connection on it unanswered (`mcp::panes_moved`). The proxy follows the
+    // jar to the new spyc but never sends the call again (#1989), so the agent
+    // hears that its outcome is unknown, and a read-only call is asked again.
+    let lost = proxy
+        .answering_spyc(3)
+        .expect_err("the spyc it left answered a call after the move");
+    assert!(
+        lost.contains(
+            "spyc's connection ended during this call, so whether the call took effect is unknown"
+        ),
+        "the call the spyc it left closed on: {lost}"
+    );
+    // Asked again, it reaches the new spyc, which has its claim.
     assert_eq!(
-        proxy.answering_spyc(3),
+        proxy.answering_spyc(4),
         Ok(moved_spyc.parse::<i64>().unwrap()),
         "the agent's MCP followed its jar"
     );
     proxy.send(
-        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"list_scopes\",\"arguments\":{}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"list_scopes\",\"arguments\":{}}}",
     );
     let scopes = proxy.reply().unwrap().to_string();
     assert!(
@@ -1780,12 +1793,12 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
         "the tab's program was started again"
     );
     assert_eq!(
-        proxy.answering_spyc(5),
+        proxy.answering_spyc(6),
         Ok(i64::from(first.pid())),
         "the agent's MCP followed its jar home"
     );
     proxy.send(
-        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"list_scopes\",\"arguments\":{}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"list_scopes\",\"arguments\":{}}}",
     );
     let scopes = proxy.reply().unwrap().to_string();
     assert!(
@@ -1890,13 +1903,27 @@ fn detach_tab_moves_one_tab_into_a_session_and_attach_tab_brings_it_back() {
     });
     assert!(alive(agent), "the tab's program ended with the move");
     assert!(alive(first.pid()), "the spyc it left runs on");
+    // The agent's next tool call reaches the spyc it left, which closes the
+    // connection on it unanswered (`mcp::panes_moved`). The proxy follows the
+    // jar to the new spyc but never sends the call again (#1989), so the agent
+    // hears that its outcome is unknown, and a read-only call is asked again.
+    let lost = proxy
+        .answering_spyc(3)
+        .expect_err("the spyc it left answered a call after the move");
+    assert!(
+        lost.contains(
+            "spyc's connection ended during this call, so whether the call took effect is unknown"
+        ),
+        "the call the spyc it left closed on: {lost}"
+    );
+    // Asked again, it reaches the new spyc, which has its claim.
     assert_eq!(
-        proxy.answering_spyc(3),
+        proxy.answering_spyc(4),
         Ok(moved_spyc.parse::<i64>().unwrap()),
         "the agent's MCP followed its jar"
     );
     proxy.send(
-        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"list_scopes\",\"arguments\":{}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"list_scopes\",\"arguments\":{}}}",
     );
     let scopes = proxy.reply().unwrap().to_string();
     assert!(
@@ -1923,12 +1950,12 @@ fn detach_tab_moves_one_tab_into_a_session_and_attach_tab_brings_it_back() {
     );
     first.eventually("the tab's output shows again", || first.shows("ready-mark"));
     assert_eq!(
-        proxy.answering_spyc(5),
+        proxy.answering_spyc(6),
         Ok(i64::from(first.pid())),
         "the agent's MCP followed its jar home"
     );
     proxy.send(
-        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"list_scopes\",\"arguments\":{}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"list_scopes\",\"arguments\":{}}}",
     );
     let scopes = proxy.reply().unwrap().to_string();
     assert!(

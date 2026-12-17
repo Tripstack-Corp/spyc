@@ -1023,10 +1023,18 @@ mod tests {
         stopped_naming_it(&said, met).unwrap_or_else(|why| panic!("{why}"));
     }
 
+    /// `state` as spyc makes its state directory, `0700`: `spyc attach`
+    /// connects to a spyc's socket in no other (`state::private::connect`).
+    fn made_private(state: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
     /// A spyc's MCP socket at `<state>/mcp-<pid>.sock` that answers the one
     /// request it gets with `error`, and a notification with nothing.
     fn spyc_answering(state: &Path, pid: u32, error: serde_json::Value) {
         use std::io::Read;
+        made_private(state);
         let listener =
             std::os::unix::net::UnixListener::bind(state.join(format!("mcp-{pid}.sock"))).unwrap();
         std::thread::spawn(move || {
@@ -1153,6 +1161,7 @@ mod tests {
     /// until the client goes.
     fn spyc_silent(state: &Path, pid: u32) {
         use std::io::Read;
+        made_private(state);
         let listener =
             std::os::unix::net::UnixListener::bind(state.join(format!("mcp-{pid}.sock"))).unwrap();
         std::thread::spawn(move || {

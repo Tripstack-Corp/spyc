@@ -121,7 +121,7 @@ impl App {
                     return None;
                 }
                 for dir in self.staged_dirs(&changes) {
-                    if let Err(e) = std::fs::create_dir_all(&dir) {
+                    if let Err(e) = crate::state::private::make_dir(&dir) {
                         self.state
                             .flash_error(format!("archive: staging {}: {e:#}", dir.display()));
                         return None;
@@ -210,7 +210,7 @@ impl App {
                         deleted += 1;
                     }
                     if let Some(staged) = staged {
-                        let _ = std::fs::remove_file(&staged);
+                        let _ = crate::state::private::remove(&staged);
                     }
                 }
                 PendingChange::Rename { archive, from, to } => {

@@ -151,7 +151,7 @@ fn run_jar(all: &[OsString]) -> anyhow::Result<()> {
     start_jar(cfg, start).inspect_err(|e| {
         if crate::lock::taken()
             && !e.is::<Answered>()
-            && socket.parent().is_some_and(|d| private_dir(d).is_ok())
+            && socket.parent().is_some_and(|d| socket_dir(d).is_ok())
         {
             crate::record::note(
                 &socket,
@@ -225,7 +225,7 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
-        private_dir(dir)?;
+        socket_dir(dir)?;
     }
     // Before the socket: a jar whose lock is taken is a jar from then on.
     crate::lock::take(&cfg.socket)?;
@@ -261,19 +261,19 @@ fn start_jar(mut cfg: crate::state::Config, start: Start) -> anyhow::Result<()> 
 
 /// A jar listens only in a directory that is this user's alone: anyone else
 /// who could write there could put their own socket in its place (finding 14).
-fn private_dir(dir: &std::path::Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = dir
-        .symlink_metadata()
-        .with_context(|| format!("look at {}", dir.display()))?;
+fn socket_dir(dir: &std::path::Path) -> anyhow::Result<()> {
+    use crate::store::{Untrusted, trust_dir};
     let uid = rustix::process::getuid().as_raw();
-    if !meta.file_type().is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-        bail!(
+    match trust_dir(dir, uid) {
+        Ok(()) => Ok(()),
+        Err(Untrusted::Unseen(e)) => {
+            Err(anyhow::Error::from(e).context(format!("look at {}", dir.display())))
+        }
+        Err(_) => bail!(
             "spyc-jar: {} must be a directory of uid {uid}'s, mode 0700 and not a link; refusing to run",
             dir.display()
-        );
+        ),
     }
-    Ok(())
 }
 
 /// The jar's configuration from its flags.

@@ -11,6 +11,15 @@
 //! spyc's, stopped past its lease (#1793): it is named as held by that spyc,
 //! not answering, and is neither restored nor discarded here.
 //!
+//! A jar a saved session still holds is never offered (#1965): one a session
+//! saved as no running spyc's names, handed to the spyc that takes that
+//! session (`:detach`, `^d`, `:upgrade`, `:attach`), and one a running
+//! spyc's session names, named as held as above. Each says it has no owner
+//! for a while, as a handover lets it go before its taker takes it back. The
+//! look reads the jars before the sessions: a handover saves the session it
+//! gives before it lets any jar go, and the spyc that takes it saves it again
+//! as its own, a running spyc's.
+//!
 //! The pop-ups come up while the user may be typing into what they take for
 //! their session (D1 of the 3.0 review), so typing must not answer them. A
 //! pop-up takes only input the reader sent after the frame that first drew it
@@ -18,13 +27,13 @@
 //! keep), and ending programs takes a lowercase `d` followed by a capital
 //! `Y`, which no word typed at either case gives.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::pane::jar::orphans::Orphan;
-use crate::state::sessions::{AgentKind, SavedTab, SavedTask};
+use crate::state::sessions::{AgentKind, Manifest, SavedTab, SavedTask};
 
 use super::landing::spawn_worker;
 use super::{App, Effect, Mode, Prompt, PromptKind, Wake};
@@ -54,13 +63,32 @@ impl App {
         }
         self.runtime.orphan_jars.looked = true;
         let place = self.runtime.jar_place.clone();
+        let sessions = crate::state::sessions::sessions_dir();
         let results = self
             .runtime
             .orphan_results
             .sender_waking(self.loop_waker(Wake::PaneStart));
         spawn_worker(
             results,
-            move || crate::pane::jar::orphans::find(place),
+            move || {
+                let found = crate::pane::jar::orphans::find(place);
+                let saved: Vec<(Manifest, bool)> = sessions
+                    .as_deref()
+                    .map_or_default(crate::state::sessions::load_manifests_in)
+                    .into_iter()
+                    .map(|manifest| {
+                        let running = manifest.running();
+                        (manifest, running)
+                    })
+                    .collect();
+                let held = held_by_sessions(&saved);
+                // A jar `find` found in a running spyc's session stays, to be
+                // named as that spyc's.
+                found
+                    .into_iter()
+                    .filter(|o| o.held_by.is_some() || !held.contains(&o.socket))
+                    .collect()
+            },
             |_| Vec::new(),
         );
         true
@@ -106,21 +134,25 @@ impl App {
     pub(crate) fn apply_orphan_jars(&mut self) -> bool {
         let said = self.apply_orphan_discards();
         let landed = self.runtime.orphan_results.drain();
-        let landed: Vec<Orphan> = landed.into_iter().flatten().collect();
         if landed.is_empty() {
             return said;
         }
         let ours = self.held_jar_sockets();
-        let (held, found) = landed
+        let (held, found): (Vec<Orphan>, Vec<Orphan>) = landed
             .into_iter()
+            .flatten()
             .filter(|o| !ours.contains(&o.socket))
             .partition(|o| o.held_by.is_some());
+        let offered = found.len();
+        let named = offered > 0 || !held.is_empty();
         self.runtime.orphan_jars.found = found;
         self.runtime.orphan_jars.held = held;
+        // The look's end: `tests/handover_faults/detach_window.rs` reads this line.
+        crate::spyc_debug!("orphan jars: the look offers {offered}");
         if !self.offer_orphan_jars() {
             self.say_held_jars();
         }
-        true
+        named || said
     }
 
     /// Name the jars a running spyc that isn't answering holds, when there
@@ -380,6 +412,23 @@ impl App {
     }
 }
 
+/// The jars a saved session in `saved` still holds, each session with
+/// whether its spyc runs: one saved as no running spyc's, which a handover
+/// gives to the spyc that takes it, and one whose spyc runs. A jar named only
+/// by a session whose spyc has gone is a crash's, and is offered.
+fn held_by_sessions(saved: &[(Manifest, bool)]) -> HashSet<PathBuf> {
+    saved
+        .iter()
+        .filter(|(manifest, running)| manifest.pid.is_none() || *running)
+        .flat_map(|(manifest, _)| {
+            let tabs = (manifest.projects.iter())
+                .flat_map(|p| &p.tabs)
+                .filter_map(|t| t.jar_socket.clone());
+            tabs.chain(manifest.tasks.iter().map(|t| t.jar_socket.clone()))
+        })
+        .collect()
+}
+
 /// An orphan as the pop-up names it; one a running spyc holds, by that
 /// spyc.
 fn described(o: &Orphan) -> String {
@@ -490,6 +539,51 @@ fn agent_kind(name: &str) -> AgentKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A session naming a tab's jar at `tab` and a task's at `task`, saved
+    /// by the spyc `pid`, or as no running spyc's for `None`.
+    fn saved_by(pid: Option<u32>, tab: &str, task: &str) -> Manifest {
+        let tab: SavedTab = serde_json::from_value(serde_json::json!({
+            "command": "cat", "label": "cat", "cwd": "/", "jar_socket": tab
+        }))
+        .unwrap();
+        let mut manifest = Manifest::one_project(1, 0, "SAGE", "/", vec![tab]);
+        manifest.pid = pid;
+        manifest.tasks = vec![SavedTask {
+            title: "make".into(),
+            cmd_display: "make".into(),
+            jar_socket: PathBuf::from(task),
+        }];
+        manifest
+    }
+
+    /// #1965: a session saved as no running spyc's is being handed to the
+    /// spyc that takes it: its tabs' and tasks' jars are that spyc's, though
+    /// each says it has no owner until then.
+    #[test]
+    fn a_handed_over_sessions_jars_are_held() {
+        let saved = saved_by(None, "/j/tab.sock", "/j/task.sock");
+        let held = held_by_sessions(&[(saved, false)]);
+        assert!(held.contains(Path::new("/j/tab.sock")), "{held:?}");
+        assert!(held.contains(Path::new("/j/task.sock")), "{held:?}");
+    }
+
+    /// A running spyc's session holds its jars, one it is taking back
+    /// included: a taker saves the session it took as its own.
+    #[test]
+    fn a_running_spycs_sessions_jars_are_held() {
+        let saved = saved_by(Some(4242), "/j/tab.sock", "/j/task.sock");
+        let held = held_by_sessions(&[(saved, true)]);
+        assert_eq!(held.len(), 2, "{held:?}");
+    }
+
+    /// The jars of a session whose spyc has gone are a crash's: offered.
+    #[test]
+    fn a_gone_spycs_sessions_jars_are_offered() {
+        let saved = saved_by(Some(4242), "/j/tab.sock", "/j/task.sock");
+        let held = held_by_sessions(&[(saved, false)]);
+        assert!(held.is_empty(), "{held:?}");
+    }
 
     /// #1720: a jar's `describe` gives its program's directory as text, any
     /// byte that isn't UTF-8 replaced, so the tab restored around an orphan

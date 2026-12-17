@@ -258,8 +258,10 @@ worse.
 Every jar starts from spyc's store of jar binaries, `jar-bin/` under the
 state directory: copies of the `spyc-jar` installed beside spyc, each
 checked to be this build's when spyc starts. The store is yours alone, and
-its copies read-only. A process running as you can replace a copy, as it
-could replace spyc itself.
+its copies `0700`, run and read by you alone. spyc runs a copy only when it
+is a file of yours, not a link, that no one else can write. A jar moving to
+a copy in the store checks the same before it runs it. A process running
+as you can replace a copy, as it could replace spyc itself.
 
 After you install a new spyc, it asks each jar to move to the new build in
 place: the jar runs the new binary once as a check, handing it the jar's
@@ -319,6 +321,49 @@ Three other requests need no token: `spyc/behind` says whether a newer
 spyc is installed, `spyc/statusline` lets any process of yours set the
 figures a tab's status line shows, and `spyc/disconnected` makes spyc show
 a message naming a process id.
+
+### The state directory
+
+spyc keeps its state in `$XDG_STATE_HOME/spyc` (else
+`~/.local/state/spyc`): saved sessions, which `spyc -r` starts again, the
+startup-tab approvals, the jars' tokens, histories, logs and the graveyard.
+Whatever your umask, every directory spyc makes there is `0700` and every
+file `0600`. spyc trusts a directory there by the same check as the jars'
+socket directories: yours, not a link, and closed to group and other. It
+opens no file there through a link, and reads, restores or writes through
+none that isn't yours. A file of yours there that group or other could
+write isn't read either; when spyc adds to one, it moves it aside as
+`NAME.open-to-others`, says so once, and starts a new file. A FIFO or a device there, or anything else that
+isn't a plain file, is refused at once rather than waited on. An agent's `spyc --mcp`, its status hook and
+`spyc attach` connect to a spyc's socket there only when its directory
+passes that check, the socket is yours and not a link, and the program
+listening at it runs as you; a refusal says why on stderr.
+
+When spyc starts, it looks at the state directory and each folder in it.
+One of yours that is open to group or other is closed to `0700`, and spyc
+says so once on stderr. One that belongs to another user, or a link anywhere in
+the state directory, stops spyc before it does anything else: it prints the
+path and its owner (for a link, who made it) and exits, since it runs nothing without its state. Check who made that
+directory before you move it aside.
+
+spyc looks at the folders above the state directory too, up to your home.
+One of yours that is open to group or other is closed to `0700` and said
+once; one that belongs to another user stops spyc with its path and owner,
+since that user could put a link in place of the state directory once spyc
+had looked. spyc then holds the state directory open: every file it opens
+or makes there is reached from that handle a folder at a time, never
+through a link, so a link put in its place later leads nowhere.
+
+Files spyc writes for you in your own directories (a copy, a saved pager
+buffer, an extracted archive, a restored file) keep your umask.
+
+The temporary directories spyc makes are `0700` whatever your umask, and
+the files it writes in them `0600`: a `!` capture's output, an image or a
+diagram it hands your viewer, a pager buffer it opens in your editor, a tab's
+launch record, an archive it checks after writing it, and a removed
+worktree's changed files on their way to the graveyard, which keep their own
+modes inside it. The nameless files spyc hands a program it runs as its input
+or output, a jar's token among them, are `0600` too.
 
 ### Crash reports
 

@@ -1,0 +1,221 @@
+//! Which MCP sockets discovery removes (#2052): a socket stays while its pid
+//! names a process, whoever holds that pid now, and goes once it names none,
+//! whatever the file at the socket's name is. Discovery and the start-up sweep
+//! judge a socket alike.
+
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::super::server::discover_live_socket;
+use super::super::{report_stream, socket_path_for, state_dir, sweep_orphan_root_markers};
+use super::{refusing, touch_root_marker};
+use crate::fork_lock::Fork;
+
+/// A live process that is not spyc, ended on drop.
+struct Other(std::process::Child);
+
+impl Other {
+    fn new() -> Self {
+        Self(
+            std::process::Command::new("sleep")
+                .arg("300")
+                .fork_spawn()
+                .unwrap(),
+        )
+    }
+
+    fn pid(&self) -> u32 {
+        self.0.id()
+    }
+}
+
+impl Drop for Other {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A gone spyc's socket and sidecar under `pid`, its listener closed.
+fn stale_socket(pid: u32, root: &Path) -> PathBuf {
+    touch_root_marker(&state_dir().unwrap(), pid, root);
+    let sock = socket_path_for(pid).unwrap();
+    refusing(&sock);
+    sock
+}
+
+/// A live spyc: a listener under this test's pid that takes every connect.
+fn live_spyc(root: &Path) -> PathBuf {
+    touch_root_marker(&state_dir().unwrap(), std::process::id(), root);
+    let sock = socket_path_for(std::process::id()).unwrap();
+    let listener = UnixListener::bind(&sock).unwrap();
+    std::thread::spawn(move || {
+        for c in listener.incoming() {
+            drop(c);
+        }
+    });
+    sock
+}
+
+/// The socket a stream reached.
+fn peer(s: &UnixStream) -> Option<PathBuf> {
+    s.peer_addr()
+        .ok()
+        .and_then(|a| a.as_pathname().map(Path::to_path_buf))
+}
+
+/// Discovery on another thread, its wait bounded so that a hang reports: the
+/// socket it reached, if any.
+fn discover_within(state: &Path, cwd: &Path) -> Option<PathBuf> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (state, cwd) = (state.to_path_buf(), cwd.to_path_buf());
+    std::thread::spawn(move || {
+        let got = crate::state::with_state_root(&state, || discover_live_socket(&cwd));
+        let _ = tx.send(got.as_ref().and_then(peer));
+    });
+    let mut got = None;
+    crate::patience::until("discovery to answer", Duration::from_millis(10), || {
+        got = rx.try_recv().ok();
+        got.is_some()
+    });
+    got.expect("patience::until returns once discovery answered")
+}
+
+/// Gone spycs' sockets under pids that other processes hold now are kept, and
+/// discovery, and a status hook naming one of them, still reach the live spyc
+/// beside them every time.
+#[test]
+fn a_reused_pids_socket_is_kept_and_the_live_spyc_is_still_found() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(state.path(), || {
+        let others: Vec<Other> = (0..4).map(|_| Other::new()).collect();
+        let stale: Vec<PathBuf> = others
+            .iter()
+            .map(|o| stale_socket(o.pid(), project.path()))
+            .collect();
+        let live = live_spyc(project.path());
+        for i in 0..200 {
+            let s = discover_live_socket(project.path())
+                .unwrap_or_else(|| panic!("round {i}: discovery found no spyc"));
+            assert_eq!(
+                peer(&s).as_deref(),
+                Some(live.as_path()),
+                "round {i}: discovery reached a socket not the live spyc's"
+            );
+        }
+        let named = stale[0].to_str().unwrap();
+        for i in 0..50 {
+            let s = report_stream(named, Some("pane"), project.path(), None)
+                .unwrap_or_else(|| panic!("hook round {i}: the hook reached no spyc"));
+            assert_eq!(
+                peer(&s).as_deref(),
+                Some(live.as_path()),
+                "hook round {i}: the hook reached a socket not the live spyc's"
+            );
+        }
+        for s in &stale {
+            assert!(
+                s.symlink_metadata().is_ok(),
+                "a reused pid's socket was removed: {}",
+                s.display()
+            );
+        }
+    });
+}
+
+/// Under a gone pid, a regular file, a symlink, a socket no one may connect
+/// to and a FIFO at a socket's name are removed, a symlink's target is kept
+/// and a directory is left; under a live pid a regular file is kept; and
+/// discovery returns, having found no spyc.
+#[test]
+fn a_gone_pids_file_that_is_not_a_listening_socket_is_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let target_dir = tempfile::tempdir().unwrap();
+    let target = target_dir.path().join("target");
+    std::fs::write(&target, b"keep me").unwrap();
+    crate::state::with_state_root(state.path(), || {
+        let dir = state_dir().unwrap();
+        let other = Other::new();
+        let named = |pid: u32| {
+            touch_root_marker(&dir, pid, project.path());
+            socket_path_for(pid).unwrap()
+        };
+        let file = named(999_999_960);
+        std::fs::write(&file, b"x").unwrap();
+        let directory = named(999_999_961);
+        std::fs::create_dir(&directory).unwrap();
+        let link = named(999_999_962);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let fifo = named(999_999_964);
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .fork_status()
+                .unwrap()
+                .success()
+        );
+        let mut removed = vec![file, link, fifo];
+        // Root connects whatever the mode, so the refused-by-mode case needs
+        // another user.
+        let held = (!rustix::process::geteuid().is_root()).then(|| {
+            let locked = named(999_999_963);
+            let held = UnixListener::bind(&locked).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            removed.push(locked);
+            held
+        });
+        let live_file = named(other.pid());
+        std::fs::write(&live_file, b"x").unwrap();
+
+        let got = discover_within(state.path(), project.path());
+        assert_eq!(got, None, "discovery found a spyc");
+        assert!(target.exists(), "discovery removed a symlink's target");
+        assert!(directory.is_dir(), "discovery removed a directory");
+        assert!(
+            live_file.symlink_metadata().is_ok(),
+            "a live pid's file was removed"
+        );
+        for p in &removed {
+            assert!(
+                p.symlink_metadata().is_err(),
+                "a gone pid's {} was kept",
+                p.display()
+            );
+        }
+        drop(held);
+    });
+}
+
+/// Discovery and the start-up sweep keep the same sockets, under a live pid, a
+/// gone one, 0 and the largest `u32`.
+#[test]
+fn discovery_and_the_start_up_sweep_keep_the_same_sockets() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(state.path(), || {
+        let dir = state_dir().unwrap();
+        let other = Other::new();
+        let pids = [other.pid(), 999_999_950, 0, u32::MAX];
+        let set_up = || {
+            for &p in &pids {
+                touch_root_marker(&dir, p, project.path());
+                refusing(&socket_path_for(p).unwrap());
+            }
+        };
+        let kept = || pids.map(|p| socket_path_for(p).unwrap().symlink_metadata().is_ok());
+        set_up();
+        assert!(discover_live_socket(project.path()).is_none());
+        let after_discovery = kept();
+        set_up();
+        sweep_orphan_root_markers(&dir, std::process::id());
+        assert_eq!(
+            after_discovery,
+            kept(),
+            "discovery and the start-up sweep judge a socket differently"
+        );
+    });
+}
