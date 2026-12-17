@@ -213,39 +213,47 @@ fn an_empty_session_file_keeps_every_gone_jar() {
     });
 }
 
-/// A session a newer spyc saved, in a format this spyc doesn't know, is read
-/// for its jars' sockets alone, its other fields passed over: the gone jar
-/// it names is left for the newer spyc's restore, and one it doesn't name is
-/// taken.
+/// A session a newer spyc saved, in a format newer than this spyc writes,
+/// may name a socket in a way this spyc doesn't know: the sweep keeps every
+/// gone jar while it is there, the one it names in this format's way and the
+/// one it names in no way this spyc reads (#1934).
 #[test]
-fn a_session_a_newer_spyc_saved_keeps_the_gone_jars_it_names() {
-    let dir = super::super::test_dir::TestDir::new("pv");
-    crate::state::with_state_root(dir.path(), || {
-        let (place, socket) = a_gone_jar_in(dir.path());
-        let unnamed = place.socket("unnamed");
-        stale_socket(&unnamed);
-        let mut newer = serde_json::to_value(naming(1, 1, &[&socket])).unwrap();
-        newer["version"] = serde_json::json!(crate::state::sessions::MANIFEST_VERSION + 1);
-        newer["a_later_field"] = serde_json::json!({ "what": "a newer spyc's" });
-        let sessions = dir.path().join("sessions");
-        std::fs::create_dir_all(&sessions).unwrap();
-        std::fs::write(
-            sessions.join("1.json"),
-            serde_json::to_string_pretty(&newer).unwrap(),
-        )
-        .unwrap();
+fn a_session_a_newer_spyc_saved_keeps_every_gone_jar() {
+    for shape in [
+        "jar_socket",
+        "jar.socket",
+        "jar_socket as an object",
+        "jar_sockets",
+    ] {
+        let dir = super::super::test_dir::TestDir::new("pv");
+        crate::state::with_state_root(dir.path(), || {
+            let (place, socket, unnamed) = two_gone_jars_in(dir.path());
+            let task = match shape {
+                "jar_socket" => serde_json::json!({ "title": "x", "jar_socket": socket }),
+                "jar.socket" => serde_json::json!({ "title": "x", "jar": { "socket": socket } }),
+                "jar_socket as an object" => {
+                    serde_json::json!({ "title": "x", "jar_socket": { "path": socket } })
+                }
+                _ => serde_json::json!({ "title": "x", "jar_sockets": [socket] }),
+            };
+            let newer = serde_json::json!({
+                "version": crate::state::sessions::MANIFEST_VERSION + 1,
+                "id": 1,
+                "tasks": [task],
+                "a_later_field": { "what": "a newer spyc's" },
+            });
+            put_session_file(dir.path(), "1.json", newer.to_string().as_bytes());
 
-        let swept = sweep(&place, Duration::ZERO);
+            let swept = sweep(&place, Duration::ZERO);
 
-        assert!(
-            left(&socket),
-            "an older spyc's sweep took a gone jar a newer spyc's saved session names: swept {swept}"
-        );
-        assert!(
-            !unnamed.exists(),
-            "a gone jar no saved session names is left beside a newer spyc's session"
-        );
-    });
+            assert!(
+                left(&socket) && left(&unnamed),
+                "an older spyc's sweep took a gone jar beside a newer spyc's saved session naming its socket as {shape}, a format it doesn't know: swept {swept} (named left: {}, unnamed left: {})",
+                left(&socket),
+                left(&unnamed)
+            );
+        });
+    }
 }
 
 /// A sessions directory this user can't read keeps every gone jar: none of
@@ -368,6 +376,529 @@ fn a_session_naming_a_socket_through_a_linked_directory_keeps_its_gone_jar() {
         assert!(
             left(&socket),
             "a sweep took a gone jar a saved session names through a link to its directory: swept {swept}"
+        );
+    });
+}
+
+/// A place in `root` with two gone jars' sockets in it, their locks free: one a
+/// test's session names, one none does.
+fn two_gone_jars_in(root: &Path) -> (Place, std::path::PathBuf, std::path::PathBuf) {
+    let (place, named) = a_gone_jar_in(root);
+    let unnamed = place.socket("unnamed");
+    stale_socket(&unnamed);
+    (place, named, unnamed)
+}
+
+/// Put `bytes` in `root`'s sessions directory as the file `name`, `0600` and
+/// this user's, as spyc's own saves are.
+fn put_session_file(root: &Path, name: &str, bytes: &[u8]) {
+    crate::state::private::write(&root.join("sessions").join(name), bytes).unwrap();
+}
+
+/// The inode of the file at `path`.
+fn inode(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).unwrap().ino()
+}
+
+/// What a sweep beside a FIFO in the sessions directory, or a link to one,
+/// did: whether it opened the FIFO to read and so waited for a writer (the
+/// test is one only while a reader waits), how many it took, and whether it
+/// left the jar a saved session names and the one none does.
+fn sweep_beside_a_fifo(prefix: &str, through_a_link: bool) -> (bool, usize, bool, bool) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = super::super::test_dir::TestDir::new(prefix);
+    crate::state::with_state_root(dir.path(), || {
+        let (place, named, unnamed) = two_gone_jars_in(dir.path());
+        crate::state::sessions::save_session(&naming(1, 1, &[&named])).unwrap();
+        let sessions = dir.path().join("sessions");
+        let fifo = if through_a_link {
+            dir.path().join("fifo")
+        } else {
+            sessions.join("7.json")
+        };
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .fork_status()
+            .unwrap();
+        assert!(made.success(), "premise: mkfifo {}", fifo.display());
+        if through_a_link {
+            std::os::unix::fs::symlink(&fifo, sessions.join("7.json")).unwrap();
+        }
+        let nonblocking = i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).unwrap();
+        let sweeper = std::thread::spawn(move || sweep(&place, Duration::ZERO));
+        let mut waited = false;
+        crate::patience::until(
+            "the sweep returns or waits on the FIFO",
+            Duration::from_millis(5),
+            || {
+                waited = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(nonblocking)
+                    .open(&fifo)
+                    .is_ok();
+                waited || sweeper.is_finished()
+            },
+        );
+        let swept = sweeper.join().unwrap();
+        (waited, swept, left(&named), left(&unnamed))
+    })
+}
+
+/// A FIFO in the sessions directory is no session a restore reads
+/// (`state::private` opens none): the sweep never opens it to read, which
+/// would wait for a writer and hold every jar start after it, and passes it
+/// over (#1934).
+#[test]
+fn a_fifo_in_the_sessions_directory_never_holds_the_sweep() {
+    let (waited, swept, named, unnamed) = sweep_beside_a_fifo("pf", false);
+
+    assert!(
+        !waited,
+        "the jar sweep opened a FIFO in the sessions directory to read and waited for a writer: swept {swept}"
+    );
+    assert!(
+        named && !unnamed,
+        "a sweep beside a FIFO in the sessions directory didn't pass it over as a restore does: swept {swept} (named left: {named}, unnamed left: {unnamed})"
+    );
+}
+
+/// The same through a link in the sessions directory to a FIFO elsewhere.
+#[test]
+fn a_link_to_a_fifo_in_the_sessions_directory_never_holds_the_sweep() {
+    let (waited, swept, named, unnamed) = sweep_beside_a_fifo("pq", true);
+
+    assert!(
+        !waited,
+        "the jar sweep followed a link in the sessions directory to a FIFO and waited on it for a writer: swept {swept}"
+    );
+    assert!(
+        named && !unnamed,
+        "a sweep beside a link to a FIFO didn't pass it over as a restore does: swept {swept} (named left: {named}, unnamed left: {unnamed})"
+    );
+}
+
+/// Two session files changed in place between their reads, each at the inode
+/// it was listed with, the jar's name moving from the second to the first:
+/// the jar was named on the disk before the read and after it, so the sweep
+/// leaves it (#1934).
+#[test]
+fn a_session_file_changed_at_its_listed_inode_is_read_again() {
+    let dir = super::super::test_dir::TestDir::new("pi");
+    crate::state::with_state_root(dir.path(), || {
+        let (place, named, unnamed) = two_gone_jars_in(dir.path());
+        crate::state::sessions::save_session(&naming(1, 1, &[])).unwrap();
+        crate::state::sessions::save_session(&naming(2, 2, &[&named])).unwrap();
+        let sessions = dir.path().join("sessions");
+        let (first, second) = (sessions.join("1.json"), sessions.join("2.json"));
+        let listed = (inode(&first), inode(&second));
+        let now_first = serde_json::to_vec(&naming(1, 3, &[&named])).unwrap();
+        let now_second = serde_json::to_vec(&naming(2, 4, &[])).unwrap();
+        let (at_first, at_second) = (first.clone(), second.clone());
+        crate::state::sessions::mid_read::before_reads_for_test(move |path| {
+            if path != at_second {
+                return true;
+            }
+            for (file, text) in [(&at_first, &now_first), (&at_second, &now_second)] {
+                use std::io::Write as _;
+                let mut f = std::fs::OpenOptions::new()
+                    .write(true)
+                    .truncate(true)
+                    .open(file)
+                    .unwrap();
+                f.write_all(text).unwrap();
+            }
+            false
+        });
+
+        let swept = sweep(&place, Duration::ZERO);
+
+        assert_eq!(
+            (inode(&first), inode(&second)),
+            listed,
+            "premise: each file at the inode it was listed with"
+        );
+        assert!(
+            left(&named),
+            "a sweep took a gone jar named on the disk before and after: its name moved between two session files changed mid-read, each at the inode it was listed with, swept {swept}"
+        );
+        assert!(
+            !left(&unnamed),
+            "premise: the read settles and takes the jar none names"
+        );
+    });
+}
+
+/// The same through spyc's own saves, each a new file renamed into place, so
+/// a file system that hands a freed inode to the next new file can leave
+/// each at the inode it was listed with. Whether it does is the file
+/// system's, so a run that reuses none checks the re-list alone: evidence,
+/// beside the test above.
+#[test]
+fn saves_that_reuse_the_listed_inodes_never_hide_a_moved_name() {
+    let mut hidden = Vec::new();
+    for saves in 1..=3 {
+        for interleaved in [true, false] {
+            for _ in 0..4 {
+                let dir = super::super::test_dir::TestDir::new("pj");
+                crate::state::with_state_root(dir.path(), || {
+                    let (place, named, _) = two_gone_jars_in(dir.path());
+                    crate::state::sessions::save_session(&naming(1, 1, &[])).unwrap();
+                    crate::state::sessions::save_session(&naming(2, 2, &[&named])).unwrap();
+                    let sessions = dir.path().join("sessions");
+                    let (first, second) = (sessions.join("1.json"), sessions.join("2.json"));
+                    let listed = (inode(&first), inode(&second));
+                    let (at_second, moved) = (second.clone(), named.clone());
+                    crate::state::sessions::mid_read::before_reads_for_test(move |path| {
+                        if path != at_second {
+                            return true;
+                        }
+                        let save = crate::state::sessions::save_session;
+                        for epoch in (10..).step_by(2).take(saves) {
+                            save(&naming(1, epoch, &[&moved])).unwrap();
+                            if interleaved {
+                                save(&naming(2, epoch + 1, &[])).unwrap();
+                            }
+                        }
+                        for epoch in (100..).take(if interleaved { 0 } else { saves }) {
+                            save(&naming(2, epoch, &[])).unwrap();
+                        }
+                        false
+                    });
+
+                    let swept = sweep(&place, Duration::ZERO);
+
+                    let reused = (inode(&first), inode(&second)) == listed;
+                    if !left(&named) {
+                        hidden.push(format!(
+                            "{saves} save(s) each, interleaved {interleaved}, both inodes as listed {reused}, swept {swept}"
+                        ));
+                    }
+                });
+            }
+        }
+    }
+    assert!(
+        hidden.is_empty(),
+        "a sweep took a gone jar named on the disk before and after, its name moved between two files saved over mid-read: {hidden:?}"
+    );
+}
+
+/// A saved session naming a socket by bytes that don't decode, a number
+/// past 255 among them beside its lossy text, names a socket the read can't
+/// know: the sweep keeps every gone jar while it is there (#1934).
+#[test]
+fn socket_bytes_that_do_not_decode_keep_every_gone_jar() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = super::super::test_dir::TestDir::new("pw");
+    let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"r\xe9"));
+    std::fs::create_dir(&odd).unwrap();
+    crate::state::with_state_root(&odd, || {
+        let (place, named, unnamed) = two_gone_jars_in(&odd);
+        crate::state::sessions::save_session(&naming(1, 1, &[])).unwrap();
+        let mut bytes: Vec<serde_json::Value> = named
+            .as_os_str()
+            .as_bytes()
+            .iter()
+            .map(|b| (*b).into())
+            .collect();
+        bytes.push(300.into());
+        let session = serde_json::json!({
+            "version": crate::state::sessions::MANIFEST_VERSION,
+            "id": 2,
+            "tasks": [{
+                "title": "x",
+                "cmd_display": "x",
+                "jar_socket": named.to_string_lossy(),
+                "jar_socket_bytes": bytes,
+            }],
+        });
+        put_session_file(&odd, "2.json", session.to_string().as_bytes());
+
+        let swept = sweep(&place, Duration::ZERO);
+
+        assert!(
+            left(&named) && left(&unnamed),
+            "a sweep took a gone jar beside a session naming a socket by bytes that don't decode, which it can't know: swept {swept} (named left: {}, unnamed left: {})",
+            left(&named),
+            left(&unnamed)
+        );
+    });
+}
+
+/// A session a spyc saved before #1821 names a socket whose path isn't UTF-8
+/// by its text alone, each byte that isn't UTF-8 read as U+FFFD: the sweep
+/// leaves the gone jar whose socket's path reads as that text (#1934).
+#[test]
+fn a_session_naming_a_socket_by_its_lossy_text_alone_keeps_its_gone_jar() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = super::super::test_dir::TestDir::new("px");
+    let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"r\xe9"));
+    std::fs::create_dir(&odd).unwrap();
+    crate::state::with_state_root(&odd, || {
+        let (place, named, unnamed) = two_gone_jars_in(&odd);
+        let session = serde_json::json!({
+            "version": crate::state::sessions::MANIFEST_VERSION,
+            "id": 1,
+            "tasks": [{ "title": "x", "cmd_display": "x", "jar_socket": named.to_string_lossy() }],
+        });
+        put_session_file(&odd, "1.json", session.to_string().as_bytes());
+
+        let swept = sweep(&place, Duration::ZERO);
+
+        assert!(
+            left(&named),
+            "a sweep took a gone jar an older spyc's saved session names by its socket's lossy text: swept {swept}"
+        );
+        assert!(
+            !left(&unnamed),
+            "a gone jar no saved session names is left beside an older spyc's session"
+        );
+    });
+}
+
+/// A session naming a socket through a link to its directory whose name
+/// isn't UTF-8 names it by its saved bytes, which resolve, and not by its
+/// text, which doesn't (#1934).
+#[test]
+fn a_session_naming_a_socket_through_a_non_utf8_link_names_it_by_its_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = super::super::test_dir::TestDir::new("py");
+    crate::state::with_state_root(dir.path(), || {
+        let (place, socket) = a_gone_jar_in(dir.path());
+        let alias = dir.path().join(std::ffi::OsStr::from_bytes(b"l\xff"));
+        std::os::unix::fs::symlink(&place.dirs[0], &alias).unwrap();
+        let spelled = alias.join(socket.strip_prefix(&place.dirs[0]).unwrap());
+        assert_eq!(
+            socket_state(&spelled),
+            SocketState::Stale,
+            "premise: one socket, two spellings"
+        );
+        crate::state::sessions::save_session(&naming(1, 1, &[&spelled])).unwrap();
+
+        let swept = sweep(&place, Duration::ZERO);
+
+        assert!(
+            left(&socket),
+            "a sweep took a gone jar a saved session names by its bytes, through a link whose name isn't UTF-8: swept {swept}"
+        );
+    });
+}
+
+/// A bad session file whose write time is ahead of the clock, as one saved
+/// before the clock was set back reads, goes once `MAX_SESSIONS` readable
+/// saves are there, as any bad file does: what it keeps is bounded whatever
+/// its date (#1934).
+#[test]
+fn a_bad_session_file_dated_ahead_of_the_clock_goes_after_max_sessions_saves() {
+    let dir = super::super::test_dir::TestDir::new("pa");
+    crate::state::with_state_root(dir.path(), || {
+        let (place, _, unnamed) = two_gone_jars_in(dir.path());
+        crate::state::sessions::save_session(&naming(1, 1, &[])).unwrap();
+        let bad = dir.path().join("sessions").join("1.json");
+        std::fs::write(&bad, b"").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&bad)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + Duration::from_hours(24))
+            .unwrap();
+
+        let max = crate::state::sessions::MAX_SESSIONS;
+        for id in (2..).take(max) {
+            crate::state::sessions::save_session(&naming(id, id, &[])).unwrap();
+        }
+        let there = bad.exists();
+        let swept = sweep(&place, Duration::ZERO);
+
+        assert!(
+            !there && !left(&unnamed),
+            "an empty session file dated a day ahead of the clock outlived {max} readable saves (there: {there}), and a sweep still kept every gone jar: swept {swept}"
+        );
+    });
+}
+
+/// One session moving to a new file mid-read settles on the read's next
+/// pass, so the sweep still takes the gone jar no session names (#1934).
+#[test]
+fn a_session_moving_mid_read_settles_and_the_sweep_takes_the_jar_none_names() {
+    let dir = super::super::test_dir::TestDir::new("pm");
+    crate::state::with_state_root(dir.path(), || {
+        let (place, named, unnamed) = two_gone_jars_in(dir.path());
+        crate::state::sessions::save_session(&naming(1, 1, &[&named])).unwrap();
+        let moved = named.clone();
+        crate::state::sessions::mid_read::after_listing_for_test(move || {
+            crate::state::sessions::save_session_durably(&naming(2, 2, &[&moved])).unwrap();
+            crate::state::sessions::remove_session(1).unwrap();
+        });
+
+        let swept = sweep(&place, Duration::ZERO);
+
+        assert!(
+            left(&named),
+            "a sweep took a gone jar a session moving mid-read names"
+        );
+        assert!(
+            !left(&unnamed),
+            "a read never settled after one session moved mid-read: the sweep kept a gone jar no session names (swept {swept})"
+        );
+    });
+}
+
+/// A listing that changes at every pass of the read, a new session file
+/// each time, reads as unsure after the read's passes run out: the sweep
+/// keeps every gone jar, and returns (#1934).
+#[test]
+fn a_listing_that_never_settles_keeps_every_gone_jar() {
+    let dir = super::super::test_dir::TestDir::new("pn");
+    crate::state::with_state_root(dir.path(), || {
+        let (place, named, unnamed) = two_gone_jars_in(dir.path());
+        crate::state::sessions::save_session(&naming(1, 1, &[&named])).unwrap();
+        let sessions = dir.path().join("sessions");
+        let mut passes = 0;
+        crate::state::sessions::mid_read::after_listings_for_test(move || {
+            passes += 1;
+            crate::state::private::write(&sessions.join(format!("{}.json", 100 + passes)), b"{}")
+                .unwrap();
+            passes < 50
+        });
+
+        let swept = sweep(&place, Duration::ZERO);
+
+        assert!(
+            left(&named) && left(&unnamed),
+            "a sweep took a gone jar while the sessions' listing changed at every pass: swept {swept}"
+        );
+    });
+}
+
+/// A session file a restore reads but no spyc follows as a session keeps
+/// every gone jar while it is there; a link or a directory a restore passes
+/// over (`state::private` opens none) names nothing, as it names nothing a
+/// restore takes back (#1934).
+#[test]
+fn session_files_no_spyc_follows_keep_every_gone_jar_and_those_a_restore_passes_over_name_nothing()
+{
+    let valid = serde_json::to_string(&naming(9, 9, &[])).unwrap();
+    let mut bom = b"\xef\xbb\xbf".to_vec();
+    bom.extend_from_slice(valid.as_bytes());
+    let unsure: Vec<(&str, Vec<u8>)> = vec![
+        ("an empty file", Vec::new()),
+        (
+            "a session cut inside its last brace",
+            valid.as_bytes()[..valid.len() - 1].to_vec(),
+        ),
+        ("a JSON array", b"[]".to_vec()),
+        (
+            "an array holding a session",
+            format!("[{valid}]").into_bytes(),
+        ),
+        ("a number", b"42".to_vec()),
+        ("a string", b"\"x\"".to_vec()),
+        ("null", b"null".to_vec()),
+        ("true", b"true".to_vec()),
+        ("a session after a BOM", bom),
+        (
+            "a session with trailing garbage",
+            format!("{valid}\n}}garbage").into_bytes(),
+        ),
+        (
+            "200 nested arrays",
+            format!("{}{}", "[".repeat(200), "]".repeat(200)).into_bytes(),
+        ),
+        ("a byte that isn't UTF-8", b"{\"title\": \"\xff\"}".to_vec()),
+        (
+            "a version that isn't a number",
+            b"{\"version\": \"3\"}".to_vec(),
+        ),
+        (
+            "a jar_socket that isn't text",
+            b"{\"tasks\": [{\"jar_socket\": [\"/x.sock\"]}]}".to_vec(),
+        ),
+    ];
+    for (case, bytes) in unsure {
+        let dir = super::super::test_dir::TestDir::new("pt");
+        crate::state::with_state_root(dir.path(), || {
+            let (place, named, unnamed) = two_gone_jars_in(dir.path());
+            crate::state::sessions::save_session(&naming(1, 1, &[&named])).unwrap();
+            put_session_file(dir.path(), "9.json", &bytes);
+
+            let swept = sweep(&place, Duration::ZERO);
+
+            assert!(
+                left(&named) && left(&unnamed),
+                "a sweep took a gone jar beside a session file no spyc follows, {case}: swept {swept}"
+            );
+        });
+    }
+    for case in [
+        "a dangling link",
+        "a link to a directory",
+        "a link to itself",
+        "a link to a session elsewhere",
+        "a directory",
+    ] {
+        let dir = super::super::test_dir::TestDir::new("pt");
+        crate::state::with_state_root(dir.path(), || {
+            let (place, named, unnamed) = two_gone_jars_in(dir.path());
+            crate::state::sessions::save_session(&naming(1, 1, &[&named])).unwrap();
+            let at = dir.path().join("sessions").join("9.json");
+            match case {
+                "a dangling link" => {
+                    std::os::unix::fs::symlink(dir.path().join("nothing"), &at).unwrap();
+                }
+                "a link to a directory" => std::os::unix::fs::symlink(dir.path(), &at).unwrap(),
+                "a link to itself" => std::os::unix::fs::symlink(&at, &at).unwrap(),
+                "a link to a session elsewhere" => {
+                    let elsewhere = dir.path().join("elsewhere.json");
+                    let naming_it = serde_json::to_vec(&naming(9, 9, &[&unnamed])).unwrap();
+                    std::fs::write(&elsewhere, naming_it).unwrap();
+                    std::os::unix::fs::symlink(&elsewhere, &at).unwrap();
+                }
+                _ => std::fs::create_dir(&at).unwrap(),
+            }
+
+            let swept = sweep(&place, Duration::ZERO);
+
+            assert!(
+                left(&named) && !left(&unnamed),
+                "a sweep beside {case} in the sessions directory didn't pass it over as a restore does: swept {swept} (named left: {}, unnamed left: {})",
+                left(&named),
+                left(&unnamed)
+            );
+        });
+    }
+}
+
+/// Files saved over (renamed into place) between their reads, the jar's
+/// name moving from the second to the first, are read again (#1934).
+#[test]
+fn files_saved_over_between_their_reads_are_read_again() {
+    let dir = super::super::test_dir::TestDir::new("po");
+    crate::state::with_state_root(dir.path(), || {
+        let (place, named, unnamed) = two_gone_jars_in(dir.path());
+        crate::state::sessions::save_session(&naming(1, 1, &[])).unwrap();
+        crate::state::sessions::save_session(&naming(2, 2, &[&named])).unwrap();
+        let at_second = dir.path().join("sessions").join("2.json");
+        let moved = named.clone();
+        crate::state::sessions::mid_read::before_reads_for_test(move |path| {
+            if path != at_second {
+                return true;
+            }
+            crate::state::sessions::save_session(&naming(1, 3, &[&moved])).unwrap();
+            crate::state::sessions::save_session(&naming(2, 4, &[])).unwrap();
+            false
+        });
+
+        let swept = sweep(&place, Duration::ZERO);
+
+        assert!(
+            left(&named),
+            "a sweep took a gone jar named on the disk before and after, moved between files saved over mid-read: swept {swept}"
+        );
+        assert!(
+            !left(&unnamed),
+            "premise: the read settles and takes the jar none names"
         );
     });
 }

@@ -1,24 +1,77 @@
-//! A step a test takes mid-read: between the jar sweep's listing of the
-//! saved sessions and its first read of a file ([`super::jar_sockets_named_in`],
-//! #1934).
+//! Steps a test takes mid-read of the saved sessions, as the jar sweep reads
+//! them ([`super::jar_sockets_named_in`], #1934): after a listing, before
+//! any file is read, and before each file's read.
 
 use std::cell::RefCell;
+use std::path::Path;
+
+/// A step after each listing, kept while it returns `true`.
+type AfterListing = Box<dyn FnMut() -> bool>;
+
+/// A step before each file's read, with its path, kept while it returns
+/// `true`.
+type BeforeRead = Box<dyn FnMut(&Path) -> bool>;
 
 thread_local! {
-    /// The step set for this thread, taken when it runs.
-    static AFTER_LISTING: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    /// The step after a listing, set for this thread.
+    static AFTER_LISTING: RefCell<Option<AfterListing>> = const { RefCell::new(None) };
+    /// The step before a file's read, set for this thread.
+    static BEFORE_READ: RefCell<Option<BeforeRead>> = const { RefCell::new(None) };
 }
 
 /// Run `step` once, on this thread, as the jar sweep's next read of the saved
 /// sessions has listed them and read none: a save or a removal it makes
 /// lands mid-read.
 pub fn after_listing_for_test(step: impl FnOnce() + 'static) {
+    let mut step = Some(step);
+    after_listings_for_test(move || {
+        if let Some(step) = step.take() {
+            step();
+        }
+        false
+    });
+}
+
+/// Run `step` on this thread after each listing the jar sweep's reads of the
+/// saved sessions make, before any file of it is read, until it returns
+/// `false`.
+pub fn after_listings_for_test(step: impl FnMut() -> bool + 'static) {
     AFTER_LISTING.with(|s| *s.borrow_mut() = Some(Box::new(step)));
 }
 
-/// The step [`after_listing_for_test`] set, run once.
+/// Run `step` on this thread before each session file the jar sweep reads,
+/// with the file's path, until it returns `false`.
+pub fn before_reads_for_test(step: impl FnMut(&Path) -> bool + 'static) {
+    BEFORE_READ.with(|s| *s.borrow_mut() = Some(Box::new(step)));
+}
+
+/// The step [`after_listings_for_test`] set. It runs taken out of its slot,
+/// so one it starts that reads the sessions again runs none.
 pub(super) fn after_listing() {
-    if let Some(step) = AFTER_LISTING.with(|s| s.borrow_mut().take()) {
-        step();
+    let Some(mut step) = AFTER_LISTING.with(|s| s.borrow_mut().take()) else {
+        return;
+    };
+    if step() {
+        AFTER_LISTING.with(|s| {
+            let mut slot = s.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(step);
+            }
+        });
+    }
+}
+
+/// The step [`before_reads_for_test`] set, for the file at `path`.
+pub(super) fn before_read(path: &Path) {
+    let Some(mut step) = BEFORE_READ.with(|s| s.borrow_mut().take()) else {
+        return;
+    };
+    if step(path) {
+        BEFORE_READ.with(|s| {
+            let mut slot = s.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(step);
+            }
+        });
     }
 }

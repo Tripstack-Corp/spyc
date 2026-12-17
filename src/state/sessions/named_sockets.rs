@@ -32,6 +32,8 @@ pub fn jar_sockets_named_in(dir: &Path) -> Option<BTreeSet<PathBuf>> {
         super::mid_read::after_listing();
         let mut whole = true;
         for name in listed.keys() {
+            #[cfg(test)]
+            super::mid_read::before_read(&dir.join(name));
             match sockets_of(&dir.join(name)) {
                 Read::Named(sockets) => named.extend(sockets),
                 Read::Gone => whole = false,
