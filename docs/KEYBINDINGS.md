@@ -254,6 +254,8 @@ rectangular selection.
 
 `%` in any command expands to the current selection, relative to the directory the command runs in (`./%` runs the selected script); anything outside it stays absolute. `%%` is a literal `%`: `!printf '%%s\n' %` prints each selected name.
 
+`Tab` completes the last word of a `!`, `;`, `:!` or `:;` line as a path, escaped as a shell's own completion writes it (`q3\ notes.txt`, `50%%.txt`), so a name holding spaces or shell characters stays one word. It goes on from a prefix typed quoted or escaped.
+
 While a `!` capture is running in the pager:
 
 | Key | Action |
