@@ -720,9 +720,13 @@ impl Ready {
             }
         }
         end::on_panic(shared.cfg.socket.clone());
+        // Opened before the gate lets a thread begin, so before the jar
+        // serves anyone.
+        #[cfg(debug_assertions)]
+        let tie = lifeline::tie();
         gate.settle(true);
         #[cfg(debug_assertions)]
-        lifeline::watch(&shared);
+        lifeline::watch(&shared, tie);
         Ok(shared)
     }
 }

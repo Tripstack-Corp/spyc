@@ -8,8 +8,15 @@
 //! would leave it running for ever. A test whose jar must outlive it leaves
 //! the variable unset, or empty; a release build reads no environment for
 //! it.
+//!
+//! The FIFO is opened as the jar starts, before any of its threads begins
+//! its work ([`tie`]), and only read on a thread of its own ([`watch`]): a
+//! test that takes every descriptor a jar has to spare once it is welcomed
+//! would otherwise leave none for a tie opened after, and the jar would end
+//! (#2097).
 
-use std::path::{Path, PathBuf};
+use std::os::fd::OwnedFd;
+use std::path::Path;
 use std::sync::Arc;
 
 use rustix::fs::{Mode, OFlags};
@@ -20,45 +27,63 @@ use super::Shared;
 /// The variable naming the FIFO.
 const VAR: &str = "SPYC_JAR_TEST_LIFELINE";
 
-/// Tie the jar to the test that started it, when the test asked.
-pub(super) fn watch(shared: &Arc<Shared>) {
-    let Some(path) = crate::knobs::var_os(VAR)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-    else {
-        return;
+/// The lifeline a test asked for, as the jar's start found it.
+pub(super) enum Tie {
+    /// No test asked for one.
+    Untied,
+    /// The FIFO, open.
+    Held(OwnedFd),
+    /// The FIFO couldn't be opened: the jar ends.
+    Lost,
+}
+
+/// Open the lifeline the test asked for, if it asked.
+pub(super) fn tie() -> Tie {
+    let Some(path) = crate::knobs::var_os(VAR).filter(|v| !v.is_empty()) else {
+        return Tie::Untied;
     };
+    open(Path::new(&path)).map_or(Tie::Lost, Tie::Held)
+}
+
+/// Watch `tie` on a thread of its own: the jar ends once its test has gone,
+/// at once when the FIFO couldn't be opened.
+pub(super) fn watch(shared: &Arc<Shared>, tie: Tie) {
+    if matches!(tie, Tie::Untied) {
+        return;
+    }
     let shared = Arc::clone(shared);
     let _ = crate::threads::start("jar-lifeline", move || {
-        its_test_went(&path);
+        if let Tie::Held(fifo) = &tie {
+            its_test_went(fifo);
+        }
         super::life::end_program(&shared);
         super::end::end(&shared.cfg.socket, 1, "the test that started it has gone");
     });
 }
 
-/// Return once nothing holds the FIFO at `path` open for writing, or it
-/// can't be opened or read. It is opened without waiting for a writer, then
-/// read blocking: a FIFO's read returns its end once no writer holds it,
-/// whether one ever did. No poll waits on it: macOS's `poll` and `kqueue`
-/// report nothing when a FIFO's last writer goes, and Linux reports no
-/// hangup for a writer that was never there.
-fn its_test_went(path: &Path) {
-    let Ok(fifo) = rustix::fs::open(
+/// The FIFO at `path`, opened without waiting for a writer and then made
+/// blocking, or `None` when it can't be.
+fn open(path: &Path) -> Option<OwnedFd> {
+    let fifo = rustix::fs::open(
         path,
         OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
-    ) else {
-        return;
-    };
-    let Ok(flags) = rustix::fs::fcntl_getfl(&fifo) else {
-        return;
-    };
-    if rustix::fs::fcntl_setfl(&fifo, flags.difference(OFlags::NONBLOCK)).is_err() {
-        return;
-    }
+    )
+    .ok()?;
+    let flags = rustix::fs::fcntl_getfl(&fifo).ok()?;
+    rustix::fs::fcntl_setfl(&fifo, flags.difference(OFlags::NONBLOCK)).ok()?;
+    Some(fifo)
+}
+
+/// Return once nothing holds `fifo` open for writing, or it can't be read.
+/// It is read blocking: a FIFO's read returns its end once no writer holds
+/// it, whether one ever did. No poll waits on it: macOS's `poll` and
+/// `kqueue` report nothing when a FIFO's last writer goes, and Linux reports
+/// no hangup for a writer that was never there.
+fn its_test_went(fifo: &OwnedFd) {
     let mut buf = [0u8; 64];
     loop {
-        match rustix::io::read(&fifo, &mut buf) {
+        match rustix::io::read(fifo, &mut buf) {
             Ok(0) => return,
             Ok(_) | Err(Errno::INTR) => {}
             Err(_) => return,

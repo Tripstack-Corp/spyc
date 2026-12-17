@@ -148,3 +148,117 @@ fn a_jar_whose_lifeline_is_missing_ends() {
     let mut jar = Jar::start_env(&[(test_jars::LIFELINE, &missing)], &[], &sh("cat"));
     assert!(jar.ended(), "the jar ends, its lifeline missing");
 }
+
+/// A jar holds its lifeline open by the time it welcomes anyone (#2097): a
+/// test it has welcomed may take every descriptor it has to spare, and a
+/// lifeline it opened only after that would find none, and the jar would end.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_jar_holds_its_lifeline_once_it_has_welcomed_its_owner() {
+    let lifeline = test_jars::lifeline();
+    assert!(
+        !lifeline.as_os_str().is_empty(),
+        "premise: this test process holds a lifeline"
+    );
+    let lifeline = std::fs::canonicalize(lifeline).expect("the lifeline's path");
+    let mut jar = Jar::start(&[], &sh("cat"));
+    let _owner = jar.connect(Role::Owner);
+    let held = std::fs::read_dir(format!("/proc/{}/fd", jar.process.id()))
+        .expect("the jar's descriptors")
+        .filter_map(Result::ok)
+        .any(|e| std::fs::read_link(e.path()).is_ok_and(|p| p == lifeline));
+    assert!(
+        held,
+        "the jar holds its lifeline {} once it has welcomed its owner",
+        lifeline.display()
+    );
+}
+
+/// Jars started at once, each tied to one FIFO this test holds (#2097): each
+/// holds it by the time it has welcomed its owner, outlives the FIFO's
+/// unlinking, and ends once the test lets it go. Many jars starting together
+/// make a lifeline opened late far likelier to show than one jar does.
+#[cfg(target_os = "linux")]
+#[test]
+fn jars_started_at_once_each_hold_their_lifeline_and_end_once_it_goes() {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    const N: usize = 16;
+    let marks = tempfile::tempdir().expect("tempdir");
+    let fifo = marks.path().join("lifeline");
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .expect("run mkfifo");
+    assert!(made.success(), "premise: the FIFO is made");
+    let fifo = std::fs::canonicalize(&fifo).expect("the FIFO's path");
+    // Read and write: opens at once on Linux, and counts as a writer.
+    let writer = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fifo)
+        .expect("hold the FIFO");
+    let welcomed = Barrier::new(N + 1);
+    let unlinked = Barrier::new(N + 1);
+    let survived = Barrier::new(N + 1);
+    let released = Barrier::new(N + 1);
+    let started = AtomicUsize::new(0);
+    let held = AtomicUsize::new(0);
+    let lived = AtomicUsize::new(0);
+    let ended = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..N {
+            s.spawn(|| {
+                // A jar that fails to start still meets every barrier, so
+                // the count says so instead of a hang.
+                let mut got = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    let mut jar = Jar::start_env(&[(test_jars::LIFELINE, &fifo)], &[], &sh("cat"));
+                    let owner = jar.connect(Role::Owner);
+                    (jar, owner)
+                }));
+                if let Ok((jar, _)) = &got {
+                    started.fetch_add(1, SeqCst);
+                    let has = std::fs::read_dir(format!("/proc/{}/fd", jar.process.id()))
+                        .is_ok_and(|d| {
+                            d.filter_map(Result::ok)
+                                .any(|e| std::fs::read_link(e.path()).is_ok_and(|p| p == fifo))
+                        });
+                    if has {
+                        held.fetch_add(1, SeqCst);
+                    }
+                }
+                welcomed.wait();
+                unlinked.wait();
+                if let Ok((jar, _)) = got.as_mut()
+                    && !jar.ended_within(std::time::Duration::from_millis(500))
+                {
+                    lived.fetch_add(1, SeqCst);
+                }
+                survived.wait();
+                released.wait();
+                if let Ok((mut jar, owner)) = got {
+                    drop(owner);
+                    if jar.ended() {
+                        ended.fetch_add(1, SeqCst);
+                    }
+                }
+            });
+        }
+        welcomed.wait();
+        std::fs::remove_file(&fifo).expect("unlink the FIFO");
+        unlinked.wait();
+        survived.wait();
+        drop(writer);
+        released.wait();
+    });
+    assert_eq!(
+        (
+            started.load(SeqCst),
+            held.load(SeqCst),
+            lived.load(SeqCst),
+            ended.load(SeqCst)
+        ),
+        (N, N, N, N),
+        "of {N} jars: started, held their lifeline once welcomed, outlived its unlinking, ended once it went"
+    );
+}
