@@ -1604,6 +1604,397 @@ mod tests {
         assert_eq!(ping.len(), 1, "the ping's answers: {read:#?}");
     }
 
+    /// A spyc's "not run" answer (`mcp::moved`): its code and mark are fixed,
+    /// as a proxy of one install reads it from a spyc of another.
+    fn not_run() -> Value {
+        json!({"code": -31001, "message": "not run: this pane moved to another spyc",
+               "data": {"spyc/notRun": true}})
+    }
+
+    /// A stand-in spyc on `conn` that answers `initialize`, answers the
+    /// first `tools/call` with `error`, by the call's id or, `by_id` false,
+    /// by a null one, and goes, as the spyc a pane left does: what it heard.
+    fn errs_and_goes(conn: UnixStream, error: &Value, by_id: bool) -> Vec<Value> {
+        let mut writer = conn.try_clone().expect("the stand-in's writer");
+        let mut reader = BufReader::new(conn);
+        let mut heard = Vec::new();
+        while let Ok(msg) = read_lsp_message(&mut reader) {
+            let msg: Value = serde_json::from_str(&msg).expect("the proxy sends JSON");
+            heard.push(msg.clone());
+            let answer = match msg["method"].as_str() {
+                Some("initialize") => initialized(&msg, &["2024-11-05"], &json!({})),
+                Some("tools/call") => {
+                    let id = if by_id {
+                        msg["id"].clone()
+                    } else {
+                        Value::Null
+                    };
+                    let answer = json!({"jsonrpc": "2.0", "id": id, "error": error});
+                    let _ = send_message(&mut writer, &answer.to_string());
+                    break;
+                }
+                _ => continue,
+            };
+            if send_message(&mut writer, &answer.to_string()).is_err() {
+                break;
+            }
+        }
+        heard
+    }
+
+    /// The proxy over an agent's `initialize` and a call with `id`, starting
+    /// at a spyc that answers the call with `error` (by its id, or a null
+    /// one) and goes, its jar leading to a later spyc: what the agent read,
+    /// what the first spyc heard and what the later one heard.
+    fn first_errs(error: &Value, by_id: bool, id: &Value) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("later-spyc.sock");
+        let later = later_spyc(&mcp, &["2024-11-05"], json!({}), Duration::ZERO);
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let error = error.clone();
+        let first_spyc = std::thread::spawn(move || errs_and_goes(server_side, &error, by_id));
+        let read = proxy_over(
+            dir.path(),
+            first,
+            Some(&jar),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                call(id, "create_worktree"),
+            ],
+        );
+        // Wakes the later spyc's accept, at once ended, when the proxy never came.
+        drop(UnixStream::connect(&mcp));
+        let later = later.join().expect("the later spyc ends");
+        let first = first_spyc.join().expect("the first spyc ends");
+        assert_eq!(
+            calls_with(&first, id),
+            1,
+            "premise: the first spyc read the call: {first:#?}"
+        );
+        (read, first, later)
+    }
+
+    /// #2107: a call the spyc a pane left answers "not run" goes, once, to the
+    /// spyc the jar leads to, and the agent reads that spyc's answer alone.
+    #[test]
+    fn a_call_the_spyc_it_left_did_not_run_goes_once_to_the_spyc_the_jar_leads_to() {
+        let id = json!(1);
+        let (read, _, later) = first_errs(&not_run(), true, &id);
+        assert_eq!(
+            calls_with(&later, &id),
+            1,
+            "the call reached the later spyc other than once: {later:#?}"
+        );
+        let answers = answers_to(&read, &id);
+        assert_eq!(answers.len(), 1, "the call's answers: {read:#?}");
+        assert!(
+            answers[0].get("result").is_some(),
+            "the agent's answer isn't the later spyc's: {}",
+            answers[0]
+        );
+    }
+
+    /// #2107: any other error the spyc gives before it goes is the agent's
+    /// answer, and the call reaches no other spyc.
+    #[test]
+    fn another_error_before_the_spyc_went_is_the_agents_answer_and_goes_nowhere() {
+        let id = json!(1);
+        let refused = json!({"code": -32000, "message": "spyc didn't answer"});
+        let (read, _, later) = first_errs(&refused, true, &id);
+        assert_eq!(
+            calls_with(&later, &id),
+            0,
+            "the call reached the later spyc: {later:#?}"
+        );
+        let answers = answers_to(&read, &id);
+        assert_eq!(answers.len(), 1, "the call's answers: {read:#?}");
+        assert_eq!(answers[0]["error"], refused, "{}", answers[0]);
+    }
+
+    /// #2107: a "not run" that names no request sends nothing on: only a
+    /// request answered "not run" by its own id goes to another spyc.
+    #[test]
+    fn a_not_run_answer_naming_no_request_sends_nothing_on() {
+        let id = json!(1);
+        let (_, _, later) = first_errs(&not_run(), false, &id);
+        assert_eq!(
+            calls_with(&later, &id),
+            0,
+            "the call reached the later spyc: {later:#?}"
+        );
+    }
+
+    /// #2107: a call goes on at most once. Sent on to a spyc that answers it
+    /// "not run" too, it goes no further: the agent reads that answer.
+    #[test]
+    fn a_call_not_run_twice_goes_on_once() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let listener = UnixListener::bind(&mcp).expect("bind the stand-in spyc's socket");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let first = UnixStream::connect(&mcp).expect("the proxy's first connection");
+        // Its first two connections answer the call "not run" and go; a third
+        // would answer it.
+        let spyc = std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            for _ in 0..2 {
+                let (conn, _) = listener.accept().expect("a connection from the proxy");
+                heard.push(errs_and_goes(conn, &not_run(), true));
+            }
+            let (conn, _) = listener.accept().expect("a connection from the proxy");
+            heard.push(stand_in(
+                conn,
+                &["2024-11-05"],
+                json!({}),
+                Duration::ZERO,
+                false,
+            ));
+            heard
+        });
+        let id = json!(1);
+        let read = proxy_over(
+            dir.path(),
+            first,
+            Some(&jar),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                call(&id, "create_worktree"),
+            ],
+        );
+        // Wakes each accept the proxy never came to, at once ended.
+        let mut patience = crate::patience::Patience::new("the stand-in spyc to end");
+        while !spyc.is_finished() {
+            drop(UnixStream::connect(&mcp));
+            patience.tick(|| "the stand-in spyc runs on".to_string());
+            std::thread::sleep(LOOK_AGAIN);
+        }
+        let heard = spyc.join().expect("the stand-in spyc ends");
+        let counts: Vec<usize> = heard.iter().map(|h| calls_with(h, &id)).collect();
+        assert_eq!(
+            counts,
+            [1, 1, 0],
+            "the call's arrivals at each connection: {heard:#?}"
+        );
+        let answers = answers_to(&read, &id);
+        assert_eq!(answers.len(), 1, "the call's answers: {read:#?}");
+        assert_eq!(answers[0]["error"], not_run(), "{}", answers[0]);
+    }
+
+    /// A stand-in for a spyc the pane has left, which its jar still names as
+    /// it lets the pane go: it answers the proxy's `initialize` "not run", as
+    /// `mcp::moved` has it, and answers nothing more. It reads on until the
+    /// proxy goes, so a proxy that took it for bound would reach it. What it
+    /// heard.
+    fn refuses_the_replay(conn: UnixStream) -> Vec<Value> {
+        let mut writer = conn.try_clone().expect("the stand-in's writer");
+        let mut reader = BufReader::new(conn);
+        let mut heard = Vec::new();
+        while let Ok(msg) = read_lsp_message(&mut reader) {
+            let msg: Value = serde_json::from_str(&msg).expect("the proxy sends JSON");
+            heard.push(msg.clone());
+            if msg["method"] == "initialize" {
+                let answer = json!({"jsonrpc": "2.0", "id": msg["id"], "error": not_run()});
+                let _ = send_message(&mut writer, &answer.to_string());
+            }
+        }
+        heard
+    }
+
+    /// #2107: the jar still names the spyc the pane left as the proxy
+    /// follows, and that spyc answers the replayed `initialize` "not run".
+    /// The proxy asks the jar again until a spyc takes the replay, and the
+    /// call goes there once; it never reaches a spyc that refused it.
+    #[test]
+    fn a_held_call_passes_a_spyc_that_refuses_the_replay_for_the_one_that_takes_it() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let listener = UnixListener::bind(&mcp).expect("bind the stand-in spyc's socket");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || errs_and_goes(server_side, &not_run(), true));
+        // Its first two connections are the spyc the pane left; the third is
+        // the spyc that has it now.
+        let spycs = std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            for _ in 0..2 {
+                let (conn, _) = listener.accept().expect("a connection from the proxy");
+                heard.push(refuses_the_replay(conn));
+            }
+            let (conn, _) = listener.accept().expect("a connection from the proxy");
+            heard.push(stand_in(
+                conn,
+                &["2024-11-05"],
+                json!({}),
+                Duration::ZERO,
+                false,
+            ));
+            heard
+        });
+        let id = json!(1);
+        let read = proxy_over(
+            dir.path(),
+            first,
+            Some(&jar),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                call(&id, "create_worktree"),
+            ],
+        );
+        // Wakes each accept the proxy never came to, at once ended.
+        let mut patience = crate::patience::Patience::new("the stand-in spycs to end");
+        while !spycs.is_finished() {
+            drop(UnixStream::connect(&mcp));
+            patience.tick(|| "the stand-in spycs run on".to_string());
+            std::thread::sleep(LOOK_AGAIN);
+        }
+        let heard = spycs.join().expect("the stand-in spycs end");
+        let first = first_spyc.join().expect("the first spyc ends");
+        assert_eq!(
+            calls_with(&first, &id),
+            1,
+            "premise: the first spyc read the call: {first:#?}"
+        );
+        let counts: Vec<usize> = heard.iter().map(|h| calls_with(h, &id)).collect();
+        assert_eq!(
+            counts,
+            [0, 0, 1],
+            "the call's arrivals at each connection: {heard:#?}"
+        );
+        let answers = answers_to(&read, &id);
+        assert_eq!(answers.len(), 1, "the call's answers: {read:#?}");
+        assert!(
+            answers[0].get("result").is_some(),
+            "the agent's answer isn't the spyc's that took the replay: {}",
+            answers[0]
+        );
+    }
+
+    /// #2107: a call answered "not run" while the jar names no spyc within
+    /// its wait: the agent reads the "not run" answer, which is a fact.
+    #[test]
+    fn not_run_with_no_spyc_to_go_to_is_the_agents_answer() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let jar = later_lookup(dir.path(), Vec::new(), vec![("pid".into(), "4242".into())]);
+        let read = not_run_then(dir.path(), Some(&jar));
+        let answers = answers_to(&read, &json!(1));
+        assert_eq!(answers.len(), 1, "{read:#?}");
+        assert_eq!(answers[0]["error"], not_run(), "{}", answers[0]);
+    }
+
+    /// #2107: the same with no jar at all.
+    #[test]
+    fn not_run_with_no_jar_is_the_agents_answer() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let read = not_run_then(dir.path(), None);
+        let answers = answers_to(&read, &json!(1));
+        assert_eq!(answers.len(), 1, "{read:#?}");
+        assert_eq!(answers[0]["error"], not_run(), "{}", answers[0]);
+    }
+
+    /// The proxy over a call, id 1, that its first spyc answers "not run"
+    /// before it goes, following `jar`: what the agent read.
+    fn not_run_then(dir: &Path, jar: Option<&LaterLookup>) -> Vec<Value> {
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || errs_and_goes(server_side, &not_run(), true));
+        let read = proxy_over(
+            dir,
+            first,
+            jar,
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                call(&json!(1), "get_spyc_context"),
+            ],
+        );
+        first_spyc.join().expect("the first spyc ends");
+        read
+    }
+
+    /// #2107: an error from a spyc that stays, other than spyc's "not run"
+    /// with its code and its mark both, is the agent's answer as it came, at
+    /// once: MCP's own -32002 ("resource not found" until 2025-11-25),
+    /// "not run"'s code without the mark, and the mark on another code.
+    #[test]
+    fn another_servers_error_from_a_spyc_that_stays_is_the_agents_answer_at_once() {
+        let mut marked = not_run();
+        marked["code"] = json!(-32000);
+        let mut unmarked = not_run();
+        unmarked.as_object_mut().expect("an object").remove("data");
+        for error in [
+            json!({"code": -32002, "message": "Resource not found"}),
+            unmarked,
+            marked,
+        ] {
+            let dir = tempfile::Builder::new()
+                .prefix("pf")
+                .tempdir_in("/tmp")
+                .unwrap();
+            let (first, server_side) = UnixStream::pair().unwrap();
+            let answer = error.clone();
+            let spyc = std::thread::spawn(move || errs_and_stays(server_side, &answer));
+            let (a, b) = (json!(1), json!(2));
+            let read = proxy_over(
+                dir.path(),
+                first,
+                None,
+                &[
+                    json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                    json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                    call(&a, "first"),
+                    call(&b, "second"),
+                ],
+            );
+            spyc.join().expect("the stand-in ends");
+            let to_a = answers_to(&read, &a);
+            assert_eq!(to_a.len(), 1, "{read:#?}");
+            assert_eq!(to_a[0]["error"], error, "the spyc's answer, as it came");
+            assert_eq!(answers_to(&read, &b).len(), 1, "{read:#?}");
+        }
+    }
+
+    /// A stand-in spyc on `conn` that answers the call to `first` with
+    /// `error` and every other request with a result, and stays until the
+    /// proxy goes.
+    fn errs_and_stays(conn: UnixStream, error: &Value) {
+        let mut writer = conn.try_clone().expect("the stand-in's writer");
+        let mut reader = BufReader::new(conn);
+        while let Ok(msg) = read_lsp_message(&mut reader) {
+            let msg: Value = serde_json::from_str(&msg).expect("the proxy sends JSON");
+            let answer = match msg["method"].as_str() {
+                Some("initialize") => initialized(&msg, &["2024-11-05"], &json!({})),
+                Some("tools/call") if msg["params"]["name"] == "first" => {
+                    json!({"jsonrpc": "2.0", "id": msg["id"], "error": error})
+                }
+                _ if msg.get("id").is_some() => {
+                    json!({"jsonrpc": "2.0", "id": msg["id"], "result": {}})
+                }
+                _ => continue,
+            };
+            if send_message(&mut writer, &answer.to_string()).is_err() {
+                break;
+            }
+        }
+    }
+
     #[test]
     fn initialize_and_initialized_bind_a_session_and_nothing_else_does() {
         let msg = |m: &str| serde_json::json!({ "jsonrpc": "2.0", "method": m });
@@ -1611,5 +2002,649 @@ mod tests {
         assert!(binds(&msg("notifications/initialized")));
         assert!(!binds(&msg("tools/call")));
         assert!(!binds(&msg("notifications/cancelled")));
+    }
+
+    /// A spyc the pane has left, as the real server is: it answers an
+    /// `initialize` "not run" and closes. What it heard.
+    fn refuses_and_goes(conn: UnixStream) -> Vec<Value> {
+        let mut writer = conn.try_clone().expect("the stand-in's writer");
+        let mut reader = BufReader::new(conn);
+        let mut heard = Vec::new();
+        if let Ok(msg) = read_lsp_message(&mut reader) {
+            let msg: Value = serde_json::from_str(&msg).expect("the proxy sends JSON");
+            heard.push(msg.clone());
+            if msg.get("id").is_some_and(|id| !id.is_null()) {
+                let answer = json!({"jsonrpc": "2.0", "id": msg["id"], "error": not_run()});
+                let _ = send_message(&mut writer, &answer.to_string());
+            }
+        }
+        heard
+    }
+
+    /// Stand-in spycs at one socket, which say what each heard.
+    type Spycs = std::thread::JoinHandle<Vec<Vec<Value>>>;
+
+    /// At `listener`, a spyc the pane has left (`refuses_and_goes`), then
+    /// the one that has it (`stand_in`). A test ends them by waking the
+    /// accept they are still in ([`ended_at`]).
+    fn refused_then_served(listener: UnixListener) -> Spycs {
+        std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            let (conn, _) = listener.accept().expect("a connection from the proxy");
+            heard.push(refuses_and_goes(conn));
+            let (conn, _) = listener.accept().expect("a connection from the proxy");
+            heard.push(stand_in(
+                conn,
+                &["2024-11-05"],
+                json!({}),
+                Duration::ZERO,
+                false,
+            ));
+            heard
+        })
+    }
+
+    /// What the stand-in spycs at `mcp` heard, once they have ended: an
+    /// accept the proxy never came to is woken by a connection of the test's.
+    fn ended_at(mcp: &Path, spycs: Spycs) -> Vec<Vec<Value>> {
+        let mut patience = crate::patience::Patience::new("the stand-in spycs to end");
+        while !spycs.is_finished() {
+            drop(UnixStream::connect(mcp));
+            patience.tick(|| "the stand-in spycs run on".to_string());
+            std::thread::sleep(LOOK_AGAIN);
+        }
+        spycs.join().expect("the stand-in spycs end")
+    }
+
+    /// How many `initialize`s `heard` holds.
+    fn initializes(heard: &[Value]) -> usize {
+        heard.iter().filter(|m| m["method"] == "initialize").count()
+    }
+
+    /// #2107: the agent's proxy starts as its pane moves. The spyc it starts
+    /// at, the one the pane left, answers its `initialize` "not run" and
+    /// goes, and the jar names that spyc once more before the one that has
+    /// the pane. With no answered `initialize` to replay, the agent's own is
+    /// the follow's bind: it passes the spyc that refuses it again, and the
+    /// spyc that has the pane answers it, hearing it once.
+    #[test]
+    fn an_unanswered_initialize_passes_a_spyc_that_refuses_it_for_the_one_with_the_pane() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let listener = UnixListener::bind(&mcp).expect("bind the stand-in spyc's socket");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || refuses_and_goes(server_side));
+        let spycs = refused_then_served(listener);
+        let stdin: String = [
+            json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        ]
+        .iter()
+        .map(|m| m.to_string() + "\n")
+        .collect();
+        let mut stdout = Vec::new();
+        // A wait the second look at the jar falls well inside.
+        crate::state::with_state_root(dir.path(), || {
+            super::super::server::proxy_following(
+                std::io::Cursor::new(stdin),
+                &mut stdout,
+                first,
+                (None, None, Some(&jar.socket)),
+                Duration::from_secs(5),
+            )
+        })
+        .unwrap();
+        let read = agent_read(&stdout);
+        let heard = ended_at(&mcp, spycs);
+        let first_heard = first_spyc.join().expect("the first spyc ends");
+        assert_eq!(initializes(&first_heard), 1, "premise: {first_heard:#?}");
+        let init = answers_to(&read, &json!(0));
+        assert_eq!(init.len(), 1, "{read:#?}");
+        assert!(
+            init[0].get("result").is_some(),
+            "the agent's initialize: {}",
+            init[0]
+        );
+        assert_eq!(
+            heard
+                .iter()
+                .map(|h| initializes(h.as_slice()))
+                .collect::<Vec<_>>(),
+            [1, 1],
+            "the initialize reached the refusing spyc, then the one with the pane: {heard:#?}"
+        );
+        let bound = heard[1]
+            .iter()
+            .filter(|m| m["method"] == "notifications/initialized")
+            .count();
+        assert_eq!(bound, 1, "the spyc with the pane heard: {:#?}", heard[1]);
+    }
+
+    /// #2107: the proxy's first spyc went before the agent said anything, so
+    /// nothing was followed, and the jar names a spyc that refuses the
+    /// agent's `initialize` before the one that has the pane. The
+    /// `initialize`, sent with no spyc there, is the follow's bind: the spyc
+    /// that has the pane answers it, hearing it once.
+    #[test]
+    fn an_initialize_after_its_spyc_went_passes_a_spyc_that_refuses_it_for_the_one_with_it() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let listener = UnixListener::bind(&mcp).expect("bind the stand-in spyc's socket");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let spycs = refused_then_served(listener);
+        let (mut agent, stdin) = UnixStream::pair().unwrap();
+        let proxy = {
+            let (dir, socket) = (dir.path().to_path_buf(), jar.socket.clone());
+            std::thread::spawn(move || {
+                let mut stdout = Vec::new();
+                crate::state::with_state_root(&dir, || {
+                    super::super::server::proxy_following(
+                        BufReader::new(stdin),
+                        &mut stdout,
+                        first,
+                        (None, None, Some(&socket)),
+                        Duration::from_secs(5),
+                    )
+                })
+                .unwrap();
+                agent_read(&stdout)
+            })
+        };
+        // The first spyc goes once the proxy is ready (macOS refuses a
+        // timeout on a socket whose peer has closed), and the agent speaks
+        // once the proxy has seen it go.
+        let log = dir.path().join("mcp.log");
+        let logged = |what: &str| {
+            let mut patience = crate::patience::Patience::new("the proxy's log");
+            while !std::fs::read_to_string(&log).is_ok_and(|l| l.contains(what)) {
+                patience.tick(|| format!("the proxy's log has no {what:?}"));
+                std::thread::sleep(LOOK_AGAIN);
+            }
+        };
+        logged("proxy: ready");
+        drop(server_side);
+        logged("proxy: the spyc went");
+        for msg in [
+            json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        ] {
+            writeln!(agent, "{msg}").expect("the agent's line");
+        }
+        agent
+            .shutdown(std::net::Shutdown::Write)
+            .expect("the agent's input ends");
+        let read = proxy.join().expect("the proxy ends");
+        let heard = ended_at(&mcp, spycs);
+        let init = answers_to(&read, &json!(0));
+        assert_eq!(init.len(), 1, "{read:#?}");
+        assert!(
+            init[0].get("result").is_some(),
+            "the agent's initialize: {}",
+            init[0]
+        );
+        assert_eq!(
+            heard
+                .iter()
+                .map(|h| initializes(h.as_slice()))
+                .collect::<Vec<_>>(),
+            [1, 1],
+            "the initialize reached the refusing spyc, then the one with the pane: {heard:#?}"
+        );
+    }
+
+    /// A spyc the pane has left, as the jar names it still: it answers the
+    /// `initialize` the proxy replays "not run", and reads no more. Its
+    /// connection, for [`after_the_proxy_came_back`].
+    fn refuses_one(conn: UnixStream) -> BufReader<UnixStream> {
+        let mut writer = conn.try_clone().expect("the stand-in's writer");
+        let mut reader = BufReader::new(conn);
+        if let Ok(msg) = read_lsp_message(&mut reader) {
+            let msg: Value = serde_json::from_str(&msg).expect("the proxy sends JSON");
+            if msg["method"] == "initialize" {
+                let answer = json!({"jsonrpc": "2.0", "id": msg["id"], "error": not_run()});
+                let _ = send_message(&mut writer, &answer.to_string());
+            }
+        }
+        reader
+    }
+
+    /// What a refused connection is once the proxy has come back with another.
+    #[derive(Debug, PartialEq, Eq)]
+    enum After {
+        /// The proxy closed it.
+        Closed,
+        /// The proxy keeps it open.
+        Open,
+        /// The proxy sent it more.
+        More,
+    }
+
+    /// A refused connection, looked at once the proxy came back: the proxy
+    /// drops a refused connection before it asks the jar again, so by then
+    /// it has closed it.
+    fn after_the_proxy_came_back(mut refused: BufReader<UnixStream>) -> After {
+        if !refused.buffer().is_empty() {
+            return After::More;
+        }
+        let conn = refused.get_mut();
+        conn.set_nonblocking(true)
+            .expect("a refused connection, unblocked");
+        match std::io::Read::read(conn, &mut [0u8; 1]) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => After::Open,
+            Ok(0) | Err(_) => After::Closed,
+            Ok(_) => After::More,
+        }
+    }
+
+    /// How often a held call's proxy asks its jar again: four times a second
+    /// (`FOLLOW_POLL`), fixed here so a change to it shows.
+    const ASKS_EVERY: Duration = Duration::from_millis(250);
+
+    /// #2107: a held call whose jar names, for the call's whole wait, only a
+    /// spyc that refuses the replay. The jar is asked again at its pace
+    /// through the wait, counted by the refusals: not once or twice, as a
+    /// pace past the wait would, and not more than the wait holds, as no
+    /// pace would. The agent reads "not run", and every refused connection
+    /// is closed, with nothing more sent on it, by the time the proxy comes
+    /// back with the next.
+    #[test]
+    fn a_held_call_refused_for_its_whole_wait_asks_the_jar_again_four_times_a_second() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let listener = UnixListener::bind(&mcp).expect("bind the stand-in spyc's socket");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || errs_and_goes(server_side, &not_run(), true));
+        let stop = Arc::new(AtomicBool::new(false));
+        let spyc = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let (mut refused, mut afters) = (0usize, Vec::new());
+                let mut last = None;
+                for conn in listener.incoming() {
+                    if let Some(prev) = last.take() {
+                        afters.push(after_the_proxy_came_back(prev));
+                    }
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Ok(conn) = conn else { break };
+                    refused += 1;
+                    last = Some(refuses_one(conn));
+                }
+                (refused, afters)
+            })
+        };
+        let request = call(&json!(1), "get_spyc_context");
+        let read = proxy_over(
+            dir.path(),
+            first,
+            Some(&jar),
+            &[
+                json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                request.clone(),
+            ],
+        );
+        first_spyc.join().expect("the first spyc ends");
+        stop.store(true, Ordering::SeqCst);
+        drop(UnixStream::connect(&mcp));
+        let (asked, afters) = spyc.join().expect("the stand-in spyc ends");
+        let wait = super::super::deadline::proxy_wait(&request, Duration::from_millis(200), None);
+        let answers = answers_to(&read, &json!(1));
+        assert_eq!(answers.len(), 1, "{read:#?}");
+        assert_eq!(answers[0]["error"], not_run(), "{}", answers[0]);
+        let kept: Vec<&After> = afters.iter().filter(|a| **a != After::Closed).collect();
+        assert!(
+            kept.is_empty(),
+            "of {asked} refused, not closed when the proxy came back: {kept:?}"
+        );
+        let paces =
+            usize::try_from(wait.as_millis() / ASKS_EVERY.as_millis()).unwrap_or(usize::MAX);
+        let (fewest, most) = (paces / 4, paces.saturating_add(3));
+        assert!(
+            (fewest..=most).contains(&asked),
+            "the jar was asked {asked} times in a wait of {wait:?}, not {fewest} to {most}"
+        );
+    }
+
+    /// The agent's input as the proxy's reader reads it. Each time the reader
+    /// comes back for more, it says on `asks` how many bytes it had taken:
+    /// by then it has done with every line before.
+    struct Watched {
+        inner: BufReader<UnixStream>,
+        taken: usize,
+        asks: mpsc::Sender<usize>,
+    }
+
+    impl std::io::Read for Watched {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let got = std::io::BufRead::fill_buf(self)?;
+            let n = got.len().min(buf.len());
+            buf[..n].copy_from_slice(&got[..n]);
+            std::io::BufRead::consume(self, n);
+            Ok(n)
+        }
+    }
+
+    impl std::io::BufRead for Watched {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            let _ = self.asks.send(self.taken);
+            self.inner.fill_buf()
+        }
+
+        fn consume(&mut self, n: usize) {
+            self.taken += n;
+            self.inner.consume(n);
+        }
+    }
+
+    /// #2107: a call the spyc the pane left answered "not run" is held while
+    /// the proxy follows, the jar naming that spyc still, and the agent
+    /// cancels it then. The cancel is read before the follow ends, and the
+    /// call never goes on to the spyc that takes the pane, nor is it
+    /// answered. The agent stays until its next call is answered there: that
+    /// spyc reads in order, so a cancelled call sent on has reached it by
+    /// then.
+    #[test]
+    fn a_held_call_cancelled_in_the_follow_never_reaches_the_spyc_that_takes_the_pane() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let listener = UnixListener::bind(&mcp).expect("bind the stand-in spyc's socket");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || errs_and_goes(server_side, &not_run(), true));
+        // The spyc the pane left refuses the replay until the test says
+        // serve; then the spyc that has the pane serves.
+        let serve = Arc::new(AtomicBool::new(false));
+        let spycs = {
+            let serve = Arc::clone(&serve);
+            std::thread::spawn(move || {
+                let mut refused = 0;
+                for conn in listener.incoming() {
+                    let Ok(conn) = conn else { break };
+                    if !serve.load(Ordering::SeqCst) {
+                        refuses_the_replay(conn);
+                        refused += 1;
+                        continue;
+                    }
+                    let heard = stand_in(conn, &["2024-11-05"], json!({}), Duration::ZERO, false);
+                    return (refused, heard);
+                }
+                (refused, Vec::new())
+            })
+        };
+        let (mut agent, stdin) = UnixStream::pair().unwrap();
+        let (agent_out, proxy_out) = UnixStream::pair().unwrap();
+        let _ = agent_out.set_read_timeout(Some(HANG_GUARD));
+        let mut from_proxy = BufReader::new(agent_out);
+        let (asks_tx, asks) = mpsc::channel();
+        let watched = Watched {
+            inner: BufReader::new(stdin),
+            taken: 0,
+            asks: asks_tx,
+        };
+        let proxy = {
+            let (dir, socket) = (dir.path().to_path_buf(), jar.socket.clone());
+            std::thread::spawn(move || {
+                crate::state::with_state_root(&dir, || {
+                    super::super::server::proxy_following(
+                        watched,
+                        proxy_out,
+                        first,
+                        (None, None, Some(&socket)),
+                        Duration::from_secs(5),
+                    )
+                })
+                .unwrap();
+            })
+        };
+        let mut read: Vec<Value> = Vec::new();
+        // Reads until the answer to `id`; false once the proxy has ended.
+        let mut until_answer = |id: i64, read: &mut Vec<Value>| loop {
+            let mut line = String::new();
+            match std::io::BufRead::read_line(&mut from_proxy, &mut line) {
+                Ok(0) | Err(_) => return false,
+                Ok(_) => {
+                    let msg: Value = serde_json::from_str(&line).expect("the proxy writes JSON");
+                    read.push(msg.clone());
+                    if msg["id"] == id && msg.get("method").is_none() {
+                        return true;
+                    }
+                }
+            }
+        };
+        let mut said = 0;
+        let mut say = |msg: Value| {
+            let line = format!("{msg}\n");
+            agent.write_all(line.as_bytes()).expect("the agent's line");
+            said += line.len();
+            said
+        };
+        say(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}));
+        say(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        say(call(&json!(1), "get_spyc_context"));
+        let log = dir.path().join("mcp.log");
+        let mut patience = crate::patience::Patience::new("the proxy to follow the held call");
+        while !std::fs::read_to_string(&log).is_ok_and(|l| l.contains("says the pane has left it"))
+        {
+            patience.tick(|| "the proxy's log says nothing of a refusal".to_string());
+            std::thread::sleep(LOOK_AGAIN);
+        }
+        let through = say(
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                 "params": {"requestId": 1}}),
+        );
+        // The reader has done with the cancel once it comes back for more.
+        let mut patience = crate::patience::Patience::new("the proxy's reader to take the cancel");
+        while !asks
+            .recv_timeout(LOOK_AGAIN)
+            .is_ok_and(|taken| taken >= through)
+        {
+            patience.tick(|| format!("the reader is short of byte {through}"));
+        }
+        serve.store(true, Ordering::SeqCst);
+        say(call(&json!(2), "get_spyc_context"));
+        let two = until_answer(2, &mut read);
+        drop(agent);
+        while until_answer(-1, &mut read) {}
+        proxy.join().expect("the proxy ends");
+        let mut patience = crate::patience::Patience::new("the stand-in spycs to end");
+        while !spycs.is_finished() {
+            drop(UnixStream::connect(&mcp));
+            patience.tick(|| "the stand-in spycs run on".to_string());
+            std::thread::sleep(LOOK_AGAIN);
+        }
+        let (refused, heard) = spycs.join().expect("the stand-in spycs end");
+        first_spyc.join().expect("the first spyc ends");
+        assert!(two, "premise: the later call was answered: {read:#?}");
+        assert!(
+            refused >= 1,
+            "premise: the spyc the pane left refused the replay"
+        );
+        assert_eq!(
+            initializes(&heard),
+            1,
+            "premise: the proxy bound there: {heard:#?}"
+        );
+        assert_eq!(
+            calls_with(&heard, &json!(1)),
+            0,
+            "the call the agent cancelled went on: {heard:#?}"
+        );
+        assert!(answers_to(&read, &json!(1)).is_empty(), "{read:#?}");
+    }
+
+    /// An agent over sockets to a proxy on a thread of its own, which starts
+    /// at `first` and follows `jar`.
+    struct SocketAgent {
+        writer: UnixStream,
+        reader: BufReader<UnixStream>,
+        read: Vec<Value>,
+        proxy: std::thread::JoinHandle<()>,
+    }
+
+    impl SocketAgent {
+        fn start(dir: &Path, jar: &LaterLookup, first: UnixStream) -> Self {
+            let (agent_in, proxy_in) = UnixStream::pair().unwrap();
+            let (agent_out, proxy_out) = UnixStream::pair().unwrap();
+            let _ = agent_out.set_read_timeout(Some(HANG_GUARD));
+            let (dir, socket) = (dir.to_path_buf(), jar.socket.clone());
+            let proxy = std::thread::spawn(move || {
+                crate::state::with_state_root(&dir, || {
+                    super::super::server::proxy_following(
+                        BufReader::new(proxy_in),
+                        proxy_out,
+                        first,
+                        (None, None, Some(&socket)),
+                        Duration::from_secs(5),
+                    )
+                })
+                .unwrap();
+            });
+            Self {
+                writer: agent_in,
+                reader: BufReader::new(agent_out),
+                read: Vec::new(),
+                proxy,
+            }
+        }
+
+        fn say(&mut self, msg: &Value) {
+            writeln!(self.writer, "{msg}").expect("the proxy reads the agent's line");
+        }
+
+        fn next(&mut self) -> Option<Value> {
+            let mut line = String::new();
+            match std::io::BufRead::read_line(&mut self.reader, &mut line) {
+                Ok(0) | Err(_) => None,
+                Ok(_) => {
+                    let msg: Value = serde_json::from_str(&line).expect("the proxy writes JSON");
+                    self.read.push(msg.clone());
+                    Some(msg)
+                }
+            }
+        }
+
+        fn until_answer(&mut self, id: &Value) -> Value {
+            while let Some(msg) = self.next() {
+                if &msg["id"] == id && msg.get("method").is_none() {
+                    return msg;
+                }
+            }
+            panic!("no answer to {id}: {:#?}", self.read)
+        }
+
+        /// Everything the agent read, once its input is closed and the proxy
+        /// has ended.
+        fn done(mut self) -> Vec<Value> {
+            let _ = self.writer.shutdown(Shutdown::Write);
+            while self.next().is_some() {}
+            self.proxy.join().expect("the proxy ends");
+            self.read
+        }
+    }
+
+    /// A spyc the pane is about to leave: it answers `initialize` and the call
+    /// with id 1, then answers the next call "not run" and goes.
+    fn serves_one_then_refuses(conn: UnixStream) -> Vec<Value> {
+        let mut writer = conn.try_clone().expect("the stand-in's writer");
+        let mut reader = BufReader::new(conn);
+        let mut heard = Vec::new();
+        while let Ok(msg) = read_lsp_message(&mut reader) {
+            let msg: Value = serde_json::from_str(&msg).expect("the proxy sends JSON");
+            heard.push(msg.clone());
+            let answer = match msg["method"].as_str() {
+                Some("initialize") => initialized(&msg, &["2024-11-05"], &json!({})),
+                Some("tools/call") if msg["id"] == 1 => {
+                    json!({"jsonrpc": "2.0", "id": 1, "result": {"by": "first"}})
+                }
+                Some("tools/call") => {
+                    let answer = json!({"jsonrpc": "2.0", "id": msg["id"], "error": not_run()});
+                    let _ = send_message(&mut writer, &answer.to_string());
+                    break;
+                }
+                _ => continue,
+            };
+            if send_message(&mut writer, &answer.to_string()).is_err() {
+                break;
+            }
+        }
+        heard
+    }
+
+    /// #2107: the proxy forgets a cancel once it has read it in order. Cancels
+    /// for a call already answered (1) and for ids it hasn't seen (2, 77)
+    /// hold back no later call: the next call takes id 2, is answered "not
+    /// run", and goes on after one refusal. It reaches the spyc with the pane
+    /// once, and the agent reads its answer once.
+    #[test]
+    fn a_cancel_already_read_holds_back_no_later_call_with_its_id() {
+        let dir = tempfile::Builder::new()
+            .prefix("pf")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mcp = dir.path().join("spyc.sock");
+        let listener = UnixListener::bind(&mcp).expect("bind the stand-in spyc's socket");
+        let jar = later_lookup(dir.path(), Vec::new(), later_fields(&mcp));
+        let (first, server_side) = UnixStream::pair().unwrap();
+        let first_spyc = std::thread::spawn(move || serves_one_then_refuses(server_side));
+        let spycs: Spycs = std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            let (conn, _) = listener.accept().expect("a connection from the proxy");
+            heard.push(refuses_the_replay(conn));
+            let (conn, _) = listener.accept().expect("a connection from the proxy");
+            heard.push(stand_in(
+                conn,
+                &["2024-11-05"],
+                json!({}),
+                Duration::ZERO,
+                false,
+            ));
+            heard
+        });
+        let mut agent = SocketAgent::start(dir.path(), &jar, first);
+        agent.say(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}));
+        agent.until_answer(&json!(0));
+        agent.say(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        agent.say(&call(&json!(1), "get_spyc_context"));
+        let one = agent.until_answer(&json!(1));
+        assert_eq!(one["result"]["by"], "first", "premise: {one}");
+        for id in [json!(1), json!(2), json!(77)] {
+            agent.say(
+                &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                              "params": {"requestId": id}}),
+            );
+        }
+        agent.say(&call(&json!(2), "get_spyc_context"));
+        let two = agent.until_answer(&json!(2));
+        let read = agent.done();
+        let heard = ended_at(&mcp, spycs);
+        let first_heard = first_spyc.join().expect("the first spyc ends");
+        assert_eq!(
+            calls_with(&first_heard, &json!(2)),
+            1,
+            "premise: {first_heard:#?}"
+        );
+        assert!(
+            two.get("result").is_some(),
+            "the call after the cancels: {two}"
+        );
+        assert_eq!(calls_with(&heard[1], &json!(2)), 1, "{heard:#?}");
+        assert_eq!(answers_to(&read, &json!(2)).len(), 1, "{read:#?}");
     }
 }

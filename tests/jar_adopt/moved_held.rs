@@ -1,0 +1,429 @@
+//! #2107: a move with the tab's jar held as the spyc the tab left lets it go
+//! (`SPYC_JAR_PAUSE=owner-leaving`), so the jar still names that spyc when
+//! the agent's proxy follows it. The agent's first call after the move is
+//! answered by the spyc the tab moved to, never run in the spyc it left, and
+//! so is the call after it. A proxy the agent starts then, whose own
+//! `initialize` no spyc has answered, has it answered by the spyc the tab
+//! moved to.
+
+use super::*;
+use crate::fork_lock::Fork;
+
+/// What the spyc a tab left logs when it refuses the proxy's replay
+/// (`src/mcp/server.rs`, `src/mcp/protocol.rs`).
+const REFUSED: &str = "refused an initialize for a pane that moved";
+
+/// What a proxy logs when a spyc it followed to answers the `initialize` it
+/// was sent "not run" (`src/mcp/follow.rs`).
+const PASSED_BY: &str = "the spyc it followed to says the pane has left it";
+
+const INITIALIZE: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
+const INITIALIZED: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+
+/// How the tab leaves the spyc it starts in.
+#[derive(Clone, Copy, Debug)]
+enum Move {
+    Tab,
+    Project,
+}
+
+/// [`dirs_running`], its one tab hosting `agent`.
+fn dirs_hosting(rest: &str, agent: &str) -> Dirs {
+    let d = dirs_running(rest);
+    std::fs::write(
+        d.home.join(".spycrc.toml"),
+        format!(
+            "[pane]\njars = true\n\n[[pane.tab]]\ncommand = \"sh -c 'echo $$ > {}; {rest}'\"\nagent = \"{agent}\"\n",
+            d.pidfile.display()
+        ),
+    )
+    .unwrap();
+    d
+}
+
+/// The session sockets under `dirs` whose jars answer.
+fn live_sessions(dirs: &Dirs) -> Vec<PathBuf> {
+    std::fs::read_dir(dirs.runtime.join("spyc/sessions"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sock") && described(p, "pid").is_some())
+        .collect()
+}
+
+/// The answer to `get_spyc_context` as call `id`, read: the pid of the spyc
+/// that answered and the pane it names, or the error.
+fn context_in(reply: Option<&serde_json::Value>) -> String {
+    let Some(reply) = reply else {
+        return "the proxy ended".to_string();
+    };
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap_or("");
+    let ctx: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    match ctx["pid"].as_i64() {
+        Some(pid) => format!(
+            "pid {pid}, pane {}",
+            ctx.get("pane")
+                .map_or_else(|| "none".to_string(), ToString::to_string)
+        ),
+        None => format!("error {reply}"),
+    }
+}
+
+/// Open a second project, so the first can leave by `:detach project`; its
+/// startup tab, this spyc's, is left for `left` to end.
+fn open_a_second_project(first: &Spyc, dirs: &Dirs, tab_socket: &Path, left: &mut Leftovers) {
+    let elsewhere = dirs.root.path().join("elsewhere-proj");
+    std::fs::create_dir(&elsewhere).unwrap();
+    first.type_keys(b" n");
+    first.eventually("the open-project prompt", || first.shows("open project:"));
+    // The prompt starts at the directory in view: cleared first.
+    first.type_keys(format!("\x15{}\r", elsewhere.display()).as_bytes());
+    let jars = dirs.runtime.join("spyc").join("jars");
+    let this_spyc = first.pid().to_string();
+    let mut second = None;
+    first.eventually("the second project's tab is this spyc's", || {
+        second = sockets_under(&jars)
+            .into_iter()
+            .filter(|s| s != tab_socket)
+            .find(|s| described(s, "owner_pid").as_deref() == Some(this_spyc.as_str()));
+        second.is_some()
+    });
+    let second = second.unwrap();
+    for key in ["pid", "program_pid"] {
+        if let Some(pid) = described(&second, key).and_then(|p| p.parse().ok()) {
+            left.0.push(pid);
+        }
+    }
+}
+
+/// A spyc whose one tab hosts an agent in a jar that holds at
+/// `owner-leaving`, and the environment the agent was given. Its fields drop
+/// in order: the spyc first, its directories last.
+struct Held {
+    first: Spyc,
+    left: Leftovers,
+    tab_socket: PathBuf,
+    agent_env: Vec<(String, String)>,
+    pause: PathBuf,
+    dirs: Dirs,
+    _probe: tempfile::NamedTempFile,
+}
+
+/// [`a_tab_hosting`], its jar held at `owner-leaving` once [`hold`] says.
+fn a_tab_whose_jar_holds(agent: &str) -> Held {
+    a_tab_hosting(agent, true)
+}
+
+/// A spyc whose one tab hosts `agent` in a jar, which can be held as the
+/// spyc lets it go when `pausable`, and the environment the agent was given.
+fn a_tab_hosting(agent: &str, pausable: bool) -> Held {
+    let probe = tempfile::NamedTempFile::new_in("/tmp").unwrap();
+    let env_file = probe.path().to_path_buf();
+    let dirs = dirs_hosting(
+        &format!("env > {}; printf ready-mark; exec cat", env_file.display()),
+        agent,
+    );
+    let pause = dirs.root.path().join("jp");
+    std::fs::create_dir(&pause).unwrap();
+    let mut left = Leftovers(Vec::new());
+    let pausing = [
+        ("SPYC_JAR_PAUSE", std::ffi::OsStr::new("owner-leaving")),
+        ("SPYC_JAR_PAUSE_DIR", pause.as_os_str()),
+    ];
+    let extra: &[(&str, &std::ffi::OsStr)] = if pausable { &pausing } else { &[] };
+    let first = Spyc::start_env(&dirs, &[], extra);
+    left.0.push(first.pid());
+    first.eventually("the tab's program starts", || {
+        !noted(&dirs.pidfile).is_empty()
+    });
+    first.eventually("the tab's output shows", || first.shows("ready-mark"));
+    // spyc asks once whether to wire the agent up; no.
+    first.eventually("the agent-wiring question", || {
+        squeezed(&first.since_last_screen()).contains("[y]yes[n]no")
+    });
+    first.type_keys(b"n");
+    left.0.push(noted(&dirs.pidfile)[0]);
+    let mut tab_socket = None;
+    eventually("the session records the tab's jar", || {
+        tab_socket = saved_jar_socket(&dirs.state);
+        tab_socket.is_some()
+    });
+    let tab_socket = tab_socket.unwrap();
+    if let Some(jar) = described(&tab_socket, "pid").and_then(|p| p.parse().ok()) {
+        left.0.push(jar);
+    }
+    let agent_env: Vec<(String, String)> = std::fs::read_to_string(&env_file)
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| matches!(*k, "SPYC_MCP_SOCK" | "SPYC_PANE_ID" | "SPYC_JAR_SOCKET"))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    assert_eq!(agent_env.len(), 3, "{agent_env:?}");
+    Held {
+        first,
+        left,
+        tab_socket,
+        agent_env,
+        pause,
+        dirs,
+        _probe: probe,
+    }
+}
+
+/// The tab's jar, held as its spyc lets it go, until [`Holding::let_on`].
+struct Holding {
+    go: mpsc::Sender<()>,
+    releaser: std::thread::JoinHandle<()>,
+}
+
+impl Holding {
+    fn let_on(self) {
+        let _ = self.go.send(());
+        self.releaser.join().unwrap();
+    }
+}
+
+fn hold(pause: &Path) -> Holding {
+    let fifo = pause.join("owner-leaving");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo");
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    let releaser = std::thread::spawn(move || {
+        // A hang guard: the test lets the jar on long before.
+        let _ = go_rx.recv_timeout(Duration::from_secs(60));
+        let mut go = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap();
+        go.write_all(&[0; 8]).unwrap();
+        std::fs::remove_file(&fifo).unwrap();
+    });
+    Holding {
+        go: go_tx,
+        releaser,
+    }
+}
+
+/// Move the tab `how`: the name of the session it moves to, and the pid of
+/// that session's spyc.
+fn move_away(held: &mut Held, how: Move) -> (String, i64) {
+    let before = live_sessions(&held.dirs);
+    match how {
+        Move::Tab => held.first.type_keys(b":detach tab 1\r"),
+        Move::Project => {
+            let project = held
+                .dirs
+                .project
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            held.first
+                .type_keys(format!(":detach project {project}\r").as_bytes());
+        }
+    }
+    let mut session = None;
+    held.first.eventually("a new session jar", || {
+        session = live_sessions(&held.dirs)
+            .into_iter()
+            .find(|p| !before.contains(p));
+        session.is_some()
+    });
+    let session = session.unwrap();
+    let name = session.file_stem().unwrap().to_string_lossy().into_owned();
+    if let Some(jar) = described(&session, "pid").and_then(|p| p.parse().ok()) {
+        held.left.0.push(jar);
+    }
+    let mut moved = None;
+    held.first.eventually("the session's spyc runs", || {
+        moved = described(&session, "program_pid").filter(|p| p != "0");
+        moved.is_some()
+    });
+    let moved: i32 = moved.unwrap().parse().unwrap();
+    held.left.0.push(moved);
+    (name, i64::from(moved))
+}
+
+/// The premise of a held move: the tab's jar still names the spyc it left.
+fn still_held(held: &Held) {
+    assert_eq!(
+        described(&held.tab_socket, "owner_pid"),
+        Some(held.first.pid().to_string()),
+        "premise: the held jar still names the spyc the tab left"
+    );
+}
+
+/// Wait until the log shows `what`, or a reply comes first: that reply, and
+/// whether the log showed `what`.
+fn reply_or_logged(held: &Held, proxy: &Proxy, what: &str) -> (Option<String>, bool) {
+    let log = held.dirs.state.join("spyc").join("mcp.log");
+    let logged = || std::fs::read_to_string(&log).is_ok_and(|l| l.contains(what));
+    let mut early = None;
+    held.first
+        .eventually(&format!("{what:?} logged, or a reply"), || {
+            if let Ok(line) = proxy.replies.try_recv() {
+                early = Some(line);
+            }
+            early.is_some() || logged()
+        });
+    let seen = logged();
+    (early, seen)
+}
+
+/// Let the held jar on, then the reply: `early`, or the next to come.
+fn let_on_then_reply(
+    holding: Holding,
+    proxy: &mut Proxy,
+    early: Option<String>,
+) -> Option<serde_json::Value> {
+    holding.let_on();
+    match early {
+        Some(line) => Some(serde_json::from_str(&line).unwrap()),
+        None => proxy.reply(),
+    }
+}
+
+/// Wait until the spyc `owner` owns the tab's jar.
+fn taken_back(held: &Held, owner: i64) {
+    held.first
+        .eventually(&format!("spyc {owner} owns the tab's jar"), || {
+            described(&held.tab_socket, "owner_pid") == Some(owner.to_string())
+        });
+}
+
+/// The answer to `get_spyc_context` as request `id`, as [`context_in`]
+/// reads it.
+fn context(proxy: &mut Proxy, id: u32) -> String {
+    proxy.send(&format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"get_spyc_context\",\"arguments\":{{}}}}}}"
+    ));
+    context_in(proxy.reply().as_ref())
+}
+
+fn first_call_after_a_move_with_the_jar_held(agent: &str, how: Move) {
+    let mut held = a_tab_whose_jar_holds(agent);
+    let mut proxy = Proxy::start(&held.dirs, &held.agent_env);
+    proxy.send(INITIALIZE);
+    assert!(proxy.reply().is_some(), "the proxy initialized");
+    proxy.send(INITIALIZED);
+    let first_pid = i64::from(held.first.pid());
+    assert_eq!(
+        proxy.answering_spyc(2),
+        Ok(first_pid),
+        "premise: the spyc the tab is in answers"
+    );
+    if matches!(how, Move::Project) {
+        open_a_second_project(&held.first, &held.dirs, &held.tab_socket, &mut held.left);
+    }
+    let holding = hold(&held.pause);
+    let (_, moved) = move_away(&mut held, how);
+    still_held(&held);
+
+    // The agent's next call. The spyc the tab left answers it "not run", and
+    // the proxy follows the held jar back to that spyc, which refuses the
+    // replay; then the jar is let on. A reply first, with no refusal, ends
+    // the wait too.
+    proxy.send(
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_spyc_context\",\"arguments\":{}}}",
+    );
+    let (early, refusal_seen) = reply_or_logged(&held, &proxy, REFUSED);
+    let reply = let_on_then_reply(holding, &mut proxy, early);
+    let answered = context_in(reply.as_ref());
+    taken_back(&held, moved);
+    let after = proxy.answering_spyc(4);
+    assert!(
+        answered.starts_with(&format!("pid {moved},")),
+        "{how:?}, {agent}: the agent's first call after the move, the jar still naming the \
+         spyc it left ({first_pid}), was answered: {answered}"
+    );
+    assert!(
+        refusal_seen,
+        "premise: the proxy reached the spyc the tab left through the held jar"
+    );
+    assert_eq!(after, Ok(moved), "{how:?}, {agent}: the call after it");
+}
+
+#[test]
+fn detach_tab_with_the_jar_held_the_first_call_is_the_new_spycs() {
+    first_call_after_a_move_with_the_jar_held("claude", Move::Tab);
+}
+
+#[test]
+fn detach_project_with_the_jar_held_the_first_call_is_the_new_spycs() {
+    first_call_after_a_move_with_the_jar_held("codex", Move::Project);
+}
+
+/// A proxy the agent starts as its tab moves (a new session, or `/mcp`
+/// reconnecting), the held jar still naming the spyc the tab left: that spyc
+/// refuses the proxy's `initialize`, and with no answered `initialize` to
+/// replay, the proxy sends its own as the follow's bind, passing that spyc
+/// again until the jar lets go. The `initialize` is answered by the spyc the
+/// tab moved to, and so is the first call.
+#[test]
+fn detach_tab_with_the_jar_held_a_new_proxys_initialize_is_the_new_spycs() {
+    let mut held = a_tab_whose_jar_holds("claude");
+    let holding = hold(&held.pause);
+    let (_, moved) = move_away(&mut held, Move::Tab);
+    still_held(&held);
+    let mut proxy = Proxy::start(&held.dirs, &held.agent_env);
+    proxy.send(INITIALIZE);
+    let (early, passed_by) = reply_or_logged(&held, &proxy, PASSED_BY);
+    let init = let_on_then_reply(holding, &mut proxy, early);
+    taken_back(&held, moved);
+    proxy.send(INITIALIZED);
+    let call = proxy.answering_spyc(2);
+    assert!(
+        init.as_ref().is_some_and(|r| r.get("result").is_some()),
+        "the new proxy's initialize, the held jar naming the spyc the tab left: {init:?}"
+    );
+    assert!(
+        passed_by,
+        "premise: the proxy reached the spyc the tab left through the held jar"
+    );
+    assert_eq!(call, Ok(moved), "its first call");
+}
+
+/// A tab that leaves by `:detach tab` and comes back by `:attach tab`: the
+/// spyc it left answers its agent's calls again, for its pane, and so it
+/// does for a proxy the agent starts once the tab is back.
+#[test]
+fn a_tab_that_comes_back_is_answered_for_its_pane_where_it_came_back() {
+    let mut held = a_tab_hosting("claude", false);
+    let first_pid = i64::from(held.first.pid());
+    let mut proxy = Proxy::start(&held.dirs, &held.agent_env);
+    proxy.send(INITIALIZE);
+    assert!(proxy.reply().is_some(), "the proxy initialized");
+    proxy.send(INITIALIZED);
+    let (name, moved) = move_away(&mut held, Move::Tab);
+    taken_back(&held, moved);
+    let away = context(&mut proxy, 3);
+    held.first
+        .type_keys(format!(":attach tab {name}\r").as_bytes());
+    taken_back(&held, first_pid);
+    // The call as the tab comes back may be one the spyc it went to read as
+    // it let go, whose outcome is unknown (#1989); the next is the first's.
+    let back = context(&mut proxy, 4);
+    let next = context(&mut proxy, 5);
+    let mut fresh = Proxy::start(&held.dirs, &held.agent_env);
+    fresh.send(INITIALIZE);
+    assert!(fresh.reply().is_some(), "the new proxy initialized");
+    fresh.send(INITIALIZED);
+    let fresh_call = context(&mut fresh, 2);
+    assert!(away.starts_with(&format!("pid {moved},")), "away: {away}");
+    assert!(!back.contains("pane none"), "as it came back: {back}");
+    for (which, answered) in [
+        ("the next call", &next),
+        ("a new proxy's call", &fresh_call),
+    ] {
+        assert!(
+            answered.starts_with(&format!("pid {first_pid},")) && !answered.contains("pane none"),
+            "{which} once the tab came back: {answered}"
+        );
+    }
+}
