@@ -1714,8 +1714,10 @@ setting alike: nothing decides what a build does by its version
   takes, and `spyc -r` of that file restores the rest, never a second copy
   of the moved project or tab. No clock decides either.
   Every jar is asked off spyc's loop (`Manifest::judge`, one worker per
-  session in the `-r` picker, `session_picker.rs`): a jar that is stopped
-  or slow holds its describe for seconds, and would hold every frame. The
+  session in the `-r` picker, `session_picker.rs`, whose pick the take-over
+  of a session saved on another machine restores through too): a jar that
+  is stopped or slow holds its describe for seconds, and would hold every
+  frame. The
   row says `checking` until its answers land, and a pick made meanwhile
   waits for them. A jar whose socket may be live and that doesn't answer in
   time (`pane::jar::Owned::Unanswered`) says nothing: the restore leaves
@@ -1723,7 +1725,10 @@ setting alike: nothing decides what a build does by its version
   says `no answer`. A dead jar whose lock file a cleaner removed answers
   no differently, so the restore doesn't adopt the file either: like a
   project it couldn't open, the tab stays saved there for a later `-r`
-  (the refuter's round 6). The
+  (the refuter's round 6). A take-over's record is this spyc's by the time
+  its jars are asked, and gave no jar away by a handover, so a jar another
+  live process owns isn't left out: its tab comes back `[detached]` and
+  stays in the file. The
   restore's message names only what was found: a running pid, a session jar
   running its spyc, or a jar another process owns.
 - **Nothing spyc sends waits on the jar** (finding 4). Frames queue for one
