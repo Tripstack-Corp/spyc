@@ -256,6 +256,13 @@ impl App {
         }
     }
 
+    /// Wait up to `timeout` for a session's jars' answers to land, leaving
+    /// them for [`Self::apply_sessions_judged`].
+    #[cfg(test)]
+    pub(super) fn wait_for_judged_sessions(&mut self, timeout: std::time::Duration) -> bool {
+        self.runtime.sessions_judged.landed.wait(timeout)
+    }
+
     /// Restore the session on the picker's row `row` once its jars have
     /// answered; until then the pick waits, said in a flash, and the picker
     /// stays. `None` when there is no such row.

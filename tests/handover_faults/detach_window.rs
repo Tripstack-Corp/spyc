@@ -1967,3 +1967,208 @@ fn a_dead_jar_whose_lock_file_is_left_has_its_tab_restored() {
 fn spyc_r_before_a_detached_tabs_jar_starts_restores_only_a_copy() {
     spyc_r_mid_move_restores_only_a_copy(b":detach tab 1\r", "move.jar-starting", false);
 }
+
+/// Make the record of session `name` read as saved on another process table
+/// (another boot and machine, as #1848's tests write it), its last save an
+/// hour earlier, so a later save shows. Its path and that save's time.
+fn made_elsewhere(world: &World, name: &str) -> (PathBuf, u64) {
+    let dir = world.state().join("spyc/sessions");
+    let path = std::fs::read_dir(&dir)
+        .expect("premise: the sessions directory")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.extension().is_some_and(|x| x == "json")
+                && std::fs::read_to_string(p)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .is_some_and(|v| v.get("name").and_then(|n| n.as_str()) == Some(name))
+        })
+        .expect("premise: the session's record");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read the record")).expect("json");
+    let o = json.as_object_mut().expect("an object");
+    assert!(
+        o.contains_key("process_boot"),
+        "premise: the record says where it ran: {:?}",
+        o.keys().collect::<Vec<_>>()
+    );
+    let epoch = o
+        .get("epoch_secs")
+        .and_then(serde_json::Value::as_u64)
+        .expect("premise: the record says when it was saved")
+        - 3600;
+    o.insert("epoch_secs".into(), epoch.into());
+    o.insert(
+        "process_boot".into(),
+        "6f1c2a10-2037-4000-8000-000000002037".into(),
+    );
+    o.insert("process_place".into(), "elsewhere-2037-place".into());
+    o.insert("process_host".into(), "elsewhere-2037".into());
+    std::fs::write(&path, serde_json::to_vec_pretty(&json).expect("json"))
+        .expect("write the record");
+    (path, epoch)
+}
+
+/// The `-r` spyc `d`'s picker row number for session `name`, once listed.
+fn listed(d: &Spyc, name: &str) -> u8 {
+    let mut number = None;
+    eventually(
+        &format!("the -r picker lists {name}"),
+        || {
+            number = picker_number(&d.text(), name);
+            number.is_some()
+        },
+        || d.tail(),
+    );
+    number.expect("listed above")
+}
+
+/// #2037 at #1848's take-over: a crashed spyc's session, made to read as
+/// saved on another table, the jar of its first tab stopped. `spyc -r`
+/// asks, `t` takes it over: the stopped jar is left alone and the record
+/// keeps its tab, and the rest are taken. The taker crashes; a later
+/// `spyc -r`, the jar answering, takes every jar back, the stopped one's
+/// program the one that ran.
+#[test]
+fn a_take_over_leaves_a_stopped_jar_to_a_later_restore() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let program = answered_pid(&jars[0], "program_pid");
+    let jar0 = answered_pid(&jars[0], "pid");
+    let (path, _) = made_elsewhere(&world, &name);
+    let stopped = Stopped::jars(&jars[..1]);
+    let mut d = spyc_r(&world, "hd");
+    let number = listed(&d, &name);
+    let asked = d.text().len();
+    let after = |d: &Spyc, from: usize| squeezed(d.text().get(from..).unwrap_or_default());
+    d.type_keys(&[number, b't']);
+    eventually(
+        "the take-over says what it restored",
+        || after(&d, asked).contains("restored"),
+        || d.tail(),
+    );
+    let said = after(&d, asked);
+    let kept = Saved::parse(
+        &serde_json::from_slice(&std::fs::read(&path).expect("the record is kept")).expect("json"),
+    )
+    .expect("a record");
+    for j in &jars[1..] {
+        eventually(
+            "the take-over takes the answering jar",
+            || answered_owner(j) == Some(d.pid()),
+            || d.tail(),
+        );
+    }
+    drop(stopped);
+    eventually(
+        "the stopped jar answers again",
+        || described(&jars[0], "pid").is_some(),
+        String::new,
+    );
+    let owner = answered_owner(&jars[0]);
+    assert!(
+        kept.jars.contains(&jars[0]) && kept.held == TABS,
+        "the take-over left the record without the jar that didn't answer: {kept:?}; {said}"
+    );
+    assert!(
+        owner != Some(d.pid()),
+        "the take-over took {}, which didn't answer; {said}",
+        jars[0].display()
+    );
+    assert!(
+        said.contains("didn'tanswer"),
+        "the take-over doesn't say a jar didn't answer: {said}"
+    );
+    signal(d.pid(), rustix::process::Signal::KILL);
+    let _ = d.exit();
+    eventually(
+        "every jar of the session has no owner",
+        || jars.iter().all(|j| ownerless(j)),
+        String::new,
+    );
+    let (e, status, number) = spyc_r_row_in(&world, &name, "he");
+    spyc_r_picks(&world, &e, number);
+    eventually(
+        "the later restore takes every jar back",
+        || jars.iter().all(|j| answered_owner(j) == Some(e.pid())),
+        || e.tail(),
+    );
+    assert_eq!(
+        (
+            answered_pid(&jars[0], "pid"),
+            answered_pid(&jars[0], "program_pid")
+        ),
+        (jar0, program),
+        "the stopped jar's program didn't come back as it ran; row {status:?}"
+    );
+}
+
+/// #2037 at #1848's take-over: a crashed spyc's session, made to read as
+/// saved on another table, its first jar owned by a live process here (the
+/// test, as a spyc would be). `t` takes it over: that jar stays its
+/// owner's, and the record keeps its tab through the taker's next save, as
+/// it keeps every tab whose jar may still run.
+#[test]
+fn a_take_over_keeps_the_tab_of_a_jar_a_live_process_holds() {
+    let _turn = Turn::take();
+    let (world, name, jars) = crashed_plain();
+    let stem = jars[0].file_stem().unwrap();
+    let token =
+        spyc_jar::client::read_token_file(&world.state().join("spyc/jar-tokens").join(stem))
+            .unwrap();
+    let (owner, _) = connect_jar(&jars[0], Role::Owner, &token);
+    let pinging = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let pinger = {
+        let pinging = Arc::clone(&pinging);
+        std::thread::spawn(move || {
+            let mut n = 0;
+            while pinging.load(std::sync::atomic::Ordering::Relaxed) {
+                n += 1;
+                let _ = owner.send(&Msg::Ping { n });
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            drop(owner);
+        })
+    };
+    let me = i32::try_from(std::process::id()).unwrap();
+    eventually(
+        "the test owns the first jar",
+        || answered_owner(&jars[0]) == Some(me),
+        String::new,
+    );
+    let (path, epoch) = made_elsewhere(&world, &name);
+    let d = spyc_r(&world, "hd");
+    let number = listed(&d, &name);
+    d.type_keys(&[number, b't']);
+    eventually(
+        "the take-over takes the jar no one owns",
+        || answered_owner(&jars[1]) == Some(d.pid()),
+        || d.tail(),
+    );
+    let record = || {
+        Saved::parse(
+            &serde_json::from_slice(&std::fs::read(&path).expect("the record is kept"))
+                .expect("json"),
+        )
+        .expect("a record")
+    };
+    eventually(
+        "the taker saves the session it restored",
+        || record().epoch != epoch,
+        || d.tail(),
+    );
+    let saved = record();
+    let held_by = answered_owner(&jars[0]);
+    pinging.store(false, std::sync::atomic::Ordering::Relaxed);
+    let _ = pinger.join();
+    assert_eq!(
+        held_by,
+        Some(me),
+        "the take-over took the jar a live process holds"
+    );
+    assert!(
+        saved.jars.contains(&jars[0]) && saved.held == TABS,
+        "the taker's save dropped the tab whose jar a live process holds: {saved:?}"
+    );
+}

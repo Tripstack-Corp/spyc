@@ -1092,3 +1092,326 @@ fn a_take_claims_past_the_highest_claim_never_into_a_gap() {
 }
 
 mod held;
+
+/// The ids of the tabs of `app`'s project in view.
+fn tab_ids(app: &mut App) -> Vec<String> {
+    super::jar_start::tabs(app)
+        .tabs()
+        .iter()
+        .map(|t| t.info.id.clone())
+        .collect()
+}
+
+/// Land every tab's start until none is starting.
+fn settle_tabs(app: &mut App) {
+    super::jar_start::eventually("every tab landed", || {
+        let _ = app
+            .runtime
+            .pane_starts
+            .wait(std::time::Duration::from_millis(50));
+        let _ = app.apply_pane_starts();
+        super::jar_start::tabs(app)
+            .tabs()
+            .iter()
+            .all(|t| !t.pane.starting())
+    });
+}
+
+/// Make the pick a restore waits on once its jars have answered, as the
+/// loop's drain does.
+fn settle_pick(app: &mut App) {
+    super::jar_start::eventually("the pick waiting on its jars is made", || {
+        app.wait_for_judged_sessions(std::time::Duration::from_millis(50));
+        let _ = app.apply_sessions_judged();
+        app.state.session_pick.is_none()
+    });
+}
+
+/// `n` jarred tabs running `cat`, left as a crash of spyc leaves them: each
+/// jar and program running on, no owner. Each tab's id, socket and jar pid.
+fn crashed_jars(dir: &std::path::Path, n: usize) -> (App, Vec<(String, std::path::PathBuf, i32)>) {
+    let mut first = super::jar_start::jar_app(
+        dir,
+        super::jar_start::built_jar(),
+        crate::pane::jar::place::HOLD,
+    );
+    let mut out = Vec::new();
+    for _ in 0..n {
+        assert!(first.open_pane_tab_in("cat", dir));
+        super::jar_start::land(&mut first);
+        let tabs = super::jar_start::tabs(&mut first);
+        let socket = tabs
+            .active()
+            .jar_socket()
+            .expect("a jarred tab")
+            .to_path_buf();
+        let id = tabs.active_info().id.clone();
+        let pid = super::jar_start::jar_says(&socket, "pid")
+            .expect("the jar answers")
+            .parse()
+            .expect("a pid");
+        out.push((id, socket, pid));
+    }
+    let tabs = first.runtime.project_mut().pane_tabs.take().expect("tabs");
+    for t in tabs.tabs() {
+        t.pane.host.sever_jar();
+    }
+    drop(tabs);
+    (first, out)
+}
+
+fn send_signal(pid: i32, s: rustix::process::Signal) {
+    let _ = rustix::process::kill_process(rustix::process::Pid::from_raw(pid).expect("a pid"), s);
+}
+
+/// The jar sockets record `id` names, `when` naming the moment.
+fn named_by(id: u64, when: &str) -> Vec<std::path::PathBuf> {
+    let record = crate::state::sessions::load_manifests()
+        .into_iter()
+        .find(|m| m.id == id)
+        .unwrap_or_else(|| panic!("record {id} is gone {when}"));
+    record
+        .jar_sockets()
+        .map(std::path::Path::to_path_buf)
+        .collect()
+}
+
+/// `t` on session 1, saved elsewhere, `n_stopped` jars of it stopped: the
+/// take-over leaves those tabs out, keeps them in the record and doesn't
+/// adopt it; a later restore, the jars answering, takes them back, the same
+/// jars.
+fn take_over_with_stopped(n_stopped: usize) {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, jars) = crashed_jars(dir.path(), n_stopped);
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        let place = app.runtime.jar_place.clone().expect("jars are on");
+        let id_b = "0190f000-2037-7000-8000-00000000b2b2";
+        let socket_b = place.socket(id_b);
+        let mut saved: Vec<_> = jars
+            .iter()
+            .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+            .collect();
+        saved.push(running_in_a_jar(elsewhere::tab(
+            "cat",
+            crate_root(),
+            id_b,
+            &socket_b,
+        )));
+        elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+        for (_, _, pid) in &jars {
+            send_signal(*pid, rustix::process::Signal::STOP);
+        }
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        assert!(!restored(&app), "premise: asked before restoring");
+        press(&mut app, KeyCode::Char('t'));
+        settle_pick(&mut app);
+        let said = app.flash_text().map_or_default(str::to_string);
+        assert!(restored(&app), "taking it over didn't restore it: {said:?}");
+        for (_, _, pid) in &jars {
+            send_signal(*pid, rustix::process::Signal::CONT);
+        }
+        settle_tabs(&mut app);
+        let ids = tab_ids(&mut app);
+        let after_take = named_by(1, "after the take-over");
+        assert!(
+            ids.iter().any(|i| i == id_b),
+            "the answering tab didn't come back: {ids:?}"
+        );
+        for (id, socket, _) in &jars {
+            assert!(
+                !ids.contains(id),
+                "a tab whose jar didn't answer was restored: {ids:?}; {said:?}"
+            );
+            assert!(
+                after_take.contains(socket),
+                "record 1 no longer names {} after the take-over: {after_take:?}",
+                socket.display()
+            );
+        }
+        assert_ne!(
+            app.state.session_id,
+            Some(1),
+            "the take-over adopted record 1 though a jar didn't answer: {said:?}"
+        );
+        assert!(
+            said.contains("didn't answer"),
+            "the take-over doesn't say a jar didn't answer: {said:?}"
+        );
+        app.save_session();
+        let after_save = named_by(1, "after the taker's save");
+        for (_, socket, _) in &jars {
+            assert!(
+                after_save.contains(socket),
+                "the taker's save dropped {} from record 1",
+                socket.display()
+            );
+        }
+        let tabs = app.runtime.project_mut().pane_tabs.take().expect("tabs");
+        for t in tabs.tabs() {
+            t.pane.host.sever_jar();
+        }
+        drop(tabs);
+        drop(app);
+        let mut later = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        let record = crate::state::sessions::load_manifests()
+            .into_iter()
+            .find(|m| m.id == 1)
+            .expect("record 1");
+        assert!(
+            record.saved_where().is_none(),
+            "premise: record 1 is this table's now"
+        );
+        let _ = later.restore_session(&record);
+        settle_tabs(&mut later);
+        let said = later.flash_text().map_or_default(str::to_string);
+        let ids = tab_ids(&mut later);
+        for (id, socket, pid) in &jars {
+            let at = ids
+                .iter()
+                .position(|i| i == id)
+                .unwrap_or_else(|| panic!("tab {id} never came back: {ids:?}; {said:?}"));
+            assert!(
+                super::jar_start::tabs(&mut later).tabs()[at].pane.adopted(),
+                "tab {id} came back but its program wasn't taken back: {said:?}"
+            );
+            assert_eq!(
+                super::jar_start::jar_says(socket, "pid").and_then(|p| p.parse::<i32>().ok()),
+                Some(*pid),
+                "tab {id}'s jar isn't the one that ran"
+            );
+        }
+        assert_eq!(
+            later.state.session_id,
+            Some(1),
+            "the later restore didn't adopt record 1: {said:?}"
+        );
+    });
+}
+
+/// #2037 at #1848's take-over: a jar that doesn't answer is left out, kept
+/// in the record, and taken back by a later restore.
+#[test]
+fn a_take_over_leaves_a_stopped_jar_to_a_later_restore() {
+    take_over_with_stopped(1);
+}
+
+/// [`a_take_over_leaves_a_stopped_jar_to_a_later_restore`], three jars.
+#[test]
+fn a_take_over_leaves_three_stopped_jars_to_a_later_restore() {
+    take_over_with_stopped(3);
+}
+
+/// `c` on session 1, saved elsewhere, a jar of it stopped: a copy that
+/// takes no jar of the record's, says where the session was saved, and
+/// leaves the record as it was.
+#[test]
+fn a_copy_with_a_stopped_jar_takes_none_and_leaves_the_record() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, jars) = crashed_jars(dir.path(), 1);
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        let saved: Vec<_> = jars
+            .iter()
+            .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+            .collect();
+        let path = elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+        let before = std::fs::read(&path).expect("read record 1");
+        send_signal(jars[0].2, rustix::process::Signal::STOP);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('c'));
+        let said = app.flash_text().map_or_default(str::to_string);
+        send_signal(jars[0].2, rustix::process::Signal::CONT);
+        assert!(restored(&app), "the copy didn't restore: {said:?}");
+        assert!(
+            said.contains(elsewhere::HOST),
+            "the copy's flash doesn't say where it was saved: {said:?}"
+        );
+        let sockets: Vec<Option<std::path::PathBuf>> = super::jar_start::tabs(&mut app)
+            .tabs()
+            .iter()
+            .map(|t| t.pane.jar_socket().map(std::path::Path::to_path_buf))
+            .collect();
+        assert!(
+            !sockets.contains(&Some(jars[0].1.clone())),
+            "the copy took the record's jar: {sockets:?}"
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("read record 1"),
+            before,
+            "the copy changed record 1"
+        );
+    });
+}
+
+/// The `-r` picker's row for a session saved elsewhere carries no status,
+/// `running` least of all: spyc can't see it run (#1848).
+#[test]
+fn the_picker_marks_a_session_saved_elsewhere_with_no_status() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        elsewhere::save(1, "ELSEWHERE_TEST", crate_root());
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.show_session_picker();
+        let row = cursored_line(&app);
+        assert!(
+            row.contains("ELSEWHERE_TEST"),
+            "premise: the cursor is on its row: {row}"
+        );
+        assert!(
+            !row.contains("running") && !row.contains("checking") && !row.contains("no answer"),
+            "the row of a session saved elsewhere carries a status: {row}"
+        );
+    });
+}
+
+/// #2037 at #1848's take-over: `t` on a session saved elsewhere, a jar of
+/// it stopped, asks its jars off spyc's loop, as the picker's pick does: the
+/// key is answered at once, saying it checks the jars, and nothing is
+/// restored before they answer. A take-over that asks them on the loop
+/// restores at the key, the stopped jar's wait spent first.
+#[test]
+fn a_take_over_asks_its_jars_off_spycs_loop() {
+    let dir = super::jar_start::short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_first, jars) = crashed_jars(dir.path(), 1);
+        let mut app = super::jar_start::jar_app(
+            dir.path(),
+            super::jar_start::built_jar(),
+            crate::pane::jar::place::HOLD,
+        );
+        let saved: Vec<_> = jars
+            .iter()
+            .map(|(id, s, _)| elsewhere::tab("cat", crate_root(), id, s))
+            .collect();
+        elsewhere::save_with(1, "ELSEWHERE_TEST", crate_root(), saved);
+        send_signal(jars[0].2, rustix::process::Signal::STOP);
+        app.show_session_picker();
+        press(&mut app, KeyCode::Enter);
+        assert!(!restored(&app), "premise: asked before restoring");
+        press(&mut app, KeyCode::Char('t'));
+        let restored_at_once = restored(&app);
+        let said = app.flash_text().map_or_default(str::to_string);
+        send_signal(jars[0].2, rustix::process::Signal::CONT);
+        settle_pick(&mut app);
+        assert!(
+            !restored_at_once && said.contains("checking"),
+            "the take-over asked its jars on spyc's loop: restored at the key ({restored_at_once}), saying {said:?}"
+        );
+        assert!(restored(&app), "the take-over never restored the session");
+    });
+}
