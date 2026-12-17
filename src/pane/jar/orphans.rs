@@ -329,7 +329,10 @@ mod tests {
         let (a, b) = (Path::new("/j/a.sock"), Path::new("/j/b.sock"));
         let answered = asked(Ok(vec![true, false]));
         assert!(!says_not_mine(Some(&answered), a), "it said it holds a");
-        assert!(says_not_mine(Some(&answered), b), "it said it doesn't hold b");
+        assert!(
+            says_not_mine(Some(&answered), b),
+            "it said it doesn't hold b"
+        );
         assert!(
             !says_not_mine(Some(&answered), Path::new("/j/c.sock")),
             "it wasn't asked about c"

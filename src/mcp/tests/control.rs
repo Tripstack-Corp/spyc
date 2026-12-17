@@ -361,7 +361,8 @@ fn an_error_for_an_answer_says_nothing_of_the_jars() {
         let (_dir, sock) = spyc_at(move |_, conn| {
             let _ = send_message(conn, &body);
         });
-        let asked = crate::mcp::holds_at(&sock, &["/j/a.sock", "/j/b.sock"], Duration::from_secs(5));
+        let asked =
+            crate::mcp::holds_at(&sock, &["/j/a.sock", "/j/b.sock"], Duration::from_secs(5));
         assert!(asked.is_err(), "{reply} read as an answer: {asked:?}");
     }
 }

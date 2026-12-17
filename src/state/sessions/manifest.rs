@@ -554,15 +554,6 @@ impl Manifest {
         own.is_some_and(|own| crate::pane::jar::session::goes_by(own, &self.name))
     }
 
-    /// The socket of every jar this session names: its tabs' and its tasks'.
-    pub fn jar_sockets(&self) -> impl Iterator<Item = &Path> {
-        self.projects
-            .iter()
-            .flat_map(|p| &p.tabs)
-            .filter_map(|t| t.jar_socket.as_deref())
-            .chain(self.tasks.iter().map(|t| t.jar_socket.as_path()))
-    }
-
     /// This session without the tabs and tasks whose jars are `gone`, and
     /// the scope claims those tabs held, and without a project that had tabs
     /// and is left with none, unless that would leave no project: what
