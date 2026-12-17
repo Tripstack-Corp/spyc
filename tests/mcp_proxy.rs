@@ -370,3 +370,270 @@ fn a_proxy_reaches_a_spyc_whose_state_directory_was_left_open() {
         "the proxy didn't say it closed the directory: {said:?}"
     );
 }
+
+/// One Content-Length framed message from the proxy, as a stand-in spyc
+/// reads it; `None` once the connection has ended.
+fn read_framed(reader: &mut BufReader<UnixStream>) -> Option<Value> {
+    let mut length = None;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).ok()? == 0 {
+            return None;
+        }
+        if header == "\r\n" {
+            break;
+        }
+        if let Some(value) = header.strip_prefix("Content-Length:") {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let mut body = vec![0; length?];
+    reader.read_exact(&mut body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+/// A stand-in spyc's answer, framed as spyc frames it.
+fn write_framed(writer: &mut UnixStream, msg: &Value) {
+    let body = msg.to_string();
+    let _ = write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len());
+}
+
+/// #2076: a spyc that stops answering for longer than the proxy's wait, as
+/// one stopped by `^z` or a laptop asleep does, and then answers again. The
+/// agent hears the held call's outcome is unknown once the proxy's 20 s wait
+/// runs out, and `spyc --mcp` goes on: the agent's next call reaches the
+/// spyc and is answered. Takes that 20 s wait.
+#[test]
+fn a_call_held_past_the_proxys_wait_leaves_the_next_call_answered() {
+    let temp = tempfile::Builder::new()
+        .prefix("spyc-held-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = temp.path().join("spyc.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let (resume, resumed) = std::sync::mpsc::channel::<()>();
+    let spyc = std::thread::spawn(move || {
+        let (conn, _) = listener.accept().unwrap();
+        conn.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
+        let mut writer = conn.try_clone().unwrap();
+        let mut reader = BufReader::new(conn);
+        let mut heard = Vec::new();
+        while let Some(msg) = read_framed(&mut reader) {
+            heard.push(msg.clone());
+            let Some(id) = msg.get("id").cloned() else {
+                continue;
+            };
+            let result = if msg["method"] == "initialize" {
+                serde_json::json!({"protocolVersion": "2024-11-05",
+                                   "capabilities": {"tools": {}},
+                                   "serverInfo": {"name": "a stand-in spyc", "version": "0"}})
+            } else {
+                if msg["method"] == "ping" {
+                    // Stopped until the agent has heard the proxy give up on it.
+                    let _ = resumed.recv_timeout(patience::HANG_GUARD);
+                }
+                serde_json::json!({"answers": id})
+            };
+            let answer = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
+            write_framed(&mut writer, &answer);
+        }
+        heard
+    });
+    let mut parent = spawn_mcp(&["agent"], temp.path(), &temp.path().join("state"))
+        .env("SPYC_MCP_SOCK", &socket)
+        .env("SPYC_PANE_ID", "tab-1")
+        .stdout(Stdio::piped())
+        .fork_spawn()
+        .unwrap();
+    let mut stdin = parent.stdin.take().unwrap();
+    let stdout = parent.stdout.take().unwrap();
+    let (tx, lines) = std::sync::mpsc::channel::<Value>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(msg) = line.map(|l| serde_json::from_str(&l).unwrap()) else {
+                return;
+            };
+            if tx.send(msg).is_err() {
+                return;
+            }
+        }
+    });
+    // The agent's answer to its request `id`; `None` once the proxy has ended.
+    let hear = |id: u64| loop {
+        match lines.recv_timeout(patience::HANG_GUARD) {
+            Ok(msg) if msg["id"] == id => return Some(msg),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    };
+    let _ = stdin.write_all(
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{}}\n\
+          {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n",
+    );
+    let held = hear(1);
+    let _ = resume.send(());
+    let _ = stdin.write_all(
+        b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"get_spyc_context\",\"arguments\":{}}}\n",
+    );
+    let next = hear(2);
+    drop(stdin);
+    reap(parent);
+    let said = held
+        .as_ref()
+        .and_then(|h| h["error"]["message"].as_str())
+        .unwrap_or_default();
+    assert!(
+        said.contains("whether the call took effect is unknown"),
+        "premise: the proxy gave up on the held call: {held:#?}"
+    );
+    assert_eq!(
+        next.as_ref().map(|n| &n["result"]["answers"]),
+        Some(&serde_json::json!(2)),
+        "the agent's next call wasn't answered by the spyc: {next:#?}"
+    );
+    let heard = spyc.join().unwrap();
+    let pings = heard.iter().filter(|m| m["method"] == "ping").count();
+    assert_eq!(
+        pings, 1,
+        "the held call reached the spyc {pings} times: {heard:#?}"
+    );
+}
+
+/// One framed message from the proxy as it came, JSON or not; `None` once the connection has ended.
+fn read_raw(reader: &mut BufReader<UnixStream>) -> Option<String> {
+    let mut length = None;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).ok()? == 0 {
+            return None;
+        }
+        if header == "\r\n" {
+            break;
+        }
+        if let Some(value) = header.strip_prefix("Content-Length:") {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let mut body = vec![0; length?];
+    reader.read_exact(&mut body).ok()?;
+    String::from_utf8(body).ok()
+}
+
+/// #2076, through `spyc --mcp` at its own 20 s wait: an agent line
+/// that isn't JSON, held past the wait by a stopped spyc, and the agent's
+/// next call made while the spyc is still stopped. Resumed, the spyc answers
+/// the line with a null-id parse error, as spyc's dispatch does, then the
+/// call. The call must get its own answer.
+#[test]
+fn a_line_that_isnt_json_held_past_the_proxys_wait_leaves_the_next_call_its_own_answer() {
+    let temp = tempfile::Builder::new()
+        .prefix("spyc-held-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = temp.path().join("spyc.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let (resume, resumed) = std::sync::mpsc::channel::<()>();
+    let (seen_tx, seen) = std::sync::mpsc::channel::<String>();
+    let spyc = std::thread::spawn(move || {
+        let (conn, _) = listener.accept().unwrap();
+        conn.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
+        let mut writer = conn.try_clone().unwrap();
+        let (heard_tx, heard_rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(conn);
+            while let Some(msg) = read_raw(&mut reader) {
+                let _ = seen_tx.send(msg.clone());
+                if heard_tx.send(msg).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut heard = Vec::new();
+        for msg in heard_rx {
+            heard.push(msg.clone());
+            let answer = match serde_json::from_str::<Value>(&msg) {
+                Err(_) => {
+                    let _ = resumed.recv_timeout(patience::HANG_GUARD);
+                    serde_json::json!({"jsonrpc": "2.0", "id": null,
+                                       "error": {"code": -32700, "message": "Parse error"}})
+                }
+                Ok(m) => {
+                    let Some(id) = m.get("id").cloned() else {
+                        continue;
+                    };
+                    let result = if m["method"] == "initialize" {
+                        serde_json::json!({"protocolVersion": "2024-11-05",
+                                           "capabilities": {"tools": {}},
+                                           "serverInfo": {"name": "a stand-in spyc", "version": "0"}})
+                    } else {
+                        serde_json::json!({"answers": id})
+                    };
+                    serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result})
+                }
+            };
+            write_framed(&mut writer, &answer);
+        }
+        heard
+    });
+    let mut parent = spawn_mcp(&["agent"], temp.path(), &temp.path().join("state"))
+        .env("SPYC_MCP_SOCK", &socket)
+        .env("SPYC_PANE_ID", "tab-1")
+        .stdout(Stdio::piped())
+        .fork_spawn()
+        .unwrap();
+    let mut stdin = parent.stdin.take().unwrap();
+    let stdout = parent.stdout.take().unwrap();
+    let (tx, lines) = std::sync::mpsc::channel::<Value>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(msg) = line.map(|l| serde_json::from_str::<Value>(&l).unwrap()) else {
+                return;
+            };
+            if tx.send(msg).is_err() {
+                return;
+            }
+        }
+    });
+    let next = || lines.recv_timeout(patience::HANG_GUARD).ok();
+    let _ = stdin.write_all(
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{}}\n\
+          {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+    );
+    let init = next();
+    let _ = stdin.write_all(b"this line is not JSON\n");
+    let held = next();
+    let _ = stdin.write_all(
+        b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"get_spyc_context\",\"arguments\":{}}}\n",
+    );
+    // The stand-in's read timeout bounds the wait.
+    let heard_call = seen.iter().any(|msg| msg.contains("\"id\":2"));
+    assert!(
+        heard_call,
+        "the stand-in stopped reading before it heard call 2"
+    );
+    let _ = resume.send(());
+    let answer = next();
+    drop(stdin);
+    let later = next();
+    reap(parent);
+    let heard = spyc.join().unwrap();
+    assert_eq!(
+        init.as_ref().map(|i| &i["id"]),
+        Some(&serde_json::json!(0)),
+        "premise: initialize answered: {init:#?}"
+    );
+    assert!(
+        held.as_ref()
+            .and_then(|h| h["error"]["message"].as_str())
+            .is_some_and(|m| m.contains("within its wait")),
+        "premise: the proxy gave up on the line: {held:#?}"
+    );
+    assert_eq!(
+        answer.as_ref().map(|a| (&a["id"], &a["result"]["answers"])),
+        Some((&serde_json::json!(2), &serde_json::json!(2))),
+        "call 2 got another message's answer: {answer:#?}; then: {later:#?}; the spyc heard {heard:#?}"
+    );
+}

@@ -23,6 +23,7 @@ mod coexistence;
 mod control;
 mod discovery;
 mod git_diff_base;
+mod held_calls;
 mod later_server;
 mod moved_pane;
 mod private_state;

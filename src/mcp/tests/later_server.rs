@@ -414,6 +414,68 @@ fn traffic_during_a_call_doesnt_extend_its_wait() {
     );
 }
 
+/// #2076: a spyc that stops answering for longer than a call's wait, as one
+/// stopped by `^z` or starved does, and then answers again. The wait ends
+/// that call alone: the agent hears its outcome is unknown, the call reaches
+/// the spyc once, its late reply never reaches the agent, and the agent's
+/// next call is answered by the spyc.
+#[test]
+fn a_call_held_past_its_wait_ends_only_that_wait() {
+    let (proxy_side, server_side) = UnixStream::pair().unwrap();
+    let (resume, resumed) = mpsc::channel::<()>();
+    let spyc = std::thread::spawn(move || {
+        let mut writer = server_side.try_clone().expect("the stand-in's writer");
+        let mut reader = io::BufReader::new(server_side);
+        let mut heard = Vec::new();
+        let mut stopped = true;
+        while let Some(msg) = next_from(&mut reader) {
+            heard.push(msg.clone());
+            let Some(id) = msg.get("id") else {
+                continue;
+            };
+            // Stopped at its first request until the test resumes it.
+            if std::mem::take(&mut stopped) {
+                let _ = resumed.recv_timeout(HANG_GUARD);
+            }
+            send(&mut writer, &reply(id, json!({"answers": id})));
+        }
+        heard
+    });
+    let (mut agent, proxy) = proxy_for(proxy_side, IO_TIMEOUT);
+    agent.say(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}));
+    let held = agent.hear();
+    let _ = resume.send(());
+    agent.say(&call(2));
+    let next = agent.hear();
+    agent.done();
+    let after = agent.hear();
+    proxy.join().expect("the proxy ends");
+    let heard = spyc.join().expect("the stand-in ends");
+    let said = held
+        .as_ref()
+        .filter(|h| h["id"] == 1)
+        .and_then(|h| h["error"]["message"].as_str())
+        .unwrap_or_default();
+    assert!(
+        said.contains("whether the call took effect is unknown"),
+        "premise: the held call's wait ran out: {held:#?}"
+    );
+    assert_eq!(
+        next.as_ref().map(|n| (&n["id"], &n["result"]["answers"])),
+        Some((&json!(2), &json!(2))),
+        "the agent's next call wasn't answered by the spyc: {next:#?}"
+    );
+    assert!(
+        after.is_none(),
+        "the held call's late reply reached the agent: {after:#?}"
+    );
+    let pings = heard.iter().filter(|m| m["method"] == "ping").count();
+    assert_eq!(
+        pings, 1,
+        "the held call reached the spyc {pings} times: {heard:#?}"
+    );
+}
+
 /// A project's id, as the main loop below binds a connection to it.
 const PROJECT: &str = "0192f0e4-7c3a-7b2e-9a51-5d6e7f809a1b";
 /// The main loop's answer to a scope wait.
