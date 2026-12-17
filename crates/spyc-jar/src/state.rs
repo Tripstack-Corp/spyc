@@ -168,9 +168,11 @@ pub struct State {
     /// The owner's connection the exit was sent to, until another owner
     /// takes the lease: an ack from it is taken once its lease has gone, as
     /// its writer can let the lease go on a failed write before its reader
-    /// reads the ack (#1602). Not in a handover's blob: of the owners'
-    /// connections, an upgrade carries only the live one, whose `exit_sent`
-    /// gives it back (`prepare`).
+    /// reads the ack (#1602), or a detach let it go after the exit was
+    /// written. Set as the writer takes the exit to write, before it writes
+    /// it, and only while that connection holds the lease (#1939). Not in a
+    /// handover's blob: of the owners' connections, an upgrade carries only
+    /// the live one, whose `exit_sent` gives it back (`prepare`).
     pub exit_sent_to: Option<u64>,
     pub pty_eof: bool,
     pub rows: u16,

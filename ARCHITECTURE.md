@@ -1173,7 +1173,14 @@ owns, as `owner_mcp` (R30a), and the jar forgets it when that spyc goes. A proxy
 whose spyc has gone asks its jar, by `SPYC_JAR_SOCKET`, where its owner is now,
 connects there, and replays the `initialize` and `initialized` it began with
 (`src/mcp/follow.rs`). A request made while no spyc owns the jar waits for one
-within its own wait, then gets an error, and the proxy stays for the next. The
+within its own wait, then gets an error, and the proxy stays for the next. A
+request sent to the spyc that went is never sent again, to that spyc or to the
+one that takes the pane back (`src/mcp/proxy.rs`, #1989): the spyc that went
+may have read it and run it, and a call sent twice runs twice, a second
+worktree or a second scope claim. The agent hears that the call's outcome is
+unknown and to check before trying it again, as it does for a call whose wait
+runs out; only `initialize` goes again, as the follow replays it to every
+spyc anyway. Never "try again" for a call that may have run. The
 status hooks and the statusline forward (`spyc --statusline`) ask the jar
 first too. A proxy that ended with its first spyc left
 the agent without spyc's tools for the rest of its session, and nothing said
@@ -1705,10 +1712,13 @@ setting alike: nothing decides what a build does by its version
   lock: its reader lets the lease go as it sees the end. The other is an
   ack of the exit (#1602): a lease let go another way, by a detach, before
   its reader reads the ack, so the owner's connection the exit was sent to
-  (`State::exit_sent_to`, recorded under the state's lock as the exit is
-  written) acks it while no other owner has taken the lease, decided under
-  one look at the lock. A debug build's
-  pause point `owner-closed` holds the reader just after the end, for
+  (`State::exit_sent_to`, recorded under the state's lock as its writer
+  takes the exit to write, before a byte of it goes, and only while that
+  connection holds the lease) acks it while no other owner has taken the
+  lease, decided under one look at the lock; an owner's connection whose
+  lease has gone is sent no exit, which the next owner is sent (#1939). A
+  debug build's pause point `owner-closed` holds the reader just after the
+  end, for
   `a_successor_is_welcomed_once_the_released_owners_connection_ends` and
   `a_detached_owner_is_gone_once_its_connection_ends`.
 <!-- SPYC-TRAP: owner-read-to-its-end -->
@@ -2514,6 +2524,18 @@ already holds it, so that env still names the tab. Its `SPYC_MCP_SOCK` is dead
 by then. The proxy already falls back to project-scoped discovery, and the
 status-hook reporter does the same, but only with a pane id to report for:
 without one, discovery would deliver the report to whichever tab is focused.
+
+<!-- SPYC-TRAP: mcp-socket-gone-on-evidence -->
+**A refused connect never removes a spyc's MCP socket** (#2052). Discovery,
+for the proxy and the status-hook reporter, connects to each candidate
+`mcp-<pid>.sock`, and a refusal proves nothing: macOS refuses a connect past
+a full listen queue, so a busy spyc refuses while it runs. A socket is removed
+only when the pid in its name names no process (`sysinfo::pid_alive`): every
+spyc binds the socket named by its own pid, so with no process of that pid its
+spyc has gone. A reused pid reads alive and keeps a gone spyc's socket, which
+is safe: discovery skips a socket that refuses, and the sweep at the next start
+takes it once that pid ends. A live spyc's socket removed is lost for good:
+every agent, hook and `spyc attach` loses that spyc until it binds again.
 
 ## The proxy outwaits every reply
 

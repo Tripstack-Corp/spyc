@@ -226,9 +226,9 @@ mod checks {
         waited_for("the acknowledged jar to end", || !socket.exists());
     }
 
-    /// The owner shuts its side while the jar's writer is stopped between
-    /// writing the exit and recording whom it went to, its acknowledgement
-    /// sent first and its reader stopped before it decides on it. The lease
+    /// The owner shuts its side while the jar's writer is stopped once it has
+    /// written the exit, its acknowledgement sent first and its reader
+    /// stopped before it decides on it. The lease
     /// stays while the reader holds the acknowledgement, which still counts.
     fn acked_as_it_shuts_its_side() {
         use std::io::Write as _;
@@ -255,10 +255,9 @@ mod checks {
         drop(owner);
     }
 
-    /// The exit acknowledged before the jar's writer has recorded that it sent
-    /// it (stopped between the write and the record), the reader stopped just
-    /// before it decides on the ack, that writer writing to the closed
-    /// connection meanwhile.
+    /// The exit acknowledged while the jar's writer is stopped just after
+    /// writing it (`exit-written`), the reader stopped just before it decides
+    /// on the ack, that writer writing to the closed connection meanwhile.
     fn acked_before_its_record() {
         let dir = short_dir();
         let place = place_in(
