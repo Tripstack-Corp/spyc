@@ -668,7 +668,8 @@ fn spyc_r_mid_ctrl_d_restores_only_a_copy() {
 
 /// #2037: `:upgrade` in a session's own jar, the upgraded image held at
 /// `app.new`: `spyc -r` restores only a copy, and the upgraded spyc takes
-/// both jars back.
+/// both jars back. The install the upgrade runs is a stand-in that asks the
+/// image for `app.new`, as an `:upgrade` hands its new image no knob.
 #[test]
 fn spyc_r_mid_upgrade_restores_only_a_copy() {
     let _turn = Turn::take();
@@ -679,6 +680,8 @@ fn spyc_r_mid_upgrade_restores_only_a_copy() {
     let installed = bin.join("spyc");
     copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
     copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let image = bin.join("spyc-image");
+    copy_program(env!("CARGO_BIN_EXE_spyc"), &image).unwrap();
     let _ = std::process::Command::new(&installed)
         .arg("--version")
         .fork_output();
@@ -700,10 +703,17 @@ fn spyc_r_mid_upgrade_restores_only_a_copy() {
     let own = answered_pid(&socket, "program_pid");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
     wait_owned(&world, &jars, own);
-    std::fs::File::open(&installed)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() + Duration::from_secs(3600))
-        .unwrap();
+    let new = bin.join("spyc.new");
+    write_program(
+        &new,
+        format!(
+            "#!/bin/sh\nexport SPYC_PAUSE=app.new SPYC_PAUSE_DIR='{}'\nexec '{}' \"$@\"\n",
+            go.parent().unwrap().display(),
+            image.display()
+        ),
+    )
+    .unwrap();
+    std::fs::rename(&new, &installed).unwrap();
     let terminal = Terminal::attach(&world, &socket);
     eventually(
         "spyc draws on the attached terminal",
