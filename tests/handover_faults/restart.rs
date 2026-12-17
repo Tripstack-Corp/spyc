@@ -79,6 +79,9 @@ enum Gap {
     Restart,
     /// Running on, its socket file removed (#2052).
     Lost,
+    /// Reached and behind: the test's FIFO made, so that the upgrade an
+    /// attach asks for is held at `upgrade.exec`.
+    Offered,
 }
 
 /// A session `^d` made, its spyc run from a copy in the test's `bin/` that
@@ -101,7 +104,7 @@ impl Unreached {
         // Its FIFO is made once the session runs (`SPYC_PAUSE_DIR`).
         std::fs::create_dir(world.root.join("sp")).unwrap();
         let fifo = world.root.join("sp/upgrade.exec");
-        if gap == Gap::Restart {
+        if gap != Gap::Lost {
             world.spyc_pausing = Some("upgrade.exec".to_string());
         }
         CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
@@ -127,11 +130,7 @@ impl Unreached {
         let mut gate = None;
         match gap {
             Gap::Restart => {
-                let made = std::process::Command::new("mkfifo")
-                    .arg(&fifo)
-                    .fork_status()
-                    .unwrap();
-                assert!(made.success(), "mkfifo {}", fifo.display());
+                mkfifo(&fifo);
                 let token =
                     std::fs::read_to_string(world.state().join("spyc/jar-tokens").join(&name))
                         .expect("the session's token");
@@ -158,6 +157,7 @@ impl Unreached {
                 std::fs::remove_file(world.state().join(format!("spyc/mcp-{own}.sock")))
                     .expect("the live spyc's MCP socket");
             }
+            Gap::Offered => mkfifo(&fifo),
         }
         let unreached = Self {
             gate,
@@ -168,10 +168,24 @@ impl Unreached {
             own,
         };
         assert!(
-            alive(own) && !unreached.mcp().exists(),
-            "premise: the session's spyc runs, its MCP socket gone"
+            alive(own) && unreached.mcp().exists() == (gap == Gap::Offered),
+            "premise: the session's spyc runs, its MCP socket gone unless offered an upgrade"
         );
         unreached
+    }
+
+    /// Wait for the session's spyc to stand at `upgrade.exec`, and hold it.
+    fn hold(&mut self) {
+        let fifo = self.world.root.join("sp/upgrade.exec");
+        let gate = &mut self.gate;
+        eventually(
+            "the upgrading spyc stands at upgrade.exec",
+            || {
+                *gate = gate.take().or_else(|| opened_to_write(&fifo));
+                gate.is_some()
+            },
+            || log_of(&self.world, self.own),
+        );
     }
 
     fn mcp(&self) -> PathBuf {
@@ -197,6 +211,15 @@ impl Unreached {
             None,
         )
     }
+}
+
+/// Make the FIFO `fifo`.
+fn mkfifo(fifo: &Path) {
+    let made = std::process::Command::new("mkfifo")
+        .arg(fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", fifo.display());
 }
 
 /// A copy of this build's spyc and spyc-jar in `dir` under the test's root.
@@ -411,4 +434,33 @@ fn a_death_during_the_wait_ends_it_by_the_jar() {
         "the death was found by the clock, not the jar: {}",
         said(&at)
     );
+}
+/// #1991: `spyc attach` asks the session's spyc to upgrade, which accepts,
+/// and the new image doesn't show within the wait: the spyc is held between
+/// its images, its jar running it. `spyc attach` then attaches nothing,
+/// since a terminal attached there would type into a spyc as it restarts:
+/// it ends, saying to attach again in a moment.
+#[test]
+fn an_accepted_upgrade_whose_new_spyc_doesnt_show_attaches_nothing() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let mut at = u.attach_from(&u.installed);
+    let offered = watch(&u.socket, &mut at, &[ASKED]);
+    assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
+    at.type_keys(b"y\r");
+    u.hold();
+    let seen = watch(&u.socket, &mut at, &[]);
+    assert!(
+        u.between_still(),
+        "premise: the session's spyc stood between its images throughout"
+    );
+    assert_ne!(
+        seen,
+        Seen::Attached,
+        "spyc attach attached its terminal while the spyc whose upgrade it asked for stood \
+         between its images: {}",
+        said(&at)
+    );
+    assert_eq!(seen, Seen::Ended, "{}", said(&at));
+    assert!(said(&at).contains(AGAIN), "{}", said(&at));
 }
