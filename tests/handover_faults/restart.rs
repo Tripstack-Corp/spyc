@@ -108,7 +108,9 @@ impl Unreached {
         std::fs::create_dir(world.root.join("sp")).unwrap();
         let fifo = world.root.join("sp/upgrade.exec");
         if gap != Gap::Lost {
-            world.spyc_pausing = Some("upgrade.exec".to_string());
+            // `upgrade.left-loop` holds it only once a test makes its FIFO
+            // (`left_loop`).
+            world.spyc_pausing = Some("upgrade.left-loop,upgrade.exec".to_string());
         }
         CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
         let installed = install(&world, "bin");
@@ -163,6 +165,31 @@ impl Unreached {
             "premise: the session's spyc runs, its MCP socket gone unless offered an upgrade"
         );
         unreached
+    }
+
+    /// The FIFO that holds the session's spyc at `upgrade.left-loop` once
+    /// its loop has ended, its MCP socket still bound and answering nothing,
+    /// made before it gets there.
+    fn left_loop(&self) -> PathBuf {
+        let fifo = self.world.root.join("sp/upgrade.left-loop");
+        mkfifo(&fifo);
+        fifo
+    }
+
+    /// Hold the session's spyc at `upgrade.left-loop` (its FIFO made by
+    /// [`Self::left_loop`]): the gate's write end, which lets it go once
+    /// dropped.
+    fn hold_left_loop(&self, fifo: &Path) -> std::fs::File {
+        let mut held = None;
+        eventually(
+            "the upgrading spyc has left its loop, its socket not yet removed",
+            || {
+                held = held.take().or_else(|| opened_to_write(fifo));
+                held.is_some()
+            },
+            || log_of(&self.world, self.own),
+        );
+        held.expect("the wait ends once the FIFO is open")
     }
 
     /// Wait for the session's spyc to stand at `upgrade.exec`, and hold it.
@@ -765,6 +792,141 @@ fn a_client_attached_during_the_last_wait_is_taken_over() {
         seen,
         Seen::Attached,
         "spyc attach didn't take over the terminal that attached while it waited: {}",
+        said(&at)
+    );
+}
+
+/// #1991 (the refuter's rz_p1): `spyc attach` reached the session's spyc
+/// and asks whether to upgrade it; meanwhile another hand upgrades it, and
+/// its loop ends, its MCP socket still bound until `finish` removes it
+/// (held at `upgrade.left-loop`). Answered `n`, `spyc attach` looks again
+/// just before it attaches, and the spyc answers nothing: no answer is no
+/// pass, and it waits, never attaching to a spyc on its way out.
+#[test]
+fn a_last_look_the_spyc_doesnt_answer_attaches_nothing() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let left = u.left_loop();
+    let mut at = u.attach_from(&u.installed);
+    let offered = watch(&u.socket, &mut at, &[ASKED]);
+    assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
+    upgrade(&u.world, &u.name, u.own);
+    let held = u.hold_left_loop(&left);
+    assert!(
+        alive(u.own) && u.mcp().exists(),
+        "premise: the session's spyc runs, its loop ended, its MCP socket still there"
+    );
+    at.type_keys(b"n\r");
+    let seen = watch(&u.socket, &mut at, &[WAITING]);
+    let still = alive(u.own) && u.mcp().exists();
+    drop(held);
+    u.hold();
+    drop(u.gate.take());
+    assert!(
+        still,
+        "premise: the session's spyc stood with its loop ended, its socket bound, throughout"
+    );
+    assert_ne!(
+        seen,
+        Seen::Attached,
+        "spyc attach took no answer from a spyc whose loop had ended to upgrade for a pass, \
+         and attached its terminal there: {}",
+        said(&at)
+    );
+    assert_eq!(seen, Seen::Said(WAITING), "{}", said(&at));
+}
+
+/// #1991: the session's spyc's loop has ended and it stays there, its MCP
+/// socket bound and answering nothing (held at `upgrade.left-loop`).
+/// `spyc attach` waits for it once, bounded, then ends unattached, saying
+/// the spyc doesn't answer and to attach again in a moment. A wait with no
+/// bound runs into the hang guard.
+#[test]
+fn an_attach_to_a_spyc_that_never_answers_ends_after_one_wait() {
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let other = install(&u.world, "bin2");
+    let left = u.left_loop();
+    upgrade(&u.world, &u.name, u.own);
+    let held = u.hold_left_loop(&left);
+    assert!(
+        alive(u.own) && u.mcp().exists(),
+        "premise: the session's spyc runs, its loop ended, its MCP socket still there"
+    );
+    let mut at = u.attach_from(&other);
+    let seen = watch(&u.socket, &mut at, &[]);
+    let still = alive(u.own) && u.mcp().exists();
+    drop(held);
+    u.hold();
+    drop(u.gate.take());
+    assert!(
+        still,
+        "premise: the session's spyc stood with its loop ended, its socket bound, throughout"
+    );
+    assert_ne!(seen, Seen::Attached, "{}", said(&at));
+    assert_eq!(seen, Seen::Ended, "{}", said(&at));
+    let shown = squeezed(&at.text());
+    assert!(
+        shown.contains(WAITING)
+            && shown.contains("doesn'tansweratitsMCPsocket")
+            && shown.contains(AGAIN),
+        "spyc attach didn't wait for the spyc, say it doesn't answer, or say to attach again: {}",
+        said(&at)
+    );
+}
+
+/// #1991 (the refuter's rz_p3): after the last wait, `spyc attach` takes
+/// over a terminal that attached meanwhile; as it does, the session is out
+/// of reach again (its new image's socket file removed, as #2052's case
+/// looks). `spyc attach` looks again after each takeover: it waits once
+/// more, and never attaches there. Linux only: the test tells that the
+/// other terminal's TERM is pending from `/proc`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_takeover_after_the_last_wait_looks_again() {
+    use rustix::process::Signal;
+    let _turn = Turn::take();
+    let mut u = Unreached::new(Gap::Offered);
+    let other = install(&u.world, "bin2");
+    let mut at = u.attach_from(&u.installed);
+    let client = at.pid();
+    let offered = watch(&u.socket, &mut at, &[ASKED]);
+    assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
+    upgrade(&u.world, &u.name, u.own);
+    u.hold();
+    at.type_keys(b"n\r");
+    let waiting = watch(&u.socket, &mut at, &[WAITING]);
+    assert_eq!(waiting, Seen::Said(WAITING), "{}", said(&at));
+    signal(client, Signal::STOP);
+    drop(u.gate.take());
+    let x = u.attach_from(&other);
+    x.wait_drawn("alpha-files.txt");
+    let xp = x.pid();
+    eventually(
+        "the other terminal is the client",
+        || pid_of(&u.socket, "owner_pid") == Some(xp),
+        String::new,
+    );
+    signal(xp, Signal::STOP);
+    signal(client, Signal::CONT);
+    eventually(
+        "spyc attach has told the other terminal to go",
+        || squeezed(&at.text()).contains("takingitover") && term_pending(xp),
+        || said(&at),
+    );
+    std::fs::remove_file(u.mcp()).expect("the new image's MCP socket");
+    let waits = squeezed(&at.text()).matches(WAITING).count();
+    signal(xp, Signal::CONT);
+    let seen = watch(&u.socket, &mut at, &[]);
+    assert_ne!(
+        seen,
+        Seen::Attached,
+        "spyc attach took the other terminal over and attached without looking again: {}",
+        said(&at)
+    );
+    assert!(
+        squeezed(&at.text()).matches(WAITING).count() > waits,
+        "spyc attach didn't wait again after its takeover: {}",
         said(&at)
     );
 }

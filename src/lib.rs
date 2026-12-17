@@ -629,6 +629,7 @@ pub fn run() -> Result<()> {
 /// After the loop: restore the terminal, then either hand the session over
 /// (`^d` in a plain spyc, `app::detach`) or end every tab, and report.
 fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
+    crate::pause::at("upgrade.left-loop");
     mcp::cleanup_socket();
     // Restore the terminal BEFORE teardown so `run_teardown`'s "waiting for …"
     // lines land on the normal screen instead of behind the alt-screen. A

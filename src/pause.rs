@@ -15,8 +15,10 @@
 //! `:detach tab`) before the jar starts, and `move.jar-started` once it
 //! runs, before this spyc hears so and lets anything go;
 //! `foreground.spawned`, a foreground child (`$`, the editor) started and
-//! spyc's own hand-over of the terminal to it still to come (#2136); and
-//! `upgrade.exec`, an `:upgrade` in place with its jars let go and its MCP
+//! spyc's own hand-over of the terminal to it still to come (#2136);
+//! `upgrade.left-loop`, the loop ended (an `:upgrade` in place among the
+//! ways) and its MCP socket still bound, answering nothing, at the top of
+//! `finish`; and `upgrade.exec`, an `:upgrade` in place with its jars let go and its MCP
 //! socket removed, just before it `exec`s the new image (#1991). They are
 //! the jar's mechanism (`spyc_jar::pause`), asked for by spyc's own
 //! variables: spyc stops at a point named in `SPYC_PAUSE` (comma-separated),
