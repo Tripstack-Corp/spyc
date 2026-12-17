@@ -6,7 +6,7 @@
 //! reading thread and when the process is stopped and continued; macOS
 //! restarts it. Each test reads from a jar of its own that welcomes the
 //! client and then says nothing until told.
-// Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
 use std::os::unix::net::UnixListener;

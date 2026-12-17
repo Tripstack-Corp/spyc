@@ -1,5 +1,5 @@
 #![cfg(unix)]
-// Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Read, Write};

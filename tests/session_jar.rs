@@ -4,7 +4,7 @@
 //! it and repaints, while a spyc that is a pane jar's program does none of it.
 //! Driven through the binaries: a real `spyc-jar` running spyc, and the test
 //! as the terminal that attaches, answering spyc's queries as a terminal would.
-// Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
+// Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
 use std::io::Write;

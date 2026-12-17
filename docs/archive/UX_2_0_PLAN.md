@@ -470,7 +470,7 @@ operation, same tier argument `docs/archive/PROJECTS_PLAN.md` §4 makes. `:make 
 runs one directly. Both land in the leader's hint list for the completeness
 guard. `m` is free on the leader and is the mnemonic.
 
-**Follow-up, not 2.4.** `Justfile` — spyc ships one. `just --dump --dump-format json`
+**Follow-up, not 2.4.** `Justfile`. `just --dump --dump-format json`
 is the parse, if it evaluates nothing; whether top-level backtick assignments
 run under `--dump` has to be checked before it is used. `package.json`
 scripts and `Cargo.toml` are read-only JSON/TOML and cheap once the

@@ -106,7 +106,7 @@ SemVer, with FreeBSD's patch-level mapping made explicit:
 - **Prereleases:** `vN.M.0-beta.1`, `vN.M.0-rc.1` — published as GitHub
   *pre-releases* (the "Latest" badge stays on the last stable), and cut with the
   same two `make` steps as a release (§5). A prerelease gets no `CHANGELOG.md`
-  section: `cliff.toml`'s `tag_pattern` matches stable tags only, so the final
+  section: `.config/cliff.toml`'s `tag_pattern` matches stable tags only, so the final
   release's section covers the whole cycle instead of only the commits after
   its last rc. Its GitHub release notes are every commit since the last stable
   release.
@@ -689,8 +689,8 @@ existing repo, not seeding a clean slate. Ordered to stand the whole thing up:
 
 1. **License — public-release form:** confirm with legal what Tripstack can
    publish and under which license (currently **BSD-3-Clause** in `Cargo.toml` /
-   `deny.toml`). Reconcile a *single* answer across `Cargo.toml` `license`, a
-   root `LICENSE` file, `deny.toml`, and BRAND.md. **Launch blocker.**
+   `.config/deny.toml`). Reconcile a *single* answer across `Cargo.toml` `license`, a
+   root `LICENSE` file, `.config/deny.toml`, and BRAND.md. **Launch blocker.**
 2. **Maintainer / IP:** confirm Tripstack owns the work and signs off on a public
    OSS release under the company name. **Launch blocker.**
 3. **CI / dev platform — RESOLVED (2026-07-02): full move to GitHub.** All dev +

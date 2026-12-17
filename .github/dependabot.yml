@@ -10,7 +10,7 @@
 #
 # Bumps are grouped and conventional-commit-prefixed so:
 #   - git-cliff files each PR under a CHANGELOG section (the commit subject
-#     is the changelog line — see cliff.toml / CONTRIBUTING.md), and
+#     is the changelog line — see .config/cliff.toml / CONTRIBUTING.md), and
 #   - the spyc-semver merge driver still auto-resolves the Cargo.toml
 #     version-line collision every PR creates on rebase.
 version: 2
