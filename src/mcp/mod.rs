@@ -175,11 +175,18 @@ const SHUTDOWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs
 /// Whether the spyc of `pid` finds a newer spyc installed where it runs from,
 /// as `:upgrade` would. `Ok(None)` when it can't say, a spyc that predates
 /// the question; an error when none answers, saying why: its socket not
-/// reached, or [`NoAnswer`].
+/// reached, or [`NoAnswer`], which its socket thread's word that the loop
+/// didn't answer is too, never a spyc that predates the question (#1991).
 pub fn ask_behind(pid: u32) -> anyhow::Result<Option<bool>> {
     use anyhow::Context as _;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
     let reply = request(&sock, protocol::BEHIND_METHOD, &serde_json::Value::Null)?;
+    if reply["error"]["code"] == -32000 {
+        let why = reply["error"]["message"]
+            .as_str()
+            .unwrap_or("its loop didn't answer");
+        return Err(anyhow::anyhow!("{why}")).context(NoAnswer(protocol::BEHIND_METHOD.to_owned()));
+    }
     Ok(reply["result"]["behind"].as_bool())
 }
 

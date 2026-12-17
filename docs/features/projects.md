@@ -393,8 +393,8 @@ the one installed where it runs from, and asks whether to upgrade it before you 
 that spyc can't upgrade (no newer spyc where it runs from, or a tab outside a jar), `spyc attach`
 says why and attaches to it as it is. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
-later reaches it. When it can't reach the session's spyc while the session runs it, which happens
-as it restarts, it says so and waits for it before it attaches, whatever spyc you attach from; if
+later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
+doesn't answer, which happens as it restarts, it says so and waits for it before it attaches, whatever spyc you attach from; if
 it still can't reach it after a while, it leaves without attaching and asks nothing, and
 `spyc attach NAME` a moment later tries again. The same goes once you've said yes: if the
 upgraded spyc hasn't come up after a while, `spyc attach` leaves without attaching. It looks

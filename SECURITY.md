@@ -314,7 +314,8 @@ upgrade (no newer spyc where it runs from, a tab outside a jar) and attaches
 to it as it is. An answer that doesn't come in time is no refusal: the
 session may be upgrading, so `spyc attach` says so and doesn't attach.
 Nor is the silence of a session whose spyc can't be reached at its MCP
-socket while its jar still runs it, which may be restarting:
+socket, or doesn't answer there, while its jar still runs it, which may be
+restarting:
 `spyc attach`, from any install, waits for it, and doesn't attach if it
 still can't be reached; nor once that spyc has accepted the upgrade and
 its new image hasn't come up within the wait. It looks again just before

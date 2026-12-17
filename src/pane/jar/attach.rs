@@ -33,14 +33,18 @@
 //! of it then is no refusal either. A takeover and a question each wait,
 //! and the session may go between its images meanwhile, so `spyc attach`
 //! looks again just before it attaches, waits the same way, and takes over
-//! a client that attached during that wait. Its jar tells it from a spyc
-//! that died: the jar is that spyc's parent, so the pid it names with no exit recorded
-//! is the spyc's still, through the `exec` that keeps it (`spyc_runs`); a
-//! spyc that died has its exit in its jar, or its jar gone, and the wait
-//! ends. No clock decides it: the wait is bounded, and when it runs out
-//! `spyc attach` attaches nothing and asks nothing, since a terminal
-//! attached then could type into a spyc as it restarts. The wait for the
-//! new image of an upgrade it asked for ends the same way.
+//! a client that attached during that wait. A spyc whose socket takes the
+//! question and gives no answer is waited for the same way, never taken
+//! for one that answered: an upgrade's loop ends before its socket goes,
+//! and a loop stuck for good ends the attach after one wait. Its jar tells
+//! it from a spyc that died: the jar is that spyc's parent, so the pid it
+//! names with no exit recorded is the spyc's still, through the `exec`
+//! that keeps it (`spyc_runs`); a spyc that died has its exit in its jar,
+//! or its jar gone, and the wait ends. No clock decides it: the wait is
+//! bounded, and when it runs out `spyc attach` attaches nothing and asks
+//! nothing, since a terminal attached then could type into a spyc as it
+//! restarts. The wait for the new image of an upgrade it asked for ends the
+//! same way.
 //!
 //! A session whose spyc ends with no quit of its own, a crash or a panic,
 //! ends its jar; its tabs' jars run on, and `spyc attach`, its terminal given
@@ -180,10 +184,12 @@ fn unattached(name: &str, e: &anyhow::Error) -> anyhow::Error {
 }
 
 /// Whether `spyc attach` waited for the session's spyc, looked at once more
-/// just before it attaches: one it can't reach at its MCP socket while its
-/// jar runs it is waited for ([`after_restart`]), an error when that runs
-/// out. `false` when it answers, or can't be asked for another reason,
-/// which leaves the session's end for the attach to find.
+/// just before it attaches: one it can't reach at its MCP socket, or that
+/// doesn't answer there, while its jar runs it is waited for
+/// ([`after_restart`]), an error when that runs out. No answer is never a
+/// pass: a spyc whose loop has ended to upgrade answers nothing until its
+/// socket goes (#1991). `false` when it answers, or can't be asked for
+/// another reason, which leaves the session's end for the attach to find.
 fn waited_for_restart(socket: &Path) -> anyhow::Result<bool> {
     let Some(pid) = super::place::describe(socket).ok().and_then(|fields| {
         fields
@@ -193,8 +199,8 @@ fn waited_for_restart(socket: &Path) -> anyhow::Result<bool> {
     }) else {
         return Ok(false);
     };
-    match crate::mcp::ask_behind(pid) {
-        Err(e) if between_images(&e, socket, pid) => after_restart(socket, pid).map(|_| true),
+    match crate::mcp::ask_behind(pid).map_err(|e| out_of_reach(&e, socket, pid)) {
+        Err(Some(how)) => after_restart(socket, pid, how).map(|_| true),
         _ => Ok(false),
     }
 }
@@ -317,7 +323,9 @@ fn behind(socket: &Path) -> anyhow::Result<Option<(u32, PathBuf)>> {
     // of reach is waited for whatever it runs from.
     let answer = match crate::mcp::ask_behind(pid) {
         Ok(answer) => answer,
-        Err(e) if between_images(&e, socket, pid) => after_restart(socket, pid)?,
+        Err(e) if between_images(&e, socket, pid) => {
+            after_restart(socket, pid, OutOfReach::Unbound)?
+        }
         Err(_) => None,
     };
     let Ok(here) = crate::paths::installed_spyc() else {
@@ -348,18 +356,16 @@ fn started_before(pid: u32, here: &Path) -> Option<bool> {
     Some(replaced_since(started, installed))
 }
 
-/// The answer to `spyc/behind` of the session's spyc `pid`, which can't be
-/// reached at its MCP socket while the session's jar at `socket` runs it:
-/// it may be between images (#1991), or have lost its socket (#2052), which
-/// nothing here tells apart. Waited for up to [`UPGRADE_WAIT`], saying so.
-/// `Ok(None)` when it can't say, or its jar no longer runs it, the
-/// session's end for the attach to find. An error when the wait runs out:
-/// the clock bounds the wait and decides nothing, so nothing attaches.
-fn after_restart(socket: &Path, pid: u32) -> anyhow::Result<Option<bool>> {
-    eprintln!(
-        "spyc: the session's spyc can't be reached at its MCP socket, and may be restarting: \
-         waiting for it"
-    );
+/// The answer to `spyc/behind` of the session's spyc `pid`, out of reach
+/// as `how` says while the session's jar at `socket` runs it: it may be
+/// between images (#1991), have lost its socket (#2052), or have a loop
+/// that answers nothing, which nothing here tells apart. Waited for up to
+/// [`UPGRADE_WAIT`], saying so, however it stays out of reach. `Ok(None)`
+/// when it can't say, or its jar no longer runs it, the session's end for
+/// the attach to find. An error when the wait runs out: the clock bounds the
+/// wait and decides nothing, so nothing attaches.
+fn after_restart(socket: &Path, pid: u32, mut how: OutOfReach) -> anyhow::Result<Option<bool>> {
+    eprintln!("spyc: the session's spyc {how}, and may be restarting: waiting for it");
     // The deadline is read after each look, so an attach stopped past it
     // still looks once before it ends.
     let until = Instant::now() + UPGRADE_WAIT;
@@ -367,14 +373,52 @@ fn after_restart(socket: &Path, pid: u32) -> anyhow::Result<Option<bool>> {
         std::thread::sleep(TAKEOVER_POLL);
         match crate::mcp::ask_behind(pid) {
             Ok(answer) => return Ok(answer),
-            Err(e) if between_images(&e, socket, pid) => {}
-            Err(_) => return Ok(None),
+            Err(e) => match out_of_reach(&e, socket, pid) {
+                Some(now) => how = now,
+                None => return Ok(None),
+            },
         }
         anyhow::ensure!(
             Instant::now() < until,
-            "its spyc still can't be reached at its MCP socket, and may be restarting"
+            "its spyc still {how}, and may be restarting"
         );
     }
+}
+
+/// How a session's spyc whose jar runs it is out of `spyc attach`'s reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OutOfReach {
+    /// Nothing listens at its MCP socket.
+    Unbound,
+    /// Its MCP socket took the request, and no answer came
+    /// ([`crate::mcp::NoAnswer`]).
+    Unanswered,
+}
+
+impl std::fmt::Display for OutOfReach {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unbound => "can't be reached at its MCP socket",
+            Self::Unanswered => "doesn't answer at its MCP socket",
+        })
+    }
+}
+
+/// How the spyc `pid` is out of reach, by `e`, a request to it that
+/// failed, while the session's jar at `socket` still runs it: nothing
+/// listens at its MCP socket ([`between_images`]), or its socket took the
+/// request and no answer came, as when its loop has ended to upgrade and
+/// its socket isn't yet removed (#1991). `None` when it failed for another
+/// reason, or its jar no longer runs it.
+fn out_of_reach(e: &anyhow::Error, socket: &Path, pid: u32) -> Option<OutOfReach> {
+    let how = if nothing_listens(e) {
+        OutOfReach::Unbound
+    } else if e.downcast_ref::<crate::mcp::NoAnswer>().is_some() {
+        OutOfReach::Unanswered
+    } else {
+        return None;
+    };
+    spyc_runs(socket, pid).then_some(how)
 }
 
 /// Whether `e`, a request to the spyc `pid` that failed, failed because
@@ -1607,6 +1651,54 @@ mod tests {
                 );
             });
         }
+    }
+
+    /// #1991 (B3): a session's spyc whose socket thread took `spyc/behind`
+    /// and whose loop didn't answer it (-32000, "spyc didn't answer") gave
+    /// no answer, never the word of a spyc that predates the question: while
+    /// its jar runs it, it is out of reach, and `spyc attach` waits for it;
+    /// once its jar holds its exit, it isn't. A spyc that predates the
+    /// question (-32601) still can't say.
+    #[test]
+    fn a_look_the_spycs_loop_doesnt_answer_is_no_answer() {
+        let dir = super::super::test_dir::TestDir::new("aq");
+        crate::state::with_state_root(dir.path(), || {
+            let pid = 999_009;
+            spyc_answering(
+                dir.path(),
+                pid,
+                serde_json::json!({ "code": -32000, "message": "spyc didn't answer" }),
+            );
+            let asked = crate::mcp::ask_behind(pid);
+            let Err(e) = asked.as_ref() else {
+                panic!("a look the spyc's loop didn't answer was read as an answer: {asked:?}");
+            };
+            let jar = jar_running(pid);
+            assert_eq!(
+                out_of_reach(e, &jar.running.socket, pid),
+                Some(OutOfReach::Unanswered),
+                "{e:#}"
+            );
+            let mut exited = runs(pid);
+            exited.push(("exit".to_string(), "137".to_string()));
+            let dead = LaterSession::start(vec![exited; 16]);
+            assert_eq!(
+                out_of_reach(e, &dead.running.socket, pid),
+                None,
+                "a spyc that died was taken for one that doesn't answer: {e:#}"
+            );
+            let old = 999_010;
+            spyc_answering(
+                dir.path(),
+                old,
+                serde_json::json!({ "code": -32601, "message": "Method not found: spyc/behind" }),
+            );
+            let asked = crate::mcp::ask_behind(old).map_err(|e| format!("{e:#}"));
+            assert!(
+                matches!(asked, Ok(None)),
+                "a spyc that predates the question was taken for one that doesn't answer: {asked:?}"
+            );
+        });
     }
 
     /// #1991: a spyc that accepted the upgrade and died before its new image
