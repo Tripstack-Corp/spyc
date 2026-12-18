@@ -217,24 +217,7 @@ impl App {
         };
         let start_dir = app_state.active_project().start_dir.clone();
         let context_path = crate::context::process_context_path(&start_dir, active);
-        // Reap orphaned artifacts left by instances that exited WITHOUT running
-        // teardown (SIGKILL / crash / `kill -9`): stale `.spyc-context-<pid>.json`
-        // files and dead-PID `spyc` MCP entries in `.mcp.json` / `.codex/config.toml`.
-        // Both reap only entries whose owning PID is *definitely* dead (never a
-        // live owner's, never a git-tracked config, preserving any non-spyc
-        // config), so this is safe to run before we write our own. Clean exits
-        // still self-clean via `run_teardown`; this just stops orphans piling up.
-        let our_pid = std::process::id();
-        // The launch dir is swept for the in-tree markers spyc wrote before
-        // #523 moved the context into the state dir.
-        let state_swept = crate::state::state_root().map_or(0, |dir| {
-            crate::context::sweep_orphan_context_files(&dir, our_pid)
-                + crate::mcp::sweep_orphan_root_markers(&dir, our_pid)
-        });
-        let swept = crate::context::sweep_orphan_context_files(&start_dir, our_pid) + state_swept;
-        if swept > 0 {
-            spyc_debug!("startup: reaped {swept} orphaned spyc artifact(s)");
-        }
+        sweep_orphan_artifacts(&start_dir);
         // Command channel for writable MCP actions (Claude → main loop).
         let (mcp_cmd_tx, mcp_cmd_rx) = std::sync::mpsc::channel();
         // Start the MCP Unix socket server so `spyc --mcp` (spawned by
@@ -379,6 +362,27 @@ impl App {
                 "spyc: you're already inside a spyc $ subshell — exit or ^D to get back",
             );
         }
+    }
+}
+
+/// Reap orphaned artifacts left by instances that exited WITHOUT running
+/// teardown (SIGKILL / crash / `kill -9`): stale `.spyc-context-<pid>.json`
+/// files and dead-PID `spyc` MCP entries in `.mcp.json` / `.codex/config.toml`.
+/// Both reap only entries whose owning PID is *definitely* dead (never a live
+/// owner's, never a git-tracked config, preserving any non-spyc config), so
+/// this is safe to run before spyc writes its own. Clean exits still
+/// self-clean via `run_teardown`; this stops orphans piling up.
+fn sweep_orphan_artifacts(start_dir: &std::path::Path) {
+    let our_pid = std::process::id();
+    // The launch dir is swept for the in-tree markers spyc wrote before
+    // #523 moved the context into the state dir.
+    let state_swept = crate::state::state_root().map_or(0, |dir| {
+        crate::context::sweep_orphan_context_files(&dir, our_pid)
+            + crate::mcp::sweep_orphan_root_markers(&dir, our_pid)
+    });
+    let swept = crate::context::sweep_orphan_context_files(start_dir, our_pid) + state_swept;
+    if swept > 0 {
+        spyc_debug!("startup: reaped {swept} orphaned spyc artifact(s)");
     }
 }
 
