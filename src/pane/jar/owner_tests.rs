@@ -409,7 +409,11 @@ mod checks {
             ]),
         );
         RENAMED.with(|r| *r.borrow_mut() = None);
-        assert_eq!(held, Some(Holder::This), "its own word, {word}, after a rename");
+        assert_eq!(
+            held,
+            Some(Holder::This),
+            "its own word, {word}, after a rename"
+        );
     }
 
     /// #2182: a jar from before #2182 keeps `owner_spyc` once its owner
