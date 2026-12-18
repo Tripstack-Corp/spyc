@@ -107,8 +107,10 @@ jobs:
         run: rustc --version && cc --version
       - uses: Swatinem/rust-cache@v2
       # A test of a copy's zsh needs one, and fails where CI is set without it.
-      - name: zsh
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+      # The remote jar tests (tests/jar_remote.rs) run their own unprivileged
+      # sshd on 127.0.0.1 and fail here, never skip, without OpenSSH.
+      - name: zsh and OpenSSH
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh openssh-server openssh-client
       - name: Tests
         run: make test
       - name: Build-directory script tests
@@ -156,9 +158,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target-cov"
-      # The tests run here too: see the test job's zsh step.
-      - name: zsh
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+      # The tests run here too: see the test job's zsh and OpenSSH step.
+      - name: zsh and OpenSSH
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh openssh-server openssh-client
       - name: Install cargo-llvm-cov (pinned, sha256-verified)
         run: |
           CARGO_LLVM_COV_VERSION=0.8.7
