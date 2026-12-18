@@ -5,19 +5,20 @@
 //! tries (#1793), `app.new`, just before `App::new` with the terminal
 //! already taken (G8i), and a spyc giving its session up (#1943):
 //! `release.answer`, its socket thread holding the loop's answer to
-//! `spyc/release` before it writes it, and `release.written`, once that
-//! write has returned; and `move.resaved`, `:detach project` with every
-//! moved jar let go and this session saved without the project, before the
-//! moved session's own jar starts (#1965); and `foreground.spawned`, a
-//! foreground child (`$`, the editor) started and spyc's own hand-over of
-//! the terminal to it still to come (#2136). They are the jar's mechanism
-//! (`spyc_jar::pause`), asked for by spyc's own variables: spyc stops at a
-//! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
-//! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test
-//! closes its end. No clock ends the pause. spyc passes neither variable on
-//! to anything it starts but the spyc it runs in a session's jar, which it
-//! hands every knob (`spyc_jar::knobs::spyc_args`). A release build holds no
-//! pause point.
+//! `spyc/release` before it writes it, `release.written`, once that write
+//! has returned, and `release.let-go`, every jar let go and the context
+//! files removed, before spyc quits (#2155); and `move.resaved`, `:detach
+//! project` with every moved jar let go and this session saved without the
+//! project, before the moved session's own jar starts (#1965); and
+//! `foreground.spawned`, a foreground child (`$`, the editor) started and
+//! spyc's own hand-over of the terminal to it still to come (#2136). They are
+//! the jar's mechanism (`spyc_jar::pause`), asked for by spyc's own
+//! variables: spyc stops at a point named in `SPYC_PAUSE` (comma-separated),
+//! once per process, when the test has made a FIFO named after it in
+//! `SPYC_PAUSE_DIR`, until the test closes its end. No clock ends the pause.
+//! spyc passes neither variable on to anything it starts but the spyc it runs
+//! in a session's jar, which it hands every knob (`spyc_jar::knobs::spyc_args`).
+//! A release build holds no pause point.
 
 /// Stop at the pause point `name` when a debug build is asked to.
 #[cfg(debug_assertions)]
