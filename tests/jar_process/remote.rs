@@ -326,3 +326,35 @@ fn a_detached_start_that_fails_says_why_on_its_one_line() {
         "no jar listens at the socket"
     );
 }
+
+/// #2182: `owner_spyc`, which spyc owns the jar in that spyc's own word,
+/// is the owner's and goes with it, as `owner_mcp` does: a spyc that takes
+/// the jar next is never named by the last one's word before it gives its
+/// own.
+#[test]
+fn a_jar_forgets_which_spyc_owned_it_when_that_owner_goes() {
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    owner
+        .send(&Msg::SetInfo {
+            key: "owner_spyc".into(),
+            value: "42@here".into(),
+        })
+        .expect("set_info");
+    owner.send(&Msg::Ping { n: 2182 }).expect("ping");
+    recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 2182 }));
+    assert_eq!(
+        described(&jar, "owner_spyc"),
+        "42@here",
+        "premise: the jar keeps what its owner told it"
+    );
+    drop(owner);
+    eventually("the jar to say its owner left", || {
+        !described(&jar, "owner_left").is_empty()
+    });
+    assert_eq!(
+        described(&jar, "owner_spyc"),
+        "",
+        "the word of an owner that has gone"
+    );
+}
