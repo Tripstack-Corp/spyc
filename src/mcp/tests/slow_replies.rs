@@ -1,7 +1,7 @@
 //! A reply the server takes its time over still reaches the agent through the
 //! stdio proxy, and the connection outlives it: `wait_for_scope_clear` blocks
 //! for minutes by design, and a worktree removal can archive a large tree.
-//! Only a server that never answers ends the connection.
+//! A server that never answers gets each call an error, and ends nothing.
 
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
@@ -124,9 +124,9 @@ fn a_slow_worktree_removal_still_answers() {
 }
 
 /// A server that never answers still can't hang the agent: the proxy answers
-/// with an error after its timeout and ends.
+/// each call with an error after its wait, and goes on to the next (#2076).
 #[test]
-fn a_server_that_never_answers_ends_the_connection_with_an_error() {
+fn a_server_that_never_answers_gets_each_call_an_error() {
     let (agent_side, server_side) = UnixStream::pair().unwrap();
     let silent = std::thread::spawn(move || {
         // Read whatever comes, answer nothing, until the proxy hangs up.
@@ -159,8 +159,10 @@ fn a_server_that_never_answers_ends_the_connection_with_an_error() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(replies.len(), 1, "{replies:#?}");
+    assert_eq!(replies.len(), 2, "{replies:#?}");
     assert_eq!(replies[0]["id"], 7);
     assert_eq!(replies[0]["error"]["code"], -32000);
+    assert_eq!(replies[1]["id"], 8);
+    assert_eq!(replies[1]["error"]["code"], -32000);
     let _ = silent.join();
 }

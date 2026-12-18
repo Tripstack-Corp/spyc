@@ -113,8 +113,8 @@ fn read_agent<R: BufRead + Send + 'static>(mut stdin: R, tx: Sender<Event>, canc
 /// `stream`, naming `pane_id` and `cwd` in the `initialize` it forwards,
 /// waiting at least `io_timeout` on the spyc, and following the pane's `jar`
 /// to the spyc that owns it when the one it reaches goes. It ends once the
-/// agent's input has ended and every request is answered, or when the spyc
-/// doesn't answer a request within its wait.
+/// agent's input has ended and every request is answered. A request the spyc
+/// doesn't answer within its wait ends nothing but that wait (#2076).
 pub(super) fn proxy_following(
     stdin_reader: impl BufRead + Send + 'static,
     stdout_writer: impl Write,
@@ -152,18 +152,14 @@ pub(super) fn proxy_following(
             .and_then(|p| p.until)
             .is_some_and(|until| Instant::now() >= until)
         {
-            if proxy.timed_out() {
-                break;
-            }
+            proxy.timed_out()?;
             continue;
         }
         let event = match proxy.pending.front().and_then(|p| p.until) {
             Some(until) => match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => {
-                    if proxy.timed_out() {
-                        break;
-                    }
+                    proxy.timed_out()?;
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -301,16 +297,30 @@ impl<W: Write> Proxy<'_, W> {
     }
 
     /// Pass `msg` from the spyc to the agent: a reply answers the request
-    /// with its id, or, with none or a null one, or not parsing, the oldest;
-    /// a reply to no waiting request, or to one the agent cancelled, is
-    /// dropped.
+    /// with its id, or, with none or a null one, or not parsing, the oldest,
+    /// once the null-id replies the spyc owes requests whose wait ran out are
+    /// dropped; a reply to no waiting request, or to one the agent cancelled,
+    /// is dropped.
     fn on_spyc(&mut self, msg: &str) -> io::Result<()> {
         let parsed = serde_json::from_str::<Value>(msg).ok();
         if parsed.as_ref().is_some_and(|p| p.get("method").is_some()) {
             return to_agent(&mut self.out, msg);
         }
-        let answers = match parsed.as_ref().and_then(|p| p.get("id")) {
-            Some(id) if !id.is_null() => {
+        let id = parsed
+            .as_ref()
+            .and_then(|p| p.get("id"))
+            .filter(|id| !id.is_null());
+        if id.is_none()
+            && self
+                .upstream
+                .as_mut()
+                .is_some_and(Upstream::settles_owed_null)
+        {
+            mcp_log("proxy: dropped a late null-id reply to a request whose wait ran out");
+            return Ok(());
+        }
+        let answers = match id {
+            Some(id) => {
                 let at = self.pending.iter().position(|p| &p.id == id);
                 if let Some(p) = at.and_then(|i| self.pending.get_mut(i))
                     && parsed.as_ref().is_some_and(super::moved::says_not_run)
@@ -324,7 +334,7 @@ impl<W: Write> Proxy<'_, W> {
                 }
                 at
             }
-            _ => (!self.pending.is_empty()).then_some(0),
+            None => (!self.pending.is_empty()).then_some(0),
         };
         let Some(answers) = answers.and_then(|i| self.pending.remove(i)) else {
             mcp_log("proxy: dropped a reply to a request it isn't waiting on");
@@ -483,22 +493,29 @@ impl<W: Write> Proxy<'_, W> {
         )
     }
 
-    /// The oldest request's wait ran out. One the agent cancelled is let go,
-    /// and the next one's wait starts. For any other the agent gets an error
-    /// saying its outcome is unknown, as the spyc may still run it, and the
-    /// proxy ends: true.
-    fn timed_out(&mut self) -> bool {
+    /// The oldest request's wait ran out: it is let go, its reply dropped
+    /// should one come, and the next one's wait starts. The agent hears that
+    /// its outcome is unknown, as the spyc may still run it, unless it
+    /// cancelled it. The connection stays: a wait that runs out never says
+    /// the spyc has gone, as one stopped or starved comes back (#2076). The
+    /// request is never sent again (#1989). One whose id is null, or that
+    /// didn't parse, is owed a null-id reply, which then answers nothing.
+    fn timed_out(&mut self) -> io::Result<()> {
         let Some(p) = self.pending.pop_front() else {
-            return true;
+            return Ok(());
         };
+        if p.id.is_null()
+            && let Some(up) = self.upstream.as_mut()
+        {
+            up.owes_null_reply();
+        }
+        self.start_clock();
         if p.cancelled {
             mcp_log("proxy: a cancelled request's wait ran out; the next one's starts");
-            self.start_clock();
-            return false;
+            return Ok(());
         }
         mcp_log("proxy: the spyc didn't answer within the request's wait");
-        let _ = self.unanswered(&p.id, &outcome_unknown(TIMED_OUT));
-        true
+        self.unanswered(&p.id, &outcome_unknown(TIMED_OUT))
     }
 
     /// Answer the agent's request `id` with an error saying `why`, so its
