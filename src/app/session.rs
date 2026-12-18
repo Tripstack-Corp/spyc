@@ -291,7 +291,7 @@ impl App {
     /// spyc restores the session as saved. A save then would name this spyc
     /// as the session's again, and the spyc in the jar would restore nothing.
     pub(super) const fn session_out_of_hand(&self) -> bool {
-        self.runtime.released || self.runtime.handover_state.starting
+        self.runtime.released || self.runtime.handover_state.held()
     }
 
     /// Build the [`Manifest`] from live state: every open project, in switcher
@@ -734,7 +734,7 @@ impl App {
     pub(super) fn quit_now(&mut self) {
         // With `released` still false, the teardown would end every tab's
         // program while the spyc in the session's jar restores them.
-        if self.runtime.handover_state.starting {
+        if self.runtime.handover_state.held() {
             return self
                 .state
                 .flash_info(format!("quit: {}", super::detach::MID_HANDOVER));

@@ -1,9 +1,10 @@
 //! A detached project's or tab's session jar, started on a worker, and the
 //! wait for it (#1742, the owner's ruling): a jar that hasn't answered after
-//! a few seconds is said so, with how to stop; `:detach` again stops each
-//! such wait, and its worker ends its own jar by that jar's pid and says so.
+//! a few seconds is said so, with how to stop; `^d` then stops each such
+//! wait, and its worker ends its own jar by that jar's pid and says so.
 //! What moves stays this spyc's until that jar runs, and stays here when it
-//! doesn't start (#2037).
+//! doesn't start; keys are held meanwhile, `^d` among them until the wait is
+//! said to be slow (#2037, owner ruling 55).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -41,11 +42,13 @@ pub(in crate::app) struct MovedStart {
 }
 
 /// A detached session's jar start still waited for: its name, the stop its
-/// worker reads, and whether its worker said the jar hasn't answered.
+/// worker reads, whether its worker said the jar hasn't answered, and
+/// whether the status line has said so, from when `^d` stops it.
 pub(in crate::app) struct MovedWait {
     name: String,
     stop: Arc<AtomicBool>,
     slow: Arc<AtomicBool>,
+    said: bool,
 }
 
 /// What a detached session's jar start tells the loop while it waits, and
@@ -112,9 +115,10 @@ impl App {
             name: name.clone(),
             stop: Arc::clone(&stop),
             slow: Arc::clone(&slow),
+            said: false,
         });
         let notes = MoveNotes { waits, stop, slow };
-        self.runtime.handover_state.starting = true;
+        self.runtime.handover_state.moving = true;
         spawn_worker(
             results,
             move || {
@@ -218,7 +222,7 @@ impl App {
             };
             self.runtime.moved_waits.retain(|wait| wait.name != name);
             // Before the let-go, whose save of this session it would hold.
-            self.runtime.handover_state.starting = false;
+            self.runtime.handover_state.moving = false;
             self.state.clear_progress_flash();
             if let Err(why) = started {
                 // Every jar still this spyc's: it answers their agents again.
@@ -264,31 +268,50 @@ impl App {
     }
 
     /// Say which detached sessions' jars haven't answered after `secs` s, and
-    /// that `:detach` again stops waiting.
+    /// that `^d` stops waiting, which it does for each from now on.
     fn note_moves_slow(&mut self, secs: u64) {
-        let names: Vec<&str> = self
-            .runtime
-            .moved_waits
-            .iter()
-            .filter(|wait| wait.slow.load(Ordering::SeqCst))
-            .map(|wait| wait.name.as_str())
-            .collect();
+        let mut names = Vec::new();
+        for wait in &mut self.runtime.moved_waits {
+            if wait.slow.load(Ordering::SeqCst) {
+                wait.said = true;
+                names.push(wait.name.clone());
+            }
+        }
         if !names.is_empty() {
             self.state.flash_progress(format!(
-                "detach: session {}'s jar hasn't answered after {secs} s; :detach again stops waiting",
+                "detach: session {}'s jar hasn't answered after {secs} s; ^d stops waiting",
                 names.join(", ")
             ));
         }
     }
 
-    /// `:detach` while a detached session's jar hasn't answered: stop each
-    /// such wait, whose worker ends its own jar. Whether there was one.
-    pub(super) fn stop_slow_moves(&mut self) -> bool {
+    /// A key while a `:detach`'s session jar starts, which is dropped: `^d`
+    /// stops each wait the status line has said is slow, never a `^d` of the
+    /// whole spyc; before that, and for any other key, it says keys are
+    /// dropped, unless a stop is under way.
+    pub(in crate::app) fn drop_key_while_moving(&mut self, ctrl_d: bool) {
+        if ctrl_d && self.ctrl_d_stops_slow_moves() {
+            return;
+        }
+        let stopping = self
+            .runtime
+            .moved_waits
+            .iter()
+            .any(|wait| wait.stop.load(Ordering::SeqCst));
+        if !stopping {
+            self.state
+                .flash_progress("detach: starting the session's own jar; keys are dropped");
+        }
+    }
+
+    /// `^d` while a detached session's jar is said not to have answered: stop
+    /// each such wait, whose worker ends its own jar. Whether there was one.
+    fn ctrl_d_stops_slow_moves(&mut self) -> bool {
         let stopped: Vec<String> = self
             .runtime
             .moved_waits
             .iter()
-            .filter(|wait| wait.slow.load(Ordering::SeqCst))
+            .filter(|wait| wait.said)
             .map(|wait| {
                 wait.stop.store(true, Ordering::SeqCst);
                 wait.name.clone()

@@ -64,16 +64,13 @@ pub(super) use moved_start::{MovedStart, MovedWait, Moving};
 
 /// `:detach`, `:detach project [name]` and `:detach tab [N]`.
 pub(super) fn cmd_detach(app: &mut App, args: &str) -> Vec<Effect> {
-    if app.runtime.handover_state.starting {
+    if app.runtime.handover_state.held() {
         app.state
             .flash_info("detach: the session's own jar is starting");
         return Vec::new();
     }
     match super::command_table::split_name_args(args.trim()) {
         ("", _) => app.detach(),
-        // A detached session's jar that hasn't answered: `:detach` again stops
-        // waiting for it.
-        _ if app.stop_slow_moves() => {}
         ("project", name) => app.detach_project(name),
         ("tab", n) => app.detach_tab(n),
         _ => app.state.flash_error(format!(
@@ -274,7 +271,7 @@ impl App {
 
 /// `:attach`, `:attach project NAME` and `:attach tab NAME`.
 pub(super) fn cmd_attach(app: &mut App, args: &str) -> Vec<Effect> {
-    if app.runtime.handover_state.starting {
+    if app.runtime.handover_state.held() {
         app.state
             .flash_info("attach: the session's own jar is starting");
         return Vec::new();

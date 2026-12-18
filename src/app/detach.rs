@@ -162,7 +162,7 @@ impl App {
         let Some(mut name) = self.state.session_name.clone() else {
             return;
         };
-        if self.runtime.handover_state.starting {
+        if self.runtime.handover_state.held() {
             self.state
                 .flash_info(format!("detach: {name}'s jar is starting"));
             return;
@@ -344,14 +344,15 @@ impl App {
         drawn
     }
 
-    /// An MCP call refused while `^d`'s session jar starts: one that changes
-    /// what the session keeps, which the spyc there restores as saved, or
-    /// ends it. The agent asks again once spyc is in its jar.
+    /// An MCP call refused while a `^d`'s or a `:detach`'s session jar
+    /// starts: one that changes what the session keeps, which the spyc there
+    /// restores as saved, or ends it. The agent asks again once that jar
+    /// runs.
     pub(super) fn mcp_refused_mid_handover(
         &self,
         command: &crate::mcp_cmd::McpCommand,
     ) -> Option<crate::mcp_cmd::McpResponse> {
-        (self.runtime.handover_state.starting && command.changes_the_session()).then(|| {
+        (self.runtime.handover_state.held() && command.changes_the_session()).then(|| {
             crate::mcp_cmd::McpResponse::Error {
                 message: MID_HANDOVER.into(),
             }
